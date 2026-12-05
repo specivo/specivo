@@ -53,7 +53,7 @@ def _url(world: World, ref: str) -> str:
 
 
 async def test_the_suggested_group_comes_last_and_only_who_may_link_gets_the_buttons(client, db_session, world):
-    root, spec = await _suggested(db_session, world)
+    root, _spec = await _suggested(db_session, world)
     spec_ref = f"wiki:{world.home.key}/retry-policy"
 
     await use_browser(client, world.reader)  # may view, may not edit issues
@@ -64,7 +64,6 @@ async def test_the_suggested_group_comes_last_and_only_who_may_link_gets_the_but
 
     rest = (await client.get("/api/v1/context-pack/", params={"ref": root.display_key})).json()
     assert [i["ref"] for i in next(s for s in rest["sections"] if s["name"] == "suggested")["items"]] == [spec_ref]
-    assert spec.id
 
 
 async def test_accepting_from_the_panel_turns_the_suggestion_into_a_linked_row(client, db_session, world):
@@ -95,7 +94,8 @@ async def test_accepting_from_the_panel_turns_the_suggestion_into_a_linked_row(c
     rows = rows_by_section(resp.text)
     assert rows["specs"] == [spec_ref]
     assert "suggested" not in rows
-    assert "documents this issue" in resp.text
+    # Accepting "documents" from the issue stores "this issue documents the page".
+    assert "documented by this issue" in resp.text
 
 
 async def test_dismissing_from_the_panel_keeps_the_panel_and_a_refusal_shows_in_it(client, db_session, world):

@@ -57,7 +57,7 @@ def _wiki(api: httpx.Client, key: str, title: str, text: str) -> None:
 
 
 def _documents(project_id: int, slug: str, issue: dict) -> None:
-    """A typed link "page documents issue", as accepting a suggestion stores it."""
+    """A typed link "page documents issue" (the page is the source), written straight into the database."""
     _db_value(
         "INSERT INTO entity_links (source_type, source_wiki_page_id, source_project_id, kind, target_type,"
         " target_issue_id, target_project_id, target_ref, link_type, origin)"
@@ -216,7 +216,7 @@ def test_the_wiki_page_block_loads_when_opened(admin_page: Page, api_client: htt
     expected = _pack_refs(api_client, f"wiki:{key}/key-rotation-runbook")
     expect(rows).to_have_count(len(expected))
     assert documented["root"]["key"] in expected
-    expect(block).to_contain_text("documented on this page")
+    expect(block).to_contain_text("documented by this page")  # the page documents the issue
     tracker.assert_no_errors()
 
 

@@ -351,15 +351,13 @@ async def _shown_after(
     request: Request, db: AsyncSession, user: User, form: Any, *, error: str | None = None, done: str | None = None
 ) -> Response:
     """The block the decision was made in, shown again: "Possibly related", or the Context panel (``view=context``)."""
-    from specivo.web.partials.context import VIEW_CONTEXT, render_panel
+    from specivo.web.partials.context import VIEW_CONTEXT, clamped_budget, render_panel
 
     ref = str(form.get("ref") or "")[:300]
     if str(form.get("view") or "") != VIEW_CONTEXT:
         return await _render_suggestions(request, db, user, ref, error=error, done=done)
-    from specivo.services.context_panel import PANEL_BUDGET
-
-    raw_budget = str(form.get("budget") or "")
-    budget = int(raw_budget) if raw_budget.isascii() and raw_budget.isdigit() and len(raw_budget) < 7 else PANEL_BUDGET
+    # The decision is already saved: a hand-edited budget must not turn the answer into an error.
+    budget = clamped_budget(str(form.get("budget") or "")[:20])
     return await render_panel(request, db, user, ref, budget=budget, focus="suggested", error=error, done=done)
 
 

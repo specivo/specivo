@@ -15,7 +15,7 @@
   {% for name, value in extra.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
   <div class="sp-form-field">
     <label class="filter-label" for="{{ field_id }}">{% trans %}Link as{% endtrans %}</label>
-    <select id="{{ field_id }}" name="link_type" class="filter-select">
+    <select id="{{ field_id }}" name="link_type" class="filter-select"{% if described_by %} aria-describedby="{{ described_by }}"{% endif %}>
       {% if row.both_issues %}
       <option value="relates">{% trans %}Relates to{% endtrans %}</option>
       <option value="blocks">{% trans %}Blocks{% endtrans %}</option>

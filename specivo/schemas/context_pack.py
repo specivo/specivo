@@ -27,7 +27,10 @@ class ContextPackItemOut(BaseModel):
     rank: int | None = Field(description="Position in the whole pack by score (linked items only)")
     score: float = Field(description="kind_weight x confidence x recency x hop + similarity_bonus (people: who-knows)")
     hop: int = Field(description="1, or 2 over typed links, decisions and parent/child")
-    why: list[str] = Field(description="The edges on the way, e.g. ['parent', 'typed_link:implements']")
+    why: list[str] = Field(
+        description="The edges on the way, each read from where its step starts, e.g. "
+        "['typed_link:documented_by'] (the item documents the subject) or ['parent', 'typed_link:implements']"
+    )
     provenance: dict[str, Any] | None = Field(description="The last edge's provenance; null for one read live")
     state: str = Field(description="confirmed, or unconfirmed (<origin>), e.g. unconfirmed (llm)")
     excerpt: str = Field(description="Plain text: a page's section naming the root, else the start of the item")

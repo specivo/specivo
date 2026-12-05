@@ -159,7 +159,7 @@ async def test_the_panel_lists_what_the_rest_pack_lists_in_the_same_order(client
     data = rest.json()
 
     panel = rows_by_section(resp.text)
-    assert panel == rest_by_section(data)
+    assert list(panel.items()) == list(rest_by_section(data).items())  # same sections, same order
     home = cast.world.home.key
     assert panel["specs"] == [f"wiki:{home}/retry-policy", f"wiki:{home}/ledger-notes"]
     assert panel["decisions"] == [f"decision:{home}/1"]
@@ -175,7 +175,8 @@ async def test_rows_say_why_in_words_with_provenance_and_escaped_user_text(clien
     await use_browser(client, cast.alex)
     text = (await client.get(panel_url(cast, items["root"].display_key))).text
 
-    assert "documents this issue" in text
+    assert "documents this issue" in text  # the page is the typed link's source
+    assert "documented by this issue" not in text
     assert "blocks this issue" in text
     assert "decided in this issue" in text
     assert "linked in the text" in text
@@ -199,12 +200,17 @@ async def test_a_reader_sees_no_row_count_or_key_of_a_hidden_issue(client, db_se
     assert "Secret payment vendor" not in text
     issues = rows_by_section(text)["issues"]
     assert issues == [items["blocker"].display_key]
-    assert "not shown" not in text  # nothing hidden is counted as omitted
-
-    await use_browser(client, cast.alex)  # may see private issues? only when the role says so
-    rest = (await client.get(PACK, params={"ref": items["root"].display_key})).json()
-    alex_text = (await client.get(panel_url(cast, items["root"].display_key))).text
-    assert (secret.display_key in alex_text) == (secret.display_key in str(rest))
+    # Nothing hidden is counted: at the smallest budget, the panel's "not shown" counts are the pack's own.
+    tight = (await client.get(panel_url(cast, items["root"].display_key) + "&budget=500")).text
+    rest = (await client.get(PACK, params={"ref": items["root"].display_key, "budget_tokens": 500})).json()
+    assert secret.display_key not in str(rest)
+    for section in rest["sections"]:
+        if section["name"] == "passages":
+            continue
+        if section["omitted"]:
+            n = section["omitted"]
+            assert re.search(rf'data-section="{section["name"]}".*?(\({n} not shown\)|{n} more item)', tight, re.S)
+    assert next(s for s in rest["sections"] if s["name"] == "issues")["omitted"] == 0
 
 
 async def test_a_hidden_root_answers_like_a_missing_one(client, db_session, cast):
@@ -246,6 +252,41 @@ async def test_a_budget_out_of_bounds_is_a_bad_request(client, db_session, cast)
     await use_browser(client, cast.alex)
     resp = await client.get(panel_url(cast, items["root"].display_key) + "&budget=10")
     assert resp.status_code == 400
+    garbage = await client.get(panel_url(cast, items["root"].display_key) + "&budget=abc")
+    assert garbage.status_code == 400 and garbage.text == resp.text
+
+
+async def test_a_decision_is_not_a_panel_root(client, db_session, cast):
+    await scenario(db_session, cast)
+    await use_browser(client, cast.alex)
+    decision = await client.get(panel_url(cast, f"decision:{cast.world.home.key}/1"))
+    missing = await client.get(panel_url(cast, f"{cast.world.home.key}-9999"))
+    assert decision.status_code == missing.status_code == 404 and decision.text == missing.text
+
+
+async def test_a_decision_from_the_panel_with_a_forged_budget_still_shows_the_panel(client, db_session, cast):
+    items = await scenario(db_session, cast)
+    await use_browser(client, cast.alex)
+    data = {
+        "ref": items["root"].display_key,
+        "other_ref": f"wiki:{cast.world.home.key}/ledger-notes",
+        "op": "dismiss",
+        "view": "context",
+    }
+    for budget in ("10", "999999", "abc"):
+        resp = await client.post("/partials/link-suggestions/", data={**data, "budget": budget})
+        assert resp.status_code == 200, resp.text
+        assert 'data-testid="context-panel"' in resp.text
+
+
+async def test_a_decision_on_a_hidden_root_answers_like_a_missing_one(client, db_session, cast):
+    items = await scenario(db_session, cast)
+    await use_browser(client, cast.priya)
+    base = {"other_ref": items["blocker"].display_key, "op": "dismiss", "view": "context"}
+    hidden = await client.post("/partials/link-suggestions/", data={**base, "ref": items["secret"].display_key})
+    missing = await client.post("/partials/link-suggestions/", data={**base, "ref": f"{cast.world.home.key}-9999"})
+    assert hidden.status_code == missing.status_code == 404
+    assert hidden.text == missing.text and items["secret"].display_key not in hidden.text
 
 
 async def test_the_page_carries_the_tab_but_not_the_panel(client, db_session, cast):
@@ -273,9 +314,9 @@ async def test_the_wiki_page_panel_matches_its_pack(client, db_session, cast):
     resp = await client.get(panel_url(cast, ref))
     assert resp.status_code == 200, resp.text
     rest = (await client.get(PACK, params={"ref": ref, "budget_tokens": 4000})).json()
-    assert rows_by_section(resp.text) == rest_by_section(rest)
+    assert list(rows_by_section(resp.text).items()) == list(rest_by_section(rest).items())
     assert items["root"].display_key in rows_by_section(resp.text)["issues"]
-    assert "documented on this page" in resp.text
+    assert "documented by this page" in resp.text  # the page documents the issue
 
 
 async def test_provenance_on_behalf_autonomous_and_unknown_read_differently(client, db_session, cast):
@@ -356,7 +397,7 @@ async def test_show_more_doubles_the_budget_and_marks_the_section_to_focus(clien
     assert len(rows_by_section(more.text)["specs"]) > shown
     assert re.search(r'id="sp-context-h-specs" tabindex="-1" data-sp-swap-focus', more.text)
     rest = (await client.get(PACK, params={"ref": root.display_key, "budget_tokens": 1000})).json()
-    assert rows_by_section(more.text) == rest_by_section(rest)
+    assert list(rows_by_section(more.text).items()) == list(rest_by_section(rest).items())
 
 
 async def test_an_anonymous_request_is_sent_to_log_in(client, db_session, cast):

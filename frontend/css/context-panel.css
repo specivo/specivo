@@ -129,15 +129,19 @@
   padding: var(--sp-space-sm) var(--sp-space-md);
 }
 .sp-context-block[open] .sp-linked-from-summary { margin-bottom: var(--sp-space-sm); }
-.sp-context-scroll:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
-.wiki-sidebar .sp-context-scroll { max-height: calc(100vh - 12rem); overflow-y: auto; overscroll-behavior: contain; }
+/* The sticky sidebar scrolls as a whole while the block is open, so nothing in it (last rows, Show more,
+   the Pages button) can take focus below the window; focus inside it scrolls it into view. */
+@media (min-width: 1101px) {
+  .wiki-sidebar:has(.sp-context-block[open]) {
+    max-height: calc(100vh - 2 * var(--sp-space-xl)); overflow-y: auto; overscroll-behavior: contain;
+  }
+}
 .wiki-sidebar .sp-context-row { grid-template-columns: minmax(0, 1fr); padding: var(--sp-space-sm); }
 .wiki-sidebar .sp-context-icon { display: none; }
 .wiki-sidebar .sp-context-toolbar .sp-context-hint { flex-basis: 100%; }
 
 @media (max-width: 1100px) {
   .wiki-sidebar .sp-context-block { flex: 1 0 100%; }
-  .wiki-sidebar .sp-context-scroll { max-height: none; overflow-y: visible; }
   .wiki-sidebar .sp-context-row { grid-template-columns: 1.75rem minmax(0, 1fr); padding: var(--sp-space-sm) var(--sp-space-md); }
   .wiki-sidebar .sp-context-icon { display: grid; }
 }
@@ -148,3 +152,9 @@
   .wiki-sidebar .sp-context-row { grid-template-columns: minmax(0, 1fr); }
   .wiki-sidebar .sp-context-icon { display: none; }
 }
+
+/* Readable headings and loading text (the shared muted grey is too faint here). */
+.sp-context-heading { color: var(--sp-text-secondary); }
+.sp-context-loading, .sp-tab-loading.sp-context-loading { padding: var(--sp-space-sm) 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+/* A status without a colour class: no empty dot before it. */
+.sp-context-row .badge-status::before { display: none; }

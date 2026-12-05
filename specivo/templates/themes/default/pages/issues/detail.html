@@ -702,7 +702,7 @@
            hx-get="{{ base }}/partials/projects/{{ project.key }}/context/?ref={{ issue.display_key | urlencode }}"
            hx-trigger="sp-show-tab-context from:body once"
            hx-swap="innerHTML">
-        <div class="sp-tab-loading">{% trans %}Loading context…{% endtrans %}</div>
+        <div class="sp-tab-loading sp-context-loading">{% trans %}Loading context…{% endtrans %}</div>
       </div>
       {% endif %}
 

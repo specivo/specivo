@@ -14,7 +14,9 @@ let timer = null;
 
 function say(status, text) {
     if (!status) return;
-    status.textContent = text || '';
+    // Cleared first, so a second press with the same message is announced again.
+    status.textContent = '';
+    if (text) requestAnimationFrame(() => { status.textContent = text; });
     clearTimeout(timer);
     timer = setTimeout(() => { status.textContent = ''; }, STATUS_MS);
 }

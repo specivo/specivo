@@ -164,11 +164,13 @@ def _row(item: dict[str, Any], root_type: str, allowed: dict[str, bool]) -> Pane
 # The reason in words
 # ---------------------------------------------------------------------------
 #
-# A line's ``why`` is the edge kinds on the way to it (``typed_link:documents``,
-# ``relation:blocked``, ``parent``). One step reads as what the item is to the
-# root ("blocks this issue"); two steps as the way there ("through the parent
-# issue: implements"). Relation types are already as seen from the root, so
-# ``relation:blocked`` (the root is blocked) reads "blocks this issue".
+# A line's ``why`` is the edge kinds on the way to it, each read from where its
+# step starts (``typed_link:documented_by``: the item documents the root;
+# ``relation:blocked``: the root is blocked by the item; ``parent``). One step
+# reads as what the item is to the root ("documents this issue", "blocks this
+# issue"); two steps as the way there ("through the parent issue: implements
+# it"). The middle item's type is not in the pack, so it is named by the edge
+# kind that reaches it.
 
 Phrase = Callable[[str, str], str]
 
@@ -181,40 +183,37 @@ def _this(root_type: str) -> str:
     return _("this decision")
 
 
-def _documents(root_type: str, item_type: str) -> str:
-    if item_type == WIKI_PAGE and root_type != WIKI_PAGE:
-        return _("documents %(this)s") % {"this": _this(root_type)}
-    if root_type == WIKI_PAGE and item_type != WIKI_PAGE:
-        return _("documented on this page")
-    return _("documentation link")
+def _in_this(root_type: str) -> str:
+    if root_type == WIKI_PAGE:
+        return _("on this page")
+    if root_type == ISSUE:
+        return _("in this issue")
+    return _("in this decision")
 
 
-def _implements(root_type: str, item_type: str) -> str:
-    if item_type == ISSUE and root_type != ISSUE:
-        return _("implements %(this)s") % {"this": _this(root_type)}
-    if root_type == ISSUE and item_type != ISSUE:
-        return _("implemented by this issue")
-    return _("implementation link")
+def _about(template: Callable[[], str], where: Callable[[str], str] = _this) -> Phrase:
+    """A phrase that names the root: ``template`` holds ``%(this)s``."""
+    return lambda root_type, _item: template() % {"this": where(root_type)}
 
 
 def _decided_in(root_type: str, item_type: str) -> str:
     if item_type != DECISION:
-        return _("where it was decided")
-    if root_type == WIKI_PAGE:
-        return _("decided on this page")
-    return _("decided in %(this)s") % {"this": _this(root_type)}
+        return _("where %(this)s was decided") % {"this": _this(root_type)}
+    return _("decided %(in_this)s") % {"in_this": _in_this(root_type)}
 
 
 def _decision_link(what: str) -> Phrase:
     def phrase(root_type: str, item_type: str) -> str:
-        if item_type != DECISION:
+        if item_type != DECISION:  # the root is the decision: a decision link always starts there
+            if what == "implemented_by":
+                return _("implements this decision")
+            if what == "documented_in":
+                return _("documents this decision")
             return _("linked to this decision")
         if what == "implemented_by":
             return _("decision %(this)s implements") % {"this": _this(root_type)}
-        if what == "documented_in" and root_type == WIKI_PAGE:
-            return _("decision documented on this page")
         if what == "documented_in":
-            return _("decision documented in %(this)s") % {"this": _this(root_type)}
+            return _("decision documented %(in_this)s") % {"in_this": _in_this(root_type)}
         return _("related decision")
 
     return phrase
@@ -236,16 +235,21 @@ _ONE_STEP: dict[str, Phrase] = {
     "relation:copied_from": _fixed(lambda: _("this issue is a copy of it")),
     "parent": _fixed(lambda: _("parent issue")),
     "child": _fixed(lambda: _("subtask")),
-    "typed_link:documents": _documents,
-    "typed_link:implements": _implements,
-    "typed_link:decided_in": _fixed(lambda: _("decision record")),
-    "typed_link:supersedes": _fixed(lambda: _("supersedes or is superseded")),
+    "typed_link:documents": _about(lambda: _("documented by %(this)s")),
+    "typed_link:documented_by": _about(lambda: _("documents %(this)s")),
+    "typed_link:implements": _about(lambda: _("implemented by %(this)s")),
+    "typed_link:implemented_by": _about(lambda: _("implements %(this)s")),
+    "typed_link:decided_in": _about(lambda: _("where %(this)s was decided")),
+    "typed_link:decides": _about(lambda: _("decided %(this)s"), _in_this),
+    "typed_link:supersedes": _about(lambda: _("superseded by %(this)s")),
+    "typed_link:superseded_by": _about(lambda: _("supersedes %(this)s")),
     "typed_link:see_also": _fixed(lambda: _("see also")),
     "decided_in": _decided_in,
     "decision_link:implemented_by": _decision_link("implemented_by"),
     "decision_link:documented_in": _decision_link("documented_in"),
     "decision_link:relates": _decision_link("relates"),
-    "supersedes": _fixed(lambda: _("supersedes or is superseded")),
+    "supersedes": _about(lambda: _("superseded by %(this)s")),
+    "superseded_by": _about(lambda: _("supersedes %(this)s")),
     "wiki_link": _fixed(lambda: _("linked in the text")),
     "mention": _fixed(lambda: _("linked in the text")),
     "attachment_link": _fixed(lambda: _("linked in the text")),
@@ -253,31 +257,35 @@ _ONE_STEP: dict[str, Phrase] = {
     "similar": _fixed(lambda: _("similar content")),
 }
 
-#: The short name of a step on a two-step way, and of what a person did.
+_DECISION_STEPS = frozenset({"decided_in", "decision_link", "supersedes", "superseded_by"})
+
+#: The item a two-step way goes through, named by the first step's kind.
 _STEP_NAMES: dict[str, Callable[[], str]] = {
     "relation": lambda: _("a related issue"),
     "parent": lambda: _("the parent issue"),
     "child": lambda: _("a subtask"),
-    "typed_link": lambda: _("a typed link"),
-    "decided_in": lambda: _("a decision"),
-    "decision_link": lambda: _("a decision"),
-    "supersedes": lambda: _("a decision"),
+    "typed_link": lambda: _("a linked page or issue"),
 }
 
-#: The last step of a two-step way, said without "this issue" (the item is linked to the middle one, not the root).
+#: The last step of a two-step way, as the middle item sees it ("it" is the middle item).
 _STEP_WORDS: dict[str, Callable[[], str]] = {
-    "parent": lambda: _("parent issue"),
-    "child": lambda: _("subtask"),
-    "typed_link:documents": lambda: _("documents"),
-    "typed_link:implements": lambda: _("implements"),
-    "typed_link:decided_in": lambda: _("decision record"),
-    "typed_link:supersedes": lambda: _("supersedes"),
+    "parent": lambda: _("its parent issue"),
+    "child": lambda: _("its subtask"),
+    "typed_link:documents": lambda: _("documented by it"),
+    "typed_link:documented_by": lambda: _("documents it"),
+    "typed_link:implements": lambda: _("implemented by it"),
+    "typed_link:implemented_by": lambda: _("implements it"),
+    "typed_link:decided_in": lambda: _("where it was decided"),
+    "typed_link:decides": lambda: _("decided there"),
+    "typed_link:supersedes": lambda: _("superseded by it"),
+    "typed_link:superseded_by": lambda: _("supersedes it"),
     "typed_link:see_also": lambda: _("see also"),
     "decided_in": lambda: _("decided there"),
-    "decision_link:implemented_by": lambda: _("implemented by"),
-    "decision_link:documented_in": lambda: _("documented in"),
+    "decision_link:implemented_by": lambda: _("decision it implements"),
+    "decision_link:documented_in": lambda: _("decision documented there"),
     "decision_link:relates": lambda: _("related decision"),
-    "supersedes": lambda: _("supersedes"),
+    "supersedes": lambda: _("superseded by it"),
+    "superseded_by": lambda: _("supersedes it"),
 }
 
 _PEOPLE: dict[str, Callable[[], str]] = {
@@ -292,28 +300,30 @@ _PEOPLE: dict[str, Callable[[], str]] = {
 def reason(why: list[str], *, root_type: str, item_type: str) -> str:
     """The reason a row is in the panel, in words; see the comment above."""
     if item_type == "user":
-        return ", ".join(_PEOPLE[kind]() if kind in _PEOPLE else kind for kind in why)
+        return ", ".join(_PEOPLE[kind]() if kind in _PEOPLE else _("took part") for kind in why)
     if not why:
         return ""
     if len(why) == 1:
         return _one_step(why[0], root_type, item_type)
-    first = _STEP_NAMES.get(why[0].split(":", 1)[0], lambda: _("a linked item"))()
-    return _("through %(first)s: %(last)s") % {"first": first, "last": _step_word(why[-1])}
+    return _("through %(first)s: %(last)s") % {"first": _middle(why[0], root_type), "last": _step_word(why[-1])}
+
+
+def _middle(code: str, root_type: str) -> str:
+    kind = code.split(":", 1)[0]
+    if kind in _DECISION_STEPS:
+        # From a decision the decision log reaches an issue or a page; from anything else, a decision.
+        return _("a linked page or issue") if root_type == DECISION else _("a decision")
+    name = _STEP_NAMES.get(kind)
+    return name() if name is not None else _("a linked item")
 
 
 def _one_step(code: str, root_type: str, item_type: str) -> str:
     phrase = _ONE_STEP.get(code)
     if phrase is not None:
         return phrase(root_type, item_type)
-    kind, _sep, label = code.partition(":")
-    if kind == "relation":
-        return _("related issue")
-    return label.replace("_", " ") if label else kind.replace("_", " ")
+    return _("related issue") if code.startswith("relation:") else _("linked")
 
 
 def _step_word(code: str) -> str:
     word = _STEP_WORDS.get(code)
-    if word is not None:
-        return word()
-    kind, _sep, label = code.partition(":")
-    return (label or kind).replace("_", " ")
+    return word() if word is not None else _("linked")

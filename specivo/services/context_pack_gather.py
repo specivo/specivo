@@ -18,7 +18,9 @@ two edges, each with its provenance) whose weight times confidence is
 highest; among equals, the one whose ``why`` sorts first, so the result never
 depends on the order a read returns edges in. A real way (a link) always
 replaces an open suggestion to the same item. The ``why`` of a line is that way's
-edge kinds (``["typed_link:documents"]``, ``["parent", "typed_link:implements"]``).
+edge kinds, each read from where its step starts: ``["typed_link:documented_by"]``
+(the item documents the root), ``["parent", "typed_link:implements"]`` (the
+parent implements the item). Relation types are read the same way.
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ from specivo.models.entity_link import KIND_MENTION, KIND_TYPED_LINK, KIND_WIKI_
 from specivo.models.user import User
 from specivo.services.context_pack_score import Step, confidence, kind_weight
 from specivo.services.entity_link_concepts import KIND_MENTIONS, NODE_CONCEPT
-from specivo.services.entity_link_decisions import DECISION_KINDS
+from specivo.services.entity_link_decisions import DECISION_KINDS, KIND_SUPERSEDES
 from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode, NodeKey
 from specivo.services.entity_link_service import KIND_CHILD, KIND_PARENT, KIND_RELATION, KIND_SIMILAR
 from specivo.services.entity_link_types import DECISION, ISSUE, WIKI_PAGE
@@ -105,7 +107,7 @@ def _way_key(way: list[Step]) -> tuple[str, ...]:
 
 def step_of(edge: LinkEdge, here: str) -> Step:
     """The step *edge* makes from the node with ref *here*, labelled as seen from there."""
-    kind, label = edge.kind, None
+    kind, label, inbound = edge.kind, None, False
     if kind in (KIND_PARENT, KIND_CHILD):
         # ``parent`` points from the child to its parent, ``child`` from the parent to the child.
         from_here = edge.source == here
@@ -115,8 +117,10 @@ def step_of(edge: LinkEdge, here: str) -> Step:
         label = edge.relation_type
     elif kind == KIND_TYPED_LINK or kind in DECISION_KINDS:
         label = edge.label
+        # Typed links and ``supersedes`` point one way; ``why`` names them as seen from *here*.
+        inbound = kind in (KIND_TYPED_LINK, KIND_SUPERSEDES) and edge.target == here and edge.source != here
     mention = _float(edge.label) if kind == KIND_MENTIONS else None
-    return Step(kind, label, edge.provenance, mention)
+    return Step(kind, label, edge.provenance, mention, inbound)
 
 
 def _float(text: str | None) -> float | None:

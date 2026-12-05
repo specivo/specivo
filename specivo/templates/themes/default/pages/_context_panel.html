@@ -93,7 +93,7 @@
             <span class="sp-context-title" id="{{ title_id }}">{{ row.title }}</span>
             {% endif %}
             {% if row.status %}<span class="badge-status sp-backlinks-status">{{ row.status }}</span>{% endif %}
-            {% if row.rank %}<span class="sp-context-rank" title="{{ _('Place in the reading order') }}"><span class="sp-visually-hidden">{{ _('Place in the reading order:') }} </span>{{ row.rank }}</span>{% endif %}
+            {% if row.rank %}<span class="sp-context-rank"><span class="sp-visually-hidden">{{ _('Place in the reading order:') }} </span>{{ row.rank }}</span>{% endif %}
           </div>
           {% if row.reason or row.origin %}
           <p class="sp-context-why">
