@@ -2,7 +2,7 @@
    unscheduled list. The chart itself is SVG drawn by frontend/js/modules/timeline.js, which reads
    its colours from the --sp-* tokens; this file styles what the server renders around it.
 
-   Secondary text uses --sp-text-secondary (--sp-text-muted is below AA). The table is the
+   Secondary text uses --sp-text-secondary. The table is the
    accessible representation of the chart, and below 768px it comes first: the chart stays
    available after it, scrolling inside its own box. */
 
@@ -31,7 +31,7 @@
 .sp-tl-seg:first-of-type { border-radius: var(--sp-border-radius) 0 0 var(--sp-border-radius); }
 .sp-tl-seg:last-of-type { border-radius: 0 var(--sp-border-radius) var(--sp-border-radius) 0; }
 .sp-tl-seg:hover { background: var(--sp-bg-input); text-decoration: none; color: var(--sp-text-primary); }
-.sp-tl-seg:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; position: relative; z-index: 1; }
+.sp-tl-seg:focus-visible { outline: var(--sp-focus-ring); outline-offset: 1px; position: relative; z-index: 1; }
 .sp-tl-seg-current, .sp-tl-seg-current:hover {
   background: var(--sp-bg-sidebar); border-color: var(--sp-bg-sidebar); color: var(--sp-text-sidebar-active); font-weight: 600;
 }
@@ -39,7 +39,6 @@
 .sp-tl-filters { margin: 0; }
 /* tables.css sizes the combobox along a row; in a column field that basis would become its height. */
 .sp-tl-filters .sp-filter-combo { flex: none; width: 11rem; }
-.sp-tl-filters .sp-form-field > .filter-label { color: var(--sp-text-secondary); }
 .sp-tl-clear { align-self: center; font-size: var(--sp-font-size-sm); color: var(--sp-text-link); }
 
 .sp-tl-notice {
@@ -108,7 +107,7 @@
 }
 .sp-tl-follows { display: inline-block; margin: 0 var(--sp-space-xs) var(--sp-space-xs) 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
 .sp-tl-h3 { margin: var(--sp-space-md) 0 var(--sp-space-xs); font-size: var(--sp-font-size-base, 1rem); }
-.sp-tl-table-wrap:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
+.sp-tl-table-wrap:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 .sp-tl-row-child .sp-tl-title { padding-left: calc(var(--sp-space-md) + 1rem); }
 .sp-tl-row-closed .sp-tl-title { color: var(--sp-text-secondary); text-decoration: line-through; text-decoration-thickness: 1px; }
 .sp-tl-ref { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); white-space: nowrap; }

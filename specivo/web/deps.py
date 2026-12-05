@@ -19,6 +19,7 @@ from jinja2 import ChoiceLoader, FileSystemLoader, pass_context
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.app_url import base_path, is_under_base, prefixed, strip_base
+from specivo.core.colour_contrast import readable_text_on
 from specivo.core.database import DB_SESSION
 from specivo.core.middleware import (
     ANONYMOUS_READER_STATE_KEY,
@@ -462,6 +463,9 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
 
     # Timeago filter for relative timestamps
     templates.env.filters["timeago"] = _timeago
+
+    # Text colour (dark or white) that reads best on a user-chosen fill
+    templates.env.filters["text_on"] = readable_text_on
 
     # Timezone-aware datetime filters
     templates.env.filters["localtime"] = _localtime

@@ -374,7 +374,7 @@
         <div style="display:flex;align-items:center;gap:var(--sp-space-sm);margin-bottom:var(--sp-space-xs);font-size:var(--sp-font-size-sm);">
           <span x-text="rel.type_label"></span>
           <strong x-text="rel.issue_key"></strong>
-          <a @click="pendingRelations.splice(i, 1)" style="color:var(--sp-danger);cursor:pointer;font-size:var(--sp-font-size-xs);">{% trans %}Remove{% endtrans %}</a>
+          <a @click="pendingRelations.splice(i, 1)" style="color: var(--sp-danger-text);cursor:pointer;font-size:var(--sp-font-size-xs);">{% trans %}Remove{% endtrans %}</a>
         </div>
       </template>
       <template x-if="showRelationForm">
@@ -426,7 +426,7 @@
         <div style="display:flex;align-items:center;gap:var(--sp-space-sm);margin-top:var(--sp-space-xs);font-size:var(--sp-font-size-sm);">
           <span x-text="f.name"></span>
           <span style="color:var(--sp-text-muted);" x-text="fileSizeKB(f)"></span>
-          <a @click="files.splice(i, 1)" style="color:var(--sp-danger);cursor:pointer;font-size:var(--sp-font-size-xs);">{% trans %}Remove{% endtrans %}</a>
+          <a @click="files.splice(i, 1)" style="color: var(--sp-danger-text);cursor:pointer;font-size:var(--sp-font-size-xs);">{% trans %}Remove{% endtrans %}</a>
         </div>
       </template>
     </div>

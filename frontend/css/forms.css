@@ -44,7 +44,7 @@ select:not([multiple]):not([size]):disabled { opacity: 0.6; cursor: not-allowed;
 /* A labelled field inside a row: the label above, the control below. */
 .sp-form-field { display: flex; flex-direction: column; gap: 2px; margin: 0; min-width: 0; }
 .sp-form-field > .filter-label,
-.sp-form-field > .form-label { margin: 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
+.sp-form-field > .form-label { margin: 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
 
 
 /* Issue picker (issue_combobox macro): a text field wide enough for a key

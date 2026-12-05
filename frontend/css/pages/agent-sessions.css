@@ -8,7 +8,7 @@
 
 .sp-as-state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
 .sp-as-state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--sp-border); }
-.sp-as-state--active { color: var(--sp-success); }
+.sp-as-state--active { color: var(--sp-success-text); }
 .sp-as-state--active::before { background: var(--sp-success); }
 
 .sp-as-header { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--sp-space-2xl); }
@@ -38,8 +38,8 @@
 .sp-as-thread-filter-label { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-right: var(--sp-space-xs); }
 .sp-as-thread-option { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 2px var(--sp-space-sm); border: 1px solid var(--sp-border); border-radius: 999px; background: var(--sp-bg-surface); color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); text-decoration: none; overflow-wrap: anywhere; }
 .sp-as-thread-option:hover { border-color: var(--sp-border-strong); color: var(--sp-text-primary); }
-.sp-as-thread-option:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
-.sp-as-thread-option--on { border-color: var(--sp-accent); color: var(--sp-text-primary); font-weight: 600; }
+.sp-as-thread-option:focus-visible { outline: var(--sp-focus-ring); outline-offset: 1px; }
+.sp-as-thread-option--on { border-color: var(--sp-accent-strong); color: var(--sp-text-primary); font-weight: 600; }
 .sp-as-steps-note { margin: 0; padding: var(--sp-space-sm) var(--sp-space-lg) 0; }
 
 /* ADR-0005: secondary columns go at the 768px breakpoint, the header stacks. */
@@ -61,7 +61,7 @@
 .sp-agent-block-when { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
 .sp-agent-state--completed { color: var(--sp-text-secondary); }
 .sp-agent-state--completed::before { background: var(--sp-text-secondary); }
-.sp-agent-state--interrupted { color: var(--sp-warning); }
+.sp-agent-state--interrupted { color: var(--sp-warning-text); }
 .sp-agent-state--interrupted::before { background: var(--sp-warning); }
 .sp-agent-counters { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs) var(--sp-space-lg); list-style: none; margin: 0; padding: 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
 .sp-agent-counter-value { font-weight: 600; color: var(--sp-text-primary); font-variant-numeric: tabular-nums; }
@@ -87,9 +87,9 @@
 .sp-agent-activity-chips { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); list-style: none; margin: 0; padding: 0; }
 .sp-agent-activity-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px var(--sp-space-sm); border-radius: 999px; background: var(--sp-bg-page); border: 1px solid var(--sp-border); font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
 .sp-agent-activity-swatch { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.sp-agent-activity-added { color: var(--sp-success); font-variant-numeric: tabular-nums; }
-.sp-agent-activity-removed { color: var(--sp-danger); font-variant-numeric: tabular-nums; }
-.sp-agent-activity-failed { color: var(--sp-danger); }
+.sp-agent-activity-added { color: var(--sp-success-text); font-variant-numeric: tabular-nums; }
+.sp-agent-activity-removed { color: var(--sp-danger-text); font-variant-numeric: tabular-nums; }
+.sp-agent-activity-failed { color: var(--sp-danger-text); }
 .sp-agent-activity-bar { position: relative; height: 8px; border-radius: 4px; background: var(--sp-bg-page); border: 1px solid var(--sp-border); overflow: hidden; }
 .sp-agent-activity-seg { position: absolute; top: 0; bottom: 0; }
 .sp-agent-activity-more > summary { cursor: pointer; font-size: var(--sp-font-size-sm); color: var(--sp-text-link); }
@@ -124,7 +124,7 @@
   .sp-agent-block-when { align-items: flex-start; text-align: left; }
 }
 .sp-as-pager-size { display: inline-flex; align-items: center; gap: var(--sp-space-xs); margin-left: var(--sp-space-sm); }
-.sp-as-pager-size select { padding: 2px var(--sp-space-sm); border: 1px solid var(--sp-border); border-radius: 6px; background: var(--sp-bg-input); color: var(--sp-text); font-size: var(--sp-font-size-sm); }
+.sp-as-pager-size select { padding: 2px var(--sp-space-sm); border: 1px solid var(--sp-border-control); border-radius: 6px; background: var(--sp-bg-input); color: var(--sp-text); font-size: var(--sp-font-size-sm); }
 
 /* Project > Agent sessions list: one tbody per parent session, its subagents indented under it.
    Without JavaScript every loaded child shows; with it (.sp-asl-js) the first five do (three on a
@@ -140,7 +140,7 @@
 .sp-asl-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs); }
 .sp-asl-toggle { display: inline-flex; align-items: center; gap: 4px; flex: none; min-height: 28px; padding: 2px 6px; border: 1px solid var(--sp-border); border-radius: 6px; background: var(--sp-bg-surface); color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); font-variant-numeric: tabular-nums; cursor: pointer; }
 .sp-asl-toggle:hover { border-color: var(--sp-border-strong); color: var(--sp-text-primary); }
-.sp-asl-toggle:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
+.sp-asl-toggle:focus-visible { outline: var(--sp-focus-ring); outline-offset: 1px; }
 .sp-asl-caret { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid currentColor; transition: transform 0.15s; }
 .sp-asl-folded .sp-asl-caret { transform: rotate(-90deg); }
 .sp-asl-child > td { background: var(--sp-bg-page); font-size: var(--sp-font-size-sm); }
@@ -232,7 +232,7 @@
 .sp-page-link-disabled { opacity: 0.45; pointer-events: none; }
 .sp-as-pager-size select, .sp-agent-activity-more-link { min-height: 24px; }
 .sp-as-filter .sp-filter-chip-clear { width: 24px; height: 24px; }
-.sp-as-filter .sp-filter-chip-clear:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
+.sp-as-filter .sp-filter-chip-clear:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 @media (pointer: coarse) {
   .sp-as-pager .sp-page-link { height: 44px; }
   .sp-as-pager-size select { min-height: 44px; }

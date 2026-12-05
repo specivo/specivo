@@ -15,7 +15,7 @@
 .sp-aiu-issue-title:focus,
 .sp-aiu-issue-card-title:focus { outline: none; }
 .sp-aiu-issue-title:focus-visible,
-.sp-aiu-issue-card-title:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 4px; border-radius: 4px; }
+.sp-aiu-issue-card-title:focus-visible { outline: var(--sp-focus-ring); outline-offset: 4px; border-radius: 4px; }
 .sp-aiu-issue-scope { display: inline-flex; margin-bottom: var(--sp-space-md); }
 .sp-aiu-issue-notes { margin: 0 0 var(--sp-space-md); }
 .sp-aiu-issue-notes > span + span,
@@ -53,7 +53,7 @@
 }
 .sp-aiu-issue-pages { flex-wrap: wrap; gap: var(--sp-space-sm); margin-top: var(--sp-space-sm); padding-top: 0; }
 .sp-aiu-issue-pages:empty { display: none; }
-.sp-aiu-issue-pages a.sp-page-link:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 1px; }
+.sp-aiu-issue-pages a.sp-page-link:focus-visible { outline: var(--sp-focus-ring); outline-offset: 1px; }
 .sp-aiu-issue-sizes { margin-left: auto; }
 
 /* Sessions: one line per entry on wide screens; names and models never broken mid-word. */

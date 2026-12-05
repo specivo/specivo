@@ -75,7 +75,7 @@
   </div>
 
   <div class="analytics-stat-card">
-    <div class="analytics-stat-value" style="color:var(--sp-success)">{{ completed_issues }}</div>
+    <div class="analytics-stat-value" style="color: var(--sp-success-text)">{{ completed_issues }}</div>
     <div class="analytics-stat-label">{% trans %}Completed{% endtrans %}</div>
     {% if remaining_issues > 0 %}
     <div class="sp-sprint-stat-trend flat">{% trans count=remaining_issues %}%(count)s remaining{% endtrans %}</div>
@@ -96,7 +96,7 @@
 
   <div class="analytics-stat-card">
     {% if sprint.status == 'active' and days_left is not none %}
-    <div class="analytics-stat-value" style="color:var(--sp-accent)">{{ days_left }}<span style="font-size:var(--sp-font-size-lg);font-weight:500;color:var(--sp-text-muted);margin-left:2px">d</span></div>
+    <div class="analytics-stat-value" style="color: var(--sp-text-accent)">{{ days_left }}<span style="font-size:var(--sp-font-size-lg);font-weight:500;color:var(--sp-text-muted);margin-left:2px">d</span></div>
     <div class="analytics-stat-label">{% trans %}Days Remaining{% endtrans %}</div>
     {% if duration_days %}
     <div class="sp-sprint-stat-trend flat">{% trans count=duration_days %}of %(count)s day{% pluralize %}of %(count)s days{% endtrans %}</div>

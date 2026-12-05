@@ -9,7 +9,7 @@
 .project-card-name { font-weight: 600; font-size: var(--sp-font-size-md); display: flex; align-items: center; gap: var(--sp-space-sm); }
 .project-card-key { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); background: var(--sp-bg-input); padding: 2px 6px; border-radius: 3px; }
 .project-card-status { font-size: var(--sp-font-size-xs); padding: 2px 8px; border-radius: 10px; font-weight: 500; }
-.project-card-status.active { background: var(--sp-success-subtle); color: #15803D; }
+.project-card-status.active { background: var(--sp-success-subtle); color: var(--sp-success-text); }
 .project-card-status.closed { background: var(--sp-bg-input); color: var(--sp-text-muted); }
 .project-card-status.archived { background: var(--sp-bg-input); color: var(--sp-text-muted); }
 .project-card-desc { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); margin-bottom: var(--sp-space-lg); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -30,7 +30,7 @@
 .project-card-footer span { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
 .module-badges { display: flex; gap: var(--sp-space-xs); }
 .module-badge { font-size: 9px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 5px; border-radius: 3px; background: var(--sp-bg-input); color: var(--sp-text-muted); }
-.module-badge.enabled { background: var(--sp-accent-subtle); color: var(--sp-accent); }
+.module-badge.enabled { background: var(--sp-accent-subtle); color: var(--sp-text-accent); }
 .subprojects { border-top: 1px solid var(--sp-border); margin-top: var(--sp-space-md); padding-top: var(--sp-space-md); }
 .subprojects-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-space-sm); cursor: pointer; }
 .subprojects-label { font-size: var(--sp-font-size-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--sp-text-muted); display: flex; align-items: center; gap: var(--sp-space-xs); }
@@ -76,11 +76,11 @@
 .sp-webhook-pager { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-space-sm); padding: var(--sp-space-md) var(--sp-space-lg); font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
 .sp-webhook-status { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; font-size: var(--sp-font-size-xs); font-weight: 500; white-space: nowrap; }
 .sp-webhook-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; }
-.sp-webhook-status-pending { background: var(--sp-warning-subtle); color: var(--sp-warning); }
+.sp-webhook-status-pending { background: var(--sp-warning-subtle); color: var(--sp-warning-text); }
 .sp-webhook-status-pending::before { background: var(--sp-warning); }
-.sp-webhook-status-succeeded { background: var(--sp-success-subtle); color: var(--sp-success); }
+.sp-webhook-status-succeeded { background: var(--sp-success-subtle); color: var(--sp-success-text); }
 .sp-webhook-status-succeeded::before { background: var(--sp-success); }
-.sp-webhook-status-failed { background: var(--sp-danger-subtle); color: var(--sp-danger); }
+.sp-webhook-status-failed { background: var(--sp-danger-subtle); color: var(--sp-danger-text); }
 .sp-webhook-status-failed::before { background: var(--sp-danger); }
 
 /* Project settings — Repositories tab (list and log layout shared with the Webhooks tab) */
@@ -95,8 +95,8 @@
 .sp-repo-status { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; font-size: var(--sp-font-size-xs); font-weight: 500; white-space: nowrap; background: var(--sp-bg-muted); color: var(--sp-text-secondary); }
 .sp-repo-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .sp-repo-status-accepted { background: var(--sp-info-subtle); color: var(--sp-info); }
-.sp-repo-status-processed { background: var(--sp-success-subtle); color: var(--sp-success); }
-.sp-repo-status-failed { background: var(--sp-danger-subtle); color: var(--sp-danger); }
+.sp-repo-status-processed { background: var(--sp-success-subtle); color: var(--sp-success-text); }
+.sp-repo-status-failed { background: var(--sp-danger-subtle); color: var(--sp-danger-text); }
 
 /* Repository integrations: what a repository may change on issues */
 .sp-repo-options { border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); padding: var(--sp-space-md); margin: var(--sp-space-md) 0; min-width: 0; }
@@ -129,4 +129,4 @@
 .sp-branch-format { font-family: var(--sp-font-mono); }
 .sp-branch-types { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 0 var(--sp-space-md); }
 .sp-branch-actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-space-md); }
-.sp-branch-saved { font-size: var(--sp-font-size-sm); color: var(--sp-success); }
+.sp-branch-saved { font-size: var(--sp-font-size-sm); color: var(--sp-success-text); }

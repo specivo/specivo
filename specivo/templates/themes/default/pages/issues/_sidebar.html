@@ -2,8 +2,8 @@
 {% from "components/filter_combobox.html" import issue_combobox %}
 
 {# Sidebar label style helper #}
-{% set lbl = 'font-size: var(--sp-font-size-xs); color: var(--sp-accent); display: block; margin-bottom: var(--sp-space-xs); text-transform: uppercase; font-weight: 600; letter-spacing: 0.05em;' %}
-{% set sel = 'width: 100%; padding: var(--sp-space-xs) var(--sp-space-sm); border-radius: var(--sp-border-radius); border: 1px solid var(--sp-border); font-size: var(--sp-font-size-sm); background: var(--sp-bg-surface); color: var(--sp-text-primary);' %}
+{% set lbl = 'font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); display: block; margin-bottom: var(--sp-space-xs); text-transform: uppercase; font-weight: 600; letter-spacing: 0.05em;' %}
+{% set sel = 'width: 100%; padding: var(--sp-space-xs) var(--sp-space-sm); border-radius: var(--sp-border-radius); border:1px solid var(--sp-border-control); font-size: var(--sp-font-size-sm); background: var(--sp-bg-surface); color: var(--sp-text-primary);' %}
 
 {# For a visitor without an account the sidebar is the same facts as text.
    Every card below this branch exists to change something — the field editors,
@@ -59,7 +59,7 @@
     {% for rel in relations %}
     <div style="display:flex;align-items:baseline;gap:var(--sp-space-sm);font-size:var(--sp-font-size-sm);">
       <span style="color:var(--sp-text-muted);min-width:60px;">{{ rel.relation_type | replace('_', ' ') }}</span>
-      <a href="{{ base }}/issue/{{ rel.issue_to_key }}/" style="font-weight:600;color:var(--sp-accent);">{{ rel.issue_to_key }}</a>
+      <a href="{{ base }}/issue/{{ rel.issue_to_key }}/" style="font-weight:600;color: var(--sp-text-accent);">{{ rel.issue_to_key }}</a>
       {% if rel.issue_to_subject is defined and rel.issue_to_subject %}
       <span style="color:var(--sp-text-secondary);">{{ rel.issue_to_subject }}</span>
       {% endif %}
@@ -243,7 +243,7 @@
         <div style="flex:1;background: var(--sp-bg-muted, #e5e7eb); border-radius: var(--sp-radius-sm); height: 8px; overflow: hidden;">
           <div style="background: var(--sp-accent); height: 100%; width: {{ issue.done_ratio }}%; transition: width 0.3s;"></div>
         </div>
-        <select style="width: auto; padding: var(--sp-space-xs); border-radius: var(--sp-border-radius); border: 1px solid var(--sp-border); font-size: var(--sp-font-size-xs); background: var(--sp-bg-surface); color: var(--sp-text-primary);"
+        <select style="width: auto; padding: var(--sp-space-xs); border-radius: var(--sp-border-radius); border:1px solid var(--sp-border-control); font-size: var(--sp-font-size-xs); background: var(--sp-bg-surface); color: var(--sp-text-primary);"
                 @change="onSelectIntRequired('done_ratio', $event)">
           {% for pct in range(0, 101, 10) %}
           <option value="{{ pct }}" {{ 'selected' if issue.done_ratio == pct }}>{{ pct }}%</option>
@@ -307,10 +307,10 @@
       {% set m = (((value - (value | int)) * 60) | round | int) if value is not none else '' %}
       <div style="display:flex;gap:var(--sp-space-xs);align-items:stretch;">
         <input type="number" min="0" step="1" x-ref="{{ ref }}H" value="{{ h }}" placeholder="0" aria-label="{{ label }} ({% trans %}hours{% endtrans %})"
-               style="width:50px;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);font-family:var(--sp-font-mono);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
+               style="width:50px;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);font-family:var(--sp-font-mono);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
         <span style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);align-self:center;">h</span>
         <input type="number" min="0" max="59" step="1" x-ref="{{ ref }}M" value="{{ m }}" placeholder="0" aria-label="{{ label }} ({% trans %}minutes{% endtrans %})"
-               style="width:50px;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);font-family:var(--sp-font-mono);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
+               style="width:50px;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);font-family:var(--sp-font-mono);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
         <span style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);align-self:center;">m</span>
         <button style="padding:0 var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-xs);background:var(--sp-bg-surface);color:var(--sp-text-secondary);cursor:pointer;"
                 data-field="{{ field }}" data-ref="{{ ref }}" @click="saveHours($event)">{% trans %}Save{% endtrans %}</button>
@@ -368,7 +368,7 @@
         {% for rel in relations %}
         <div style="display:flex;align-items:baseline;gap:var(--sp-space-sm);font-size:var(--sp-font-size-sm);">
           <span style="color:var(--sp-text-muted);min-width:60px;">{{ rel.relation_type | replace('_', ' ') }}</span>
-          <a href="{{ base }}/issue/{{ rel.issue_to_key }}/" style="font-weight:600;color:var(--sp-accent);">{{ rel.issue_to_key }}</a>
+          <a href="{{ base }}/issue/{{ rel.issue_to_key }}/" style="font-weight:600;color: var(--sp-text-accent);">{{ rel.issue_to_key }}</a>
           {% if rel.issue_to_subject is defined and rel.issue_to_subject %}
           <span style="color:var(--sp-text-secondary);">{{ rel.issue_to_subject }}</span>
           {% endif %}

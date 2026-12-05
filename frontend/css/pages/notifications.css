@@ -23,7 +23,7 @@
 /* State tabs */
 .sp-notif-tabs { margin-bottom: var(--sp-space-lg); }
 .sp-notif-tabs .filter-tab { display: inline-flex; align-items: center; gap: 6px; }
-.sp-notif-tabs .filter-tab:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-notif-tabs .filter-tab:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 .sp-notif-tab-count {
   display: inline-block; min-width: 1.4em; padding: 0 6px;
   border-radius: 999px; background: var(--sp-bg-surface); color: var(--sp-text-primary);
@@ -48,7 +48,7 @@
 }
 .sp-notif-chip:hover { border-color: var(--sp-notif-color); color: var(--sp-text-primary); text-decoration: none; }
 .sp-notif-chip:focus-visible,
-.sp-notif-chip-clear:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-notif-chip-clear:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 .sp-notif-chip-icon {
   display: inline-flex; align-items: center; justify-content: center;
   width: 24px; height: 24px; border-radius: 50%;
@@ -87,11 +87,11 @@
 .sp-notif-bulk-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs); }
 .sp-notif-selected { margin-right: var(--sp-space-xs); font-size: var(--sp-font-size-sm); font-weight: 600; color: var(--sp-text-primary); }
 .sp-notif-select,
-.sp-notif-select-all input { width: 16px; height: 16px; margin: 0; accent-color: var(--sp-accent); cursor: pointer; }
+.sp-notif-select-all input { width: 16px; height: 16px; margin: 0; accent-color: var(--sp-accent-strong); cursor: pointer; }
 .sp-notif-select:focus-visible,
-.sp-notif-select-all input:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-notif-select-all input:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 
-.sp-notif-inbox-error { margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); color: var(--sp-danger); }
+.sp-notif-inbox-error { margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); color: var(--sp-danger-text); }
 .sp-notif-paged { margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); }
 
 /* The "new notifications" pill floats over the list, so showing it moves nothing. */
@@ -109,7 +109,7 @@
 }
 .sp-notif-new-pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--sp-accent); }
 .sp-notif-new-pill:hover { filter: brightness(1.15); }
-.sp-notif-new-pill:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; }
+.sp-notif-new-pill:focus-visible { outline: var(--sp-focus-ring); outline-offset: 3px; }
 
 /* Days */
 .sp-notif-day + .sp-notif-day { margin-top: var(--sp-space-xl); }
@@ -159,7 +159,7 @@
   white-space: normal; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.sp-notif-item-full .sp-notif-link:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; border-radius: 2px; }
+.sp-notif-item-full .sp-notif-link:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; border-radius: 2px; }
 /* The unread dot and its hidden "Unread:" text follow the item's state. */
 .sp-notif-item-full:not(.sp-notif-unread) .sp-notif-dot,
 .sp-notif-item-full:not(.sp-notif-unread) .sp-notif-unread-text { display: none; }
@@ -186,7 +186,7 @@
 /* Controls of every state are rendered; the item's state picks the ones shown. */
 .sp-notif-item-full .sp-notif-actions { flex-wrap: wrap; justify-content: flex-end; max-width: 15rem; }
 .sp-notif-item-full .sp-notif-action { white-space: nowrap; }
-.sp-notif-item-full .sp-notif-action:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-notif-item-full .sp-notif-action:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 .sp-notif-item-full:not(.sp-notif-unread) [data-notif-action="read"],
 .sp-notif-item-full.sp-notif-unread [data-notif-action="unread"],
 .sp-notif-item-full.sp-notif-done [data-notif-action="read"],

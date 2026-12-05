@@ -117,7 +117,7 @@ export function readTheme(el) {
         muted: cssVar(style, '--sp-text-secondary', '#4a4a5a'),
         border: cssVar(style, '--sp-border', '#e5e3dc'),
         surface: cssVar(style, '--sp-bg-elevated', '#ffffff'),
-        warning: cssVar(style, '--sp-warning', '#b45309'),
+        warning: cssVar(style, '--sp-warning-text', '#92400E'),
         font: cssVar(style, '--sp-font-body', 'system-ui, sans-serif'),
         palette: DEFAULT_PALETTE.map((fallback, i) => cssVar(style, `--sp-chart-${i + 1}`, fallback)),
     };

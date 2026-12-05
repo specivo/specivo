@@ -24,7 +24,7 @@
   font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); line-height: 1.6;
 }
 .sp-hr-warn { font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); margin-top: var(--sp-space-sm); }
-.sp-hr-error { color: var(--sp-danger); font-size: var(--sp-font-size-sm); margin-bottom: var(--sp-space-md); }
+.sp-hr-error { color: var(--sp-danger-text); font-size: var(--sp-font-size-sm); margin-bottom: var(--sp-space-md); }
 .sp-hr-empty { text-align: center; padding: var(--sp-space-xl); color: var(--sp-text-muted); }
 .sp-hr-actions { display: flex; gap: var(--sp-space-xs); flex-wrap: wrap; }
 .sp-hr-muted { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }

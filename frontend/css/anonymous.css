@@ -26,7 +26,7 @@
     flex-shrink: 0;
     width: 16px;
     height: 16px;
-    color: var(--sp-accent);
+    color: var(--sp-text-accent);
 }
 
 .sp-anon-banner-action {

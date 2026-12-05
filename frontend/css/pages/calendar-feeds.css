@@ -1,5 +1,5 @@
 /* My account, Calendar feeds (/my/calendar-feeds/): the one-time address panel, the feed list and
-   the "New feed" form. Secondary text uses --sp-text-secondary (--sp-text-muted is below AA). */
+   the "New feed" form. Secondary text uses --sp-text-secondary. */
 
 .sp-calfeed-page { max-width: 60rem; }
 .sp-calfeed-intro {
@@ -22,7 +22,7 @@
   font-size: var(--sp-font-size-lg); font-weight: 600; overflow-wrap: anywhere;
 }
 .sp-calfeed-reveal-title:focus { outline: none; }
-.sp-calfeed-reveal-title:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
+.sp-calfeed-reveal-title:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 .sp-calfeed-reveal-lead {
   max-width: 44rem; margin: 0 0 var(--sp-space-lg);
   font-size: var(--sp-font-size-sm); line-height: 1.6; color: var(--sp-text-secondary);
@@ -66,7 +66,7 @@
   overflow-wrap: anywhere;
 }
 .sp-calfeed-scope { margin: 2px 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
-/* The link token is below AA at this size: the project key reads as primary text, underlined. */
+/* The project key reads as primary text, underlined. */
 .sp-calfeed-scope a { color: var(--sp-text-primary); text-decoration: underline; }
 .sp-calfeed-meta {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
@@ -93,12 +93,12 @@
   display: flex; gap: var(--sp-space-sm); align-items: flex-start;
   padding: var(--sp-space-xs) 0; cursor: pointer; font-size: var(--sp-font-size-sm);
 }
-.sp-calfeed-choice input { flex: none; margin-top: 0.25em; width: 1rem; height: 1rem; accent-color: var(--sp-text-link); }
+.sp-calfeed-choice input { flex: none; margin-top: 0.25em; width: 1rem; height: 1rem; accent-color: var(--sp-accent-strong); }
 .sp-calfeed-choice-title { display: block; color: var(--sp-text-primary); }
 .sp-calfeed-choice-hint { display: block; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
 .sp-calfeed-checks { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs) var(--sp-space-xl); }
 .sp-calfeed-check { display: inline-flex; gap: var(--sp-space-sm); align-items: center; padding: var(--sp-space-xs) 0; font-size: var(--sp-font-size-sm); cursor: pointer; }
-.sp-calfeed-check input { width: 1rem; height: 1rem; accent-color: var(--sp-text-link); }
+.sp-calfeed-check input { width: 1rem; height: 1rem; accent-color: var(--sp-accent-strong); }
 
 .sp-calfeed-subscribe svg { width: 16px; height: 16px; }
 

@@ -24,9 +24,9 @@
     {%- elif line.startswith('@@') -%}
     <div style="color:var(--sp-info);background:var(--sp-info-subtle);padding:2px var(--sp-space-sm);margin:var(--sp-space-xs) 0;border-radius:3px;">{{ line }}</div>
     {%- elif line.startswith('+') -%}
-    <div style="color:var(--sp-success);background:var(--sp-success-subtle);padding:1px var(--sp-space-sm);">{{ line }}</div>
+    <div style="color: var(--sp-success-text);background:var(--sp-success-subtle);padding:1px var(--sp-space-sm);">{{ line }}</div>
     {%- elif line.startswith('-') -%}
-    <div style="color:var(--sp-danger);background:var(--sp-danger-subtle);padding:1px var(--sp-space-sm);">{{ line }}</div>
+    <div style="color: var(--sp-danger-text);background:var(--sp-danger-subtle);padding:1px var(--sp-space-sm);">{{ line }}</div>
     {%- else -%}
     <div style="padding:1px var(--sp-space-sm);">{{ line }}</div>
     {%- endif -%}
@@ -39,13 +39,13 @@
 
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-space-xl);">
   <div>
-    <h3 style="font-size:var(--sp-font-size-md);font-weight:600;margin-bottom:var(--sp-space-md);color:var(--sp-danger);">{% trans num=prev_num %}Version #%(num)s{% endtrans %} <span style="font-weight:400;font-size:var(--sp-font-size-sm);">{% trans %}(before){% endtrans %}</span></h3>
+    <h3 style="font-size:var(--sp-font-size-md);font-weight:600;margin-bottom:var(--sp-space-md);color: var(--sp-danger-text);">{% trans num=prev_num %}Version #%(num)s{% endtrans %} <span style="font-weight:400;font-size:var(--sp-font-size-sm);">{% trans %}(before){% endtrans %}</span></h3>
     <div class="card" style="padding:var(--sp-space-lg);">
       <div class="prose" style="font-size:var(--sp-font-size-sm);">{{ old_text | wiki_markdown(project.key) if old_text else '<em style="color:var(--sp-text-muted);">' ~ _('Empty') ~ '</em>' }}</div>
     </div>
   </div>
   <div>
-    <h3 style="font-size:var(--sp-font-size-md);font-weight:600;margin-bottom:var(--sp-space-md);color:var(--sp-success);">{% trans num=selected_num or "?" %}Version #%(num)s{% endtrans %} <span style="font-weight:400;font-size:var(--sp-font-size-sm);">{% trans %}(after){% endtrans %}</span></h3>
+    <h3 style="font-size:var(--sp-font-size-md);font-weight:600;margin-bottom:var(--sp-space-md);color: var(--sp-success-text);">{% trans num=selected_num or "?" %}Version #%(num)s{% endtrans %} <span style="font-weight:400;font-size:var(--sp-font-size-sm);">{% trans %}(after){% endtrans %}</span></h3>
     <div class="card" style="padding:var(--sp-space-lg);">
       <div class="prose" style="font-size:var(--sp-font-size-sm);">{{ new_text | wiki_markdown(project.key) if new_text else '<em style="color:var(--sp-text-muted);">' ~ _('Empty') ~ '</em>' }}</div>
     </div>
@@ -82,12 +82,12 @@
             <div style="display:flex;align-items:center;gap:var(--sp-space-sm);">
               {% if v.journal_id %}
               <input type="checkbox" name="compare" value="{{ v.journal_id }}" style="margin:0;">
-              <a href="{{ base }}/issue/{{ issue.display_key }}/versions/{{ v.journal_id }}/" style="color:var(--sp-accent);font-weight:600;">#{{ v.num }}</a>
+              <a href="{{ base }}/issue/{{ issue.display_key }}/versions/{{ v.journal_id }}/" style="color: var(--sp-text-accent);font-weight:600;">#{{ v.num }}</a>
               {% else %}
               <span style="color:var(--sp-text-muted);font-weight:600;">#{{ v.num }}</span>
               {% endif %}
               {% if v.is_current %}
-              <span style="background:var(--sp-accent-subtle);color:var(--sp-accent);font-size:var(--sp-font-size-xs);font-weight:600;padding:1px 8px;border-radius:10px;border:1px solid var(--sp-accent);">{% trans %}Current{% endtrans %}</span>
+              <span style="background:var(--sp-accent-subtle);color: var(--sp-text-accent);font-size:var(--sp-font-size-xs);font-weight:600;padding:1px 8px;border-radius:10px;border:1px solid var(--sp-accent);">{% trans %}Current{% endtrans %}</span>
               {% elif v.get('is_synthetic') %}
               <span style="background:var(--sp-bg-input);color:var(--sp-text-muted);font-size:var(--sp-font-size-xs);font-weight:500;padding:1px 8px;border-radius:10px;">{% trans %}Original{% endtrans %}</span>
               {% endif %}
@@ -103,7 +103,7 @@
           <td style="color:var(--sp-text-muted);">{% if v.get('is_synthetic') %}{% trans %}Initial description{% endtrans %}{% endif %}</td>
           <td>
             {% if v.journal_id %}
-            <a href="{{ base }}/issue/{{ issue.display_key }}/versions/{{ v.journal_id }}/" style="color:var(--sp-accent);">{% trans %}View{% endtrans %}</a>
+            <a href="{{ base }}/issue/{{ issue.display_key }}/versions/{{ v.journal_id }}/" style="color: var(--sp-text-accent);">{% trans %}View{% endtrans %}</a>
             {% if not v.is_current %}
             <form method="POST" action="{{ base }}/issue/{{ issue.display_key }}/versions/{{ v.journal_id }}/restore/" style="display:inline;margin-left:var(--sp-space-sm);">
               <button type="submit" style="background:none;border:none;color:var(--sp-text-secondary);cursor:pointer;font-size:inherit;font-family:inherit;padding:0;" data-confirm="{{ _('Restore this version of the description?') }}">{% trans %}Restore{% endtrans %}</button>

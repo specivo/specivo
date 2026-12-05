@@ -1,12 +1,12 @@
 /* Calendar pages: the month grid and the week (pages/calendar/_month.html, _week.html, _daylist.html).
 
-   The grid keeps the agenda's voice: day numerals in the display serif, today on the accent's
+   The grid keeps the agenda's voice: day numerals in the display face, today on the accent's
    warm chip, and one continuous ribbon per multi-day item (a sprint, an issue's start-to-due span)
    running across the cells of a week row, its start capped in the kind's colour. Each cell draws
    its own part of the ribbon; the first part in a row carries the title, which runs over the next
    cells (sp-cal-span-N says how many).
 
-   Text colours: --sp-text-primary and --sp-text-secondary only (--sp-text-muted is below AA).
+   Text colours: --sp-text-primary and --sp-text-secondary. The tints are tokens (tokens.css).
    Days outside the month sit on --sp-bg-page with --sp-text-secondary numerals (about 8:1).
    The ribbon fills are light tints; their text is --sp-text-primary (12:1 or better on each).
 
@@ -16,10 +16,7 @@
 .sp-calendar {
   --sp-cal-cell-pad: 4px;
   --sp-cal-lane: 1.45rem;
-  --sp-cal-due-tint: #fbeceb; --sp-cal-start-tint: #e9effc; --sp-cal-version-tint: #f1ebfc;
-  --sp-cal-sprint-tint: #f6eedb; --sp-cal-recurring-tint: #e3f2f5; --sp-cal-span-tint: #edf0f5;
   --sp-cal-out-bg: var(--sp-bg-page);
-  --sp-cal-dot-bg: var(--sp-text-secondary); --sp-cal-dot-text: #ffffff;
 }
 
 /* ---- Month ------------------------------------------------------------------------------- */

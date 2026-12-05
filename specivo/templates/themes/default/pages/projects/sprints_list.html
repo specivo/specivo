@@ -56,15 +56,15 @@
         <span class="sprint-list-stat-label">{% trans %}Issues{% endtrans %}</span>
       </div>
       <div class="sprint-list-stat">
-        <span class="sprint-list-stat-value" style="color:var(--sp-success)">{{ counts.get('completed', 0) }}</span>
+        <span class="sprint-list-stat-value" style="color: var(--sp-success-text)">{{ counts.get('completed', 0) }}</span>
         <span class="sprint-list-stat-label">{% trans %}Done{% endtrans %}</span>
       </div>
       <div class="sprint-list-stat">
-        <span class="sprint-list-stat-value" style="color:var(--sp-warning)">{{ counts.get('remaining', 0) }}</span>
+        <span class="sprint-list-stat-value" style="color: var(--sp-warning-text)">{{ counts.get('remaining', 0) }}</span>
         <span class="sprint-list-stat-label">{% trans %}Remaining{% endtrans %}</span>
       </div>
       <div class="sprint-list-stat">
-        <span class="sprint-list-stat-value" style="color:var(--sp-accent)">{{ counts.get('completed', 0) }}</span>
+        <span class="sprint-list-stat-value" style="color: var(--sp-text-accent)">{{ counts.get('completed', 0) }}</span>
         <span class="sprint-list-stat-label">{% trans %}Velocity{% endtrans %}</span>
       </div>
     </div>
@@ -143,7 +143,7 @@
         <span class="sprint-list-stat-label">{% trans %}Committed{% endtrans %}</span>
       </div>
       <div class="sprint-list-stat">
-        <span class="sprint-list-stat-value" style="color:var(--sp-success)">{{ counts.get('completed', 0) }}</span>
+        <span class="sprint-list-stat-value" style="color: var(--sp-success-text)">{{ counts.get('completed', 0) }}</span>
         <span class="sprint-list-stat-label">{% trans %}Completed{% endtrans %}</span>
       </div>
     </div>
@@ -153,7 +153,7 @@
       <div class="sprint-list-progress-bar"><div class="sprint-list-progress-fill" style="width:{{ pct }}%;background:{% if pct >= 90 %}var(--sp-success){% elif pct >= 70 %}var(--sp-accent){% else %}var(--sp-warning){% endif %}"></div></div>
       <div style="display:flex;justify-content:space-between;align-items:center">
         <span class="sprint-list-progress-text">{% trans pct=pct %}%(pct)s%% complete{% endtrans %}</span>
-        <a href="{{ base }}/projects/{{ project.key }}/sprints/analytics/" style="display:inline-flex;align-items:center;gap:var(--sp-space-xs);font-size:var(--sp-font-size-xs);color:var(--sp-accent);font-weight:600;text-decoration:none">
+        <a href="{{ base }}/projects/{{ project.key }}/sprints/analytics/" style="display:inline-flex;align-items:center;gap:var(--sp-space-xs);font-size:var(--sp-font-size-xs);color: var(--sp-text-accent);font-weight:600;text-decoration:none">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
           {% trans count=counts.get('completed', 0) %}%(count)s velocity{% endtrans %}
         </a>
@@ -194,20 +194,20 @@
           data-hx-reload>
       <div style="margin:var(--sp-space-lg) 0">
         <label style="font-size:var(--sp-font-size-xs);font-weight:600;color:var(--sp-text-secondary);display:block;margin-bottom:var(--sp-space-xs)">{% trans %}Name{% endtrans %}</label>
-        <input type="text" name="name" required placeholder="{{ _('Sprint 7 — Feature Name') }}" style="width:100%;padding:8px 12px;border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-sm)">
+        <input type="text" name="name" required placeholder="{{ _('Sprint 7 — Feature Name') }}" style="width:100%;padding:8px 12px;border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-sm)">
       </div>
       <div style="margin-bottom:var(--sp-space-lg)">
         <label style="font-size:var(--sp-font-size-xs);font-weight:600;color:var(--sp-text-secondary);display:block;margin-bottom:var(--sp-space-xs)">{% trans %}Goal (optional){% endtrans %}</label>
-        <textarea name="goal" placeholder="{{ _('What should this sprint accomplish?') }}" style="width:100%;padding:8px 12px;border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-sm);min-height:60px;resize:vertical"></textarea>
+        <textarea name="goal" placeholder="{{ _('What should this sprint accomplish?') }}" style="width:100%;padding:8px 12px;border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-sm);min-height:60px;resize:vertical"></textarea>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-space-lg);margin-bottom:var(--sp-space-lg)">
         <div>
           <label style="font-size:var(--sp-font-size-xs);font-weight:600;color:var(--sp-text-secondary);display:block;margin-bottom:var(--sp-space-xs)">{% trans %}Start Date{% endtrans %}</label>
-          <input type="date" name="start_date" style="width:100%;padding:8px 12px;border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-sm)">
+          <input type="date" name="start_date" style="width:100%;padding:8px 12px;border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-sm)">
         </div>
         <div>
           <label style="font-size:var(--sp-font-size-xs);font-weight:600;color:var(--sp-text-secondary);display:block;margin-bottom:var(--sp-space-xs)">{% trans %}End Date{% endtrans %}</label>
-          <input type="date" name="end_date" style="width:100%;padding:8px 12px;border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-sm)">
+          <input type="date" name="end_date" style="width:100%;padding:8px 12px;border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-sm)">
         </div>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:var(--sp-space-sm)">
