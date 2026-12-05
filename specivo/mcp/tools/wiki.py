@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
 from specivo.mcp import untrusted
-from specivo.mcp.tools._common import _extract_section, _get_project, _log_tool, _require_permission, _wiki_svc
+from specivo.mcp.tools._common import _get_project, _log_tool, _matched_text_lines, _require_permission, _wiki_svc
 from specivo.mcp.tools.links import _link_lines
 from specivo.mcp.tools.tags import _add_tags, _clean_tag_names
 from specivo.mcp.untrusted import one_line
@@ -50,14 +50,7 @@ async def _read_wiki(
 
 def _page_lines(text: str, search: str | None) -> list[str]:
     """The page text (or the section matching *search*) as a content block, after a heading line."""
-    shown, heading = text, "Content:"
-    if search and text:
-        section = _extract_section(text, search)
-        if section is not None:
-            shown, heading = section, f"Content (section matching '{one_line(search)}'):"
-        else:
-            heading = f"Content ('{one_line(search)}' not found in text):"
-    return ["", heading, *(untrusted.content(shown, "wiki page") or ["(empty)"])]
+    return _matched_text_lines(text, search, "Content", "wiki page")
 
 
 async def _list_wiki_pages(

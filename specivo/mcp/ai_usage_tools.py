@@ -97,12 +97,12 @@ def _where(entry: AiUsageEntry, refs: EntryReferences) -> str:
 
 def _login(refs: EntryReferences, user_id: int) -> str:
     user = refs.users.get(user_id)
-    return user.login if user is not None else f"#{user_id}"
+    return one_line(user.login) if user is not None else f"#{user_id}"
 
 
 def _session(entry: AiUsageEntry, viewer: User) -> str | None:
     """The agent session id of *entry*, for its owner only (it is the owner's client session)."""
-    return entry.external_session_id if entry.user_id == viewer.id else None
+    return one_line(entry.external_session_id) or None if entry.user_id == viewer.id else None
 
 
 #: Active spans listed on one entry's details; the rest are counted.
@@ -147,7 +147,7 @@ def _line(entry: AiUsageEntry, refs: EntryReferences, viewer: User) -> str:
         f"marginal={_money(entry.marginal)} api_equivalent={_money(entry.api_equivalent)} source={entry.source}"
         f" payer={entry.payer}"
         + (f" session={session_id}" if (session_id := _session(entry, viewer)) else "")
-        + (f" profile={entry.profile}" if entry.profile else "")
+        + (f" profile={one_line(entry.profile)}" if entry.profile else "")
         + (f" active={active}" if (active := _active(entry)) else "")
         + (f" [{', '.join(flags)}]" if flags else "")
     )
@@ -176,8 +176,13 @@ def _details(entry: AiUsageEntry, refs: EntryReferences, viewer: User) -> str:
         f"Logged by: {_login(refs, entry.reporter_user_id)}"
         + (f" with API key #{entry.reporter_api_key_id}" if entry.reporter_api_key_id else "")
         + f", source {entry.source}"
-        + (f", client {entry.client_name} {entry.client_version or ''}".rstrip() if entry.client_name else ""),
-        f"Tool: {one_line(entry.tool_slug)}  Provider: {entry.provider or '-'}  Model: {one_line(entry.model)}",
+        + (
+            f", client {one_line(entry.client_name)} {one_line(entry.client_version)}".rstrip()
+            if entry.client_name
+            else ""
+        ),
+        f"Tool: {one_line(entry.tool_slug)}  Provider: {one_line(entry.provider) or '-'}  "
+        f"Model: {one_line(entry.model)}",
         f"Date: {entry.usage_date.isoformat()} (UTC day)"
         + (f", {entry.started_at.isoformat()}" if entry.started_at else "")
         + (f" to {entry.ended_at.isoformat()}" if entry.ended_at else ""),
@@ -186,10 +191,10 @@ def _details(entry: AiUsageEntry, refs: EntryReferences, viewer: User) -> str:
     ]
     session_id = _session(entry, viewer)
     if session_id:
-        parent = entry.parent_session_id if entry.user_id == viewer.id else None
+        parent = one_line(entry.parent_session_id) if entry.user_id == viewer.id else None
         lines.insert(3, f"Session: {session_id}" + (f" (parent {parent})" if parent else ""))
     run = "unattended (nobody in the loop)" if entry.unattended else "attended"
-    lines.append(f"Run: {run}" + (f"  Profile: {entry.profile}" if entry.profile else ""))
+    lines.append(f"Run: {run}" + (f"  Profile: {one_line(entry.profile)}" if entry.profile else ""))
     lines.extend(_active_lines(entry))
     long = " ".join(f"{k}={v}" for k, v in entry.long_context_tokens().items() if v)
     if long:

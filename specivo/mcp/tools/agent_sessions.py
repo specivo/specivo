@@ -82,13 +82,13 @@ async def _issue_key(session: AsyncSession, issue_id: int | None) -> str:
 
 
 async def _describe(session: AsyncSession, user: User, agent_session: AgentSession) -> str:
-    client = " ".join(part for part in (agent_session.client_name, agent_session.client_version) if part)
+    client = one_line(" ".join(part for part in (agent_session.client_name, agent_session.client_version) if part))
     lines = [
         f"id: {agent_session.id}",
         f"client: {client or '(unknown)'}",
-        f"client_type: {agent_session.client_type or '(unknown)'}",
-        f"external_session_id: {agent_session.external_session_id or '(none)'}",
-        f"parent_external_session_id: {agent_session.parent_external_session_id or '(none)'}",
+        f"client_type: {one_line(agent_session.client_type) or '(unknown)'}",
+        f"external_session_id: {one_line(agent_session.external_session_id) or '(none)'}",
+        f"parent_external_session_id: {one_line(agent_session.parent_external_session_id) or '(none)'}",
         f"parent_session_id: {agent_session.parent_session_id or '(not linked)'}",
         f"issue: {await _issue_key(session, agent_session.issue_id)}",
         f"started_at: {agent_session.started_at.isoformat()}",

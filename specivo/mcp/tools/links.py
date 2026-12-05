@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -110,7 +111,7 @@ async def _suggestion_lines(session: AsyncSession, user: User, root: tuple[str, 
 GET_LINKS_FORMATS = ("json", "compact")
 
 
-def _one_line_titles[G](graph: G) -> G:
+def _one_line_in_place[G](graph: G) -> G:
     """*graph* (a link graph or a path) with every ref, title and status on one line, for the compact lines.
 
     Refs too: the ref of a tag or a metadata value holds the name people gave it.
@@ -127,6 +128,18 @@ def _one_line_titles[G](graph: G) -> G:
     return graph
 
 
+def _agent_json(data: dict[str, Any]) -> str:
+    """A link graph or path as JSON for an agent: names on one line, no mention passages.
+
+    A passage is a piece of the prose that mentions a concept; JSON answers carry
+    names and refs only, so the passage stays out (the web page shows it).
+    """
+    path = data.get("path")
+    for edge in [*data.get("edges", []), *((path or {}).get("edges", []))]:
+        edge.pop("passage", None)
+    return json.dumps(one_line_strings(data), ensure_ascii=False, indent=1)
+
+
 async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
     session: AsyncSession,
     user: User,
@@ -140,7 +153,6 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
     format: str = "json",
     include_suggestions: bool = False,
 ) -> str:
-    import json
 
     from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
     from specivo.services.entity_link_concepts import KIND_MENTIONS, NODE_CONCEPT
@@ -167,8 +179,8 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
         path = await find_path(session, user, root, goal, types=path_types)
         await _log_tool(session, user, event, "get_links", {"ref": ref, "to": to})
         if format == "compact":
-            return compact_path(_one_line_titles(path))
-        return json.dumps(one_line_strings(path.as_dict()), ensure_ascii=False, indent=1)
+            return compact_path(_one_line_in_place(path))
+        return _agent_json(path.as_dict())
     # ``concept`` names the node type; its edges are ``mentions``.
     kinds: list[str] | None = [KIND_MENTIONS if t == NODE_CONCEPT else t for t in types] if types else None
     if include_suggestions:
@@ -190,8 +202,8 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
         cap_nodes(await apply_filter(session, user, graph, flt), limit)
     await _log_tool(session, user, event, "get_links", {"ref": ref, "direction": direction})
     if format == "compact":
-        return compact_graph(_one_line_titles(graph))
-    return json.dumps(one_line_strings(graph.as_dict()), ensure_ascii=False, indent=1)
+        return compact_graph(_one_line_in_place(graph))
+    return _agent_json(graph.as_dict())
 
 
 async def _link_suggestion(
@@ -237,7 +249,6 @@ def _since(text: str | None) -> datetime | None:
 
 async def _resolve_refs(session: AsyncSession, user: User, refs: list[str], since: str | None = None) -> str:
     """JSON: per ref, whether *user* may open it now, its page, when it changed and whether after *since*."""
-    import json
 
     from specivo.services.ref_resolution import resolve_refs
 

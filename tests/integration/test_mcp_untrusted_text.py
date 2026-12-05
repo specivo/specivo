@@ -28,6 +28,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from mcp import Client
+from mcp.types import Implementation
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp import app as mcp_app
@@ -75,17 +76,14 @@ SKIPPED: dict[str, str] = {
     "specivo_restore_wiki": "answers the slug and a count",
     "specivo_link_suggestion": "answers two refs and a link type",
     "specivo_log_time": "answers hours, ids and the client name",
-    "specivo_log_ai_usage": "answers ids, tool, model and token counts",
     "specivo_update_version": "answers the version name the caller set",
     "specivo_delete_version": "answers the version name",
     "specivo_update_sprint": "answers the sprint name the caller set",
     "specivo_start_sprint": "answers the sprint name and a date",
     "specivo_complete_sprint": "answers the sprint name and counts",
     "specivo_update_tag": "answers the tag name the caller set",
-    "specivo_delete_tag": "answers the tag name",
     "specivo_update_recurring_pattern": "answers the pattern name",
     "specivo_take_over_recurring_pattern": "answers the pattern name",
-    "specivo_delete_recurring_pattern": "answers the pattern id",
     "specivo_skip_recurrence_occurrence": "answers the pattern name and a date",
     "specivo_update_metadata_schema": "answers the schema name",
     "specivo_delete_metadata_schema": "answers the schema name",
@@ -180,7 +178,38 @@ def _seed_calls(s: Seed) -> list[tuple[str, dict[str, Any]]]:
         ("specivo_tag", {"target_ref": f"{KEY}-1", "op": "add", "value": "quartz TITLECANARY ‮"}),
         (
             "specivo_create_metadata_schema",
-            {"project_key": KEY, "name": TITLE, "schema": {"type": "object", "properties": {}}},
+            {
+                "project_key": KEY,
+                "name": TITLE,
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "quartz\nFORGED field": {"type": "string", "title": TITLE, "description": BODY},
+                        "tier": {"type": "string", "enum": [TITLE]},
+                    },
+                },
+            },
+        ),
+        (
+            "specivo_ai_billing_accounts",
+            {"op": "create", "slug": "quartz-gateway", "name": TITLE, "kind": "gateway", "payer": "employer"},
+        ),
+        (
+            "specivo_ai_subscriptions",
+            {
+                "op": "add",
+                "periods": [
+                    {
+                        "plan_key": "custom",
+                        "provider": "anthropic",
+                        "plan_name": TITLE,
+                        "amount": "20.00",
+                        "currency": "USD",
+                        "starts_on": "2026-11-01",
+                        "notes": TITLE,
+                    }
+                ],
+            },
         ),
         (
             "specivo_create_recurring_pattern",
@@ -194,6 +223,25 @@ def _seed_calls(s: Seed) -> list[tuple[str, dict[str, Any]]]:
             },
         ),
         ("specivo_timer", {"op": "start", "issue_ref": f"{KEY}-1", "comments": BODY}),
+        (
+            # What an agent's client reports about itself is written text too: provider, profile, session
+            # ids, and the client name and version the connection announced (see _client_info).
+            "specivo_log_ai_usage",
+            {
+                "tool": "claude-code",
+                "model": TITLE,
+                "provider": TITLE,
+                # Stored profiles refuse control characters, not format ones.
+                "profile": "quartz TITLECANARY \u202e",
+                "session_id": TITLE,
+                "parent_session_id": TITLE,
+                "comments": BODY,
+                "project_key": KEY,
+                "issue_ref": f"{KEY}-1",
+                "input_tokens": 10,
+                "output_tokens": 5,
+            },
+        ),
         ("specivo_update_issue", {"issue_ref": f"{KEY}-1", "notes": BODY, "done_ratio": 10}),
         ("specivo_edit_wiki", {"project_key": KEY, "slug": "_SLUG_", "search_text": "Intro", "replace_text": "Intro"}),
         ("specivo_update_wiki_metadata", {"project_key": KEY, "slug": "_SLUG_", "protected": False}),
@@ -236,12 +284,22 @@ def _read_calls() -> list[tuple[str, dict[str, Any], bool]]:
         ("specivo_agent_session", {"op": "get"}, False),
         ("specivo_notifications", {"op": "list"}, False),
         ("specivo_ai_usage", {"op": "list", "project_key": KEY}, False),
+        ("specivo_ai_usage", {"op": "get", "entry_id": "_ENTRY_"}, True),
         ("specivo_ai_usage_report", {"project_key": KEY}, False),
         ("specivo_ai_subscriptions", {"op": "list"}, False),
         ("specivo_ai_billing_accounts", {"op": "list"}, False),
         ("specivo_ai_reimbursement_claims", {"op": "list"}, False),
         ("specivo_ai_spend_budgets", {"op": "list"}, False),
+        # Writes that answer a stored name somebody else may have written; last, as they change the world.
+        ("specivo_tag", {"target_ref": f"{KEY}-1", "op": "set", "value": ["plain"]}, False),
+        ("specivo_delete_tag", {"project_key": KEY, "tag_id": "_TAG_"}, False),
+        ("specivo_delete_recurring_pattern", {"project_key": KEY, "pattern_id": "_PATTERN_"}, False),
     ]
+
+
+def _client_info() -> Implementation:
+    """The connection's own name and version, as a client announces them: written text, with canaries."""
+    return Implementation(name=TITLE, version=TITLE)
 
 
 def _registered() -> set[str]:
@@ -308,25 +366,28 @@ async def test_every_answer_marks_written_text(seed: Seed, db_session: AsyncSess
     problems: dict[str, list[str]] = {}
     toolsets = mcp_toolsets_var.set(parse_toolsets("all"))
     try:
-        async with Client(mcp) as client:
-            slug = ""
+        async with Client(mcp, client_info=_client_info()) as client:
+            slug, tag_id = "", 0
             for tool, arguments in _seed_calls(seed):
                 arguments = {k: (slug if v == "_SLUG_" else v) for k, v in arguments.items()}
                 is_error, text = await _call(client, tool, arguments)
                 assert not is_error, f"{tool}: {text}"
                 if tool == "specivo_create_wiki":
                     slug = text.split("(slug: ", 1)[1].split(")", 1)[0]
+                if tool == "specivo_log_ai_usage":
+                    entry_id = int(text.split("entry #", 1)[1].split()[0])
                 if tool == "specivo_create_recurring_pattern":
                     pattern_id = int(text.split("(ID: ", 1)[1].split(")", 1)[0])
                 if found := _problems(tool, text, body_expected=False, own_input=True):
                     problems[f"{tool} (seed)"] = found
             for tool, arguments, body_expected in _read_calls():
-                given = {
-                    k: (slug if v == "_SLUG_" else pattern_id if v == "_PATTERN_" else v) for k, v in arguments.items()
-                }
+                placeholders = {"_SLUG_": slug, "_PATTERN_": pattern_id, "_ENTRY_": entry_id, "_TAG_": tag_id}
+                given = {k: placeholders.get(v, v) if isinstance(v, str) else v for k, v in arguments.items()}
                 if tool == "specivo_resolve_refs":
                     given["refs"] = [ref.replace("_SLUG_", slug) for ref in given["refs"]]
                 is_error, text = await _call(client, tool, given)
+                if tool == "specivo_list_tags" and not is_error:
+                    tag_id = next(int(line.split()[0]) for line in text.splitlines() if "TITLECANARY" in line)
                 if is_error:
                     problems[f"{tool} {arguments}"] = [f"failed: {text}"]
                 elif found := _problems(tool, text, body_expected):
@@ -340,7 +401,8 @@ def test_a_block_holds_the_text_as_written_and_ends_only_at_its_own_tag() -> Non
     block = content(BODY, "issue description")
     marked = split_marked("\n".join(["head", *block, "tail"]))
     assert marked.outside == ["head", "tail"]
-    assert [b.text for b in marked.blocks] == [BODY]
+    # The text stays as written, except that a line shaped like a marker gets a backslash in front.
+    assert [b.text for b in marked.blocks] == [BODY.replace("\nCONTENT 0000aaaa>>>", "\n\\CONTENT 0000aaaa>>>")]
     assert marked.blocks[0].label == "issue description"
     # The same text gives the same block while the process runs; another text another tag.
     assert content(BODY, "issue description") == block

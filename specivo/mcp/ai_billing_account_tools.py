@@ -93,7 +93,7 @@ def _share(value: object) -> str | None:
 
 
 def _line(account: AiBillingAccount, owner_login: str | None, subscription_ids: Sequence[int]) -> str:
-    whose = "instance" if account.owner_user_id is None else (owner_login or f"user {account.owner_user_id}")
+    whose = "instance" if account.owner_user_id is None else (one_line(owner_login) or f"user {account.owner_user_id}")
     parts = [
         f"#{account.id} {one_line(account.name)} [{one_line(account.slug)}] {account.kind}, {whose}",
         f"payer {account.payer}",
@@ -101,8 +101,8 @@ def _line(account: AiBillingAccount, owner_login: str | None, subscription_ids: 
     share = share_text(account.reimburse_share)
     if share is not None:
         parts.append(f"reimbursed {share}")
-    parts.append(f"routes: {' '.join(account.route_patterns) if account.route_patterns else 'none'}")
-    parts.append(f"tools: {', '.join(account.tool_slugs) if account.tool_slugs else 'every tool'}")
+    parts.append(f"routes: {' '.join(map(one_line, account.route_patterns)) if account.route_patterns else 'none'}")
+    parts.append(f"tools: {', '.join(map(one_line, account.tool_slugs)) if account.tool_slugs else 'every tool'}")
     if account.default_cost_type:
         parts.append(f"default cost type {account.default_cost_type}")
     if subscription_ids:

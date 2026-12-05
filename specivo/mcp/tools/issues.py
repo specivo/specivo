@@ -14,11 +14,11 @@ from specivo.core.exceptions import (
 )
 from specivo.mcp.client_context import mcp_api_key_id_var, record_working_issue
 from specivo.mcp.tools._common import (
-    _extract_section,
     _get_project,
     _issue_svc,
     _journal_svc,
     _log_tool,
+    _matched_text_lines,
     _project_svc,
     _require_permission,
     _tag_svc,
@@ -35,7 +35,7 @@ from specivo.mcp.tools.estimates import (
 )
 from specivo.mcp.tools.links import _link_lines
 from specivo.mcp.tools.tags import _add_tags, _clean_tag_names
-from specivo.mcp.untrusted import content, content_block, one_line, one_line_strings
+from specivo.mcp.untrusted import content_block, one_line, one_line_strings
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
 from specivo.models.project import Project
@@ -312,14 +312,7 @@ async def _show_issue(
 
 def _description_lines(description: str, search: str | None) -> list[str]:
     """The description (or the section matching *search*) as a content block, after a heading line."""
-    shown, heading = description, "Description:"
-    if search and description:
-        section = _extract_section(description, search)
-        if section is not None:
-            shown, heading = section, f"Description (section matching '{one_line(search)}'):"
-        else:
-            heading = f"Description ('{one_line(search)}' not found in text):"
-    return ["", heading, *(content(shown, "issue description") or ["(empty)"])]
+    return _matched_text_lines(description, search, "Description", "issue description")
 
 
 async def _hours_lines(session: AsyncSession, user: User, issue: Issue) -> list[str]:
@@ -393,11 +386,11 @@ async def _commit_lines(session: AsyncSession, issue_id: int) -> list[str]:
         return []
     lines = [f"Commits: {total}"]
     for c in commits:
-        line = f"- {c.short_sha} {one_line(c.first_line)}"
+        line = f"- {one_line(c.short_sha)} {one_line(c.first_line)}"
         if c.branch:
             line += f" [{one_line(c.branch)}]"
         if c.url:
-            line += f" {c.url}"
+            line += f" {one_line(c.url)}"
         lines.append(line)
     if total > len(commits):
         lines.append(f"- ... and {total - len(commits)} more")
@@ -452,7 +445,7 @@ def _pull_request_list(pull_requests: list) -> list[str]:
         if pr.source_branch:
             line += f" ({one_line(pr.source_branch)})"
         if pr.url:
-            line += f" {pr.url}"
+            line += f" {one_line(pr.url)}"
         lines.append(line)
     return lines
 

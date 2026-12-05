@@ -290,7 +290,7 @@ async def specivo_take_over_recurring_pattern(
 
 
 @mcp.tool(
-    user_text=UserText.NONE,
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_delete_recurring_pattern"],
     summary="Destructive: delete a recurring pattern; issues it generated stay. Needs manage_recurring_tasks.",
 )

@@ -68,7 +68,7 @@ async def specivo_update_tag(
 
 
 @mcp.tool(
-    user_text=UserText.NONE,
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_delete_tag"],
     summary="Destructive: delete a tag and detach it everywhere (tag_id from specivo_list_tags). Needs manage_project.",
 )

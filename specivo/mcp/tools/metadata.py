@@ -12,12 +12,22 @@ from specivo.core.exceptions import (
     ValidationError,
 )
 from specivo.mcp.tools._common import _get_project, _log_tool, _require_permission
-from specivo.mcp.untrusted import content_text, one_line
+from specivo.mcp.untrusted import content_block, content_text, one_line, one_line_strings
 from specivo.models.user import User
 from specivo.services import agent_write_guard
 from specivo.services.computed_metadata_service import load_project_settings, merge_computed
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent
+
+
+def _field_line(name: str, field: dict[str, Any]) -> str:
+    """One schema field on one line: name, title, type, description and allowed values, as people wrote them."""
+    label = field.get("title")
+    title = f' "{one_line(label)}"' if isinstance(label, str) and label else ""
+    enum = field.get("enum")
+    values = f"  values: {one_line_strings(enum)}" if enum else ""
+    kind = one_line(str(field.get("type", "any")))
+    return f"{one_line(name)}{title}: {kind}  {one_line(str(field.get('description') or ''))}{values}".rstrip()
 
 
 async def _list_metadata_schemas(
@@ -47,15 +57,8 @@ async def _list_metadata_schemas(
         scope = f"tracker_id={s.tracker_id}" if s.tracker_id else "all trackers"
         preset = f"  (preset: {s.preset_slug})" if s.preset_slug else ""
         lines.append(f"  id={s.id}  [{s.content_type}] {one_line(s.name)} ({scope}){preset}")
-        props = s.schema_definition.get("properties", {})
-        for field_name, field_def in props.items():
-            ftype = field_def.get("type", "any")
-            desc = field_def.get("description", "")
-            enum = field_def.get("enum")
-            extra = f"  values: {enum}" if enum else ""
-            label = field_def.get("title")
-            title = f' "{label}"' if isinstance(label, str) and label else ""
-            lines.append(f"    {field_name}{title}: {ftype}  {desc}{extra}")
+        fields = [_field_line(name, field) for name, field in s.schema_definition.get("properties", {}).items()]
+        lines.extend(content_block(fields, "metadata schema fields"))
         lines.append("")
 
     return "\n".join(lines)

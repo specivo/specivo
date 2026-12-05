@@ -12,7 +12,7 @@ from specivo.core.exceptions import (
     ValidationError,
 )
 from specivo.mcp.tools._common import _log_tool, _project_svc, _search_svc
-from specivo.mcp.tools.links import _one_line_titles
+from specivo.mcp.tools.links import _one_line_in_place
 from specivo.mcp.untrusted import content_block, one_line
 from specivo.models.user import User
 from specivo.services.entity_link_query import compact_edges, expand_hits
@@ -93,7 +93,7 @@ async def _search(
 
 def _context_lines(graph: LinkGraph) -> list[str]:
     """The links of one hit, indented under it: its ref, then one line per edge."""
-    _one_line_titles(graph)
+    _one_line_in_place(graph)
     root = one_line(graph.root.ref) if graph.root else "?"
     if not graph.edges:
         return [f"    links of {root}: none"]

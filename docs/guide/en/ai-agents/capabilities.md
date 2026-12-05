@@ -212,11 +212,13 @@ way an agent can tell apart from the tool's own words:
     ```
 
     The tag is made for each text by the server and cannot be guessed by whoever wrote the text, so
-    no text can close its block early and carry on as if the tool said it.
+    no text can close its block early and carry on as if the tool said it. A line inside the text
+    that only looks like a marker gets a backslash (`\`) in front of it.
 - **Names and titles** (issue subjects, page titles, display names, tags, branch names) are always
   printed on one line: a line break or an invisible formatting character in one becomes a space.
 - **JSON results** (`specivo_get_links`, `specivo_resolve_refs`, `specivo_issue_development`) stay
-  valid JSON, with every string in them on one line. A metadata value (`specivo_metadata` with
+  valid JSON, with every string in them on one line and no longer text (the passage that mentions a
+  concept is left out). A metadata value (`specivo_metadata` with
   `op="get"`) is JSON inside a content block, since it holds whatever was stored.
 
 The setup guide and the server's own instructions tell the agent to treat all of it as data. This

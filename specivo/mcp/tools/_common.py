@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.mcp.client_context import agent_session_id_var
-from specivo.mcp.untrusted import one_line
+from specivo.mcp.untrusted import content, one_line
 from specivo.models.agent_session import AgentSession
 from specivo.models.project import Project
 from specivo.models.user import User
@@ -219,3 +219,15 @@ def _extract_section(text: str, search: str) -> str | None:
             return part.strip()
 
     return None
+
+
+def _matched_text_lines(text: str, search: str | None, heading: str, label: str) -> list[str]:
+    """*text* (or its section matching *search*) as a content block *label*, after a *heading* line."""
+    shown = text
+    if search and text:
+        section = _extract_section(text, search)
+        if section is not None:
+            shown, heading = section, f"{heading} (section matching '{one_line(search)}')"
+        else:
+            heading = f"{heading} ('{one_line(search)}' not found in text)"
+    return ["", f"{heading}:", *(content(shown, label) or ["(empty)"])]

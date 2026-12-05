@@ -248,7 +248,7 @@ async def _delete_recurring_pattern(
         {"project_key": project_key, "pattern_id": pattern_id, "name": name},
         project_id=project.id,
     )
-    return f"Deleted recurring pattern '{name}' (ID: {pattern_id}) from {project_key}."
+    return f"Deleted recurring pattern '{one_line(name)}' (ID: {pattern_id}) from {project_key}."
 
 
 async def _take_over_recurring_pattern(session: AsyncSession, user: User, project_key: str, pattern_id: int) -> str:

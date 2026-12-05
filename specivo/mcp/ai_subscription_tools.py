@@ -228,11 +228,11 @@ async def _tools(session: AsyncSession) -> _Tools:
 
 def _covers(tools: _Tools, provider: str, tool_slugs: Sequence[str]) -> str:
     if tool_slugs:
-        return ", ".join(tools.names(tool_slugs))
-    names = tools.of_provider(provider)
+        return ", ".join(map(one_line, tools.names(tool_slugs)))
+    names = [one_line(n) for n in tools.of_provider(provider)]
     if not names:
-        return f"the tools of {provider} (none known yet)"
-    return f"{', '.join(names)} (the tools of {provider})"
+        return f"the tools of {one_line(provider)} (none known yet)"
+    return f"{', '.join(names)} (the tools of {one_line(provider)})"
 
 
 def _money(amount: Any, currency: str) -> str:
@@ -569,7 +569,7 @@ async def _require_company_admin(session: AsyncSession, user: User) -> None:
 
 def _member_line(member: AiSubscriptionMember, logins: dict[int, str]) -> str:
     login = logins.get(member.user_id, str(member.user_id))
-    return f"member #{member.id} {login}, {_dates(member.starts_on, member.ends_on)}"
+    return f"member #{member.id} {one_line(login)}, {_dates(member.starts_on, member.ends_on)}"
 
 
 async def _member_block(session: AsyncSession, sub: AiSubscription) -> list[str]:

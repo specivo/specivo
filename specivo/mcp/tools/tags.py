@@ -282,7 +282,8 @@ async def _tag(
             )
         return (
             f"Set tags on {display}: +{len(diff['added'])} / -{len(diff['removed'])} "
-            f"(added: {', '.join(diff['added']) or 'none'}; removed: {', '.join(diff['removed']) or 'none'})"
+            f"(added: {', '.join(map(one_line, diff['added'])) or 'none'}; "
+            f"removed: {', '.join(map(one_line, diff['removed'])) or 'none'})"
         )
 
     if not names:
