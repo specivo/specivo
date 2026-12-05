@@ -131,7 +131,7 @@ async def test_create_shows_the_url_once_and_a_reload_only_the_prefix(
     assert_private_headers(again)
     assert token not in again.text
     assert shown_tokens(again.text) == []
-    assert f"{token[:8]}…" in again.text
+    assert f'data-testid="calfeed-prefix"><span aria-hidden="true">…/</span>{token[:8]}<span' in again.text
     assert 'data-testid="calfeed-reveal"' not in again.text
     row = (await db_session.execute(select(CalendarFeed).where(CalendarFeed.user_id == cw.alex.id))).scalar_one()
     assert row.options["kinds"] == ["issues", "versions"]
@@ -159,6 +159,7 @@ async def test_a_project_feed_and_a_project_the_owner_may_not_read(
         ({"name": "x" * 101}, "Use at most 100 characters."),
         ({"scope": "project", "project": ""}, "Choose the project whose dates the feed shows."),
         ({"kinds": []}, "Tick at least one kind of item."),
+        ({"kinds": ["issues", "meetings"]}, "Tick only the kinds of items listed here."),
     ],
 )
 async def test_form_errors_keep_what_was_typed_and_create_nothing(
@@ -167,7 +168,8 @@ async def test_form_errors_keep_what_was_typed_and_create_nothing(
     resp = await create(client, cw.alex, **fields)
     assert resp.status_code == 422
     assert message in resp.text
-    assert 'aria-invalid="true"' in resp.text or "calfeed-kinds-error" in resp.text
+    assert 'aria-invalid="true"' in resp.text
+    assert "<title>Error: Calendar feeds" in resp.text
     assert await active_feeds(db_session, cw.alex) == 0
 
 
@@ -273,7 +275,7 @@ async def test_posts_without_the_csrf_token_are_refused(
 
 async def test_query_fills_in_the_form_for_a_project(client: AsyncClient, cw: CalendarWorld) -> None:
     resp = await page(client, cw.alex, f"?scope=project&project={cw.home.key}")
-    assert re.search(r'value="project" checked', resp.text)
+    assert re.search(r'value="project"[^>]*checked', resp.text)
     assert f'value="{cw.home.key}"' in resp.text
 
 

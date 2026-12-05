@@ -45,7 +45,7 @@ from specivo.core.utils import utcnow
 from specivo.models.calendar_feed import SCOPE_PROJECT, TOKEN_PREFIX_LENGTH, CalendarFeed
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.schemas.calendar_feed import CalendarFeedCreate, CalendarFeedPatch
+from specivo.schemas.calendar_feed import CalendarFeedCreate, CalendarFeedOut, CalendarFeedPatch
 from specivo.services.calendar_access import resolve_scope
 from specivo.services.calendar_model import SCOPE_ME, CalendarScope
 from specivo.services.ics_service import FeedOptions, parse_feed_kinds
@@ -111,6 +111,22 @@ def feeds_disabled_error() -> AppError:
 def feed_not_found(feed_id: int) -> NotFoundError:
     """The one answer for a feed that does not exist, is revoked or is someone else's."""
     return NotFoundError(f"Calendar feed {feed_id} not found")
+
+
+def feed_out(feed: CalendarFeed, project_key: str | None) -> CalendarFeedOut:
+    """*feed* as its owner lists it (REST and the My account page): never the token, only its prefix."""
+    options = FeedOptions.from_stored(feed.options)
+    return CalendarFeedOut(
+        id=feed.id,
+        name=feed.name,
+        scope=feed.scope,
+        project=project_key,
+        kinds=sorted(options.kinds),
+        issue_span=options.issue_span,
+        token_prefix=feed.token_prefix,
+        created_at=feed.created_at,
+        last_accessed_at=feed.last_accessed_at,
+    )
 
 
 def owner_may_use(owner: User) -> bool:

@@ -36,6 +36,7 @@ from specivo.schemas.calendar_feed import CalendarFeedCreate
 from specivo.services.calendar_feed_service import (
     MAX_ACTIVE_FEEDS,
     CalendarFeedService,
+    feed_out,
     feed_url,
     feeds_enabled,
 )
@@ -47,7 +48,6 @@ from specivo.services.ics_service import (
     FEED_VERSIONS,
     ISSUE_SPANS,
     SPAN_DUE,
-    FeedOptions,
     feed_kinds,
 )
 from specivo.web.deps import WebUser, get_templates, redirect_to
@@ -141,18 +141,11 @@ def _form_errors(form: FeedForm) -> dict[str, str]:
 
 
 def _feed_row(feed: CalendarFeed, project_key: str | None) -> dict[str, Any]:
-    options = FeedOptions.from_stored(feed.options)
-    return {
-        "id": feed.id,
-        "name": feed.name,
-        "scope": feed.scope,
-        "project": project_key or "",
-        "kinds": ordered_kinds(options.kinds),
-        "issue_span": options.issue_span,
-        "token_prefix": feed.token_prefix,
-        "created_at": feed.created_at,
-        "last_accessed_at": feed.last_accessed_at,
-    }
+    """A list row: the feed as REST lists it, with its kinds in display order."""
+    row = feed_out(feed, project_key).model_dump()
+    row["kinds"] = ordered_kinds(row["kinds"])
+    row["project"] = project_key or ""
+    return row
 
 
 async def _render(request: Request, db: AsyncSession, user: User, state: PageState) -> Response:
@@ -197,6 +190,8 @@ async def _create(db: AsyncSession, user: User, form: FeedForm, request: Request
     except NotFoundError:
         return PageState(form=form, errors={"project": "project_not_found"}, status_code=422)
     except AppError as exc:
+        if exc.field == "kinds":
+            return PageState(form=form, errors={"kinds": "kinds_unknown"}, status_code=422)
         return PageState(form=form, errors={"form": exc.code}, status_code=exc.status_code)
     except PydanticValidationError:
         return PageState(form=form, errors={"form": "invalid"}, status_code=422)

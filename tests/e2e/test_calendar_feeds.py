@@ -72,6 +72,12 @@ def test_create_copy_fetch_and_reload(auth_context: BrowserContext, user_api: ht
     assert calendar.name == "VCALENDAR"
     assert str(calendar.get("prodid")).startswith("-//Specivo//")
 
+    # Leaving and coming back never shows the address again (back/forward cache included).
+    page.goto("/my/profile/")
+    page.go_back()
+    expect(page.get_by_test_id("calfeed-row").first).to_be_visible()
+    expect(page.get_by_test_id("calfeed-url")).to_have_count(0)
+
     page.reload()
     expect(page.get_by_test_id("calfeed-reveal")).to_have_count(0)
     expect(_row(page, "Work phone").get_by_test_id("calfeed-prefix")).to_contain_text(token[:8])
@@ -125,3 +131,13 @@ def test_project_field_shows_only_for_a_project_feed(auth_page: Page, user_api: 
     expect(project).to_be_hidden()
     auth_page.get_by_test_id("calfeed-scope-project").check()
     expect(project).to_be_visible()
+
+
+def test_a_form_error_moves_focus_to_the_field(auth_page: Page, user_api: httpx.Client) -> None:
+    auth_page.goto(PAGE)
+    auth_page.get_by_test_id("calfeed-create").click()
+    name = auth_page.get_by_label("Name", exact=True)
+    expect(name).to_have_attribute("aria-invalid", "true")
+    expect(name).to_be_focused()
+    assert auth_page.url.endswith(PAGE)
+    assert auth_page.title().startswith("Error: ")

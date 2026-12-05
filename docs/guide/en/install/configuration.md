@@ -820,8 +820,30 @@ turn feeds on again: the existing addresses work again.
 
 The feed's secret is part of its URL path (`/calendar/feeds/<token>.ics`, after `STEALTH_PREFIX`).
 The bundled nginx and Specivo's own logs cut it to its first 8 characters. A proxy you put in front of
-Specivo logs the whole path unless you tell it otherwise; the deployment guide has examples for nginx
-and Caddy under "Calendar feed URLs in your proxy's logs".
+Specivo logs the whole path unless you tell it otherwise. For nginx, cut the token in the access log
+and keep error logging for that path to critical errors:
+
+```nginx
+# In the http block: the feed token cut to its first 8 characters
+map $request_uri $specivo_log_uri {
+    "~^(?<feed>[^?]*/calendar/feeds/[A-Za-z0-9_-]{0,8})" "${feed}...";
+    default $request_uri;
+}
+log_format specivo '$remote_addr - [$time_local] "$request_method $specivo_log_uri" $status';
+
+# In the server block
+access_log /var/log/nginx/specivo.log specivo;
+location /calendar/feeds/ {
+    error_log /var/log/nginx/error.log crit;
+    proxy_pass http://localhost:9933;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+In Caddy (2.8 or later), leave those requests out of the access log with `log_skip /calendar/feeds/*`
+in the site block.
 
 ## MCP sessions
 

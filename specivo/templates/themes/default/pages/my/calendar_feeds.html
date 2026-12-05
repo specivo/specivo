@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}{% trans %}Calendar feeds{% endtrans %} - {{ brand_name }}{% endblock %}
+{% block title %}{% if errors %}{% trans %}Error{% endtrans %}: {% elif reveal %}{% if reveal.rotated %}{% trans %}New address{% endtrans %}{% else %}{% trans %}Feed created{% endtrans %}{% endif %} - {% endif %}{% trans %}Calendar feeds{% endtrans %} - {{ brand_name }}{% endblock %}
 
 {#- Labels of the feed kinds and issue spans; an unknown kind shows its name. -#}
 {% macro kind_label(kind) -%}
@@ -17,6 +17,7 @@
 {%- elif code == 'project_required' -%}{% trans %}Choose the project whose dates the feed shows.{% endtrans %}
 {%- elif code == 'project_not_found' -%}{% trans %}No project with this key that you can read. Pick one from the suggestions.{% endtrans %}
 {%- elif code == 'kinds_required' -%}{% trans %}Tick at least one kind of item.{% endtrans %}
+{%- elif code == 'kinds_unknown' -%}{% trans %}Tick only the kinds of items listed here.{% endtrans %}
 {%- elif code == 'calendar_feed_limit' -%}{% trans count=max_feeds %}You have %(count)d calendar feeds, the most allowed. Revoke one first.{% endtrans %}
 {%- elif code == 'calendar_feeds_disabled' -%}{% trans %}Calendar feeds are turned off on this instance.{% endtrans %}
 {%- else -%}{% trans %}The feed could not be saved. Check the form and try again.{% endtrans %}
@@ -42,7 +43,7 @@
 <p class="sp-calfeed-intro">{% trans %}Show your Specivo dates in a calendar application such as Google Calendar, Apple Calendar, Outlook or Thunderbird. Each feed has a secret address that the application checks for changes. It works one way: nothing you do in the calendar application comes back to Specivo.{% endtrans %}</p>
 
 {% if notice == "revoked" %}
-<div class="flash flash-success" role="status" data-testid="calfeed-notice">{% trans %}Feed revoked. Its address no longer works.{% endtrans %}</div>
+<div class="flash flash-success" role="status" tabindex="-1" data-sp-calfeed-notice data-testid="calfeed-notice">{% trans %}Feed revoked. Its address no longer works.{% endtrans %}</div>
 {% endif %}
 {% if errors.form %}
 <div class="flash flash-error" role="alert" data-testid="calfeed-error">{{ error_text(errors.form) }}</div>
@@ -90,7 +91,7 @@
 <section class="card sp-calfeed-card" aria-labelledby="calfeed-list-title" data-testid="calfeed-list">
   <div class="sp-calfeed-card-head">
     <h2 class="sp-calfeed-h2" id="calfeed-list-title">{% trans %}Your feeds{% endtrans %}</h2>
-    {% if feeds %}<span class="sp-calfeed-count">{% trans count=feeds|length, max=max_feeds %}%(count)d of %(max)d{% endtrans %}</span>{% endif %}
+    {% if feeds %}<span class="sp-calfeed-count">{% trans count=feeds|length, max=max_feeds %}%(count)d of %(max)d feeds{% endtrans %}</span>{% endif %}
   </div>
   {% if feeds %}
   <ul class="sp-calfeed-list">
@@ -111,7 +112,7 @@
           <dd>{% for kind in feed.kinds %}{{ kind_label(kind) }}{% if kind == 'issues' %} ({% if feed.issue_span == 'span' %}{% trans %}start to due date{% endtrans %}{% else %}{% trans %}on the due date{% endtrans %}{% endif %}){% endif %}{% if not loop.last %}, {% endif %}{% else %}{% trans %}Nothing{% endtrans %}{% endfor %}</dd></div>
         <div><dt>{% trans %}Created{% endtrans %}</dt><dd>{{ feed.created_at | localdt(user.timezone) }}</dd></div>
         <div><dt>{% trans %}Last used{% endtrans %}</dt><dd>{% if feed.last_accessed_at %}{{ feed.last_accessed_at | localdt(user.timezone) }}{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd></div>
-        <div><dt>{% trans %}Address{% endtrans %}</dt><dd><code class="sp-calfeed-prefix" data-testid="calfeed-prefix">…/{{ feed.token_prefix }}…</code></dd></div>
+        <div><dt>{% trans %}Address{% endtrans %}</dt><dd><span class="sp-visually-hidden">{% trans %}Starts with{% endtrans %} </span><code class="sp-calfeed-prefix" data-testid="calfeed-prefix"><span aria-hidden="true">…/</span>{{ feed.token_prefix }}<span aria-hidden="true">…</span></code></dd></div>
       </dl>
       <div class="sp-calfeed-actions">
         {% if enabled %}
@@ -157,7 +158,7 @@
       <label class="form-label" for="calfeed-name">{% trans %}Name{% endtrans %}</label>
       <input id="calfeed-name" name="name" class="form-input sp-calfeed-name-input" type="text" required
              maxlength="{{ name_max }}" value="{{ form.name }}" autocomplete="off"
-             aria-describedby="calfeed-name-hint{% if errors.name %} calfeed-name-error{% endif %}"
+             aria-describedby="{% if errors.name %}calfeed-name-error {% endif %}calfeed-name-hint"
              {% if errors.name %}aria-invalid="true"{% endif %}>
       <p class="form-hint sp-calfeed-hint" id="calfeed-name-hint">{% trans %}For you to tell feeds apart, for example “Work phone”.{% endtrans %}</p>
       {{ field_error('name') }}
@@ -166,14 +167,14 @@
     <fieldset class="form-group sp-fieldset-plain">
       <legend class="form-label">{% trans %}Items{% endtrans %}</legend>
       <label class="sp-calfeed-choice">
-        <input type="radio" name="scope" value="me" {{ 'checked' if form.scope != 'project' else '' }}>
+        <input type="radio" name="scope" value="me" aria-describedby="calfeed-scope-me-hint" {{ 'checked' if form.scope != 'project' else '' }}>
         <span><span class="sp-calfeed-choice-title">{% trans %}My items{% endtrans %}</span>
-          <span class="sp-calfeed-choice-hint">{% trans %}Open issues and recurring tasks assigned to you, with the versions and sprints of their projects.{% endtrans %}</span></span>
+          <span class="sp-calfeed-choice-hint" id="calfeed-scope-me-hint" aria-hidden="true">{% trans %}Open issues and recurring tasks assigned to you, with the versions and sprints of their projects.{% endtrans %}</span></span>
       </label>
       <label class="sp-calfeed-choice">
-        <input type="radio" name="scope" value="project" {{ 'checked' if form.scope == 'project' else '' }} data-testid="calfeed-scope-project">
+        <input type="radio" name="scope" value="project" aria-describedby="calfeed-scope-project-hint" {{ 'checked' if form.scope == 'project' else '' }} data-testid="calfeed-scope-project">
         <span><span class="sp-calfeed-choice-title">{% trans %}One project{% endtrans %}</span>
-          <span class="sp-calfeed-choice-hint">{% trans %}Everything in the project that you can see.{% endtrans %}</span></span>
+          <span class="sp-calfeed-choice-hint" id="calfeed-scope-project-hint" aria-hidden="true">{% trans %}Everything in the project that you can see.{% endtrans %}</span></span>
       </label>
     </fieldset>
 
@@ -183,12 +184,12 @@
       {{ field_error('project') }}
     </div>
 
-    <fieldset class="form-group sp-fieldset-plain"{% if errors.kinds %} aria-describedby="calfeed-kinds-error"{% endif %}>
+    <fieldset class="form-group sp-fieldset-plain">
       <legend class="form-label">{% trans %}Include{% endtrans %}</legend>
       <div class="sp-calfeed-checks">
         {% for kind in kind_choices %}
         <label class="sp-calfeed-check">
-          <input type="checkbox" name="kinds" value="{{ kind }}" {{ 'checked' if kind in form.kinds else '' }}>
+          <input type="checkbox" name="kinds" value="{{ kind }}" {{ 'checked' if kind in form.kinds else '' }}{% if errors.kinds %} aria-invalid="true" aria-describedby="calfeed-kinds-error"{% endif %}>
           {{ kind_label(kind) }}
         </label>
         {% endfor %}

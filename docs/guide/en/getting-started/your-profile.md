@@ -13,7 +13,7 @@ The profile also links to **My AI subscriptions**, where you record the flat-rat
 for, such as Claude Max or ChatGPT Plus; see [AI subscriptions](../install/ai-subscriptions.md).
 
 To see your due dates, versions and sprints in Google Calendar, Apple Calendar, Outlook or another
-calendar application, open **Calendar feeds** from the same menu; see
+calendar application, open **Calendar feeds** from your account menu; see
 [Calendar feeds](calendar-feeds.md).
 
 ## Changing your email address
