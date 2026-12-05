@@ -19,6 +19,8 @@ needs; the others are opt-in:
 - ``meetings``: meetings and their transcripts: list, show, read a
   transcript in pages, create, update, import a transcript, map speakers,
   correct passages and link them to issues and pages.
+- ``knowledge``: questions over the link graph: who knows about an issue,
+  a page or a topic.
 
 The connection chooses with the ``toolsets`` query parameter of the MCP URL:
 ``/mcp/?toolsets=core,ai-spend`` (or ``all``). Without it the connection gets
@@ -57,6 +59,7 @@ RECURRING = "recurring"
 ADMIN = "admin"
 AI_SPEND = "ai-spend"
 MEETINGS = "meetings"
+KNOWLEDGE = "knowledge"
 #: Selects every toolset.
 ALL = "all"
 
@@ -164,6 +167,7 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_edit_passage",
         "specivo_link_passage",
     ),
+    KNOWLEDGE: ("specivo_who_knows",),
 }
 
 #: One line per toolset, for the setup guide and error messages.
@@ -177,6 +181,7 @@ TOOLSET_SUMMARIES: dict[str, str] = {
         "meetings: list, show, read transcripts, create, update, import transcripts, map speakers, "
         "correct and link passages"
     ),
+    KNOWLEDGE: "who knows about an issue, page or topic",
 }
 
 #: What a connection that names no toolsets gets.

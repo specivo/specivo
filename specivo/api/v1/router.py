@@ -69,6 +69,7 @@ from specivo.api.v1.time_entries import router as time_entries_router
 from specivo.api.v1.users import router as users_router
 from specivo.api.v1.versions import router as versions_router
 from specivo.api.v1.webhooks import router as webhooks_router
+from specivo.api.v1.who_knows import router as who_knows_router
 from specivo.api.v1.wiki import router as wiki_router
 
 api_router = APIRouter(prefix="/api/v1")
@@ -79,6 +80,7 @@ api_router.include_router(projects_router)
 api_router.include_router(issues_router)
 api_router.include_router(relations_router)
 api_router.include_router(links_router)
+api_router.include_router(who_knows_router)
 api_router.include_router(link_suggestions_router)
 api_router.include_router(refs_router)
 api_router.include_router(concepts_router)

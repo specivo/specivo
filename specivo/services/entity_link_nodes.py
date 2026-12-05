@@ -11,7 +11,7 @@ Node (``type``)           Ref                     Edge from an issue or page
 ``metadata``              ``metadata:KEY/<k>/<v>``  ``in_metadata``
 ``version``               ``version:KEY/<name>``  ``targets_version``
 ``sprint``                ``sprint:KEY/<name>``   ``in_sprint``
-``user``                  ``user:<login>``        ``assigned_to`` (the assignee only)
+``user``                  ``user:<login>``        ``assigned_to``; opt-in people edges (``entity_link_people``)
 ``commit``                ``commit:<sha12>``      ``commit`` (the ``commits`` metadata)
 ``concept``               ``concept:KEY/<name>``  ``mentions`` (``entity_link_concepts``)
 ========================  ======================  ===================================
@@ -44,7 +44,9 @@ Visibility
   issues of its project.
 - A user is visible to any signed-in reader: the edge to them comes from an
   issue the reader may see, which is what the project's member list asks for
-  too (``view_issues``). The anonymous user is never shown people.
+  too (``view_issues``). The anonymous user is never shown people
+  (``entity_link_people.shows_people``). A user who can no longer sign in has
+  ``status: "inactive"``: their history stays in the graph.
 - A concept is visible to a reader who may see a source that mentions it
   (``entity_link_concepts``), never because of its project alone.
 - Members of a hub are filtered like every other node, in SQL, so a degree
@@ -84,6 +86,7 @@ from specivo.services.entity_link_concepts import (
     resolve_concept,
     visible_concepts,
 )
+from specivo.services.entity_link_people import PEOPLE_KINDS, PeopleReader, describe_people, shows_people
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
@@ -96,17 +99,9 @@ KIND_IN_METADATA = "in_metadata"
 KIND_TARGETS_VERSION = "targets_version"
 KIND_IN_SPRINT = "in_sprint"
 KIND_ASSIGNED_TO = "assigned_to"
-HUB_KINDS = frozenset(
-    {
-        KIND_TAGGED,
-        KIND_IN_COMPONENT,
-        KIND_IN_METADATA,
-        KIND_TARGETS_VERSION,
-        KIND_IN_SPRINT,
-        KIND_ASSIGNED_TO,
-        KIND_MENTIONS,
-    }
-)
+# The hub edges read from an issue's own row (its fields and metadata).
+FIELD_KINDS = frozenset({KIND_IN_COMPONENT, KIND_IN_METADATA, KIND_TARGETS_VERSION, KIND_IN_SPRINT, KIND_ASSIGNED_TO})
+HUB_KINDS = FIELD_KINDS | {KIND_TAGGED, KIND_MENTIONS} | PEOPLE_KINDS
 
 NODE_TAG = "tag"
 NODE_COMPONENT = "component"
@@ -125,6 +120,11 @@ HUB_KIND_OF = {
     NODE_CONCEPT: KIND_MENTIONS,
 }
 HUB_TYPES = frozenset(HUB_KIND_OF)
+# Node type -> every kind of edge that joins a member to it: a person also through the people edges.
+HUB_KINDS_OF: dict[str, frozenset[str]] = {
+    node_type: frozenset({kind}) | (PEOPLE_KINDS if node_type == NODE_USER else frozenset())
+    for node_type, kind in HUB_KIND_OF.items()
+}
 
 COMPONENT_KEY = "component"
 # The ``project.settings`` entry listing the metadata keys whose values are nodes.
@@ -135,6 +135,18 @@ COMMITS_KEY = "commits"
 _SHA = re.compile(r"^[0-9a-f]{7,64}$")
 _PROJECT_REF_SCHEMES = (NODE_TAG, NODE_COMPONENT, NODE_METADATA, NODE_VERSION, NODE_SPRINT, NODE_CONCEPT)
 HUB_REF_SCHEMES = (*_PROJECT_REF_SCHEMES, NODE_USER)
+
+
+def member_kinds(node_type: str, kinds: Iterable[str]) -> frozenset[str]:
+    """The kinds that list the members of a hub of *node_type* in a read of *kinds*.
+
+    The hub's own kinds among *kinds*, else its main kind (a hub root lists
+    its members whatever the read names): ``user:alex`` with
+    ``types=["commented"]`` lists what alex commented on, without
+    ``assigned_to`` it lists the issues assigned to alex.
+    """
+    own = frozenset(kinds) & HUB_KINDS_OF[node_type]
+    return own or frozenset({HUB_KIND_OF[node_type]})
 
 
 def graph_metadata_keys(settings: dict[str, Any] | None) -> tuple[str, ...]:
@@ -191,7 +203,7 @@ async def item_hub_edges(
             await session.execute(select(TagLink.tag_id).where(column == node[1]).order_by(TagLink.tag_id))
         ).scalars()
         edges.extend(_hub_edge(node, (NODE_TAG, tag_id), KIND_TAGGED) for tag_id in tag_ids)
-    if node[0] == "issue" and kinds & (HUB_KINDS - {KIND_MENTIONS} | {"commit"}):
+    if node[0] == "issue" and kinds & (FIELD_KINDS | {"commit"}):
         edges.extend(await _issue_field_edges(session, node, kinds, set(linked_commits)))
     if KIND_MENTIONS in kinds:
         edges.extend(await item_concept_edges(session, node))
@@ -274,7 +286,7 @@ async def hub_edges_of(
         for tag_id, issue_id, page_id in rows:
             item: NodeKey = ("issue", issue_id) if issue_id is not None else ("wiki_page", page_id)
             edges.append(_hub_edge(item, (NODE_TAG, tag_id), KIND_TAGGED))
-    if issues and kinds & (HUB_KINDS - {KIND_TAGGED, KIND_MENTIONS}):
+    if issues and kinds & FIELD_KINDS:
         rows = (
             await session.execute(
                 select(*_FIELD_COLUMNS)
@@ -357,6 +369,9 @@ class HubReader:
         # Whether a member read stopped at its cap while a window was set: the window then
         # applies to the newest members only, so the read is marked truncated.
         self.capped = False
+        # The kinds of the read: a person's degree counts the items that point at them through these.
+        self.kinds: frozenset[str] = frozenset({KIND_ASSIGNED_TO})
+        self.people = PeopleReader(self)
 
     # -- project permissions -------------------------------------------------
 
@@ -391,6 +406,11 @@ class HubReader:
         await self._load_projects({project_id})
         return self._wiki_projects[project_id]
 
+    async def wikis_readable(self, project_ids: set[int]) -> set[int]:
+        """Those of *project_ids* whose wiki the reader may read (module on)."""
+        await self._load_projects(project_ids)
+        return {project_id for project_id in project_ids if self._wiki_projects[project_id]}
+
     # -- visibility ------------------------------------------------------------
 
     async def load(self, nodes: Iterable[NodeKey]) -> None:
@@ -402,7 +422,7 @@ class HubReader:
         await self._load_projects(set(self._hub_project.values()))
         for node in wanted:
             if node[0] == NODE_USER:
-                self._visible[node] = not self.user.is_anonymous
+                self._visible[node] = shows_people(self.user)
                 continue
             project_id = self._hub_project.get(node)
             if project_id is None:
@@ -444,9 +464,13 @@ class HubReader:
     # -- members -----------------------------------------------------------------
 
     async def member_edges(self, hub: NodeKey, kinds: frozenset[str], cap: int) -> list[_RawEdge]:
-        """The visible issues (and, for a tag, pages) that point at *hub*, newest first, at most *cap* of each."""
-        kind = HUB_KIND_OF[hub[0]]
-        if kind not in kinds:
+        """The visible issues (and, for a tag, pages) that point at *hub*, newest first, at most *cap* of each.
+
+        A person's members are the issues assigned to them and, through the people edges among
+        *kinds*, what they worked on (``entity_link_people``).
+        """
+        wanted = kinds & HUB_KINDS_OF[hub[0]]
+        if not wanted:
             return []
         await self.load([hub])
         if not self.visible(hub):
@@ -454,25 +478,33 @@ class HubReader:
         if hub[0] == NODE_CONCEPT:
             readable = await self.wiki_readable(self._hub_project[hub])
             concepts = await concept_member_edges(self, hub, cap, wiki_readable=readable)
-            self._count_cap(concepts, cap)
+            self.count_cap(concepts, cap)
             return concepts
+        people = await self.people.member_edges(hub[1], wanted, cap) if hub[0] == NODE_USER else []
+        if HUB_KIND_OF[hub[0]] not in wanted:
+            return people
+        return await self._field_members(hub, cap) + people
+
+    async def _field_members(self, hub: NodeKey, cap: int) -> list[_RawEdge]:
+        """The issues (and, for a tag, pages) whose own row or tag links point at *hub*."""
+        kind = HUB_KIND_OF[hub[0]]
         stmt = select(Issue.id).where(self._member_condition(hub), self.window.created_clause(Issue.created_at))
         stmt = stmt.order_by(Issue.id.desc()).limit(cap)
         clause = await self.issue_clause()
         if clause is not None:
             stmt = stmt.where(clause)
         members: list[NodeKey] = [("issue", issue_id) for issue_id in (await self.session.execute(stmt)).scalars()]
-        self._count_cap(members, cap)
+        self.count_cap(members, cap)
         if hub[0] == NODE_TAG and await self.wiki_readable(self._hub_project[hub]):
             pages = select(WikiPage.id).join(TagLink, TagLink.wiki_page_id == WikiPage.id)
             pages = pages.where(
                 TagLink.tag_id == hub[1], WikiPage.deleted_at.is_(None), self.window.created_clause(WikiPage.created_at)
             )
             tagged = (await self.session.execute(pages.order_by(WikiPage.id.desc()).limit(cap))).scalars().all()
-            members += [("wiki_page", page_id) for page_id in self._count_cap(tagged, cap)]
+            members += [("wiki_page", page_id) for page_id in self.count_cap(tagged, cap)]
         return [_hub_edge(member, hub, kind) for member in members]
 
-    def _count_cap[T](self, rows: Sequence[T], cap: int) -> Sequence[T]:
+    def count_cap[T](self, rows: Sequence[T], cap: int) -> Sequence[T]:
         """Note when a member read with a window stopped at *cap* (see ``capped``); returns *rows*."""
         if self.window.active and len(rows) >= cap:
             self.capped = True
@@ -500,15 +532,10 @@ class HubReader:
         by_type: dict[str, list[Any]] = defaultdict(list)
         for node_type, node_id in wanted:
             by_type[node_type].append(node_id)
-        for node_type, column in (
-            (NODE_VERSION, Issue.fixed_version_id),
-            (NODE_SPRINT, Issue.sprint_id),
-            (NODE_USER, Issue.assigned_to_id),
-        ):
-            if by_type[node_type]:
-                grouped = select(column, func.count()).where(column.in_(by_type[node_type])).group_by(column)
-                for hub_id, count in await self.session.execute(grouped if clause is None else grouped.where(clause)):
-                    counts[(node_type, hub_id)] = count
+        if by_type[NODE_USER]:
+            for person_id, count in (await self._person_degrees(by_type[NODE_USER])).items():
+                counts[(NODE_USER, person_id)] = count
+        await self._field_degrees(by_type, clause, counts)
         if by_type[NODE_TAG]:
             await self._tag_degrees(by_type[NODE_TAG], clause, counts)
         if by_type[NODE_CONCEPT]:
@@ -516,13 +543,28 @@ class HubReader:
                 await concept_degrees(self, by_type[NODE_CONCEPT], self._readable_wikis())
             ).items():
                 counts[(NODE_CONCEPT, concept_id)] = count
+        return counts
+
+    async def _field_degrees(
+        self, by_type: dict[str, list[Any]], clause: ColumnElement[bool] | None, counts: dict[NodeKey, int]
+    ) -> None:
+        """Degrees of the versions, sprints, components and metadata values: issues whose row points at them."""
+        for node_type, column in ((NODE_VERSION, Issue.fixed_version_id), (NODE_SPRINT, Issue.sprint_id)):
+            if by_type[node_type]:
+                grouped = select(column, func.count()).where(column.in_(by_type[node_type])).group_by(column)
+                for hub_id, count in await self.session.execute(grouped if clause is None else grouped.where(clause)):
+                    counts[(node_type, hub_id)] = count
         for node_type in (NODE_COMPONENT, NODE_METADATA):
             for node_id in by_type[node_type]:
                 total = select(func.count()).select_from(Issue).where(self._member_condition((node_type, node_id)))
                 counts[(node_type, node_id)] = (
                     await self.session.scalar(total if clause is None else total.where(clause))
                 ) or 0
-        return counts
+
+    async def _person_degrees(self, person_ids: list[int]) -> dict[int, int]:
+        """How many visible items point at each person through the read's kinds (the assignee by default)."""
+        kinds = member_kinds(NODE_USER, self.kinds)
+        return await self.people.degrees(person_ids, kinds, assigned=KIND_ASSIGNED_TO in kinds)
 
     async def _tag_degrees(
         self, tag_ids: list[int], clause: ColumnElement[bool] | None, counts: dict[NodeKey, int]
@@ -572,11 +614,7 @@ class HubReader:
                     out[(node_type, hub_id)] = LinkNode(
                         f"{node_type}:{key}/{name}", node_type, name, status, f"/projects/{key}/{path}/{hub_id}/", key
                     )
-        if by_type[NODE_USER]:
-            for user_id, login, display_name in await self.session.execute(
-                select(User.id, User.login, User.display_name).where(User.id.in_(by_type[NODE_USER]))
-            ):
-                out[(NODE_USER, user_id)] = LinkNode(f"user:{login}", NODE_USER, display_name or login, None, None)
+        out.update(await describe_people(self.session, by_type[NODE_USER]))
         for node_type in (NODE_COMPONENT, NODE_METADATA):
             for node_id in by_type[node_type]:
                 out[(node_type, node_id)] = _metadata_link_node(node_type, node_id, keys[node_id[0]])

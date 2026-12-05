@@ -35,6 +35,7 @@ CALLS: dict[str, tuple[str, dict[str, Any]]] = {
     "comments": ("specivo_list_comments", {"issue_ref": "NOPE-1"}),
     "guide": ("specivo_setup_guide", {"tool": "specivo_whoami"}),
     "issues": ("specivo_show_issue", {"issue_ref": "NOPE-1"}),
+    "knowledge": ("specivo_who_knows", {"project_key": "NOPE", "query": "release notes"}),
     "links": ("specivo_get_links", {"ref": "NOPE-1"}),
     "lookups": ("specivo_whoami", {}),
     "meeting_passages": ("specivo_edit_passage", {"ref": "meeting:NOPE/1", "number": 1, "op": "delete"}),

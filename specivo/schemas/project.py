@@ -204,6 +204,16 @@ class ProjectUpdate(BaseModel):
             "through an API key it is 403 api_key_not_allowed."
         ),
     )
+    graph_people_edges: list[str] | None = Field(
+        default=None,
+        description=(
+            "People edges the link graph shows, from issues and wiki pages to the people who worked on them: "
+            "author (authored), commenter (commented), wiki_editor (edited), time_logger (logged_time); "
+            "meeting_speaker is accepted and has no edge yet. Replaces the stored list; an empty list turns them "
+            "off, the default. Only a person signed in may add a value: through an API key it is 403 "
+            "api_key_not_allowed."
+        ),
+    )
     meeting_media_retention_days: int | None = Field(
         default=None,
         ge=0,
@@ -278,6 +288,21 @@ class ProjectUpdate(BaseModel):
                 raise ValueError(f"A graph metadata key is at most {GRAPH_METADATA_KEY_MAX_LENGTH} characters")
         return keys
 
+    @field_validator("graph_people_edges")
+    @classmethod
+    def validate_graph_people_edges(cls, v: list[str] | None) -> list[str] | None:
+        from specivo.services.entity_link_people import PEOPLE_EDGE_VALUES
+
+        if v is None:
+            return None
+        values = {value.strip() for value in v}
+        unknown = sorted(values - set(PEOPLE_EDGE_VALUES))
+        if unknown:
+            raise ValueError(
+                f"Unknown graph_people_edges value(s): {', '.join(unknown)}; use {', '.join(PEOPLE_EDGE_VALUES)}"
+            )
+        return [value for value in PEOPLE_EDGE_VALUES if value in values]
+
     @field_validator("status")
     @classmethod
     def validate_status(cls, v: int | None) -> int | None:
@@ -342,6 +367,8 @@ class ProjectOut(BaseModel):
     concept_extraction_run_limit: int | None = None
     # Detail only: whether agents may confirm links a rule or a model made.
     ai_agent_confirm: bool | None = None
+    # Detail only: the people edges the link graph shows (default none).
+    graph_people_edges: list[str] | None = None
     # Detail only: days after which meeting recordings are deleted (0 keeps them).
     meeting_media_retention_days: int | None = None
     # The project's own reporting currency; ``None`` means it follows the

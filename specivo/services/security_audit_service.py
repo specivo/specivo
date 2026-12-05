@@ -176,6 +176,8 @@ class AuditEvent(StrEnum):
     LINK_REJECTED = "link_rejected"
     # A project's ``ai_agent_confirm`` switched (details: ``project_key``, ``old``, ``new``).
     PROJECT_AGENT_CONFIRM_CHANGED = "project_agent_confirm_changed"
+    # A project's ``graph_people_edges`` changed (details: ``project_key``, ``old``, ``new``).
+    PROJECT_PEOPLE_EDGES_CHANGED = "project_people_edges_changed"
     PASSWORD_RESET_REQUESTED = "password_reset_requested"  # noqa: S105
     PASSWORD_RESET_COMPLETED = "password_reset_completed"  # noqa: S105
     PASSWORD_RESET_FAILED = "password_reset_failed"  # noqa: S105
@@ -573,6 +575,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.ROLE_UPDATED,
             AuditEvent.ROLE_DELETED,
             AuditEvent.PROJECT_ANONYMOUS_PERMISSIONS_CHANGED,
+            AuditEvent.PROJECT_PEOPLE_EDGES_CHANGED,
             AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED,
         ],
         AuditCategory.ACCESS,

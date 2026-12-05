@@ -12,7 +12,7 @@ The read shape (``provenance``)
 ``origin`` and ``detail`` (rule, model or importer), ``confirmation``
 (:func:`specivo.services.provenance.confirmation`) and ``confirmed_at``
 always; for a reader who may be shown people (anyone but the anonymous user,
-the rule of the people nodes in ``entity_link_nodes``) also:
+``entity_link_people.shows_people``, the rule of the people nodes) also:
 
 - ``by``: the login of whoever made it; for a text link, the author of the
   text (the comment's, the issue's, or the wiki page's latest version's);
@@ -63,6 +63,7 @@ from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.wiki import WikiContent
 from specivo.services import provenance
+from specivo.services.entity_link_people import shows_people
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -128,7 +129,7 @@ async def fill(session: AsyncSession, reader: User, pairs: Iterable[tuple[_RawEd
         model = MODEL_OF_PREFIX[prefix]
         for row in (await session.execute(select(model).where(model.id.in_(sorted(ids))))).scalars():
             rows[(prefix, row.id)] = row
-    people = not reader.is_anonymous
+    people = shows_people(reader)
     names = await _Names.load(session, rows.values(), reader=reader)
     for (prefix, row_id), row in rows.items():
         shape = shape_of(row, names, people=people)
@@ -140,7 +141,7 @@ async def fill(session: AsyncSession, reader: User, pairs: Iterable[tuple[_RawEd
 
 async def shape_for(session: AsyncSession, reader: User, row: Any) -> dict[str, Any]:
     """The read shape of one stored row for *reader* (the answer of a confirm or reject)."""
-    people = not reader.is_anonymous
+    people = shows_people(reader)
     return shape_of(row, await _Names.load(session, [row], reader=reader), people=people)
 
 
@@ -269,7 +270,7 @@ class _Names:
     async def load(cls, session: AsyncSession, rows: Iterable[Any], *, reader: User) -> _Names:
         """The names *reader* may be shown: none for the anonymous user; a key's label only to its owner or an admin."""
         names = cls()
-        if reader.is_anonymous:
+        if not shows_people(reader):
             return names
         rows = list(rows)
         names.text_authors = await _text_authors(

@@ -78,7 +78,9 @@ async def specivo_get_links(  # noqa: PLR0913 - one parameter per tool argument
             description=(
                 "Edge kinds to keep; when omitted, all but attachment. Text links: wiki_link, mention, "
                 "attachment_link. Structured: relation, parent, child, attachment, commit, pull_request. "
-                "Structured nodes: tagged, in_component, in_metadata, targets_version, in_sprint, assigned_to. "
+                "Structured nodes: tagged, in_component, in_metadata, targets_version, in_sprint, assigned_to; "
+                "people (only where the project switched them on, count in label): authored, commented, edited, "
+                "logged_time. "
                 "Naming a structured-node kind also expands those nodes at depth 2. typed_link: a link someone "
                 "made by accepting a suggestion. similar: suggested links, only when named (or with "
                 "include_suggestions). mentions (or concept): concepts extracted by the project's AI provider "

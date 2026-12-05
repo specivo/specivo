@@ -119,7 +119,14 @@ async def seed(db_session: AsyncSession, on_test_session: None, monkeypatch: pyt
     await db.flush()
     tracker = TrackerFactory.build(name=TITLE, default_status_id=status.id)
     priority = PriorityFactory.build(name=TITLE, position=1, is_default=True)
-    project = ProjectFactory.build(key=KEY, identifier="untx", name=TITLE, is_public=False)
+    # People edges on, so the link reads and who-knows name the admin (whose display name is TITLE).
+    project = ProjectFactory.build(
+        key=KEY,
+        identifier="untx",
+        name=TITLE,
+        is_public=False,
+        settings={"graph_people_edges": ["author", "commenter", "wiki_editor", "time_logger"]},
+    )
     admin = AdminUserFactory.build(login="untx_admin", display_name=TITLE, status="active")
     db.add_all([tracker, priority, project, admin])
     await db.flush()
@@ -272,6 +279,9 @@ def _read_calls() -> list[tuple[str, dict[str, Any], bool]]:
         ("specivo_get_links", {"ref": f"{KEY}-1", "as_of": "2099-01-01", "format": "compact", "depth": 2}, False),
         ("specivo_get_links", {"ref": f"{KEY}-1", "to": f"{KEY}-2", "since": "2000-01-01"}, False),
         ("specivo_resolve_refs", {"refs": [f"{KEY}-1", f"wiki:{KEY}/_SLUG_"]}, False),
+        ("specivo_who_knows", {"project_key": KEY, "ref": f"{KEY}-1"}, False),
+        ("specivo_who_knows", {"project_key": KEY, "query": "quartz"}, False),
+        ("specivo_get_links", {"ref": "user:untx_admin", "types": ["authored", "commented"]}, False),
         ("specivo_metadata", {"target_ref": f"{KEY}-1", "key": "note", "op": "get"}, True),
         ("specivo_list_metadata_schemas", {"project_key": KEY}, False),
         ("specivo_tag", {"target_ref": f"{KEY}-1", "op": "get"}, False),

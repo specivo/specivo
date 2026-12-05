@@ -59,7 +59,7 @@ get the issues, not just text matches.
 | `tag:ACME/<name>` | a tag and the issues and pages that carry it |
 | `component:ACME/<value>` | a component (the `component` metadata value) |
 | `metadata:ACME/<key>/<value>` | the value of another metadata key your project lists (see below) |
-| `user:<login>` | a person and the issues assigned to them |
+| `user:<login>` | a person and the issues assigned to them (and what they authored, commented on, edited or logged time on, when the project shows [people in the graph](../projects/index.md#people-in-the-link-graph) and `types` names those kinds) |
 | `concept:ACME/<name>` | a concept extracted by the project's AI provider, and what mentions it (see below) |
 
 From a tag, version, sprint, component, metadata value or person, the result lists the members,
@@ -73,7 +73,7 @@ The options:
 |---|---|
 | `direction` | `in` (what points here, or a node's members), `out` or `both` (default). |
 | `depth` | `1` (default) or `2`, which expands the linked issues and pages once more. From a tag, version, sprint, component, metadata value or person, `3` is allowed, for example a version, its issues, their tags and the pages with those tags. |
-| `types` | Edge kinds to keep. Text links: `wiki_link`, `mention`, `attachment_link`. Typed links (accepted suggestions): `typed_link`. Structured: `relation`, `parent`, `child`, `attachment`, `commit`, `pull_request`. Nodes: `tagged`, `in_component`, `in_metadata`, `targets_version`, `in_sprint`, `assigned_to`, `mentions` (concepts; `concept` works too). Suggested links: `similar` (never returned unless named). Naming a node kind also expands those nodes at depth 2. |
+| `types` | Edge kinds to keep. Text links: `wiki_link`, `mention`, `attachment_link`. Typed links (accepted suggestions): `typed_link`. Structured: `relation`, `parent`, `child`, `attachment`, `commit`, `pull_request`. Nodes: `tagged`, `in_component`, `in_metadata`, `targets_version`, `in_sprint`, `assigned_to`, `mentions` (concepts; `concept` works too). People, where the project shows them: `authored`, `commented`, `edited` (wiki pages), `logged_time`. Suggested links: `similar` (never returned unless named). Naming a node kind also expands those nodes at depth 2. |
 | `include_suggestions` | `true` adds suggested links (kind `similar`) to the kinds read, and the concept mentions below the project's confidence threshold. Off by default. |
 | `limit` | Neighbours at most, 1 to 200 (default 50). `truncated` says when more were left out. |
 | `to` | Another ref. Returns the shortest path between the two instead of the neighbours (see below). |
@@ -190,6 +190,34 @@ for good. Both need the permission that makes the link, and both are in the audi
     issues or wiki. Versions, sprints and metadata values need permission to view the project's
     issues. A person node appears only for signed-in users, and `user:<login>` works only for
     yourself, an administrator, or a member of a project whose issues you can view.
+
+<a id="who-knows-about-it"></a>
+### People and who knows about it
+
+A project can show more people than the assignee in its graph (see
+[People in the link graph](../projects/index.md#people-in-the-link-graph)). Then an issue points at
+its author (`authored`), its commenters (`commented`) and the people who logged time on it
+(`logged_time`), and a wiki page at its editors (`edited`). Each such edge has a `label` with the
+count (comments, versions, time entries) and `at`, the latest of them; `since`, `until` and `as_of`
+count only the contributions in that period (for logged time, when the entry was logged, not the day it
+is for). Paths pass through a person only when `types` names
+the kind. A person who can no longer sign in is shown with the status `inactive`.
+
+- `specivo_get_links("user:alex", types=["commented"])` lists the issues Alex commented on that you
+  may see.
+- `specivo_who_knows(project_key="ACME", ref="ACME-12")` ranks the people around an issue or page:
+  the item and its neighbours over links, relations and parent/child. With `query="payment
+  retries"` it ranks the people around the project's best search hits instead. Each person comes
+  with a `score` and `evidence`, the refs and edge kinds behind it. An assignment counts 3, authoring
+  an issue or editing a page 2, a comment or logged time 1. `include_assignee=false` leaves the
+  assignee out; with no people switched on for the project that answers `people_edges_off`. The kinds
+  the asked project switched on are the ones counted; a neighbour in another project adds its people
+  only for those kinds that its own project shows too.
+  The tool is in the `knowledge` toolset. Over REST: `GET /api/v1/projects/ACME/who-knows/?ref=ACME-12`
+  (or `?q=`).
+
+Private notes count only for readers who may see them, time entries only with permission to view
+them, and signed-out readers get no people.
 
 ### Concepts
 

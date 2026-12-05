@@ -52,6 +52,7 @@ _TOOL_SUMMARIES: dict[str, str] = {
     "specivo_link_suggestion": (
         "Accept (as a relation or a typed link) or dismiss a suggested link between two issues or wiki pages"
     ),
+    "specivo_who_knows": "Who knows about an issue, page or topic: people ranked by graph edges, with evidence",
     "specivo_resolve_refs": (
         "Check refs you cite (ACME-12, ACME-12#3, wiki:ACME/slug, meeting:ACME/12#p41): still visible, url, "
         "updated_at, changed since; a hidden ref answers like a missing one"
