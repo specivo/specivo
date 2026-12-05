@@ -29,6 +29,7 @@ pytestmark = [
 
 #: One call per register module: (tool, arguments).
 CALLS: dict[str, tuple[str, dict[str, Any]]] = {
+    "agenda": ("specivo_agenda", {"scope": "project:NOPE"}),
     "agent_sessions": ("specivo_agent_session", {"op": "get"}),
     "ai_spend": ("specivo_ai_spend_budgets", {"op": "list"}),
     "ai_usage": ("specivo_ai_usage", {"op": "list"}),

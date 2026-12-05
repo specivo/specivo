@@ -23,6 +23,7 @@ from specivo.api.v1.admin.user_groups import router as admin_user_groups_router
 from specivo.api.v1.admin.users import router as admin_users_router
 from specivo.api.v1.admin.workflows import router as admin_workflows_router
 from specivo.api.v1.admin_ai_usage import router as admin_ai_usage_router
+from specivo.api.v1.agenda import router as agenda_router
 from specivo.api.v1.agent_activity_ingest import router as agent_activity_ingest_router
 from specivo.api.v1.agent_sessions import router as agent_sessions_router
 from specivo.api.v1.ai_billing_accounts import router as ai_billing_accounts_router
@@ -83,6 +84,7 @@ api_router.include_router(projects_router)
 api_router.include_router(issues_router)
 api_router.include_router(relations_router)
 api_router.include_router(scheduling_router)
+api_router.include_router(agenda_router)
 api_router.include_router(links_router)
 api_router.include_router(who_knows_router)
 api_router.include_router(context_pack_router)

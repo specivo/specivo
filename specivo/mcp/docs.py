@@ -71,6 +71,7 @@ _TOOL_SUMMARIES: dict[str, str] = {
     "specivo_add_relation": "Create a relation between two issues",
     "specivo_remove_relation": "Remove a relation by ID",
     "specivo_reschedule": "Change an issue's dates and move its followers: dry run (plan, token), then apply",
+    "specivo_agenda": "What is scheduled in a window for you, a project or a person, by day, with at-risk markers",
     "specivo_log_time": "Log time against a project or issue (people, or agents without a reporter: an estimate)",
     "specivo_timer": "Your own timer: op='get', 'start' (issue_ref), 'stop' (activity, comments) or 'discard'",
     "specivo_agent_session": (

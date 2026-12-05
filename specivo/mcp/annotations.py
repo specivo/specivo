@@ -46,6 +46,7 @@ def _write(*, destructive: bool = False, idempotent: bool = False) -> ToolAnnota
 
 _READ_ONLY = (
     "specivo_whoami",
+    "specivo_agenda",
     "specivo_setup_guide",
     "specivo_list_projects",
     "specivo_list_issues",
