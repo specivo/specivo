@@ -35,7 +35,7 @@ from tests.integration.calendar_world import (  # noqa: F401
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 MY = "/calendar/"
-HX = {"HX-Request": "true"}
+HX = {"HX-Request": "true", "HX-Target": "sp-calendar"}
 
 
 @pytest.fixture
@@ -235,8 +235,9 @@ async def test_kinds_filter_changes_the_list_and_stays_in_the_links(client: Asyn
     assert "kinds=version&kinds=sprint" in hrefs(html, "cal-next")
     assert 'data-testid="cal-overdue"' not in html
     # Comma-separated works too; unknown kinds are dropped.
-    again = (await get(client, cw.priya, project_url(cw) + "?kinds=version,sprint,bogus")).text
-    assert item_refs(again) == item_refs(html)
+    again = await get(client, cw.priya, project_url(cw) + "?kinds=version,sprint,bogus")
+    assert again.status_code == 303
+    assert again.headers["location"] == project_url(cw) + "?kinds=version&kinds=sprint"
 
 
 async def test_ticking_every_kind_is_no_filter(client: AsyncClient, cw: CalendarWorld) -> None:
@@ -257,10 +258,12 @@ async def test_assignee_filter_narrows_and_reloads_the_same(client: AsyncClient,
     assert f"assignee={cw.alex.login}" in hrefs(html, "cal-next")
     # The same URL again gives the same list; "me" and the typed text field work too.
     assert item_refs((await get(client, cw.priya, url)).text) == item_refs(html)
-    mine = (await get(client, cw.priya, project_url(cw) + "?assignee_text=me")).text
+    typed = await get(client, cw.priya, project_url(cw) + "?assignee_text=me")
+    assert typed.headers["location"] == project_url(cw) + "?assignee=me"
+    mine = (await get(client, cw.priya, typed.headers["location"])).text
     assert cw.key("due_dec_2") in item_refs(mine) and cw.key("late_for_version") not in item_refs(mine)
     # My calendar takes no assignee.
-    assert "assignee=" not in hrefs((await get(client, cw.alex, MY + "?assignee=x")).text, "cal-next")
+    assert (await get(client, cw.alex, MY + "?assignee=x")).headers["location"] == MY
 
 
 async def test_hidden_and_unknown_assignees_read_the_same(client: AsyncClient, cw: CalendarWorld) -> None:
@@ -287,7 +290,12 @@ async def test_htmx_body_and_full_page_list_the_same_items(client: AsyncClient, 
     assert item_refs(body.text) == item_refs(full.text) and item_refs(full.text)
     assert body.headers["HX-Push-Url"] == url
     assert "HX-Push-Url" not in full.headers
-    assert "HX-Request" in body.headers["Vary"]
+    for resp in (full, body):
+        assert "HX-Request" in resp.headers["Vary"] and "HX-Target" in resp.headers["Vary"]
+        assert resp.headers["Cache-Control"] == "private, no-store"
+    # An htmx request aimed elsewhere (a boosted link from another page) gets the whole page.
+    elsewhere = await get(client, cw.alex, url, {"HX-Request": "true", "HX-Target": "main"})
+    assert "<html" in elsewhere.text and "HX-Push-Url" not in elsewhere.headers
     # A history restore gets the whole page.
     restore = await get(client, cw.alex, url, {**HX, "HX-History-Restore-Request": "true"})
     assert "<html" in restore.text
@@ -315,9 +323,10 @@ async def test_bad_parameters_fall_back_to_the_defaults(client: AsyncClient, cw:
     resp = await get(client, cw.alex, MY + "?date=not-a-date&days=999&kinds=bogus&view=month", HX)
     assert resp.status_code == 200
     assert resp.headers["HX-Push-Url"] == MY
-    assert 'data-view="month">Month<span class="sp-visually-hidden"> (not available yet)' in resp.text
+    assert 'data-view="month">Month <span class="sp-cal-soon">soon</span>' in resp.text
     assert 'aria-current="page" data-view="agenda"' in resp.text
-    assert (await get(client, cw.alex, MY + "?date=0001-01-01&days=0")).status_code == 200
+    plain = await get(client, cw.alex, MY + "?date=0001-01-01&days=0")
+    assert plain.status_code == 303 and plain.headers["location"] == MY
 
 
 # ---------------------------------------------------------------------------
@@ -365,3 +374,20 @@ async def test_subscribe_links_to_the_feeds_form(client: AsyncClient, cw: Calend
     assert 'href="/my/calendar-feeds/?scope=me#new-feed"' in mine
     project = (await get(client, cw.alex, project_url(cw))).text
     assert f'href="/my/calendar-feeds/?scope=project&amp;project={cw.home.key}#new-feed"' in project
+
+
+async def test_a_plain_form_submit_lands_on_the_canonical_url(client: AsyncClient, cw: CalendarWorld) -> None:
+    every = "&".join(f"kinds={k}" for k in ("issue_due", "issue_start", "version", "sprint", "recurring"))
+    resp = await get(client, cw.alex, f"{MY}?date=2026-12-17&{every}&assignee_text=")
+    assert resp.status_code == 303
+    assert resp.headers["location"] == MY + "?date=2026-12-17"
+    # The canonical URL itself is answered, not redirected again.
+    assert (await get(client, cw.alex, resp.headers["location"])).status_code == 200
+
+
+async def test_the_body_carries_a_summary_for_screen_readers(client: AsyncClient, cw: CalendarWorld) -> None:
+    html = (await get(client, cw.alex, MY, HX)).text
+    summary = re.search(r"<p class=\"sp-visually-hidden\" data-sp-cal-summary>(.*?)</p>", html, re.S)
+    assert summary and re.search(r"\d+ days with items, 2 overdue issues\.", summary.group(1))
+    page = (await get(client, cw.alex, MY)).text
+    assert '<div id="sp-cal-status" class="sp-visually-hidden" role="status" aria-atomic="true"' in page

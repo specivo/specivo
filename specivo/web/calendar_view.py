@@ -9,7 +9,8 @@ query string, so a link, a reload and the browser's Back give the same view:
 - ``days``: how many days are shown, :data:`STEP_DAYS` (two weeks) by
   default; "Load more" adds two weeks up to :data:`MAX_DAYS`;
 - ``kinds``: the kinds of items (repeated or comma-separated); unknown ones
-  are dropped, none (or all the defaults) means the service's defaults;
+  (and ``issue_span``, which the agenda does not use) are dropped, none (or all the
+  defaults) means the service's defaults;
 - ``assignee`` (project calendar): a login or ``me``.
 
 Values out of range fall back to their defaults instead of failing: the page
@@ -27,6 +28,7 @@ from specivo.core.i18n import recipient_timezone
 from specivo.core.time_window import TimeWindow
 from specivo.services.calendar_model import (
     ISSUE_DUE,
+    ISSUE_SPAN,
     ISSUE_START,
     RECURRING,
     SPRINT,
@@ -116,7 +118,8 @@ def _days(text: str) -> int:
 def _kinds(values: Iterable[str]) -> tuple[str, ...]:
     known = known_kinds()
     wanted = {part.strip().lower() for text in values for part in text[:_MAX_TEXT].split(",") if part.strip()}
-    picked = wanted & known
+    # The span is for grids and feeds: the agenda lists a start and a due item instead.
+    picked = (wanted & known) - {ISSUE_SPAN}
     if picked == default_kinds():
         return ()  # every default ticked: the same view as no filter, and the same URL
     ordered = [kind for kind in FILTER_KINDS if kind in picked]

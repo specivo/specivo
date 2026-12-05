@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -31,9 +31,28 @@ def test_out_of_range_values_take_their_defaults() -> None:
 def test_every_default_kind_is_no_filter() -> None:
     assert parse_state(kinds=["issue_due,issue_start", "version", "sprint", "recurring"]).kinds == ()
     assert parse_state(kinds=["sprint,VERSION"]).kinds == ("version", "sprint")
-    assert parse_state(kinds=["issue_span"]).kinds == ("issue_span",)
+    assert parse_state(kinds=["issue_span,version"]).kinds == ("version",)
 
 
 def test_the_url_leaves_defaults_out() -> None:
     assert CalendarState().url("/calendar/") == "/calendar/"
     assert CalendarState(days=28).url("/calendar/", start=date(2026, 12, 3)) == "/calendar/?date=2026-12-03&days=28"
+
+
+def test_pager_links_after_load_more() -> None:
+    state = parse_state(days="28")
+    links = pager_links(state, Period(date(2026, 12, 3), 28, date(2026, 12, 3)), "/calendar/")
+    assert links.next == "/calendar/?date=2026-12-31&days=28"
+    assert links.previous == "/calendar/?date=2026-11-05&days=28"
+    assert links.today == "/calendar/?days=28"
+    assert links.more == "/calendar/?days=42" and links.more_from == date(2026, 12, 31)
+
+
+def test_window_spans_whole_days_across_a_clock_change() -> None:
+    # Clocks go back in Paris on 25 Oct 2026: that day has 25 hours.
+    window = Period(date(2026, 10, 25), 1, date(2026, 10, 25)).window("Europe/Paris")
+    assert window.until - window.since == timedelta(hours=25)
+    assert window.since.isoformat() == "2026-10-24T22:00:00+00:00"
+    bangkok = Period(date(2026, 12, 3), 14, date(2026, 12, 3)).window("Asia/Bangkok")
+    assert bangkok.since.isoformat() == "2026-12-02T17:00:00+00:00"
+    assert bangkok.until - bangkok.since == timedelta(days=14)

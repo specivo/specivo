@@ -86,7 +86,7 @@
       {%- if not item.all_day %}<span class="sp-cal-time"><time datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time></span>{% endif -%}
       {%- if overdue_group %}<span>{% trans date=item.start | localdate('yMMMd') %}Due %(date)s{% endtrans %}</span>{% endif -%}
       {%- if item.end and item.all_day %}<span>{{ item.start | localdate('MMMd') }} – {{ item.end | localdate('MMMd') }}</span>{% endif -%}
-      {%- if show_project %}<span class="sp-cal-project">{{ item.project_key }}</span>{% endif -%}
+      {%- if show_project %}<span class="sp-cal-project"><span class="sp-visually-hidden">{% trans %}Project:{% endtrans %} </span>{{ item.project_key }}</span>{% endif -%}
       {%- set status = status_label(item) -%}
       {%- if status %}<span class="sp-cal-status{% if item.closed %} sp-cal-status-closed{% endif %}">{{ status }}</span>{% endif -%}
     </p>

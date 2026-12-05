@@ -26,7 +26,7 @@
     </a>
   </nav>
 
-  {#- Month and Week are listed disabled until their grids land (READY_VIEWS). -#}
+  {#- Month and Week are listed as "soon" (not links) until their grids land (READY_VIEWS). -#}
   <nav class="sp-cal-views" aria-label="{{ _('Calendar view') }}" hx-boost="true" data-testid="cal-views">
     {% for view, ready in views %}
     {% set label %}{% if view == 'agenda' %}{% trans %}Agenda{% endtrans %}{% elif view == 'month' %}{% trans %}Month{% endtrans %}{% elif view == 'week' %}{% trans %}Week{% endtrans %}{% else %}{{ view | capitalize }}{% endif %}{% endset %}
@@ -35,7 +35,7 @@
     {% elif ready %}
     <a class="sp-cal-view" href="{{ state.url(page_path, view=view) | prefixed }}" data-view="{{ view }}">{{ label }}</a>
     {% else %}
-    <span class="sp-cal-view sp-cal-view-off" aria-disabled="true" data-view="{{ view }}">{{ label }}<span class="sp-visually-hidden"> {% trans %}(not available yet){% endtrans %}</span></span>
+    <span class="sp-cal-view sp-cal-view-off" data-view="{{ view }}">{{ label }} <span class="sp-cal-soon">{% trans %}soon{% endtrans %}</span></span>
     {% endif %}
     {% endfor %}
   </nav>

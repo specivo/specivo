@@ -20,6 +20,7 @@ hidden item is never counted, capped or marked:
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from sqlalchemy import and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -132,6 +133,33 @@ async def listed_assignee(session: AsyncSession, reader: User, login: str) -> Us
     if not login.strip() or len(login) > MAX_SCOPE_CHARS:
         raise user_not_found(login[:MAX_SCOPE_CHARS])
     return await _listed_user(session, reader, login, active_only=False)
+
+
+@dataclass(frozen=True, slots=True)
+class AssigneeFilter:
+    """An assignee filter as a page reads it: ``text`` is canonical (``me``, the stored login, or "" for none).
+
+    ``person`` is whom it names; ``unknown`` is the login asked for when it named nobody the reader may list
+    (the filter is then dropped, the same for an unknown and a hidden person).
+    """
+
+    text: str = ""
+    person: User | None = None
+    unknown: str = ""
+
+
+async def assignee_filter(session: AsyncSession, reader: User, text: str) -> AssigneeFilter:
+    """Resolve a page's assignee filter: ``me`` is the reader, a login one of the people *reader* may list."""
+    wanted = text.strip()
+    if not wanted:
+        return AssigneeFilter()
+    if wanted.lower() == SCOPE_ME:
+        return AssigneeFilter(SCOPE_ME, reader)
+    try:
+        person = await listed_assignee(session, reader, wanted)
+    except NotFoundError:
+        return AssigneeFilter(unknown=wanted)
+    return AssigneeFilter(person.login, person)
 
 
 async def has_issue_module(session: AsyncSession, project_id: int) -> bool:

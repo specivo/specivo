@@ -172,16 +172,21 @@ def day_start(day: date, zone: tzinfo) -> datetime:
     return datetime.combine(day, time.min, tzinfo=zone).astimezone(UTC)
 
 
-async def assignee_id(session: AsyncSession, reader: User, scope: ResolvedScope, assignee: str | None) -> int | None:
+async def assignee_id(
+    session: AsyncSession, reader: User, scope: ResolvedScope, assignee: str | User | None
+) -> int | None:
     """The id of the person a project read is narrowed to (``me`` is the reader); None for no filter.
 
-    422 (``assignee``) outside a project scope; the uniform 404 for a login the reader may not list.
+    A :class:`User` is taken as already resolved (``calendar_access.assignee_filter``). 422
+    (``assignee``) outside a project scope; the uniform 404 for a login the reader may not list.
     """
-    wanted = (assignee or "").strip()
-    if not wanted:
+    if assignee is None or isinstance(assignee, str) and not assignee.strip():
         return None
     if scope.project is None:
         raise ValidationError("assignee narrows a project scope only", field="assignee")
+    if isinstance(assignee, User):
+        return assignee.id
+    wanted = assignee.strip()
     if wanted.lower() == SCOPE_ME:
         return reader.id
     return (await listed_assignee(session, reader, wanted)).id
@@ -216,7 +221,7 @@ class CalendarService:
         now: datetime | None = None,
         max_days: int = MAX_WINDOW_DAYS,
         open_only: bool = False,
-        assignee: str | None = None,
+        assignee: str | User | None = None,
     ) -> CalendarResult:
         """The items *reader* may see, in order; see the module docstring for the arguments and limits.
 

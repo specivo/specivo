@@ -33,7 +33,7 @@
   <section class="sp-cal-day{% if is_today %} sp-cal-day-today{% elif entry.day < period.today %} sp-cal-day-past{% endif %}" aria-labelledby="sp-cal-day-{{ entry.day.isoformat() }}" data-testid="cal-day" data-day="{{ entry.day.isoformat() }}">
     <h3 class="sp-cal-day-h" id="sp-cal-day-{{ entry.day.isoformat() }}" tabindex="-1">
       <time class="sp-cal-date" datetime="{{ entry.day.isoformat() }}">
-        <span class="sp-cal-date-num">{{ entry.day | localdate('d') }}</span>
+        <span class="sp-cal-date-num" aria-hidden="true">{{ entry.day | localdate('d') }}</span>
         <span class="sp-cal-date-text">{{ entry.day | localdate('EEEEMMMMd' if entry.day.year == period.today.year else 'yEEEEMMMMd') }}</span>
       </time>
       {%- if is_today %} <span class="sp-cal-rel">{% trans %}Today{% endtrans %}</span>
@@ -61,6 +61,6 @@
 
 {% if links.more %}
 <div class="sp-cal-more" hx-boost="true">
-  <a class="sp-btn sp-btn-ghost" href="{{ links.more | prefixed }}" data-sp-calendar-more="sp-cal-day-{{ links.more_from.isoformat() }}" data-testid="cal-more">{% trans %}Show two more weeks{% endtrans %}</a>
+  <a class="sp-btn sp-btn-ghost" href="{{ links.more | prefixed }}" data-sp-calendar-more="{{ links.more_from.isoformat() }}" data-testid="cal-more">{% trans %}Show two more weeks{% endtrans %}</a>
 </div>
 {% endif %}

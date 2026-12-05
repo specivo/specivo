@@ -5,9 +5,11 @@ for the signed-in reader: scope ``me``, or ``project:KEY`` with an optional
 assignee. The state lives in the URL (:mod:`specivo.web.calendar_view`).
 
 Navigation (previous, next, today, "Load more", the filters) is plain links
-and a GET form, so the page works without JavaScript. With htmx they are
-boosted: the calendar body (``#sp-calendar``) is fetched alone, swapped in,
-and the URL pushed (``HX-Push-Url``, the canonical form of the state).
+and a GET form, so the page works without JavaScript; a form submitted that
+way is redirected (303) to the canonical URL of its state. With htmx they are
+boosted: the calendar body (``#sp-calendar``, named in ``HX-Target``) is
+answered alone, swapped in, and the URL pushed (``HX-Push-Url``, the canonical
+form of the state). Every answer is ``private, no-store``.
 
 A project the reader may not read answers 404, the same as an unknown key; a
 project with issue tracking off shows the empty state. Signed-out visitors go
@@ -17,6 +19,7 @@ to the login page.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
@@ -27,7 +30,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services.calendar_access import has_issue_module, listed_assignee
+from specivo.services.calendar_access import assignee_filter, has_issue_module
 from specivo.services.calendar_model import SCOPE_ME
 from specivo.services.calendar_service import CalendarService
 from specivo.web.calendar_view import (
@@ -41,7 +44,7 @@ from specivo.web.calendar_view import (
     parse_state,
     period_of,
 )
-from specivo.web.deps import PROJECT_NOT_FOUND, WebUser, get_templates, readable_project
+from specivo.web.deps import PROJECT_NOT_FOUND, WebUser, get_templates, readable_project, redirect_to
 
 router = APIRouter(tags=["web-calendar"], include_in_schema=False)
 _service = CalendarService()
@@ -68,31 +71,6 @@ def _state(request: Request, *, project: bool) -> CalendarState:
 
 
 @dataclass(frozen=True, slots=True)
-class _Filter:
-    """The assignee filter as read: the state with the canonical value, the person, and a login that named nobody."""
-
-    state: CalendarState
-    person: User | None = None
-    unknown: str = ""
-
-
-async def _assignee(db: AsyncSession, user: User, state: CalendarState) -> _Filter:
-    """Resolve the project calendar's assignee: ``me`` as written, else the stored login.
-
-    Unknown and hidden people get the same answer: the filter is dropped and the login is noted.
-    """
-    if not state.assignee:
-        return _Filter(state)
-    if state.assignee.lower() == SCOPE_ME:
-        return _Filter(replace(state, assignee=SCOPE_ME), user)
-    try:
-        person = await listed_assignee(db, user, state.assignee)
-    except NotFoundError:
-        return _Filter(replace(state, assignee=""), unknown=state.assignee)
-    return _Filter(replace(state, assignee=person.login), person)
-
-
-@dataclass(frozen=True, slots=True)
 class _Where:
     """Which calendar: a project's, or the reader's own (``project`` None)."""
 
@@ -113,22 +91,50 @@ class _Where:
         return {"active_page": "project_calendar", "active_project": self.project}
 
 
+#: The id of the element the calendar's own htmx requests target (``_body.html``).
+BODY_ID = "sp-calendar"
+#: Every answer: the agenda lists private titles, so no shared cache keeps it; the body and the page differ.
+_HEADERS = {"Cache-Control": "private, no-store", "Vary": "HX-Request, HX-Target, HX-History-Restore-Request"}
+
+
+def _is_htmx(request: Request) -> bool:
+    return request.headers.get("HX-Request") == "true"
+
+
 def _wants_body(request: Request) -> bool:
-    """An htmx navigation inside the page: answer the calendar body alone."""
+    """An htmx navigation inside the page (it targets the calendar body): answer the body alone."""
     headers = request.headers
-    return headers.get("HX-Request") == "true" and not headers.get("HX-History-Restore-Request")
+    return _is_htmx(request) and headers.get("HX-Target") == BODY_ID and not headers.get("HX-History-Restore-Request")
+
+
+def _canonical_redirect(request: Request, state: CalendarState, path: str, unknown_assignee: str) -> Response | None:
+    """Without htmx, send a URL that names the state in another form (a plain form submit) to its canonical form.
+
+    So reloading and sharing give the same address as the links do. Not when the assignee named nobody: the
+    page says so, with what was typed.
+    """
+    if _is_htmx(request) or unknown_assignee:
+        return None
+    asked = parse_qsl(request.url.query, keep_blank_values=True)
+    if asked == state.pairs():
+        return None
+    return redirect_to(state.url(path), status_code=303)
 
 
 async def _render(request: Request, db: AsyncSession, user: User, where: _Where) -> Response:
-    picked = await _assignee(db, user, _state(request, project=where.project is not None))
-    state = picked.state
+    state = _state(request, project=where.project is not None)
+    picked = await assignee_filter(db, user, state.assignee)
+    state = replace(state, assignee=picked.text)
     period = period_of(state, user.timezone)
     try:
         result = await _service.items(
-            db, user, where.scope, period.window(user.timezone), state.kinds or None, assignee=state.assignee or None
+            db, user, where.scope, period.window(user.timezone), state.kinds or None, assignee=picked.person
         )
     except NotFoundError:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND) from None
+    redirect = _canonical_redirect(request, state, where.path, picked.unknown)
+    if redirect is not None:
+        return redirect
     context = {
         "user": user,
         "project": where.project,
@@ -149,7 +155,7 @@ async def _render(request: Request, db: AsyncSession, user: User, where: _Where)
     body_only = _wants_body(request)
     template = "pages/calendar/_body.html" if body_only else "pages/calendar/index.html"
     response = get_templates().TemplateResponse(request, template, context=context)
-    response.headers["Vary"] = "HX-Request"
+    response.headers.update(_HEADERS)
     if body_only:
         response.headers["HX-Push-Url"] = prefixed(state.url(where.path))
     return response

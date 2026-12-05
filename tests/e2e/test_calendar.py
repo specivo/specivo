@@ -76,6 +76,8 @@ def test_navigate_periods_and_back(admin_page: Page, world: dict) -> None:
     expect(admin_page).to_have_url(ends(f"/projects/{world['key']}/calendar/?date={next_start}"))
     cal.range_starts(next_start)
     expect(cal.item("Book the venue")).to_be_visible()
+    # The live region outside the swapped body says what the new period holds.
+    expect(admin_page.get_by_test_id("cal-status")).to_contain_text("1 day with items")
 
     cal.previous.click()
     cal.wait_swapped()
@@ -99,8 +101,8 @@ def test_load_more_moves_focus_to_the_first_added_day(admin_page: Page, world: d
     cal.more.click()
     expect(cal.item("Book the venue")).to_be_visible()
     added = (world["today"] + timedelta(days=16)).isoformat()
-    # Day 15 has no items, so the focus goes back to the period heading.
-    cal.wait_swapped()
+    # Day 15 is empty: the focus goes to the first added day that has items.
+    expect(admin_page.locator(f"#sp-cal-day-{(world['today'] + timedelta(days=16)).isoformat()}")).to_be_focused()
     expect(cal.day(added)).to_be_visible()
     expect(admin_page).to_have_url(ends(f"/projects/{world['key']}/calendar/?days=28"))
 
@@ -181,4 +183,4 @@ def test_my_calendar_from_the_sidebar(admin_page: Page, world: dict) -> None:
     key = world["issues"]["Draft the release notes"]["key"]
     row = admin_page.locator(f'[data-testid="cal-item"][data-ref="{key}"]')
     expect(row).to_contain_text("Draft the release notes")
-    expect(row.locator(".sp-cal-project")).to_have_text(world["key"])
+    expect(row.locator(".sp-cal-project")).to_have_text(f"Project: {world['key']}")

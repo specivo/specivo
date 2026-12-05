@@ -5,6 +5,16 @@
     the month and week grids plug in here next to the agenda.
 -#}
 <div id="sp-calendar" class="sp-calendar" hx-target="#sp-calendar" hx-select="#sp-calendar" hx-swap="outerHTML show:none" data-testid="calendar" data-view="{{ state.view }}">
+  {#- What a screen reader hears after a swap (modules/calendar-nav.js copies it into #sp-cal-status). -#}
+  <p class="sp-visually-hidden" data-sp-cal-summary>
+    {%- if days or result.overdue -%}
+      {%- set n_days = days | length -%}{%- set n_late = result.overdue | length -%}
+      {% trans count=n_days %}{{ count }} day with items{% pluralize %}{{ count }} days with items{% endtrans %}
+      {%- if n_late %}, {% trans count=n_late %}{{ count }} overdue issue{% pluralize %}{{ count }} overdue issues{% endtrans %}{% endif %}.
+    {%- else -%}{% trans %}Nothing scheduled.{% endtrans %}{%- endif -%}
+    {%- if result.truncated %} {% trans %}Not every item is shown.{% endtrans %}{% endif -%}
+    {%- if unknown_assignee %} {% trans %}The assignee filter was dropped.{% endtrans %}{% endif -%}
+  </p>
   {% include "pages/calendar/_toolbar.html" %}
   <div class="sp-cal-view-body">
     {% include "pages/calendar/_agenda.html" %}
