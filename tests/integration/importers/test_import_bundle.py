@@ -273,7 +273,7 @@ class TestFullBundle:
     async def test_labelled_and_cross_project_placeholders_become_links(self, db_session, imported):
         issue = await _issue(db_session, "Rate limit headers are missing")
         assert "[the login bug](/issue/BUNDLEWEB-1/)" in issue.description
-        assert "[the runbook](/projects/BUNDLEWEB/wiki/home/)" in issue.description
+        assert "[[BUNDLEWEB:Home|the runbook]]" in issue.description
 
     async def test_a_placeholder_in_code_is_left_as_written(self, db_session, imported):
         issue = await _issue(db_session, "Rate limit headers are missing")
@@ -813,10 +813,9 @@ class TestRerun:
         await build_bundle_import(FULL, continue_import=True).run()
 
         await db_session.refresh(rate_limits)
-        home = await _page(db_session, "Home")
         assert rate_limits.description == (
             "Found while fixing [the login bug](/issue/BUNDLEWEB-1/); "
-            f"background in [the runbook](/projects/BUNDLEWEB/wiki/{home.slug}/).\n\n"
+            "background in [[BUNDLEWEB:Home|the runbook]].\n\n"
             "```\n{{issue:web-1}} stays as written in code\n```"
         )
         assert rate_limits.updated_at == stamped

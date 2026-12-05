@@ -147,3 +147,114 @@ class TestInstanceLinks:
 )
 def test_classify_link_target(target: str, expected: FoundLink | None):
     assert classify_link_target(target, ORIGIN) == expected
+
+
+class TestCrossProjectWikiLinks:
+    """``[[KEY:Page]]`` carries both readings; which one is stored is decided by whether ``KEY`` names a project."""
+
+    def test_a_key_prefix_is_kept_beside_the_whole_title(self):
+        assert extract_links("See [[OTHER:Some Page]]") == [
+            FoundLink("wiki", "othersome-page", prefixed=("OTHER", "some-page"))
+        ]
+
+    def test_the_key_is_read_in_any_case_and_a_label_is_kept(self):
+        assert extract_links("[[other: Some Page|the design]]") == [
+            FoundLink("wiki", "other-some-page", label="the design", prefixed=("OTHER", "some-page"))
+        ]
+
+    @pytest.mark.parametrize(
+        ("text", "slug"),
+        [
+            ("[[Plain Page]]", "plain-page"),
+            ("[[: Leading colon]]", "leading-colon"),
+            ("[[Trailing colon:]]", "trailing-colon"),
+            ("[[Two words: rest]]", "two-words-rest"),
+            ("[[3D: Models]]", "3d-models"),
+        ],
+    )
+    def test_text_without_a_key_shaped_prefix_has_no_second_reading(self, text, slug):
+        assert extract_links(text) == [FoundLink("wiki", slug)]
+
+    def test_only_the_first_colon_splits(self):
+        assert extract_links("[[OTHER:Q3: Plans]]") == [
+            FoundLink("wiki", "otherq3-plans", prefixed=("OTHER", "q3-plans"))
+        ]
+
+    def test_in_code_it_is_no_link(self):
+        assert extract_links("`[[OTHER:Some Page]]`\n\n```\n[[OTHER:Page]]\n```") == []
+
+    def test_text_over_the_render_budget_is_scanned_with_both_readings(self, monkeypatch):
+        monkeypatch.setattr("specivo.services.markdown_service.render_hazard", lambda *_: "size")
+        assert extract_links("[[OTHER:Page]] wiki:OPS/run-book") == [
+            FoundLink("wiki", "otherpage", prefixed=("OTHER", "page")),
+            FoundLink("wiki", "run-book", project_key="OPS"),
+        ]
+
+
+class TestWikiMentions:
+    """A bare ``wiki:KEY/slug`` in text is a mention of that page, read with the ref grammar."""
+
+    def test_a_bare_ref_is_a_mention(self):
+        assert extract_links("Background: wiki:ops/Run-Book.") == [FoundLink("wiki", "run-book", project_key="OPS")]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "`wiki:OPS/run-book`",
+            "```\nwiki:OPS/run-book\n```",
+            "<div>\nwiki:OPS/run-book\n</div>",
+            "see/wiki:OPS/run-book",
+            "mywiki:OPS/run-book",
+            "wiki:OPS",
+            "wiki:/run-book",
+        ],
+        ids=["code-span", "fence", "raw-html", "path", "inside-word", "no-slug", "no-key"],
+    )
+    def test_code_paths_and_partial_refs_are_no_mention(self, text):
+        assert extract_links(text) == []
+
+    def test_a_url_holding_one_is_only_the_url(self):
+        assert extract_links("https://example.org/wiki:OPS/run-book", ORIGIN) == []
+
+    def test_link_text_is_no_mention(self):
+        assert extract_links(f"[wiki:OPS/run-book]({ORIGIN}/issue/OPS-1/)", ORIGIN) == [
+            FoundLink("issue", "OPS-1", label="wiki:OPS/run-book")
+        ]
+
+
+class TestRenderAndStoreAgree:
+    """The page a ``[[...]]`` link renders to is the page its stored row names."""
+
+    KEYS = {"ACME": "ACME", "OPS": "OPS", "OLD": "OPS"}
+    IDS = {"ACME": 1, "OPS": 2, "OLD": 2}
+
+    @pytest.mark.parametrize(
+        "written",
+        [
+            "Plain Page",
+            "OPS:Run Book",
+            "ops: Run Book",
+            "OLD:Run Book",
+            "ACME:Run Book",
+            "NOPE:Run Book",
+            "Q3: Plans",
+            "OPS: !!!",
+            "OPS:Q3: Plans",
+        ],
+    )
+    def test_the_rendered_target_is_the_stored_one(self, written):
+        from specivo.services.entity_link_store import wiki_link_row
+        from specivo.services.markdown_wiki_links import wiki_link_target
+
+        rendered = wiki_link_target(written, "ACME", self.KEYS)
+        (found,) = extract_links(f"[[{written}]]")
+        row = wiki_link_row(found, self.IDS["ACME"], self.IDS)
+        assert row is not None
+        by_id = {1: "ACME", 2: "OPS"}
+        assert (by_id[row.target_project_id], row.target_ref) == rendered
+
+    def test_a_rest_that_makes_no_slug_is_no_prefix(self):
+        assert extract_links("[[OPS: !!!]]") == [FoundLink("wiki", "ops")]
+
+    def test_a_mention_slug_runs_through_underscores(self):
+        assert extract_links("wiki:OPS/run_book next") == [FoundLink("wiki", "run-book", project_key="OPS")]

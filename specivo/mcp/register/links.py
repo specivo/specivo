@@ -126,8 +126,9 @@ async def specivo_get_links(
 ) -> str:
     """Navigate the link graph: backlinks and links of an issue or wiki page, or the members of a tag, version, etc.
 
-    Combines links written in text -- ``[[Page]]`` wiki links, issue keys such as
-    ``ACME-42``, links to issues, wiki pages and attachments of this instance --
+    Combines links written in text -- ``[[Page]]`` and ``[[KEY:Page]]`` wiki links,
+    ``wiki:KEY/slug`` mentions, issue keys such as ``ACME-42``, links to issues,
+    wiki pages and attachments of this instance --
     in issue descriptions, comments and wiki pages, with relations, parent and
     children, commits and pull requests, and the structured nodes items share:
     tags (issues and pages), the version, the sprint, the assignee, metadata

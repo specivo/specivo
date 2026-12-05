@@ -1,5 +1,5 @@
 ---
-description: Wiki version history, one-click revert, soft-delete to trash and restore, cross-linking pages with [[Page Name]], backlinks ("Linked from"), the project link graph, and how wiki and issues connect.
+description: Wiki version history, one-click revert, soft-delete to trash and restore, cross-linking pages with [[Page Name]] and other projects' pages with [[KEY:Page Name]], backlinks ("Linked from"), the project link graph, and how wiki and issues connect.
 ---
 
 # History & linking
@@ -70,6 +70,32 @@ See the [[Release Process]] page before you deploy.
 `[[release-process]]`, or `[[Release_Process]]` — they all point to the same page. You can link by the
 page's title or by its slug.
 
+### Link to another project's wiki
+
+Put the other project's key and a colon in front of the page name:
+
+```text
+The speech service is described in [[OPS:Service Design]].
+See [[OPS:Service Design|the design of the speech service]] for the details.
+```
+
+`[[KEY:Page Name]]` links to the page in project `KEY`'s wiki, and `[[KEY:Page Name|text]]` shows
+*text* instead. The key may be written in any case, and the old key of a renamed project still works.
+Such links count like any other: the page shows the link under **Linked from**, and agents see it in
+both directions.
+
+If the part before the colon is not a project key, the whole text is a page name of the current wiki,
+so a page called `[[Q3: Plans]]` keeps working. Such a link counts in the link graph once the page
+exists; while it does not, it is not listed among the broken links.
+
+For people who may not read the other project's wiki (they are not a member, or its wiki is switched
+off), the link reads exactly as if no project had that key: as a page name of the current wiki.
+Specivo never tells them whether that project or its page exists. The link appears in nobody's
+**Linked from** list, link graph or broken-link figures unless they may read the wiki it points to.
+
+You can also write a page's reference as plain text, `wiki:OPS/service-design` (the form AI agents use);
+it becomes a link to that page as well.
+
 Double brackets inside code (a code block or `` `inline code` ``) or inside a raw HTML block are shown as
 you wrote them, not linked, and they do not count as links in a page's **Linked from** list or in the
 project's link graph. That lets you document the `[[...]]` syntax itself without creating dead links.
@@ -95,9 +121,10 @@ To tie a specific issue and page together, write the issue's key (`ACME-42`) on 
 - a wiki page has a **Linked from** section at the bottom. Open it to see the pages, issues and
   comments that link to the page.
 
-To link to a page of **another project's** wiki, use an ordinary Markdown link to the page's address,
-such as `[Runbook](/projects/OPS/wiki/runbook/)`; a full `https://` address of your Specivo counts
-too. Links to issues (`/issue/ACME-42/`) and attachments work the same way.
+To link to a page of **another project's** wiki, write `[[OPS:Runbook]]` (see
+[Link to another project's wiki](#link-to-another-projects-wiki)). An ordinary Markdown link to a page's
+address, such as `[Runbook](/projects/OPS/wiki/runbook/)`, counts too, and so does a full `https://`
+address of your Specivo. Links to issues (`/issue/ACME-42/`) and attachments work the same way.
 
 Both lists only show what you can open yourself: a private issue, a private note, or a page in a wiki
 you can't read is left out, never shown with its title hidden. AI agents see the same links in

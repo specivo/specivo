@@ -39,6 +39,7 @@ from specivo.services.saved_filter_service import SavedFilterService
 from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import TimeEntryService
 from specivo.services.version_service import picker_order
+from specivo.services.wiki_link_keys import resolve_wiki_link_keys
 from specivo.web.boards import (
     IssueListQuery,
     board_context,
@@ -703,9 +704,10 @@ async def issue_detail(
     # Resolve which KEY-123 references in the rendered text are issues the
     # reader may see (anonymous visitors by the anonymous rules), so the
     # markdown filter links only those; any other renders like an unknown key.
-    known_issue_refs = await _issue_svc.resolve_known_issue_refs(
-        db, user, issue.description, *[j.notes for j in journals]
-    )
+    # Likewise where [[KEY:Page]] links go: a wiki the reader may not read looks like a missing page.
+    texts = [issue.description, *[j.notes for j in journals]]
+    known_issue_refs = await _issue_svc.resolve_known_issue_refs(db, user, *texts)
+    wiki_link_keys = await resolve_wiki_link_keys(db, user, *texts)
 
     # Bare filenames in the description and comments resolve against this
     # issue's own attachments that the reader may open (none for anonymous).
@@ -769,6 +771,7 @@ async def issue_detail(
             # which is not part of what an anonymous visitor may read.
             "issue_metadata": {} if anonymous else merge_computed(issue.issue_metadata, project.settings),
             "known_issue_refs": known_issue_refs,
+            "wiki_link_keys": wiki_link_keys,
             "attachment_map": attachment_map,
             "watchers": sidebar["watchers"],
             "is_watching": any(w.id == user.id for w in sidebar["watchers"]),
@@ -990,6 +993,7 @@ async def issue_description_diff(
     prev_num = selected_num - 1 if selected_num is not None and selected_num > 1 else None
 
     known_issue_refs = await _issue_svc.resolve_known_issue_refs(db, user, old_text, new_text)
+    wiki_link_keys = await resolve_wiki_link_keys(db, user, old_text, new_text)
     attachment_map = await _attachment_svc.build_issue_attachment_map(db, issue.id, user)
 
     templates = get_templates()
@@ -1009,6 +1013,7 @@ async def issue_description_diff(
             "versions": versions,
             "diff_lines": diff_lines,
             "known_issue_refs": known_issue_refs,
+            "wiki_link_keys": wiki_link_keys,
             "attachment_map": attachment_map,
         },
     )

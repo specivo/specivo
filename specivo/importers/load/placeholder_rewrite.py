@@ -457,16 +457,23 @@ def _format(placeholder: Placeholder, target: _Target, project_id: int | None) -
         return f"[{_escape_label(label)}](/issue/{target.text}/)" if label else target.text
     if placeholder.kind is not PlaceholderKind.WIKI:
         return target.text
+    return _wiki_link(target, label, project_id)
 
+
+def _wiki_link(target: _Target, label: str | None, project_id: int | None) -> str:
+    """The link a ``{{wiki:REF}}`` placeholder becomes in a row of *project_id*."""
     title = target.text
-    # [[Title]] links within the page's own project only, and cannot hold a
-    # bracket, bar or backslash in its title or label (the renderer does not
-    # escape them); anything else is an ordinary link, whose label is escaped
-    # so it cannot close early and smuggle in a target.
-    plain = not any(char in title + (label or "") for char in "[]|\\")
-    if target.project_id == project_id and plain:
-        return f"[[{title}|{label}]]" if label else f"[[{title}]]"
-    return f"[{_escape_label(label or title)}](/projects/{target.project_key}/wiki/{target.slug}/)"
+    # A [[...]] link cannot hold a bracket, bar or backslash in its title or
+    # label (the renderer does not escape them); such a page gets an ordinary
+    # link, whose label is escaped so it cannot close early and smuggle in a
+    # target. A page of another project is [[KEY:Title]], and so is one of the
+    # own project whose title has a colon, which [[Title]] would read as
+    # [[KEY:rest]] when the part before the colon is a project key.
+    if any(char in title + (label or "") for char in "[]|\\"):
+        return f"[{_escape_label(label or title)}](/projects/{target.project_key}/wiki/{target.slug}/)"
+    if target.project_id != project_id or ":" in title:
+        title = f"{target.project_key}:{title}"
+    return f"[[{title}|{label}]]" if label else f"[[{title}]]"
 
 
 def link_target(filename: str) -> str:

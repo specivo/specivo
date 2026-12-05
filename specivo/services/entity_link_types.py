@@ -81,6 +81,7 @@ from specivo.services.entity_link_refs import (
     ANCHOR_NOT_ALLOWED,
     ANCHOR_PASSAGE,
     MALFORMED,
+    PROJECT_KEY_RE,
     UNKNOWN_TYPE,
     Anchor,
     ItemRef,
@@ -101,8 +102,6 @@ PULL_REQUEST = "pull_request"
 MEETING = "meeting"
 
 _SHA = re.compile(r"[0-9a-f]{4,40}")
-#: A project key in a ref, as written: a current key or a retired alias (``project_keys`` decides).
-_PROJECT_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}")
 _ISSUE_KEY = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,127})-(\d{1,10})")
 
 
@@ -560,7 +559,7 @@ def _keyed_body(rest: str, message: str) -> tuple[str, str]:
     """``("ACME", "<rest>")`` of ``ACME/<rest>``, the key in upper case; ``RefError`` without a key."""
     project_key, sep, tail = rest.strip().partition("/")
     project_key = project_key.strip()
-    if not sep or _PROJECT_KEY.fullmatch(project_key) is None:
+    if not sep or PROJECT_KEY_RE.fullmatch(project_key) is None:
         raise RefError(MALFORMED, message)
     return project_key.upper(), tail
 

@@ -45,7 +45,8 @@ async def specivo_read_wiki(
     ``Links to:`` lists the issues, wiki pages and attachments the page links
     to, ``Linked from:`` (backlinks) the issues, comments and wiki pages that
     link to it, and ``Broken links:`` link targets that do not exist; only items
-    you may see, at most 20 per line. Use specivo_get_links for more.
+    you may see, at most 20 per line. Pages of other projects' wikis
+    (``[[KEY:Page]]`` links) are listed where you may read that wiki. Use specivo_get_links for more.
     Use specivo_list_wiki_pages to discover available slugs.
     Use search= to extract only the section containing specific text from long pages.
     """
@@ -227,6 +228,8 @@ async def specivo_create_wiki(
     Use parent_slug to nest under an existing page.
     Pass tags to tag the page in the same call; invalid names return an
     error and nothing is created. Never write tags into the text.
+    Link pages with ``[[Page title]]`` (this project's wiki) or
+    ``[[KEY:Page title]]`` / ``[[KEY:Page title|label]]`` (project KEY's wiki).
     """
     async with _get_session_and_user() as (session, user):
         return await _create_wiki(session, user, project_key, title, text, parent_slug, tags)

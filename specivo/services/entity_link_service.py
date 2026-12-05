@@ -59,7 +59,7 @@ from specivo.models.entity_link import (
 )
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
-from specivo.models.project import Project, ProjectKeyAlias
+from specivo.models.project import Project
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
@@ -75,7 +75,7 @@ from specivo.services.entity_link_nodes import (
     resolve_hub_root,
 )
 from specivo.services.entity_link_store import TextLinkRow as _Row
-from specivo.services.entity_link_store import delete_text_links, resolve_issue_keys, store_text_links
+from specivo.services.entity_link_store import delete_text_links, resolve_issue_keys, store_text_links, wiki_link_row
 from specivo.services.entity_link_types import (
     ATTACHMENT,
     COMMIT,
@@ -93,6 +93,7 @@ from specivo.services.entity_link_types import (
     wiki_url,
 )
 from specivo.services.markdown_service import FoundLink, extract_links
+from specivo.services.project_keys import resolve_project_keys
 
 logger = logging.getLogger(__name__)
 
@@ -429,14 +430,12 @@ class EntityLinkService:
     async def _resolve(self, session: AsyncSession, source: _Source, found: Sequence[FoundLink]) -> list[_Row]:
         """Turn what the parse found into rows, resolving each target that exists now."""
         rows: dict[tuple[str, str, int | None, str], _Row] = {}
-        project_ids = await self._project_ids_by_key(
-            session,
-            {link.project_key for link in found if link.project_key}
-            | {link.target.rpartition("-")[0] for link in found if link.kind == "issue"},
-        )
+        project_ids = await self._project_ids_by_key(session, _named_keys(found))
 
         def add(row: _Row) -> None:
-            if row.key not in rows and len(rows) < ENTITY_LINKS_MAX_PER_SOURCE:
+            if row.key in rows and rows[row.key].only_if_resolved and not row.only_if_resolved:
+                rows[row.key] = row  # [[Nope Page]] after [[NOPE:Page]]: the plain link is kept broken
+            elif row.key not in rows and len(rows) < ENTITY_LINKS_MAX_PER_SOURCE:
                 rows[row.key] = row
             elif len(rows) >= ENTITY_LINKS_MAX_PER_SOURCE and row.key not in rows:
                 raise _CapReachedError
@@ -444,15 +443,8 @@ class EntityLinkService:
         try:
             for link in found:
                 if link.kind == "wiki":
-                    if link.project_key is None:
-                        project_id: int | None = source.project_id
-                        kind = KIND_WIKI_LINK
-                    else:
-                        project_id = project_ids.get(link.project_key)
-                        kind = KIND_MENTION
-                    if project_id is None or not link.target:
-                        continue
-                    add(_Row(kind, TARGET_WIKI_PAGE, project_id, link.target[:255], _clip(link.label)))
+                    if (row := wiki_link_row(link, source.project_id, project_ids)) is not None:
+                        add(row)
                 elif link.kind == "issue":
                     key = link.target.rpartition("-")[0]
                     project_id = project_ids.get(key)
@@ -486,31 +478,11 @@ class EntityLinkService:
         await self._resolve_attachment_targets(
             session, source, [r for r in result if r.target_type == TARGET_ATTACHMENT]
         )
-        # A text naming its own issue or page is not a link to anything else.
-        kind, owner_id = source.owner
-        return [
-            r
-            for r in result
-            if not (
-                (kind == ISSUE and r.target_issue_id == owner_id)
-                or (kind == WIKI_PAGE and r.target_wiki_page_id == owner_id)
-            )
-        ]
+        return [r for r in result if _kept(r, source.owner)]
 
     async def _project_ids_by_key(self, session: AsyncSession, keys: set[str]) -> dict[str, int]:
-        keys = {k.upper() for k in keys if k}
-        if not keys:
-            return {}
-        found: dict[str, int] = {}
-        for key, project_id in await session.execute(select(Project.key, Project.id).where(Project.key.in_(keys))):
-            found[key] = project_id  # noqa: PERF403
-        missing = keys - found.keys()
-        if missing:
-            for key, project_id in await session.execute(
-                select(ProjectKeyAlias.old_key, ProjectKeyAlias.project_id).where(ProjectKeyAlias.old_key.in_(missing))
-            ):
-                found[key] = project_id  # noqa: PERF403
-        return found
+        """The project each key names (a current key, else a retired one), by the key in upper case."""
+        return {key: project.id for key, project in (await resolve_project_keys(session, keys)).items()}
 
     async def _resolve_wiki_targets(self, session: AsyncSession, rows: list[_Row]) -> None:
         by_project: dict[int, list[_Row]] = defaultdict(list)
@@ -1030,6 +1002,8 @@ class EntityLinkService:
         """Return ``[[...]]`` links between the live pages of a wiki as ``{"nodes": [...], "edges": [...]}``.
 
         A link to a page that does not exist, or is in the trash, is broken.
+        ``[[KEY:Page]]`` links into another project's wiki are not part of
+        this wiki's graph (``get_links`` shows them, to readers of that wiki).
         """
         pages = (
             await session.execute(
@@ -1046,7 +1020,11 @@ class EntityLinkService:
                 EntityLink.target_wiki_page_id,
                 EntityLink.target_ref,
                 EntityLink.display_text,
-            ).where(EntityLink.source_wiki_page_id.in_(live), EntityLink.kind == KIND_WIKI_LINK)
+            ).where(
+                EntityLink.source_wiki_page_id.in_(live),
+                EntityLink.kind == KIND_WIKI_LINK,
+                EntityLink.target_project_id == select(Wiki.project_id).where(Wiki.id == wiki_id).scalar_subquery(),
+            )
         )
         edges = []
         for source_id, target_id, slug, label in rows:
@@ -1061,6 +1039,23 @@ class EntityLinkService:
                 }
             )
         return {"nodes": nodes, "edges": edges}
+
+
+def _named_keys(found: Sequence[FoundLink]) -> set[str]:
+    """The project keys the links of a parse name: wiki link keys and prefixes, issue key prefixes."""
+    keys = {link.project_key for link in found if link.project_key}
+    keys |= {link.prefixed[0] for link in found if link.prefixed}
+    return keys | {link.target.rpartition("-")[0] for link in found if link.kind == "issue"}
+
+
+def _kept(row: _Row, owner: NodeKey) -> bool:
+    """Whether a resolved row is stored: not a text naming its own issue or page, nor a broken ``Word:`` title."""
+    kind, owner_id = owner
+    if (kind == ISSUE and row.target_issue_id == owner_id) or (
+        kind == WIKI_PAGE and row.target_wiki_page_id == owner_id
+    ):
+        return False
+    return not (row.only_if_resolved and row.target_wiki_page_id is None)
 
 
 def _check_read(
