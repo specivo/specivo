@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import Field, StringConstraints
 
 from specivo.core.constants import RESOLVE_REFS_MAX
+from specivo.core.time_window import AS_OF, SINCE, UNTIL, WINDOW_DOCS
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.links import _get_links, _link_suggestion, _resolve_refs
@@ -20,7 +21,7 @@ from specivo.services.entity_link_refs import MAX_REF_CHARS
     summary=(
         "Link graph around a ref: an issue (ACME-12), wiki page (wiki:ACME/slug), or hub (tag:ACME/x, version:ACME/1.2,"
         " sprint:, component:, user:login, concept:). Backlinks, links, relations, members; depth 1-2; to= finds a "
-        "path; filter=; format='compact'."
+        "path; filter=; since/until/as_of; format='compact'."
     ),
     params={
         "ref": "ACME-12, wiki:ACME/slug, tag:ACME/x, version:ACME/1.2, sprint:, component:, user:login.",
@@ -32,9 +33,12 @@ from specivo.services.entity_link_refs import MAX_REF_CHARS
         "filter": 'Keep issues matching every key, e.g. {"status": "open"}.',
         "format": "'json' (default) or 'compact' (one line per edge).",
         "include_suggestions": "Also list suggested (similar) links.",
+        "since": "Edges made from this ISO date/time on.",
+        "until": "Edges made before this ISO date/time (a date: its end).",
+        "as_of": "The graph as it was then; not with since/until.",
     },
 )
-async def specivo_get_links(
+async def specivo_get_links(  # noqa: PLR0913 - one parameter per tool argument
     ref: Annotated[
         str,
         Field(
@@ -123,6 +127,22 @@ async def specivo_get_links(
             )
         ),
     ] = False,
+    since: Annotated[
+        str | None, Field(description="Keep the edges made at or after this time. " + WINDOW_DOCS[SINCE])
+    ] = None,
+    until: Annotated[
+        str | None, Field(description="Keep the edges made before this time. " + WINDOW_DOCS[UNTIL])
+    ] = None,
+    as_of: Annotated[
+        str | None,
+        Field(
+            description=(
+                "The graph as it was at this time: no edge made later, no issue created later, no page whose first "
+                "version is later, issue statuses as they were then (status_as_of), no suggested links. "
+                + WINDOW_DOCS[AS_OF]
+            )
+        ),
+    ] = None,
 ) -> str:
     """Navigate the link graph: backlinks and links of an issue or wiki page, or the members of a tag, version, etc.
 
@@ -173,6 +193,18 @@ async def specivo_get_links(
     other structured nodes stay while they are linked to a kept issue.
     ``format="compact"`` saves tokens: one line per edge, titles written once.
 
+    Every edge carries ``at``: when it came into being (a link: when it first
+    appeared in its text; a relation, tag, file, commit or pull request: when
+    it was added; a version, sprint, assignee or parent: the change that set
+    the current value). ``since`` and ``until`` keep the edges made in that
+    period, and the nodes they join, at every hop (so depth 2 goes on only
+    from nodes reached inside it); ``as_of`` shows what existed at that time
+    and still exists, and the answer says ``as_of_semantics:
+    "created_before"``: a link removed since is not brought back. The root is
+    always kept; an empty period returns the root alone. Dates without a time
+    are in your time zone; the answer's ``window`` gives the exact bounds.
+    ``to=`` follows only edges inside the window too.
+
     Suggested links (kind ``similar``) are left out unless ``types`` names
     ``similar`` or ``include_suggestions`` is true. They are not links: they
     pair items whose content is close (same project, same embedding model)
@@ -181,7 +213,20 @@ async def specivo_get_links(
     """
     async with _get_session_and_user() as (session, user):
         return await _get_links(
-            session, user, ref, direction, depth, types, limit, to, filter, format, include_suggestions
+            session,
+            user,
+            ref,
+            direction,
+            depth,
+            types,
+            limit,
+            to,
+            filter,
+            format,
+            include_suggestions,
+            since,
+            until,
+            as_of,
         )
 
 
@@ -267,12 +312,7 @@ async def specivo_resolve_refs(
     ],
     since: Annotated[
         str | None,
-        Field(
-            description=(
-                "An ISO date (2026-12-01, the start of the day) or date-time (2026-12-01T09:00:00Z; UTC when "
-                "no offset): each visible ref gets changed = updated after it."
-            )
-        ),
+        Field(description=("Each visible ref gets changed = updated after this time. " + WINDOW_DOCS[SINCE])),
     ] = None,
 ) -> str:
     """Check the refs you are about to cite: may you still open each one, and did it change since a time?

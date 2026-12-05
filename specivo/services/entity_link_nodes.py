@@ -87,7 +87,7 @@ from specivo.services.entity_link_concepts import (
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
 
-    from specivo.services.entity_link_service import LinkNode, NodeKey, _RawEdge
+    from specivo.services.entity_link_model import LinkNode, NodeKey, _RawEdge
 
 KIND_TAGGED = "tagged"
 KIND_IN_COMPONENT = "in_component"
@@ -164,7 +164,7 @@ def _metadata_match(key: str, value: str) -> ColumnElement[bool]:
 
 
 def _hub_edge(source: NodeKey, hub: NodeKey, kind: str) -> _RawEdge:
-    from specivo.services.entity_link_service import _RawEdge
+    from specivo.services.entity_link_model import _RawEdge
 
     return _RawEdge(source, hub, kind, identity=(kind, source, hub))
 
@@ -298,7 +298,7 @@ async def _metadata_commit_edges(
 ) -> list[_RawEdge]:
     """``commit`` edges for the SHAs in the issue's ``commits`` metadata, merged with known repository commits."""
     from specivo.models.repository import RepositoryCommit, RepositoryIntegration
-    from specivo.services.entity_link_service import _RawEdge
+    from specivo.services.entity_link_model import _RawEdge
 
     shas = [sha for sha in (v.lower() for v in metadata_values(raw)) if _SHA.match(sha)]
     if not shas:
@@ -531,7 +531,7 @@ class HubReader:
 
     async def describe(self, nodes: Iterable[NodeKey]) -> dict[NodeKey, LinkNode]:
         """Describe the visible hub *nodes* and the hand-entered commits (``("commit", "<sha12>")``)."""
-        from specivo.services.entity_link_service import LinkNode
+        from specivo.services.entity_link_model import LinkNode
 
         out: dict[NodeKey, LinkNode] = {}
         by_type: dict[str, list[Any]] = defaultdict(list)
@@ -575,7 +575,7 @@ class HubReader:
 
 
 def _metadata_link_node(node_type: str, node_id: tuple[int, str, str], project_key: str) -> LinkNode:
-    from specivo.services.entity_link_service import LinkNode
+    from specivo.services.entity_link_model import LinkNode
 
     _project_id, key, value = node_id
     if node_type == NODE_COMPONENT:

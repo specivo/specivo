@@ -61,6 +61,31 @@
   border-radius: var(--sp-border-radius);
   align-self: flex-end;
 }
+.sp-graph-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-space-xs) var(--sp-space-md);
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  flex: 1 1 100%;
+}
+.sp-graph-date {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--sp-font-size-sm);
+  color: var(--sp-text-secondary);
+}
+.sp-graph-date input { width: auto; min-width: 9.5rem; }
+.sp-graph-dates-hint {
+  width: 100%;
+  margin: 0;
+  font-size: var(--sp-font-size-xs);
+  color: var(--sp-text-muted);
+}
 
 .sp-graph-status {
   margin: 0;

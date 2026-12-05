@@ -13,6 +13,7 @@ from specivo.mcp.register.links import specivo_get_links
 from specivo.mcp.register.search import specivo_search
 from specivo.mcp.tools import _get_links, _read_wiki, _show_issue
 from specivo.models.relation import IssueRelation
+from specivo.services.entity_link_compact import short_time
 from tests.integration.link_graph_helpers import World, build_world, comment, issue, page, rebuild, wiki_ref
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
@@ -224,12 +225,14 @@ async def test_get_links_filter_and_compact_format(db_session, world):
     )
     assert [n["ref"] for n in data["nodes"]] == [match.display_key]
 
+    await db_session.refresh(match)
     text = await _get_links(
         db_session, world.reader, f"version:{key}/0.14.0", filter={"component": "importer"}, format="compact"
     )
     assert text.splitlines() == [
         f"root: version:{key}/0.14.0 [open] (degree 2) (1 nodes, 1 edges)",
-        f'{match.display_key} "Importer task" [EMC New] -targets_version-> version:{key}/0.14.0',
+        f'{match.display_key} "Importer task" [EMC New] -targets_version-> version:{key}/0.14.0'
+        f" @{short_time(match.created_at)}",
     ]
     with pytest.raises(ValueError, match="format must be"):
         await _get_links(db_session, world.reader, match.display_key, format="xml")

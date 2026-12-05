@@ -5,19 +5,21 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.api.time_window import TIME_WINDOW
 from specivo.core.constants import ENTITY_LINKS_DEFAULT_LIMIT, ENTITY_LINKS_MAX_LIMIT
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.security import get_current_user
+from specivo.core.time_window import TimeWindow
 from specivo.models.user import User
 from specivo.schemas.links import LinkGraphOut
+from specivo.services.entity_link_model import NodeKey
 from specivo.services.entity_link_nodes import HubReader
 from specivo.services.entity_link_service import (
     ALL_KINDS,
     ITEM_KINDS,
     KIND_SIMILAR,
     EntityLinkService,
-    NodeKey,
     resolve_root,
 )
 from specivo.services.entity_link_types import wiki_ref
@@ -72,7 +74,8 @@ async def _graph(
     depth: int,
     kinds: str | None,
     limit: int,
-    include_suggestions: bool = False,
+    include_suggestions: bool,
+    window: TimeWindow,
 ) -> LinkGraphOut:
     parsed = _parse_kinds(kinds)
     if include_suggestions:
@@ -87,6 +90,7 @@ async def _graph(
         limit=limit,
         default_kinds=ITEM_KINDS,
         suggestions=include_suggestions,
+        window=window,
     )
     return LinkGraphOut.model_validate(graph.as_dict())
 
@@ -99,6 +103,7 @@ async def get_issue_links(
     kinds: str | None = _KINDS,
     limit: int = _LIMIT,
     include_suggestions: bool = _INCLUDE_SUGGESTIONS,
+    window: TimeWindow = TIME_WINDOW,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> LinkGraphOut:
@@ -106,9 +111,12 @@ async def get_issue_links(
     commits, pull requests) and what links to it (backlinks from issues, comments and wiki pages).
 
     Only what the caller may see is returned; a link to or from a hidden item is left out entirely.
+    Every edge has ``at``. ``since`` / ``until`` keep the edges made in that period (the root always
+    stays); ``as_of`` shows what existed then (``as_of_semantics``), with issue statuses of that time.
+    422 for ``since`` after ``until``, or ``as_of`` with either.
     """
     root = await resolve_root(db, current_user, issue_ref)
-    return await _graph(db, current_user, root, direction, depth, kinds, limit, include_suggestions)
+    return await _graph(db, current_user, root, direction, depth, kinds, limit, include_suggestions, window)
 
 
 @router.get("/projects/{project_key}/wiki/{slug}/links/", response_model=LinkGraphOut)
@@ -120,12 +128,16 @@ async def get_wiki_page_links(
     kinds: str | None = _KINDS,
     limit: int = _LIMIT,
     include_suggestions: bool = _INCLUDE_SUGGESTIONS,
+    window: TimeWindow = TIME_WINDOW,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> LinkGraphOut:
-    """Links of a wiki page: what it links to and what links to it (backlinks), filtered for the caller."""
+    """Links of a wiki page: what it links to and what links to it (backlinks), filtered for the caller.
+
+    ``since``, ``until`` and ``as_of`` as on the issue route.
+    """
     root = await resolve_root(db, current_user, wiki_ref(project_key, slug))
-    return await _graph(db, current_user, root, direction, depth, kinds, limit, include_suggestions)
+    return await _graph(db, current_user, root, direction, depth, kinds, limit, include_suggestions, window)
 
 
 @router.get("/links/", response_model=LinkGraphOut)
@@ -144,6 +156,7 @@ async def get_links(
     kinds: str | None = _KINDS,
     limit: int = _LIMIT,
     include_suggestions: bool = _INCLUDE_SUGGESTIONS,
+    window: TimeWindow = TIME_WINDOW,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> LinkGraphOut:
@@ -156,7 +169,7 @@ async def get_links(
         root = await resolve_root(db, current_user, ref, hubs=True)
     except ValueError as exc:
         raise ValidationError(str(exc), field="ref") from None
-    return await _graph(db, current_user, root, direction, depth, kinds, limit, include_suggestions)
+    return await _graph(db, current_user, root, direction, depth, kinds, limit, include_suggestions, window)
 
 
 @router.get("/projects/{project_key}/links/", response_model=LinkGraphOut)
@@ -165,13 +178,15 @@ async def get_project_links(
     kinds: str | None = _KINDS,
     limit: int = _LIMIT,
     include_suggestions: bool = _INCLUDE_SUGGESTIONS,
+    window: TimeWindow = TIME_WINDOW,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> LinkGraphOut:
     """The project's link graph: its most linked issues and wiki pages with their links, filtered for the caller.
 
-    ``root`` is null and edges have no direction. A project the caller cannot reach, or whose issues and wiki
-    they may not read, is not found.
+    With ``since`` / ``until`` / ``as_of`` the items are ranked by the links inside the window, and only the
+    edges inside it are shown. ``root`` is null and edges have no direction. A project the caller cannot
+    reach, or whose issues and wiki they may not read, is not found.
     """
     try:
         project = await ProjectService().get_readable_by_key(db, project_key.upper(), current_user)
@@ -184,6 +199,6 @@ async def get_project_links(
     if include_suggestions:
         parsed = sorted(set(parsed or ITEM_KINDS) | {KIND_SIMILAR})
     graph = await _service.get_project_graph(
-        db, current_user, project.id, kinds=parsed, limit=limit, default_kinds=ITEM_KINDS
+        db, current_user, project.id, kinds=parsed, limit=limit, default_kinds=ITEM_KINDS, window=window
     )
     return LinkGraphOut.model_validate(graph.as_dict())

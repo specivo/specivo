@@ -8,6 +8,7 @@ from typing import Annotated
 from pydantic import BaseModel, Field, StringConstraints
 
 from specivo.core.constants import RESOLVE_REFS_MAX
+from specivo.core.time_window import MAX_BOUND_CHARS
 from specivo.services.entity_link_refs import MAX_REF_CHARS
 
 RefText = Annotated[str, StringConstraints(max_length=MAX_REF_CHARS)]
@@ -24,8 +25,13 @@ class ResolveRefsIn(BaseModel):
             "meeting:ACME/12#p41 (a passage). Project keys may be a renamed project's old key."
         ),
     )
-    since: datetime | None = Field(
-        default=None, description="Set changed for each visible ref: true when it changed after this time (UTC)"
+    since: str | None = Field(
+        default=None,
+        max_length=MAX_BOUND_CHARS,
+        description=(
+            "Set changed for each visible ref: true when it changed after this time. An ISO date (the start of "
+            "that day) or date-time; a date or a date-time without an offset is in your time zone"
+        ),
     )
 
 

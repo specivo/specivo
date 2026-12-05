@@ -18,7 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
-from specivo.services.entity_link_service import STORED_LINK_KINDS, EntityLinkService, LinkGraph, resolve_root
+from specivo.services.entity_link_model import LinkGraph
+from specivo.services.entity_link_service import STORED_LINK_KINDS, EntityLinkService, resolve_root
 from specivo.services.entity_link_types import wiki_ref
 from specivo.web.deps import get_current_user_optional, get_templates, login_redirect
 

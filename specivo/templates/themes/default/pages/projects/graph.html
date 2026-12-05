@@ -16,7 +16,7 @@
 </div>
 <p class="sp-graph-page-intro">{% trans %}The project's most linked issues and wiki pages, with the links between them: links written in text, relations, parents and children. Click an item to open it, or a tag, version or other group to show its items.{% endtrans %}</p>
 
-{{ link_graph(base ~ "/api/v1/projects/" ~ project.key ~ "/links/", "project", "project-graph", true) }}
+{{ link_graph(base ~ "/api/v1/projects/" ~ project.key ~ "/links/", "project", "project-graph", true, dates=true) }}
 {% endblock %}
 
 {% block chart_js %}<script src="{{ base }}/static/dist/js/{{ versioned['link-graph.min.js'] }}" defer></script>{% endblock %}

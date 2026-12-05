@@ -15,8 +15,9 @@ from specivo.mcp.tools._common import _log_tool, _project_svc, _search_svc
 from specivo.mcp.tools.links import _one_line_in_place
 from specivo.mcp.untrusted import content_block, one_line
 from specivo.models.user import User
-from specivo.services.entity_link_query import compact_edges, expand_hits
-from specivo.services.entity_link_service import LinkGraph
+from specivo.services.entity_link_compact import compact_edges
+from specivo.services.entity_link_model import LinkGraph
+from specivo.services.entity_link_query import expand_hits
 from specivo.services.security_audit_service import AuditEvent
 
 SEARCH_MODES = ("hybrid", "keyword", "semantic")

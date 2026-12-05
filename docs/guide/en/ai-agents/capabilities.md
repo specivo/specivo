@@ -78,6 +78,8 @@ The options:
 | `limit` | Neighbours at most, 1 to 200 (default 50). `truncated` says when more were left out. |
 | `to` | Another ref. Returns the shortest path between the two instead of the neighbours (see below). |
 | `filter` | Keeps only the issues that match, for example `{"status": "open", "component": "importer"}` (see below). |
+| `since`, `until` | Keep only the links made in this period (see [Links by date](#links-by-date)). |
+| `as_of` | The graph as it was at a past time (see [Links by date](#links-by-date)). Not with `since` or `until`. |
 | `format` | `json` (default) or `compact`. |
 
 Attachments are not listed as nodes by default. Each issue and page node has an `attachments` count
@@ -100,8 +102,34 @@ kept issue.
 
 **Compact output.** `format="compact"` saves tokens. It starts with a header such as
 `root: ACME-12 "Import fails" [In Progress] (14 nodes, 17 edges)` (plus `, truncated` when
-applicable), then one line per edge, `ACME-12 -wiki_link-> wiki:ACME/runbook "Runbook"`. A node's
-title is written once, after its ref.
+applicable, and the date window when one is given), then one line per edge,
+`ACME-12 -wiki_link-> wiki:ACME/runbook "Runbook" @2026-11-10T08:15Z`. A node's title is written
+once, after its ref; the time after `@` is when the link was made, in UTC.
+
+<a id="links-by-date"></a>
+**Links by date.** Every edge has an `at` time: when the link was made. For a text link that is
+when the text first linked it (editing the text later does not move it); for a relation, a tag, an
+attachment, a commit or pull request, when it was added; for a version, sprint, assignee, parent or
+metadata value, the last change that set the value the issue has now (or the issue's creation when
+there was none).
+
+- `since` and `until` keep the links made in that period: `since` from that time on, `until` up to
+  that time (not included). Either may be left out.
+- `as_of` shows the graph as it was at that time: no links made later, no issues or pages created
+  later, and each issue's `status` as it was then, with `status_as_of`. Suggested links are left
+  out. The answer says `"as_of_semantics": "created_before"`: links and items removed since are
+  not brought back, so it is "what exists now and already existed then", not a full history.
+
+Each value is a date (`2026-11-15`) or a date and time (`2026-11-15T09:00:00+07:00`). A date, or a
+time without an offset, is read in the time zone of the key's owner (their profile setting). A date
+means the start of that day, except for `until`, where it means the end of that day, so
+`since="2026-11-15", until="2026-11-15"` is the whole of 15 November. A `since` later than `until`,
+or `as_of` with either of them, is an error. The answer repeats the window it used in UTC
+(`window`). The starting item is always in the answer, even when none of its links fall in the
+window. A `degree` still counts every link the key may see, whatever the window. With `to`, the
+path uses only the links in the window. The REST API takes the same three parameters on
+`GET /api/v1/links/`, `GET /api/v1/issues/{key}/links/`, `GET /api/v1/projects/{key}/wiki/{slug}/links/`
+and `GET /api/v1/projects/{key}/links/`.
 
 **Suggested links.** `specivo_show_issue` and `specivo_read_wiki` end with a line `Possibly related
 (suggested, not linked):` listing up to five issues or pages of the same project whose content is
