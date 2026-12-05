@@ -41,6 +41,60 @@ _USERNAME_PATTERN = re.compile(
 )
 
 
+# The secret token in a calendar feed URL (``/calendar/feeds/<token>.ics``): only
+# its first eight characters, the prefix the owner's feed list shows, may reach a log.
+_FEED_TOKEN_PATTERN = re.compile(r"(/calendar/feeds/)([A-Za-z0-9_-]{1,8})[A-Za-z0-9_%-]*")
+FEED_PATH_MARKER = "/calendar/feeds/"
+
+
+def redact_feed_tokens(text: str) -> str:
+    """*text* with every calendar feed token cut to its prefix: ``/calendar/feeds/AbCdEfGh....ics``."""
+    if FEED_PATH_MARKER not in text:
+        return text
+    return _FEED_TOKEN_PATTERN.sub(r"\1\2...", text)
+
+
+class FeedTokenFilter(logging.Filter):
+    """Redact calendar feed tokens in a record's message (and its arguments, merged into it).
+
+    Installed on the root handlers and on uvicorn's own loggers by
+    :func:`install_feed_token_redaction`, so an access log line, a debug SQL
+    line or an error naming the URL never carries the token.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:  # noqa: BLE001  (a broken record is the formatter's problem, not ours)
+            return True
+        if FEED_PATH_MARKER in message:
+            record.msg = redact_feed_tokens(message)
+            record.args = None
+        if record.exc_text and FEED_PATH_MARKER in record.exc_text:
+            record.exc_text = redact_feed_tokens(record.exc_text)
+        return True
+
+
+_FEED_TOKEN_FILTER = FeedTokenFilter()
+
+#: The loggers that write a request's path on their own handlers.
+_PATH_LOGGERS = ("uvicorn.access", "uvicorn.error", "gunicorn.access", "gunicorn.error")
+
+
+def install_feed_token_redaction() -> None:
+    """Put :class:`FeedTokenFilter` on the root handlers and the server's loggers (idempotent)."""
+    for handler in logging.getLogger().handlers:
+        if _FEED_TOKEN_FILTER not in handler.filters:
+            handler.addFilter(_FEED_TOKEN_FILTER)
+    for name in _PATH_LOGGERS:
+        target = logging.getLogger(name)
+        if _FEED_TOKEN_FILTER not in target.filters:
+            target.addFilter(_FEED_TOKEN_FILTER)
+        for handler in target.handlers:
+            if _FEED_TOKEN_FILTER not in handler.filters:
+                handler.addFilter(_FEED_TOKEN_FILTER)
+
+
 def _mask(value: str) -> str:
     """Mask a sensitive value, keeping first and last char if long enough."""
     if len(value) <= 4:
@@ -161,3 +215,4 @@ def setup_logging(debug: bool = False) -> None:
     # Quiet noisy libraries
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+    install_feed_token_redaction()
