@@ -8,39 +8,43 @@
    issues" writes the dates with the bulk update API and leaves the
    followers alone. The page reloads after a change. */
 import {readI18n} from '../components/header-timer';
+import {plural} from '../lib/plural';
 import {dateChange, requestReschedule} from '../lib/reschedule';
 
-/** The form for *count* from CLDR plural forms ({one: '%(num)s issue', other: ...}). */
-export function pluralText(count, forms, lang) {
-    var category;
-    try {
-        category = new Intl.PluralRules(lang || undefined).select(count);
-    } catch (_e) {
-        category = count === 1 ? 'one' : 'other';
-    }
-    var pattern = (forms && (forms[category] || forms.other)) || '';
-    return String(pattern).replace('%(num)s', String(count));
-}
-
-function selected(form) {
+/* The row checkboxes of *form* (the issue table's, tied to it by form=""). */
+function rowBoxes(form) {
     var items = form.elements.namedItem('issue');
     if (!items) return [];
     if (items instanceof Element) items = [items];
-    return Array.prototype.filter.call(items, function (box) { return box.checked; });
+    return Array.prototype.filter.call(items, function (box) { return box.type === 'checkbox'; });
 }
 
+function selected(form) {
+    return rowBoxes(form).filter(function (box) { return box.checked; });
+}
+
+/* The count line, and "select all" ticked, cleared or mixed to match the rows. */
 function showCount(form, i18n) {
-    var out = form.querySelector('[data-sp-bulk-count]');
-    if (!out) return;
+    var boxes = rowBoxes(form);
     var n = selected(form).length;
-    out.textContent = n ? pluralText(n, i18n.selected, document.documentElement.lang) : i18n.none;
+    var out = form.querySelector('[data-sp-bulk-count]');
+    if (out) out.textContent = n ? plural(n, i18n.selected, document.documentElement.lang) : i18n.none;
+    var all = document.querySelector('input[data-select-all="issue"][form="' + form.id + '"]');
+    if (all) {
+        all.checked = n > 0 && n === boxes.length;
+        all.indeterminate = n > 0 && n < boxes.length;
+    }
 }
 
+/* Show *text* (or clear it); the date fields point to it while it is shown. */
 function showError(form, text) {
     var out = form.querySelector('[data-sp-bulk-error]');
     if (!out) return;
     out.textContent = text || '';
-    out.hidden = !text;
+    form.querySelectorAll('[data-sp-bulk-field]').forEach(function (field) {
+        if (text) field.setAttribute('aria-describedby', out.id);
+        else field.removeAttribute('aria-describedby');
+    });
 }
 
 /* Write the dates of the selected issues only, with the bulk update API; true when all were saved. */
@@ -92,4 +96,6 @@ export function initIssueBulkDates() {
         var box = e.target;
         if (box && box.form === form && box.type === 'checkbox') showCount(form, i18n);
     });
+    /* A filter or page change swaps the rows (and their ticks) out: count again. */
+    document.body.addEventListener('htmx:afterSwap', function () { showCount(form, i18n); });
 }

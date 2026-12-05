@@ -42,8 +42,10 @@ mentions all work.
 
 Changing a start or due date of an issue that other issues **follow** first shows which of them would
 move, and lets you apply the whole move, change only this issue, or cancel. See
-[Rescheduling along precedes](relations.md#rescheduling-along-precedes). You need the **Edit issues**
-permission to change dates; without it the sidebar shows them as text.
+[Rescheduling along precedes](relations.md#rescheduling-along-precedes). In the sidebar a date is
+saved when you press Enter or leave the field; moving from the start date straight to the due date
+waits for both, so one preview shows the whole change. You need the **Edit issues** permission to
+change dates; without it the sidebar shows them as text.
 
 ## Change the dates of several issues
 

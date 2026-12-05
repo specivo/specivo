@@ -48,6 +48,7 @@
        projectKey: {{ project.key | tojson }},
        displayKey: {{ (issue.display_key if issue else "") | tojson }},
        lockVersion: {{ issue.lock_version if issue else 0 }},
+       staleText: {{ _("Someone else changed this issue meanwhile. Nothing more was saved: reload the page and make your changes again.") | tojson }},
        tags: {{ (issue_tags if issue_tags is defined else []) | tojson }},
        similarEnabled: {{ "true" if (mode == 'create' and similar_issues_enabled) else "false" }},
        canManageRelations: {{ "true" if can_manage_relations else "false" }},
@@ -430,6 +431,9 @@
       </template>
     </div>
 
+    {% if mode == 'edit' %}
+    <p class="form-error sp-form-stale" role="alert" data-testid="issue-form-stale" x-text="staleNotice"></p>
+    {% endif %}
     {# Actions #}
     <div class="form-actions">
       <button class="sp-btn sp-btn-primary"

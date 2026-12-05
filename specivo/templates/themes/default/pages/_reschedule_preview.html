@@ -8,7 +8,7 @@
    plan from /partials/scheduling/preview/ (pages/_reschedule_preview_plan.html).
    Include it once per page, signed-in readers only. #}
 <dialog class="sp-rsp-dialog" id="sp-reschedule-preview" data-sp-rsp-dialog
-        aria-labelledby="sp-rsp-title" aria-describedby="sp-rsp-status sp-rsp-summary"
+        aria-labelledby="sp-rsp-title" aria-describedby="sp-rsp-summary"
         data-testid="reschedule-dialog"
         data-i18n='{{ {
           "loading": _("Checking which issues would move…"),
@@ -29,8 +29,12 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
       </button>
     </header>
-    <div class="sp-rsp-body">
-      <p class="sp-rsp-status" id="sp-rsp-status" role="status" aria-live="polite" data-sp-rsp-status data-testid="reschedule-status"></p>
+    {# Always in the page, so screen readers announce what is put in them. #}
+    <div class="sp-visually-hidden" role="status" aria-live="polite" data-sp-rsp-live></div>
+    <div class="sp-visually-hidden" role="alert" data-sp-rsp-alert></div>
+    {# Focusable, so the plan scrolls from the keyboard too. #}
+    <div class="sp-rsp-body" tabindex="0" role="region" aria-labelledby="sp-rsp-title" data-sp-rsp-scroll>
+      <p class="sp-rsp-status" id="sp-rsp-status" data-sp-rsp-status data-testid="reschedule-status"></p>
       <div data-sp-rsp-body></div>
       <label class="sp-rsp-mode" data-sp-rsp-mode hidden>
         <input type="checkbox" data-sp-rsp-shift data-testid="reschedule-shift">
@@ -40,7 +44,7 @@
     <footer class="sp-rsp-footer">
       <button type="button" class="sp-btn sp-btn-ghost" data-sp-rsp-cancel data-testid="reschedule-cancel">{{ _('Cancel') }}</button>
       <button type="button" class="sp-btn sp-btn-ghost" data-sp-rsp-only hidden data-testid="reschedule-only">{{ _('Change only this issue') }}</button>
-      <button type="button" class="sp-btn sp-btn-primary" data-sp-rsp-apply disabled data-testid="reschedule-apply">{{ _('Apply') }}</button>
+      <button type="button" class="sp-btn sp-btn-primary" data-sp-rsp-apply aria-disabled="true" data-testid="reschedule-apply">{{ _('Apply') }}</button>
     </footer>
   </div>
 </dialog>

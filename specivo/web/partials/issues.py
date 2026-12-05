@@ -25,6 +25,7 @@ from specivo.services.reaction_service import ReactionService
 from specivo.services.wiki_link_keys import resolve_wiki_link_keys
 from specivo.web.comment_files import comment_files_context
 from specivo.web.deps import get_current_user_optional, get_templates, login_redirect
+from specivo.web.issue_schedule import bulk_dates_for
 from specivo.web.pagination import LIST_PAGING, Paging
 from specivo.web.thread_tree import build_thread_tree
 
@@ -100,8 +101,6 @@ async def issue_table_partial(  # noqa: PLR0913
         limit=paging.limit,
         user=user,
     )
-
-    from specivo.web.issue_schedule import bulk_dates_for
 
     templates = get_templates()
     return templates.TemplateResponse(

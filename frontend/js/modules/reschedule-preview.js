@@ -19,7 +19,10 @@
    {action, mode, plan}: 'applied' (the plan was written), 'only' (the
    person chose to change only the requested issues: the page saves them
    itself), 'simple' (see skipWhenSimple) or 'cancelled'. Focus returns to
-   the element. lib/reschedule.js wraps this in a promise.
+   the element. Once Apply was pressed the dialog cannot be cancelled until
+   the server answers, so 'applied' always reaches the page; a request sent
+   meanwhile is answered 'cancelled'. lib/reschedule.js wraps this in a
+   promise.
 
    A button with data-sp-reschedule='{"changes": [...]}' (the conflict
    notice's "Fix dates") opens the dialog and reloads the page once applied.
@@ -68,24 +71,65 @@ async function readError(res, fallback) {
     }
 }
 
+/* Mark *button* unavailable without taking focus away from it (aria-disabled, not disabled). */
+function setOff(button, off) {
+    button.setAttribute('aria-disabled', off ? 'true' : 'false');
+}
+
+function isOff(button) {
+    return button.getAttribute('aria-disabled') === 'true';
+}
+
+/* Answer *source* without the dialog (a request it cannot take). */
+function reply(source, action, mode) {
+    source.dispatchEvent(new CustomEvent(RESULT_EVENT, {bubbles: false, detail: {action: action, mode: mode || 'push', plan: null}}));
+}
+
+/* The dialog's messages: the visible status line, and two live regions that stay in the
+   page (a region added or shown together with its text is often not announced). */
+function createVoice(dialog) {
+    var status = dialog.querySelector('[data-sp-rsp-status]');
+    var polite = dialog.querySelector('[data-sp-rsp-live]');
+    var urgent = dialog.querySelector('[data-sp-rsp-alert]');
+    var timer = null;
+
+    /* Read *text* out: 'alert' at once (errors), anything else when the reader is free. */
+    function announce(text, tone) {
+        var region = tone === 'alert' ? urgent : polite;
+        clearTimeout(timer);
+        polite.textContent = '';
+        urgent.textContent = '';
+        if (!text) return;
+        timer = setTimeout(function () { region.textContent = text; }, 50);
+    }
+
+    /* Show *text* in the status line; with a *tone* also read it out. */
+    function say(text, tone) {
+        status.textContent = text || '';
+        if (tone) announce(text, tone);
+    }
+
+    return {say: say, announce: announce};
+}
+
 function createDialog(dialog) {
     var i18n = readI18n(dialog, {});
-    var status = dialog.querySelector('[data-sp-rsp-status]');
+    var voice = createVoice(dialog);
+    var say = voice.say;
+    var scroll = dialog.querySelector('[data-sp-rsp-scroll]');
     var body = dialog.querySelector('[data-sp-rsp-body]');
     var applyBtn = dialog.querySelector('[data-sp-rsp-apply]');
     var onlyBtn = dialog.querySelector('[data-sp-rsp-only]');
+    var cancelBtns = dialog.querySelectorAll('[data-sp-rsp-cancel]');
     var modeBox = dialog.querySelector('[data-sp-rsp-mode]');
     var shiftBox = dialog.querySelector('[data-sp-rsp-shift]');
     var title = dialog.querySelector('#sp-rsp-title');
 
     var current = null;   // {request, source, mode, plan}
     var seq = 0;
-    var busy = false;
-
-    function say(text) {
-        status.textContent = text || '';
-        status.hidden = !text;
-    }
+    var busy = false;      // a preview or an apply is on its way
+    var applying = false;  // an apply was sent: its answer must reach the page, so no cancel now
+    var ownCloses = 0;     // close() calls of ours whose (later) close event is still to come
 
     function planInfo() {
         var root = body.querySelector('[data-sp-rsp-plan]');
@@ -100,33 +144,39 @@ function createDialog(dialog) {
 
     function syncButtons() {
         var info = current && current.plan;
-        applyBtn.disabled = busy || !info || !info.applicable;
+        setOff(applyBtn, busy || !info || !info.applicable);
         applyBtn.textContent = info ? info.applyLabel : i18n.applyLabel;
-        onlyBtn.disabled = busy;
+        setOff(onlyBtn, busy);
+        cancelBtns.forEach(function (b) { setOff(b, applying); });
+        scroll.setAttribute('aria-busy', busy ? 'true' : 'false');
     }
 
     function answer(action) {
         if (!current) return;
         var done = current;
         current = null;
-        if (dialog.open) dialog.close();
+        busy = false;
+        applying = false;
+        if (dialog.open) { ownCloses++; dialog.close(); }
         body.replaceChildren();
         say('');
-        var target = done.source && done.source.isConnected ? done.source : null;
-        if (target && typeof target.focus === 'function') target.focus();
-        (target || document).dispatchEvent(new CustomEvent(RESULT_EVENT, {
+        voice.announce('');
+        var source = done.source || document;
+        if (source.isConnected && typeof source.focus === 'function') source.focus();
+        /* A source taken out of the page meanwhile still gets the answer: its listener waits on it. */
+        source.dispatchEvent(new CustomEvent(RESULT_EVENT, {
             bubbles: false,
             detail: {action: action, mode: done.mode, plan: done.plan}
         }));
     }
 
-    /* Open the dialog with focus on its title (announced by its name); once open, only take focus
-       back when it fell out of the dialog (a button that had it got disabled while busy). */
+    /* Open the dialog with focus on its title (announced with its name and the plan's summary);
+       once open, take focus back only when it left the dialog. */
     function show() {
         if (!dialog.open) {
             dialog.showModal();
             title.focus();
-        } else if (!dialog.contains(document.activeElement) || document.activeElement.disabled) {
+        } else if (!dialog.contains(document.activeElement)) {
             title.focus();
         }
     }
@@ -164,7 +214,7 @@ function createDialog(dialog) {
     function render(result, keep) {
         if (result.error) {
             body.replaceChildren();
-            say(result.error);
+            say(result.error, 'alert');
             return;
         }
         /* Our own server's fragment, every value escaped by Jinja; a template parses it without running anything. */
@@ -175,44 +225,67 @@ function createDialog(dialog) {
         say(keep || '');
     }
 
+    /* Read out the new plan in a dialog that was already open (on opening, the title's
+       description carries the summary). */
+    function announcePlan(keep) {
+        var summary = body.querySelector('#sp-rsp-summary');
+        var text = [keep || '', summary ? summary.textContent.trim() : ''].join(' ').trim();
+        voice.announce(text, keep ? 'alert' : 'polite');
+    }
+
     /* Ask the server for the plan and show it; *keep* is a message that stays shown. */
     async function preview(keep) {
         var mine = ++seq;
+        var req = current;
         busy = true;
-        current.plan = null;
+        req.plan = null;
         syncButtons();
+        /* Shown, not read out: the region is aria-busy until the plan is in. */
         say(keep || i18n.loading);
         var result = await fetchPlan();
-        if (!current || mine !== seq) return;
+        if (current !== req || mine !== seq) return;
         busy = false;
         render(result, keep);
         syncButtons();
-        var simple = !dialog.open && current.plan && current.plan.simple;
-        if (simple && current.request.applyWhenSimple) { await apply(); return; }
-        if (simple && current.request.skipWhenSimple) { answer('simple'); return; }
+        var simple = !dialog.open && req.plan && req.plan.simple;
+        if (simple && req.request.applyWhenSimple) { await apply(); return; }
+        if (simple && req.request.skipWhenSimple) { answer('simple'); return; }
+        var wasOpen = dialog.open;
+        show();
+        if (wasOpen && !result.error) announcePlan(keep);
+    }
+
+    /* After a refused apply: a fresh preview for a plan that went stale, else the error. */
+    async function applyRefused(res) {
+        var req = current;
+        var err = res ? await readError(res, i18n.applyFailed) : {code: '', message: i18n.applyFailed};
+        if (current !== req) return;
+        if (err.code === 'plan_changed') { await preview(i18n.changed); return; }
+        if (err.code === 'cascade_blocked') { await preview(i18n.blocked); return; }
+        say(res && res.status === 429 ? i18n.rateLimited : err.message, 'alert');
+        syncButtons();
         show();
     }
 
     async function apply() {
-        if (!current || !current.plan || busy) return;
+        var req = current;
+        if (!req || !req.plan || busy) return;
         busy = true;
+        applying = true;
         syncButtons();
-        say(i18n.applying);
-        var options = postOptions('application/json', payload({plan_token: current.plan.token}));
+        say(i18n.applying, 'polite');
+        var options = postOptions('application/json', payload({plan_token: req.plan.token}));
         var res = await attempt(function () { return spFetch('/api/v1/scheduling/apply/', options); });
-        if (!current) return;
+        if (current !== req) return;
         busy = false;
+        applying = false;
         if (res && res.ok) { answer('applied'); return; }
-        var err = res ? await readError(res, i18n.applyFailed) : {code: '', message: i18n.applyFailed};
-        if (!current) return;
-        if (err.code === 'plan_changed') { await preview(i18n.changed); return; }
-        if (err.code === 'cascade_blocked') { await preview(i18n.blocked); return; }
-        say(res && res.status === 429 ? i18n.rateLimited : err.message);
-        syncButtons();
-        show();
+        await applyRefused(res);
     }
 
     function open(source, request) {
+        /* The dates being saved must be answered first; a new request waits for no one. */
+        if (applying) { reply(source, 'cancelled', request.mode); return; }
         if (current) answer('cancelled');
         current = {request: request, source: source, mode: request.mode, plan: null};
         modeBox.hidden = !request.allowShift;
@@ -222,6 +295,10 @@ function createDialog(dialog) {
         body.replaceChildren();
         if (!request.skipWhenSimple && !request.applyWhenSimple) show();
         preview();
+    }
+
+    function cancel() {
+        if (!applying) answer('cancelled');
     }
 
     /* Keep Tab and Shift+Tab inside the dialog. */
@@ -244,19 +321,22 @@ function createDialog(dialog) {
     /* Escape (the dialog's cancel event) cancels like the Cancel button. */
     dialog.addEventListener('cancel', function (e) {
         e.preventDefault();
-        answer('cancelled');
+        cancel();
     });
-    /* Closed some other way (a second Escape the browser handles itself): still answer. */
+    /* Closed some other way (a second Escape the browser handles itself): still answer,
+       unless dates are being saved (their answer comes when the server replies). */
     dialog.addEventListener('close', function () {
-        if (current) answer('cancelled');
+        if (ownCloses > 0) { ownCloses--; return; }
+        if (current && !applying) answer('cancelled');
     });
     dialog.addEventListener('click', function (e) {
-        if (e.target.closest('[data-sp-rsp-cancel]')) { answer('cancelled'); return; }
-        if (e.target.closest('[data-sp-rsp-only]')) { if (!busy) answer('only'); return; }
-        if (e.target.closest('[data-sp-rsp-apply]')) { apply(); }
+        if (e.target.closest('[data-sp-rsp-cancel]')) { cancel(); return; }
+        if (e.target.closest('[data-sp-rsp-only]')) { if (!isOff(onlyBtn)) answer('only'); return; }
+        if (e.target.closest('[data-sp-rsp-apply]')) { if (!isOff(applyBtn)) apply(); }
     });
     shiftBox.addEventListener('change', function () {
         if (!current) return;
+        if (applying) { shiftBox.checked = current.mode === 'shift'; return; }
         current.mode = shiftBox.checked ? 'shift' : 'push';
         preview();
     });
@@ -264,22 +344,28 @@ function createDialog(dialog) {
     return {open: open};
 }
 
+/* The changes and mode of a data-sp-reschedule button. Nothing else is taken from the
+   attribute: such a button always shows the plan before anything is written. */
 function parseTrigger(button) {
+    var data;
     try {
-        return JSON.parse(button.getAttribute('data-sp-reschedule') || '{}');
+        data = JSON.parse(button.getAttribute('data-sp-reschedule') || '{}');
     } catch (_e) {
-        return {};
+        data = {};
     }
+    return {changes: data && data.changes, mode: data && data.mode};
 }
 
 export function initReschedulePreview() {
     var dialog = document.querySelector('[data-sp-rsp-dialog]');
     if (!dialog || typeof dialog.showModal !== 'function') return;
     var api = createDialog(dialog);
+    /* lib/reschedule.js asks the dialog only once it is ready. */
+    dialog.setAttribute('data-sp-rsp-ready', '');
 
     document.addEventListener(REQUEST_EVENT, function (e) {
         var request = normalizeRequest(e.detail);
-        if (!request) return;
+        if (!request) { reply(e.target, 'cancelled'); return; }
         api.open(e.target, request);
     });
 

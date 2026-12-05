@@ -12,8 +12,8 @@ export var RESULT_EVENT = 'sp:reschedule-result';
  * Send *request* ({changes, mode, allowShift, allowOnly, skipWhenSimple, applyWhenSimple})
  * from *source* (the element focus returns to) and resolve with the answer's detail:
  * {action: 'applied' | 'only' | 'simple' | 'cancelled', mode, plan}.
- * Without the dialog on the page it resolves {action: 'simple'} at once, so a page
- * that does not include it keeps saving as before.
+ * Without a working dialog on the page (none included, or the browser has no
+ * <dialog>) it resolves {action: 'simple'} at once, so the page saves as before.
  */
 export function requestReschedule(source, request) {
     return new Promise(function (resolve) {
@@ -25,7 +25,7 @@ export function requestReschedule(source, request) {
         }
         source.addEventListener(RESULT_EVENT, onResult);
         source.dispatchEvent(new CustomEvent(REQUEST_EVENT, {bubbles: true, detail: request}));
-        if (!answered && !document.querySelector('[data-sp-rsp-dialog]')) {
+        if (!answered && !document.querySelector('[data-sp-rsp-dialog][data-sp-rsp-ready]')) {
             source.removeEventListener(RESULT_EVENT, onResult);
             resolve({action: 'simple'});
         }

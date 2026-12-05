@@ -117,14 +117,14 @@
   <p class="sp-bulk-dates-count" role="status" data-sp-bulk-count data-testid="bulk-dates-count">{{ _('No issues selected') }}</p>
   <div class="sp-form-field">
     <label class="filter-label" for="sp-bulk-start">{{ _('Start date') }}</label>
-    <input type="date" id="sp-bulk-start" name="start_date" class="filter-input">
+    <input type="date" id="sp-bulk-start" name="start_date" class="filter-input" data-sp-bulk-field>
   </div>
   <div class="sp-form-field">
     <label class="filter-label" for="sp-bulk-due">{{ _('Due date') }}</label>
-    <input type="date" id="sp-bulk-due" name="due_date" class="filter-input">
+    <input type="date" id="sp-bulk-due" name="due_date" class="filter-input" data-sp-bulk-field>
   </div>
   <button type="submit" class="sp-btn sp-btn-ghost" data-testid="bulk-dates-submit">{{ _('Change dates') }}</button>
-  <p class="form-error sp-bulk-dates-error" role="alert" data-sp-bulk-error hidden></p>
+  <p class="form-error sp-bulk-dates-error" id="sp-bulk-dates-error" role="alert" data-sp-bulk-error data-testid="bulk-dates-error"></p>
 </form>
 {% include "pages/_reschedule_preview.html" %}
 {% endif %}

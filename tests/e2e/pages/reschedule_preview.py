@@ -28,6 +28,8 @@ class ReschedulePreview:
         # Issue list
         self.bulk_form = page.get_by_test_id("bulk-dates")
         self.bulk_submit = page.get_by_test_id("bulk-dates-submit")
+        # Edit form
+        self.stale = page.get_by_test_id("issue-form-stale")
 
     # --- the issue page ------------------------------------------------
 
@@ -36,10 +38,13 @@ class ReschedulePreview:
         self.page.wait_for_function("() => window.Alpine !== undefined")
 
     def change_due(self, iso: str) -> None:
+        """Type the due date and commit it with Enter (the sidebar asks on Enter or on leaving the field)."""
         self.due_input.fill(iso)
+        self.due_input.press("Enter")
 
     def change_start(self, iso: str) -> None:
         self.start_input.fill(iso)
+        self.start_input.press("Enter")
 
     # --- the dialog ----------------------------------------------------
 
@@ -68,6 +73,15 @@ class ReschedulePreview:
         """Apply, and wait for the page's own reload that follows a successful apply."""
         with self.page.expect_navigation():
             self.apply_and_wait()
+
+    # --- the edit form -------------------------------------------------
+
+    def open_edit(self, key: str) -> None:
+        self.page.goto(f"/issue/{key}/edit/")
+        self.page.wait_for_function("() => window.Alpine !== undefined")
+
+    def save_edit(self) -> None:
+        self.page.locator(".form-actions .sp-btn-primary").click()
 
     # --- the issue list ------------------------------------------------
 

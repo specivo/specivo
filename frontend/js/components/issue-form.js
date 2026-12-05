@@ -54,7 +54,9 @@ function formContext(initial) {
         similarEnabled: initial.similarEnabled === true,
         canManageRelations: initial.canManageRelations === true,
         savedStart: initial.start_date || '',
-        savedDue: initial.due_date || ''
+        savedDue: initial.due_date || '',
+        staleText: initial.staleText || '',
+        staleNotice: ''
     };
 }
 
@@ -76,13 +78,24 @@ function estimatedHours(hours, minutes) {
     return Math.round(((parseInt(hours) || 0) + (parseInt(minutes) || 0) / 60) * 100) / 100;
 }
 
-/* The edit's date change for the reschedule preview, or null when neither date changed
-   to a new value (a cleared date moves no one and is saved as before). */
-function editDateChange(form) {
-    var start = form.start_date !== form.savedStart ? form.start_date : '';
-    var due = form.due_date !== form.savedDue ? form.due_date : '';
-    if (!start && !due) return null;
-    return dateChange(form.displayKey, start, due);
+/* The edit's date change for the reschedule preview, or null when no date changed, or
+   when one was cleared (that moves no one: the edit saves both dates as before). */
+export function editDateChange(form) {
+    var startChanged = form.start_date !== form.savedStart;
+    var dueChanged = form.due_date !== form.savedDue;
+    if ((startChanged && !form.start_date) || (dueChanged && !form.due_date)) return null;
+    if (!startChanged && !dueChanged) return null;
+    return dateChange(form.displayKey, startChanged ? form.start_date : '', dueChanged ? form.due_date : '');
+}
+
+/* The issue's current lock version on the server, or null when it cannot be read. */
+async function serverLockVersion(displayKey) {
+    try {
+        var res = await spFetch('/api/v1/issues/' + displayKey + '/');
+        return res.ok ? (await res.json()).lock_version : null;
+    } catch (_e) {
+        return null;
+    }
 }
 
 /* Send *body* as JSON to *url*; a failure is ignored (best-effort follow-up requests). */
@@ -321,10 +334,17 @@ export function issueForm(initial) {
             /* Changed dates go through the reschedule preview first. Applied, the
                cascade has written them: the edit then saves the other fields
                with the issue's new lock version. "Change only this issue" and a
-               change that moves nothing else save as before; cancel stays here. */
+               change that moves nothing else save as before; cancel stays here.
+               The cascade writes the issue itself, so the form's lock version is
+               checked first: an edit someone else saved meanwhile stops here, as
+               the PATCH would (409), instead of being overwritten afterwards. */
             async _rescheduleBeforeEdit(payload) {
                 var change = editDateChange(this);
                 if (!change) return true;
+                if ((await serverLockVersion(this.displayKey)) !== this.lockVersion) {
+                    this.staleNotice = this.staleText;
+                    return false;
+                }
                 var field = change.due_date ? this.$refs.dueDate : this.$refs.startDate;
                 var result = await requestReschedule(field, {changes: [change], allowOnly: true, skipWhenSimple: true});
                 if (result.action === 'cancelled') return false;
@@ -333,12 +353,14 @@ export function issueForm(initial) {
                 if (change.due_date) delete payload.due_date;
                 this.savedStart = this.start_date;
                 this.savedDue = this.due_date;
-                var res = await spFetch('/api/v1/issues/' + this.displayKey + '/');
-                if (res.ok) this.lockVersion = (await res.json()).lock_version;
+                /* The apply wrote this issue once: anything more is someone else's edit. */
+                var now = await serverLockVersion(this.displayKey);
+                this.lockVersion = now === this.lockVersion + 1 ? now : this.lockVersion;
                 return true;
             },
 
             async _submitEdit(payload, tagNames) {
+                this.staleNotice = '';
                 if (!(await this._rescheduleBeforeEdit(payload))) return;
                 payload.lock_version = this.lockVersion;
                 var res = await spFetch('/api/v1/issues/' + this.displayKey + '/', {
@@ -346,6 +368,7 @@ export function issueForm(initial) {
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify(payload)
                 });
+                if (res.status === 409) this.staleNotice = this.staleText;
                 if (!res.ok) return;
                 /* Files chosen in the form are recorded with the edit */
                 var updated = await res.json();

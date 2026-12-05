@@ -56,26 +56,27 @@
   </p>
 
   {% if plan.moves %}
-  <table class="sp-rsp-table" data-testid="reschedule-moves">
+  {# Explicit roles: on phones the rows are stacked blocks (display: block), which drops a table's semantics. #}
+  <table class="sp-rsp-table" role="table" data-testid="reschedule-moves">
     <caption class="sp-visually-hidden">{{ _('New dates') }}</caption>
-    <thead>
-      <tr>
-        <th scope="col">{{ _('Issue') }}</th>
-        <th scope="col">{{ _('Start date') }}</th>
-        <th scope="col">{{ _('Due date') }}</th>
-        <th scope="col">{{ _('Why') }}</th>
+    <thead role="rowgroup">
+      <tr role="row">
+        <th scope="col" role="columnheader">{{ _('Issue') }}</th>
+        <th scope="col" role="columnheader">{{ _('Start date') }}</th>
+        <th scope="col" role="columnheader">{{ _('Due date') }}</th>
+        <th scope="col" role="columnheader">{{ _('Why') }}</th>
       </tr>
     </thead>
-    <tbody>
+    <tbody role="rowgroup">
       {% for m in plan.moves %}
-      <tr data-issue="{{ m.issue }}" class="{{ 'sp-rsp-requested' if m.because == 'requested' else 'sp-rsp-follower' }}">
-        <th scope="row" class="sp-rsp-issue">
+      <tr role="row" data-issue="{{ m.issue }}" class="{{ 'sp-rsp-requested' if m.because == 'requested' else 'sp-rsp-follower' }}">
+        <th scope="row" role="rowheader" class="sp-rsp-issue">
           <span class="sp-rsp-key">{{ m.issue }}</span>
           <span class="sp-rsp-subject">{{ m.subject }}</span>
         </th>
-        <td data-label="{{ _('Start date') }}" data-testid="reschedule-start">{{ date_cell(m.old_start_date, m.start_date) }}</td>
-        <td data-label="{{ _('Due date') }}" data-testid="reschedule-due">{{ date_cell(m.old_due_date, m.due_date) }}</td>
-        <td data-label="{{ _('Why') }}" class="sp-rsp-why">
+        <td role="cell" data-label="{{ _('Start date') }}" data-testid="reschedule-start">{{ date_cell(m.old_start_date, m.start_date) }}</td>
+        <td role="cell" data-label="{{ _('Due date') }}" data-testid="reschedule-due">{{ date_cell(m.old_due_date, m.due_date) }}</td>
+        <td role="cell" data-label="{{ _('Why') }}" class="sp-rsp-why">
           <span>{{ reason(m) }}</span>
           {%- if m.delta_days %}<span class="sp-rsp-shift">{{ shift(m.delta_days) }}</span>{% endif %}
         </td>
@@ -91,7 +92,7 @@
     <ul class="sp-rsp-list">
       {% for m in plan.derived %}
       <li><span class="sp-rsp-key">{{ m.issue }}</span> <span class="sp-rsp-subject">{{ m.subject }}</span>
-        <span class="sp-rsp-dates">{{ date_cell(m.old_start_date, m.start_date) }}, {{ date_cell(m.old_due_date, m.due_date) }}</span></li>
+        <span class="sp-rsp-dates">{{ _('Start:') }} {{ date_cell(m.old_start_date, m.start_date) }}, {{ _('Due:') }} {{ date_cell(m.old_due_date, m.due_date) }}</span></li>
       {% endfor %}
     </ul>
   </div>

@@ -129,6 +129,30 @@ def test_cancel_changes_nothing_and_restores_the_field(
     assert _dates(api_client, chain.b) == ("2026-12-06", "2026-12-10")
 
 
+def test_both_sidebar_dates_go_in_one_preview(
+    dialog: ReschedulePreview, chain: Chain, api_client: httpx.Client
+) -> None:
+    dialog.open_issue(chain.a)
+    # Moving from one date to the other asks nothing yet; leaving the second asks about both.
+    dialog.start_input.fill("2026-12-02")
+    # (Tab first walks the date's own day, month and year parts, so move focus directly.)
+    dialog.due_input.focus()
+    expect(dialog.due_input).to_be_focused()
+    dialog.expect_closed()
+    dialog.change_due("2026-12-08")
+    dialog.expect_open()
+    expect(dialog.start_cell(chain.a)).to_contain_text("Dec 2, 2026")
+    expect(dialog.due_cell(chain.a)).to_contain_text("Dec 8, 2026")
+    expect(dialog.due_cell(chain.b)).to_contain_text("Dec 13, 2026")
+    dialog.cancel.click()
+    dialog.expect_closed()
+    # Cancel puts both fields back and says so.
+    expect(dialog.start_input).to_have_value("2026-12-01")
+    expect(dialog.due_input).to_have_value("2026-12-05")
+    expect(dialog.page.get_by_test_id("issue-date-live")).to_have_text("The dates were not changed.")
+    assert _dates(api_client, chain.a) == ("2026-12-01", "2026-12-05")
+
+
 def test_a_stale_plan_says_dates_changed_and_shows_a_fresh_table(
     dialog: ReschedulePreview, chain: Chain, api_client: httpx.Client
 ) -> None:
@@ -226,6 +250,62 @@ def test_the_edit_form_applies_the_cascade_and_saves_the_other_fields(
     assert _dates(api_client, chain.a) == ("2026-12-01", "2026-12-08")
     assert _dates(api_client, chain.b) == ("2026-12-09", "2026-12-13")
     assert api_client.get(f"/api/v1/issues/{chain.a}/").json()["subject"] == "Lay the deep foundation"
+
+
+def test_the_edit_form_stops_when_someone_else_saved_meanwhile(
+    dialog: ReschedulePreview, chain: Chain, api_client: httpx.Client
+) -> None:
+    dialog.open_edit(chain.a)
+    # Someone else edits the issue after the form was loaded.
+    lock = api_client.get(f"/api/v1/issues/{chain.a}/").json()["lock_version"]
+    other = api_client.patch(f"/api/v1/issues/{chain.a}/", json={"subject": "Pour the slab", "lock_version": lock})
+    assert other.status_code == 200, other.text
+
+    dialog.page.locator("#due_date").fill("2026-12-08")
+    dialog.page.locator("#subject").fill("Lay the deep foundation")
+    dialog.save_edit()
+    expect(dialog.stale).to_contain_text("Someone else changed this issue meanwhile.")
+    dialog.expect_closed()
+    # Their edit stays, and no date moved.
+    assert api_client.get(f"/api/v1/issues/{chain.a}/").json()["subject"] == "Pour the slab"
+    assert _dates(api_client, chain.a) == ("2026-12-01", "2026-12-05")
+    assert _dates(api_client, chain.b) == ("2026-12-06", "2026-12-10")
+
+
+def test_the_edit_form_saves_a_cleared_date_without_the_dialog(
+    dialog: ReschedulePreview, chain: Chain, api_client: httpx.Client
+) -> None:
+    page = dialog.page
+    dialog.open_edit(chain.a)
+    page.locator("#start_date").fill("2026-12-07")
+    page.locator("#due_date").fill("")
+    dialog.save_edit()
+    page.wait_for_url(f"**/issue/{chain.a}/")
+    assert _dates(api_client, chain.a) == ("2026-12-07", None)
+    assert _dates(api_client, chain.b) == ("2026-12-06", "2026-12-10")
+
+
+def test_bulk_change_only_the_selected_issues_leaves_the_successor(
+    dialog: ReschedulePreview, api_client: httpx.Client
+) -> None:
+    project = create_project(api_client, prefix="RSO")["key"]
+    left = create_issue(api_client, project, "Left wing", start_date="2026-12-01", due_date="2026-12-04")["key"]
+    right = create_issue(api_client, project, "Right wing", start_date="2026-12-01", due_date="2026-12-05")["key"]
+    roof = create_issue(api_client, project, "Roof", start_date="2026-12-06", due_date="2026-12-08")["key"]
+    _precedes(api_client, left, roof)
+    _precedes(api_client, right, roof)
+
+    dialog.open_list(project)
+    dialog.select(left)
+    dialog.select(right)
+    dialog.bulk_dates(due="2026-12-09")
+    dialog.expect_open()
+    with dialog.page.expect_navigation():
+        dialog.only.click()
+
+    assert _dates(api_client, left) == ("2026-12-01", "2026-12-09")
+    assert _dates(api_client, right) == ("2026-12-01", "2026-12-09")
+    assert _dates(api_client, roof) == ("2026-12-06", "2026-12-08")
 
 
 def test_bulk_two_issues_with_a_shared_successor_move_it_once(

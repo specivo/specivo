@@ -9,10 +9,10 @@ caller may see and counts the others in ``hidden_blocked``.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
 
 from specivo.core.database import DbSession
-from specivo.core.rate_limit import rate_limit
+from specivo.core.rate_limit import enforce_rate_limit
 from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.schemas.scheduling import ScheduleApplyIn, SchedulePlanOut, SchedulePreviewIn
@@ -28,6 +28,17 @@ _ERRORS = (
     "`cascade_too_large`; 429 when called too often."
 )
 
+# Per user, not per address: people behind one proxy must not share a budget. The web
+# dialog's preview (specivo/web/partials/scheduling.py) counts against the same one.
+PREVIEW_RATE_LIMIT = ("schedule_preview", 60, 60)
+_APPLY_RATE_LIMIT = ("schedule_apply", 30, 60)
+
+
+async def limit_per_user(request: Request, response: Response, user: User, limit: tuple[str, int, int]) -> None:
+    """Count this call in *user*'s bucket of *limit* (key, calls, seconds); 429 when over."""
+    request.state.rate_limit_user_id = user.id
+    await enforce_rate_limit(request, response, *limit)
+
 
 def _requested(data: SchedulePreviewIn) -> list[RequestedChange]:
     return [RequestedChange(c.issue, c.start_date, c.due_date) for c in data.changes]
@@ -38,11 +49,13 @@ def _requested(data: SchedulePreviewIn) -> list[RequestedChange]:
 )
 async def preview_schedule(
     data: SchedulePreviewIn,
+    request: Request,
+    response: Response,
     db: DbSession,
     current_user: User = Depends(get_current_user),
-    _rl: None = Depends(rate_limit("schedule_preview", max_requests=60, window_seconds=60)),
 ) -> SchedulePlanOut:
     """Plan the changes: the moves of every follower, what blocks them, the conflicts left, and a ``plan_token``."""
+    await limit_per_user(request, response, current_user, PREVIEW_RATE_LIMIT)
     plan = await scheduling_requests.preview(db, current_user, _requested(data), data.mode)
     return await scheduling_requests.plan_out(db, plan, applied=False)
 
@@ -57,11 +70,13 @@ async def preview_schedule(
 )
 async def apply_schedule(
     data: ScheduleApplyIn,
+    request: Request,
+    response: Response,
     db: DbSession,
     current_user: User = Depends(get_current_user),
-    _rl: None = Depends(rate_limit("schedule_apply", max_requests=30, window_seconds=60)),
 ) -> SchedulePlanOut:
     """Write the plan of the changes when it still has ``plan_token``; returns what was written."""
+    await limit_per_user(request, response, current_user, _APPLY_RATE_LIMIT)
     plan = await scheduling_requests.apply(db, current_user, _requested(data), data.mode, data.plan_token)
     out = await scheduling_requests.plan_out(db, plan, applied=True)
     await db.commit()  # commit before response to avoid reload race condition

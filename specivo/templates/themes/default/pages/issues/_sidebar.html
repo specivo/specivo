@@ -269,27 +269,31 @@
     </div>
     {% endif %}
 
-    {# Dates: a change runs the reschedule preview first (issueSidebar.onDateChange);
-       without edit_issues they are shown as text. #}
+    {# Dates: once a date is typed (Enter, or leaving the field for anything but the
+       other date) the reschedule preview decides first whether other issues would
+       move (issueSidebar.commitDates); without edit_issues they are shown as text. #}
+    {% set date_label = 'label' if can_edit_issue else 'span' %}
     <div>
-      <label style="{{ lbl }}" {% if can_edit_issue %} for="sp-issue-start-date"{% endif %}>{% trans %}Start Date{% endtrans %}</label>
+      <{{ date_label }} style="{{ lbl }}" {% if can_edit_issue %} for="sp-issue-start-date"{% endif %}>{% trans %}Start Date{% endtrans %}</{{ date_label }}>
       {% if can_edit_issue %}
-      <input type="date" id="sp-issue-start-date" data-testid="issue-start-date"
+      <input type="date" id="sp-issue-start-date" data-testid="issue-start-date" x-ref="startDate" data-sp-date-field
              value="{{ issue.start_date.strftime('%Y-%m-%d') if issue.start_date else '' }}"
              style="{{ sel }}"
-             @change="onDateChange('start_date', $event)">
+             @blur="commitDates($event)" @keydown.enter="commitDates($event)">
       {% else %}
       <span style="font-size: var(--sp-font-size-sm);" data-testid="issue-start-date-text">{{ issue.start_date | localdate if issue.start_date else '—' }}</span>
       {% endif %}
     </div>
 
     <div>
-      <label style="{{ lbl }}" {% if can_edit_issue %} for="sp-issue-due-date"{% endif %}>{% trans %}Due Date{% endtrans %}</label>
+      <{{ date_label }} style="{{ lbl }}" {% if can_edit_issue %} for="sp-issue-due-date"{% endif %}>{% trans %}Due Date{% endtrans %}</{{ date_label }}>
       {% if can_edit_issue %}
-      <input type="date" id="sp-issue-due-date" data-testid="issue-due-date"
+      <input type="date" id="sp-issue-due-date" data-testid="issue-due-date" x-ref="dueDate" data-sp-date-field
              value="{{ issue.due_date.strftime('%Y-%m-%d') if issue.due_date else '' }}"
              style="{{ sel }}"
-             @change="onDateChange('due_date', $event)">
+             @blur="commitDates($event)" @keydown.enter="commitDates($event)">
+      <p class="sp-visually-hidden" role="status" x-ref="dateLive" data-testid="issue-date-live"
+         data-reverted="{{ _('The dates were not changed.') }}"></p>
       {% else %}
       <span style="font-size: var(--sp-font-size-sm);" data-testid="issue-due-date-text">{{ issue.due_date | localdate if issue.due_date else '—' }}</span>
       {% endif %}

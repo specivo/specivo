@@ -20,9 +20,11 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
-if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.services.scheduling_requests import issue_conflicts
+
+if TYPE_CHECKING:
     from specivo.models.issue import Issue
     from specivo.models.user import User
     from specivo.schemas.scheduling import SchedulePlanOut
@@ -116,13 +118,11 @@ async def schedule_notice_context(db: AsyncSession, user: User, issue: Issue, *,
     """
     if user.is_anonymous or issue.start_date is None:
         return {"schedule_conflicts": [], "schedule_fix": None}
-    from sqlalchemy.ext.asyncio import AsyncSession
-
-    from specivo.services.scheduling_requests import issue_conflicts
-
     # The scheduling service reloads the issues it reads fresh (populate_existing), which would
     # unload the relationships the page has loaded on *issue* (tracker, status, ...). A session of
     # its own on the same connection or engine reads the same rows and leaves the page's alone.
+    # Two things follow: it holds a second pool connection for this short read, and it sees only
+    # committed rows. Fine for a GET page; call it before anything is written in the request.
     async with AsyncSession(bind=db.bind, expire_on_commit=False) as side:
         found = await issue_conflicts(side, user, issue)
     notices = conflict_notices(found, issue.display_key)

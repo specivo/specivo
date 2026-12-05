@@ -72,6 +72,8 @@
   overflow-y: auto;
   padding: var(--sp-space-lg) var(--sp-space-xl);
 }
+.sp-rsp-body:focus { outline: none; }
+.sp-rsp-body:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: -2px; }
 
 .sp-rsp-status:empty { display: none; }
 .sp-rsp-status {
@@ -159,6 +161,10 @@
   border-top: 1px solid var(--sp-border);
 }
 .sp-rsp-footer [hidden] { display: none; }
+/* Unavailable buttons keep focus (aria-disabled), so they look disabled without being so. */
+.sp-rsp-dialog .sp-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
+.sp-rsp-dialog .sp-btn-primary[aria-disabled="true"]:hover { background: var(--sp-accent); }
+.sp-rsp-close[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
 
 /* Phones: rows become stacked blocks with their column names; buttons full width. */
 @media (max-width: 640px) {
@@ -177,8 +183,10 @@
   .sp-rsp-table th,
   .sp-rsp-table td { border: none; padding: 2px var(--sp-space-sm); }
   .sp-rsp-issue { min-width: 0; }
+  /* The label is already the column header: screen readers skip it (alt text ""). */
   .sp-rsp-table td[data-label]::before {
     content: attr(data-label);
+    content: attr(data-label) / "";
     display: block;
     font-size: var(--sp-font-size-xs);
     color: var(--sp-text-secondary);
@@ -218,6 +226,9 @@
   color: var(--sp-text-secondary);
 }
 .sp-bulk-dates-error { flex-basis: 100%; margin: 0; }
-.sp-bulk-dates-error[hidden] { display: none; }
+.sp-bulk-dates-error:empty { display: none; }
 .sp-bulk-check { width: 2.25rem; }
 .sp-bulk-check input { width: 1.125rem; height: 1.125rem; cursor: pointer; }
+
+/* The edit form's "changed meanwhile" notice (pages/issues/form.html): no space while empty. */
+.sp-form-stale:empty { display: none; }

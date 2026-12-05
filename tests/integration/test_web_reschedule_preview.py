@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.config import get_settings
 from specivo.core.i18n import format_date
 from specivo.models.issue import Issue
+from specivo.models.lookups import Tracker
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
@@ -110,7 +111,7 @@ def due_change(issue: Issue, due: str) -> dict:
 
 def rows(html: str) -> dict[str, str]:
     """Each table row's HTML by its issue key."""
-    return dict(re.findall(r'<tr data-issue="([^"]+)"[^>]*>(.*?)</tr>', html, flags=re.S))
+    return dict(re.findall(r'<tr [^>]*data-issue="([^"]+)"[^>]*>(.*?)</tr>', html, flags=re.S))
 
 
 def attr(html: str, name: str) -> str:
@@ -269,6 +270,26 @@ class TestPlanPartial:
         assert resp.status_code in (302, 303, 307)
         assert "/login/" in resp.headers["location"]
 
+    async def test_a_subject_with_markup_comes_back_escaped(self, client: AsyncClient, db_session, cast):
+        # The dialog puts the fragment in the page: escaping is what keeps a subject from running.
+        a = await dated(db_session, cast, "Design", dec(1), dec(5))
+        b = await dated(db_session, cast, "<img src=x onerror=alert(1)>", dec(6), dec(9))
+        await link(db_session, a, b)
+        resp = await client.post(_PARTIAL, json=due_change(a, "2026-12-07"), headers=bearer(cast.alex))
+        assert resp.status_code == 200
+        assert "<img" not in resp.text
+        assert "&lt;img src=x onerror=alert(1)&gt;" in rows(resp.text)[b.display_key]
+
+    async def test_a_session_cookie_without_the_csrf_token_is_refused(
+        self, unauth_client: AsyncClient, db_session, cast
+    ):
+        a, b, _c = await chain(db_session, cast)
+        unauth_client.cookies.set("access_token", cookie(cast.alex)["access_token"])
+        resp = await unauth_client.post(_PARTIAL, json=due_change(a, "2026-12-08"))
+        assert resp.status_code == 403
+        assert "CSRF" in resp.json()["detail"]
+        assert b.display_key not in resp.text
+
     async def test_bad_dates_are_the_api_s_422(self, client: AsyncClient, db_session, cast):
         a, _b, _c = await chain(db_session, cast)
         bad = {"changes": [{"issue": a.display_key, "start_date": "2026-12-09", "due_date": "2026-12-02"}]}
@@ -354,7 +375,8 @@ class TestIssuePage:
         resp = await client.get(f"/issue/{a.display_key}/", cookies=cookie(cast.alex))
         assert resp.status_code == 200
         assert 'data-testid="issue-due-date"' in resp.text
-        assert "onDateChange('due_date', $event)" in resp.text
+        assert 'x-ref="dueDate" data-sp-date-field' in resp.text
+        assert '@blur="commitDates($event)"' in resp.text
         assert 'data-testid="reschedule-dialog"' in resp.text
 
     async def test_a_viewer_without_edit_issues_has_no_editable_date_field(self, client: AsyncClient, db_session, cast):
@@ -371,7 +393,10 @@ class TestIssuePage:
         b = await dated(db_session, cast, "Build frame", dec(6), dec(9))
         await link(db_session, a, b)
         resp = await client.get(f"/issue/{b.display_key}/", cookies=cookie(cast.alex))
+        # The conflict check reads in a session of its own: the page's issue keeps what it loaded.
         assert resp.status_code == 200
+        tracker = await db_session.get(Tracker, cast.world.tracker_id)
+        assert tracker is not None and tracker.name in resp.text
         notice = re.search(r'data-testid="schedule-conflict">(.*?)</div>\s*</div>', resp.text, flags=re.S)
         assert notice, "no conflict notice"
         assert f"Starts before {a.display_key} ends, 2 days short" in text(notice.group(1))
