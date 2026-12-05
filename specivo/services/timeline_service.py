@@ -23,14 +23,27 @@ for one reader:
 **Window.** ``since`` / ``until`` (the shared time window, read in the
 reader's time zone; ``until`` inclusive of a date). Without a bound, that end
 is the earliest start (or latest due) of the matching open issues, padded by
-a week; without open issues, of all matching issues; without any, today.
+a week; without open issues, of all matching issues; without any, today. A
+default end stays within the years 1900-9000. An open issue with a start and
+no due date runs until today (an ``open`` bar is still going), so it stays in
+a window that starts after its start date.
+
+**Cap.** When more than :data:`MAX_ROWS` issues match, the rows kept are the
+ones nearest today: current and future work first, then past work, most
+recent first. The kept rows are then laid out in date order.
 
 **Visibility.** Every filter is SQL before the cap: an issue the reader may
 not see (``IssueService.visible_issues_clause``: roles, private issues, an API
 key's project limit) is no row, no end of a dependency, not unscheduled and
 not counted. A parent the reader may not see is not named. A project that
-does not exist and one the reader may not read answer the same 404; so does
-an assignee filter naming a person the reader may not list.
+does not exist, one the reader may not read and one with issue tracking off
+answer the same 404; so does an assignee filter naming a person the reader
+may not list.
+
+**Derived.** An issue with any child is a parent, whether or not the reader
+may see the child: the scheduling cascade derives its dates from all of them
+and refuses to move it, so it is ``derived`` and not ``editable``. (The same
+fact is in the issue's ``lft`` / ``rgt`` in the issue API.)
 
 **Editable.** The reader holds ``edit_issues`` in the project, the issue is
 open and it is no parent. For an agent working for a person, the person must
@@ -49,7 +62,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, exists, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, aliased
 
@@ -63,6 +76,7 @@ from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.calendar_access import (
+    has_issue_module,
     listed_assignee,
     project_not_found,
     readable_issues_clause,
@@ -86,6 +100,12 @@ WINDOW_PADDING_DAYS = 7
 NONE = "none"
 #: Status filter sentinels (any other value is a status id or name).
 STATUS_OPEN, STATUS_CLOSED, STATUS_ALL = "open", "closed", "all"
+#: The largest id a filter may name (ids are int4).
+MAX_ID = 2**31 - 1
+#: The calendar's window limit, lifted for the markers: the timeline window is already within the years 1900-9000.
+UNBOUNDED_DAYS = (MAX_YEAR - MIN_YEAR + 1) * 366
+#: The first and last day a window may hold.
+FIRST_DAY, LAST_DAY = date(MIN_YEAR, 1, 1), date(MAX_YEAR, 12, 30)
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,9 +270,14 @@ def _id_or_none(value: str | None, name: str) -> int | str | None:
         return None
     if text == NONE:
         return NONE
-    if text.isdigit() and len(text) <= 10:
+    if _is_id(text):
         return int(text)
     raise ValidationError(f"{name} is an id or 'none'", field=name)
+
+
+def _is_id(text: str) -> bool:
+    """*text* is an int4 id: ASCII digits only, at most :data:`MAX_ID`."""
+    return text.isascii() and text.isdigit() and len(text) <= 10 and int(text) <= MAX_ID
 
 
 def _on(column: InstrumentedAttribute[int | None], wanted: int | str | None) -> ColumnElement[bool] | None:
@@ -278,18 +303,28 @@ def _first_date() -> ColumnElement[date]:
     return func.coalesce(Issue.start_date, Issue.due_date)
 
 
-def _last_date() -> ColumnElement[date]:
-    return func.coalesce(Issue.due_date, Issue.start_date)
+def _last_date(today: date) -> ColumnElement[date]:
+    """The due date; the start date without one; for an open issue with a start only, today at the earliest."""
+    still_open = and_(Issue.due_date.is_(None), IssueStatus.category.not_in(CLOSED_CATEGORIES))
+    return case(
+        (still_open, func.greatest(Issue.start_date, today)), else_=func.coalesce(Issue.due_date, Issue.start_date)
+    )
 
 
-def _overlaps(days: _Days) -> list[ColumnElement[bool]]:
+def _overlaps(days: _Days, today: date) -> list[ColumnElement[bool]]:
     """An issue's dates touch the asked days (an end not asked for does not limit)."""
     parts: list[ColumnElement[bool]] = []
     if days.last is not None:
         parts.append(_first_date() <= days.last)
     if days.first is not None:
-        parts.append(_last_date() >= days.first)
+        parts.append(_last_date(today) >= days.first)
     return parts
+
+
+def _nearest_today(today: date) -> list[ColumnElement[Any]]:
+    """The order keeping the rows nearest *today* under the cap: current and future, then past, latest first."""
+    past = _last_date(today) < today
+    return [case((past, 1), else_=0), case((past, _last_date(today))).desc().nulls_first(), _first_date()]
 
 
 def _pad(day: date, days: int) -> date:
@@ -300,8 +335,8 @@ def _pad(day: date, days: int) -> date:
 
 
 def _clamp(day: date) -> date:
-    """*day* within the years the calendar reads (for the markers)."""
-    return min(max(day, date(MIN_YEAR, 1, 1)), date(MAX_YEAR, 12, 30))
+    """*day* within the years a window may hold."""
+    return min(max(day, FIRST_DAY), LAST_DAY)
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,8 +359,8 @@ def window_of(days: _Days, span: tuple[date | None, date | None], today: date) -
     earliest, latest = span
     first = days.first or (_pad(earliest, -WINDOW_PADDING_DAYS) if earliest else None)
     last = days.last or (_pad(latest, WINDOW_PADDING_DAYS) if latest else None)
-    first = first or min(_pad(today, -WINDOW_PADDING_DAYS), last or today)
-    return first, last or max(_pad(today, WINDOW_PADDING_DAYS), first)
+    first = _clamp(first or min(_pad(today, -WINDOW_PADDING_DAYS), last or today))
+    return first, _clamp(last or max(_pad(today, WINDOW_PADDING_DAYS), first))
 
 
 class TimelineService:
@@ -350,11 +385,15 @@ class TimelineService:
 
         base = await self._base(session, reader, found, filters)
         scheduled = [*base, or_(Issue.start_date.is_not(None), Issue.due_date.is_not(None))]
-        span = (None, None) if days.first and days.last else await _span(session, [*scheduled, *_overlaps(days)])
-        first, last = window_of(days, span, clock.today)
-        rows, more = await self._read(session, [*scheduled, *_overlaps(_Days(first, last))], _first_date())
+        today = clock.today
+        span = (None, None) if days.first and days.last else await _span(session, scheduled, days, today)
+        first, last = window_of(days, span, today)
+        rows, more = await self._read(
+            session, [*scheduled, *_overlaps(_Days(first, last), today)], _nearest_today(today)
+        )
+        rows.sort(key=lambda r: (r.start_date or r.due_date, r.id))
         loose, more_loose = await self._read(
-            session, [*base, Issue.start_date.is_(None), Issue.due_date.is_(None)], Issue.id
+            session, [*base, Issue.start_date.is_(None), Issue.due_date.is_(None)], [Issue.id.desc()]
         )
         shown, parents = await _shown(session, reader, found.id, rows, loose, clock.today)
         placed = await _placed(session, reader, grouping, rows, parents)
@@ -391,7 +430,7 @@ class TimelineService:
 
     @staticmethod
     async def _read(
-        session: AsyncSession, conditions: Sequence[ColumnElement[bool]], order: Any
+        session: AsyncSession, conditions: Sequence[ColumnElement[bool]], order: Sequence[Any]
     ) -> tuple[list[_Read], bool]:
         """At most :data:`MAX_ROWS` issues meeting *conditions*, in *order*; and whether more matched."""
         child = aliased(Issue)
@@ -415,7 +454,7 @@ class TimelineService:
             )
             .join(IssueStatus, IssueStatus.id == Issue.status_id)
             .where(*conditions)
-            .order_by(order, Issue.id)
+            .order_by(*order, Issue.id)
             .limit(MAX_ROWS + 1)
         )
         found = [_Read(**row._mapping) for row in (await session.execute(stmt)).all()]
@@ -511,6 +550,8 @@ async def _status_clause(session: AsyncSession, value: str | None) -> ColumnElem
         return IssueStatus.category.not_in(CLOSED_CATEGORIES)
     if text.lower() == STATUS_CLOSED:
         return IssueStatus.category.in_(CLOSED_CATEGORIES)
+    if text.isdigit() and not _is_id(text):
+        raise ValidationError("status is open, closed, all, a status id or a status name", field="status")
     return Issue.status_id == await IssueService().resolve_status_filter(session, text[:100])
 
 
@@ -526,7 +567,7 @@ async def _editable(session: AsyncSession, reader: User, project_id: int, rows: 
     if await acting_principal.person_refusal(session, reader, Permission.EDIT_ISSUES, project_id) is not None:
         return set()
     person = await session.get(User, principal.on_behalf_of_id)
-    if person is None:
+    if person is None or person.is_anonymous:  # the preview takes an anonymous person as inactive
         return set()
     clause = await IssueService().visible_issues_clause(session, person)
     stmt = select(Issue.id).where(Issue.id.in_(ids), *([clause] if clause is not None else []))
@@ -536,18 +577,21 @@ async def _editable(session: AsyncSession, reader: User, project_id: int, rows: 
 async def _project(session: AsyncSession, reader: User, key: str) -> Project:
     """The project *key* names, if *reader* may read its issues; else the uniform 404."""
     found = (await resolve_scope(session, reader, CalendarScope(SCOPE_PROJECT, key))).project
-    if found is None:  # a project scope resolves to its project or raises
+    if found is None or not await has_issue_module(session, found.id):
         raise project_not_found(key)
     return found
 
 
-async def _span(session: AsyncSession, conditions: list[ColumnElement[bool]]) -> tuple[date | None, date | None]:
-    """The earliest first date and latest last date of the open issues meeting *conditions* (else of all of them)."""
+async def _span(
+    session: AsyncSession, scheduled: list[ColumnElement[bool]], days: _Days, today: date
+) -> tuple[date | None, date | None]:
+    """The earliest first and latest last date of the open issues meeting *scheduled* within *days* (else of all)."""
+    conditions = [*scheduled, *_overlaps(days, today)]
     open_only = IssueStatus.category.not_in(CLOSED_CATEGORIES)
     span: tuple[date | None, date | None] = (None, None)
     for extra in ([open_only], []):
         stmt = (
-            select(func.min(_first_date()), func.max(_last_date()))
+            select(func.min(_first_date()), func.max(_last_date(today)))
             .join(IssueStatus, IssueStatus.id == Issue.status_id)
             .where(*conditions, *extra)
         )
@@ -611,9 +655,17 @@ async def _plan_markers(
 ) -> list[TimelineMarker]:
     """The project's dated versions and its sprints in the window, as the agenda lists them."""
     zone = recipient_timezone(reader.timezone)
-    window = TimeWindow(since=day_start(_clamp(first), zone), until=day_start(_clamp(last) + timedelta(days=1), zone))
+    # The calendar checks the years of the UTC instants: keep them within its years in every time zone.
+    since = max(day_start(first, zone), datetime(MIN_YEAR, 1, 1, tzinfo=UTC))
+    until = min(day_start(last + timedelta(days=1), zone), datetime(MAX_YEAR, 12, 31, tzinfo=UTC))
     result = await CalendarService().items(
-        session, reader, CalendarScope(SCOPE_PROJECT, project.key), window, [VERSION, SPRINT], now=now, max_days=10**7
+        session,
+        reader,
+        CalendarScope(SCOPE_PROJECT, project.key),
+        TimeWindow(since=since, until=until),
+        [VERSION, SPRINT],
+        now=now,
+        max_days=UNBOUNDED_DAYS,
     )
     out: list[TimelineMarker] = []
     for item in result.items:

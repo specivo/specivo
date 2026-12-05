@@ -18,7 +18,7 @@ does not exist and one you may not read answer the same 404. Read-only.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query
 
 from specivo.api.time_window import TIME_RANGE
 from specivo.core.database import DbSession
@@ -35,8 +35,8 @@ _timeline = TimelineService()
 
 @router.get("/{key}/timeline/", response_model=TimelineOut)
 async def project_timeline(
-    key: str,
     db: DbSession,
+    key: str = Path(max_length=MAX_SCOPE_CHARS, description="The project key"),
     window: TimeWindow = TIME_RANGE,
     group: str | None = Query(None, max_length=20, description="version (default), parent, assignee or none"),
     version: str | None = Query(None, max_length=20, description="A version id, or none for issues without one"),
@@ -49,5 +49,5 @@ async def project_timeline(
 ) -> TimelineOut:
     """Rows, dependencies, markers and unscheduled issues of the project's timeline; see the module docstring."""
     filters = TimelineFilters(window=window, version=version, sprint=sprint, assignee=assignee, status=status)
-    timeline = await _timeline.build(db, current_user, key[:MAX_SCOPE_CHARS], filters, group)
+    timeline = await _timeline.build(db, current_user, key, filters, group)
     return TimelineOut.model_validate(timeline.as_dict())

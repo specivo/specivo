@@ -28,8 +28,6 @@ class TimelineGroupOut(BaseModel):
 class TimelineRowOut(BaseModel):
     """One issue on the timeline."""
 
-    model_config = ConfigDict(populate_by_name=True)
-
     ref: str = Field(description="The issue's ref, e.g. ACME-12")
     url: str
     title: str

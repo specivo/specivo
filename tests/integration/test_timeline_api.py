@@ -149,6 +149,9 @@ async def test_default_window_in_the_callers_zone(
         ({"version": "abc"}, "version"),
         ({"sprint": "1.5"}, "sprint"),
         ({"status": "no such status"}, "status"),
+        ({"version": "9999999999"}, "version"),
+        ({"sprint": "\u00b2"}, "sprint"),
+        ({"status": "99999999999"}, "status"),
         ({"as_of": "2026-12-01"}, None),
     ],
 )

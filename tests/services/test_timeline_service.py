@@ -12,12 +12,13 @@ import json
 from datetime import date
 
 import pytest
-from sqlalchemy import insert, update
+from sqlalchemy import delete, insert, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.time_window import TimeWindow, parse_window
 from specivo.models.issue import Issue
+from specivo.models.project import EnabledModule
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.services import acting_principal
@@ -380,6 +381,29 @@ async def test_hidden_issues_do_not_count_towards_the_cap(db_session: AsyncSessi
     assert (await read(db_session, tw, tw.admin, window=year)).truncated is True
 
 
+async def test_a_parent_with_a_hidden_child_is_still_derived(db_session: AsyncSession, tw: TimelineWorld) -> None:
+    parent = await dated(db_session, tw, "Visible parent", None, None)
+    secret = await dated(db_session, tw, "Quiet harbour plan", dec(3), dec(5), parent=parent, private=True)
+
+    priya = await read(db_session, tw, tw.priya)
+
+    (row,) = priya.rows
+    # The cascade derives the parent's dates from every child, so it is no leaf to move.
+    assert (row.ref, row.derived, row.editable) == (parent.display_key, True, False)
+    assert secret.display_key not in dump(priya)
+
+
+async def test_issue_tracking_off_answers_like_a_missing_project(db_session: AsyncSession, tw: TimelineWorld) -> None:
+    await dated(db_session, tw, "Current work", dec(4), dec(6))
+    await db_session.execute(
+        delete(EnabledModule).where(EnabledModule.project_id == tw.home.id, EnabledModule.name == "issue_tracking")
+    )
+    await db_session.commit()
+    with pytest.raises(NotFoundError) as caught:
+        await read(db_session, tw, tw.alex)
+    assert caught.value.message == f"Project '{tw.home.key}' not found"
+
+
 async def test_a_non_member_gets_the_missing_project_answer(db_session: AsyncSession, tw: TimelineWorld) -> None:
     with pytest.raises(NotFoundError) as hidden:
         await read(db_session, tw, tw.omar)
@@ -441,6 +465,9 @@ async def test_hidden_and_unknown_assignee_filters_answer_alike(db_session: Asyn
         ({"version": "abc"}, "version"),
         ({"sprint": "-1"}, "sprint"),
         ({"status": "no such status"}, "status"),
+        ({"version": "9999999999"}, "version"),
+        ({"sprint": "\u00b2"}, "sprint"),
+        ({"status": "99999999999"}, "status"),
     ],
 )
 async def test_bad_filters_are_422(db_session: AsyncSession, tw: TimelineWorld, filters: dict, field: str) -> None:
@@ -508,6 +535,29 @@ async def test_a_window_selects_rows_whose_dates_touch_it(db_session: AsyncSessi
     assert due_before.display_key not in dump(timeline)
 
 
+async def test_an_open_start_only_issue_runs_until_today(db_session: AsyncSession, tw: TimelineWorld) -> None:
+    running = await dated(db_session, tw, "Started last month", date(2026, 11, 1), None)
+    stopped = await dated(db_session, tw, "Closed last month", date(2026, 11, 1), None)
+    await close(db_session, tw, stopped)
+
+    timeline = await read(db_session, tw, tw.alex)  # from 1 Dec
+
+    assert refs(timeline.rows) == [running.display_key]
+    assert timeline.rows[0].shape == "open"
+
+
+async def test_a_date_before_1900_keeps_the_default_window_valid(db_session: AsyncSession, tw: TimelineWorld) -> None:
+    typo = await dated(db_session, tw, "Typo in the year", None, dec(5))
+    await db_session.execute(update(Issue).where(Issue.id == typo.id).values(due_date=date(206, 12, 5)))
+    await db_session.commit()
+
+    # Alex reads in Bangkok, east of UTC: the first day's UTC instant falls in 1899 without the clamp.
+    timeline = await read(db_session, tw, tw.alex, window=(None, None))
+
+    assert timeline.first_day == date(1900, 1, 1)
+    assert refs(timeline.rows) == []
+
+
 async def test_as_of_is_refused(db_session: AsyncSession, tw: TimelineWorld) -> None:
     with pytest.raises(ValidationError) as caught:
         await _timeline.build(db_session, tw.alex, tw.home.key, TimelineFilters(window=TimeWindow(as_of=NOW)), now=NOW)
@@ -538,15 +588,32 @@ async def test_501_matching_issues_return_500_rows(db_session: AsyncSession, tw:
     like = await dated(db_session, tw, "Template", dec(1), dec(2))
     await bulk_issues(db_session, tw, like, MAX_ROWS)  # with the template: 501
 
-    timeline = await read(db_session, tw, tw.alex, window=("2026-01-01", "2026-12-31"))
+    timeline = await read(db_session, tw, tw.alex, group="none", window=("2026-01-01", "2026-12-31"))
 
     assert len(timeline.rows) == MAX_ROWS
     assert timeline.truncated is True
-    # The cut drops the latest first date: no row left out starts before the latest kept one.
-    kept = {r.ref for r in timeline.rows}
-    latest_kept = max(r.start for r in timeline.rows if r.start is not None)
-    assert like.display_key in kept
-    assert latest_kept == date(2026, 12, 20)
+    # The cut keeps the rows nearest today (3 Dec): the one left out is among the oldest.
+    titles = {r.title for r in timeline.rows}
+    missing = ({f"Bulk {n}" for n in range(MAX_ROWS)} | {like.subject}) - titles
+    # Bulk 0 and Bulk 480 both end on 5 Jan, the oldest: one of them is left out.
+    assert len(missing) == 1 and missing <= {"Bulk 0", "Bulk 480"}, missing
+    # The kept rows are still laid out in date order (one group).
+    firsts = [r.start or r.due for r in timeline.rows]
+    assert firsts == sorted(firsts)  # type: ignore[type-var]
+
+
+async def test_the_cap_keeps_current_work_over_old_work(db_session: AsyncSession, tw: TimelineWorld) -> None:
+    like = await dated(db_session, tw, "Template", date(2026, 1, 1), date(2026, 1, 2))
+    await bulk_issues(db_session, tw, like, MAX_ROWS)  # all of 2026, most of it before today
+    current = await dated(db_session, tw, "This week", dec(2), dec(9))
+    upcoming = await dated(db_session, tw, "Next month", date(2027, 1, 4), date(2027, 1, 8))
+
+    timeline = await read(db_session, tw, tw.alex, window=(None, None))
+
+    assert timeline.truncated is True
+    kept = set(refs(timeline.rows))
+    assert {current.display_key, upcoming.display_key} <= kept
+    assert like.display_key not in kept
 
 
 async def test_query_count_does_not_grow_with_rows(db_session: AsyncSession, tw: TimelineWorld) -> None:

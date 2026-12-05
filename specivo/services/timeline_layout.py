@@ -67,7 +67,7 @@ class Group:
 
     key: str
     label: str | None = None
-    order: tuple = (_RANK_NAMED,)
+    order: tuple[object, ...] = (_RANK_NAMED,)
 
 
 def none_group() -> Group:
