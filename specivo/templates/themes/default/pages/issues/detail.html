@@ -347,6 +347,7 @@
         <a class="activity-tab" data-tab="relations" :class="{ active: tab === 'relations' }" @click.prevent="show('relations')" href="#relations">{% trans %}Relations{% endtrans %}{% if relation_count %} <span class="tab-count">{{ relation_count }}</span>{% endif %}</a>
         {% if not anonymous %}
         <a class="activity-tab" data-tab="graph" data-testid="graph-tab" :class="{ active: tab === 'graph' }" @click.prevent="show('graph')" href="#graph">{% trans %}Graph{% endtrans %}</a>
+        <a class="activity-tab" data-tab="context" data-testid="context-tab" :class="{ active: tab === 'context' }" @click.prevent="show('context')" href="#context">{% trans %}Context{% endtrans %}</a>
         <a class="activity-tab" data-tab="attachments" :class="{ active: tab === 'attachments' }" @click.prevent="show('attachments')" href="#attachments">{% trans %}Attachments{% endtrans %}</a>
         {% endif %}
       </div>
@@ -689,6 +690,19 @@
       {% if not anonymous %}
       <div x-show="tab === 'graph'" x-cloak data-testid="graph-tab-panel">
         {{ link_graph(base ~ "/api/v1/issues/" ~ issue.display_key ~ "/links/", "item", "issue-graph") }}
+      </div>
+      {% endif %}
+
+      {# Context tab: what to read before working on the issue, best first (the context pack), loaded via htmx
+         when the tab is first opened, never with the page. A signed-in reader only, like the Graph tab. #}
+      {% if not anonymous %}
+      <div x-show="tab === 'context'" x-cloak
+           id="issue-context-tab"
+           data-testid="context-tab-panel"
+           hx-get="{{ base }}/partials/projects/{{ project.key }}/context/?ref={{ issue.display_key | urlencode }}"
+           hx-trigger="sp-show-tab-context from:body once"
+           hx-swap="innerHTML">
+        <div class="sp-tab-loading">{% trans %}Loading context…{% endtrans %}</div>
       </div>
       {% endif %}
 

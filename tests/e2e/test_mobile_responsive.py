@@ -418,3 +418,47 @@ class TestResponsiveAiSpendReport:
             }"""
         )
         assert outside == [], f"chart text clipped at {viewport_size['width']}px: {outside}"
+
+
+class TestResponsiveContextPanel:
+    """The issue page with the Context tab open, and the wiki page with the Context block open."""
+
+    @pytest.fixture
+    def linked_page(self, api_client, responsive_project: str) -> str:
+        """A page that links an issue of the responsive project, with a long title; links rebuilt."""
+        import os
+        import subprocess
+
+        resp = api_client.post(
+            f"/api/v1/projects/{responsive_project}/wiki/",
+            json={
+                "title": "Context panel check",
+                "text": f"Covers {responsive_project}-1 and {responsive_project}-2, a long line that has to wrap. " * 6,
+            },
+        )
+        assert resp.status_code in (201, 409, 422), resp.text  # the page stays for the session's later viewports
+        result = subprocess.run(
+            ["uv", "run", "python", "-m", "specivo.cli.rebuild_links", "--project", responsive_project],
+            capture_output=True,
+            text=True,
+            env=os.environ.copy(),
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        return "context-panel-check"
+
+    def test_issue_tab_fits(self, responsive_page: Page, responsive_project: str, linked_page: str, viewport_size):
+        responsive_page.goto(f"/issue/{responsive_project}-1/#context")
+        panel = responsive_page.get_by_test_id("context-tab-panel")
+        expect(panel.get_by_test_id("context-row").first).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Issue page with the Context tab has horizontal overflow"
+        _buttons_within_viewport(responsive_page, ".sp-context-panel .sp-btn", viewport_size["width"])
+        box = panel.get_by_test_id("context-panel").bounding_box()
+        assert box and box["x"] + box["width"] <= viewport_size["width"] + 2
+
+    def test_wiki_block_fits(self, responsive_page: Page, responsive_project: str, linked_page: str, viewport_size):
+        responsive_page.goto(f"/projects/{responsive_project}/wiki/{linked_page}/")
+        block = responsive_page.get_by_test_id("wiki-context-block")
+        block.locator("summary").click()
+        expect(block.get_by_test_id("context-row").first).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Wiki page with the Context block has horizontal overflow"
+        _buttons_within_viewport(responsive_page, ".sp-context-panel .sp-btn", viewport_size["width"])

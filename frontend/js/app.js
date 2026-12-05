@@ -25,6 +25,7 @@ import { initSelectAll } from './modules/select-all';
 import { initSpendDrill } from './modules/spend-drill';
 import { initIssueAiUsage } from './modules/issue-ai-usage';
 import { initSwapFocus } from './modules/swap-focus';
+import { initContextCopy } from './modules/context-copy';
 import { initLinkGraphLoader } from './modules/link-graph-loader';
 import { initBoardLanes } from './modules/board-lanes';
 import { initBoardDnd } from './modules/board-dnd';
@@ -48,6 +49,7 @@ document.addEventListener('DOMContentLoaded', function () {
     initSpendDrill();
     initIssueAiUsage();
     initSwapFocus();
+    initContextCopy();
     initLinkGraphLoader();
     initBoardLanes();
     initBoardDnd();

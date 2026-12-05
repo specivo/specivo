@@ -1,0 +1,41 @@
+{# Accept and Dismiss for one suggested link: the "Possibly related" block and the Context panel's Suggested group.
+
+   suggestion_actions(row, root_ref, target, field_id, extra) posts to /partials/link-suggestions/ and swaps the
+   closest *target* (".sp-suggestions" or ".sp-context-panel") with the answer. *extra* is a dict of hidden fields:
+   the panel sends view=context and its budget, so the panel comes back. row: ref and both_issues. *described_by*
+   is the id of the item's title, so each Accept and Dismiss in a list names its item to a screen reader. The CSRF
+   token is added by modules/csrf.js to every htmx request. #}
+{% macro suggestion_actions(row, root_ref, target, field_id, extra={}, described_by=none) %}
+<form class="sp-form-row sp-suggestions-actions"
+      hx-post="{{ base }}/partials/link-suggestions/"
+      hx-target="closest {{ target }}"
+      hx-swap="outerHTML">
+  <input type="hidden" name="ref" value="{{ root_ref }}">
+  <input type="hidden" name="other_ref" value="{{ row.ref }}">
+  {% for name, value in extra.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <div class="sp-form-field">
+    <label class="filter-label" for="{{ field_id }}">{% trans %}Link as{% endtrans %}</label>
+    <select id="{{ field_id }}" name="link_type" class="filter-select">
+      {% if row.both_issues %}
+      <option value="relates">{% trans %}Relates to{% endtrans %}</option>
+      <option value="blocks">{% trans %}Blocks{% endtrans %}</option>
+      <option value="blocked">{% trans %}Blocked by{% endtrans %}</option>
+      <option value="duplicates">{% trans %}Duplicates{% endtrans %}</option>
+      <option value="duplicated">{% trans %}Duplicated by{% endtrans %}</option>
+      <option value="precedes">{% trans %}Precedes{% endtrans %}</option>
+      <option value="follows">{% trans %}Follows{% endtrans %}</option>
+      <option value="copied_to">{% trans %}Copied to{% endtrans %}</option>
+      <option value="copied_from">{% trans %}Copied from{% endtrans %}</option>
+      {% else %}
+      <option value="see_also">{% trans %}See also{% endtrans %}</option>
+      <option value="documents">{% trans %}Documents{% endtrans %}</option>
+      <option value="implements">{% trans %}Implements{% endtrans %}</option>
+      <option value="decided_in">{% trans %}Decided in{% endtrans %}</option>
+      <option value="supersedes">{% trans %}Supersedes{% endtrans %}</option>
+      {% endif %}
+    </select>
+  </div>
+  <button type="submit" name="op" value="accept" class="sp-btn sp-btn-primary"{% if described_by %} aria-describedby="{{ described_by }}"{% endif %}>{% trans %}Accept{% endtrans %}</button>
+  <button type="submit" name="op" value="dismiss" class="sp-btn sp-btn-ghost"{% if described_by %} aria-describedby="{{ described_by }}"{% endif %}>{% trans %}Dismiss{% endtrans %}</button>
+</form>
+{% endmacro %}

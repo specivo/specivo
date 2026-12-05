@@ -219,21 +219,6 @@ async def _try_review(db: AsyncSession, user: User, op: str, edge: str) -> str |
 # ---------------------------------------------------------------------------
 
 
-async def _decide_permissions(db: AsyncSession, user: User, root: tuple[str, Any]) -> dict[str, bool]:
-    """Whether *user* may accept or dismiss, from *root*, a suggestion to an issue and to a page."""
-    from specivo.services.link_suggestion_service import _item_info
-    from specivo.services.permission_service import Permission, check_permission
-
-    project_id, _ref = await _item_info(db, (root[0], int(root[1])))
-    if root[0] == "issue":
-        return {
-            "issue": await check_permission(user, project_id, Permission.MANAGE_ISSUE_RELATIONS, db),
-            "wiki_page": await check_permission(user, project_id, Permission.EDIT_ISSUES, db),
-        }
-    allowed = await check_permission(user, project_id, Permission.MANAGE_WIKI, db)
-    return {"issue": allowed, "wiki_page": allowed}
-
-
 async def _render_suggestions(
     request: Request, db: AsyncSession, user: User, ref: str, *, error: str | None = None, done: str | None = None
 ) -> Response:
@@ -250,7 +235,9 @@ async def _render_suggestions(
         db, user, root, direction="both", kinds=[KIND_SIMILAR], limit=ENTITY_LINKS_MAX_LIMIT
     )
     nodes = {n.ref: n for n in graph.nodes}
-    allowed = await _decide_permissions(db, user, root)
+    from specivo.services.link_suggestion_decisions import decide_permissions
+
+    allowed = await decide_permissions(db, user, root)
     found: dict[str, list[tuple[float, Any]]] = {"issue": [], "wiki_page": []}
     for edge in graph.edges:
         node = nodes.get(edge.target)
@@ -323,7 +310,9 @@ async def decide_suggestion_partial(request: Request, db: AsyncSession = DB_SESS
 
     The form names the item the list belongs to (``ref``), the other end
     (``other_ref``), ``op`` (the button pressed) and, to accept, ``link_type``.
-    A refusal is shown above the list rather than as an error page.
+    A refusal is shown above the list rather than as an error page. From the
+    Context panel the form also sends ``view=context`` and its ``budget``, and
+    the panel comes back instead, the accepted item now a linked row.
     """
     from specivo.core.exceptions import AppError
     from specivo.core.i18n import gettext as _
@@ -353,19 +342,33 @@ async def decide_suggestion_partial(request: Request, db: AsyncSession = DB_SESS
     except (AppError, ValueError) as exc:
         if savepoint.is_active:
             await savepoint.rollback()
-        return await _refused(request, db, user, ref, exc)
+        return await _shown_after(request, db, user, form, error=_refusal(exc))
     done = _("Linked.") if decision.op == OP_ACCEPT else _("Dismissed. It will not be suggested again.")
-    return await _render_suggestions(request, db, user, ref, done=done)
+    return await _shown_after(request, db, user, form, done=done)
 
 
-async def _refused(request: Request, db: AsyncSession, user: User, ref: str, exc: Exception) -> Response:
+async def _shown_after(
+    request: Request, db: AsyncSession, user: User, form: Any, *, error: str | None = None, done: str | None = None
+) -> Response:
+    """The block the decision was made in, shown again: "Possibly related", or the Context panel (``view=context``)."""
+    from specivo.web.partials.context import VIEW_CONTEXT, render_panel
+
+    ref = str(form.get("ref") or "")[:300]
+    if str(form.get("view") or "") != VIEW_CONTEXT:
+        return await _render_suggestions(request, db, user, ref, error=error, done=done)
+    from specivo.services.context_panel import PANEL_BUDGET
+
+    raw_budget = str(form.get("budget") or "")
+    budget = int(raw_budget) if raw_budget.isascii() and raw_budget.isdigit() and len(raw_budget) < 7 else PANEL_BUDGET
+    return await render_panel(request, db, user, ref, budget=budget, focus="suggested", error=error, done=done)
+
+
+def _refusal(exc: Exception) -> str:
     from specivo.core.exceptions import AppError
     from specivo.core.i18n import gettext as _
 
     if isinstance(exc, NotFoundError | ValueError):
-        message = _("That suggestion is no longer available.")
-    elif isinstance(exc, PermissionDeniedError):
-        message = _("You do not have permission to link these items.")
-    else:
-        message = exc.message if isinstance(exc, AppError) else str(exc)
-    return await _render_suggestions(request, db, user, ref, error=message)
+        return _("That suggestion is no longer available.")
+    if isinstance(exc, PermissionDeniedError):
+        return _("You do not have permission to link these items.")
+    return exc.message if isinstance(exc, AppError) else str(exc)
