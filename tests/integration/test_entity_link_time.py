@@ -283,6 +283,37 @@ async def test_parent_tag_and_attachment_edges_have_their_own_times(db_session, 
     assert [e.at for e in pages.edges] == [nov(11)]
 
 
+async def test_a_parent_change_away_from_a_hidden_issue_does_not_date_the_edge(db_session, world):
+    db = db_session
+    parent = await _item(db, world, "Visible parent")
+    hidden = await issue(db, world, world.hidden, "Former parent")
+    child = await _item(db, world, "Moved child", when=nov(2))
+    for old, when in ((None, nov(3)), (hidden.id, nov(9))):
+        journal = Journal(issue_id=child.id, project_id=world.home.id, user_id=world.admin.id, sequence=90 + when.day)
+        db.add(journal)
+        await db.flush()
+        new_value = str(hidden.id) if old is None else str(parent.id)
+        db.add(
+            JournalDetail(
+                journal_id=journal.id,
+                property="attr",
+                prop_key="parent_id",
+                old_value=None if old is None else str(old),
+                new_value=new_value,
+            )
+        )
+        await db.commit()
+        await _created(db, journal, when)
+    child.parent_id = parent.id
+    await db.commit()
+
+    graph = await links.get_links(db, world.reader, ("issue", parent.id), kinds=["child"], window=TimeWindow())
+    # The reader's history does not show the move away from the hidden issue: the edge keeps the creation.
+    assert [e.at for e in graph.edges] == [nov(2)]
+    seen = await links.get_links(db, world.admin, ("issue", parent.id), kinds=["child"], window=TimeWindow())
+    assert [e.at for e in seen.edges] == [nov(9)]
+
+
 async def test_a_read_without_a_window_has_no_times(db_session, world):
     db = db_session
     other = await _item(db, world, "Other")
@@ -468,3 +499,48 @@ async def test_the_times_of_200_edges_are_read_in_a_bounded_number_of_queries(db
     assert len(graph.edges) == 200
     assert all(e.at is not None for e in graph.edges)
     assert len(timed) - len(plain) <= 3
+
+
+async def test_a_hub_read_as_of_reaches_past_its_newer_members(db_session, world):
+    db = db_session
+    template = await _item(db, world, "Template")
+    version = Version(project_id=world.home.id, name="4.0", sharing="none")
+    db.add(version)
+    await db.flush()
+    members = [
+        IssueFactory.build(
+            project_id=world.home.id,
+            project_key=world.home.key,
+            sequence_number=2000 + i,
+            tracker_id=template.tracker_id,
+            status_id=template.status_id,
+            priority_id=template.priority_id,
+            author_id=world.admin.id,
+            subject=f"Hub member {i}",
+            fixed_version_id=version.id,
+            # The two oldest ids existed early; the newer ones came after the 15th.
+            created_at=EARLY if i < 2 else nov(20),
+        )
+        for i in range(8)
+    ]
+    db.add_all(members)
+    await db.commit()
+    root = ("version", version.id)
+
+    then = await links.get_links(db, world.reader, root, limit=3, window=parse_window(as_of="2026-11-15"))
+    assert {n.title for n in then.nodes} == {"Hub member 0", "Hub member 1"}
+    assert not then.truncated
+
+    # since/until filter the newest members read: a capped read says it may have missed some.
+    window = await links.get_links(db, world.reader, root, limit=3, window=parse_window(until="2026-11-15"))
+    assert window.truncated
+    plain = await links.get_links(db, world.reader, root, limit=20, window=TimeWindow())
+    assert len(plain.nodes) == 8 and not plain.truncated
+
+
+async def test_a_root_younger_than_as_of_keeps_its_status(db_session, world):
+    db = db_session
+    root = await _item(db, world, "Young root", when=nov(20))
+    graph = await _read(db, world, root, as_of="2026-11-15")
+    assert graph.root is not None and graph.root.status_as_of is None
+    assert graph.edges == []

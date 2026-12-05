@@ -109,13 +109,14 @@ once, after its ref; the time after `@` is when the link was made, in UTC.
 <a id="links-by-date"></a>
 **Links by date.** Every edge has an `at` time: when the link was made. For a text link that is
 when the text first linked it (editing the text later does not move it); for a relation, a tag, an
-attachment, a commit or pull request, when it was added; for a version, sprint, assignee, parent or
-metadata value, the last change that set the value the issue has now (or the issue's creation when
-there was none).
+attachment, a commit or pull request, when it was added; for a version, sprint, assignee or metadata
+value, the last change that set the value the issue has now (or the issue's creation when there was
+none); for a parent, the child's creation unless imported history records the change. Links that
+Specivo rebuilt, imported or restored from the trash carry the time they were written again.
 
 - `since` and `until` keep the links made in that period: `since` from that time on, `until` up to
   that time (not included). Either may be left out.
-- `as_of` shows the graph as it was at that time: no links made later, no issues or pages created
+- `as_of` shows the graph as it was at that time (a date: the start of that day): no links made later, no issues or pages created
   later, and each issue's `status` as it was then, with `status_as_of`. Suggested links are left
   out. The answer says `"as_of_semantics": "created_before"`: links and items removed since are
   not brought back, so it is "what exists now and already existed then", not a full history.
@@ -124,9 +125,11 @@ Each value is a date (`2026-11-15`) or a date and time (`2026-11-15T09:00:00+07:
 time without an offset, is read in the time zone of the key's owner (their profile setting). A date
 means the start of that day, except for `until`, where it means the end of that day, so
 `since="2026-11-15", until="2026-11-15"` is the whole of 15 November. A `since` later than `until`,
-or `as_of` with either of them, is an error. The answer repeats the window it used in UTC
+or `as_of` with either of them, is an error, and so is `filter` with `as_of` (the filter matches
+today's values). The answer repeats the window it used in UTC
 (`window`). The starting item is always in the answer, even when none of its links fall in the
-window. A `degree` still counts every link the key may see, whatever the window. With `to`, the
+window. From a tag, version or other node, the newest members are read up to `limit` before the
+dates are applied, so `truncated` is set when there may be more. A `degree` still counts every link the key may see, whatever the window. With `to`, the
 path uses only the links in the window. The REST API takes the same three parameters on
 `GET /api/v1/links/`, `GET /api/v1/issues/{key}/links/`, `GET /api/v1/projects/{key}/wiki/{slug}/links/`
 and `GET /api/v1/projects/{key}/links/`.

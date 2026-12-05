@@ -6,8 +6,9 @@ after its ref, so ``ACME-3 "Login fails" [Open] -relation:blocks-> ACME-1``
 reads the same as an outgoing edge. The first line names the root and says
 when the read was truncated.
 
-A read with a time window (``entity_link_time``) adds the edge's time to its
-line (`` @2026-11-10T08:15Z``) and the window to the first line; with
+An edge with a time (``entity_link_time``; every REST and MCP read) ends
+with it (`` @2026-11-10T08:15Z``); a read with an active window adds the
+window to the first line; with
 ``as_of``, the first line also says what it means (removed links are not
 brought back), and issue statuses are those of that time.
 """

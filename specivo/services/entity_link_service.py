@@ -631,7 +631,7 @@ class EntityLinkService:
         limit = max(1, min(limit, ENTITY_LINKS_MAX_LIMIT))
 
         reader = reader or _Reader(session, user)
-        clock = _clock(session, window)
+        clock = _clock(session, window, reader)
         wanted = _kinds_in(wanted, window)
         model_id = None
         if KIND_SIMILAR in wanted:
@@ -657,6 +657,7 @@ class EntityLinkService:
                 walk.graph.truncated = True
             frontier = next_frontier
         await reader.describe(walk.graph, root, walk.order, count_attachments=count_attachments)
+        walk.graph.truncated |= reader.hubs.capped
         await _finish(clock, walk.graph)
         return walk.graph
 
@@ -694,7 +695,7 @@ class EntityLinkService:
         wanted, _explicit = _check_read("out", 1, kinds, default_kinds)
         limit = max(1, min(limit, ENTITY_LINKS_MAX_LIMIT))
         reader = _Reader(session, user)
-        clock = _clock(session, window)
+        clock = _clock(session, window, reader)
         wanted = _kinds_in(wanted, window)
         seeds = await self._project_seeds(
             session, reader, project_id, wanted, min(limit, ENTITY_LINKS_MAX_EXPANDED), window or TimeWindow()
@@ -1215,13 +1216,17 @@ def _expands(node: NodeKey, explicit: frozenset[str]) -> bool:
     return node[0] in HUB_TYPES and HUB_KIND_OF[node[0]] in explicit
 
 
-def _clock(session: AsyncSession, window: TimeWindow | None) -> EdgeClock | None:
-    """The edge clock of a read with a *window* (``entity_link_time``); None for a read without times."""
+def _clock(session: AsyncSession, window: TimeWindow | None, reader: _Reader) -> EdgeClock | None:
+    """The edge clock of a read with a *window* (``entity_link_time``); None for a read without times.
+
+    Also hands the window to the reader's hub members, so that ``as_of`` reads no member created later.
+    """
     if window is None:
         return None
     from specivo.services.entity_link_time import EdgeClock
 
-    return EdgeClock(session, window)
+    reader.hubs.window = window
+    return EdgeClock(session, window, reader.user)
 
 
 def _kinds_in(wanted: frozenset[str], window: TimeWindow | None) -> frozenset[str]:

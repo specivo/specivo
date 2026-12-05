@@ -35,7 +35,7 @@ from specivo.services.entity_link_refs import MAX_REF_CHARS
         "include_suggestions": "Also list suggested (similar) links.",
         "since": "Edges made from this ISO date/time on.",
         "until": "Edges made before this ISO date/time (a date: its end).",
-        "as_of": "The graph as it was then; not with since/until.",
+        "as_of": "The graph as it was then; not with since/until/filter.",
     },
 )
 async def specivo_get_links(  # noqa: PLR0913 - one parameter per tool argument

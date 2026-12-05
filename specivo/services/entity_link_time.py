@@ -8,10 +8,15 @@ has one:
 - stored links (``entity_links``), relations, concept mentions, tags,
   attachments, commits and pull requests linked by a repository, suggested
   links: their ``created_at``. A stored link keeps its row while the text
-  still holds it, so editing a description elsewhere does not move it;
+  still holds it, so editing a description elsewhere does not move it. The
+  rows are rewritten when an item is trashed and restored, or when links are
+  rebuilt or imported, which moves their time to then;
 - the version, sprint and assignee of an issue, and an issue's parent: the
   newest field change in the issue's history that set the current value
-  (``journal_details``), else the issue's ``created_at``;
+  (``journal_details``), else the issue's ``created_at``. Parent changes are
+  recorded by imports only, so a parent edge is mostly dated by the child's
+  creation; a parent change away from an issue the reader may not see is
+  skipped, as the issue history skips it;
 - a component or other metadata value, and a commit SHA typed into the
   ``commits`` metadata: the newest metadata change that added the value,
   else the issue's ``created_at``;
@@ -29,7 +34,10 @@ hop, the edges whose time is inside it, before the walk takes their far ends:
 so the node limit counts only nodes in the window, and a second hop starts
 only from nodes reached inside it. With ``as_of`` it also drops the edges to
 an issue created later or a wiki page whose first version is later, and the
-suggested links (they are not links anyone made). The edges reach the clock
+suggested links (they are not links anyone made); hub members created later
+are not read at all. With ``since``/``until``, a hub's members are read
+newest first up to the cap and then filtered, so a capped member read marks
+the graph truncated. The edges reach the clock
 already filtered for the reader, so a time filter never decides anything
 about an item the reader may not see, and a link to a missing target is
 judged by its own time, exactly like a link to an existing one.
@@ -48,7 +56,7 @@ from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, or_, select, tuple_
+from sqlalchemy import String, cast, func, or_, select, true, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.time_window import TimeWindow
@@ -87,6 +95,8 @@ from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
+
+    from specivo.models.user import User
 
 # The issue field each structured edge stands for, as ``journal_details.prop_key`` names it.
 _FIELD_OF_KIND = {
@@ -342,9 +352,11 @@ def _first_adding(changes: Sequence[Any], key: str, value: str) -> datetime | No
 class EdgeClock:
     """Stamps the edges of one read with their time and keeps those inside its window; caches per read."""
 
-    def __init__(self, session: AsyncSession, window: TimeWindow) -> None:
+    def __init__(self, session: AsyncSession, window: TimeWindow, user: User | None = None) -> None:
         self.session = session
         self.window = window
+        # The reader: a parent change away from an issue they may not see is not theirs to date by.
+        self.user = user
         self._created: dict[NodeKey, datetime | None] = {}
 
     # -- creation times ------------------------------------------------------
@@ -383,20 +395,38 @@ class EdgeClock:
             issue, prop, value = what(edge)
             if issue is not None and value is not None:
                 wanted[index] = (issue[1], prop, str(value[1]))
-        times: dict[tuple[int, str, str], datetime] = {}
-        if wanted:
-            rows = await self.session.execute(
-                select(Journal.issue_id, JournalDetail.prop_key, JournalDetail.new_value, func.max(Journal.created_at))
-                .join(Journal, Journal.id == JournalDetail.journal_id)
-                .where(
-                    JournalDetail.property == _ATTR,
-                    tuple_(Journal.issue_id, JournalDetail.prop_key, JournalDetail.new_value).in_(set(wanted.values())),
-                    _visible_history(),
-                )
-                .group_by(Journal.issue_id, JournalDetail.prop_key, JournalDetail.new_value)
-            )
-            times = {(int(issue_id or 0), prop, value or ""): at for issue_id, prop, value, at in rows}
+        times = await self._field_history(set(wanted.values())) if wanted else {}
         await self._fall_back(edges, {i: times.get(key) for i, key in wanted.items()}, what)
+
+    async def _field_history(self, wanted: set[tuple[int, str, str]]) -> dict[tuple[int, str, str], datetime]:
+        """The newest visible change to each ``(issue id, field, value)`` of *wanted*."""
+        parent_rule = await self._shown_parent_change() if any(w[1] == _PARENT_FIELD for w in wanted) else true()
+        rows = await self.session.execute(
+            select(Journal.issue_id, JournalDetail.prop_key, JournalDetail.new_value, func.max(Journal.created_at))
+            .join(Journal, Journal.id == JournalDetail.journal_id)
+            .where(
+                JournalDetail.property == _ATTR,
+                Journal.issue_id.in_({w[0] for w in wanted}),
+                tuple_(Journal.issue_id, JournalDetail.prop_key, JournalDetail.new_value).in_(wanted),
+                _visible_history(),
+                parent_rule,
+            )
+            .group_by(Journal.issue_id, JournalDetail.prop_key, JournalDetail.new_value)
+        )
+        return {(int(issue_id or 0), prop, value or ""): at for issue_id, prop, value, at in rows}
+
+    async def _shown_parent_change(self) -> ColumnElement[bool]:
+        """Leave out a parent change from an issue the reader may not see, as the issue history does."""
+        from specivo.services.issue_service import IssueService
+
+        from_nothing = or_(JournalDetail.old_value.is_(None), JournalDetail.old_value == "")
+        if self.user is None:  # no reader to check against: only a first parent dates the edge
+            return or_(JournalDetail.prop_key != _PARENT_FIELD, from_nothing)
+        visible = await IssueService().visible_issues_clause(self.session, self.user)
+        if visible is None:  # an admin sees every issue
+            return true()
+        old_ids = select(cast(Issue.id, String)).where(visible)
+        return or_(JournalDetail.prop_key != _PARENT_FIELD, from_nothing, JournalDetail.old_value.in_(old_ids))
 
     async def metadata_times(self, edges: Sequence[_RawEdge], what: Callable[[_RawEdge], tuple[str, str]]) -> None:
         """Set ``at`` to the newest metadata change that added ``what(edge) = (key, value)``, else the creation.
@@ -466,15 +496,24 @@ class EdgeClock:
         graph.window = self.window
         if self.window.as_of is None:
             return
-        issues: dict[int, LinkNode] = {}
-        for node in (graph.root, *graph.nodes):
-            key = graph.keys.get(node.ref) if node is not None else None
-            if node is not None and key is not None and key[0] == ISSUE:
-                issues[key[1]] = node
+        issues = _issue_nodes(graph)
+        # Only the root can be younger than as_of (it is always kept): it had no status then.
+        await self.load_created((ISSUE, issue_id) for issue_id in issues)
+        issues = {i: node for i, node in issues.items() if self.window.existed(self.created((ISSUE, i)))}
         statuses = await statuses_at(self.session, set(issues), self.window.as_of)
         for issue_id, node in issues.items():
             node.status = statuses.get(issue_id, node.status)
             node.status_as_of = self.window.as_of
+
+
+def _issue_nodes(graph: LinkGraph) -> dict[int, LinkNode]:
+    """The issue nodes of *graph*, root included, by issue id."""
+    issues: dict[int, LinkNode] = {}
+    for node in (graph.root, *graph.nodes):
+        key = graph.keys.get(node.ref) if node is not None else None
+        if node is not None and key is not None and key[0] == ISSUE:
+            issues[key[1]] = node
+    return issues
 
 
 async def statuses_at(session: AsyncSession, issue_ids: set[int], moment: datetime) -> dict[int, str]:
@@ -516,4 +555,4 @@ def _status_ids_at(rows: Sequence[Any], moment: datetime) -> dict[int, int]:
             then[issue_id] = new
         elif issue_id not in then:
             then[issue_id] = old
-    return {issue_id: int(value) for issue_id, value in then.items() if value and value.isdigit()}
+    return {issue_id: int(value) for issue_id, value in then.items() if value and value.isdecimal() and value.isascii()}

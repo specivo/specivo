@@ -210,7 +210,7 @@ class _PathSearch:
         self.kinds = kinds
         self.hub_kinds = hub_kinds
         self.window = window or TimeWindow()
-        self.clock = _clock(session, window)
+        self.clock = _clock(session, window, reader)
         self.forward = _Side(start)
         self.backward = _Side(goal)
         # Edges to hubs are read for the hubs it steps through, and for a hub at either end, so the

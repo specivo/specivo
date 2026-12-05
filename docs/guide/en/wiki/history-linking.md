@@ -182,9 +182,9 @@ project's AI provider found in its issues and pages (see
 **Accepted suggestions** are the typed links made from [suggestions](#possibly-related-suggested-links).
 
 On the project's **Graph** page, **From** and **To** keep only the links made between those days
-(both included), and **As of** shows the graph as it was on that day: links made later and issues
-and pages created later are left out, and each issue shows the status it had then. **As of** cannot
-be combined with **From** and **To**; filling it clears them. Days are read in your own time zone
+(both included), and **As of** shows the graph as it was at the start of that day: links made later
+and issues and pages created later are left out, and each issue shows the status it had then. **As
+of** cannot be combined with **From** and **To**: while it is filled, they are turned off. Days are read in your own time zone
 (your profile setting). Links and items removed since are not brought back, so **As of** shows what
 still exists and already existed then. The numbers on the diamonds count all their items, whatever
 the dates.

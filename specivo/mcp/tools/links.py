@@ -7,7 +7,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.time_window import SINCE, parse_time_bound, parse_window
+from specivo.core.exceptions import ValidationError
+from specivo.core.time_window import SINCE, TimeWindow, parse_time_bound, parse_window
 from specivo.mcp.tools._common import _link_svc, _log_tool
 from specivo.mcp.untrusted import one_line, one_line_strings
 from specivo.models.user import User
@@ -140,6 +141,22 @@ def _agent_json(data: dict[str, Any]) -> str:
     return json.dumps(one_line_strings(data), ensure_ascii=False, indent=1)
 
 
+def _checked_read(
+    user: User, format: str, filter: dict[str, Any] | None, bounds: tuple[str | None, str | None, str | None]
+) -> tuple[dict[str, Any], TimeWindow]:
+    """The parsed filter and time window of a ``specivo_get_links`` call, after checking the format."""
+    from specivo.services.entity_link_query import parse_filter
+
+    if format not in GET_LINKS_FORMATS:
+        raise ValueError(f"format must be one of: {', '.join(GET_LINKS_FORMATS)}")
+    flt = parse_filter(filter)
+    window = parse_window(*bounds, tz=user.timezone)
+    if flt and window.as_of is not None:
+        # The filter matches today's values; the nodes would show those of then.
+        raise ValidationError("filter cannot be combined with as_of", field="filter")
+    return flt, window
+
+
 async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
     session: AsyncSession,
     user: User,
@@ -160,13 +177,10 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
     from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
     from specivo.services.entity_link_compact import compact_graph, compact_path
     from specivo.services.entity_link_concepts import KIND_MENTIONS, NODE_CONCEPT
-    from specivo.services.entity_link_query import apply_filter, cap_nodes, find_path, parse_filter
+    from specivo.services.entity_link_query import apply_filter, cap_nodes, find_path
     from specivo.services.entity_link_service import AGENT_DEFAULT_KINDS, KIND_SIMILAR, resolve_root
 
-    if format not in GET_LINKS_FORMATS:
-        raise ValueError(f"format must be one of: {', '.join(GET_LINKS_FORMATS)}")
-    flt = parse_filter(filter)
-    window = parse_window(since, until, as_of, tz=user.timezone)
+    flt, window = _checked_read(user, format, filter, (since, until, as_of))
     root = await resolve_root(session, user, ref, hubs=True)
     event = AuditEvent.WIKI_READ if root[0] == "wiki_page" else AuditEvent.ISSUE_READ
     if to is not None:

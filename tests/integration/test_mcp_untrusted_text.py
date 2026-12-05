@@ -269,6 +269,8 @@ def _read_calls() -> list[tuple[str, dict[str, Any], bool]]:
         ("specivo_get_links", {"ref": f"{KEY}-1"}, False),
         ("specivo_get_links", {"ref": f"{KEY}-1", "format": "compact", "depth": 2}, False),
         ("specivo_get_links", {"ref": f"{KEY}-1", "to": f"{KEY}-2", "format": "compact"}, False),
+        ("specivo_get_links", {"ref": f"{KEY}-1", "as_of": "2099-01-01", "format": "compact", "depth": 2}, False),
+        ("specivo_get_links", {"ref": f"{KEY}-1", "to": f"{KEY}-2", "since": "2000-01-01"}, False),
         ("specivo_resolve_refs", {"refs": [f"{KEY}-1", f"wiki:{KEY}/_SLUG_"]}, False),
         ("specivo_metadata", {"target_ref": f"{KEY}-1", "key": "note", "op": "get"}, True),
         ("specivo_list_metadata_schemas", {"project_key": KEY}, False),

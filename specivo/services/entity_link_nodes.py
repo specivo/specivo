@@ -55,12 +55,13 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.time_window import TimeWindow
 from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
 from specivo.models.member import Member
@@ -351,6 +352,11 @@ class HubReader:
         self._wiki_projects: dict[int, bool] = {}
         self._clause_loaded = False
         self._clause: ColumnElement[bool] | None = None
+        # The read's time window: with ``as_of``, members created later are not read at all.
+        self.window = TimeWindow()
+        # Whether a member read stopped at its cap while a window was set: the window then
+        # applies to the newest members only, so the read is marked truncated.
+        self.capped = False
 
     # -- project permissions -------------------------------------------------
 
@@ -447,20 +453,30 @@ class HubReader:
             return []
         if hub[0] == NODE_CONCEPT:
             readable = await self.wiki_readable(self._hub_project[hub])
-            return await concept_member_edges(self, hub, cap, wiki_readable=readable)
-        stmt = select(Issue.id).where(self._member_condition(hub)).order_by(Issue.id.desc()).limit(cap)
+            concepts = await concept_member_edges(self, hub, cap, wiki_readable=readable)
+            self._count_cap(concepts, cap)
+            return concepts
+        stmt = select(Issue.id).where(self._member_condition(hub), self.window.created_clause(Issue.created_at))
+        stmt = stmt.order_by(Issue.id.desc()).limit(cap)
         clause = await self.issue_clause()
         if clause is not None:
             stmt = stmt.where(clause)
         members: list[NodeKey] = [("issue", issue_id) for issue_id in (await self.session.execute(stmt)).scalars()]
+        self._count_cap(members, cap)
         if hub[0] == NODE_TAG and await self.wiki_readable(self._hub_project[hub]):
             pages = select(WikiPage.id).join(TagLink, TagLink.wiki_page_id == WikiPage.id)
-            pages = pages.where(TagLink.tag_id == hub[1], WikiPage.deleted_at.is_(None))
-            members += [
-                ("wiki_page", page_id)
-                for page_id in (await self.session.execute(pages.order_by(WikiPage.id.desc()).limit(cap))).scalars()
-            ]
+            pages = pages.where(
+                TagLink.tag_id == hub[1], WikiPage.deleted_at.is_(None), self.window.created_clause(WikiPage.created_at)
+            )
+            tagged = (await self.session.execute(pages.order_by(WikiPage.id.desc()).limit(cap))).scalars().all()
+            members += [("wiki_page", page_id) for page_id in self._count_cap(tagged, cap)]
         return [_hub_edge(member, hub, kind) for member in members]
+
+    def _count_cap[T](self, rows: Sequence[T], cap: int) -> Sequence[T]:
+        """Note when a member read with a window stopped at *cap* (see ``capped``); returns *rows*."""
+        if self.window.active and len(rows) >= cap:
+            self.capped = True
+        return rows
 
     @staticmethod
     def _member_condition(hub: NodeKey) -> ColumnElement[bool]:

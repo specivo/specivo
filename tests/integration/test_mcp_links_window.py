@@ -82,6 +82,7 @@ async def test_a_bad_window_is_refused_with_its_field(db_session, world):
         ({"since": "2026-11-16", "until": "2026-11-14"}, "until"),
         ({"as_of": "2026-11-15", "since": "2026-11-01"}, "as_of"),
         ({"until": "next friday"}, "until"),
+        ({"as_of": "2026-11-15", "filter": {"status": "open"}}, "filter"),
     ):
         with pytest.raises(ValidationError) as caught:
             await _get_links(db_session, world.reader, root.display_key, **kwargs)

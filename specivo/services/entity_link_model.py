@@ -46,7 +46,9 @@ class _RawEdge:
     suggested: bool = False
     # For a ``mentions`` edge: the passage of the source that mentions the concept.
     passage: str | None = None
-    # When the edge came into being (``entity_link_time``); set only by a read with a time window.
+    # When the edge came into being (``entity_link_time``). The REST routes and MCP tools always
+    # pass a window (an empty one when none is asked for), so their edges carry it; internal reads
+    # with ``window=None`` leave it None.
     at: datetime | None = None
 
 
@@ -82,7 +84,7 @@ class LinkEdge:
     suggested: bool = False
     # For a ``mentions`` edge: the passage that mentions the concept.
     passage: str | None = None
-    # When the edge came into being; only on reads with a time window.
+    # When the edge came into being; see ``_RawEdge.at``.
     at: datetime | None = None
 
 

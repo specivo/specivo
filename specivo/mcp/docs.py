@@ -246,7 +246,7 @@ Agents get no push: ask when you start or resume a session.
    excluded; a date as `until` means the end of that day); `as_of` shows the graph as it was then: no
    later links or items, issue `status` as of then with `status_as_of`, no suggestions, and
    `as_of_semantics: "created_before"` (removed links are not brought back). Dates, and times without
-   an offset, are in your owner's time zone; `as_of` cannot be combined with `since` / `until`. The
+   an offset, are in your owner's time zone; `as_of` cannot be combined with `since` / `until` or `filter`. The
    root is always returned; `to=` paths use only links in the window.
 10. Suggested links: `specivo_show_issue` and `specivo_read_wiki` end with `Possibly related (suggested,
    not linked):` -- up to 5 issues or pages of the same project whose content is close to this one
