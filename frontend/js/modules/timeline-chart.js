@@ -62,7 +62,8 @@ export function cleanRows(rows) {
         markers: Array.isArray(r.markers) ? r.markers.filter((m) => m && typeof m.code === 'string') : [],
         editable: r.editable === true,
         derived: r.derived === true,
-        lock_version: Number(r.lock_version) || 0,
+        // Absent stays absent: changeOf() then sends none, rather than 0 (always "changed meanwhile").
+        lock_version: Number.isInteger(r.lock_version) ? r.lock_version : undefined,
     }));
 }
 

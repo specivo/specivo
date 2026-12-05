@@ -29,6 +29,17 @@ export function announce(text) {
     requestAnimationFrame(() => { live.textContent = text; });
 }
 
+/**
+ * Where the focus goes when what opened a change is gone after the refresh (the issue left the
+ * filtered rows): the table's current row, else its heading. Only when the focus was lost.
+ */
+export function keepFocus() {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const target = document.querySelector('#sp-tl-table-section tr[data-testid="tl-row"][tabindex="0"]')
+        || document.getElementById('sp-tl-table-h');
+    if (target) target.focus();
+}
+
 /** Show *text* in the chart's notice (hidden when empty). */
 export function showNotice(controller, text) {
     const notice = controller.el.querySelector('[data-tl-drag-notice]');
@@ -57,7 +68,11 @@ async function readBody() {
 
 /** Replace the table under the chart with the server's fresh one (dates, markers and links). */
 async function refreshTable() {
+    // A grouping or filter swapped in meanwhile (htmx) brought its own, newer table: keep that one.
+    const url = window.location.href;
+    const body = document.getElementById('sp-timeline');
     const fresh = await readBody();
+    if (window.location.href !== url || document.getElementById('sp-timeline') !== body) return;
     const table = fresh && fresh.getElementById(TABLE_ID);
     const current = document.getElementById(TABLE_ID);
     if (table && current) current.replaceWith(table);

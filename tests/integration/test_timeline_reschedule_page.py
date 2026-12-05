@@ -208,6 +208,18 @@ async def test_the_form_of_another_project_s_issue_is_404_even_for_an_admin(
     assert "Lay the foundation" not in hidden.text
 
 
+async def test_a_private_issue_the_reader_may_not_see_is_404_like_an_unknown_one(
+    client: AsyncClient, db_session: AsyncSession, tw: TimelineWorld, issues
+) -> None:
+    secret = await dated(db_session, tw, "Quiet harbour plan", dec(3), dec(8), assignee=tw.alex, private=True)
+    # Alex is assigned and sees it; Priya does not, and gets what an unknown key gets (not a 403 with its title).
+    assert (await get(client, tw.alex, form_url(tw, secret.display_key))).status_code == 200
+    hidden = await get(client, tw.priya, form_url(tw, secret.display_key))
+    unknown = await get(client, tw.priya, form_url(tw, f"{tw.home.key}-99999"))
+    assert hidden.status_code == unknown.status_code == 404
+    assert "Quiet harbour plan" not in hidden.text
+
+
 @pytest.mark.parametrize("ref", ["NOPE", "TLRH-0", "TLRH-99999", "TLRH-abc", "-1", "TLRH-1-2"])
 async def test_a_ref_that_names_no_issue_is_404(client: AsyncClient, tw: TimelineWorld, issues, ref: str) -> None:
     resp = await get(client, tw.alex, form_url(tw, ref))

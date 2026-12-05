@@ -34,6 +34,8 @@
     </div>
     <p class="form-hint" id="sp-tl-dates-hint">{% trans %}The next step shows which other issues would move with it, before anything is saved.{% endtrans %}</p>
     <p class="form-error" id="sp-tl-dates-error" data-sp-tl-dates-error data-testid="tl-dates-error"></p>
+    {# Said when the error is about the field that already has the focus (no focus move to read it out). #}
+    <span class="sp-visually-hidden" aria-live="assertive" data-sp-tl-dates-alert></span>
   </div>
   <footer class="sp-rsp-footer">
     <button type="button" class="sp-btn sp-btn-ghost" data-sp-tl-dates-close data-testid="tl-dates-cancel">{% trans %}Cancel{% endtrans %}</button>

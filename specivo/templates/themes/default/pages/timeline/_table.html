@@ -7,7 +7,7 @@
 {% from "pages/timeline/_labels.html" import group_label %}
 {% set refs = rows | map(attribute='ref') | list %}
 <section class="sp-tl-table-section" id="sp-tl-table-section" aria-labelledby="sp-tl-table-h" data-tl-table-section>
-  <h2 class="sp-tl-h2" id="sp-tl-table-h">{% trans %}Issues on the timeline{% endtrans %} <span class="sp-tl-count">({{ rows | length }})</span></h2>
+  <h2 class="sp-tl-h2" id="sp-tl-table-h" tabindex="-1">{% trans %}Issues on the timeline{% endtrans %} <span class="sp-tl-count">({{ rows | length }})</span></h2>
   {%- if can_reschedule %}
   <p class="sp-tl-note" id="sp-tl-keys-note">{% trans %}To change dates without dragging, use Edit dates, or select a row with the arrow keys and press Enter.{% endtrans %}</p>
   {%- endif %}

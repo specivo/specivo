@@ -346,13 +346,34 @@ class TestLockVersion:
         assert await reread(db_session, a, b) == [(dec(1), dec(8)), (dec(9), dec(13))]
 
     async def test_a_stale_lock_version_is_refused_on_preview(self, client: AsyncClient, db_session, cast):
-        a, b, c = await chain(db_session, cast)
+        a, b, _ = await chain(db_session, cast)
         stale = {"changes": [{"issue": a.display_key, "due_date": "2026-12-08", "lock_version": a.lock_version - 1}]}
         resp = await client.post("/api/v1/scheduling/preview/", json=stale, headers=auth(cast.alex))
         assert resp.status_code == 409, resp.text
         err = error(resp)
         assert err["code"] == "conflict_lock_version"
         assert a.display_key in err["message"] and b.display_key not in resp.text
+
+    async def test_one_stale_change_in_a_batch_refuses_all_of_it(self, client: AsyncClient, db_session, cast):
+        a, b, c = await chain(db_session, cast)
+        batch = {
+            "changes": [
+                {"issue": a.display_key, "due_date": "2026-12-08", "lock_version": a.lock_version},
+                {"issue": c.display_key, "due_date": "2026-12-20", "lock_version": c.lock_version + 1},
+            ]
+        }
+        before = await journal_count(db_session, a, b, c)
+        for url, body in (
+            ("/api/v1/scheduling/preview/", batch),
+            ("/api/v1/scheduling/apply/", {**batch, "plan_token": "a-token-from-an-earlier-preview"}),
+        ):
+            resp = await client.post(url, json=body, headers=auth(cast.alex))
+            assert resp.status_code == 409, (url, resp.text)
+            err = error(resp)
+            assert err["code"] == "conflict_lock_version"
+            assert c.display_key in err["message"] and a.display_key not in err["message"]
+        assert await reread(db_session, a, b, c) == [(dec(1), dec(5)), (dec(6), dec(10)), (dec(11), dec(12))]
+        assert await journal_count(db_session, a, b, c) == before
 
     async def test_an_issue_changed_between_preview_and_apply_is_refused_and_nothing_moves(
         self, client: AsyncClient, db_session, cast

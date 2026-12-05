@@ -368,6 +368,7 @@ def test_move_followers_by_the_same_amount_moves_them_earlier_too(
     assert sent.previews[-1]["mode"] == "shift"
     dialog.apply_and_wait()
     assert sent.applies[-1]["mode"] == "shift"
+    expect(tl.proxy(d)).to_be_focused()
     assert _dates(api_client, d) == (_mar(13), _mar(15))
     assert _dates(api_client, e) == (_mar(20), _mar(21))
 
@@ -495,6 +496,8 @@ def test_the_edit_dates_form_checks_the_dates_and_explains_a_locked_row(
     # Nothing changed yet.
     form.get_by_test_id("tl-dates-submit").click()
     expect(error).to_have_text("Change a date first.")
+    # Nothing is wrong with either field: neither is marked invalid.
+    expect(form.locator('[aria-invalid="true"]')).to_have_count(0)
     # A start after the due date.
     form.get_by_test_id("tl-dates-start").fill(_mar(28))
     form.get_by_test_id("tl-dates-submit").click()
@@ -547,6 +550,8 @@ def test_on_a_phone_the_chart_does_not_drag_and_the_form_works(
         "() => { let on = null; window.spTimeline.onTimeline((c) => { on = c.state.dragOn; }); return on; }"
     )
     assert drag_on is False
+    # The bars' stand-ins leave the Tab order (the table comes first on a phone); Edit dates stays.
+    expect(phone_page.locator('[data-testid="tl-proxy"][tabindex="0"]')).to_have_count(0)
     bar = tl.mark("bar", d)
     bar.scroll_into_view_if_needed()
     box = tl.box(bar)

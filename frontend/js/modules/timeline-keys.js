@@ -23,10 +23,14 @@
 import { rowDates } from './timeline-chart';
 import { dayMs, fill, xOf } from './timeline-layout';
 import { formChange, lockedReason } from './timeline-drag-rules';
-import { announce, reschedule, showNotice } from './timeline-reschedule';
+import { announce, keepFocus, reschedule, showNotice } from './timeline-reschedule';
 
 const TABLE_ROWS = '#sp-tl-table-section tr[data-testid="tl-row"][tabindex]';
 const NAV_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'];
+/* Below the tablet breakpoint the table comes first on screen (CSS order) but after the chart in
+   the DOM: the stand-ins leave the Tab order there, so Tab follows what is seen. The table's rows
+   and Edit dates cover the keyboard at that width. */
+const NARROW = '(max-width: 768px)';
 
 /** The mounted controllers (one per chart element), for the table and the form. */
 const controllers = new Map();
@@ -118,6 +122,8 @@ function placeProxies(ctrl) {
     const lane = laneGeometry(state.chart, state.model.lanes.length);
     const keep = new Set();
     let index = 0;
+    // Re-sorting moves nodes, and a moved node loses the focus: give it back afterwards.
+    const focused = bar.contains(document.activeElement) ? document.activeElement : null;
     const xIn = (ms) => Math.min(view.left + view.width, Math.max(view.left, xOf(ms, view)));
     state.model.marks.forEach((entry) => {
         const ref = entry.row.ref;
@@ -143,7 +149,12 @@ function placeProxies(ctrl) {
     bar.querySelectorAll('[data-tl-proxy]').forEach((button) => {
         if (!keep.has(button.getAttribute('data-tl-proxy'))) button.remove();
     });
+    if (focused && focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
     const items = Array.from(bar.querySelectorAll('[data-tl-proxy]'));
+    if (window.matchMedia && window.matchMedia(NARROW).matches) {
+        items.forEach((b) => b.setAttribute('tabindex', '-1'));
+        return;
+    }
     rove(items, items.find((b) => b.getAttribute('tabindex') === '0') || items[0]);
 }
 
@@ -232,6 +243,8 @@ async function readForm(dialog, ref) {
         const response = await spFetch(`${dialog.getAttribute('data-endpoint')}${encodeURIComponent(ref)}/`, {
             headers: { Accept: 'text/html' },
             credentials: 'same-origin',
+            // A hung request must not block every other form (openForm waits for this one).
+            signal: AbortSignal.timeout(15000),
         });
         // 403 carries the reason a row cannot move; a redirect is the login page.
         if (response.redirected || (response.status !== 200 && response.status !== 403)) return null;
@@ -246,7 +259,16 @@ export async function openForm(ref, kind) {
     const dialog = dialogEl();
     if (!dialog || dialog.open || form) return;
     form = { ref, kind };
+    // Busy while the form is read: a screen reader says so, and a repeat press is visibly ignored.
+    const opener = openerOf(ref, kind);
+    if (opener) opener.setAttribute('aria-busy', 'true');
     const html = await readForm(dialog, ref);
+    if (opener) opener.removeAttribute('aria-busy');
+    // Another dialog (a drag's preview) opened while the form was read: this one is no longer wanted.
+    if (document.querySelector('dialog[open]')) {
+        form = null;
+        return;
+    }
     const ctrl = controller();
     if (html === null) {
         form = null;
@@ -264,15 +286,27 @@ export async function openForm(ref, kind) {
     if (first) first.focus();
 }
 
-function showError(dialog, name, field) {
+/**
+ * Show error *name* under the fields; *field* is the one in error (marked invalid and focused, so its
+ * description is read out). With *focus* and no field in error ("change a date first"), *focus* only
+ * takes the focus. When the focus is already there, nothing would be read: the alert says it.
+ */
+function showError(dialog, name, field, focus = field) {
     const out = dialog.querySelector('[data-sp-tl-dates-error]');
+    const alert = dialog.querySelector('[data-sp-tl-dates-alert]');
     const text = name ? dialog.getAttribute(`data-msg-${name}`) || '' : '';
     if (out) out.textContent = text;
     dialog.querySelectorAll('input[type="date"]').forEach((input) => {
-        if (text && (!field || input === field)) input.setAttribute('aria-invalid', 'true');
+        if (text && input === field) input.setAttribute('aria-invalid', 'true');
         else input.removeAttribute('aria-invalid');
     });
-    if (text && field) field.focus();
+    if (alert) alert.textContent = '';
+    if (!text || !focus) return;
+    if (focus === document.activeElement) {
+        if (alert) requestAnimationFrame(() => { alert.textContent = text; });
+    } else {
+        focus.focus();
+    }
 }
 
 /** The field an error is about: the due date for an order, else the first one in error. */
@@ -282,7 +316,7 @@ function fieldOf(dialog, error, original) {
     if (error === 'order') return due;
     if (error === 'required') return original.start && !start.value ? start : due;
     if (error === 'invalid') return start.value && Number.isNaN(dayMs(start.value)) ? start : due;
-    return start;
+    return null; // 'unchanged': no field is wrong
 }
 
 async function onSubmit(event) {
@@ -297,7 +331,8 @@ async function onSubmit(event) {
     const values = { start: element.elements.namedItem('start_date').value, due: element.elements.namedItem('due_date').value };
     const checked = formChange(row, original, values);
     if (checked.error) {
-        showError(dialog, checked.error, fieldOf(dialog, checked.error, original));
+        const field = fieldOf(dialog, checked.error, original);
+        showError(dialog, checked.error, field, field || dialog.querySelector('[name="start_date"]'));
         return;
     }
     showError(dialog, '');
@@ -311,6 +346,8 @@ async function onSubmit(event) {
         submit.setAttribute('aria-disabled', 'false');
     }
     // Saved, or the issue changed meanwhile (its form is stale): back to the page. Cancelled: stay.
+    // reschedule() announced the outcome in #sp-tl-status, outside this modal: the write lands in
+    // the next frame, after this close() makes the page live again. Keep no await before close().
     if (action !== 'cancelled' && dialog.open) dialog.close();
 }
 
@@ -329,6 +366,7 @@ function onDialogClose(event) {
     dialog.replaceChildren();
     const opener = done && openerOf(done.ref, done.kind);
     if (opener) opener.focus();
+    else keepFocus();
 }
 
 // ---------------------------------------------------------------------------

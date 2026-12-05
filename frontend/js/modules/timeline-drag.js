@@ -24,7 +24,7 @@
 import { MILESTONE, dayDelta, fill, xOf } from './timeline-layout';
 import { formatDay } from './timeline-chart';
 import * as rules from './timeline-drag-rules';
-import { reschedule } from './timeline-reschedule';
+import { keepFocus, reschedule } from './timeline-reschedule';
 
 /** Where dragging is on: wider than a tablet, with a mouse or a pen somewhere. */
 export const DRAG_MEDIA = '(min-width: 769px) and (any-pointer: fine)';
@@ -111,6 +111,8 @@ function removeGhost(ctx) {
 // ---------------------------------------------------------------------------
 
 function onPointerDown(ctx, event) {
+    // A click this press would follow: never one from an earlier press that got no click.
+    ctx.clickRef = '';
     if (event.button !== 0 || event.pointerType === 'touch' || ctx.pending || !ctx.controller.state.dragOn) return;
     const hit = hitOf(ctx, event.target);
     const view = hit && ctx.controller.view();
@@ -124,6 +126,7 @@ function onPointerDown(ctx, event) {
         op: rules.operationAt(hit.entry.mark.kind, event.clientX, box.left, box.right),
         pointerId: event.pointerId,
         x0: event.clientX,
+        y0: event.clientY,
         view,
         box,
         days: 0,
@@ -150,6 +153,8 @@ function onPointerMove(ctx, event) {
     if (!drag || event.pointerId !== drag.pointerId) return;
     event.stopPropagation();
     const dx = event.clientX - drag.x0;
+    // Travelled up or down but not sideways: no click any more (and no drag yet).
+    if (Math.abs(event.clientY - drag.y0) >= rules.DRAG_THRESHOLD_PX) drag.travelled = true;
     if (!drag.moved && Math.abs(dx) < rules.DRAG_THRESHOLD_PX) return;
     if (!drag.moved) startMoving(ctx);
     const days = dayDelta(dx, drag.view);
@@ -180,8 +185,8 @@ function onPointerUp(ctx, event) {
     if (!drag || event.pointerId !== drag.pointerId) return;
     event.stopPropagation();
     if (!drag.moved) {
-        // A click: open the issue on the click that follows (see onClick).
-        ctx.clickRef = drag.row.ref;
+        // A click: open the issue on the click that follows (see onClick). A press that wandered off is none.
+        if (!drag.travelled) ctx.clickRef = drag.row.ref;
         cancel(ctx);
         return;
     }
@@ -206,6 +211,10 @@ async function drop(ctx, drag, change) {
     const source = (ctx.overlay && ctx.overlay.querySelector(`[data-tl-proxy="${CSS.escape(drag.row.ref)}"]`)) || ctx.controller.el;
     try {
         await reschedule(ctx.controller, source, change);
+        // The stand-in may have been rebuilt or re-sorted by the redraw: focus this issue's one again.
+        const again = ctx.overlay && ctx.overlay.querySelector(`[data-tl-proxy="${CSS.escape(drag.row.ref)}"]`);
+        if (again && document.activeElement !== again && source !== ctx.controller.el) again.focus({ preventScroll: true });
+        keepFocus();
     } finally {
         ctx.pending = false;
         ctx.held = null;
