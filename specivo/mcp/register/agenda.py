@@ -23,7 +23,7 @@ from specivo.services.calendar_model import MAX_SCOPE_CHARS
     ),
     params={
         "since": "ISO date; default today.",
-        "until": "ISO date, inclusive; default since + 7 days.",
+        "until": "Date (whole day) or date-time (exclusive); default since + 7 days.",
         "scope": "",
         "kinds": "Default: all but issue_span.",
         "format": "",

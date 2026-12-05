@@ -23,7 +23,13 @@ from specivo.models.project import Project
 from specivo.models.sprint import Sprint
 from specivo.models.version import Version
 from specivo.services.calendar_access import readable_issues_clause, readable_project_ids
-from specivo.services.calendar_markers import CLOSED_CATEGORIES, version_rules, versions_with_open_issues
+from specivo.services.calendar_markers import (
+    CLOSED_CATEGORIES,
+    SPRINT_COMPLETED,
+    VERSION_CLOSED,
+    version_rules,
+    versions_with_open_issues,
+)
 from specivo.services.calendar_model import MAX_ITEMS, SPRINT, VERSION, CalendarItem, CalendarQuery
 
 
@@ -101,7 +107,7 @@ async def _versions(query: CalendarQuery, projects: dict[int, str]) -> list[Cale
             project_key=projects[version.project_id],
             start=version.effective_date,  # type: ignore[arg-type]  # filtered: not None
             status=version.status,
-            closed=version.status == "closed",
+            closed=version.status == VERSION_CLOSED,
             markers=version_rules(
                 version.status, version.effective_date, window.today, has_open_issues=version.id in with_open
             ),
@@ -135,7 +141,7 @@ async def _sprints(query: CalendarQuery, projects: dict[int, str]) -> list[Calen
                 start=start,  # type: ignore[arg-type]  # filtered: one date is set
                 end=end,
                 status=sprint.status,
-                closed=sprint.status == "completed",
+                closed=sprint.status == SPRINT_COMPLETED,
                 source_id=sprint.id,
                 updated_at=sprint.updated_at,
             )

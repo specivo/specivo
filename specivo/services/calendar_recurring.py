@@ -1,17 +1,23 @@
 """Calendar items of recurring patterns: ``recurring``, the occurrences not generated yet.
 
-An enabled pattern's future occurrences in the window come from
-``RecurringPatternService.upcoming_occurrences`` (skips applied, occurrences
-that already have an issue left out: that issue is listed as an issue
-instead). Each is an all-day item on the occurrence's date in the pattern's
-time zone, titled like the issue it will become (macros expanded).
+An enabled pattern's future occurrences are expanded with its skips applied;
+occurrences that already have an issue are left out (that issue is listed as
+an issue instead). Each is an all-day item on the occurrence's date in the
+pattern's time zone, titled like the issue it will become (macros expanded),
+and is listed when that date is one of the window's days and the occurrence
+is not past.
 
 Which patterns: ``project:KEY`` every enabled pattern of the project;
 ``me`` and ``user:<login>`` the patterns whose template assigns the person.
 Only patterns of projects where the reader holds ``view_issues`` with the
 issue tracking module on, and only those the reader would see the issues of
-(:func:`~specivo.services.calendar_access.pattern_visible`): a private
+(:func:`~specivo.services.calendar_access.pattern_visible_at`): a private
 pattern stays hidden from a reader who would not see its private issues.
+
+The cost is a fixed number of queries whatever the number of patterns: the
+skips and the generated occurrences of every visible pattern are read at once,
+and the expansion itself needs no database (the finest frequency is daily and a
+window is at most a year, so a pattern yields a few hundred occurrences at most).
 
 :func:`visible_patterns` is the same selection without the expansion, for a
 feed that writes a pattern as one recurring event.
@@ -19,19 +25,25 @@ feed that writes a pattern as one recurring event.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import heapq
+from collections import defaultdict
+from datetime import date, datetime, timedelta
 from typing import ClassVar
 
 from sqlalchemy import select
 
-from specivo.core.config import get_settings
 from specivo.core.i18n import recipient_timezone
+from specivo.models.issue import Issue
 from specivo.models.project import Project
+from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
-from specivo.services.calendar_access import pattern_visible, readable_project_ids
-from specivo.services.calendar_model import MAX_ITEMS, RECURRING, CalendarItem, CalendarQuery
-from specivo.services.recurrence import expand_macros
+from specivo.services.calendar_access import pattern_visible_at, project_visibility, readable_project_ids
+from specivo.services.calendar_model import MAX_ITEMS, RECURRING, CalendarItem, CalendarQuery, CalendarWindow
+from specivo.services.recurrence import expand_macros, expand_occurrences
 from specivo.services.recurring_pattern_service import RecurringPatternService
+
+#: How far past the window the expansion reaches, so a pattern zone ahead of or behind the reader loses no day.
+_ZONE_SLACK = timedelta(days=1)
 
 
 def pattern_url(project_key: str, pattern_id: int) -> str:
@@ -49,11 +61,43 @@ async def visible_patterns(query: CalendarQuery) -> list[tuple[RecurringPattern,
         stmt = stmt.where(RecurringPattern.template_assigned_to_id == query.scope.subject_id)
     rows = (await query.session.execute(stmt.order_by(RecurringPattern.id))).tuples().all()
     readable = await readable_project_ids(query.session, query.reader, {project.id for _pattern, project in rows})
+    visibility: dict[int, str | None] = {}
+    for _pattern, project in rows:
+        if project.id in readable and project.id not in visibility:
+            visibility[project.id] = await project_visibility(query.session, query.reader, project)
     return [
         (pattern, project)
         for pattern, project in rows
-        if project.id in readable and await pattern_visible(query.session, query.reader, pattern, project)
+        if project.id in readable and pattern_visible_at(query.reader, pattern, visibility[project.id])
     ]
+
+
+async def _skips(query: CalendarQuery, pattern_ids: list[int]) -> dict[int, set[datetime]]:
+    rows = await query.session.execute(
+        select(RecurrenceException.recurring_pattern_id, RecurrenceException.occurrence_at).where(
+            RecurrenceException.recurring_pattern_id.in_(pattern_ids), RecurrenceException.kind == "skip"
+        )
+    )
+    out: dict[int, set[datetime]] = defaultdict(set)
+    for pattern_id, occurrence in rows.tuples():
+        out[pattern_id].add(occurrence)
+    return out
+
+
+async def _generated(
+    query: CalendarQuery, pattern_ids: list[int], start: datetime, end: datetime
+) -> dict[int, set[datetime]]:
+    rows = await query.session.execute(
+        select(Issue.recurring_pattern_id, Issue.original_occurrence_at).where(
+            Issue.recurring_pattern_id.in_(pattern_ids),
+            Issue.original_occurrence_at.between(start, end),
+        )
+    )
+    out: dict[int, set[datetime]] = defaultdict(set)
+    for pattern_id, occurrence in rows.tuples():
+        if pattern_id is not None and occurrence is not None:
+            out[pattern_id].add(occurrence)
+    return out
 
 
 class RecurringItems:
@@ -65,37 +109,52 @@ class RecurringItems:
         self._patterns = RecurringPatternService()
 
     async def items(self, query: CalendarQuery) -> list[CalendarItem]:
-        """The future occurrences of the visible patterns in the window, at most ``MAX_ITEMS + 1``."""
-        if RECURRING not in query.kinds or query.window.empty:
+        """The earliest ``MAX_ITEMS + 1`` future occurrences of the visible patterns on the window's days."""
+        window = query.window
+        if RECURRING not in query.kinds or window.empty or window.now >= window.until + _ZONE_SLACK:
             return []
-        start = max(query.window.since, query.window.now)
-        if start >= query.window.until:
+        patterns = await visible_patterns(query)
+        if not patterns:
             return []
-        out: list[CalendarItem] = []
-        for pattern, project in await visible_patterns(query):
-            for occurrence in await self._occurrences(query, pattern, start):
-                out.append(self._item(query, pattern, project, occurrence))
-                if len(out) > MAX_ITEMS:
-                    return out
+        start = max(window.since - _ZONE_SLACK, window.now)
+        end = window.until + _ZONE_SLACK
+        ids = [pattern.id for pattern, _project in patterns]
+        skips = await _skips(query, ids)
+        generated = await _generated(query, ids, start, end)
+        found = [
+            (day, occurrence, pattern.id, pattern, project)
+            for pattern, project in patterns
+            for day, occurrence in self._days(
+                pattern, window, start, end, skips.get(pattern.id, set()), generated.get(pattern.id, set())
+            )
+        ]
+        earliest = heapq.nsmallest(MAX_ITEMS + 1, found, key=lambda row: (row[0], row[1], row[2]))
+        return [
+            self._item(query, pattern, project, occurrence, day) for day, occurrence, _id, pattern, project in earliest
+        ]
+
+    def _days(
+        self,
+        pattern: RecurringPattern,
+        window: CalendarWindow,
+        start: datetime,
+        end: datetime,
+        skips: set[datetime],
+        taken: set[datetime],
+    ) -> list[tuple[date, datetime]]:
+        """*pattern*'s occurrences in ``[start, end]`` not skipped nor generated, on the window's days in its zone."""
+        zone = recipient_timezone(pattern.timezone)
+        out: list[tuple[date, datetime]] = []
+        for occurrence in expand_occurrences(self._patterns.build_spec(pattern), start, end, skips):
+            day = occurrence.astimezone(zone).date()
+            if occurrence not in taken and window.has_day(day):
+                out.append((day, occurrence))
         return out
 
-    async def _occurrences(self, query: CalendarQuery, pattern: RecurringPattern, start: datetime) -> list[datetime]:
-        """Occurrences in ``[start, until)``, read in steps of the preview's longest window."""
-        step = timedelta(days=get_settings().recurring_tasks_max_lead_time_days)
-        found: list[datetime] = []
-        cursor = start
-        while cursor < query.window.until and len(found) <= MAX_ITEMS:
-            end = min(cursor + step, query.window.until)
-            chunk = await self._patterns.upcoming_occurrences(
-                query.session, pattern, cursor, end, exclude_generated=True
-            )
-            found += [occ for occ in chunk if cursor <= occ < end]
-            cursor = end
-        return found
-
     @staticmethod
-    def _item(query: CalendarQuery, pattern: RecurringPattern, project: Project, occurrence: datetime) -> CalendarItem:
-        local_date = occurrence.astimezone(recipient_timezone(pattern.timezone)).date()
+    def _item(
+        query: CalendarQuery, pattern: RecurringPattern, project: Project, occurrence: datetime, local_date: date
+    ) -> CalendarItem:
         title = expand_macros(pattern.template_subject, local_date, query.reader.language or "en")
         return CalendarItem(
             kind=RECURRING,

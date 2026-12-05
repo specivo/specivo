@@ -43,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import recipient_timezone
-from specivo.core.time_window import UNTIL, TimeWindow
+from specivo.core.time_window import SINCE, UNTIL, TimeWindow
 from specivo.models.user import User
 from specivo.services.calendar_access import parse_scope, resolve_scope
 from specivo.services.calendar_issues import IssueItems, overdue_items
@@ -115,6 +115,10 @@ def parse_kinds(kinds: Iterable[str] | str | None) -> frozenset[str]:
     return frozenset(wanted)
 
 
+#: The years a bound may fall in: a calendar has no use for others, and the date arithmetic stays in range.
+MIN_YEAR, MAX_YEAR = 1900, 9000
+
+
 def calendar_window(window: TimeWindow | None, timezone: str | None, now: datetime | None = None) -> CalendarWindow:
     """The read's window in the reader's zone; the defaults for missing bounds; 422 past 366 days.
 
@@ -140,6 +144,9 @@ def _bounds(window: TimeWindow, zone: tzinfo, today: date) -> tuple[datetime, da
     if window.as_of is not None:
         raise ValidationError("as_of is not supported here", field="as_of")
     since, until = window.since, window.until
+    for name, bound in ((SINCE, since), (UNTIL, until)):
+        if bound is not None and not MIN_YEAR <= bound.year <= MAX_YEAR:
+            raise ValidationError(f"{name} must be between the years {MIN_YEAR} and {MAX_YEAR}", field=name)
     if since is None:
         last = (until - timedelta(microseconds=1)).astimezone(zone).date() if until else None
         since = _day_start(last - timedelta(days=DEFAULT_DAYS_AHEAD) if last else today, zone)
@@ -199,4 +206,6 @@ class CalendarService:
             overdue=overdue,
             truncated=len(found) > MAX_ITEMS,
             overdue_truncated=more_overdue,
+            project_id=getattr(resolved.project, "id", None),
+            project_key=getattr(resolved.project, "key", None),
         )

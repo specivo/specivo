@@ -15,7 +15,7 @@ when its day (or one day of its span) is one of those days.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 if TYPE_CHECKING:
@@ -139,10 +139,6 @@ class CalendarItem:
         """The day the item starts on, in *zone* for a timed item."""
         return _day_of(self.start, zone)
 
-    def last_day(self, zone: tzinfo) -> date:
-        """The day the item ends on (its start day without an end)."""
-        return _day_of(self.end, zone) if self.end is not None else self.first_day(zone)
-
     def listed_on(self, window: CalendarWindow) -> date:
         """The one day an agenda lists the item on: its first day, or the window's first day for a span begun before."""
         return max(self.first_day(window.zone), window.first_day)
@@ -217,14 +213,6 @@ class CalendarWindow:
         if start is None or end is None or self.empty:
             return False
         return start <= self.last_day and end >= self.first_day
-
-    def has_instant(self, moment: datetime) -> bool:
-        """Whether *moment* is inside ``[since, until)``."""
-        return self.since <= moment < self.until
-
-    def day_start(self, day: date) -> datetime:
-        """The instant the reader's *day* starts (UTC)."""
-        return datetime.combine(day, time.min, tzinfo=self.zone).astimezone(UTC)
 
     def as_dict(self) -> dict[str, Any]:
         """The window's echo: bounds, zone and today."""
@@ -303,6 +291,9 @@ class CalendarResult:
     overdue: list[CalendarItem] = field(default_factory=list)
     truncated: bool = False
     overdue_truncated: bool = False
+    #: The project of a ``project:`` scope as stored (its id and canonical key), for audit rows.
+    project_id: int | None = None
+    project_key: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """The answer as JSON (the agenda's REST and MCP shape)."""

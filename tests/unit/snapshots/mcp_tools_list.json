@@ -218,7 +218,7 @@
       "type": "string"
      },
      "until": {
-      "description": "ISO date, inclusive; default since + 7 days.",
+      "description": "Date (whole day) or date-time (exclusive); default since + 7 days.",
       "type": "string"
      }
     },

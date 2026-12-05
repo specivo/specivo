@@ -105,12 +105,15 @@ async def test_errors(db_session: AsyncSession, cw: CalendarWorld) -> None:
 
 
 async def test_a_call_is_audited(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    key, project_id = cw.home.key, cw.home.id
     await as_user(db_session, cw.alex)
-    await specivo_agenda(scope=f"project:{cw.home.key}")
+    await specivo_agenda(scope=f"project:{key.lower()}")
     rows = (
         await db_session.execute(
             only_own_audit_rows(select(SecurityAuditLog).where(SecurityAuditLog.user_id == cw.alex.id))
         )
     ).scalars()
     agenda = [r for r in rows if (r.details or {}).get("tool") == "agenda"]
-    assert agenda and agenda[0].project_id == cw.home.id
+    # The project as stored, not as the caller wrote its key.
+    assert agenda and agenda[0].project_id == project_id
+    assert agenda[0].details["project_key"] == key

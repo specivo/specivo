@@ -160,7 +160,7 @@ async def close(db: AsyncSession, cw: CalendarWorld, issue: Issue) -> None:
     await db.commit()
 
 
-def _pattern(cw_world: World, home: Project, **fields: object) -> RecurringPattern:
+def weekly_pattern(cw_world: World, home: Project, **fields: object) -> RecurringPattern:
     return RecurringPattern(
         project_id=home.id,
         author_id=cw_world.admin.id,
@@ -192,8 +192,8 @@ async def build_calendar_world(db: AsyncSession, prefix: str) -> CalendarWorld:
     sprint = Sprint(
         project_id=world.home.id, name="Sprint 12", status="active", start_date=date(2026, 11, 30), end_date=dec(4)
     )
-    pattern = _pattern(world, world.home, template_subject="Weekly report", template_assigned_to_id=alex.id)
-    secret = _pattern(world, world.home, template_subject=SECRET_PATTERN, is_private=True)
+    pattern = weekly_pattern(world, world.home, template_subject="Weekly report", template_assigned_to_id=alex.id)
+    secret = weekly_pattern(world, world.home, template_subject=SECRET_PATTERN, is_private=True)
     db.add_all([version, sprint, pattern, secret])
     await db.commit()
     cw = CalendarWorld(world, alex, priya, omar, version, sprint, pattern, secret, closed_status_id=closed.id)

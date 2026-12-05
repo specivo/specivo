@@ -1,8 +1,9 @@
 """Calendar items of issues: ``issue_due``, ``issue_start`` and ``issue_span``, and the overdue list.
 
 - ``issue_due``: an issue whose due date is one of the window's days;
-- ``issue_start``: an issue whose start date is one of them (not when it
-  equals the due date: that issue is listed once, as due);
+- ``issue_start``: an issue whose start date is one of them (when due items
+  are asked for too, not when it equals the due date: that issue is listed
+  once, as due);
 - ``issue_span``: an issue with both dates whose range touches the window,
   as one item from start to due (for calendar grids and feeds; the agenda
   leaves it out by default).
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import ClassVar
 
-from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy import Select, and_, case, func, or_, select
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.models.issue import Issue
@@ -58,10 +59,30 @@ def _window_clause(window: CalendarWindow, kinds: frozenset[str]) -> ColumnEleme
     if ISSUE_DUE in kinds:
         parts.append(Issue.due_date.between(first, last))
     if ISSUE_START in kinds:
-        parts.append(Issue.start_date.between(first, last))
+        starts: ColumnElement[bool] = Issue.start_date.between(first, last)
+        if ISSUE_DUE in kinds:
+            starts = and_(starts, Issue.start_date.is_distinct_from(Issue.due_date))
+        parts.append(starts)
     if ISSUE_SPAN in kinds:
-        parts.append(and_(Issue.start_date <= last, Issue.due_date >= first))
+        parts.append(_spans(first, last))
     return or_(*parts)
+
+
+def _spans(first: date, last: date) -> ColumnElement[bool]:
+    return and_(Issue.start_date <= last, Issue.due_date >= first)
+
+
+def _first_listed(window: CalendarWindow, kinds: frozenset[str]) -> ColumnElement[date]:
+    """The first day an issue makes an item on, from the asked kinds only (``LEAST`` skips the NULLs)."""
+    first, last = window.first_day, window.last_day
+    parts: list[ColumnElement[date]] = []
+    if ISSUE_DUE in kinds:
+        parts.append(case((Issue.due_date.between(first, last), Issue.due_date)))
+    if ISSUE_START in kinds:
+        parts.append(case((Issue.start_date.between(first, last), Issue.start_date)))
+    if ISSUE_SPAN in kinds:
+        parts.append(case((_spans(first, last), func.greatest(Issue.start_date, first))))
+    return func.least(*parts)
 
 
 async def _base(query: CalendarQuery) -> Select[Issue, str, bool]:
@@ -87,14 +108,10 @@ class IssueItems:
         kinds = query.kinds & self.kinds
         if not kinds or query.window.empty:
             return []
-        first_date = func.least(
-            func.greatest(Issue.start_date, query.window.first_day),
-            func.greatest(Issue.due_date, query.window.first_day),
-        )
         stmt = (
             (await _base(query))
             .where(_window_clause(query.window, kinds))
-            .order_by(first_date, Issue.id)
+            .order_by(_first_listed(query.window, kinds), Issue.id)
             .limit(MAX_ITEMS + 1)
         )
         rows = (await query.session.execute(stmt)).all()
@@ -136,20 +153,20 @@ class _Row:
         )
 
 
-def _due_item(row: _Row, window: CalendarWindow) -> CalendarItem | None:
+def _due_item(row: _Row, window: CalendarWindow, _kinds: frozenset[str]) -> CalendarItem | None:
     due = row.issue.due_date
     return row.item(ISSUE_DUE, due) if due is not None and window.has_day(due) else None
 
 
-def _start_item(row: _Row, window: CalendarWindow) -> CalendarItem | None:
+def _start_item(row: _Row, window: CalendarWindow, kinds: frozenset[str]) -> CalendarItem | None:
     start = row.issue.start_date
-    # An issue that starts and is due the same day is listed once, as due.
-    if start is None or start == row.issue.due_date or not window.has_day(start):
+    # An issue that starts and is due the same day is listed once, as due (when due items are asked for).
+    if start is None or (start == row.issue.due_date and ISSUE_DUE in kinds) or not window.has_day(start):
         return None
     return row.item(ISSUE_START, start)
 
 
-def _span_item(row: _Row, window: CalendarWindow) -> CalendarItem | None:
+def _span_item(row: _Row, window: CalendarWindow, _kinds: frozenset[str]) -> CalendarItem | None:
     start, due = row.issue.start_date, row.issue.due_date
     if start is None or due is None or not window.overlaps(start, due):
         return None
@@ -157,7 +174,7 @@ def _span_item(row: _Row, window: CalendarWindow) -> CalendarItem | None:
 
 
 #: How each issue kind makes its item of an issue (None: not this issue).
-_ITEM_OF: dict[str, Callable[[_Row, CalendarWindow], CalendarItem | None]] = {
+_ITEM_OF: dict[str, Callable[[_Row, CalendarWindow, frozenset[str]], CalendarItem | None]] = {
     ISSUE_DUE: _due_item,
     ISSUE_START: _start_item,
     ISSUE_SPAN: _span_item,
@@ -165,7 +182,7 @@ _ITEM_OF: dict[str, Callable[[_Row, CalendarWindow], CalendarItem | None]] = {
 
 
 def _issue_items(row: _Row, window: CalendarWindow, kinds: frozenset[str]) -> list[CalendarItem]:
-    made = (_ITEM_OF[kind](row, window) for kind in (ISSUE_DUE, ISSUE_START, ISSUE_SPAN) if kind in kinds)
+    made = (_ITEM_OF[kind](row, window, kinds) for kind in (ISSUE_DUE, ISSUE_START, ISSUE_SPAN) if kind in kinds)
     return [item for item in made if item is not None]
 
 

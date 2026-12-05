@@ -34,7 +34,6 @@ from specivo.services.calendar_model import (
     ISSUE_START,
     MAX_ITEMS,
     RECURRING,
-    SCOPE_PROJECT,
     SPRINT,
     VERSION,
     CalendarItem,
@@ -75,9 +74,9 @@ async def _agenda(
     window = parse_window(since, until, tz=user.timezone, allow_as_of=False)
     result = await _calendar.items(session, user, scope, window, kinds)
     details: dict[str, object] = {"scope": result.scope.text, "items": len(result.items)}
-    if result.scope.kind == SCOPE_PROJECT and result.scope.value:
-        details["project_key"] = result.scope.value
-    await _log_tool(session, user, AuditEvent.RESOURCE_ACCESS, "agenda", details)
+    if result.project_key is not None:
+        details["project_key"] = result.project_key
+    await _log_tool(session, user, AuditEvent.RESOURCE_ACCESS, "agenda", details, project_id=result.project_id)
     if format == "json":
         return json.dumps(one_line_strings(result.as_dict()), ensure_ascii=False, indent=1)
     return agenda_text(result)
@@ -116,7 +115,7 @@ def item_line(item: CalendarItem, window: CalendarWindow) -> str:
     """One item: its label (or its times), ref or project, title, range, status and markers."""
     parts = [_lead(item, window), item.ref or one_line(item.project_key), one_line(item.title)]
     if item.kind == RECURRING:
-        parts.append(f"(pattern, {item.timezone})")
+        parts.append(f"(pattern, {one_line(item.timezone or '')})")
     elif item.all_day and item.end is not None:
         parts.append(f"{_iso(item.start)}..{_iso(item.end)}")
     if item.status:

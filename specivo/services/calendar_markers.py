@@ -37,12 +37,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus, StatusCategory
-from specivo.models.project import Project
 from specivo.models.relation import IssueRelation
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
 from specivo.models.version import Version
-from specivo.services.calendar_access import readable_issues_clause
+from specivo.services.calendar_access import readable_issues_clause, readable_project_ids
 from specivo.services.calendar_model import (
     DUE_AFTER_SPRINT,
     DUE_AFTER_VERSION,
@@ -52,7 +51,6 @@ from specivo.services.calendar_model import (
     Marker,
 )
 from specivo.services.entity_link_types import issue_ref
-from specivo.services.project_service import ProjectService
 from specivo.services.scheduling_planner import Link, Node, violations
 
 #: Status categories of a closed issue.
@@ -61,6 +59,8 @@ CLOSED_CATEGORIES = (StatusCategory.done, StatusCategory.closed)
 PRECEDES = "precedes"
 #: A version in this status is not open.
 VERSION_CLOSED = "closed"
+#: A sprint in this status is over.
+SPRINT_COMPLETED = "completed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +123,10 @@ def issue_rules(
 
 
 def version_rules(status: str, on: date | None, today: date, *, has_open_issues: bool) -> tuple[Marker, ...]:
-    """``version_overdue`` for an open version dated before *today* that still has open issues."""
+    """``version_overdue`` for an open version dated before *today* that still has open issues.
+
+    A ``locked`` version counts as open: it takes no new issues but its open ones are still late.
+    """
     if status != VERSION_CLOSED and on is not None and on < today and has_open_issues:
         return (Marker(VERSION_OVERDUE, on=on),)
     return ()
@@ -156,20 +159,20 @@ async def issue_markers(
 async def _deadlines(
     session: AsyncSession, reader: User, model: type[Version] | type[Sprint], ids: Iterable[int | None]
 ) -> dict[int, Deadline]:
-    """Names and dates of the versions (``effective_date``) or sprints (``end_date``) of *ids* *reader* can reach."""
+    """Names and dates of the versions (``effective_date``) or sprints (``end_date``) of *ids*.
+
+    Only those of projects where *reader* holds ``view_issues`` (module on), the
+    rule that lists versions and sprints, so a marker never names one the
+    agenda itself would hide.
+    """
     wanted = sorted({i for i in ids if i is not None})
     if not wanted:
         return {}
     column = Version.effective_date if model is Version else Sprint.end_date
-    stmt = (
-        select(model.id, model.name, column)
-        .join(Project, Project.id == model.project_id)
-        .where(model.id.in_(wanted), column.is_not(None))
-    )
-    reachable = await ProjectService().accessible_projects_clause(session, reader)
-    if reachable is not None:
-        stmt = stmt.where(reachable)
-    return {row_id: Deadline(name, on) for row_id, name, on in (await session.execute(stmt)).all()}
+    stmt = select(model.id, model.name, column, model.project_id).where(model.id.in_(wanted), column.is_not(None))
+    rows = (await session.execute(stmt)).tuples().all()
+    readable = await readable_project_ids(session, reader, {project_id for *_rest, project_id in rows})
+    return {row_id: Deadline(name, on) for row_id, name, on, project_id in rows if project_id in readable}
 
 
 async def _broken_predecessors(

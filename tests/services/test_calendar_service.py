@@ -9,10 +9,10 @@ JSON and text of the answer, by key and by title.
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
-from sqlalchemy import delete, insert
+from sqlalchemy import delete, insert, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, ValidationError
@@ -47,6 +47,7 @@ from tests.integration.calendar_world import (
     CalendarWorld,
     build_calendar_world,
     dec,
+    weekly_pattern,
 )
 
 pytestmark = [
@@ -366,7 +367,13 @@ async def test_project_limited_key_reads_only_its_projects(db_session: AsyncSess
 
 @pytest.mark.parametrize(
     ("since", "until", "field"),
-    [("2026-01-01", "2027-01-02", "until"), ("2026-12-10", "2026-12-01", "until"), ("soon", None, "since")],
+    [
+        ("2026-01-01", "2027-01-02", "until"),
+        ("2026-12-10", "2026-12-01", "until"),
+        ("soon", None, "since"),
+        ("9999-12-30", None, "since"),
+        ("1800-01-01", "1800-01-02", "since"),
+    ],
 )
 async def test_window_errors(
     db_session: AsyncSession, cw: CalendarWorld, since: str, until: str | None, field: str
@@ -389,6 +396,11 @@ async def test_scope_and_kind_errors(db_session: AsyncSession, cw: CalendarWorld
         await read(db_session, cw.alex, scope=scope, kinds=kinds)
 
 
+def _bulk_due(n: int) -> date:
+    """Due dates of the bulk issues: spread over 2026, not in the order of their ids."""
+    return date(2026, 1 + n % 12, 1 + n % 28)
+
+
 async def _bulk_issues(
     db: AsyncSession, cw: CalendarWorld, count: int, *, private: bool = False, start: int = 1000
 ) -> None:
@@ -404,7 +416,7 @@ async def _bulk_issues(
             "priority_id": priority_id,
             "author_id": cw.world.admin.id,
             "subject": f"Bulk {n}",
-            "due_date": date(2026, 1, 1 + n % 28).replace(month=1 + n % 12),
+            "due_date": _bulk_due(n),
             "is_private": private,
             "fixed_version_id": cw.version.id,
         }
@@ -426,6 +438,11 @@ async def test_more_than_the_cap_is_truncated(db_session: AsyncSession, cw: Cale
     )
     assert len(result.items) == MAX_ITEMS
     assert result.truncated
+    # The cut keeps the earliest: no bulk issue due before the last listed day is left out.
+    listed = {item.title for item in result.items}
+    last = result.items[-1].start
+    left_out = [n for n in range(MAX_ITEMS + 1) if _bulk_due(n) < last and f"Bulk {n}" not in listed]
+    assert left_out == []
 
 
 async def test_hidden_issues_do_not_count_towards_the_cap(db_session: AsyncSession, cw: CalendarWorld) -> None:
@@ -481,3 +498,83 @@ async def test_a_year_of_two_thousand_issues_takes_a_bounded_number_of_queries(
     assert len(large) <= 40, large
     # Markers on two thousand issues cost no more statements than on a handful.
     assert len(large) <= len(small) + 4, (len(small), len(large))
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups: same-day issues, recurring windows and cost, accounts
+# ---------------------------------------------------------------------------
+
+
+async def test_an_issue_starting_and_due_the_same_day(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    await _bulk_issues(db_session, cw, 1, start=7000)
+    await db_session.execute(
+        update(Issue)
+        .where(Issue.subject == "Bulk 0")
+        .values(start_date=dec(10), due_date=dec(10), fixed_version_id=None)
+    )
+    await db_session.commit()
+    scope = f"project:{cw.home.key}"
+    every = await read(db_session, cw.priya, scope=scope)
+    assert [item.kind for item in every.items if item.title == "Bulk 0"] == [ISSUE_DUE]
+    starts = await read(db_session, cw.priya, scope=scope, kinds=["issue_start"])
+    assert [item.kind for item in starts.items if item.title == "Bulk 0"] == [ISSUE_START]
+
+
+async def test_occurrences_over_a_long_window(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    result = await read(db_session, cw.alex, since="2026-12-01", until="2027-06-30", kinds=["recurring"])
+    mondays = [dec(7) + timedelta(weeks=n) for n in range(30)]
+    expected = [day for day in mondays if day not in (dec(14), dec(21)) and day <= date(2027, 6, 30)]
+    assert [item.start for item in find(result, RECURRING)] == expected
+
+
+async def test_an_occurrence_is_listed_on_its_day_in_the_patterns_zone(
+    db_session: AsyncSession, cw: CalendarWorld
+) -> None:
+    # Monday 06:00 in Bangkok is Sunday 23:00 UTC: Priya (UTC) still finds it on Monday 7 Dec.
+    scope = f"project:{cw.home.key}"
+    monday = await read(db_session, cw.priya, scope=scope, since="2026-12-07", until="2026-12-07", kinds=["recurring"])
+    assert [item.start for item in find(monday, RECURRING)] == [dec(7)]
+    sunday = await read(db_session, cw.priya, scope=scope, since="2026-12-06", until="2026-12-06", kinds=["recurring"])
+    assert find(sunday, RECURRING) == []
+
+
+async def test_recurring_items_take_the_same_queries_for_one_pattern_or_ten(
+    db_session: AsyncSession, cw: CalendarWorld
+) -> None:
+    scope = f"project:{cw.home.key}"
+    await read(db_session, cw.priya, scope=scope, kinds=["recurring"])  # warm-up
+    with recorded_statements(db_session) as few:
+        await read(db_session, cw.priya, scope=scope, since="2026-12-01", until="2027-11-30", kinds=["recurring"])
+    db_session.add_all([weekly_pattern(cw.world, cw.home, template_subject=f"Extra {n}") for n in range(10)])
+    await db_session.commit()
+    with recorded_statements(db_session) as many:
+        result = await read(
+            db_session, cw.priya, scope=scope, since="2026-12-01", until="2027-11-30", kinds=["recurring"]
+        )
+    assert len(find(result, RECURRING)) > 500
+    assert len(many) == len(few), (len(few), len(many))
+
+
+async def test_the_cut_of_recurring_items_keeps_the_earliest(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    db_session.add_all([weekly_pattern(cw.world, cw.home, template_subject=f"Extra {n}") for n in range(40)])
+    await db_session.commit()
+    result = await read(
+        db_session,
+        cw.priya,
+        scope=f"project:{cw.home.key}",
+        since="2026-12-01",
+        until="2027-11-30",
+        kinds=["recurring"],
+    )
+    assert result.truncated
+    # 42 weekly patterns over a year: the 2,000 kept are the first weeks of all of them.
+    assert {item.start for item in result.items if item.title == "Extra 39"} >= {dec(7), dec(28)}
+    assert result.items[-1].start < date(2027, 11, 30)
+
+
+async def test_a_locked_account_is_not_found(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    login = cw.alex.login
+    cw.alex.status = "locked"
+    await db_session.commit()
+    with pytest.raises(NotFoundError):
+        await read(db_session, cw.priya, scope=f"user:{login}")
