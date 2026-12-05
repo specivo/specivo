@@ -228,6 +228,8 @@ def test_zoom_presets_change_the_visible_window_and_today_is_marked(admin_page: 
     tl.wait_drawn()
     tl.mark("bar", issues["walls"]).hover()
     expect(tl.tooltip()).to_contain_text("Raise the walls")
+    # The page was loaded afresh, not swapped in with its scripts run a second time.
+    assert admin_page.evaluate("() => window.spTimelineBoots") == 1
 
 
 def test_grouping_reorders_without_a_reload_and_updates_the_url(admin_page: Page, world: dict) -> None:

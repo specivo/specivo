@@ -8,7 +8,11 @@
    ============================================================ */
 import { initTimelines } from './modules/timeline';
 
-if (document.readyState === 'loading') {
+// Once per page: a second copy (the script run again) would keep its own registry of charts.
+window.spTimelineBoots = (window.spTimelineBoots || 0) + 1;
+if (window.spTimeline) {
+    // Already running.
+} else if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => initTimelines());
 } else {
     initTimelines();

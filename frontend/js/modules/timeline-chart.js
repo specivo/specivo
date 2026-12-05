@@ -266,9 +266,13 @@ function tooltip(state, params) {
 // Drawing
 // ---------------------------------------------------------------------------
 
-/** Extend a mark's element option (see the module comment); each decorator returns the option. */
 const decorators = [];
 
+/**
+ * Extend each mark's element option: fn(option, entry, state) returns the option to draw. The
+ * option is always the mark's own (rect group, polygon…, named sp-tl:<kind>:<ref>), never the state
+ * cue drawn after it, whatever the row's tone.
+ */
 export function addDecorator(fn) {
     if (typeof fn === 'function') decorators.push(fn);
 }
@@ -378,8 +382,9 @@ function renderMark(state, params, api) {
     const theme = state.theme;
     const colour = entry.mark.kind === DERIVED ? theme.derived : theme.tones[entry.tone];
     const option = MARK_ELEMENTS[entry.mark.kind](entry, box, colour, theme);
+    const decorated = decorate(state, option, entry);
     const cue = toneCue(entry, box, colour);
-    return decorate(state, cue ? { type: 'group', children: [option, cue] } : option, entry);
+    return cue ? { type: 'group', children: [decorated, cue] } : decorated;
 }
 
 /**

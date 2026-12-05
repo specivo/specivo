@@ -321,7 +321,11 @@ function unmountGone() {
     });
 }
 
-/** Before htmx saves the page for Back: no live chart and no chart SVG in the snapshot. */
+/**
+ * Before htmx saves the page for Back: no live chart and no chart SVG in the snapshot. htmx skips
+ * this event while the body wrapper carries hx-history="false" (as it does now, so no snapshot of
+ * private titles is kept); this matters only if that attribute goes.
+ */
 function beforeHistorySave() {
     mounted.forEach((state, el) => {
         unmount(el);

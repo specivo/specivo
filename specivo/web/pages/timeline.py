@@ -62,9 +62,9 @@ _service = TimelineService()
 #: The id of the element the page's own htmx requests target (``_body.html``).
 BODY_ID = "sp-timeline"
 #: Every answer: the table lists private titles, so no shared cache keeps it; the body and the page differ.
+_HEADERS = {"Cache-Control": "private, no-store", "Vary": "HX-Request, HX-Target, HX-History-Restore-Request"}
 #: A login as the notice may repeat it: login characters only, and short.
 _LOGIN_LIKE = re.compile(r"[A-Za-z0-9._@+-]{1,64}")
-_HEADERS = {"Cache-Control": "private, no-store", "Vary": "HX-Request, HX-Target, HX-History-Restore-Request"}
 
 #: Notices of a dropped filter.
 DROPPED_ASSIGNEE = "assignee"

@@ -28,10 +28,15 @@ Each issue with a date gets one mark on its row:
 | A bar with a dashed outline that ends in an arrow at today | the issue has a start date only: it runs until today |
 | A thin bar with a hook at each end | a parent issue: its dates come from its sub-issues |
 
-The colour of a mark tells you how the issue stands: red when it is overdue, amber when it is at risk
-(for example due after its version's date, or starting before an issue it follows is done), grey when
-it is closed. The same facts are written out in the table under the chart, so you never need the
-colours to read them.
+The colour of a mark, and a small shape just after it, tell you how the issue stands:
+
+- **Overdue**: red, with a filled triangle.
+- **At risk** (for example due after its version's date, or starting before an issue it follows is
+  done): amber, with a hollow triangle.
+- **Closed**: grey, with a check mark.
+
+The legend under the chart explains every mark and shape. The same facts are written out in the
+table under the chart, so you never need the colours to read them.
 
 - **Links between issues.** When one issue **precedes** another (see [Relations](../issues/relations.md)),
   a line with an arrow runs from the end of the first to the start of the second. When the second
@@ -41,8 +46,9 @@ colours to read them.
 - **Version dates** are dashed vertical lines with the version's name.
 - **Sprints** are shaded bands with the sprint's name.
 
-Point at a mark to see the issue's key, title, dates, status, progress and what puts it at risk.
-Click it to open the issue.
+Point at a mark to see the issue's key, title, dates, status, progress and what puts it at risk;
+<kbd>Esc</kbd> hides it. Click a mark to open the issue, or <kbd>Ctrl</kbd> + click
+(<kbd>Cmd</kbd> + click on a Mac) to open it in a new tab.
 
 Days follow the time zone in your profile, like the [Calendar](../getting-started/calendar.md).
 
@@ -62,7 +68,7 @@ are in date order.
 ## Zooming and moving along the time axis
 
 - **Days**, **Weeks** and **Months** show two weeks, about three months or a year at a time, starting
-  a little before today.
+  a little before today. Changing the grouping or the filters keeps the zoom.
 - The slider under the chart moves and stretches the window: drag it, or drag one of its ends.
 - Over the chart, <kbd>Ctrl</kbd> + mouse wheel zooms, <kbd>Shift</kbd> + mouse wheel moves sideways,
   and dragging the empty part of the chart moves it too. The plain mouse wheel scrolls the page.
@@ -86,8 +92,13 @@ The timeline shows up to 500 issues. When more match, a notice says so and the c
 ## The table under the chart
 
 Under the chart, a table lists the same issues in the same groups and order: key, title, start date,
-due date, and the markers that say what puts an issue at risk. On a tablet or a phone the table comes
-first, and the chart, under it, scrolls sideways inside its own box. Screen readers use the table.
+due date, status, % done, and the markers that say what puts an issue at risk. It also names the
+links: "Follows ACME-12" for an issue that follows another as planned, "Starts before ACME-12 ends"
+when the link is broken. Under the table, **Versions and sprints on the chart** lists the version
+dates and sprint ranges the chart marks.
+
+On a tablet or a phone the table comes first, and the chart, under it, scrolls sideways inside its
+own box. Screen readers use the table.
 
 ## Unscheduled issues
 
