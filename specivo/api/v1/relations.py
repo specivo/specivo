@@ -1,4 +1,4 @@
-"""Relations API — list, create, and delete issue relations."""
+"""Relations API — list, create, change the delay of, and delete issue relations."""
 
 from __future__ import annotations
 
@@ -10,11 +10,13 @@ from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.rate_limit import rate_limit
 from specivo.core.security import get_current_user
 from specivo.models.user import User
-from specivo.schemas.relation import RelationCreate, RelationOut
+from specivo.schemas.relation import RelationCreate, RelationDelayUpdate, RelationOut, RelationUpdateOut
 from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.relation_service import RelationService
+from specivo.services.scheduling_requests import conflicts_out
+from specivo.services.scheduling_service import SchedulingService
 
 router = APIRouter(tags=["relations"])
 _issue_service = IssueService()
@@ -96,6 +98,30 @@ async def create_relation(
         relation_type=relation.relation_type,
         delay=relation.delay,
     )
+
+
+@router.patch("/relations/{relation_id}/", response_model=RelationUpdateOut)
+async def update_relation_delay(
+    relation_id: int,
+    data: RelationDelayUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> RelationUpdateOut:
+    """Change the ``delay`` (days) of a ``precedes`` relation; recorded in both issues' history.
+
+    Who may: as for deleting it (both issues visible, else 404;
+    ``manage_issue_relations`` in the project of either, else 403). Another
+    relation type is 422. Nothing moves; ``schedule_conflicts`` lists what
+    the new delay leaves broken (``POST /scheduling/preview/`` plans the fix).
+    """
+    relation = await _relation_service.update_delay(db, relation_id, data.delay, current_user)
+    issue_from = await _issue_service.get_by_id(db, relation.issue_from_id, user=current_user)
+    conflicts = await SchedulingService().conflicts(db, current_user, [relation.issue_from_id, relation.issue_to_id])
+    row = next(
+        r for r in await _relation_service.list_for_issue(db, issue_from, current_user) if r["id"] == relation.id
+    )
+    await db.commit()  # commit before response to avoid reload race condition
+    return RelationUpdateOut(**row, schedule_conflicts=conflicts_out(conflicts))
 
 
 @router.delete(

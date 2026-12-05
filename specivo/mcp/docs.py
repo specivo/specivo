@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from specivo.mcp.docs_graph import GRAPH_TOOL_SUMMARIES
+from specivo.mcp.docs_issues import ISSUE_WORKFLOWS
 from specivo.mcp.docs_meetings import MEETING_TOOL_SUMMARIES, MEETINGS_PERMISSIONS, MEETINGS_WORKFLOW
 from specivo.mcp.toolsets import ALL, CORE, TOOLSET_SUMMARIES, TOOLSETS, TOOLSETS_PARAM
 
@@ -69,6 +70,7 @@ _TOOL_SUMMARIES: dict[str, str] = {
     "specivo_list_relations": "List relations for an issue",
     "specivo_add_relation": "Create a relation between two issues",
     "specivo_remove_relation": "Remove a relation by ID",
+    "specivo_reschedule": "Change an issue's dates and move its followers: dry run (plan, token), then apply",
     "specivo_log_time": "Log time against a project or issue (people, or agents without a reporter: an estimate)",
     "specivo_timer": "Your own timer: op='get', 'start' (issue_ref), 'stop' (activity, comments) or 'discard'",
     "specivo_agent_session": (
@@ -305,30 +307,7 @@ Agents get no push: ask when you start or resume a session.
   may see), so one call gives the answer and its context. The REST search takes `expand=1` too and
   returns them as `links` on those hits.
 
-### Create an issue
-1. `specivo_list_lookups()` -- get tracker_id, priority_id
-2. `specivo_list_members(project_key)` -- get assigned_to_id
-3. `specivo_create_issue(project_key, tracker_id, subject, ...)`
-
-### Estimates and spent hours
-Issues have three built-in estimates, in decimal hours (1.5 = 1 h 30 min): `estimated_hours`,
-`original_estimate_hours` and `remaining_estimate_hours` on `specivo_create_issue` and
-`specivo_update_issue` (0 clears one; each is set only as given, the original estimate is not
-filled from `estimated_hours`). Use them, never a metadata key, for estimates.
-- `specivo_show_issue` shows the estimates and `Spent hours:` (people's logged time, as the issue
-  page's "Time logged"; not agent-logged entries or measured agent time).
-- `specivo_list_version_issues`, `specivo_list_sprint_issues` (with `fields` default or full) and
-  `specivo_list_issues` end each issue line with `[hours: est 4h, orig 4h, rem 2h, spent 1.5h]` and add
-  a `Hours (N issues): ...` total of the whole listing under the header, so "how many hours is this
-  release" is one call.
-
-### Sub-issues (parent and children)
-- `specivo_create_issue(..., parent_ref="ACME-12")` -- create a child of `ACME-12`
-- `specivo_update_issue(issue_ref, parent_ref="ACME-7")` -- re-parent; `parent_ref=""` makes it top-level;
-  omit `parent_ref` to leave the parent alone
-- `specivo_list_issues(project_key, parent_ref="ACME-12")` -- the direct children
-- Use a parent for "part of" structure, not a `relates` relation. Cycles and the depth limit are refused
-  with an error and nothing changes.
+{ISSUE_WORKFLOWS}
 
 ### Tags
 Tags are flat labels shared by a project's issues and wiki pages; agents and people filter by them.

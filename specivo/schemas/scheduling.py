@@ -1,0 +1,112 @@
+"""Pydantic schemas for the scheduling cascade: preview and apply date changes along ``precedes`` relations.
+
+Dates are plain calendar dates (``2026-12-08``), stored exactly as sent
+whatever the caller's time zone, as for an issue's own ``start_date`` and
+``due_date``. A plan names only issues the caller may see: issues it may not
+see are counted in ``hidden_blocked``, never listed.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
+
+#: Most issues one request may change directly (bulk edits); the cascade itself is capped by the service.
+MAX_CHANGES = 500
+
+ScheduleMode = Literal["push", "shift"]
+
+
+class ScheduleChangeIn(BaseModel):
+    """One requested change: the issue and its new dates. An omitted (or null) date keeps the current one."""
+
+    issue: str = Field(min_length=1, max_length=64, description="Issue display key, e.g. ACME-12.")
+    start_date: date | None = None
+    due_date: date | None = None
+
+    @field_validator("due_date")
+    @classmethod
+    def _not_before_start(cls, value: date | None, info: ValidationInfo) -> date | None:
+        start = info.data.get("start_date")
+        if value is not None and start is not None and value < start:
+            raise ValueError("due_date must not be before start_date")
+        return value
+
+
+class SchedulePreviewIn(BaseModel):
+    """The changes to plan and the mode: ``push`` (followers move only when they would overlap) or ``shift``."""
+
+    changes: list[ScheduleChangeIn] = Field(min_length=1, max_length=MAX_CHANGES)
+    mode: ScheduleMode = "push"
+
+
+class ScheduleApplyIn(SchedulePreviewIn):
+    """The same changes and mode as the preview, with the ``plan_token`` it returned."""
+
+    plan_token: str = Field(min_length=1, max_length=128)
+
+
+class ScheduledMoveOut(BaseModel):
+    """One issue's dates before and after, and why it moves.
+
+    ``because`` is ``requested``, ``follows`` (``because_issue`` and its
+    ``delay``) or ``parent``; ``because_issue`` is null when the caller may
+    not see that issue.
+    """
+
+    issue: str
+    subject: str
+    old_start_date: date | None
+    old_due_date: date | None
+    start_date: date | None
+    due_date: date | None
+    delta_days: int
+    because: str
+    because_issue: str | None = None
+    delay: int | None = None
+
+
+class BlockedIssueOut(BaseModel):
+    """A visible issue the cascade would move but the caller (or the person an agent works for) may not.
+
+    ``reason``: ``not_permitted``, ``workflow_rule`` (``message`` holds the
+    rule's text), ``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``.
+    """
+
+    issue: str
+    subject: str
+    reason: str
+    message: str | None = None
+
+
+class ScheduleConflictOut(BaseModel):
+    """A ``precedes`` constraint the dates break: ``successor`` starts before ``earliest_start``."""
+
+    predecessor: str
+    successor: str
+    delay: int | None
+    earliest_start: date
+    start_date: date
+
+
+class SchedulePlanOut(BaseModel):
+    """What a cascade does (preview) or did (apply).
+
+    ``moves`` lists every issue that is (or was) written, the requested ones
+    first. ``derived`` lists parents whose dates follow from their children
+    (never written directly). ``applicable`` is false while anything is
+    blocked, visible (``blocked``) or not (``hidden_blocked``): apply then
+    answers 403 ``cascade_blocked`` and changes nothing.
+    """
+
+    mode: ScheduleMode
+    applied: bool
+    applicable: bool
+    moves: list[ScheduledMoveOut]
+    derived: list[ScheduledMoveOut]
+    blocked: list[BlockedIssueOut]
+    hidden_blocked: int
+    conflicts_remaining: list[ScheduleConflictOut]
+    plan_token: str

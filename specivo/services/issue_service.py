@@ -28,7 +28,7 @@ from specivo.models.tag import TagLink
 from specivo.models.time_entry import ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.version import Version
-from specivo.schemas.issue import ISSUE_ESTIMATE_FIELDS, IssueCreate, IssueUpdate
+from specivo.schemas.issue import ISSUE_DATE_FIELDS, ISSUE_ESTIMATE_FIELDS, IssueCreate, IssueUpdate
 from specivo.services import acting_principal, agent_write_guard, domain_events, issue_ownership, issue_privacy
 from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_scope import acts_as_admin, project_in_scope, scope_clause
@@ -79,8 +79,6 @@ _UPDATE_LEADING_FIELDS: tuple[str, ...] = (
 )
 #: ... and after them, before the sprint and metadata.
 _UPDATE_TRAILING_FIELDS: tuple[str, ...] = (
-    "start_date",
-    "due_date",
     "done_ratio",
     "is_private",
 )
@@ -124,6 +122,18 @@ def _set_present_fields(issue: Issue, data: IssueUpdate, names: tuple[str, ...])
         value = getattr(data, name)
         if value is not None:
             setattr(issue, name, value)
+
+
+def _apply_dates(issue: Issue, data: IssueUpdate) -> None:
+    """Copy the dates *data* sends onto *issue*; an explicit null clears one, an omitted one stays."""
+    for name in ISSUE_DATE_FIELDS:
+        if name in data.model_fields_set:
+            setattr(issue, name, getattr(data, name))
+
+
+def _dates_or_progress_sent(data: IssueUpdate) -> bool:
+    """Whether *data* sets a value a parent derives from its children (dates, progress, estimated hours)."""
+    return data.done_ratio is not None or bool({"estimated_hours", *ISSUE_DATE_FIELDS} & data.model_fields_set)
 
 
 def _apply_estimates(issue: Issue, data: IssueUpdate) -> None:
@@ -1274,8 +1284,9 @@ class IssueService:
         current version in ``details`` so the client can retry.
 
         Only fields that are not ``None`` in ``data`` are applied, except
-        ``fixed_version_id``, ``sprint_id`` and the three estimates
-        (``ISSUE_ESTIMATE_FIELDS``): an explicit null clears those.
+        ``fixed_version_id``, ``sprint_id``, the three estimates
+        (``ISSUE_ESTIMATE_FIELDS``) and the two dates (``ISSUE_DATE_FIELDS``):
+        an explicit null clears those.
 
         A journal entry is created for every call that changes at least one
         journalized attribute or provides ``notes``.  The journal records
@@ -1295,6 +1306,7 @@ class IssueService:
         # its field, as the queries they run flush what came before.
         _set_present_fields(issue, data, _UPDATE_LEADING_FIELDS)
         await self._apply_category_and_version(session, issue, data)
+        _apply_dates(issue, data)
         _set_present_fields(issue, data, _UPDATE_TRAILING_FIELDS)
         _apply_estimates(issue, data)
         await self._apply_sprint(session, issue, data)
@@ -1408,10 +1420,7 @@ class IssueService:
         """
         old_parent_id = issue.parent_id
         if data.parent_id is None:
-            if (
-                any(field is not None for field in [data.done_ratio, data.start_date, data.due_date])
-                or "estimated_hours" in data.model_fields_set
-            ):
+            if _dates_or_progress_sent(data):
                 # Scalar changes that affect parent derivation
                 await self._nested_set.recalculate_ancestors(session, issue)
             return

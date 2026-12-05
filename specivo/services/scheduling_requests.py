@@ -1,0 +1,132 @@
+"""The REST and MCP surface of the scheduling cascade: requests by issue key in, plans out.
+
+:class:`~specivo.services.scheduling_service.SchedulingService` works on
+issue ids. This module turns the keys a caller names into changes (each
+issue must be visible to the caller, else 404 like any issue route) and a
+:class:`~specivo.services.scheduling_service.Plan` into the response shape,
+adding each listed issue's subject. A plan lists only issues the caller may
+see, so the subjects added are of visible issues only.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import date
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.models.issue import Issue
+from specivo.models.user import User
+from specivo.schemas.scheduling import (
+    BlockedIssueOut,
+    ScheduleConflictOut,
+    ScheduledMoveOut,
+    SchedulePlanOut,
+)
+from specivo.services.scheduling_planner import Change, Mode
+from specivo.services.scheduling_service import Plan, PlannedMove, ScheduleConflict, SchedulingService
+
+_scheduling = SchedulingService()
+
+
+@dataclass(frozen=True, slots=True)
+class RequestedChange:
+    """A change as a caller names it: an issue key and the new dates (None keeps a date)."""
+
+    issue_ref: str
+    start: date | None = None
+    due: date | None = None
+
+
+async def resolve_changes(session: AsyncSession, user: User, requested: Sequence[RequestedChange]) -> list[Change]:
+    """The changes of *requested* by issue id; an issue *user* may not see is 404, as everywhere."""
+    from specivo.services.issue_service import IssueService
+
+    issues = IssueService()
+    out: list[Change] = []
+    for item in requested:
+        issue = await issues.get_by_display_key(session, item.issue_ref.strip(), user=user)
+        out.append(Change(issue.id, item.start, item.due))
+    return out
+
+
+async def preview(session: AsyncSession, user: User, requested: Sequence[RequestedChange], mode: str) -> Plan:
+    """The plan of *requested* for *user*; writes nothing."""
+    return await _scheduling.plan(session, user, await resolve_changes(session, user, requested), Mode(mode))
+
+
+async def apply(
+    session: AsyncSession, user: User, requested: Sequence[RequestedChange], mode: str, plan_token: str
+) -> Plan:
+    """Apply *requested* when the plan still has *plan_token* (409 ``plan_changed`` otherwise); all or nothing."""
+    changes = await resolve_changes(session, user, requested)
+    return await _scheduling.apply(session, user, changes, Mode(mode), plan_token)
+
+
+async def subjects(session: AsyncSession, issue_ids: Iterable[int]) -> dict[int, str]:
+    """The subject of each issue of *issue_ids*, in one query."""
+    ids = set(issue_ids)
+    if not ids:
+        return {}
+    rows = await session.execute(select(Issue.id, Issue.subject).where(Issue.id.in_(ids)))
+    return {issue_id: subject for issue_id, subject in rows.all()}
+
+
+async def plan_out(session: AsyncSession, plan: Plan, *, applied: bool) -> SchedulePlanOut:
+    """*plan* in the response shape, with the subject of every issue it lists (all of them visible)."""
+    names = await subjects(session, listed_ids(plan))
+    return SchedulePlanOut(
+        mode="shift" if plan.mode is Mode.SHIFT else "push",
+        applied=applied,
+        applicable=plan.applicable,
+        moves=[_move_out(m, names) for m in plan.moves],
+        derived=[_move_out(m, names) for m in plan.derived],
+        blocked=[
+            BlockedIssueOut(issue=b.issue_ref, subject=names.get(b.issue_id, ""), reason=b.reason, message=b.message)
+            for b in plan.blocked
+        ],
+        hidden_blocked=plan.hidden_blocked,
+        conflicts_remaining=conflicts_out(plan.conflicts_remaining),
+        plan_token=plan.plan_token,
+    )
+
+
+def listed_ids(plan: Plan) -> set[int]:
+    """The ids of the issues *plan* lists by key: moves, derived parents and visible blocked issues."""
+    return {m.issue_id for m in (*plan.moves, *plan.derived)} | {b.issue_id for b in plan.blocked}
+
+
+def conflicts_out(conflicts: Iterable[ScheduleConflict]) -> list[ScheduleConflictOut]:
+    """Broken ``precedes`` constraints in the response shape."""
+    return [
+        ScheduleConflictOut(
+            predecessor=c.predecessor_ref,
+            successor=c.successor_ref,
+            delay=c.delay,
+            earliest_start=c.earliest_start,
+            start_date=c.start,
+        )
+        for c in conflicts
+    ]
+
+
+async def issue_conflicts(session: AsyncSession, user: User, issue: Issue) -> list[ScheduleConflict]:
+    """The ``precedes`` constraints *issue* breaks now, as predecessor or successor, between issues *user* sees."""
+    return await _scheduling.conflicts(session, user, [issue.id])
+
+
+def _move_out(move: PlannedMove, names: dict[int, str]) -> ScheduledMoveOut:
+    return ScheduledMoveOut(
+        issue=move.issue_ref,
+        subject=names.get(move.issue_id, ""),
+        old_start_date=move.old_start,
+        old_due_date=move.old_due,
+        start_date=move.new_start,
+        due_date=move.new_due,
+        delta_days=move.delta_days,
+        because=move.because,
+        because_issue=move.because_ref,
+        delay=move.delay,
+    )

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.models.issue import Issue
+from specivo.models.journal import RELATION_DELAY_DETAIL
 from specivo.models.provenance import ORIGIN_UNKNOWN
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
@@ -59,6 +60,10 @@ _nested_set = NestedSetService()
 
 def _item(issue_id: int) -> acting_principal.Item:
     return ("issue", issue_id)
+
+
+def _days(delay: int | None) -> str | None:
+    return None if delay is None else str(delay)
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,10 +304,68 @@ class RelationService:
         visible, ``PermissionDeniedError`` when both issues are visible but
         the permission is missing.
         """
+        relation, issue_from, issue_to = await self._load_for_change(
+            session, relation_id, user, via_issue, denied="You do not have permission to delete this relation"
+        )
+        removed = RemovedRelation(issue_from=issue_from, issue_to=issue_to, relation_type=relation.relation_type)
+        await session.delete(relation)
+        await session.flush()
+        logger.info("Deleted relation id=%d by user=%d", relation_id, user.id)
+        await self._record_change(session, user, issue_from, issue_to, relation.relation_type, added=False)
+        return removed
+
+    async def update_delay(
+        self, session: AsyncSession, relation_id: int, delay: int | None, user: User
+    ) -> IssueRelation:
+        """Set the ``delay`` (days) of a ``precedes`` relation and note it in both issues' history.
+
+        Who may: as for :meth:`delete` (both issues visible, else 404;
+        ``manage_issue_relations`` in the project of either, else 403; an
+        agent's person must hold it too). Any other relation type is 422.
+        Nothing moves: a constraint the new delay breaks shows as a schedule
+        conflict (``SchedulingService.conflicts``) until someone reschedules.
+        """
+        relation, issue_from, issue_to = await self._load_for_change(
+            session, relation_id, user, None, denied="You do not have permission to change this relation", lock=True
+        )
+        if relation.relation_type != "precedes":
+            raise ValidationError(message="Only a 'precedes' relation has a delay.", field="delay")
+        old = relation.delay
+        if old == delay:
+            return relation
+        relation.delay = delay
+        await session.flush()
+        logger.info("Changed delay of relation id=%d from %s to %s by user=%d", relation_id, old, delay, user.id)
+        from specivo.services.journal_service import JournalService
+
+        journals = JournalService()
+        for issue, other in ((issue_from, issue_to), (issue_to, issue_from)):
+            await journals.record_relation_detail(
+                session, issue, user, (RELATION_DELAY_DETAIL, other.display_key, _days(old), _days(delay))
+            )
+        return relation
+
+    async def _load_for_change(
+        self,
+        session: AsyncSession,
+        relation_id: int,
+        user: User,
+        via_issue: Issue | None,
+        *,
+        denied: str,
+        lock: bool = False,
+    ) -> tuple[IssueRelation, Issue, Issue]:
+        """The relation *user* may change, with its two issues; 404 when hidden or missing, 403 without the right.
+
+        *user* must see both issues and hold ``manage_issue_relations`` in the
+        project of at least one of them (a relation can be made from either
+        side); an agent's person must hold it there too and see both.
+        """
         from specivo.services.issue_service import IssueService
         from specivo.services.permission_service import check_permission
 
-        result = await session.execute(select(IssueRelation).where(IssueRelation.id == relation_id))
+        stmt = select(IssueRelation).where(IssueRelation.id == relation_id)
+        result = await session.execute(stmt.with_for_update() if lock else stmt)
         relation = result.scalar_one_or_none()
         not_found = NotFoundError(f"Relation {relation_id} not found")
         if relation is None:
@@ -323,7 +386,7 @@ class RelationService:
                 allowed_in = project_id
                 break
         if allowed_in is None:
-            raise PermissionDeniedError("You do not have permission to delete this relation")
+            raise PermissionDeniedError(denied)
         await acting_principal.require(
             session,
             user,
@@ -331,13 +394,7 @@ class RelationService:
             allowed_in,
             [_item(issue_from.id), _item(issue_to.id)],
         )
-
-        removed = RemovedRelation(issue_from=issue_from, issue_to=issue_to, relation_type=relation.relation_type)
-        await session.delete(relation)
-        await session.flush()
-        logger.info("Deleted relation id=%d by user=%d", relation_id, user.id)
-        await self._record_change(session, user, issue_from, issue_to, relation.relation_type, added=False)
-        return removed
+        return relation, issue_from, issue_to
 
     # ------------------------------------------------------------------
     # List

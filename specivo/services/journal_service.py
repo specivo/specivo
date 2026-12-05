@@ -289,14 +289,19 @@ class JournalService:
     ) -> Journal:
         """Record a relation add or remove in the issue journal.
 
-        Parameters
-        ----------
-        relation_type:
-            User-facing relation label (e.g. ``blocks``, ``blocked``).
-        other_issue_key:
-            Display key of the other issue (e.g. ``ACME-45``).
-        added:
-            ``True`` when the relation was created, ``False`` when removed.
+        *relation_type* is the user-facing label (``blocks``, ``blocked``),
+        *other_issue_key* the other issue's display key, *added* False for a removal.
+        """
+        old, new = (None, other_issue_key) if added else (other_issue_key, None)
+        return await self.record_relation_detail(session, issue, user, ("relation", relation_type, old, new))
+
+    async def record_relation_detail(
+        self, session: AsyncSession, issue: Issue, user: User, detail: tuple[str, str, str | None, str | None]
+    ) -> Journal:
+        """A history entry of *issue* by *user* holding one relation *detail*: (property, prop_key, old, new).
+
+        For a relation added or removed (``relation``) and a ``precedes``
+        relation's delay changed (``relation_delay``).
         """
         sequence = await self._next_sequence(session, issue.id)
         journal = Journal(
@@ -310,25 +315,13 @@ class JournalService:
         )
         session.add(journal)
         await session.flush()
-
-        detail = JournalDetail(
-            journal_id=journal.id,
-            property="relation",
-            prop_key=relation_type,
-            old_value=None if added else other_issue_key,
-            new_value=other_issue_key if added else None,
+        prop, prop_key, old_value, new_value = detail
+        session.add(
+            JournalDetail(
+                journal_id=journal.id, property=prop, prop_key=prop_key, old_value=old_value, new_value=new_value
+            )
         )
-        session.add(detail)
-
-        logger.debug(
-            "Recorded relation %s journal %d (seq=%d) for issue %s: %s %s",
-            "add" if added else "remove",
-            journal.id,
-            sequence,
-            issue.display_key,
-            relation_type,
-            other_issue_key,
-        )
+        logger.debug("Recorded %s journal %d (seq=%d) for issue %s", prop, journal.id, sequence, issue.display_key)
         await domain_events.issue_history_added(session, issue, journal, user, "relation")
         return journal
 

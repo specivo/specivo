@@ -139,6 +139,8 @@ _ADDITIVE = (
     "specivo_link_passage",
     "specivo_add_comment",
     "specivo_append_wiki",
+    # dry_run=false moves issues by a plan; a repeat finds the dates changed and is refused (plan_changed).
+    "specivo_reschedule",
     # Search-and-replace of the first occurrence: a repeat can hit the next one.
     "specivo_edit_description",
     "specivo_edit_wiki",

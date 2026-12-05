@@ -250,6 +250,8 @@ async def specivo_issue_development(
         "estimated_hours": "Decimal hours, e.g. 1.5; the same for the other two estimates.",
         "original_estimate_hours": "",
         "remaining_estimate_hours": "",
+        "start_date": "YYYY-MM-DD; due_date too.",
+        "due_date": "",
     },
 )
 async def specivo_create_issue(  # noqa: PLR0913
@@ -316,6 +318,8 @@ async def specivo_create_issue(  # noqa: PLR0913
         float | None,
         Field(description="Remaining estimate in decimal hours; 0 clears it; omit for none.", ge=0),
     ] = None,
+    start_date: Annotated[str | None, Field(description="Start date, ISO YYYY-MM-DD; omit for none.")] = None,
+    due_date: Annotated[str | None, Field(description="Due date, ISO YYYY-MM-DD; omit for none.")] = None,
 ) -> str:
     """Create a new issue in a project.
 
@@ -334,6 +338,8 @@ async def specivo_create_issue(  # noqa: PLR0913
     estimate and Remaining estimate) in decimal hours; never store estimates
     in metadata. Each is set only as given: the original estimate is not
     filled from estimated_hours (the issue page does not do that either).
+    start_date and due_date are plain calendar dates (YYYY-MM-DD), stored as
+    given whatever your time zone.
     """
     async with _get_session_and_user() as (session, user):
         return await _create_issue(
@@ -355,6 +361,8 @@ async def specivo_create_issue(  # noqa: PLR0913
             estimated_hours,
             original_estimate_hours,
             remaining_estimate_hours,
+            start_date=start_date,
+            due_date=due_date,
         )
 
 
@@ -372,6 +380,8 @@ async def specivo_create_issue(  # noqa: PLR0913
         "estimated_hours": "Decimal hours, e.g. 1.5; 0 clears. The same for the other two estimates.",
         "original_estimate_hours": "",
         "remaining_estimate_hours": "",
+        "start_date": "YYYY-MM-DD; '' clears; due_date too.",
+        "due_date": "",
     },
 )
 async def specivo_update_issue(  # noqa: PLR0913
@@ -408,6 +418,10 @@ async def specivo_update_issue(  # noqa: PLR0913
         float | None,
         Field(description="Remaining estimate in decimal hours; 0 clears it; omit to keep.", ge=0),
     ] = None,
+    start_date: Annotated[
+        str | None, Field(description="Start date, ISO YYYY-MM-DD; '' clears it; omit to keep.")
+    ] = None,
+    due_date: Annotated[str | None, Field(description="Due date, ISO YYYY-MM-DD; '' clears it; omit to keep.")] = None,
 ) -> str:
     """Update an issue. Lock version is handled automatically.
 
@@ -426,6 +440,10 @@ async def specivo_update_issue(  # noqa: PLR0913
     estimate stored as 0 (from the issue page) is shown as 0h. Each changes
     only when given (the original estimate is never filled from
     estimated_hours), and every change is recorded in the issue's history.
+    start_date and due_date change only this issue (plain calendar dates,
+    '' clears one). When its new dates break a "precedes" relation the
+    answer has a "Schedule conflicts:" line; move the followers with
+    specivo_reschedule.
     """
     async with _get_session_and_user() as (session, user):
         return await _update_issue(
@@ -445,6 +463,8 @@ async def specivo_update_issue(  # noqa: PLR0913
             estimated_hours,
             original_estimate_hours,
             remaining_estimate_hours,
+            start_date=start_date,
+            due_date=due_date,
         )
 
 

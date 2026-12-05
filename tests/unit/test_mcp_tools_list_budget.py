@@ -26,9 +26,9 @@ from specivo.mcp.toolsets import CORE, TOOLSETS, mcp_toolsets_var, tools_in
 pytestmark = pytest.mark.unit
 
 #: Characters of the tools/list JSON for the default connection (core).
-CORE_BUDGET = 35_900
+CORE_BUDGET = 37_200
 #: Characters of the tools/list JSON with ?toolsets=all.
-ALL_BUDGET = 87_500
+ALL_BUDGET = 88_800
 
 
 async def _listed(toolsets: frozenset[str] | None) -> list[dict[str, Any]]:

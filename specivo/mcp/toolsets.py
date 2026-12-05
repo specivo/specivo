@@ -88,6 +88,7 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_list_relations",
         "specivo_add_relation",
         "specivo_remove_relation",
+        "specivo_reschedule",
         # Wiki
         "specivo_list_wiki_pages",
         "specivo_read_wiki",

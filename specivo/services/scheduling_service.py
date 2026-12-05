@@ -49,7 +49,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
-from specivo.core.exceptions import AppError, NotFoundError, ValidationError
+from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
 from specivo.models.journal import SCHEDULE_DETAIL, Journal, JournalDetail
@@ -344,14 +344,25 @@ class _Access:
     async def sees(self, issue: Issue) -> bool:
         """Whether the actor, and the person acted for, may see *issue*."""
         for user in self._people():
-            key = (user.id, issue.id)
-            if key not in self._visible:
-                from specivo.services.issue_service import IssueService
-
-                self._visible[key] = await IssueService().is_visible(self.session, issue, user)
-            if not self._visible[key]:
+            if not await self._user_sees(user, issue):
                 return False
         return True
+
+    async def actor_sees(self, issue: Issue) -> bool:
+        """Whether the actor itself may see *issue* (the person acted for is not asked)."""
+        return await self._user_sees(self.actor, issue)
+
+    async def _user_sees(self, user: User, issue: Issue) -> bool:
+        key = (user.id, issue.id)
+        if key not in self._visible:
+            from specivo.services.issue_service import IssueService
+
+            self._visible[key] = await IssueService().is_visible(self.session, issue, user)
+        return self._visible[key]
+
+    async def actor_may_edit(self, project_id: int) -> bool:
+        """Whether the actor itself holds ``edit_issues`` in *project_id*."""
+        return await self._may_edit(self.actor, project_id)
 
     async def _may_edit(self, user: User, project_id: int) -> bool:
         key = (user.id, project_id)
@@ -483,16 +494,34 @@ class SchedulingService:
 
     @staticmethod
     async def _check_requested(session: AsyncSession, access: _Access, changes: Sequence[Change]) -> None:
-        """Every requested issue exists and the caller may see it (404 otherwise); each is requested once."""
+        """Every requested issue exists, is requested once, and the caller may see and edit it.
+
+        404 for an issue the actor may not see; 403 ``permission_denied``
+        without ``edit_issues`` on it; for an agent working for a person, the
+        person must see it and hold ``edit_issues`` too (403
+        ``on_behalf_of_not_permitted``, audited); 422 when the dates the
+        issue would end up with have the start after the due date.
+        """
         if not changes:
             raise ValidationError(_("No change was requested."), field="changes")
         ids = [c.issue_id for c in changes]
         if len(set(ids)) != len(ids):
             raise ValidationError(_("An issue is requested more than once."), field="changes")
-        for issue_id in ids:
-            issue = await session.get(Issue, issue_id)
-            if issue is None or not await access.sees(issue):
+        for index, change in enumerate(changes):
+            issue = await session.get(Issue, change.issue_id)
+            if issue is None or not await access.actor_sees(issue):
                 raise NotFoundError(_("Issue not found"))
+            if not await access.actor_may_edit(issue.project_id):
+                raise PermissionDeniedError(_("You do not have permission to edit issues in this project"))
+            await acting_principal.require(
+                session,
+                access.actor,
+                Permission.EDIT_ISSUES,
+                issue.project_id,
+                [("issue", issue.id)],
+                check_actor=False,
+            )
+            _check_order(issue, change, index)
 
     @staticmethod
     async def _load_locked(session: AsyncSession, seed_ids: list[int]) -> _Loaded:
@@ -661,6 +690,14 @@ class SchedulingService:
             project_id=first.project_id if first is not None else None,
             details=details,
         )
+
+
+def _check_order(issue: Issue, change: Change, index: int) -> None:
+    """Refuse a requested change that leaves *issue* starting after it is due (422, the start date named)."""
+    start = change.start if change.start is not None else issue.start_date
+    due = change.due if change.due is not None else issue.due_date
+    if start is not None and due is not None and start > due:
+        raise ValidationError(_("The start date would be after the due date."), field=f"changes.{index}.start_date")
 
 
 def _reason_detail(journal: Journal | None, move: PlannedMove) -> JournalDetail | None:

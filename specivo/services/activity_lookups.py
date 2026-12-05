@@ -47,6 +47,7 @@ from specivo.models.journal import (
     ATTACHMENT_DETAIL,
     CF_USER,
     CF_VERSION,
+    RELATION_DELAY_DETAIL,
     SCHEDULE_DETAIL,
     SPRINT_DETAIL,
     Journal,
@@ -111,8 +112,15 @@ def is_parent_change(detail: JournalDetail) -> bool:
 
 
 def names_an_issue(detail: JournalDetail) -> bool:
-    """Whether *detail* names another issue by key: a parent or a relation change."""
-    return detail.property == "relation" or is_parent_change(detail)
+    """Whether *detail* names another issue by key: a parent, relation or relation delay change."""
+    return detail.property in ("relation", RELATION_DELAY_DETAIL) or is_parent_change(detail)
+
+
+def _issue_keys_of(detail: JournalDetail) -> tuple[str | None, ...]:
+    """The fields of *detail* that may hold another issue's key (a delay change keeps it in ``prop_key``)."""
+    if detail.property == RELATION_DELAY_DETAIL:
+        return (detail.prop_key,)
+    return (detail.old_value, detail.new_value)
 
 
 def _keys_an_issue(detail: JournalDetail) -> bool:
@@ -205,7 +213,7 @@ class ActivityLookups(dict[str, dict[str, str]]):
         if anonymous:
             return True
         hidden = self.get(HIDDEN_PARENTS)
-        return hidden is None or detail.old_value in hidden or detail.new_value in hidden
+        return hidden is None or any(value in hidden for value in _issue_keys_of(detail))
 
 
 def referenced_ids(journals: Iterable[Journal]) -> dict[str, set[int]]:
@@ -386,7 +394,7 @@ async def _hidden_parents(db: AsyncSession, user: User, journals: Iterable[Journ
         for detail in journal.details:
             if not _keys_an_issue(detail):
                 continue
-            for value in (detail.old_value, detail.new_value):
+            for value in _issue_keys_of(detail):
                 match = _ISSUE_KEY.match(value or "")
                 if match:
                     keys.setdefault((match[1].upper(), int(match[2])), set()).add(str(value))

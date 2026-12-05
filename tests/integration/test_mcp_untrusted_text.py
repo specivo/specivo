@@ -285,6 +285,8 @@ def _read_calls() -> list[tuple[str, dict[str, Any], bool]]:
         ("specivo_issue_development", {"issue_ref": f"{KEY}-1"}, False),
         ("specivo_list_comments", {"issue_ref": f"{KEY}-1", "include_changes": True}, True),
         ("specivo_list_relations", {"issue_ref": f"{KEY}-1"}, False),
+        # A dry run: each move names its issue's subject on one line.
+        ("specivo_reschedule", {"issue_ref": f"{KEY}-2", "due_date": "2026-12-08"}, False),
         ("specivo_list_wiki_pages", {"project_key": KEY}, False),
         ("specivo_read_wiki", {"project_key": KEY, "slug": "_SLUG_"}, True),
         ("specivo_read_wiki_section", {"project_key": KEY, "slug": "_SLUG_", "heading": "Intro"}, True),
