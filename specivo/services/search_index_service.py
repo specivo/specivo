@@ -27,7 +27,9 @@ pipeline uses it and indexes everything once at the end.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from operator import attrgetter
 from typing import Any, cast
 
 from sqlalchemy import Table, and_, delete, event, insert, inspect, literal, or_, select, update
@@ -410,73 +412,102 @@ def _changed(obj: object, attrs: tuple[str, ...]) -> bool:
     return any(state.attrs[name].history.has_changes() for name in attrs)
 
 
-def _collect(  # noqa: C901, PLR0912
-    session: Session,
-) -> tuple[set[SourceKey], list[tuple[int, int]], list[tuple[int, int]], set[int]]:
+@dataclass(slots=True)
+class _Collected:
+    """What one flush changed for search: the sources to sync, and the follow-ups some changes need."""
+
+    keys: set[SourceKey] = field(default_factory=set)
+    rescopes: list[tuple[int, int]] = field(default_factory=list)
+    deleted_issues: list[tuple[int, int]] = field(default_factory=list)
+    trashed_pages: set[int] = field(default_factory=set)
+
+
+def _issue_dirty(obj: Issue, out: _Collected) -> None:
+    if _changed(obj, ("project_id",)):
+        out.rescopes.append((obj.id, obj.project_id))
+
+
+def _issue_deleted(obj: Issue, out: _Collected) -> None:
+    out.deleted_issues.append((obj.id, obj.project_id))
+
+
+def _page_dirty(obj: WikiPage, out: _Collected) -> None:
+    if _changed(obj, ("deleted_at",)):
+        out.trashed_pages.add(obj.id)
+
+
+def _page_deleted(obj: WikiPage, out: _Collected) -> None:
+    out.trashed_pages.add(obj.id)
+
+
+@dataclass(frozen=True, slots=True)
+class _Tracked:
+    """How the rows of one model feed one source type.
+
+    ``entity`` gives the source's entity id from the row; ``attrs`` are the
+    attributes whose change rewrites the source's chunks (a new or deleted row
+    always does); ``on_dirty`` / ``on_deleted`` record the follow-ups of a
+    change that does (a moved issue, a page into or out of the trash).
+    """
+
+    source_type: str
+    attrs: tuple[str, ...]
+    entity: Callable[[Any], int] = attrgetter("id")
+    on_dirty: Callable[[Any, _Collected], None] | None = None
+    on_deleted: Callable[[Any, _Collected], None] | None = None
+
+
+#: The models whose rows are search sources (or hold a source's text), and how.
+_TRACKED: dict[type, _Tracked] = {
+    Issue: _Tracked(_ISSUE, ("project_id", *_ISSUE_ATTRS), on_dirty=_issue_dirty, on_deleted=_issue_deleted),
+    Journal: _Tracked(_JOURNAL, _JOURNAL_ATTRS),
+    WikiContent: _Tracked(_WIKI_PAGE, ("text", "page_id"), entity=attrgetter("page_id")),
+    WikiPage: _Tracked(_WIKI_PAGE, _WIKI_PAGE_ATTRS, on_dirty=_page_dirty, on_deleted=_page_deleted),
+    Attachment: _Tracked(_ATTACHMENT, _ATTACHMENT_ATTRS),
+}
+
+
+def _tracked(obj: object) -> _Tracked | None:
+    for cls in type(obj).__mro__:
+        tracked = _TRACKED.get(cls)
+        if tracked is not None:
+            return tracked
+    return None
+
+
+def _collect(session: Session) -> _Collected:
     """Find the sources a flush touched, from the session's pre-flush state.
 
-    Also returns the wiki pages moved to or from the trash, or deleted, whose
-    attachments must follow them in or out of search.
+    Also returns the issues moved or deleted, and the wiki pages moved to or
+    from the trash, or deleted, whose comments and attachments must follow.
     """
-    keys: set[SourceKey] = set()
-    rescopes: list[tuple[int, int]] = []
-    deleted_issues: list[tuple[int, int]] = []
-    trashed_pages: set[int] = set()
-
+    out = _Collected()
     for obj in session.new:
-        if isinstance(obj, Issue):
-            keys.add((_ISSUE, obj.id))
-        elif isinstance(obj, Journal):
-            keys.add((_JOURNAL, obj.id))
-        elif isinstance(obj, WikiContent):
-            keys.add((_WIKI_PAGE, obj.page_id))
-        elif isinstance(obj, WikiPage):
-            keys.add((_WIKI_PAGE, obj.id))
-        elif isinstance(obj, Attachment):
-            keys.add((_ATTACHMENT, obj.id))
-
+        tracked = _tracked(obj)
+        if tracked is not None:
+            out.keys.add((tracked.source_type, tracked.entity(obj)))
     for obj in session.dirty:
-        if isinstance(obj, Issue):
-            if _changed(obj, ("project_id",)):
-                keys.add((_ISSUE, obj.id))
-                rescopes.append((obj.id, obj.project_id))
-            elif _changed(obj, _ISSUE_ATTRS):
-                keys.add((_ISSUE, obj.id))
-        elif isinstance(obj, Journal) and _changed(obj, _JOURNAL_ATTRS):
-            keys.add((_JOURNAL, obj.id))
-        elif isinstance(obj, WikiContent) and _changed(obj, ("text", "page_id")):
-            keys.add((_WIKI_PAGE, obj.page_id))
-        elif isinstance(obj, WikiPage) and _changed(obj, _WIKI_PAGE_ATTRS):
-            keys.add((_WIKI_PAGE, obj.id))
-            if _changed(obj, ("deleted_at",)):
-                trashed_pages.add(obj.id)
-        elif isinstance(obj, Attachment) and _changed(obj, _ATTACHMENT_ATTRS):
-            keys.add((_ATTACHMENT, obj.id))
-
+        tracked = _tracked(obj)
+        if tracked is not None and _changed(obj, tracked.attrs):
+            out.keys.add((tracked.source_type, tracked.entity(obj)))
+            if tracked.on_dirty is not None:
+                tracked.on_dirty(obj, out)
     for obj in session.deleted:
-        if isinstance(obj, Issue):
-            keys.add((_ISSUE, obj.id))
-            deleted_issues.append((obj.id, obj.project_id))
-        elif isinstance(obj, Journal):
-            keys.add((_JOURNAL, obj.id))
-        elif isinstance(obj, WikiContent):
-            keys.add((_WIKI_PAGE, obj.page_id))
-        elif isinstance(obj, WikiPage):
-            keys.add((_WIKI_PAGE, obj.id))
-            trashed_pages.add(obj.id)
-        elif isinstance(obj, Attachment):
-            keys.add((_ATTACHMENT, obj.id))
-
-    return keys, rescopes, deleted_issues, trashed_pages
+        tracked = _tracked(obj)
+        if tracked is not None:
+            out.keys.add((tracked.source_type, tracked.entity(obj)))
+            if tracked.on_deleted is not None:
+                tracked.on_deleted(obj, out)
+    return out
 
 
 @event.listens_for(Session, "after_flush")
 def _after_flush(session: Session, _flush_context: Any) -> None:
     if session.info.get(DEFER_KEY):
         return
-    keys, rescopes, deleted_issues, trashed_pages = _collect(session)
-    if keys:
-        _sync_in_session(session, keys, rescopes, deleted_issues, trashed_pages)
+    found = _collect(session)
+    if found.keys:
+        _sync_in_session(session, found.keys, found.rescopes, found.deleted_issues, found.trashed_pages)
 
 
 @event.listens_for(Session, "after_commit")
