@@ -58,7 +58,7 @@ let themeWatchers = false;
 
 /** The category of a node: its colour and legend entry. */
 export function nodeCategory(type) {
-    if (type === 'issue' || type === 'wiki_page' || type === 'attachment' || type === 'broken') return type;
+    if (['issue', 'wiki_page', 'attachment', 'decision', 'broken'].includes(type)) return type;
     if (type === 'commit' || type === 'pull_request') return 'development';
     if (HUB_TYPES.has(type)) return 'hub';
     return 'development';
@@ -292,6 +292,7 @@ export function readTheme(el) {
             wiki_page: cssVar(style, '--sp-graph-wiki', '#16A34A'),
             development: cssVar(style, '--sp-graph-development', '#7C3AED'),
             attachment: cssVar(style, '--sp-graph-attachment', '#0891B2'),
+            decision: cssVar(style, '--sp-graph-decision', '#DB2777'),
             hub: cssVar(style, '--sp-graph-hub', '#c49a3c'),
             broken: cssVar(style, '--sp-graph-broken', '#DC2626'),
         },

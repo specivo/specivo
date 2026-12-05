@@ -7,6 +7,7 @@
   --sp-graph-wiki: var(--sp-chart-3, #16A34A);
   --sp-graph-development: var(--sp-chart-4, #7C3AED);
   --sp-graph-attachment: var(--sp-chart-6, #0891B2);
+  --sp-graph-decision: var(--sp-chart-7, #DB2777);
   --sp-graph-hub: var(--sp-chart-1, #c49a3c);
   --sp-graph-broken: var(--sp-danger, #DC2626);
   --sp-graph-edge: var(--sp-border-strong, #b8b5ad);
@@ -155,6 +156,7 @@
 .sp-graph-swatch--wiki_page { background: var(--sp-graph-wiki); }
 .sp-graph-swatch--development { background: var(--sp-graph-development); }
 .sp-graph-swatch--attachment { background: var(--sp-graph-attachment); }
+.sp-graph-swatch--decision { background: var(--sp-graph-decision); }
 .sp-graph-swatch--hub { background: var(--sp-graph-hub); border-radius: 1px; transform: rotate(45deg) scale(0.8); }
 .sp-graph-swatch--broken { background: var(--sp-graph-broken); }
 .sp-graph-swatch--suggested {
@@ -209,6 +211,7 @@
 .sp-graph-item-type--issue::before { background: var(--sp-graph-issue); }
 .sp-graph-item-type--wiki_page::before { background: var(--sp-graph-wiki); }
 .sp-graph-item-type--attachment::before { background: var(--sp-graph-attachment); }
+.sp-graph-item-type--decision::before { background: var(--sp-graph-decision); }
 .sp-graph-item-type--hub::before { background: var(--sp-graph-hub); border-radius: 1px; }
 .sp-graph-item-type--broken::before { background: var(--sp-graph-broken); }
 .sp-graph-item-name { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; color: var(--sp-text-primary); }
