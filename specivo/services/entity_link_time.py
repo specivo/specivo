@@ -21,7 +21,9 @@ has one:
   ``commits`` metadata: the newest metadata change that added the value,
   else the issue's ``created_at``;
 - a wiki page's parent: the child page's ``created_at`` (pages keep no
-  history of their parent).
+  history of their parent);
+- the decision edges carry their time from their own read
+  (``entity_link_decisions``).
 
 Only changes recorded in history entries that are not private are read.
 Each family is read in one batched query for all the edges of a hop, never

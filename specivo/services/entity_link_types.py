@@ -11,11 +11,12 @@ other node is an *item*, and each item type has exactly one handler here:
 - ``meeting``: a leaf too; its refs (``meeting:ACME/12``, with a passage
   anchor ``meeting:ACME/12#p41``) are part of the grammar, and its
   visibility is the meetings' one rule (``meeting_visibility``).
-- ``decision``: a leaf too, for now (``decision:ACME/12``): its refs are part
-  of the grammar, its visibility is the decision log's read rule
-  (``decision_access``: ``view_issues`` or ``view_wiki`` in its project), and
-  it describes itself with its title and status. The edges that reach it come
-  with the decision graph.
+- ``decision``: a decision of the decision log (``decision:ACME/12``). Its
+  visibility is the decision log's read rule (``decision_access``:
+  ``view_issues`` or ``view_wiki`` in its project), it describes itself with
+  its title and status, it can be a root, a walk reads it again on the next
+  hop and a path steps through it (``issue -> decision -> page``). Its edges
+  are ``entity_link_decisions``; search returns it as ``decision``.
 
 The ref grammar
 ---------------
@@ -567,6 +568,9 @@ class DecisionType(ItemType):
 
     name = DECISION
     scheme = "decision"
+    expands = True
+    rootable = True
+    search_result_type = "decision"
 
     @override
     def _parse_rest(self, rest: str) -> tuple[str, int]:
@@ -581,6 +585,20 @@ class DecisionType(ItemType):
     @override
     def format_body(self, project_key: str | None, key: Any) -> str:
         return f"{(project_key or '').upper()}/{key}"
+
+    @override
+    async def resolve(self, session: AsyncSession, user: User, ref: str, parsed: Any) -> NodeKey:
+        """The decision, if *user* may read its project's decisions; a hidden project is the missing one's 404."""
+        from specivo.services.decision_access import decision_not_found, project_for_reader
+
+        project_key, number = parsed
+        project = await project_for_reader(session, user, project_key)
+        decision_id = await session.scalar(
+            select(Decision.id).where(Decision.project_id == project.id, Decision.number == number)
+        )
+        if decision_id is None:
+            raise decision_not_found()
+        return (DECISION, decision_id)
 
     @override
     async def load_visible(self, reader: VisibilityReader, ids: set[Any]) -> set[Any]:

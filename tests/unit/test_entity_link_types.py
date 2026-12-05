@@ -28,8 +28,8 @@ def test_registry_holds_every_item_type_once_and_no_hub():
     assert list(ITEM_TYPES) == [ISSUE, WIKI_PAGE, ATTACHMENT, COMMIT, PULL_REQUEST, MEETING, DECISION]
     assert all(handler.name == name for name, handler in ITEM_TYPES.items())
     assert not set(ITEM_TYPES) & HUB_TYPES
-    assert EXPANDING_TYPES == {ISSUE, WIKI_PAGE}
-    assert [name for name, handler in ITEM_TYPES.items() if handler.rootable] == [ISSUE, WIKI_PAGE]
+    assert EXPANDING_TYPES == {ISSUE, WIKI_PAGE, DECISION}
+    assert [name for name, handler in ITEM_TYPES.items() if handler.rootable] == [ISSUE, WIKI_PAGE, DECISION]
 
 
 def test_unknown_type_is_a_not_found_error():
@@ -45,6 +45,7 @@ def test_search_hits_map_to_node_types():
     assert item_type_of_search_hit("wiki") == WIKI_PAGE
     assert item_type_of_search_hit("wiki_page") is None
     assert item_type_of_search_hit("attachment") is None
+    assert item_type_of_search_hit("decision") == DECISION
 
 
 @pytest.mark.parametrize(

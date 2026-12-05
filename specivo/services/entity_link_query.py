@@ -19,9 +19,10 @@ still allowed, plus one member query for each of at most
 When a capped read may have left a path out, the answer is
 ``budget_exhausted``, never "no path".
 
-- It steps through issues and wiki pages over text links, relations and
-  parent/child (or over the kinds ``types`` names). Attachments, commits and
-  pull requests are dead ends and are never followed.
+- It steps through issues, wiki pages and decisions over text links,
+  relations, parent/child and the decision edges (``decision_link``,
+  ``decided_in``, ``supersedes``), or over the kinds ``types`` names.
+  Attachments, commits and pull requests are dead ends and are never followed.
 - Hubs (tag, component, metadata value, version, sprint, user) join so much
   that they would make most paths trivial: a hub is stepped through only when
   ``types`` names its edge kind. A hub may always be either end.
@@ -88,6 +89,7 @@ from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.models.wiki import WikiPage
+from specivo.services.entity_link_decisions import DECISION_KINDS
 from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode, NodeKey, _RawEdge
 from specivo.services.entity_link_nodes import (
     COMPONENT_KEY,
@@ -119,8 +121,8 @@ from specivo.services.entity_link_service import (
 from specivo.services.entity_link_types import EXPANDING_TYPES, ISSUE, WIKI_PAGE, item_type_of_search_hit
 from specivo.services.link_provenance import check_origins, confirmed_filter_value, filter_edges
 
-# What a path follows when ``types`` is not given: links between items, no hubs.
-PATH_KINDS = STORED_LINK_KINDS | {KIND_RELATION, KIND_PARENT, KIND_CHILD}
+# What a path follows when ``types`` is not given: links between items (decisions included), no hubs.
+PATH_KINDS = STORED_LINK_KINDS | {KIND_RELATION, KIND_PARENT, KIND_CHILD} | DECISION_KINDS
 NO_PATH = "no_path_within_4_hops"
 BUDGET_EXHAUSTED = "budget_exhausted"
 
@@ -172,7 +174,7 @@ def path_kinds(types: Iterable[str] | None) -> tuple[frozenset[str], frozenset[s
     walk = explicit & (PATH_KINDS | HUB_KINDS)
     if not walk:
         raise ValueError(
-            "A path follows only text links, relations, parent/child and hub kinds; "
+            "A path follows only text links, relations, parent/child, decision edges and hub kinds; "
             f"types names none of them: {', '.join(sorted(explicit))}"
         )
     return walk, walk & HUB_KINDS
@@ -307,11 +309,18 @@ class _PathSearch:
         issues = {n[1] for n in frontier if n[0] == ISSUE}
         pages = {n[1] for n in frontier if n[0] == WIKI_PAGE}
         edges = await item_edges(self.session, issues, pages, self.kinds, cap)
+        edges.extend(await self._decision_edges(frontier, cap))
         edges.extend(await self._hub_edges(issues, pages, cap))
         edges.extend(await self._member_edges([n for n in frontier if n[0] in HUB_TYPES], budget))
         self.partial = self.partial or cap.hit
         # A path runs over links, never over suggestions (low-confidence concept mentions).
         return [e for e in edges if not e.suggested]
+
+    async def _decision_edges(self, frontier: Sequence[NodeKey], cap: _RowCap) -> list[_RawEdge]:
+        """Decision edges, either direction: visibility and the window in SQL, before the row cap."""
+        edges, hit = await self.reader.decisions.edges(frontier, "both", self.kinds, cap.limit)
+        cap.hit = cap.hit or hit
+        return edges
 
     async def _hub_edges(self, issues: set[int], pages: set[int], cap: _RowCap) -> list[_RawEdge]:
         """The edges from the frontier's items to the hubs the search reads: fields, tags, concepts, people."""
@@ -717,8 +726,11 @@ async def _apply_node_filter(
 
 
 def _with_joined_nodes(graph: LinkGraph, kept: set[str]) -> set[str]:
-    """*kept* plus the nodes that are neither issues nor pages and have an edge to one of *kept*."""
-    items = {ref for ref, key in graph.keys.items() if key[0] in EXPANDING_TYPES}
+    """*kept* plus the nodes that are neither issues nor pages and have an edge to one of *kept*.
+
+    Decisions are kept as such joined nodes: an issue filter says nothing about them.
+    """
+    items = {ref for ref, key in graph.keys.items() if key[0] in (ISSUE, WIKI_PAGE)}
     joined = set(kept)
     for edge in graph.edges:
         if edge.broken:
@@ -747,7 +759,7 @@ def cap_nodes(graph: LinkGraph, limit: int) -> LinkGraph:
 
 
 async def expand_hits(session: AsyncSession, user: User, hits: Sequence[Any]) -> dict[int, LinkGraph]:
-    """The one-hop neighbours of the first ``SEARCH_EXPAND_HITS`` issue and wiki-page *hits*, by hit index.
+    """The one-hop neighbours of the first ``SEARCH_EXPAND_HITS`` issue, wiki-page and decision *hits*, by hit index.
 
     *hits* are search results (``result_type``, ``id``) the user may see.
     Each is read over ``AGENT_DEFAULT_KINDS`` (no attachments; hubs are

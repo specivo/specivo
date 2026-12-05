@@ -58,7 +58,7 @@ let themeWatchers = false;
 
 /** The category of a node: its colour and legend entry. */
 export function nodeCategory(type) {
-    if (type === 'issue' || type === 'wiki_page' || type === 'attachment' || type === 'broken') return type;
+    if (['issue', 'wiki_page', 'attachment', 'decision', 'broken'].includes(type)) return type;
     if (type === 'commit' || type === 'pull_request') return 'development';
     if (HUB_TYPES.has(type)) return 'hub';
     return 'development';
@@ -102,7 +102,9 @@ export function nodeLabel(node) {
 }
 
 function edgeKey(edge) {
-    return [edge.source, edge.target, edge.kind, edge.via || '', edge.relation_type || ''].join('\u0000');
+    // An edge with an id is its own row: two decision links of different types to one item stay apart.
+    if (edge.id) return `id\u0000${edge.id}`;
+    return [edge.source, edge.target, edge.kind, edge.via || '', edge.relation_type || '', edge.label || ''].join('\u0000');
 }
 
 /** Fill a message's %(name)s placeholders. */
@@ -292,6 +294,7 @@ export function readTheme(el) {
             wiki_page: cssVar(style, '--sp-graph-wiki', '#16A34A'),
             development: cssVar(style, '--sp-graph-development', '#7C3AED'),
             attachment: cssVar(style, '--sp-graph-attachment', '#0891B2'),
+            decision: cssVar(style, '--sp-graph-decision', '#DB2777'),
             hub: cssVar(style, '--sp-graph-hub', '#c49a3c'),
             broken: cssVar(style, '--sp-graph-broken', '#DC2626'),
         },

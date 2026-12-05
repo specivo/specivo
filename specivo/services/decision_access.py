@@ -67,12 +67,11 @@ async def readable_project_ids(session: AsyncSession, reader: User, projects: It
     return readable
 
 
-async def readable_among(session: AsyncSession, reader: User, project_ids: set[int]) -> set[int]:
-    """Which of *project_ids* have decisions *reader* may read, at a cost that does not tell hidden from missing.
+async def candidate_projects(session: AsyncSession, reader: User) -> list[Project]:
+    """The projects *reader* could read anything in: all of them for an administrator, else theirs and the public ones.
 
-    A non-administrator is checked over its own and the public projects, not
-    over *project_ids* (as ``ref_resolution.readable_wiki_projects`` does), so a
-    hidden project's id costs what an unknown one does.
+    Read without naming any project, so what it costs never tells a hidden
+    project from a missing one; :func:`readable_project_ids` then decides.
     """
     from sqlalchemy import or_, select
 
@@ -80,12 +79,29 @@ async def readable_among(session: AsyncSession, reader: User, project_ids: set[i
     from specivo.services.api_key_scope import acts_as_admin
     from specivo.services.permission_service import user_memberships
 
-    if acts_as_admin(reader):
-        candidates = select(Project).where(Project.id.in_(project_ids))
-    else:
+    candidates = select(Project)
+    if not acts_as_admin(reader):
         member_ids = set(await user_memberships(session, reader))
-        candidates = select(Project).where(or_(Project.id.in_(member_ids), Project.is_public.is_(True)))
-    projects = list((await session.execute(candidates)).scalars())
+        candidates = candidates.where(or_(Project.id.in_(member_ids), Project.is_public.is_(True)))
+    return list((await session.execute(candidates)).scalars())
+
+
+async def readable_among(session: AsyncSession, reader: User, project_ids: set[int]) -> set[int]:
+    """Which of *project_ids* have decisions *reader* may read, at a cost that does not tell hidden from missing.
+
+    A non-administrator is checked over its own and the public projects, not
+    over *project_ids* (as ``ref_resolution.readable_wiki_projects`` does), so a
+    hidden project's id costs what an unknown one does.
+    """
+    from sqlalchemy import select
+
+    from specivo.models.project import Project
+    from specivo.services.api_key_scope import acts_as_admin
+
+    if acts_as_admin(reader):
+        projects = list((await session.execute(select(Project).where(Project.id.in_(project_ids)))).scalars())
+    else:
+        projects = await candidate_projects(session, reader)
     return await readable_project_ids(session, reader, projects) & project_ids
 
 

@@ -16,8 +16,8 @@ from specivo.mcp.untrusted import UserText
     user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_search"],
     summary=(
-        "Search issues, comments and wiki pages (hybrid full-text + semantic by default). An issue key such as ACME-42 "
-        "finds the issue first. expand=1 adds each top hit's links."
+        "Search issues, comments, wiki pages and decisions (hybrid full-text + semantic by default). An issue key "
+        "such as ACME-42 finds the issue first. expand=1 adds each top hit's links."
     ),
     params={
         "project_key": "Limit to this project, e.g. ACME.",
@@ -30,7 +30,8 @@ async def specivo_search(
     query: Annotated[str, Field(description="Search query.")],
     project_key: Annotated[str | None, Field(description="Limit to this project. Uppercase, e.g. ACME.")] = None,
     scope: Annotated[
-        Literal["all", "issues", "wiki", "comments", "attachments"], Field(description="'all', 'issues', or 'wiki'.")
+        Literal["all", "issues", "wiki", "comments", "attachments", "decisions"],
+        Field(description="'all' or one type: 'issues', 'wiki', 'comments', 'attachments', 'decisions'."),
     ] = "all",
     limit: Annotated[int, Field(description="Max results to return (1-50).", ge=1, le=50)] = 10,
     mode: Annotated[
@@ -57,7 +58,7 @@ async def specivo_search(
         ),
     ] = 0,
 ) -> str:
-    """Search across issues and wiki pages.
+    """Search across issues, comments, wiki pages, attachments and decisions.
 
     Defaults to hybrid search, which fuses full-text (tsvector) and semantic
     (pgvector) results via reciprocal-rank fusion — best general-purpose recall.
@@ -66,7 +67,9 @@ async def specivo_search(
     itself is listed first (also under a reference it had before a move), and
     issues, comments and wiki pages mentioning it follow.
 
-    Returns results with type, title, subtitle, and snippet.
+    Returns results with type, title, subtitle, and snippet; a decision hit is
+    ``decision:KEY/N``, its title and its status. scope='decisions' finds
+    decisions only.
     Use project_key to narrow results to a single project.
     To see what a hit is connected to (links, backlinks, relations, parent
     and children), pass expand=1: the top 5 issue and wiki page hits each get

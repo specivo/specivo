@@ -1,9 +1,12 @@
 """The provenance of each edge a link graph read returns: its id, where it came from, and who confirmed it.
 
 Every edge with a row of its own (a stored link in ``entity_links``, a
-relation, a concept mention) gets an ``id`` (``link:12``, ``relation:7``,
-``mention:31``) and ``provenance``; edges read live without a row (parent and
-child, attachments, commits, hubs, suggestions) carry neither. :func:`fill`
+relation, a concept mention, a decision's link or its source) gets an ``id``
+(``link:12``, ``relation:7``, ``mention:31``, ``decision_link:4``,
+``decided_in:9``) and ``provenance``; edges read live without a row (parent and
+child, a decision superseding another, attachments, commits, hubs,
+suggestions) carry neither. Only links, relations and mentions can be
+reviewed (``link_review``): a decision's links belong to the decision log. :func:`fill`
 does it for all the edges of a read in a few batched queries, after the reader
 has decided what may be seen.
 
@@ -45,6 +48,7 @@ from sqlalchemy import func, select
 from specivo.models.agent_session import AgentSession
 from specivo.models.auth import ApiKey
 from specivo.models.concept import ConceptMention
+from specivo.models.decision import Decision, DecisionLink
 from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -74,12 +78,26 @@ if TYPE_CHECKING:
 EDGE_PREFIX_LINK = "link"
 EDGE_PREFIX_RELATION = "relation"
 EDGE_PREFIX_MENTION = "mention"
-_PREFIX_OF_IDENTITY = {"text": EDGE_PREFIX_LINK, "relation": EDGE_PREFIX_RELATION, "mentions": EDGE_PREFIX_MENTION}
-#: The table of each edge prefix.
+EDGE_PREFIX_DECISION_LINK = "decision_link"
+EDGE_PREFIX_DECIDED_IN = "decided_in"
+_PREFIX_OF_IDENTITY = {
+    "text": EDGE_PREFIX_LINK,
+    "relation": EDGE_PREFIX_RELATION,
+    "mentions": EDGE_PREFIX_MENTION,
+    "decision_link": EDGE_PREFIX_DECISION_LINK,
+    "decided_in": EDGE_PREFIX_DECIDED_IN,
+}
+#: The table of each edge prefix that can be reviewed (confirmed or rejected).
 MODEL_OF_PREFIX: dict[str, Any] = {
     EDGE_PREFIX_LINK: EntityLink,
     EDGE_PREFIX_RELATION: IssueRelation,
     EDGE_PREFIX_MENTION: ConceptMention,
+}
+#: The table of every edge prefix with provenance: the reviewable ones and the decision log's.
+_PROVENANCE_MODEL_OF_PREFIX: dict[str, Any] = {
+    **MODEL_OF_PREFIX,
+    EDGE_PREFIX_DECISION_LINK: DecisionLink,
+    EDGE_PREFIX_DECIDED_IN: Decision,
 }
 
 #: Confirmation states that count as confirmed for ``filter={"confirmed": ...}`` (see :func:`matches_confirmed`).
@@ -94,17 +112,17 @@ UNKNOWN_PERSON = "unknown"
 
 
 def edge_id(identity: tuple[Any, ...] | None) -> str | None:
-    """``link:12``, ``relation:7`` or ``mention:31`` for a raw edge with a row of its own; None otherwise."""
+    """``link:12``, ``relation:7``, ``mention:31``, ``decision_link:4`` or ``decided_in:9``; None without a row."""
     if not identity or len(identity) != 2:
         return None
     prefix = _PREFIX_OF_IDENTITY.get(identity[0])
     return None if prefix is None else f"{prefix}:{identity[1]}"
 
 
-def parse_edge_id(text: str) -> tuple[str, int] | None:
-    """``(prefix, row id)`` of an edge id such as ``mention:31``; None when it is not one."""
+def parse_edge_id(text: str, models: dict[str, Any] = MODEL_OF_PREFIX) -> tuple[str, int] | None:
+    """``(prefix, row id)`` of a reviewable edge id such as ``mention:31`` (of *models*); None when it is not one."""
     prefix, sep, raw_id = (text or "").strip().partition(":")
-    if not sep or prefix not in MODEL_OF_PREFIX or not raw_id.isdigit() or len(raw_id) > 18:
+    if not sep or prefix not in models or not raw_id.isdigit() or len(raw_id) > 18:
         return None
     return prefix, int(raw_id)
 
@@ -119,14 +137,14 @@ async def fill(session: AsyncSession, reader: User, pairs: Iterable[tuple[_RawEd
     by_prefix: dict[str, dict[int, list[LinkEdge]]] = defaultdict(lambda: defaultdict(list))
     for raw, edge in pairs:
         edge.id = edge_id(raw.identity)
-        parsed = parse_edge_id(edge.id) if edge.id is not None else None
+        parsed = parse_edge_id(edge.id, _PROVENANCE_MODEL_OF_PREFIX) if edge.id is not None else None
         if parsed is not None:
             by_prefix[parsed[0]][parsed[1]].append(edge)
     if not by_prefix:
         return
     rows: dict[tuple[str, int], Any] = {}
     for prefix, ids in by_prefix.items():
-        model = MODEL_OF_PREFIX[prefix]
+        model = _PROVENANCE_MODEL_OF_PREFIX[prefix]
         for row in (await session.execute(select(model).where(model.id.in_(sorted(ids))))).scalars():
             rows[(prefix, row.id)] = row
     people = shows_people(reader)

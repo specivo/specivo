@@ -161,3 +161,42 @@ def test_issue_graph_tab_loads_on_first_opening(admin_page: Page, linked: dict) 
     expect(graph.get_by_test_id("issue-graph-items").locator("li")).to_have_count(4)
     expect(graph.get_by_test_id("issue-graph-items")).to_contain_text("Key Rotation")
     tracker.assert_no_errors()
+
+
+@pytest.fixture
+def decided(api_client: httpx.Client) -> dict:
+    """An issue implementing a recorded decision (no text links, so the decision is its only neighbour)."""
+    project = create_project(api_client)
+    key = project["key"]
+    issue = create_issue(api_client, key, "Shorten the session lifetime")
+    resp = api_client.post(
+        f"/api/v1/projects/{key}/decisions/",
+        json={"title": "Expire sessions after one hour", "statement": "Sessions end after one idle hour."},
+    )
+    assert resp.status_code == 201, resp.text
+    resp = api_client.post(
+        f"/api/v1/projects/{key}/decisions/1/links/", json={"link_type": "implemented_by", "target": issue["key"]}
+    )
+    assert resp.status_code == 201, resp.text
+    return {"key": key, "issue": issue}
+
+
+def test_issue_graph_shows_a_decision_with_its_legend_entry(admin_page: Page, decided: dict) -> None:
+    """A decision the issue implements is drawn as a decision node, listed with its type, and in the legend."""
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    admin_page.goto(f"/issue/{decided['issue']['key']}/")
+    admin_page.get_by_test_id("graph-tab").click()
+    graph = admin_page.get_by_test_id("issue-graph")
+    expect(graph.locator("[data-graph-canvas] svg")).to_be_visible()
+    items = graph.get_by_test_id("issue-graph-items")
+    expect(items.locator("li")).to_have_count(2)
+    expect(items).to_contain_text("Expire sessions after one hour")
+    expect(items.locator(".sp-graph-item-type--decision")).to_have_count(1)
+    expect(graph.locator(".sp-graph-legend .sp-graph-swatch--decision")).to_have_count(1)
+    expect(graph.locator(".sp-graph-legend")).to_contain_text("Decision")
+    expect(graph.locator("label", has_text="Decisions").locator("input")).to_be_checked()
+
+    # Unticking the decision kinds reloads the graph without it.
+    graph.locator("label", has_text="Decisions").locator("input").uncheck()
+    expect(items).not_to_contain_text("Expire sessions after one hour")
+    tracker.assert_no_errors()

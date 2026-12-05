@@ -120,7 +120,6 @@ def test_builders_write_the_same_text() -> None:
         ("commit:xyz", MALFORMED),
         ("ACME-١٢", MALFORMED),
         ("chat:ACME/7#p1532", UNKNOWN_TYPE),
-        ("decision:ACME/9", UNKNOWN_TYPE),
         ("tag:ACME/backend", UNKNOWN_TYPE),
         ("meeting:ACME/12#41", ANCHOR_NOT_ALLOWED),
         ("ACME-12#p3", ANCHOR_NOT_ALLOWED),

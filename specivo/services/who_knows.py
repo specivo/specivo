@@ -161,7 +161,7 @@ async def ref_neighbourhood(session: AsyncSession, user: User, project: Project,
 
     root = await resolve_root(session, user, ref)
     described = await item_type(root[0]).describe(session, {root[1]})
-    if root not in described or described[root].project != project.key:
+    if root[0] not in (ISSUE, WIKI_PAGE) or root not in described or described[root].project != project.key:
         raise ValidationError(f"{ref} is not an issue or wiki page of project {project.key}", field="ref")
     graph = await EntityLinkService().get_links(
         session,

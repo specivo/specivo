@@ -425,16 +425,17 @@ async def tied_clause(session: AsyncSession, reader: User, item: NodeKey) -> Any
 
 
 async def _visible_item_or_none(session: AsyncSession, reader: User, ref: str) -> NodeKey | None:
-    """The issue or page *ref* names if *reader* may open it, else None (missing and hidden alike)."""
+    """The issue or page *ref* names if *reader* may open it, else None (missing, hidden or not an item alike)."""
     from specivo.core.exceptions import AppError
-    from specivo.services.entity_link_types import resolve_item_ref
+    from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, resolve_item_ref
 
     try:
-        return await resolve_item_ref(session, reader, ref)
+        node = await resolve_item_ref(session, reader, ref)
     except AppError as exc:
         if exc.status_code in (401, 403, 404):
             return None
         raise
+    return node if node[0] in (ISSUE, WIKI_PAGE) else None
 
 
 async def _update_source(session: AsyncSession, actor: User, data: DecisionUpdate) -> Source | None:
