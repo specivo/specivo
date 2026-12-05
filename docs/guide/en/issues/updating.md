@@ -40,6 +40,19 @@ mentions all work.
   **estimate** as plans firm up.
 - Fill in any [metadata](../metadata/index.md) fields the project defines.
 
+Changing a start or due date of an issue that other issues **follow** first shows which of them would
+move, and lets you apply the whole move, change only this issue, or cancel. See
+[Rescheduling along precedes](relations.md#rescheduling-along-precedes). You need the **Edit issues**
+permission to change dates; without it the sidebar shows them as text.
+
+## Change the dates of several issues
+
+In the issue list (the **List** view), tick the issues to change, enter a **Start date**, a **Due
+date** or both above the table (a blank date is kept), and press **Change dates**. The same preview
+dialog shows every issue that would move, the selected ones and their followers; an issue that
+follows two of the selected ones moves once. When nothing else would move, the dates are saved at
+once. **Change only the selected issues** saves the dates and leaves the followers alone.
+
 !!! note "Comments vs field edits"
     To discuss the work or post an update, add a [comment](comments.md). To record progress on the
     work itself, change the fields. Both end up in the issue's history.

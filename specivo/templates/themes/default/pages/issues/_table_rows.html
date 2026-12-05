@@ -1,6 +1,9 @@
 {% from "components/macros.html" import status_badge, priority_badge, tracker_badge, avatar %}
 {% for issue in issues %}
 <tr class="sp-row-hover">
+  {% if bulk_dates %}
+  <td class="sp-bulk-check"><input type="checkbox" form="sp-bulk-dates" name="issue" value="{{ issue.display_key }}" data-issue-id="{{ issue.id }}" aria-label="{% set key = issue.display_key %}{% trans %}Select {{ key }}{% endtrans %}"></td>
+  {% endif %}
   <td style="padding: var(--sp-space-sm); width: 24px;">{{ priority_badge(issue.priority.name if issue.priority else 'Normal') }}</td>
   <td style="padding: var(--sp-space-sm);">
     <a href="{{ base }}/issue/{{ issue.display_key }}/"

@@ -410,11 +410,15 @@ async def test_saved_filter_tabs_show_when_filters_exist(client: AsyncClient, wo
     assert re.search(r'class="filter-tab[^"]*">\s*My open work', html)
 
 
-async def test_issue_list_has_no_bulk_checkboxes(client: AsyncClient, world: World):
-    """The list view has no selection column: there is no bulk toolbar to act on it."""
+async def test_issue_list_checkboxes_belong_to_the_bulk_date_form(client: AsyncClient, world: World):
+    """The selection column exists only with the bulk date form it feeds (edit_issues)."""
     html = await _page(client, world)
     assert 'class="issue-table"' in html
-    assert 'type="checkbox"' not in html.split('class="issue-table"', 1)[1].split("</table>", 1)[0]
+    table = html.split('class="issue-table"', 1)[1].split("</table>", 1)[0]
+    boxes = re.findall(r'<input type="checkbox"[^>]*>', table)
+    assert boxes, "no selection column"
+    assert all('form="sp-bulk-dates"' in box for box in boxes)
+    assert 'id="sp-bulk-dates"' in html
 
 
 async def test_saved_filter_tabs_link_to_their_filters(client: AsyncClient, world: World, db_session: AsyncSession):

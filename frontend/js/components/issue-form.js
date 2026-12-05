@@ -1,3 +1,5 @@
+import {dateChange, requestReschedule} from '../lib/reschedule';
+
 /* Scripts written without spaces between words (Han, Hiragana, Katakana,
    Thai, Lao, Myanmar, Khmer): a few characters already make a title. */
 var UNSEGMENTED_SCRIPT = /[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF\u19E0-\u19FF\u3040-\u30FF\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uA9E0-\uA9FF\uAA60-\uAA7F\uF900-\uFAFF\uFF66-\uFF9F\u{20000}-\u{3134F}]/u;
@@ -50,7 +52,9 @@ function formContext(initial) {
         lockVersion: initial.lockVersion || 0,
         pendingTags: initial.tags || [],
         similarEnabled: initial.similarEnabled === true,
-        canManageRelations: initial.canManageRelations === true
+        canManageRelations: initial.canManageRelations === true,
+        savedStart: initial.start_date || '',
+        savedDue: initial.due_date || ''
     };
 }
 
@@ -70,6 +74,15 @@ function estimateFields(initial) {
 function estimatedHours(hours, minutes) {
     if (!hours && !minutes) return null;
     return Math.round(((parseInt(hours) || 0) + (parseInt(minutes) || 0) / 60) * 100) / 100;
+}
+
+/* The edit's date change for the reschedule preview, or null when neither date changed
+   to a new value (a cleared date moves no one and is saved as before). */
+function editDateChange(form) {
+    var start = form.start_date !== form.savedStart ? form.start_date : '';
+    var due = form.due_date !== form.savedDue ? form.due_date : '';
+    if (!start && !due) return null;
+    return dateChange(form.displayKey, start, due);
 }
 
 /* Send *body* as JSON to *url*; a failure is ignored (best-effort follow-up requests). */
@@ -305,7 +318,28 @@ export function issueForm(initial) {
                 return payload;
             },
 
+            /* Changed dates go through the reschedule preview first. Applied, the
+               cascade has written them: the edit then saves the other fields
+               with the issue's new lock version. "Change only this issue" and a
+               change that moves nothing else save as before; cancel stays here. */
+            async _rescheduleBeforeEdit(payload) {
+                var change = editDateChange(this);
+                if (!change) return true;
+                var field = change.due_date ? this.$refs.dueDate : this.$refs.startDate;
+                var result = await requestReschedule(field, {changes: [change], allowOnly: true, skipWhenSimple: true});
+                if (result.action === 'cancelled') return false;
+                if (result.action !== 'applied') return true;
+                if (change.start_date) delete payload.start_date;
+                if (change.due_date) delete payload.due_date;
+                this.savedStart = this.start_date;
+                this.savedDue = this.due_date;
+                var res = await spFetch('/api/v1/issues/' + this.displayKey + '/');
+                if (res.ok) this.lockVersion = (await res.json()).lock_version;
+                return true;
+            },
+
             async _submitEdit(payload, tagNames) {
+                if (!(await this._rescheduleBeforeEdit(payload))) return;
                 payload.lock_version = this.lockVersion;
                 var res = await spFetch('/api/v1/issues/' + this.displayKey + '/', {
                     method: 'PATCH',

@@ -165,11 +165,11 @@
         </div>
         <div class="form-group">
           <label class="modal-label" for="start_date">{% trans %}Start Date{% endtrans %}</label>
-          <input type="date" id="start_date" class="modal-input" x-model="start_date">
+          <input type="date" id="start_date" class="modal-input" x-model="start_date" x-ref="startDate">
         </div>
         <div class="form-group">
           <label class="modal-label" for="due_date">{% trans %}Due Date{% endtrans %}</label>
-          <input type="date" id="due_date" class="modal-input" x-model="due_date">
+          <input type="date" id="due_date" class="modal-input" x-model="due_date" x-ref="dueDate">
         </div>
         <div class="form-group">
           <label class="modal-label">{% trans %}Estimated{% endtrans %}</label>
@@ -445,4 +445,6 @@
     </div>
   </form>
 </div>
+{# Saving changed dates asks the reschedule preview first (issueForm._submitEdit). #}
+{% if mode == 'edit' %}{% include "pages/_reschedule_preview.html" %}{% endif %}
 {% endblock %}

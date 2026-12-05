@@ -101,11 +101,14 @@ async def issue_table_partial(  # noqa: PLR0913
         user=user,
     )
 
+    from specivo.web.issue_schedule import bulk_dates_for
+
     templates = get_templates()
     return templates.TemplateResponse(
         request,
         "pages/issues/_table_rows.html",
         context={
+            "bulk_dates": await bulk_dates_for(db, user, project.id),
             "issues": issues,
             "total": total,
             "project": project,

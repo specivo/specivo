@@ -252,20 +252,47 @@
       </div>
     </div>
 
-    {# Start Date #}
+    {# Conflict notice: the issue starts before a predecessor ends. "Fix dates"
+       opens the reschedule preview with the smallest move (pages/_reschedule_preview.html). #}
+    {% if schedule_conflicts %}
+    <div class="sp-schedule-conflict" data-testid="schedule-conflict">
+      <svg class="sp-schedule-conflict-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+      <div class="sp-schedule-conflict-text">
+        {% for c in schedule_conflicts %}
+        <p>{% set key = c.predecessor %}{% set days = c.days_short %}{% trans count=days %}Starts before {{ key }} ends, {{ count }} day short{% pluralize %}Starts before {{ key }} ends, {{ count }} days short{% endtrans %}</p>
+        {% endfor %}
+        {% if schedule_fix %}
+        <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="schedule-fix"
+                data-sp-reschedule='{{ {"changes": [schedule_fix]} | tojson }}'>{{ _('Fix dates') }}</button>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    {# Dates: a change runs the reschedule preview first (issueSidebar.onDateChange);
+       without edit_issues they are shown as text. #}
     <div>
-      <label style="{{ lbl }}">{% trans %}Start Date{% endtrans %}</label>
-      <input type="date" value="{{ issue.start_date.strftime('%Y-%m-%d') if issue.start_date else '' }}"
+      <label style="{{ lbl }}" {% if can_edit_issue %} for="sp-issue-start-date"{% endif %}>{% trans %}Start Date{% endtrans %}</label>
+      {% if can_edit_issue %}
+      <input type="date" id="sp-issue-start-date" data-testid="issue-start-date"
+             value="{{ issue.start_date.strftime('%Y-%m-%d') if issue.start_date else '' }}"
              style="{{ sel }}"
-             @change="onInputChange('start_date', $event)">
+             @change="onDateChange('start_date', $event)">
+      {% else %}
+      <span style="font-size: var(--sp-font-size-sm);" data-testid="issue-start-date-text">{{ issue.start_date | localdate if issue.start_date else '—' }}</span>
+      {% endif %}
     </div>
 
-    {# Due Date #}
     <div>
-      <label style="{{ lbl }}">{% trans %}Due Date{% endtrans %}</label>
-      <input type="date" value="{{ issue.due_date.strftime('%Y-%m-%d') if issue.due_date else '' }}"
+      <label style="{{ lbl }}" {% if can_edit_issue %} for="sp-issue-due-date"{% endif %}>{% trans %}Due Date{% endtrans %}</label>
+      {% if can_edit_issue %}
+      <input type="date" id="sp-issue-due-date" data-testid="issue-due-date"
+             value="{{ issue.due_date.strftime('%Y-%m-%d') if issue.due_date else '' }}"
              style="{{ sel }}"
-             @change="onInputChange('due_date', $event)">
+             @change="onDateChange('due_date', $event)">
+      {% else %}
+      <span style="font-size: var(--sp-font-size-sm);" data-testid="issue-due-date-text">{{ issue.due_date | localdate if issue.due_date else '—' }}</span>
+      {% endif %}
     </div>
 
     {# Estimates: hours and minutes, saved together like the other fields #}
