@@ -1,5 +1,5 @@
 {#- What the chart's marks mean. The swatches use the same --sp-* colours the chart reads; every
-    mark differs by shape or line style too, not by colour alone. -#}
+    mark and state differs by shape or line style too, not by colour alone (toneCue in timeline.js). -#}
 <ul class="sp-tl-legend" aria-label="{{ _('Legend') }}" data-testid="tl-legend">
   <li><svg class="sp-tl-key sp-tl-key-bar" viewBox="0 0 24 12" aria-hidden="true" focusable="false"><rect x="1" y="2" width="22" height="8" rx="2"/><rect class="sp-tl-key-fill" x="1" y="2" width="10" height="8" rx="2"/></svg>{% trans %}Start to due date, filled by progress{% endtrans %}</li>
   <li><svg class="sp-tl-key sp-tl-key-milestone" viewBox="0 0 24 12" aria-hidden="true" focusable="false"><path d="M12 0l6 6-6 6-6-6z"/></svg>{% trans %}Due date only{% endtrans %}</li>
@@ -7,5 +7,8 @@
   <li><svg class="sp-tl-key sp-tl-key-derived" viewBox="0 0 24 12" aria-hidden="true" focusable="false"><path d="M1 3h22v3H1zM1 3l3 6 3-6M17 3l3 6 3-6"/></svg>{% trans %}Parent, dates from its sub-issues{% endtrans %}</li>
   <li><svg class="sp-tl-key sp-tl-key-dep" viewBox="0 0 24 12" aria-hidden="true" focusable="false"><path d="M1 6h18"/><path class="sp-tl-key-head" d="M18 2l5 4-5 4z"/></svg>{% trans %}Precedes{% endtrans %}</li>
   <li><svg class="sp-tl-key sp-tl-key-violated" viewBox="0 0 24 12" aria-hidden="true" focusable="false"><path d="M1 6h18"/><path class="sp-tl-key-head" d="M18 2l5 4-5 4z"/></svg>{% trans %}Precedes, broken (dashed){% endtrans %}</li>
+  <li><svg class="sp-tl-key sp-tl-key-risk" viewBox="0 0 24 12" aria-hidden="true" focusable="false"><path d="M12 2l5 9H7z"/></svg>{% trans %}At risk (hollow triangle, amber){% endtrans %}</li>
+  <li><svg class="sp-tl-key sp-tl-key-overdue" viewBox="0 0 24 12" aria-hidden="true" focusable="false"><path d="M12 2l5 9H7z"/></svg>{% trans %}Overdue (filled triangle, red){% endtrans %}</li>
+  <li><svg class="sp-tl-key sp-tl-key-closed" viewBox="0 0 24 12" aria-hidden="true" focusable="false"><path d="M7 6l3 3 7-7"/></svg>{% trans %}Closed (check mark, grey){% endtrans %}</li>
   <li><svg class="sp-tl-key sp-tl-key-today" viewBox="0 0 24 12" aria-hidden="true" focusable="false"><path d="M12 0v12"/></svg>{% trans %}Today{% endtrans %}</li>
 </ul>

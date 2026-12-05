@@ -22,6 +22,7 @@ as an unknown key; a project with issue tracking off shows the empty state.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -50,6 +51,7 @@ from specivo.web.timeline_view import (
     STATUS_CHOICES,
     ZOOMS,
     TimelineState,
+    followed_predecessors,
     parse_state,
     violated_predecessors,
 )
@@ -60,6 +62,8 @@ _service = TimelineService()
 #: The id of the element the page's own htmx requests target (``_body.html``).
 BODY_ID = "sp-timeline"
 #: Every answer: the table lists private titles, so no shared cache keeps it; the body and the page differ.
+#: A login as the notice may repeat it: login characters only, and short.
+_LOGIN_LIKE = re.compile(r"[A-Za-z0-9._@+-]{1,64}")
 _HEADERS = {"Cache-Control": "private, no-store", "Vary": "HX-Request, HX-Target, HX-History-Restore-Request"}
 
 #: Notices of a dropped filter.
@@ -152,6 +156,14 @@ async def _read(db: AsyncSession, user: User, project: Project, state: TimelineS
     return read
 
 
+def _echoable(login: str | None) -> str:
+    """*login* if it looks like a login, to repeat in the notice; else "" (the notice then names no one).
+
+    Keeps a crafted address from putting arbitrary sentences into a notice of the page.
+    """
+    return login if login and _LOGIN_LIKE.fullmatch(login) else ""
+
+
 def _id(value: str) -> int | None:
     return int(value) if value.isdigit() and int(value) <= MAX_ID else None
 
@@ -174,6 +186,9 @@ async def _sprint_label(db: AsyncSession, project: Project, value: str) -> str:
 
 
 def _assignee_chip(read: _Read) -> dict[str, Any] | None:
+    if not read.state.assignee:
+        # No assignee filter applied (none asked for, or the filters were dropped).
+        return None
     if read.state.assignee == NONE:
         return {"label": _("Unassigned")}
     if read.assignee.person is None:
@@ -212,8 +227,9 @@ def _context(user: User, project: Project, read: _Read, chips: dict[str, dict[st
         "status_choices": STATUS_CHOICES,
         "chips": chips,
         "dropped": read.dropped,
-        "unknown_assignee": read.assignee.unknown,
+        "unknown_assignee": _echoable(read.assignee.unknown),
         "violated": violated_predecessors(timeline.dependencies) if timeline else {},
+        "follows": followed_predecessors(timeline.dependencies) if timeline else {},
         "module_off": timeline is None,
         "active_page": "project_timeline",
         "active_project": project,

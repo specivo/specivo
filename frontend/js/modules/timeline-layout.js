@@ -113,9 +113,11 @@ export function markOf(row, todayMs) {
 
 /** Fill a message's %(name)s placeholders (and turn %% into %). */
 export function fill(message, values) {
-    return String(message || '')
-        .replace(/%\((\w+)\)s/g, (match, name) => (name in values ? String(values[name]) : match))
-        .replace(/%%/g, '%');
+    // One pass, so a value holding %% or %(x)s is left as it is.
+    return String(message || '').replace(/%%|%\((\w+)\)s/g, (match, name) => {
+        if (match === '%%') return '%';
+        return name in values ? String(values[name]) : match;
+    });
 }
 
 /**
@@ -140,7 +142,6 @@ export function groupLabel(group, grouping, labels) {
 export function layoutLanes(data, grouping, labels) {
     const lanes = [];
     const laneOf = new Map();
-    const depth = new Map();
     const rows = Array.isArray(data.rows) ? data.rows : [];
     const byGroup = new Map();
     rows.forEach((row) => {
@@ -155,6 +156,8 @@ export function layoutLanes(data, grouping, labels) {
     groups.forEach((group) => {
         const label = groupLabel(group, grouping, labels || {});
         if (group.key !== 'all') lanes.push({ type: LANE_GROUP, key: group.key, label });
+        // A row is indented under its parent only when the parent is in the same group.
+        const depth = new Map();
         byGroup.get(group.key).forEach((row) => {
             const level = row.parent && depth.has(row.parent) ? depth.get(row.parent) + 1 : 0;
             depth.set(row.ref, level);

@@ -366,8 +366,13 @@ exact version in `frontend/package.json` and bundled by esbuild, not vendored:
   (`registerSSRDataGetter`, the one ECharts' SSR mode uses): a mark's node carries
   `ecmeta_sp_mark` (kind) and `ecmeta_sp_ref` (issue key), so tests query marks by kind and key.
   The geometry is pure functions in `frontend/js/modules/timeline-layout.js` (dates to pixels,
-  lanes, dependency points, mark per shape), shared with drag to reschedule. A table of the same
-  rows, rendered by the server, is the accessible and narrow-screen representation.
+  lanes, dependency points, mark per shape), shared with drag to reschedule; the chart option
+  (model, theme, tooltips, `renderItem`) is `timeline-chart.js`, and `timeline.js` mounts it, keeps
+  the zoom and follows htmx (swaps, cleanup, history restore). Each overdue, at-risk or closed
+  mark gets a shape after it (filled triangle, hollow triangle, check), so its state is not
+  colour alone. A table of the same rows, rendered by the server, is the accessible and
+  narrow-screen representation: dates, status, progress, every link ("Follows", "Starts before
+  … ends") and the versions and sprints the chart marks.
 - **SVG renderer**, so charts are sharp at any zoom and need no `<canvas>`.
 - **Theme from CSS custom properties.** Colours, text and font are read at draw time
   (`--sp-text-*`, `--sp-border`, `--sp-bg-elevated`, `--sp-font-body`, and the series palette

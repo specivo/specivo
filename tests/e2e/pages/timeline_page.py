@@ -66,5 +66,20 @@ class TimelinePage:
     def zoom_link(self, label: str) -> Locator:
         return self.zooms.get_by_role("link", name=label, exact=True)
 
+    def view(self) -> dict[str, float] | None:
+        """The chart's visible span, as the controller an extension gets reports it."""
+        return self.page.evaluate(
+            "() => { let v = null; window.spTimeline.onTimeline((c) => { v = c.view(); }); return v; }"
+        )
+
+    def zoom_window(self) -> list[float]:
+        """The dataZoom window [start, end] in milliseconds (what a redraw keeps)."""
+        return self.page.evaluate(
+            "() => { const z = document.querySelector('[data-sp-timeline]');"
+            " let w = null; window.spTimeline.onTimeline((c) => {"
+            " if (c.el === z) { const d = c.state.chart.getOption().dataZoom[0]; w = [d.startValue, d.endValue]; } });"
+            " return w; }"
+        )
+
     def tooltip(self) -> Locator:
         return self.page.locator(".sp-tl-tip").last

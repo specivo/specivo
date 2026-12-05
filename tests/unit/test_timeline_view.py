@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from specivo.services.timeline_service import Dependency
-from specivo.web.timeline_view import TimelineState, parse_state, violated_predecessors
+from specivo.web.timeline_view import TimelineState, followed_predecessors, parse_state, violated_predecessors
 
 pytestmark = pytest.mark.unit
 
@@ -81,3 +81,13 @@ def test_violated_predecessors_by_successor_in_order() -> None:
     ]
 
     assert violated_predecessors(deps) == {"ACME-3": ["ACME-1", "ACME-2"]}
+
+
+def test_followed_predecessors_keep_the_unbroken_links_with_their_delay() -> None:
+    kept = Dependency("ACME-4", "ACME-5", 2, False)
+    deps = [Dependency("ACME-1", "ACME-3", 0, True), kept, Dependency("ACME-6", "ACME-5", None, False)]
+
+    follows = followed_predecessors(deps)
+
+    assert list(follows) == ["ACME-5"]
+    assert [(d.predecessor, d.delay) for d in follows["ACME-5"]] == [("ACME-4", 2), ("ACME-6", None)]

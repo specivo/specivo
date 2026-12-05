@@ -10,11 +10,15 @@
   font-size: var(--sp-font-size-sm); line-height: 1.55; color: var(--sp-text-secondary);
 }
 
+.sp-calendar, .sp-timeline {
+  /* The marker badge colours, shared with the timeline page (marker_badge); each AA on its fill. */
+  --sp-cal-risk-bg: #fff7e6; --sp-cal-risk-border: #efd29a; --sp-cal-risk-text: #6b4300;
+  --sp-cal-late-bg: #fdeceb; --sp-cal-late-border: #f1c4bf; --sp-cal-late-text: #8f1d12;
+}
+
 .sp-calendar {
   --sp-cal-rail: 4.75rem;
   /* The page's own colours, each AA (most 7:1) on its fill; a theme overrides them here. */
-  --sp-cal-risk-bg: #fff7e6; --sp-cal-risk-border: #efd29a; --sp-cal-risk-text: #6b4300;
-  --sp-cal-late-bg: #fdeceb; --sp-cal-late-border: #f1c4bf; --sp-cal-late-text: #8f1d12;
   --sp-cal-late-panel: #fdf6f5; --sp-cal-late-edge: #b42318;
   --sp-cal-today-bg: #f4e6c4; --sp-cal-today-text: #5c420c; --sp-cal-today-num: #8a6514;
   --sp-cal-off-text: #6b6b7b;

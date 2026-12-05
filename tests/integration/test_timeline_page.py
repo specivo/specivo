@@ -159,7 +159,7 @@ async def test_the_table_lists_the_endpoints_rows_in_its_order(
     launch = row_html(html, issues["launch"].display_key)
     assert '<time datetime="2026-12-20">' in launch and "None" in launch
     # Group headings: versions by date, then the rows without one.
-    headings = re.findall(r'<th scope="rowgroup" colspan="5">([^<]+)</th>', html)
+    headings = re.findall(r'<th scope="rowgroup" colspan="7">([^<]+)</th>', html)
     assert headings == ["1.9", "2.0", "No version"]
     # The issue without dates is unscheduled, never a row.
     assert issues["loose"].display_key not in refs
@@ -177,7 +177,9 @@ async def test_the_chart_element_carries_the_endpoint_with_the_same_filters(
     )
     assert 'data-zoom="month"' in html and 'data-grouping="assignee"' in html
     assert re.search(
-        r'data-tl-canvas role="img" aria-label="Timeline chart of the issues listed in the table below"', html
+        r'data-tl-canvas role="img" '
+        r'aria-label="Timeline chart of the issues listed in the table “Issues on the timeline”"',
+        html,
     )
     assert re.search(r'<script src="/static/dist/js/timeline\.min[.\w]*\.js" defer></script>', html)
     # The zoom link of the current preset is marked, the others keep the filters.
@@ -194,6 +196,29 @@ async def test_a_violated_dependency_is_said_in_words(
     # In place of the calendar's marker for the same predecessor, not beside it.
     assert "is due (" not in walls
     assert "Starts before" not in row_html(html, issues["found"].display_key)
+
+
+async def test_the_table_says_what_the_chart_draws(
+    client: AsyncClient, db_session: AsyncSession, tw: TimelineWorld, issues: dict[str, Issue]
+) -> None:
+    """Status, progress, kept links, versions and sprints: the table is the chart's text equivalent."""
+    await precedes(db_session, issues["found"], issues["tiles"], 2)
+
+    html = (await get(client, tw.alex, page_url(tw, DECEMBER))).text
+
+    tiles = row_html(html, issues["tiles"].display_key)
+    assert f"Follows {issues['found'].display_key}, delay: 2 days" in tiles
+    assert re.search(r"<td>\w[^<]*</td>\s*<td>0%</td>", tiles)
+    assert f"Sub-issue of {issues['roof'].display_key}:" in tiles
+    # The broken link is said once, as broken, not as a kept one too.
+    assert "Follows" not in row_html(html, issues["walls"].display_key)
+    marks = re.search(r'data-testid="tl-marks">(.*?)</ul>', html, re.S)
+    assert marks
+    assert "1.9 (version)" in marks.group(1) and "Sprint 7 (sprint)" in marks.group(1)
+    # The table can be scrolled with the keyboard and is named by its heading.
+    assert 'class="sp-tl-table-wrap" tabindex="0" role="region" aria-labelledby="sp-tl-table-h"' in html
+    # No htmx history snapshot of the titles in localStorage.
+    assert 'hx-history="false"' in html
 
 
 async def test_a_private_issue_of_another_is_absent_from_the_html(
@@ -239,7 +264,7 @@ async def test_grouping_by_assignee_reorders_and_htmx_gets_the_body(
     assert sorted(by_assignee) == sorted(by_version) and by_assignee != by_version
     # Alex's group comes first, the unassigned rows last.
     assert by_assignee[0] == issues["walls"].display_key
-    assert re.findall(r'<th scope="rowgroup" colspan="5">([^<]+)</th>', html) == ["Alex Tan", "Unassigned"]
+    assert re.findall(r'<th scope="rowgroup" colspan="7">([^<]+)</th>', html) == ["Alex Tan", "Unassigned"]
 
 
 async def test_grouping_none_has_no_headings(client: AsyncClient, tw: TimelineWorld, issues) -> None:
@@ -278,6 +303,21 @@ async def test_unusable_filters_are_dropped_with_a_notice(client: AsyncClient, t
     beyond = await get(client, tw.alex, page_url(tw, "version=99999999999"))
     assert beyond.status_code == 200
     assert 'data-testid="tl-dropped-filters"' in beyond.text
+
+    # Dropped with the others: the assignee is no longer shown as a filter.
+    both = await get(client, tw.alex, page_url(tw, "version=99999999999&assignee=me"))
+    assert 'data-testid="tl-dropped-filters"' in both.text
+    assert 'data-filter-chip="assignee"' not in both.text
+
+
+async def test_the_unknown_assignee_notice_repeats_only_a_login(client: AsyncClient, tw: TimelineWorld, issues) -> None:
+    named = (await get(client, tw.alex, page_url(tw, "assignee=nobody.here"))).text
+    assert "No one called “nobody.here”" in named
+
+    crafted = (await get(client, tw.alex, page_url(tw, "assignee=Your+session+expired,+sign+in+at+example.net"))).text
+    assert 'data-testid="tl-dropped-assignee"' in crafted
+    assert "example.net" not in crafted.split('data-testid="tl-dropped-assignee"')[1].split("</p>")[0]
+    assert "That person is not among the people you can see." in crafted
 
 
 # ---------------------------------------------------------------------------

@@ -50,6 +50,7 @@ async def test_shape_of_the_answer(client: AsyncClient, db_session: AsyncSession
     resp = await client.get(url(tw), params=DECEMBER, headers=auth(tw.alex))
 
     assert resp.status_code == 200, resp.text
+    assert resp.headers["cache-control"] == "private, no-store"
     body = resp.json()
     assert body["project"] == tw.home.key
     assert body["group"] == "version"

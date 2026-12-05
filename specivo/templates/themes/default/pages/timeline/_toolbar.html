@@ -12,7 +12,7 @@
   <nav class="sp-tl-switch" aria-label="{{ _('Group rows by') }}" hx-boost="true" data-testid="tl-groups">
     <span class="sp-tl-switch-label" aria-hidden="true">{% trans %}Group by{% endtrans %}</span>
     {% for grouping in groupings %}
-    <a class="sp-tl-seg{% if grouping == state.group %} sp-tl-seg-current{% endif %}" href="{{ state.url(page_path, group=grouping) | prefixed }}"{% if grouping == state.group %} aria-current="true"{% endif %} data-group="{{ grouping }}" data-sp-tl-link>{{ grouping_label(grouping) }}</a>
+    <a id="sp-tl-group-{{ grouping }}" class="sp-tl-seg{% if grouping == state.group %} sp-tl-seg-current{% endif %}" href="{{ state.url(page_path, group=grouping) | prefixed }}"{% if grouping == state.group %} aria-current="true"{% endif %} data-group="{{ grouping }}" data-sp-tl-link>{{ grouping_label(grouping) }}</a>
     {% endfor %}
   </nav>
 
@@ -57,6 +57,6 @@
       {% endfor %}
     </select>
   </div>
-  <button type="submit" class="sp-btn sp-btn-ghost" data-testid="tl-apply">{% trans %}Apply{% endtrans %}</button>
-  {% if state.filtered %}<a class="sp-tl-clear" href="{{ state.url(page_path, version='', sprint='', assignee='', status='', since='', until='') | prefixed }}" data-testid="tl-clear" data-sp-tl-link>{% trans %}Clear filters{% endtrans %}</a>{% endif %}
+  <button type="submit" id="sp-tl-apply" class="sp-btn sp-btn-ghost" data-testid="tl-apply">{% trans %}Apply{% endtrans %}</button>
+  {% if state.filtered %}<a id="sp-tl-clear" class="sp-tl-clear" href="{{ state.url(page_path, version='', sprint='', assignee='', status='', since='', until='') | prefixed }}" data-testid="tl-clear" data-sp-tl-link>{% trans %}Clear filters{% endtrans %}</a>{% endif %}
 </form>

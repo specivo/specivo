@@ -130,3 +130,12 @@ def violated_predecessors(dependencies: Iterable[Dependency]) -> dict[str, list[
         if dep.violated:
             out.setdefault(dep.successor, []).append(dep.predecessor)
     return out
+
+
+def followed_predecessors(dependencies: Iterable[Dependency]) -> dict[str, list[Dependency]]:
+    """For each row ref, the ``precedes`` relations it keeps (not broken), in order: the table names them."""
+    out: dict[str, list[Dependency]] = {}
+    for dep in dependencies:
+        if not dep.violated:
+            out.setdefault(dep.successor, []).append(dep)
+    return out

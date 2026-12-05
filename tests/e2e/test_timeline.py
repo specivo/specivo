@@ -147,6 +147,9 @@ def test_dependency_runs_from_end_to_start_and_a_broken_one_is_dashed(admin_page
     # The line leaves the predecessor's end and ends at the successor's start.
     path = tl.box(line)
     assert abs(path["x"] - (found["x"] + found["width"])) <= 3 or path["x"] <= walls["x"]
+    # At risk is a shape too (a hollow triangle after the bar), not colour alone.
+    expect(tl.mark("cue-risk", issues["walls"])).to_have_count(1)
+    expect(tl.mark("cue-risk", issues["found"])).to_have_count(0)
     # The same fact in words, in the table.
     row = tl.table.locator(f'[data-ref="{issues["walls"]}"]')
     expect(row).to_contain_text(f"Starts before {issues['found']} ends")
@@ -195,6 +198,36 @@ def test_zoom_presets_change_the_visible_window_and_today_is_marked(admin_page: 
         X_CHANGED,
         arg=[f'[ecmeta_sp_mark="bar"][ecmeta_sp_ref="{issues["found"]}"]', before],
     )
+
+    # The controller reads the span from the axis, so it holds after the drag.
+    view = tl.view()
+    assert view and view["width"] > 0 and view["end"] > view["start"], view
+    # A resize redraws but keeps the window the user chose.
+    chosen = tl.zoom_window()
+    drawn = int(tl.chart.get_attribute("data-tl-drawn") or 0)
+    size = admin_page.viewport_size
+    assert size
+    admin_page.set_viewport_size({"width": size["width"] - 40, "height": size["height"]})
+    tl.wait_drawn(drawn)
+    kept = tl.zoom_window()
+    assert all(abs(a - b) < 86_400_000 for a, b in zip(kept, chosen, strict=True)), (chosen, kept)
+    admin_page.set_viewport_size(size)
+
+    # A grouping link asks for the zoom shown now (htmx read its href before the zoom changed).
+    drawn = int(tl.chart.get_attribute("data-tl-drawn") or 0)
+    tl.group_link("Assignee").click()
+    expect(admin_page).to_have_url(re.compile(r"group=assignee.*zoom=month|zoom=month.*group=assignee"))
+    expect(tl.chart).to_have_attribute("data-zoom", "month")
+    tl.wait_drawn()
+    # The focus stays on the link that was used (WCAG 2.4.3), not lost to the page.
+    expect(tl.group_link("Assignee")).to_be_focused()
+
+    # Back restores the previous view with a live chart (tooltips work), not a dead picture.
+    admin_page.go_back()
+    expect(admin_page).not_to_have_url(re.compile(r"group=assignee"))
+    tl.wait_drawn()
+    tl.mark("bar", issues["walls"]).hover()
+    expect(tl.tooltip()).to_contain_text("Raise the walls")
 
 
 def test_grouping_reorders_without_a_reload_and_updates_the_url(admin_page: Page, world: dict) -> None:

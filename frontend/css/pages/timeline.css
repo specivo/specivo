@@ -12,10 +12,8 @@
 }
 
 .sp-timeline {
+  /* The marker badge colours (--sp-cal-risk-*, --sp-cal-late-*) come from pages/calendar.css. */
   display: flex; flex-direction: column; gap: var(--sp-space-lg); min-width: 0;
-  /* The calendar's marker badge colours (each 7:1 or better on its fill), for the table. */
-  --sp-cal-risk-bg: #fff7e6; --sp-cal-risk-border: #efd29a; --sp-cal-risk-text: #6b4300;
-  --sp-cal-late-bg: #fdeceb; --sp-cal-late-border: #f1c4bf; --sp-cal-late-text: #8f1d12;
 }
 
 /* Toolbar: two segmented switches (grouping, zoom) that wrap. */
@@ -78,6 +76,12 @@
 .sp-tl-key-violated path { stroke: var(--sp-danger); stroke-width: 1.75; stroke-dasharray: 4 2; fill: none; }
 .sp-tl-key-violated .sp-tl-key-head { fill: var(--sp-danger); stroke: none; stroke-dasharray: none; }
 .sp-tl-key-today path { stroke: var(--sp-danger); stroke-width: 2; }
+.sp-tl-key-risk path { fill: none; stroke: var(--sp-warning-text); stroke-width: 1.5; }
+.sp-tl-key-overdue path { fill: var(--sp-danger); stroke: var(--sp-danger); stroke-width: 1.5; }
+.sp-tl-key-closed path { fill: none; stroke: var(--sp-status-closed); stroke-width: 2; }
+@media (forced-colors: active) {
+  .sp-tl-seg-current { outline: 2px solid Highlight; outline-offset: -3px; }
+}
 
 /* Tooltips: DOM nodes built with textContent (modules/timeline.js). */
 .sp-tl-tip { display: flex; flex-direction: column; gap: 2px; max-width: 20rem; white-space: normal; }
@@ -102,6 +106,9 @@
   padding: var(--sp-space-sm) var(--sp-space-md); background: var(--sp-bg-page); color: var(--sp-text-primary);
   font-size: var(--sp-font-size-sm); text-transform: none; letter-spacing: 0; white-space: normal;
 }
+.sp-tl-follows { display: inline-block; margin: 0 var(--sp-space-xs) var(--sp-space-xs) 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+.sp-tl-h3 { margin: var(--sp-space-md) 0 var(--sp-space-xs); font-size: var(--sp-font-size-base, 1rem); }
+.sp-tl-table-wrap:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
 .sp-tl-row-child .sp-tl-title { padding-left: calc(var(--sp-space-md) + 1rem); }
 .sp-tl-row-closed .sp-tl-title { color: var(--sp-text-secondary); text-decoration: line-through; text-decoration-thickness: 1px; }
 .sp-tl-ref { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); white-space: nowrap; }

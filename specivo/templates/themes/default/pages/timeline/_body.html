@@ -6,12 +6,12 @@
     endpoint URL with the same grouping and filters as the table (data-endpoint); the timeline module
     (frontend/js/modules/timeline.js) draws it, and draws the new one after a swap.
 -#}
-{% from "pages/timeline/_labels.html" import group_label %}
+{% from "pages/timeline/_labels.html" import group_label, grouping_label %}
 {% set rows = timeline.rows if timeline else [] %}
 {% set unscheduled = timeline.unscheduled if timeline else [] %}
-<div id="sp-timeline" class="sp-timeline" hx-target="#sp-timeline" hx-select="#sp-timeline" hx-swap="outerHTML show:none" data-testid="timeline" data-group="{{ state.group }}">
-  <p class="sp-visually-hidden" data-sp-tl-summary>
-    {%- if rows -%}
+<div id="sp-timeline" class="sp-timeline" hx-target="#sp-timeline" hx-select="#sp-timeline" hx-swap="outerHTML show:none" hx-history="false" data-testid="timeline" data-group="{{ state.group }}">
+  <p class="sp-visually-hidden" data-sp-tl-summary data-sp-tl-announce>
+    {%- trans grouping=grouping_label(state.group) %}Grouping: %(grouping)s.{% endtrans %} {% if rows -%}
       {% trans count=rows | length %}{{ count }} issue on the timeline{% pluralize %}{{ count }} issues on the timeline{% endtrans %}.
     {%- else -%}{% trans %}No dated issues.{% endtrans %}{%- endif -%}
     {%- if timeline and timeline.truncated %} {% trans %}Not every issue is shown.{% endtrans %}{% endif -%}
@@ -19,7 +19,7 @@
   {% include "pages/timeline/_toolbar.html" %}
 
   {% if 'assignee' in dropped %}
-  <p class="sp-tl-notice" role="status" data-testid="tl-dropped-assignee">{% trans login=unknown_assignee %}No one called “%(login)s” among the people you can see. Showing everyone.{% endtrans %}</p>
+  <p class="sp-tl-notice" role="status" data-testid="tl-dropped-assignee">{% if unknown_assignee %}{% trans login=unknown_assignee %}No one called “%(login)s” among the people you can see. Showing everyone.{% endtrans %}{% else %}{% trans %}That person is not among the people you can see. Showing everyone.{% endtrans %}{% endif %}</p>
   {% endif %}
   {% if 'window' in dropped or 'filters' in dropped %}
   <p class="sp-tl-notice" role="status" data-testid="tl-dropped-filters">{% trans %}Some filters in the address could not be used, so they were left out.{% endtrans %}</p>
@@ -65,12 +65,12 @@
          data-msg-delay="{{ _('Delay: %(days)s days') }}"
          data-msg-today="{{ _('Today') }}"
          data-msg-open-hint="{{ _('Click to open the issue') }}"
-         data-group-none="{{ group_label({'key': 'none'}, state.group) }}"
-         data-group-other="{{ group_label({'key': 'other'}, state.group) }}"
+         data-group-none="{{ group_label({'key': 'none'}, state.group) | striptags }}"
+         data-group-other="{{ group_label({'key': 'other'}, state.group) | striptags }}"
          data-marker-labels='{{ {"overdue": _("Overdue"), "due_after_version": _("Due after version %(name)s (%(date)s)"), "due_after_sprint": _("Due after %(name)s ends (%(date)s)"), "starts_before_predecessor_ends": _("Starts before %(ref)s is due (%(date)s)"), "version_overdue": _("Past its date with open issues")} | tojson }}'>
       <p class="sp-tl-status" data-tl-status data-testid="tl-status">{% trans %}Loading the timeline…{% endtrans %}</p>
       <div class="sp-tl-scroll" data-tl-scroll>
-        <div class="sp-tl-canvas" data-tl-canvas role="img" aria-label="{{ _('Timeline chart of the issues listed in the table below') }}"></div>
+        <div class="sp-tl-canvas" data-tl-canvas role="img" aria-label="{{ _('Timeline chart of the issues listed in the table “Issues on the timeline”') }}"></div>
       </div>
       {% include "pages/timeline/_legend.html" %}
     </div>
