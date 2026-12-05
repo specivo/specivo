@@ -8,14 +8,15 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.tools._common import _link_svc, _log_tool
+from specivo.mcp.untrusted import one_line, one_line_strings
 from specivo.models.user import User
 from specivo.services.security_audit_service import AuditEvent
 
 
 def _link_item(node: Any) -> str:
-    text = f"{node.ref} {node.title}".strip()
+    text = f"{one_line(node.ref)} {one_line(node.title)}".strip()
     if node.status:
-        text += f" [{node.status}]"
+        text += f" [{one_line(node.status)}]"
     return text
 
 
@@ -64,12 +65,12 @@ async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) 
     for edge in graph.edges:
         if edge.broken:
             if edge.target not in broken:
-                broken.append(edge.target)
+                broken.append(one_line(edge.target))
             continue
         if edge.kind == KIND_RELATION:
             node = nodes.get(edge.target)
             if node is not None:
-                related.append(f"{edge.relation_type} {_link_item(node)}")
+                related.append(f"{one_line(edge.relation_type)} {_link_item(node)}")
             continue
         other = edge.target if edge.direction == "out" else edge.source
         if (edge.direction or "", other) in seen or other not in nodes:
@@ -77,9 +78,9 @@ async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) 
         seen.add((edge.direction or "", other))
         item = _link_item(nodes[other])
         if edge.kind == KIND_TYPED_LINK and edge.label:
-            item += f" ({edge.label})"
+            item += f" ({one_line(edge.label)})"
         if edge.via and edge.direction == "in":
-            item += f" (comment {edge.via})"
+            item += f" (comment {one_line(edge.via)})"
         (links_to if edge.direction == "out" else linked_from).append(item)
     lines = _capped("Links to", links_to) + _capped("Linked from", linked_from)
     lines += _capped("Related", related) + _capped("Broken links", broken)
@@ -97,7 +98,7 @@ async def _suggestion_lines(session: AsyncSession, user: User, root: tuple[str, 
     )
     nodes = {n.ref: n for n in graph.nodes}
     items = [
-        f"{_link_item(nodes[edge.target])} (score {edge.label})"
+        f"{_link_item(nodes[edge.target])} (score {one_line(edge.label)})"
         for edge in graph.edges
         if edge.suggested and edge.target in nodes
     ]
@@ -107,6 +108,23 @@ async def _suggestion_lines(session: AsyncSession, user: User, root: tuple[str, 
 
 
 GET_LINKS_FORMATS = ("json", "compact")
+
+
+def _one_line_titles[G](graph: G) -> G:
+    """*graph* (a link graph or a path) with every ref, title and status on one line, for the compact lines.
+
+    Refs too: the ref of a tag or a metadata value holds the name people gave it.
+    """
+    for node in [getattr(graph, "root", None), getattr(graph, "to", None), *(getattr(graph, "nodes", None) or [])]:
+        if node is not None:
+            node.ref = one_line(node.ref)
+            node.title = one_line(node.title)
+            node.status = one_line(node.status) or None
+    for edge in getattr(graph, "edges", None) or []:
+        edge.source, edge.target = one_line(edge.source), one_line(edge.target)
+        edge.label = one_line(edge.label) or None
+        edge.via = one_line(edge.via) or None
+    return graph
 
 
 async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
@@ -149,8 +167,8 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
         path = await find_path(session, user, root, goal, types=path_types)
         await _log_tool(session, user, event, "get_links", {"ref": ref, "to": to})
         if format == "compact":
-            return compact_path(path)
-        return json.dumps(path.as_dict(), ensure_ascii=False, indent=1)
+            return compact_path(_one_line_titles(path))
+        return json.dumps(one_line_strings(path.as_dict()), ensure_ascii=False, indent=1)
     # ``concept`` names the node type; its edges are ``mentions``.
     kinds: list[str] | None = [KIND_MENTIONS if t == NODE_CONCEPT else t for t in types] if types else None
     if include_suggestions:
@@ -172,8 +190,8 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
         cap_nodes(await apply_filter(session, user, graph, flt), limit)
     await _log_tool(session, user, event, "get_links", {"ref": ref, "direction": direction})
     if format == "compact":
-        return compact_graph(graph)
-    return json.dumps(graph.as_dict(), ensure_ascii=False, indent=1)
+        return compact_graph(_one_line_titles(graph))
+    return json.dumps(one_line_strings(graph.as_dict()), ensure_ascii=False, indent=1)
 
 
 async def _link_suggestion(
@@ -199,7 +217,7 @@ async def _link_suggestion(
     if decision.link_type:
         details["link_type"] = decision.link_type
     await _log_tool(session, user, event, "link_suggestion", details, project_id=decision.project_id)
-    return decision.describe()
+    return one_line(decision.describe())
 
 
 def _since(text: str | None) -> datetime | None:
@@ -238,4 +256,4 @@ async def _resolve_refs(session: AsyncSession, user: User, refs: list[str], sinc
     out: dict[str, Any] = {"refs": items}
     if when is not None:
         out["since"] = when.isoformat()
-    return json.dumps(out, ensure_ascii=False, indent=1)
+    return json.dumps(one_line_strings(out), ensure_ascii=False, indent=1)

@@ -12,6 +12,7 @@ from specivo.core.exceptions import (
     ValidationError,
 )
 from specivo.mcp.tools._common import _get_project, _log_tool, _require_permission
+from specivo.mcp.untrusted import content_text, one_line
 from specivo.models.user import User
 from specivo.services import agent_write_guard
 from specivo.services.computed_metadata_service import load_project_settings, merge_computed
@@ -45,7 +46,7 @@ async def _list_metadata_schemas(
     for s in schemas:
         scope = f"tracker_id={s.tracker_id}" if s.tracker_id else "all trackers"
         preset = f"  (preset: {s.preset_slug})" if s.preset_slug else ""
-        lines.append(f"  id={s.id}  [{s.content_type}] {s.name} ({scope}){preset}")
+        lines.append(f"  id={s.id}  [{s.content_type}] {one_line(s.name)} ({scope}){preset}")
         props = s.schema_definition.get("properties", {})
         for field_name, field_def in props.items():
             ftype = field_def.get("type", "any")
@@ -115,7 +116,7 @@ async def _create_metadata_schema(
         project_id=project.id,
     )
     return (
-        f"Created metadata schema id={created.id} name='{created.name}' "
+        f"Created metadata schema id={created.id} name='{one_line(created.name)}' "
         f"content_type={created.content_type} tracker_id={created.tracker_id} "
         f"in project {project.key}."
     )
@@ -180,7 +181,7 @@ async def _update_metadata_schema(
         project_id=project.id,
     )
     return (
-        f"Updated metadata schema id={updated.id} name='{updated.name}' "
+        f"Updated metadata schema id={updated.id} name='{one_line(updated.name)}' "
         f"in project {project.key}. Changed: {', '.join(changed_fields)}."
     )
 
@@ -224,7 +225,7 @@ async def _delete_metadata_schema(
         },
         project_id=project.id,
     )
-    return f"Deleted metadata schema id={schema_id} name='{schema_name}' from project {project.key}."
+    return f"Deleted metadata schema id={schema_id} name='{one_line(schema_name)}' from project {project.key}."
 
 
 # ---------------------------------------------------------------------------
@@ -345,7 +346,8 @@ async def _metadata(  # noqa: C901, PLR0912, PLR0915
         if key not in metadata:
             return "(not set)"
         try:
-            return json.dumps(metadata[key], default=str, ensure_ascii=False)
+            # The stored JSON value, as written: content (specivo.mcp.untrusted).
+            return content_text(json.dumps(metadata[key], default=str, ensure_ascii=False), "metadata value")
         except TypeError:
             raise ValidationError(f"value at key '{key}' is not JSON-serializable", field="key") from None
 

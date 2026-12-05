@@ -34,6 +34,7 @@ from specivo.mcp.tools.meetings import (
     _show_meeting,
     _update_meeting,
 )
+from specivo.mcp.untrusted import UserText
 from specivo.models.user import User
 
 Ref = Annotated[
@@ -65,6 +66,7 @@ async def _call() -> AsyncIterator[tuple[AsyncSession, User]]:
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_meetings"],
     summary=(
         "List a project's meetings you may open, newest first: ref, local date and time, title, status, "
@@ -113,6 +115,7 @@ async def specivo_list_meetings(
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_show_meeting"],
     summary=(
         "Show a meeting (ref meeting:ACME/12): times in your zone, status, transcript size, recording, agenda, "
@@ -149,6 +152,7 @@ async def specivo_show_meeting(
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_read_transcript"],
     summary=(
         "Read a meeting transcript in pages: lines 'p34 [00:12:05 Alex Kim] text' inside a marked content block, "
@@ -204,6 +208,7 @@ async def specivo_read_transcript(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_create_meeting"],
     summary=(
         "Create a meeting (manage_meetings): title, starts_at (local time in timezone unless it has an offset), "
@@ -304,6 +309,7 @@ def _changes(given: dict[str, Any]) -> dict[str, Any]:
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_update_meeting"],
     summary=(
         "Update a meeting (manage_meetings): only the fields given change; '' clears ends_at, location, agenda, "
@@ -382,6 +388,7 @@ async def specivo_update_meeting(  # noqa: PLR0913
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_import_transcript"],
     summary=(
         "Import a transcript into a meeting (manage_meetings). dry_run=true (default) only reports the parse; "
@@ -450,6 +457,7 @@ async def specivo_import_transcript(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_meeting_speakers"],
     summary=(
         "A transcript's speaker labels and who each is: op='list', or op='map' (manage_meetings) a label "

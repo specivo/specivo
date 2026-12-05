@@ -9,9 +9,11 @@ from pydantic import Field
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.lookups import _list_lookups, _list_members, _list_projects, _whoami
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_whoami"],
     summary=(
         "Your own identity: user_id, login, display name, admin flag. Call it for your user_id before self-assigning "
@@ -29,6 +31,7 @@ async def specivo_whoami() -> str:
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_projects"],
     summary=(
         "List the projects you can see: key, name, status. Project keys (e.g. ACME) are what other tools take as "
@@ -48,6 +51,7 @@ async def specivo_list_projects(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_lookups"],
     summary=(
         "List trackers, statuses, priorities and time activities with their IDs. Call it before creating or updating "
@@ -65,6 +69,7 @@ async def specivo_list_lookups() -> str:
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_members"],
     summary="List a project's members with roles and user IDs (for assigned_to_id).",
 )

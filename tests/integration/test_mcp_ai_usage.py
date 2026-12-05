@@ -28,6 +28,7 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.ai_usage_service import AiUsageInput, AiUsageService
 from specivo.services.security_audit_service import AuditEvent
 from specivo.testing.conftest_base import only_own_audit_rows
+from specivo.testing.untrusted import block_lines
 from tests.integration.test_ai_usage_api import World, build_world
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
@@ -252,7 +253,7 @@ async def test_update_exclude_and_include(db_session: AsyncSession, w: World) ->
     text = await specivo_ai_usage(
         op="update", entry_id=entry_id, issue_ref="MAUA-1", input_tokens=2_000_000, comments="Redone"
     )
-    assert "MAUA-1" in text and "API equivalent: 5" in text and "Comments: Redone" in text
+    assert "MAUA-1" in text and "API equivalent: 5" in text and block_lines(text, "AI usage comments") == ["Redone"]
     entry = await _entry(db_session, entry_id)
     assert (entry.project_id, entry.input, entry.output, entry.revision) == (w.a.id, 2_000_000, 100_000, 2)
 

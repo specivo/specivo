@@ -10,10 +10,12 @@ from specivo.core.constants import RESOLVE_REFS_MAX
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.links import _get_links, _link_suggestion, _resolve_refs
+from specivo.mcp.untrusted import UserText
 from specivo.services.entity_link_refs import MAX_REF_CHARS
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_get_links"],
     summary=(
         "Link graph around a ref: an issue (ACME-12), wiki page (wiki:ACME/slug), or hub (tag:ACME/x, version:ACME/1.2,"
@@ -183,6 +185,7 @@ async def specivo_get_links(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_link_suggestion"],
     summary=(
         "Accept or dismiss a suggested link (kind 'similar') between two issues or wiki pages. Accepting two issues "
@@ -237,6 +240,7 @@ async def specivo_link_suggestion(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_resolve_refs"],
     summary=(
         "Check cited refs (ACME-12#3, wiki:ACME/slug, meeting:ACME/12#p41): visible, url, updated_at, "

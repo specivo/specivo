@@ -13,6 +13,7 @@ from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import mcp
 from specivo.mcp.register.meetings import Ref, _call
 from specivo.mcp.tools.meeting_passages import PassageEdit, PassageLinkIn, _edit_passage, _link_passage
+from specivo.mcp.untrusted import UserText
 
 Number = Annotated[
     int, Field(description="The passage number, as specivo_read_transcript prints it (p34 is 34).", gt=0)
@@ -30,6 +31,7 @@ LockVersion = Annotated[
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_edit_passage"],
     summary=(
         "Correct a transcript passage (manage_meetings): op='edit' text or speaker, 'split' at a character "
@@ -94,6 +96,7 @@ async def specivo_edit_passage(
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_link_passage"],
     summary=(
         "Connect a meeting passage: op='link'/'unlink' an issue or page (target_ref), 'create_issue' from it; "

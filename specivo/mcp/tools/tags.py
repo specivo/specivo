@@ -19,6 +19,7 @@ from specivo.mcp.tools._common import (
     _tag_svc,
     _wiki_svc,
 )
+from specivo.mcp.untrusted import one_line
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.tag import MAX_TAG_NAMES, TAG_NAME_MAX, TagCreate, TagUpdate, normalize_tag_names
@@ -36,7 +37,7 @@ async def _list_tags(session: AsyncSession, user: User, project_key: str) -> str
     lines = [f"Tags for {project.key} ({len(rows)} total):", ""]
     for tag, issue_count, wiki_count in rows:
         color = f"  {tag.color}" if tag.color else ""
-        lines.append(f"  {tag.id}  {tag.name}{color}  (issues: {issue_count}, wiki: {wiki_count})")
+        lines.append(f"  {tag.id}  {one_line(tag.name)}{color}  (issues: {issue_count}, wiki: {wiki_count})")
     if not rows:
         lines.append("  (none)")
     await _log_tool(
@@ -65,7 +66,7 @@ async def _create_tag(
         {"project_key": project_key, "name": tag.name},
         project_id=project.id,
     )
-    return f"Created tag '{tag.name}' (ID: {tag.id}) in {project.key}."
+    return f"Created tag '{one_line(tag.name)}' (ID: {tag.id}) in {project.key}."
 
 
 async def _update_tag(
@@ -93,7 +94,7 @@ async def _update_tag(
         {"project_key": project_key, "tag_id": tag_id, "name": tag.name},
         project_id=project.id,
     )
-    return f"Updated tag '{tag.name}' (ID: {tag.id}) in {project.key}."
+    return f"Updated tag '{one_line(tag.name)}' (ID: {tag.id}) in {project.key}."
 
 
 async def _delete_tag(session: AsyncSession, user: User, project_key: str, tag_id: int) -> str:
@@ -114,7 +115,7 @@ async def _delete_tag(session: AsyncSession, user: User, project_key: str, tag_i
         {"project_key": project_key, "tag_id": tag_id, "name": name},
         project_id=project.id,
     )
-    return f"Deleted tag '{name}' from {project.key}."
+    return f"Deleted tag '{one_line(name)}' from {project.key}."
 
 
 def _clean_tag_names(value: Any) -> list[str]:
@@ -160,7 +161,7 @@ async def _add_tags(
         else:
             tag, created = await _tag_svc.add_to_wiki_page(session, project, entity_id, name, user)
         if created:
-            added.append(tag.name)
+            added.append(one_line(tag.name))
             await _log_tool(
                 session,
                 user,
@@ -214,7 +215,7 @@ async def _resolve_wiki_target(session: AsyncSession, user: User, parsed: ItemRe
     page, _ = await _wiki_svc.get_page(session, project.id, str(parsed.key))
     if write:
         await agent_write_guard.wiki_page_tags(session, user, project.id, [page.id])
-    return "wiki", project, page.id, f"wiki {project.key}/{page.slug}"
+    return "wiki", project, page.id, f"wiki {project.key}/{one_line(page.slug)}"
 
 
 async def _tag(
@@ -251,7 +252,7 @@ async def _tag(
         )
         if not tags:
             return f"{display}: (no tags)"
-        return f"{display}: " + ", ".join(t.name for t in tags)
+        return f"{display}: " + ", ".join(one_line(t.name) for t in tags)
 
     names = _clean_tag_names(value)
 
@@ -303,7 +304,7 @@ async def _tag(
             else await _tag_svc.remove_from_wiki_page(session, entity_id, existing_tag.id)
         )
         if removed:
-            changed.append(existing_tag.name)
+            changed.append(one_line(existing_tag.name))
             await _log_tool(
                 session,
                 user,

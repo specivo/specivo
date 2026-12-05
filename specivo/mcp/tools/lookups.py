@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.tools._common import _get_project, _log_tool, _project_svc, _require_permission, _time_entry_svc
+from specivo.mcp.untrusted import one_line
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.user import User
 from specivo.services.api_key_scope import acts_as_admin
@@ -16,8 +17,8 @@ async def _whoami(session: AsyncSession, user: User) -> str:
     """Return the authenticated user's identity."""
     lines = [
         f"user_id: {user.id}",
-        f"login: {user.login}",
-        f"display_name: {user.display_name}",
+        f"login: {one_line(user.login)}",
+        f"display_name: {one_line(user.display_name)}",
         f"email: {user.email}",
         f"is_admin: {acts_as_admin(user)}",
         f"status: {user.status}",
@@ -36,7 +37,7 @@ async def _list_projects(
     lines = [f"Projects ({total} total):", ""]
     for p in projects:
         status_label = "active" if p.status == 1 else "archived"
-        lines.append(f"  {p.key}  {p.name}  ({status_label})")
+        lines.append(f"  {p.key}  {one_line(p.name)}  ({status_label})")
     if not projects:
         lines.append("  (none)")
     await _log_tool(session, user, AuditEvent.PROJECTS_LISTED, "list_projects")
@@ -56,21 +57,21 @@ async def _list_lookups(session: AsyncSession, user: User) -> str:
 
     lines = ["Trackers:", ""]
     for t in trackers:
-        lines.append(f"  {t.id}  {t.name}")  # noqa: PERF401
+        lines.append(f"  {t.id}  {one_line(t.name)}")  # noqa: PERF401
     lines.append("")
     lines.append("Statuses:")
     for s in statuses:
-        lines.append(f"  {s.id}  {s.name}  [{s.category}]")  # noqa: PERF401
+        lines.append(f"  {s.id}  {one_line(s.name)}  [{s.category}]")  # noqa: PERF401
     lines.append("")
     lines.append("Priorities:")
     for p in priorities:
         default = "  [default]" if p.is_default else ""
-        lines.append(f"  {p.id}  {p.name}{default}")
+        lines.append(f"  {p.id}  {one_line(p.name)}{default}")
     lines.append("")
     lines.append("Time entry activities:")
     for a in activities:
         default = "  [default]" if a.is_default else ""
-        lines.append(f"  {a.id}  {a.name}{default}")
+        lines.append(f"  {a.id}  {one_line(a.name)}{default}")
 
     await _log_tool(session, user, AuditEvent.LOOKUPS_READ, "list_lookups")
     return "\n".join(lines)
@@ -90,7 +91,7 @@ async def _list_members(session: AsyncSession, user: User, project_key: str) -> 
         roles = ", ".join(m["roles"]) if m["roles"] else "(no roles)"
         # An inactive member cannot be made an assignee: say so, as the pickers hide them.
         inactive = "" if m.get("is_active", True) else "  (inactive: cannot be assigned)"
-        lines.append(f"  {m['user_id']}  {m['login']}  —  {m['display_name']}  [{roles}]{inactive}")
+        lines.append(f"  {m['user_id']}  {one_line(m['login'])}  —  {one_line(m['display_name'])}  [{roles}]{inactive}")
     if not members:
         lines.append("  (none)")
     await _log_tool(

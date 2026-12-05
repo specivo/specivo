@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.mcp.tools._common import _log_tool
+from specivo.mcp.untrusted import one_line
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.user import User
 from specivo.schemas.ai_billing_account import share_text
@@ -94,7 +95,7 @@ def _share(value: object) -> str | None:
 def _line(account: AiBillingAccount, owner_login: str | None, subscription_ids: Sequence[int]) -> str:
     whose = "instance" if account.owner_user_id is None else (owner_login or f"user {account.owner_user_id}")
     parts = [
-        f"#{account.id} {account.name} [{account.slug}] {account.kind}, {whose}",
+        f"#{account.id} {one_line(account.name)} [{one_line(account.slug)}] {account.kind}, {whose}",
         f"payer {account.payer}",
     ]
     share = share_text(account.reimburse_share)
@@ -212,7 +213,9 @@ async def _list(session: AsyncSession, caller: User, owner: str | None, include_
         target = INSTANCE_OWNER
     else:
         accounts = await _service.personal_accounts(session, whose.id, active_only=not include_inactive)
-        title = "Your AI billing accounts" if whose.id == caller.id else f"{whose.login}'s AI billing accounts"
+        title = (
+            "Your AI billing accounts" if whose.id == caller.id else f"{one_line(whose.login)}'s AI billing accounts"
+        )
         target = whose.login
     await _log_tool(session, caller, AuditEvent.RESOURCE_ACCESS, "ai_billing_accounts", {"op": "list", "owner": target})
     lines = [f"{title} ({len(accounts)}{'' if include_inactive else ', active only'}):"]

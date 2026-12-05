@@ -9,9 +9,11 @@ from pydantic import Field
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.notifications import _notifications
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_notifications"],
     summary=(
         "What needs your attention: your notifications (assigned, mentions, watched issues). op list (unread, "

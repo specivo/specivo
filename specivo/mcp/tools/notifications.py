@@ -21,7 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import recipient_locale
 from specivo.core.utils import utcnow
-from specivo.mcp.tools._common import _log_tool, _one_line
+from specivo.mcp.tools._common import _log_tool
+from specivo.mcp.untrusted import one_line
 from specivo.models.issue import Issue
 from specivo.models.notification import KINDS
 from specivo.models.user import User
@@ -55,22 +56,22 @@ def _age(moment: datetime, now: datetime) -> str:
 def _line(view: NotificationView, now: datetime) -> str:
     """One compact line: id, state, kind and reason, issue key and subject, the title, the age.
 
-    Every stored text goes through ``_one_line``: a display name or a status
+    Every stored text goes through ``one_line``: a display name or a status
     name holding a line break would otherwise forge further lines.
     """
     age = _age(view.last_event_at, now)
     state = "done" if view.is_done else ("unread" if view.is_unread else "read")
-    kind = _one_line(view.kind)
-    title = _one_line(view.title)
+    kind = one_line(view.kind)
+    title = one_line(view.title)
     if not view.accessible:
         # No reason, no issue, no names: the reader may no longer see what it was about.
         return f"#{view.id} [{state}] {kind} (inaccessible): {title} ({age} ago)"
     where = ""
     if view.subject is not None:
-        where = f" {_one_line(view.subject.ref)} {_one_line(view.subject.title)!r}"
+        where = f" {one_line(view.subject.ref)} {one_line(view.subject.title)!r}"
     elif view.project is not None:
-        where = f" {_one_line(view.project.key)}"
-    return f"#{view.id} [{state}] {kind}/{_one_line(view.reason)}{where}: {title} ({age} ago)"
+        where = f" {one_line(view.project.key)}"
+    return f"#{view.id} [{state}] {kind}/{one_line(view.reason)}{where}: {title} ({age} ago)"
 
 
 def _kinds(kind: str | Sequence[str] | None) -> tuple[str, ...]:
@@ -123,9 +124,9 @@ async def _list(
     if kinds:
         scope.append("kind " + ", ".join(kinds))
     if project_key:
-        scope.append(f"project {_one_line(project_key.upper())}")
+        scope.append(f"project {one_line(project_key.upper())}")
     if issue_ref:
-        scope.append(f"issue {_one_line(issue_ref.upper())}")
+        scope.append(f"issue {one_line(issue_ref.upper())}")
     if cursor:
         scope.append("next page")
     header = (
@@ -153,7 +154,7 @@ async def _count(session: AsyncSession, user: User, project_key: str | None) -> 
         {"op": "count", "project_key": project_key},
         project_id=project_ids[0] if project_ids else None,
     )
-    where = f" in {_one_line(project_key.upper())}" if project_key else ""
+    where = f" in {one_line(project_key.upper())}" if project_key else ""
     by_kind = ", ".join(f"{kind} {counts.by_kind.get(kind, 0)}" for kind in KINDS)
     return f"Unread notifications{where}: {counts.total}\nBy kind: {by_kind}"
 

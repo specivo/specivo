@@ -10,6 +10,7 @@ from pydantic import Field
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import mcp
 from specivo.mcp.docs import generate_setup_guide
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.resource(
@@ -48,6 +49,7 @@ async def tool_help_resource(name: str) -> str:
 
 
 @mcp.tool(
+    user_text=UserText.NONE,
     annotations=TOOL_ANNOTATIONS["specivo_setup_guide"],
     summary=(
         "The Specivo agent guide (concepts, workflows, toolsets) as CLAUDE.md, .cursorrules or plain Markdown. "

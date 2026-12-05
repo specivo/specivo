@@ -14,6 +14,7 @@ from specivo.core.exceptions import (
 )
 from specivo.mcp.tools._common import _get_project, _issue_svc, _log_tool, _require_permission, _version_svc
 from specivo.mcp.tools.issue_listing import issue_listing_lines
+from specivo.mcp.untrusted import one_line
 from specivo.models.user import User
 from specivo.schemas.version import VersionCreate, VersionUpdate
 from specivo.services import agent_write_guard
@@ -28,7 +29,7 @@ async def _list_versions(session: AsyncSession, user: User, project_key: str) ->
     lines = [f"Versions for {project.key} ({len(versions)} total):", ""]
     for v in versions:
         due = f"  due: {v.effective_date}" if v.effective_date else ""
-        lines.append(f"  {v.id}  [{v.status}]  {v.name}{due}")
+        lines.append(f"  {v.id}  [{v.status}]  {one_line(v.name)}{due}")
     if not versions:
         lines.append("  (none)")
     await _log_tool(
@@ -70,7 +71,7 @@ async def _create_version(
         {"project_key": project_key, "name": name},
         project_id=project.id,
     )
-    return f"Created version '{version.name}' (ID: {version.id}) in {project.key}."
+    return f"Created version '{one_line(version.name)}' (ID: {version.id}) in {project.key}."
 
 
 async def _update_version(
@@ -105,7 +106,7 @@ async def _update_version(
         {"project_key": project_key, "version_id": version_id},
         project_id=version.project_id,
     )
-    return f"Updated version '{version.name}' (ID: {version.id})."
+    return f"Updated version '{one_line(version.name)}' (ID: {version.id})."
 
 
 async def _delete_version(
@@ -128,7 +129,7 @@ async def _delete_version(
     issue_count: int = (await session.execute(count_q)).scalar_one()
     if issue_count > 0:
         return (
-            f"Cannot delete version '{version.name}': "
+            f"Cannot delete version '{one_line(version.name)}': "
             f"{issue_count} issue(s) still reference it. "
             f"Reassign or clear their fixed version first."
         )
@@ -144,7 +145,7 @@ async def _delete_version(
         {"project_key": project_key, "version_id": version_id, "name": name},
         project_id=project.id,
     )
-    return f"Deleted version '{name}' (ID: {version_id}) from {project_key}."
+    return f"Deleted version '{one_line(name)}' (ID: {version_id}) from {project_key}."
 
 
 async def _list_version_issues(
@@ -177,7 +178,7 @@ async def _list_version_issues(
         if version.project_id != project.id:
             raise NotFoundError(message="Version not found in this project")
         base_where = [Issue.project_id == project.id, Issue.fixed_version_id == version_id]
-        header_prefix = f'Issues in version {version.id} "{version.name}"'
+        header_prefix = f'Issues in version {version.id} "{one_line(version.name)}"'
     # Only the issues the caller may see, as in the issue list
     visibility = await _issue_svc.project_visible_issues_clause(session, user, project)
     if visibility is not None:

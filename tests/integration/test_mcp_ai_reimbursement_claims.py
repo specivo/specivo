@@ -30,6 +30,7 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.security_audit_service import AuditEvent
 from specivo.testing.conftest_base import only_own_audit_rows
+from specivo.testing.untrusted import block_lines
 from tests.services.test_ai_spend_billing_reports import Billing, build_billing
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
@@ -141,7 +142,7 @@ async def test_reject_withdraw_delete_and_refusals(b: Billing, keys: dict[str, s
     assert "draft again" in await _call(keys, "alice", "withdraw", claim_id=cid)
     await _call(keys, "alice", "submit", claim_id=cid)
     assert "Rejected" in await _call(keys, "admin", "reject", claim_id=cid, reason="Ask again")
-    assert "Reason: Ask again" in await _call(keys, "alice", "get", claim_id=cid)
+    assert block_lines(await _call(keys, "alice", "get", claim_id=cid), "decision reason") == ["Ask again"]
     assert f"Deleted claim #{cid}" in await _call(keys, "alice", "delete", claim_id=cid)
 
     assert "Invalid op" in await _refused(keys, "alice", "frobnicate")

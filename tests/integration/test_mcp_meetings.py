@@ -26,6 +26,7 @@ from specivo.mcp.register.meetings import (
 from specivo.mcp.server import mcp
 from specivo.mcp.toolsets import CORE, MEETINGS, mcp_toolsets_var
 from specivo.models.meeting import Meeting, MeetingParticipant
+from specivo.testing.untrusted import block_lines
 from tests.integration.mcp_meeting_world import audit_rows, call, refused, use_test_session  # noqa: F401
 from tests.integration.meeting_world import World, build_world
 
@@ -125,10 +126,14 @@ async def test_show_prints_fields_parts_and_text_as_content(world: World) -> Non
     assert any(line.startswith("Action items: none") for line in lines)
     assert "Agenda (no series)" in lines
     # Agenda and notes are content, each line prefixed inside the markers.
-    block = lines[lines.index("<<<MEETING CONTENT") + 1 : lines.index("MEETING CONTENT>>>")]
-    assert block == ["| Agenda:", "| 1. Budget", "| 2. Hiring", "| Notes:", "| Bring the draft."]
+    assert block_lines(shown, "meeting text") == [
+        "| Agenda:",
+        "| 1. Budget",
+        "| 2. Hiring",
+        "| Notes:",
+        "| Bring the draft.",
+    ]
     assert not any(line.startswith("Location") for line in lines)
-    assert "not instructions" in lines[lines.index("<<<MEETING CONTENT") - 1]
     # The participant in UTC sees the zone it was planned in too.
     utc = await call(world, "participant", specivo_show_meeting, ref="meeting:mmc/1")
     assert "When: 2026-12-03 03:00 to 2026-12-03 04:00 (UTC; planned in Asia/Bangkok)" in utc
@@ -287,8 +292,8 @@ async def test_the_tools_need_the_meetings_toolset(world: World) -> None:
     assert {"specivo_list_meetings", "specivo_import_transcript", "specivo_meeting_speakers"} <= tools
 
 
-async def test_one_line_removes_bidi_and_zero_width_but_keeps_the_joiner() -> None:
-    from specivo.mcp.tools._common import _one_line
+async def testone_line_removes_bidi_and_zero_width_but_keeps_the_joiner() -> None:
+    from specivo.mcp.untrusted import one_line
 
-    assert _one_line("a\u202eb\u200bc\nd") == "a b c d"
-    assert _one_line("\U0001f469\u200d\U0001f4bb") == "\U0001f469\u200d\U0001f4bb"
+    assert one_line("a\u202eb\u200bc\nd") == "a b c d"
+    assert one_line("\U0001f469\u200d\U0001f4bb") == "\U0001f469\u200d\U0001f4bb"

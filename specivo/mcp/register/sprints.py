@@ -16,9 +16,11 @@ from specivo.mcp.tools.sprints import (
     _start_sprint,
     _update_sprint,
 )
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_sprints"],
     summary="List a project's sprints with ID, status and dates; the ID is sprint_id on issues.",
 )
@@ -34,6 +36,7 @@ async def specivo_list_sprints(
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_list_sprint_issues"],
     summary=(
         "List the issues of a sprint (sprint_id from specivo_list_sprints; 0 = backlog). fields: minimal, default or "
@@ -83,6 +86,7 @@ async def specivo_list_sprint_issues(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_create_sprint"],
     summary="Create a sprint (starts as planned); dates YYYY-MM-DD.",
 )
@@ -104,6 +108,7 @@ async def specivo_create_sprint(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_update_sprint"],
     summary="Update a sprint's name, goal or dates (YYYY-MM-DD); sprint_id from specivo_list_sprints.",
 )
@@ -126,6 +131,7 @@ async def specivo_update_sprint(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_start_sprint"],
     summary="Start a planned sprint; only one sprint per project can be active.",
 )
@@ -144,6 +150,7 @@ async def specivo_start_sprint(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_complete_sprint"],
     summary=(
         "Complete the active sprint: unfinished issues move to move_incomplete_to_sprint_id (another open sprint of the"

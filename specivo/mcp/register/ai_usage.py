@@ -9,6 +9,7 @@ from pydantic import Field
 from specivo.mcp.ai_usage_tools import _ai_usage, _ai_usage_report, _log_ai_usage
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
+from specivo.mcp.untrusted import UserText
 
 _NO_COUNTERS = (
     "You cannot see your own token counters: never estimate or invent the numbers. Log only figures that come "
@@ -18,6 +19,7 @@ _NO_COUNTERS = (
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_log_ai_usage"],
     summary=(
         "Log one AI usage entry (tokens an AI tool used). Only figures from a hook, the reporter or the tool's own "
@@ -138,6 +140,7 @@ async def specivo_log_ai_usage(  # noqa: PLR0913
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_ai_usage"],
     summary=(
         "Read and manage AI usage entries: op list (project_key or issue_ref, or your own; filters), get, update "
@@ -276,6 +279,7 @@ async def specivo_ai_usage(  # noqa: PLR0913
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_ai_usage_report"],
     summary=(
         "AI spend report in one currency: tokens, spend, API-equivalent value, leverage, grouped by group_by (user, "

@@ -13,6 +13,7 @@ from specivo.core.exceptions import (
 )
 from specivo.core.utils import utcnow
 from specivo.mcp.tools._common import _get_project, _log_tool, _recurring_pattern_svc, _require_permission
+from specivo.mcp.untrusted import one_line
 from specivo.models.user import User
 from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
 from specivo.services.recurring_skip_reasons import may_see_skip_detail, skip_reason_text, skip_views
@@ -77,7 +78,7 @@ async def _list_recurring_patterns(session: AsyncSession, user: User, project_ke
                 next_hint = f"  next: {occ[0].isoformat()}"
         except Exception:  # noqa: BLE001
             next_hint = ""
-        lines.append(f"  [{p.id}] {p.name} ({rule}, {p.anchor_mode}, {state}){next_hint}")
+        lines.append(f"  [{p.id}] {one_line(p.name)} ({rule}, {p.anchor_mode}, {state}){next_hint}")
     if not patterns:
         lines.append("  (none)")
     await _log_tool(
@@ -147,7 +148,7 @@ async def _create_recurring_pattern(  # noqa: PLR0913
         {"project_key": project_key, "name": name},
         project_id=project.id,
     )
-    return f"Created recurring pattern '{pattern.name}' (ID: {pattern.id}) in {project.key}."
+    return f"Created recurring pattern '{one_line(pattern.name)}' (ID: {pattern.id}) in {project.key}."
 
 
 async def _update_recurring_pattern(  # noqa: C901, PLR0913
@@ -224,7 +225,7 @@ async def _update_recurring_pattern(  # noqa: C901, PLR0913
         {"project_key": project_key, "pattern_id": pattern_id},
         project_id=project.id,
     )
-    return f"Updated recurring pattern '{pattern.name}' (ID: {pattern.id})."
+    return f"Updated recurring pattern '{one_line(pattern.name)}' (ID: {pattern.id})."
 
 
 async def _delete_recurring_pattern(
@@ -264,8 +265,8 @@ async def _take_over_recurring_pattern(session: AsyncSession, user: User, projec
     pattern = await _recurring_pattern_svc.take_over(session, pattern, user, lock_version=pattern.lock_version)
     await session.flush()
     if previous == state():
-        return f"You are already the author of recurring pattern '{pattern.name}' (ID: {pattern.id})."
-    return f"You are now the author of recurring pattern '{pattern.name}' (ID: {pattern.id})."
+        return f"You are already the author of recurring pattern '{one_line(pattern.name)}' (ID: {pattern.id})."
+    return f"You are now the author of recurring pattern '{one_line(pattern.name)}' (ID: {pattern.id})."
 
 
 async def _skip_recurrence_occurrence(
@@ -292,7 +293,8 @@ async def _skip_recurrence_occurrence(
         {"project_key": project_key, "pattern_id": pattern_id, "occurrence_at": occurrence.isoformat()},
         project_id=project.id,
     )
-    return f"Skipped occurrence {occurrence.isoformat()} for recurring pattern '{pattern.name}' (ID: {pattern_id})."
+    name = one_line(pattern.name)
+    return f"Skipped occurrence {occurrence.isoformat()} for recurring pattern '{name}' (ID: {pattern_id})."
 
 
 async def _list_recurrence_occurrences(
@@ -313,7 +315,7 @@ async def _list_recurrence_occurrences(
     )
 
     lines = [
-        f"Upcoming occurrences for '{pattern.name}' (ID: {pattern_id}), "
+        f"Upcoming occurrences for '{one_line(pattern.name)}' (ID: {pattern_id}), "
         f"next {window_days} days ({len(occurrences)} total):",
         "",
     ]

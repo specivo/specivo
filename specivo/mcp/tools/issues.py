@@ -35,6 +35,7 @@ from specivo.mcp.tools.estimates import (
 )
 from specivo.mcp.tools.links import _link_lines
 from specivo.mcp.tools.tags import _add_tags, _clean_tag_names
+from specivo.mcp.untrusted import content, content_block, one_line, one_line_strings
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
 from specivo.models.project import Project
@@ -221,10 +222,10 @@ async def _list_issues(  # noqa: PLR0913
     tags_by_issue = await _tag_svc.tags_for_issues(session, issue_ids)
     spent = await spent_by_issue(session, user, project, issue_ids) if totals.spent is not None else {}
     for i in issues:
-        line = f"  {i.display_key}  [{i.status.name}]  {i.subject}"
+        line = f"  {i.display_key}  [{one_line(i.status.name)}]  {one_line(i.subject)}"
         tags = tags_by_issue.get(i.id) or []
         if tags:
-            line += "  [tags: " + ", ".join(t.name for t in tags) + "]"
+            line += "  [tags: " + ", ".join(one_line(t.name) for t in tags) + "]"
         lines.append(line + hours_suffix(i, spent))
     if not issues:
         lines.append("  (none)")
@@ -245,12 +246,12 @@ async def _metadata_field_lines(session: AsyncSession, user: User, issue: Issue,
     def shown(key: str, value: object) -> str:
         known = names.get(key, {})
         values = value if isinstance(value, list) else [value]
-        texts = [f"{known[str(v)]} (id {v})" if str(v) in known else str(v) for v in values]
+        texts = [f"{one_line(known[str(v)])} (id {v})" if str(v) in known else one_line(str(v)) for v in values]
         return ", ".join(texts) if isinstance(value, list) else texts[0]
 
     lines = ["Metadata fields:"]
     for key, value in metadata.items():
-        lines.append(f"  {labels.get(key) or humanise(key)} ({key}): {shown(key, value)}")
+        lines.append(f"  {one_line(labels.get(key) or humanise(key))} ({one_line(key)}): {shown(key, value)}")
     return lines
 
 
@@ -266,17 +267,17 @@ async def _show_issue(
 
     lines = [
         f"Issue: {issue.display_key}",
-        f"Subject: {issue.subject}",
-        f"Tracker: {issue.tracker.name}",
-        f"Status: {issue.status.name}",
-        f"Priority: {issue.priority.name}",
-        f"Author: {issue.author.display_name}",
+        f"Subject: {one_line(issue.subject)}",
+        f"Tracker: {one_line(issue.tracker.name)}",
+        f"Status: {one_line(issue.status.name)}",
+        f"Priority: {one_line(issue.priority.name)}",
+        f"Author: {one_line(issue.author.display_name)}",
     ]
     if issue.assigned_to:
-        lines.append(f"Assigned to: {issue.assigned_to.display_name}")
+        lines.append(f"Assigned to: {one_line(issue.assigned_to.display_name)}")
     source = await imported_from(session, issue.id)
     if source is not None:
-        lines.append(f"Imported from: {source.label}")
+        lines.append(f"Imported from: {one_line(source.label)}")
     lines.append(f"Created: {issue.created_at}")
     lines.append(f"Updated: {issue.updated_at}")
     if issue.start_date:
@@ -288,11 +289,12 @@ async def _show_issue(
     lines.extend(await _hierarchy_lines(session, user, issue))
     effective_metadata = merge_computed(issue.issue_metadata, await load_project_settings(session, issue.project_id))
     if effective_metadata:
-        lines.append(f"Metadata: {effective_metadata}")
-        lines.extend(await _metadata_field_lines(session, user, issue, effective_metadata))
+        # Metadata values are whatever people and agents stored: content, each on one line.
+        metadata_lines = await _metadata_field_lines(session, user, issue, effective_metadata)
+        lines.extend(content_block([f"Metadata: {effective_metadata!r}", *metadata_lines], "issue metadata"))
     tags = await _tag_svc.tags_for_issue(session, issue.id)
     if tags:
-        lines.append("Tags: " + ", ".join(t.name for t in tags))
+        lines.append("Tags: " + ", ".join(one_line(t.name) for t in tags))
     lines.append(f"Lock version: {issue.lock_version}")
     comments_count = await _journal_svc.count_comments(session, issue.id)
     lines.append(f"Comments: {comments_count}")
@@ -302,24 +304,22 @@ async def _show_issue(
     lines.extend(await _link_lines(session, user, ("issue", issue.id)))
 
     if not metadata_only:
-        description = issue.description or ""
-        if search and description:
-            section = _extract_section(description, search)
-            if section is not None:
-                lines.append("")
-                lines.append(f"Description (section matching '{search}'):")
-                lines.append(section)
-            else:
-                lines.append("")
-                lines.append(f"Description ('{search}' not found in text):")
-                lines.append(description)
-        else:
-            lines.append("")
-            lines.append("Description:")
-            lines.append(description)
+        lines.extend(_description_lines(issue.description or "", search))
 
     await _log_tool(session, user, AuditEvent.ISSUE_READ, "show_issue", {"issue_ref": issue_ref})
     return "\n".join(lines)
+
+
+def _description_lines(description: str, search: str | None) -> list[str]:
+    """The description (or the section matching *search*) as a content block, after a heading line."""
+    shown, heading = description, "Description:"
+    if search and description:
+        section = _extract_section(description, search)
+        if section is not None:
+            shown, heading = section, f"Description (section matching '{one_line(search)}'):"
+        else:
+            heading = f"Description ('{one_line(search)}' not found in text):"
+    return ["", heading, *(content(shown, "issue description") or ["(empty)"])]
 
 
 async def _hours_lines(session: AsyncSession, user: User, issue: Issue) -> list[str]:
@@ -376,7 +376,7 @@ async def _hierarchy_lines(session: AsyncSession, user: User, issue: Issue) -> l
         except NotFoundError:
             parent = None
         if parent is not None and await check_permission(user, parent.project_id, "view_issues", session):
-            lines.append(f"Parent: {parent.display_key} {parent.subject}")
+            lines.append(f"Parent: {parent.display_key} {one_line(parent.subject)}")
     children = await _issue_svc.list_visible_children(session, issue, user)
     if children:
         lines.append("Children: " + ", ".join(c.display_key for c in children))
@@ -393,9 +393,9 @@ async def _commit_lines(session: AsyncSession, issue_id: int) -> list[str]:
         return []
     lines = [f"Commits: {total}"]
     for c in commits:
-        line = f"- {c.short_sha} {c.first_line}"
+        line = f"- {c.short_sha} {one_line(c.first_line)}"
         if c.branch:
-            line += f" [{c.branch}]"
+            line += f" [{one_line(c.branch)}]"
         if c.url:
             line += f" {c.url}"
         lines.append(line)
@@ -433,9 +433,9 @@ def _development_summary_line(development: Any) -> str | None:
         parts.append(f"CI {summary.ci} ({summary.counts.get('ci', 0)} runs)")
     for env in summary.deployments:
         where = env.environment_type or env.environment
-        parts.append(f"deployed to {where} {env.deployed_at.isoformat(timespec='minutes')}")
+        parts.append(f"deployed to {one_line(where)} {env.deployed_at.isoformat(timespec='minutes')}")
     if summary.released_in:
-        parts.append("released in " + ", ".join(r.tag_name for r in summary.released_in[:5]))
+        parts.append("released in " + ", ".join(one_line(r.tag_name) for r in summary.released_in[:5]))
     if not parts:
         return None
     return "Development: " + "; ".join(parts) + " (specivo_issue_development for details)"
@@ -448,9 +448,9 @@ def _pull_request_list(pull_requests: list) -> list[str]:
     for pr in pull_requests:
         sigil = "!" if pr.provider == "gitlab" else "#"
         state = f"{pr.state}, closing" if pr.closing else pr.state
-        line = f"- {sigil}{pr.number} [{state}] {pr.title}"
+        line = f"- {sigil}{pr.number} [{one_line(state)}] {one_line(pr.title)}"
         if pr.source_branch:
-            line += f" ({pr.source_branch})"
+            line += f" ({one_line(pr.source_branch)})"
         if pr.url:
             line += f" {pr.url}"
         lines.append(line)
@@ -486,7 +486,7 @@ async def _issue_development(
     await _log_tool(
         session, user, AuditEvent.ISSUE_READ, "issue_development", {"issue_ref": issue_ref}, project_id=issue.project_id
     )
-    return json.dumps(development.model_dump(mode="json"), ensure_ascii=False)
+    return json.dumps(one_line_strings(development.model_dump(mode="json")), ensure_ascii=False)
 
 
 async def _create_issue(  # noqa: PLR0913
@@ -552,7 +552,8 @@ async def _create_issue(  # noqa: PLR0913
     if await _works_on(session, user, issue):
         await record_working_issue(session, user, issue)
     result = (
-        f"Created issue {issue.display_key}: {issue.subject}\nStatus: {issue.status_id}, Priority: {issue.priority_id}"
+        f"Created issue {issue.display_key}: {one_line(issue.subject)}\n"
+        f"Status: {issue.status_id}, Priority: {issue.priority_id}"
     )
     if parent is not None:
         result += f"\nParent: {parent.display_key}"
@@ -643,7 +644,7 @@ async def _update_issue(  # noqa: PLR0913
         session, user, updated
     ):
         await record_working_issue(session, user, updated)
-    result = f"Updated issue {updated.display_key}: {updated.subject}\nLock version: {updated.lock_version}"
+    result = f"Updated issue {updated.display_key}: {one_line(updated.subject)}\nLock version: {updated.lock_version}"
     if estimates:
         result += "\nHours: " + (issue_hours_text(updated, None) or "no estimates")
     return result

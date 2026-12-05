@@ -9,6 +9,7 @@ from sqlalchemy import Select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.tools.estimates import hours_suffix, listing_totals, spent_by_issue
+from specivo.mcp.untrusted import content_block, one_line
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.user import User
@@ -29,7 +30,9 @@ async def issue_listing_lines(
 
     *all_ids* selects the ids of every issue of the listing (unpaged) and
     *total* is their count; the totals line and the per-issue hours are left
-    out at ``fields="minimal"``.
+    out at ``fields="minimal"``. Names and subjects are on one line each; at
+    ``fields="full"`` the entries carry the start of each description, so
+    they are one content block (:mod:`specivo.mcp.untrusted`), as search hits are.
     """
     lines: list[str] = []
     spent: dict[int, Decimal] = {}
@@ -41,28 +44,33 @@ async def issue_listing_lines(
     lines.append("")
     settings_by_project = {pid: await load_project_settings(session, pid) for pid in {i.project_id for i in issues}}
 
+    entries: list[str] = []
     for i in issues:
         if fields == "minimal":
-            lines.append(f"  {i.display_key}  {i.subject}")
+            entries.append(f"  {i.display_key}  {one_line(i.subject)}")
             continue
-        assigned = f" → {i.assigned_to.display_name}" if i.assigned_to else ""
-        status_name = i.status.name if i.status else "?"
-        tracker_name = i.tracker.name if i.tracker else "?"
-        priority_name = i.priority.name if i.priority else "?"
-        lines.append(
-            f"  {i.display_key}  [{status_name}]  {tracker_name}  {priority_name}  {i.subject}{assigned}"
+        assigned = f" → {one_line(i.assigned_to.display_name)}" if i.assigned_to else ""
+        status_name = one_line(i.status.name) if i.status else "?"
+        tracker_name = one_line(i.tracker.name) if i.tracker else "?"
+        priority_name = one_line(i.priority.name) if i.priority else "?"
+        entries.append(
+            f"  {i.display_key}  [{status_name}]  {tracker_name}  {priority_name}  {one_line(i.subject)}{assigned}"
             + hours_suffix(i, spent)
         )
-        if fields != "full":
-            continue
-        lines.append(f"    done={i.done_ratio}%  sprint_id={i.sprint_id}  version_id={i.fixed_version_id}")
-        effective_metadata = merge_computed(i.issue_metadata, settings_by_project.get(i.project_id))
-        if effective_metadata:
-            lines.append(f"    metadata={effective_metadata}")
-        if i.description:
-            lines.append(f"    desc: {i.description[:200].replace(chr(10), ' ')}")
-        lines.append("")
+        if fields == "full":
+            entries.extend(_full_lines(i, settings_by_project.get(i.project_id)))
 
     if not issues:
-        lines.append("  (none)")
-    return lines
+        return [*lines, "  (none)"]
+    return [*lines, *(content_block(entries, "issues") if fields == "full" else entries)]
+
+
+def _full_lines(issue: Issue, settings: Any) -> list[str]:
+    """The extra lines of ``fields="full"``: progress, metadata, the start of the description, a blank line."""
+    lines = [f"    done={issue.done_ratio}%  sprint_id={issue.sprint_id}  version_id={issue.fixed_version_id}"]
+    effective_metadata = merge_computed(issue.issue_metadata, settings)
+    if effective_metadata:
+        lines.append(f"    metadata={effective_metadata!r}")
+    if issue.description:
+        lines.append(f"    desc: {one_line(issue.description[:200])}")
+    return [*lines, ""]
