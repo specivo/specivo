@@ -629,3 +629,57 @@ class TestResponsiveCalendar:
             expect(daylist).to_be_hidden()
             cell = responsive_page.locator(f'[data-testid="cal-cell"][data-date="{day}"]')
             expect(cell.get_by_test_id("cal-bar").filter(has_text=self.LONG_TITLE)).to_be_visible()
+
+
+class TestResponsiveTimeline:
+    """The project timeline: nothing scrolls the page sideways; below 768px the table comes first and the
+    chart scrolls inside its own box."""
+
+    LONG_TITLE = "Migrate the reporting warehouse to the new storage cluster and verify every nightly export job"
+
+    @pytest.fixture(autouse=True)
+    def _dated(self, api_client, responsive_project: str) -> None:
+        from datetime import UTC, datetime, timedelta
+
+        from specivo.testing.e2e_base import create_issue
+
+        listed = api_client.get(f"/api/v1/projects/{responsive_project}/timeline/").json()
+        if any(row["title"] == self.LONG_TITLE for row in listed["rows"]):
+            return
+        today = datetime.now(UTC).date()
+        create_issue(
+            api_client,
+            responsive_project,
+            self.LONG_TITLE,
+            start_date=(today - timedelta(days=2)).isoformat(),
+            due_date=(today + timedelta(days=9)).isoformat(),
+        )
+        due = (today + timedelta(days=4)).isoformat()
+        create_issue(api_client, responsive_project, "Timeline milestone", due_date=due)
+
+    def test_timeline_fits(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/timeline/")
+        table = responsive_page.get_by_test_id("tl-table")
+        row = table.locator('[data-testid="tl-row"]').filter(has_text=self.LONG_TITLE)
+        expect(row).to_be_visible()
+        chart = responsive_page.get_by_test_id("tl-chart")
+        responsive_page.wait_for_function(
+            "() => Number(document.querySelector('[data-sp-timeline]')?.getAttribute('data-tl-drawn') || 0) > 0"
+        )
+        assert _no_horizontal_overflow(responsive_page), "Timeline page has horizontal overflow"
+        width = viewport_size["width"]
+        _buttons_within_viewport(responsive_page, ".sp-tl-seg, .sp-tl-filters .sp-btn", width)
+        # The chart never makes the page wider: its box is inside the viewport, whatever it holds.
+        box = chart.bounding_box()
+        assert box and box["x"] >= 0 and box["x"] + box["width"] <= width + 1, box
+        table_box = table.bounding_box()
+        assert table_box
+        if width <= 768:
+            # The table is the main view: it comes first, and the chart scrolls inside its own box.
+            assert table_box["y"] < box["y"], "the table should come before the chart"
+            scroll = responsive_page.locator("[data-tl-scroll]")
+            assert scroll.evaluate("el => getComputedStyle(el).overflowX") == "auto"
+            if width <= 480:
+                assert scroll.evaluate("el => el.scrollWidth > el.clientWidth"), "the chart should scroll in its box"
+        else:
+            assert box["y"] < table_box["y"], "the chart should come before the table"

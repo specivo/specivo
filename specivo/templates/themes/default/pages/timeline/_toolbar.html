@@ -1,0 +1,62 @@
+{#- The timeline toolbar: the grouping, the zoom presets and the filters.
+
+    The grouping links and the filter form work without JavaScript; with htmx they are boosted and
+    swap #sp-timeline (targets on the wrapper in _body.html). The zoom links change the chart without
+    a request (modules/timeline.js keeps the zoom in the URL and in these links); without JavaScript
+    they reload the page with the zoom asked for.
+-#}
+{% from "components/filter_combobox.html" import filter_combobox %}
+{% from "pages/timeline/_labels.html" import grouping_label, zoom_label, status_label %}
+
+<div class="sp-tl-toolbar">
+  <nav class="sp-tl-switch" aria-label="{{ _('Group rows by') }}" hx-boost="true" data-testid="tl-groups">
+    <span class="sp-tl-switch-label" aria-hidden="true">{% trans %}Group by{% endtrans %}</span>
+    {% for grouping in groupings %}
+    <a class="sp-tl-seg{% if grouping == state.group %} sp-tl-seg-current{% endif %}" href="{{ state.url(page_path, group=grouping) | prefixed }}"{% if grouping == state.group %} aria-current="true"{% endif %} data-group="{{ grouping }}" data-sp-tl-link>{{ grouping_label(grouping) }}</a>
+    {% endfor %}
+  </nav>
+
+  <nav class="sp-tl-switch" aria-label="{{ _('Zoom') }}" data-testid="tl-zooms">
+    <span class="sp-tl-switch-label" aria-hidden="true">{% trans %}Zoom{% endtrans %}</span>
+    {% for zoom in zooms %}
+    <a class="sp-tl-seg{% if zoom == state.zoom %} sp-tl-seg-current{% endif %}" href="{{ state.url(page_path, zoom=zoom) | prefixed }}"{% if zoom == state.zoom %} aria-current="true"{% endif %} data-tl-zoom="{{ zoom }}">{{ zoom_label(zoom) }}</a>
+    {% endfor %}
+  </nav>
+</div>
+
+<form class="sp-form-row sp-tl-filters" method="get" action="{{ page_path | prefixed }}" hx-boost="true" data-testid="tl-filters">
+  {% if state.group != 'version' %}<input type="hidden" name="group" value="{{ state.group }}">{% endif %}
+  <input type="hidden" name="zoom" value="{{ state.zoom }}" data-tl-zoom-input>
+  {% if state.since %}<input type="hidden" name="since" value="{{ state.since }}">{% endif %}
+  {% if state.until %}<input type="hidden" name="until" value="{{ state.until }}">{% endif %}
+  <div class="sp-form-field" data-testid="tl-version">
+    <span class="filter-label" aria-hidden="true">{% trans %}Version{% endtrans %}</span>
+    {{ filter_combobox("version", _("Version"), _("Any version"),
+         base ~ "/api/v1/projects/" ~ project.key ~ "/versions/search/?include_shared=true", "version",
+         chip=chips.get("version"), specials=[{"value": "none", "label": _("No version")}], project_key=project.key) }}
+  </div>
+  <div class="sp-form-field" data-testid="tl-sprint">
+    <span class="filter-label" aria-hidden="true">{% trans %}Sprint{% endtrans %}</span>
+    {{ filter_combobox("sprint", _("Sprint"), _("Any sprint"),
+         base ~ "/api/v1/projects/" ~ project.key ~ "/sprints/search/", "sprint",
+         chip=chips.get("sprint"), specials=[{"value": "none", "label": _("No sprint")}]) }}
+  </div>
+  <div class="sp-form-field" data-testid="tl-assignee">
+    <span class="filter-label" aria-hidden="true">{% trans %}Assignee{% endtrans %}</span>
+    {% set me = {"login": user.login, "display_name": user.display_name, "avatar_url": user.avatar_url or "", "avatar_color": (user.preferences or {}).get("avatar_color", "")} %}
+    {{ filter_combobox("assignee", _("Assignee"), _("Everyone"),
+         base ~ "/api/v1/projects/" ~ project.key ~ "/assignees/search/", "user",
+         chip=chips.get("assignee"), value_key="login",
+         specials=[{"value": "me", "label": _("Me"), "user": me}, {"value": "none", "label": _("Unassigned")}]) }}
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-tl-status-filter">{% trans %}Status{% endtrans %}</label>
+    <select class="filter-select" id="sp-tl-status-filter" name="status" data-testid="tl-status">
+      {% for choice in status_choices %}
+      <option value="{{ '' if choice == 'all' else choice }}"{% if (state.status or 'all') == choice %} selected{% endif %}>{{ status_label(choice) }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button type="submit" class="sp-btn sp-btn-ghost" data-testid="tl-apply">{% trans %}Apply{% endtrans %}</button>
+  {% if state.filtered %}<a class="sp-tl-clear" href="{{ state.url(page_path, version='', sprint='', assignee='', status='', since='', until='') | prefixed }}" data-testid="tl-clear" data-sp-tl-link>{% trans %}Clear filters{% endtrans %}</a>{% endif %}
+</form>

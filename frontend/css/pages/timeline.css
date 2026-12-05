@@ -1,0 +1,140 @@
+/* Project timeline page (/projects/KEY/timeline/): toolbar, chart, legend, table and the
+   unscheduled list. The chart itself is SVG drawn by frontend/js/modules/timeline.js, which reads
+   its colours from the --sp-* tokens; this file styles what the server renders around it.
+
+   Secondary text uses --sp-text-secondary (--sp-text-muted is below AA). The table is the
+   accessible representation of the chart, and below 768px it comes first: the chart stays
+   available after it, scrolling inside its own box. */
+
+.sp-tl-header .sp-tl-lead {
+  max-width: 46rem; margin: var(--sp-space-xs) 0 0;
+  font-size: var(--sp-font-size-sm); line-height: 1.55; color: var(--sp-text-secondary);
+}
+
+.sp-timeline {
+  display: flex; flex-direction: column; gap: var(--sp-space-lg); min-width: 0;
+  /* The calendar's marker badge colours (each 7:1 or better on its fill), for the table. */
+  --sp-cal-risk-bg: #fff7e6; --sp-cal-risk-border: #efd29a; --sp-cal-risk-text: #6b4300;
+  --sp-cal-late-bg: #fdeceb; --sp-cal-late-border: #f1c4bf; --sp-cal-late-text: #8f1d12;
+}
+
+/* Toolbar: two segmented switches (grouping, zoom) that wrap. */
+.sp-tl-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-md) var(--sp-space-xl); }
+.sp-tl-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.sp-tl-switch-label {
+  margin-right: var(--sp-space-sm); font-size: var(--sp-font-size-xs); font-weight: 600;
+  color: var(--sp-text-secondary); text-transform: uppercase; letter-spacing: 0.04em;
+}
+.sp-tl-seg {
+  display: inline-flex; align-items: center; min-height: var(--sp-control-height); padding: 0 var(--sp-space-md);
+  border: 1px solid var(--sp-border); background: var(--sp-bg-surface); color: var(--sp-text-primary);
+  font-size: var(--sp-font-size-sm); text-decoration: none;
+}
+.sp-tl-seg:first-of-type { border-radius: var(--sp-border-radius) 0 0 var(--sp-border-radius); }
+.sp-tl-seg:last-of-type { border-radius: 0 var(--sp-border-radius) var(--sp-border-radius) 0; }
+.sp-tl-seg:hover { background: var(--sp-bg-input); text-decoration: none; color: var(--sp-text-primary); }
+.sp-tl-seg:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; position: relative; z-index: 1; }
+.sp-tl-seg-current, .sp-tl-seg-current:hover {
+  background: var(--sp-bg-sidebar); border-color: var(--sp-bg-sidebar); color: var(--sp-text-sidebar-active); font-weight: 600;
+}
+
+.sp-tl-filters { margin: 0; }
+/* tables.css sizes the combobox along a row; in a column field that basis would become its height. */
+.sp-tl-filters .sp-filter-combo { flex: none; width: 11rem; }
+.sp-tl-filters .sp-form-field > .filter-label { color: var(--sp-text-secondary); }
+.sp-tl-clear { align-self: center; font-size: var(--sp-font-size-sm); color: var(--sp-text-link); }
+
+.sp-tl-notice {
+  margin: 0; padding: var(--sp-space-sm) var(--sp-space-md);
+  background: var(--sp-warning-subtle); border: 1px solid var(--sp-cal-risk-border); border-radius: var(--sp-border-radius);
+  font-size: var(--sp-font-size-sm); color: var(--sp-cal-risk-text);
+}
+
+/* The chart: status line, a box that scrolls on its own, and the legend. */
+.sp-tl-chart-section, .sp-tl-table-section, .sp-tl-unscheduled { min-width: 0; }
+.sp-tl-chart {
+  border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg, var(--sp-border-radius));
+  background: var(--sp-bg-surface); padding: var(--sp-space-md);
+}
+.sp-tl-status { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-tl-status-error { color: var(--sp-cal-late-text); font-weight: 600; }
+.sp-tl-scroll { overflow: auto; max-height: 75vh; max-width: 100%; overscroll-behavior: contain; }
+.sp-tl-canvas { width: 100%; min-height: 120px; }
+.sp-tl-chart-failed .sp-tl-scroll { display: none; }
+
+.sp-tl-legend {
+  display: flex; flex-wrap: wrap; gap: var(--sp-space-xs) var(--sp-space-lg); margin: var(--sp-space-sm) 0 0; padding: 0;
+  list-style: none; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary);
+}
+.sp-tl-legend li { display: inline-flex; align-items: center; gap: var(--sp-space-xs); }
+.sp-tl-key { width: 24px; height: 12px; flex: none; }
+.sp-tl-key-bar rect { fill: var(--sp-chart-2); fill-opacity: 0.3; stroke: var(--sp-chart-2); }
+.sp-tl-key-bar .sp-tl-key-fill { fill-opacity: 1; }
+.sp-tl-key-milestone path { fill: var(--sp-chart-2); }
+.sp-tl-key-open rect { fill: var(--sp-chart-2); fill-opacity: 0.15; stroke: var(--sp-chart-2); stroke-dasharray: 4 3; }
+.sp-tl-key-derived path { fill: var(--sp-text-secondary); }
+.sp-tl-key-dep path { stroke: var(--sp-text-secondary); stroke-width: 1.5; fill: none; }
+.sp-tl-key-dep .sp-tl-key-head { fill: var(--sp-text-secondary); stroke: none; }
+.sp-tl-key-violated path { stroke: var(--sp-danger); stroke-width: 1.75; stroke-dasharray: 4 2; fill: none; }
+.sp-tl-key-violated .sp-tl-key-head { fill: var(--sp-danger); stroke: none; stroke-dasharray: none; }
+.sp-tl-key-today path { stroke: var(--sp-danger); stroke-width: 2; }
+
+/* Tooltips: DOM nodes built with textContent (modules/timeline.js). */
+.sp-tl-tip { display: flex; flex-direction: column; gap: 2px; max-width: 20rem; white-space: normal; }
+.sp-tl-tip-ref { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); overflow-wrap: anywhere; }
+.sp-tl-tip-title { font-weight: 600; overflow-wrap: anywhere; }
+.sp-tl-tip-meta { font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+.sp-tl-tip-risk { font-size: var(--sp-font-size-xs); color: var(--sp-cal-risk-text); font-weight: 600; }
+.sp-tl-tip-hint { font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); font-style: italic; }
+
+/* The table under the chart. */
+.sp-tl-h2 { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-lg, 1.1rem); }
+.sp-tl-count { font-weight: 400; color: var(--sp-text-secondary); }
+.sp-tl-table-wrap { overflow-x: auto; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); }
+.sp-tl-table th { color: var(--sp-text-secondary); }
+.sp-tl-table tbody th[scope="row"] { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: var(--sp-font-size-sm); }
+.sp-tl-table td, .sp-tl-table tbody th[scope="row"] { padding: var(--sp-space-sm) var(--sp-space-md); border-bottom: 1px solid var(--sp-border); vertical-align: top; }
+.sp-tl-table td { white-space: nowrap; }
+.sp-tl-table td.sp-tl-title, .sp-tl-table td.sp-tl-markers { white-space: normal; }
+.sp-tl-table td.sp-tl-title { min-width: 12rem; overflow-wrap: anywhere; }
+.sp-tl-table td.sp-tl-markers { min-width: 14rem; }
+.sp-tl-group-row th {
+  padding: var(--sp-space-sm) var(--sp-space-md); background: var(--sp-bg-page); color: var(--sp-text-primary);
+  font-size: var(--sp-font-size-sm); text-transform: none; letter-spacing: 0; white-space: normal;
+}
+.sp-tl-row-child .sp-tl-title { padding-left: calc(var(--sp-space-md) + 1rem); }
+.sp-tl-row-closed .sp-tl-title { color: var(--sp-text-secondary); text-decoration: line-through; text-decoration-thickness: 1px; }
+.sp-tl-ref { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); white-space: nowrap; }
+.sp-tl-tag {
+  display: inline-block; margin-left: var(--sp-space-xs); padding: 0 6px; border: 1px solid var(--sp-border); border-radius: 999px;
+  font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary);
+}
+.sp-tl-none { color: var(--sp-text-secondary); }
+.sp-tl-markers .sp-cal-marker { margin: 0 var(--sp-space-xs) var(--sp-space-xs) 0; }
+
+/* The empty state and the unscheduled issues. */
+.sp-tl-empty { padding: var(--sp-space-xl); border: 1px dashed var(--sp-border); border-radius: var(--sp-border-radius); text-align: center; }
+.sp-tl-empty-title { margin: 0 0 var(--sp-space-xs); font-weight: 600; }
+.sp-tl-empty-hint { margin: 0 auto; max-width: 40rem; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-tl-note { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-tl-loose { margin: 0; padding: 0; list-style: none; columns: 2 22rem; column-gap: var(--sp-space-xl); }
+.sp-tl-loose li { break-inside: avoid; padding: var(--sp-space-xs) 0; font-size: var(--sp-font-size-sm); overflow-wrap: anywhere; }
+.sp-tl-status-name { color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); }
+
+/* Tablet and phone: the table comes first; the chart scrolls inside its own box, never the page. */
+@media (max-width: 768px) {
+  .sp-tl-table-section { order: 1; }
+  .sp-tl-chart-section { order: 2; }
+  .sp-tl-unscheduled { order: 3; }
+  .sp-tl-canvas { min-width: 640px; }
+  .sp-tl-scroll { max-height: 60vh; }
+  .sp-tl-chart { padding: var(--sp-space-sm); }
+  .sp-tl-filters .sp-filter-combo { width: auto; }
+}
+@media (max-width: 480px) {
+  .sp-tl-toolbar { flex-direction: column; align-items: stretch; }
+  .sp-tl-switch-label { flex: 0 0 100%; margin-bottom: 2px; }
+  .sp-tl-switch { flex-wrap: wrap; }
+  .sp-tl-seg { flex: 1 1 0; justify-content: center; padding: 0 var(--sp-space-sm); }
+  .sp-tl-loose { columns: 1; }
+}

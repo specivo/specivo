@@ -1,0 +1,31 @@
+{#- Translated names of the timeline's groupings, zoom presets, status choices and groups. -#}
+
+{% macro grouping_label(grouping) -%}
+{%- if grouping == 'version' -%}{% trans %}Version{% endtrans %}
+{%- elif grouping == 'parent' -%}{% trans %}Parent{% endtrans %}
+{%- elif grouping == 'assignee' -%}{% trans %}Assignee{% endtrans %}
+{%- else -%}{% trans %}None{% endtrans %}{%- endif -%}
+{%- endmacro %}
+
+{% macro zoom_label(zoom) -%}
+{%- if zoom == 'day' -%}{% trans %}Days{% endtrans %}
+{%- elif zoom == 'week' -%}{% trans %}Weeks{% endtrans %}
+{%- else -%}{% trans %}Months{% endtrans %}{%- endif -%}
+{%- endmacro %}
+
+{% macro status_label(choice) -%}
+{%- if choice == 'open' -%}{% trans %}Open{% endtrans %}
+{%- elif choice == 'closed' -%}{% trans %}Closed{% endtrans %}
+{%- else -%}{% trans %}Any status{% endtrans %}{%- endif -%}
+{%- endmacro %}
+
+{#- The group heading: a version's or person's name, a parent's key and title, or what the rows lack. -#}
+{% macro group_label(group, grouping) -%}
+{%- if group.key == 'none' -%}
+  {%- if grouping == 'version' -%}{% trans %}No version{% endtrans %}
+  {%- elif grouping == 'parent' -%}{% trans %}No parent{% endtrans %}
+  {%- else -%}{% trans %}Unassigned{% endtrans %}{%- endif -%}
+{%- elif group.key == 'other' -%}{% trans %}Assigned to someone else{% endtrans %}
+{%- elif grouping == 'parent' -%}{{ group.key }} {{ group.label or '' }}
+{%- else -%}{{ group.label or group.key }}{%- endif -%}
+{%- endmacro %}

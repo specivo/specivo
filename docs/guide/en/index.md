@@ -49,6 +49,7 @@ sprint, wiki) that the rest of this guide uses.
 | Schedule issues to recur automatically | [Recurring tasks](projects/recurring-tasks.md) |
 | See what is due, by day, with overdue and at-risk work first | [Calendar](getting-started/calendar.md) |
 | See your due dates, versions and sprints in your calendar application | [Calendar feeds](getting-started/calendar-feeds.md) |
+| See a project's plan as a Gantt chart, with the links between issues | [Timeline](projects/timeline.md) |
 | Write and organize documentation | [Wiki & knowledge base](wiki/index.md) |
 | Link commits and pull requests from GitHub, GitLab, Gitea or Forgejo to issues | [Repository integrations](integrations/repositories.md) |
 | Notify another system when issues or wiki pages change | [Outgoing webhooks](integrations/webhooks.md) |

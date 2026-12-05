@@ -1,0 +1,93 @@
+{#- The part of the timeline page that navigation swaps: toolbar, notices, the chart, its table and
+    the unscheduled issues.
+
+    Answered alone to an htmx request (specivo.web.pages.timeline); the boosted grouping links and the
+    filter form inside target this wrapper and select it from the answer. The chart element carries the
+    endpoint URL with the same grouping and filters as the table (data-endpoint); the timeline module
+    (frontend/js/modules/timeline.js) draws it, and draws the new one after a swap.
+-#}
+{% from "pages/timeline/_labels.html" import group_label %}
+{% set rows = timeline.rows if timeline else [] %}
+{% set unscheduled = timeline.unscheduled if timeline else [] %}
+<div id="sp-timeline" class="sp-timeline" hx-target="#sp-timeline" hx-select="#sp-timeline" hx-swap="outerHTML show:none" data-testid="timeline" data-group="{{ state.group }}">
+  <p class="sp-visually-hidden" data-sp-tl-summary>
+    {%- if rows -%}
+      {% trans count=rows | length %}{{ count }} issue on the timeline{% pluralize %}{{ count }} issues on the timeline{% endtrans %}.
+    {%- else -%}{% trans %}No dated issues.{% endtrans %}{%- endif -%}
+    {%- if timeline and timeline.truncated %} {% trans %}Not every issue is shown.{% endtrans %}{% endif -%}
+  </p>
+  {% include "pages/timeline/_toolbar.html" %}
+
+  {% if 'assignee' in dropped %}
+  <p class="sp-tl-notice" role="status" data-testid="tl-dropped-assignee">{% trans login=unknown_assignee %}No one called “%(login)s” among the people you can see. Showing everyone.{% endtrans %}</p>
+  {% endif %}
+  {% if 'window' in dropped or 'filters' in dropped %}
+  <p class="sp-tl-notice" role="status" data-testid="tl-dropped-filters">{% trans %}Some filters in the address could not be used, so they were left out.{% endtrans %}</p>
+  {% endif %}
+  {% if timeline and timeline.truncated %}
+  <p class="sp-tl-notice sp-tl-truncated" role="status" data-testid="tl-truncated">{% trans count=rows | length %}Only the {{ count }} issues nearest today are shown. Narrow the filters to see the others.{% endtrans %}</p>
+  {% endif %}
+
+  {% if module_off %}
+  <div class="sp-tl-empty" data-testid="tl-empty">
+    <p class="sp-tl-empty-title">{% trans %}No timeline{% endtrans %}</p>
+    <p class="sp-tl-empty-hint">{% trans %}Issue tracking is turned off in this project, so it has no dates to show.{% endtrans %}</p>
+  </div>
+  {% elif not rows %}
+  <div class="sp-tl-empty" data-testid="tl-empty">
+    <p class="sp-tl-empty-title">{% trans %}No dated issues{% endtrans %}</p>
+    <p class="sp-tl-empty-hint">
+      {%- if state.filtered %}{% trans %}No issue with a start or due date matches the filters.{% endtrans %}
+      {%- else %}{% trans %}An issue shows up on the timeline once it has a due date, a start date or both: a due date alone draws a milestone, a start date alone a bar that runs until today.{% endtrans %}{% endif %}
+      {%- if unscheduled %} <a href="#sp-tl-unscheduled">{% trans count=unscheduled | length %}See the {{ count }} unscheduled issue.{% pluralize %}See the {{ count }} unscheduled issues.{% endtrans %}</a>{% endif -%}
+    </p>
+  </div>
+  {% else %}
+  <section class="sp-tl-chart-section" aria-labelledby="sp-tl-chart-h">
+    <h2 class="sp-visually-hidden" id="sp-tl-chart-h">{% trans %}Chart{% endtrans %}</h2>
+    <div class="sp-tl-chart" data-sp-timeline data-testid="tl-chart"
+         data-endpoint="{{ data_url | prefixed }}"
+         data-zoom="{{ state.zoom }}"
+         data-grouping="{{ state.group }}"
+         data-msg-loading="{{ _('Loading the timeline…') }}"
+         data-msg-error="{{ _('The chart could not be loaded. The table below lists the same issues.') }}"
+         data-msg-summary="{{ _('Issues on the chart: %(rows)s. Links between them: %(links)s.') }}"
+         data-msg-start="{{ _('Start: %(date)s') }}"
+         data-msg-due="{{ _('Due: %(date)s') }}"
+         data-msg-no-start="{{ _('No start date') }}"
+         data-msg-no-due="{{ _('No due date: runs until today') }}"
+         data-msg-milestone="{{ _('Milestone: due date only') }}"
+         data-msg-done="{{ _('%(percent)s%% done') }}"
+         data-msg-derived="{{ _('Parent: its dates follow its sub-issues') }}"
+         data-msg-closed="{{ _('Closed') }}"
+         data-msg-violated="{{ _('Starts before %(ref)s ends') }}"
+         data-msg-precedes="{{ _('%(from)s precedes %(to)s') }}"
+         data-msg-delay="{{ _('Delay: %(days)s days') }}"
+         data-msg-today="{{ _('Today') }}"
+         data-msg-open-hint="{{ _('Click to open the issue') }}"
+         data-group-none="{{ group_label({'key': 'none'}, state.group) }}"
+         data-group-other="{{ group_label({'key': 'other'}, state.group) }}"
+         data-marker-labels='{{ {"overdue": _("Overdue"), "due_after_version": _("Due after version %(name)s (%(date)s)"), "due_after_sprint": _("Due after %(name)s ends (%(date)s)"), "starts_before_predecessor_ends": _("Starts before %(ref)s is due (%(date)s)"), "version_overdue": _("Past its date with open issues")} | tojson }}'>
+      <p class="sp-tl-status" data-tl-status data-testid="tl-status">{% trans %}Loading the timeline…{% endtrans %}</p>
+      <div class="sp-tl-scroll" data-tl-scroll>
+        <div class="sp-tl-canvas" data-tl-canvas role="img" aria-label="{{ _('Timeline chart of the issues listed in the table below') }}"></div>
+      </div>
+      {% include "pages/timeline/_legend.html" %}
+    </div>
+  </section>
+
+  {% include "pages/timeline/_table.html" %}
+  {% endif %}
+
+  {% if unscheduled %}
+  <section class="sp-tl-unscheduled" id="sp-tl-unscheduled" aria-labelledby="sp-tl-unscheduled-h" tabindex="-1" data-testid="tl-unscheduled">
+    <h2 class="sp-tl-h2" id="sp-tl-unscheduled-h">{% trans %}Unscheduled{% endtrans %} <span class="sp-tl-count">({{ unscheduled | length }}{% if timeline.unscheduled_truncated %}+{% endif %})</span></h2>
+    <p class="sp-tl-note">{% trans %}Issues without a start or due date. Give one a date to put it on the timeline.{% endtrans %}</p>
+    <ul class="sp-tl-loose">
+      {% for row in unscheduled %}
+      <li data-ref="{{ row.ref }}"><a href="{{ row.url | prefixed }}"><span class="sp-tl-ref">{{ row.ref }}</span> {{ row.title }}</a> <span class="sp-tl-status-name">{{ row.status }}</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>

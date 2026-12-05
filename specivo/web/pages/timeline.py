@@ -1,0 +1,240 @@
+"""A project's timeline page (``/projects/{key}/timeline/``): the Gantt chart and its table.
+
+The server renders the toolbar (grouping, zoom, filters), the table of rows
+under the chart, the "Unscheduled" list and the empty and truncated states
+from :meth:`TimelineService.build <specivo.services.timeline_service.TimelineService.build>`
+for the signed-in reader. The chart itself is drawn in the browser
+(``timeline.min.js``, ``frontend/js/modules/timeline.js``) from the timeline
+endpoint, whose URL the chart element carries (``data-endpoint``) with the
+same grouping and filters, so the table and the chart hold the same rows.
+
+The state lives in the URL (:mod:`specivo.web.timeline_view`). The grouping
+links and the filter form work without JavaScript; with htmx they are boosted:
+the page body (``#sp-timeline``, named in ``HX-Target``) is answered alone,
+swapped in, and the URL pushed (``HX-Push-Url``). Every answer is
+``private, no-store``.
+
+A filter the page cannot use is dropped with a notice instead of failing: an
+assignee the reader may not list (the same for an unknown login), a window
+the endpoint refuses. A project the reader may not read answers 404, the same
+as an unknown key; a project with issue tracking off shows the empty state.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, Response
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.core.app_url import prefixed
+from specivo.core.database import DB_SESSION
+from specivo.core.exceptions import NotFoundError, ValidationError
+from specivo.core.i18n import gettext as _
+from specivo.core.time_window import TimeWindow, parse_window
+from specivo.models.project import Project
+from specivo.models.sprint import Sprint
+from specivo.models.user import User
+from specivo.services.calendar_access import AssigneeFilter, assignee_filter, has_issue_module
+from specivo.services.calendar_model import SCOPE_ME
+from specivo.services.permission_service import Permission, check_permission
+from specivo.services.timeline_layout import GROUPINGS
+from specivo.services.timeline_service import MAX_ID, NONE, Timeline, TimelineFilters, TimelineService
+from specivo.services.version_service import VersionService
+from specivo.web.deps import PROJECT_NOT_FOUND, WebUser, get_templates, readable_project
+from specivo.web.pages.issues import person_chip
+from specivo.web.timeline_view import (
+    STATUS_CHOICES,
+    ZOOMS,
+    TimelineState,
+    parse_state,
+    violated_predecessors,
+)
+
+router = APIRouter(tags=["web-timeline"], include_in_schema=False)
+_service = TimelineService()
+
+#: The id of the element the page's own htmx requests target (``_body.html``).
+BODY_ID = "sp-timeline"
+#: Every answer: the table lists private titles, so no shared cache keeps it; the body and the page differ.
+_HEADERS = {"Cache-Control": "private, no-store", "Vary": "HX-Request, HX-Target, HX-History-Restore-Request"}
+
+#: Notices of a dropped filter.
+DROPPED_ASSIGNEE = "assignee"
+DROPPED_WINDOW = "window"
+DROPPED_FILTERS = "filters"
+
+
+def page_path(key: str) -> str:
+    """The timeline page of project *key*."""
+    return f"/projects/{key}/timeline/"
+
+
+def _wants_body(request: Request) -> bool:
+    """An htmx navigation inside the page (it targets the page body): answer the body alone."""
+    headers = request.headers
+    return (
+        headers.get("HX-Request") == "true"
+        and headers.get("HX-Target") == BODY_ID
+        and not headers.get("HX-History-Restore-Request")
+    )
+
+
+@dataclass(slots=True)
+class _Read:
+    """What the page read: the timeline (None with issue tracking off), the state it used and what it dropped."""
+
+    state: TimelineState
+    timeline: Timeline | None = None
+    assignee: AssigneeFilter = field(default_factory=AssigneeFilter)
+    dropped: list[str] = field(default_factory=list)
+
+
+async def _assignee(db: AsyncSession, user: User, read: _Read) -> None:
+    """Resolve the assignee filter (``none`` as it is); drop one that names nobody the reader may list."""
+    text = read.state.assignee
+    if not text or text.lower() == NONE:
+        read.state = replace(read.state, assignee=text.lower())
+        return
+    read.assignee = await assignee_filter(db, user, text)
+    if read.assignee.unknown:
+        read.dropped.append(DROPPED_ASSIGNEE)
+    read.state = replace(read.state, assignee=read.assignee.text)
+
+
+def _window(user: User, read: _Read) -> TimeWindow:
+    """The window of the state; a refused one is dropped (the default window instead)."""
+    try:
+        return parse_window(read.state.since or None, read.state.until or None, tz=user.timezone, allow_as_of=False)
+    except ValidationError:
+        read.dropped.append(DROPPED_WINDOW)
+        read.state = replace(read.state, since="", until="")
+        return TimeWindow()
+
+
+def _filters(state: TimelineState, window: TimeWindow) -> TimelineFilters:
+    return TimelineFilters(
+        window=window,
+        version=state.version or None,
+        sprint=state.sprint or None,
+        assignee=state.assignee or None,
+        status=state.status or None,
+    )
+
+
+async def _build(db: AsyncSession, user: User, project: Project, read: _Read, window: TimeWindow) -> Timeline:
+    """The service's timeline; a refused filter set is dropped (no filters), a refused reader is the uniform 404."""
+    try:
+        try:
+            return await _service.build(db, user, project.key, _filters(read.state, window), read.state.group)
+        except ValidationError:
+            # An id beyond the ones that exist or a window outside the years the endpoint takes: no filters.
+            read.dropped.append(DROPPED_FILTERS)
+            read.state = TimelineState(group=read.state.group, zoom=read.state.zoom)
+            return await _service.build(db, user, project.key, None, read.state.group)
+    except NotFoundError:
+        raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND) from None
+
+
+async def _read(db: AsyncSession, user: User, project: Project, state: TimelineState) -> _Read:
+    """The timeline for *state*, dropping what the endpoint would refuse (see the module docstring)."""
+    read = _Read(state)
+    if not await has_issue_module(db, project.id):
+        # The empty state, for the readers who may read the project's issues; the uniform 404 for the others.
+        if not await check_permission(user, project.id, Permission.VIEW_ISSUES, db):
+            raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
+        return read
+    await _assignee(db, user, read)
+    read.timeline = await _build(db, user, project, read, _window(user, read))
+    return read
+
+
+def _id(value: str) -> int | None:
+    return int(value) if value.isdigit() and int(value) <= MAX_ID else None
+
+
+async def _version_label(db: AsyncSession, user: User, project: Project, value: str) -> str:
+    if value == NONE:
+        return _("No version")
+    version_id = _id(value)
+    version = await VersionService().get_visible(db, project, user, version_id) if version_id else None
+    return version.name if version else _("Unknown version")
+
+
+async def _sprint_label(db: AsyncSession, project: Project, value: str) -> str:
+    if value == NONE:
+        return _("No sprint")
+    sprint_id = _id(value)
+    stmt = select(Sprint.name).where(Sprint.id == sprint_id, Sprint.project_id == project.id)
+    name = await db.scalar(stmt) if sprint_id else None
+    return name or _("Unknown sprint")
+
+
+def _assignee_chip(read: _Read) -> dict[str, Any] | None:
+    if read.state.assignee == NONE:
+        return {"label": _("Unassigned")}
+    if read.assignee.person is None:
+        return None
+    return person_chip(read.assignee.person, _("Me") if read.state.assignee == SCOPE_ME else None)
+
+
+async def _chips(db: AsyncSession, user: User, project: Project, read: _Read) -> dict[str, dict[str, Any]]:
+    """Server-rendered labels of the version, sprint and assignee filters (a hidden one gets a generic label)."""
+    state = read.state
+    chips: dict[str, dict[str, Any]] = {}
+    if state.version:
+        chips["version"] = {"label": await _version_label(db, user, project, state.version)}
+    if state.sprint:
+        chips["sprint"] = {"label": await _sprint_label(db, project, state.sprint)}
+    assignee = _assignee_chip(read)
+    if assignee is not None:
+        chips["assignee"] = assignee
+    for name, chip in chips.items():
+        chip["value"] = getattr(state, name)
+        chip["clear_url"] = state.url(page_path(project.key), **{name: ""})
+    return chips
+
+
+def _context(user: User, project: Project, read: _Read, chips: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    timeline, state, path = read.timeline, read.state, page_path(project.key)
+    return {
+        "user": user,
+        "project": project,
+        "state": state,
+        "timeline": timeline,
+        "page_path": path,
+        "data_url": state.api_url(project.key),
+        "groupings": GROUPINGS,
+        "zooms": ZOOMS,
+        "status_choices": STATUS_CHOICES,
+        "chips": chips,
+        "dropped": read.dropped,
+        "unknown_assignee": read.assignee.unknown,
+        "violated": violated_predecessors(timeline.dependencies) if timeline else {},
+        "module_off": timeline is None,
+        "active_page": "project_timeline",
+        "active_project": project,
+    }
+
+
+@router.get("/projects/{key}/timeline/", response_class=HTMLResponse)
+async def project_timeline(
+    request: Request,
+    key: str,
+    user: WebUser,
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """A project's timeline: its dated issues as bars and milestones on a time axis, and the same rows as a table."""
+    project = await readable_project(db, user, key)
+    read = await _read(db, user, project, parse_state(request.query_params))
+    context = _context(user, project, read, await _chips(db, user, project, read))
+    body_only = _wants_body(request)
+    template = "pages/timeline/_body.html" if body_only else "pages/timeline/index.html"
+    response = get_templates().TemplateResponse(request, template, context=context)
+    response.headers.update(_HEADERS)
+    if body_only:
+        response.headers["HX-Push-Url"] = prefixed(read.state.url(page_path(project.key)))
+    return response
