@@ -14,7 +14,7 @@ serves at runtime. The runtime never needs Node — only this build step does.
 
 ```
 frontend/
-  build.js              esbuild driver (4 entries -> 4 bundles)
+  build.js              esbuild driver (one entry per bundle)
   eslint.config.mjs     ESLint flat config (npm run lint)
   eslint-suppressions.json  violations that predate the lint gate
   css/specivo.css       CSS entry: @import list in cascade order
@@ -23,6 +23,7 @@ frontend/
   js/alpine-init.js     registers every Alpine.data component + store
   js/app.js             wires the vanilla (non-Alpine) modules on DOMContentLoaded
   js/spend-chart.js     AI spend report and My AI usage charts (ECharts); its own bundle, loaded by those pages only
+  js/timeline.js        project timeline (Gantt, ECharts custom series); its own bundle, loaded by the timeline page only
   js/stores.js          Alpine store factories (notifications, sidebar)
   js/lib/*.js           shared helpers (csrf, anchored-menu, echarts: the tree-shaken chart library)
   js/lib/realtime.js    live updates client (window.spRealtime): socket, subscriptions, reconnect, polling fallback

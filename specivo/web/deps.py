@@ -76,6 +76,7 @@ _versioned_assets: dict[str, str] = {
     "app.min.js": "app.min.js",
     "spend-chart.min.js": "spend-chart.min.js",
     "link-graph.min.js": "link-graph.min.js",
+    "timeline.min.js": "timeline.min.js",
 }
 
 # Brand name — populated from DB setting at startup, updated via admin.

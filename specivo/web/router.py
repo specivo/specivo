@@ -33,6 +33,7 @@ from specivo.web.pages.search import router as search_pages
 from specivo.web.pages.sprints import router as sprint_pages
 from specivo.web.pages.sso import router as sso_pages
 from specivo.web.pages.time import router as time_pages
+from specivo.web.pages.timeline import router as timeline_pages
 from specivo.web.pages.wiki import router as wiki_pages
 from specivo.web.partials.boards import router as board_partials
 from specivo.web.partials.context import router as context_partials
@@ -55,6 +56,7 @@ web_router.include_router(email_change_pages)
 web_router.include_router(hermes_receiver_pages)
 web_router.include_router(calendar_feed_pages)
 web_router.include_router(calendar_pages)
+web_router.include_router(timeline_pages)
 # Before the project and admin pages, whose paths could otherwise match first.
 web_router.include_router(ai_spend_report_pages)
 web_router.include_router(ai_issue_usage_pages)

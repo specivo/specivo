@@ -15,6 +15,8 @@ templates, `spUrl()` in JS, bundle-relative stylesheet URLs (§13).
 **Revised:** 2026-11-24 — the link graph view gets its own ECharts bundle (`link-graph.min.js`,
 graph series) and its own tree-shaken entry, `lib/echarts-graph.js` (§1, §12).
 **Revised:** 2026-11-28 — web pages page with `page`/`per_page`, never `offset`/`limit` (§8).
+**Revised:** 2026-12-05 — the project timeline (Gantt) gets its own ECharts bundle (`timeline.min.js`,
+custom series) and tree-shaken entry, `lib/echarts-gantt.js` (§1, §12).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -47,7 +49,7 @@ generated, content-hashed artifacts under `specivo/static/dist/`. The stack:
   CI, dev watcher)
 - **Apache ECharts** — the chart library, a pinned npm dependency bundled by esbuild (§12)
 
-Five bundles are produced:
+Six bundles are produced:
 
 | Source entry | Bundle | Role |
 |--------------|--------|------|
@@ -56,6 +58,7 @@ Five bundles are produced:
 | `frontend/js/app.js` | `dist/js/app.min.js` | vanilla (non-Alpine) modules |
 | `frontend/js/spend-chart.js` | `dist/js/spend-chart.min.js` | AI spend report and My AI usage charts (ECharts); loaded only by those pages |
 | `frontend/js/link-graph.js` | `dist/js/link-graph.min.js` | link graph view (ECharts graph series); loaded only by the graph views |
+| `frontend/js/timeline.js` | `dist/js/timeline.min.js` | project timeline (ECharts custom series); loaded only by the timeline page |
 
 - **Content hashing + manifest:** esbuild writes `<name>.<hash>.<ext>` plus a `manifest.json`
   per output dir. At startup the app loads the manifests (`load_asset_manifests()` in `specivo/web/assets.py`)
@@ -352,6 +355,24 @@ exact version in `frontend/package.json` and bundled by esbuild, not vendored:
   `chart_js` block and, for the tab and the block, by `frontend/js/modules/link-graph-loader.js`
   on first opening (from a `data-sp-graph-src` path, as for the issue's AI usage tab). Node titles
   are drawn as plain-text labels (no `rich` styles) and DOM tooltips, never as HTML.
+- **The project timeline** (Gantt, `/projects/{key}/timeline/`) draws with the custom series:
+  `renderItem` builds the bars, milestones, open bars, parent brackets and dependency lines from
+  `api.coord`/`api.size`; `markLine` marks today and version dates, `markArea` sprints, and
+  `dataZoom` (slider, Ctrl + wheel) moves the time axis, which runs in UTC days (`useUTC`) so a
+  reader's time zone never shifts a bar. `frontend/js/lib/echarts-gantt.js` registers only
+  `CustomChart`, grid, tooltip, dataZoom (inside and slider), markLine, markArea, aria and the SVG
+  renderer; its bundle, `timeline.min.js`, is loaded by the timeline page's `chart_js` block only.
+  The lib module also names each mark's SVG element through zrender's metadata hook
+  (`registerSSRDataGetter`, the one ECharts' SSR mode uses): a mark's node carries
+  `ecmeta_sp_mark` (kind) and `ecmeta_sp_ref` (issue key), so tests query marks by kind and key.
+  The geometry is pure functions in `frontend/js/modules/timeline-layout.js` (dates to pixels,
+  lanes, dependency points, mark per shape), shared with drag to reschedule; the chart option
+  (model, theme, tooltips, `renderItem`) is `timeline-chart.js`, and `timeline.js` mounts it, keeps
+  the zoom and follows htmx (swaps, cleanup, history restore). Each overdue, at-risk or closed
+  mark gets a shape after it (filled triangle, hollow triangle, check), so its state is not
+  colour alone. A table of the same rows, rendered by the server, is the accessible and
+  narrow-screen representation: dates, status, progress, every link ("Follows", "Starts before
+  … ends") and the versions and sprints the chart marks.
 - **SVG renderer**, so charts are sharp at any zoom and need no `<canvas>`.
 - **Theme from CSS custom properties.** Colours, text and font are read at draw time
   (`--sp-text-*`, `--sp-border`, `--sp-bg-elevated`, `--sp-font-body`, and the series palette

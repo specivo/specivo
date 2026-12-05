@@ -1,0 +1,59 @@
+{#- The rows of the chart as a table: the accessible representation, and the main view on narrow
+    screens. Same rows, groups and order as the chart (the timeline endpoint's). A broken "precedes"
+    relation is said in words ("Starts before ACME-12 ends"), in place of the calendar's marker for the
+    same predecessor; a kept one too ("Follows ACME-12"). The versions and sprints the chart marks are
+    listed after the table, so the table says all the chart shows. -#}
+{% from "pages/calendar/_item.html" import marker_badge %}
+{% from "pages/timeline/_labels.html" import group_label %}
+{% set refs = rows | map(attribute='ref') | list %}
+<section class="sp-tl-table-section" aria-labelledby="sp-tl-table-h">
+  <h2 class="sp-tl-h2" id="sp-tl-table-h">{% trans %}Issues on the timeline{% endtrans %} <span class="sp-tl-count">({{ rows | length }})</span></h2>
+  {#- Focusable, so a keyboard can scroll it sideways on a narrow screen. -#}
+  <div class="sp-tl-table-wrap" tabindex="0" role="region" aria-labelledby="sp-tl-table-h">
+    <table class="sp-table sp-tl-table" aria-labelledby="sp-tl-table-h" data-testid="tl-table">
+      <thead>
+        <tr>
+          <th scope="col">{% trans %}Key{% endtrans %}</th>
+          <th scope="col">{% trans %}Title{% endtrans %}</th>
+          <th scope="col">{% trans %}Start{% endtrans %}</th>
+          <th scope="col">{% trans %}Due{% endtrans %}</th>
+          <th scope="col">{% trans %}Status{% endtrans %}</th>
+          <th scope="col">{% trans %}Done{% endtrans %}</th>
+          <th scope="col">{% trans %}Markers{% endtrans %}</th>
+        </tr>
+      </thead>
+      {% for group in timeline.groups %}
+      <tbody data-group="{{ group.key }}">
+        {% if group.key != 'all' %}
+        <tr class="sp-tl-group-row"><th scope="rowgroup" colspan="7">{{ group_label(group, state.group) }}</th></tr>
+        {% endif %}
+        {% for row in rows if row.group == group.key %}
+        {% set broken = violated.get(row.ref, []) %}
+        <tr class="sp-tl-row{% if row.closed %} sp-tl-row-closed{% endif %}{% if row.parent in refs %} sp-tl-row-child{% endif %}" data-testid="tl-row" data-ref="{{ row.ref }}" data-shape="{{ row.shape }}">
+          <th scope="row"><a class="sp-tl-ref" href="{{ row.url | prefixed }}">{{ row.ref }}</a></th>
+          <td class="sp-tl-title">{% if row.parent in refs %}<span class="sp-visually-hidden">{% trans ref=row.parent %}Sub-issue of %(ref)s:{% endtrans %} </span>{% endif %}{{ row.title }}{% if row.derived %} <span class="sp-tl-tag">{% trans %}Parent{% endtrans %}</span>{% endif %}</td>
+          <td>{% if row.start %}<time datetime="{{ row.start.isoformat() }}">{{ row.start | localdate('yMMMd') }}</time>{% else %}<span class="sp-tl-none">{% trans %}None{% endtrans %}</span>{% endif %}</td>
+          <td>{% if row.due %}<time datetime="{{ row.due.isoformat() }}">{{ row.due | localdate('yMMMd') }}</time>{% else %}<span class="sp-tl-none">{% trans %}None{% endtrans %}</span>{% endif %}</td>
+          <td>{{ row.status }}</td>
+          <td>{{ row.done_ratio }}%</td>
+          <td class="sp-tl-markers">
+            {%- for ref in broken %}<span class="sp-cal-marker sp-cal-marker-risk" data-marker="violated"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 3L2 20h20z"/><path d="M12 10v4M12 17v.5"/></svg><span class="sp-visually-hidden">{% trans %}At risk:{% endtrans %} </span>{% trans ref=ref %}Starts before %(ref)s ends{% endtrans %}</span>{% endfor -%}
+            {%- for dep in follows.get(row.ref, []) %}<span class="sp-tl-follows" data-marker="follows">{% if dep.delay %}{% trans ref=dep.predecessor, days=dep.delay %}Follows %(ref)s, delay: %(days)s days{% endtrans %}{% else %}{% trans ref=dep.predecessor %}Follows %(ref)s{% endtrans %}{% endif %}</span>{% endfor -%}
+            {%- for marker in row.markers if not (marker.code == 'starts_before_predecessor_ends' and marker.ref in broken) %}{{ marker_badge(marker) }}{% endfor -%}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% endfor %}
+    </table>
+  </div>
+  {% set marks = timeline.markers if timeline else [] %}
+  {% if marks %}
+  <h3 class="sp-tl-h3" id="sp-tl-marks-h">{% trans %}Versions and sprints on the chart{% endtrans %}</h3>
+  <ul class="sp-tl-loose" aria-labelledby="sp-tl-marks-h" data-testid="tl-marks">
+    {% for mark in marks %}
+    <li>{% if mark.kind == 'version' %}{% trans name=mark.name %}%(name)s (version){% endtrans %}: {% if mark.on %}<time datetime="{{ mark.on.isoformat() }}">{{ mark.on | localdate('yMMMd') }}</time>{% endif %}{% else %}{% trans name=mark.name %}%(name)s (sprint){% endtrans %}:{% if mark.start %} <time datetime="{{ mark.start.isoformat() }}">{{ mark.start | localdate('yMMMd') }}</time>{% endif %}{% if mark.end %} – <time datetime="{{ mark.end.isoformat() }}">{{ mark.end | localdate('yMMMd') }}</time>{% endif %}{% endif %}{% if mark.closed %} <span class="sp-tl-tag">{% trans %}Closed{% endtrans %}</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>

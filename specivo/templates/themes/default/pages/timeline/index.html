@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+
+{% block title %}{% trans %}Timeline{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Timeline")}
+]) }}
+
+<div class="page-header sp-tl-header">
+  <div>
+    <h1>{% trans %}Timeline{% endtrans %}</h1>
+    <p class="sp-tl-lead">{% trans %}The project's dated issues on a time axis: bars from start to due date, milestones for issues with only a due date, the links between issues that follow one another, version dates and sprints.{% endtrans %}
+      {% trans zone=user.timezone or 'UTC' %}Days follow your time zone, %(zone)s.{% endtrans %}</p>
+  </div>
+</div>
+
+{#- What a screen reader hears after a swap (the timeline module copies the body's summary here). -#}
+<div id="sp-tl-status" class="sp-visually-hidden" role="status" aria-atomic="true" data-testid="tl-live"></div>
+{% include "pages/timeline/_body.html" %}
+{% endblock %}
+
+{% block chart_js %}{% if not module_off %}<script src="{{ base }}/static/dist/js/{{ versioned['timeline.min.js'] }}" defer></script>{% endif %}{% endblock %}

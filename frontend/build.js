@@ -71,6 +71,24 @@ const bundles = [
       ].join('\n'),
     },
   },
+  // The project timeline (Gantt), with ECharts' custom series, dataZoom,
+  // markLine and markArea tree-shaken in (lib/echarts-gantt.js). Loaded only
+  // by the timeline page, from its chart_js block. Same ECharts banner.
+  {
+    type: 'js',
+    entryPoints: ['js/timeline.js'],
+    outdir: jsOutdir,
+    outfile: path.join(jsOutdir, 'timeline.min.js'),
+    banner: {
+      js: [
+        '/*! Apache ECharts | Copyright 2017-2026 The Apache Software Foundation |',
+        ' * Licensed under the Apache License, Version 2.0; this product includes software',
+        ' * developed at The Apache Software Foundation (https://www.apache.org/).',
+        ' * Parts derived from d3.js, Copyright 2010-2016 Mike Bostock (BSD-3-Clause).',
+        ' * Full texts: /static/vendor/LICENSES/ */',
+      ].join('\n'),
+    },
+  },
   {
     type: 'css',
     entryPoints: ['css/specivo.css'],

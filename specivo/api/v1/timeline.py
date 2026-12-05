@@ -13,12 +13,13 @@ answers :meth:`specivo.services.timeline_service.TimelineService.build`:
   ``status``: ``open``, ``closed``, ``all`` (default), a status id or name.
 
 At most 500 rows (``truncated``) and 500 unscheduled issues. A project that
-does not exist and one you may not read answer the same 404. Read-only.
+does not exist and one you may not read answer the same 404. Read-only;
+answered with ``Cache-Control: private, no-store``.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query, Response
 
 from specivo.api.time_window import TIME_RANGE
 from specivo.core.database import DbSession
@@ -36,6 +37,7 @@ _timeline = TimelineService()
 @router.get("/{key}/timeline/", response_model=TimelineOut)
 async def project_timeline(
     db: DbSession,
+    response: Response,
     key: str = Path(max_length=MAX_SCOPE_CHARS, description="The project key"),
     window: TimeWindow = TIME_RANGE,
     group: str | None = Query(None, max_length=20, description="version (default), parent, assignee or none"),
@@ -50,4 +52,6 @@ async def project_timeline(
     """Rows, dependencies, markers and unscheduled issues of the project's timeline; see the module docstring."""
     filters = TimelineFilters(window=window, version=version, sprint=sprint, assignee=assignee, status=status)
     timeline = await _timeline.build(db, current_user, key, filters, group)
+    # Private titles: no shared or stored copy.
+    response.headers["Cache-Control"] = "private, no-store"
     return TimelineOut.model_validate(timeline.as_dict())
