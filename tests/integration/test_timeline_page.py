@@ -159,7 +159,7 @@ async def test_the_table_lists_the_endpoints_rows_in_its_order(
     launch = row_html(html, issues["launch"].display_key)
     assert '<time datetime="2026-12-20">' in launch and "None" in launch
     # Group headings: versions by date, then the rows without one.
-    headings = re.findall(r'<th scope="rowgroup" colspan="7">([^<]+)</th>', html)
+    headings = re.findall(r'<th scope="rowgroup" colspan="\d+">([^<]+)</th>', html)
     assert headings == ["1.9", "2.0", "No version"]
     # The issue without dates is unscheduled, never a row.
     assert issues["loose"].display_key not in refs
@@ -264,7 +264,7 @@ async def test_grouping_by_assignee_reorders_and_htmx_gets_the_body(
     assert sorted(by_assignee) == sorted(by_version) and by_assignee != by_version
     # Alex's group comes first, the unassigned rows last.
     assert by_assignee[0] == issues["walls"].display_key
-    assert re.findall(r'<th scope="rowgroup" colspan="7">([^<]+)</th>', html) == ["Alex Tan", "Unassigned"]
+    assert re.findall(r'<th scope="rowgroup" colspan="\d+">([^<]+)</th>', html) == ["Alex Tan", "Unassigned"]
 
 
 async def test_grouping_none_has_no_headings(client: AsyncClient, tw: TimelineWorld, issues) -> None:

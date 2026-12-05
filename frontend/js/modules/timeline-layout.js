@@ -2,7 +2,7 @@
 
    No DOM and no ECharts here, so the rules are easy to test and to reuse: the
    chart (modules/timeline.js) draws with them, and dragging a bar to
-   reschedule (the next step of the timeline) turns pixels back into days with
+   reschedule (timeline-drag.js) turns pixels back into days with
    the same mapping.
 
    Days are whole UTC days: an ISO date "2026-12-05" is the millisecond of its

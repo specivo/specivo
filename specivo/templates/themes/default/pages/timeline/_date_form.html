@@ -1,0 +1,65 @@
+{#- The date form of one timeline issue, shown in the date dialog of the timeline page (index.html).
+
+    Rendered by specivo.web.pages.timeline.timeline_date_form from the issue's current dates, so the
+    form never starts from a stale chart. frontend/js/modules/timeline-keys.js puts it in the dialog;
+    submitting opens the reschedule preview with the dates that changed and the lock_version read here.
+    Nothing is written by this form itself. A row the reader may not move gets the reason instead. -#}
+{% set title_id = "sp-tl-dates-title" %}
+{% if row.editable %}
+<form class="sp-rsp-frame sp-tl-dates-form" data-sp-tl-dates-form novalidate
+      data-ref="{{ row.ref }}"
+      data-start="{{ row.start.isoformat() if row.start else '' }}"
+      data-due="{{ row.due.isoformat() if row.due else '' }}"
+      data-lock="{{ row.lock_version }}"
+      data-testid="tl-dates-form">
+  <header class="sp-rsp-header">
+    <h2 class="sp-rsp-title" id="{{ title_id }}" tabindex="-1">{% trans ref=row.ref %}Change the dates of %(ref)s{% endtrans %}</h2>
+    <button type="button" class="sp-rsp-close" data-sp-tl-dates-close aria-label="{{ _('Cancel') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </header>
+  <div class="sp-rsp-body sp-tl-dates-body">
+    <p class="sp-tl-dates-issue" id="sp-tl-dates-issue">{{ row.title }}</p>
+    <div class="sp-tl-dates-fields">
+      <div class="form-group">
+        <label class="form-label" for="sp-tl-dates-start">{% trans %}Start date{% endtrans %}</label>
+        <input type="date" class="form-input" id="sp-tl-dates-start" name="start_date" value="{{ row.start.isoformat() if row.start else '' }}"
+               aria-describedby="sp-tl-dates-hint sp-tl-dates-error"{% if row.start %} required{% endif %} data-testid="tl-dates-start">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="sp-tl-dates-due">{% trans %}Due date{% endtrans %}</label>
+        <input type="date" class="form-input" id="sp-tl-dates-due" name="due_date" value="{{ row.due.isoformat() if row.due else '' }}"
+               aria-describedby="sp-tl-dates-hint sp-tl-dates-error"{% if row.due %} required{% endif %} data-testid="tl-dates-due">
+      </div>
+    </div>
+    <p class="form-hint" id="sp-tl-dates-hint">{% trans %}The next step shows which other issues would move with it, before anything is saved.{% endtrans %}</p>
+    <p class="form-error" id="sp-tl-dates-error" data-sp-tl-dates-error data-testid="tl-dates-error"></p>
+    {# Said when the error is about the field that already has the focus (no focus move to read it out). #}
+    <span class="sp-visually-hidden" aria-live="assertive" data-sp-tl-dates-alert></span>
+  </div>
+  <footer class="sp-rsp-footer">
+    <button type="button" class="sp-btn sp-btn-ghost" data-sp-tl-dates-close data-testid="tl-dates-cancel">{% trans %}Cancel{% endtrans %}</button>
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="tl-dates-submit">{% trans %}Preview the change{% endtrans %}</button>
+  </footer>
+</form>
+{% else %}
+<div class="sp-rsp-frame" data-testid="tl-dates-locked">
+  <header class="sp-rsp-header">
+    <h2 class="sp-rsp-title" id="{{ title_id }}" tabindex="-1">{% trans ref=row.ref %}The dates of %(ref)s cannot be changed here{% endtrans %}</h2>
+    <button type="button" class="sp-rsp-close" data-sp-tl-dates-close aria-label="{{ _('Close') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </header>
+  <div class="sp-rsp-body sp-tl-dates-body">
+    <p class="sp-tl-dates-issue">{{ row.title }}</p>
+    <p data-sp-tl-dates-reason>
+      {%- if row.closed %}{% trans %}It is closed: closed issues are not rescheduled.{% endtrans %}
+      {%- elif row.derived %}{% trans %}It is a parent issue: its dates follow its sub-issues. Change those instead.{% endtrans %}
+      {%- else %}{% trans %}You may not change the dates of this issue.{% endtrans %}{% endif -%}
+    </p>
+  </div>
+  <footer class="sp-rsp-footer">
+    <button type="button" class="sp-btn sp-btn-ghost" data-sp-tl-dates-close>{% trans %}Close{% endtrans %}</button>
+  </footer>
+</div>
+{% endif %}

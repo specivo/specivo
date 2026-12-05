@@ -1,5 +1,5 @@
 ---
-description: The project timeline in Specivo — a Gantt chart of the project's dated issues, grouped by version, parent or assignee, with the links between issues that follow one another, version dates, sprints and a table of the same issues.
+description: The project timeline in Specivo — a Gantt chart of the project's dated issues, grouped by version, parent or assignee, with the links between issues that follow one another, version dates, sprints and a table of the same issues. Drag a bar, or use the keyboard or a short form, to reschedule an issue and the issues that follow it.
 ---
 
 # Timeline
@@ -9,8 +9,9 @@ from its start date to its due date, the issues that must follow one another are
 and the project's version dates and sprints are marked along the way. Open it with **Timeline** in
 the project's sidebar, next to **Calendar** and **Roadmap**.
 
-The timeline is for reading the plan. To change an issue's dates, open the issue (click its mark or
-its key) and edit them there.
+If you may edit the project's issues, you can also change the plan here: drag a bar to move an
+issue, or one of its ends to change one date, or use **Edit dates**. Every change shows you first
+which other issues would move with it (see [Rescheduling](#rescheduling)).
 
 You see only what you may see: a private issue you cannot read is not on the chart, not in the table
 and not counted, and neither is a link to it.
@@ -98,7 +99,61 @@ when the link is broken. Under the table, **Versions and sprints on the chart** 
 dates and sprint ranges the chart marks.
 
 On a tablet or a phone the table comes first, and the chart, under it, scrolls sideways inside its
-own box. Screen readers use the table.
+own box. Screen readers use the table. If you may edit issues, the table has an **Edit dates**
+button on each row you can reschedule (see [Rescheduling](#rescheduling)).
+
+## Rescheduling
+
+You can change an issue's dates on the timeline if you may edit issues in the project. Nothing is
+saved straight away: every change opens the same **Check the new dates** window as on the issue page
+(see [Relations](../issues/relations.md#rescheduling-along-precedes)), which lists every issue the
+change would move, with its old and new dates, before you select **Apply**.
+
+<!-- screenshot: the Check the new dates window opened from a dragged bar on the ACME timeline (owner approves) -->
+
+### Dragging
+
+- **Move an issue**: drag its bar sideways. Both dates move by the same number of days.
+- **Change one date**: drag the left end of a bar to change only the start date, or the right end to
+  change only the due date. The start never goes past the due date.
+- A **milestone** (due date only) moves its due date; a bar with a **start date only** moves its
+  start date.
+- While you drag, a dashed outline snaps to whole days and shows the new dates. Press
+  <kbd>Esc</kbd> to stop without changing anything.
+- When you let go, the **Check the new dates** window opens. **Move followers by the same amount**
+  moves every issue that follows by the same number of days, earlier or later; without it, followers
+  move only when they would otherwise start too early. **Apply** saves all of it; **Cancel** (or
+  <kbd>Esc</kbd>) leaves every date as it was.
+
+Some issues do not drag, and pointing at them says why:
+
+- a **parent** issue, whose dates come from its sub-issues (change those instead);
+- a **closed** issue;
+- an issue you may not edit.
+
+Dragging is available on wider screens with a mouse, trackpad or pen. On tablets and phones the chart
+is for reading; use **Edit dates** in the table.
+
+### Without dragging: the keyboard and Edit dates
+
+- **Edit dates**: each issue you may reschedule has an **Edit dates** button in the table under the
+  chart. It opens a short form with the issue's start and due dates.
+- **In the table**: select a row and move between rows with the arrow keys (<kbd>Home</kbd> and
+  <kbd>End</kbd> go to the first and last); <kbd>Enter</kbd> opens the date form of that row.
+- **On the chart**: <kbd>Tab</kbd> reaches the bars as one stop; the arrow keys move between them
+  (the chart scrolls to a bar outside the visible days) and <kbd>Enter</kbd> opens the date form.
+
+In the form, change the start date, the due date or both, and select **Preview the change**: the
+**Check the new dates** window opens as after a drag. An issue that has a date keeps one: the form
+does not clear dates (do that on the issue page). After **Apply**, the chart and the table show the
+new dates and the focus goes back to where you started.
+
+### When someone else changed the issue
+
+If the issue changed after the timeline was loaded, or while the window was open, nothing is saved.
+The window closes, a notice says "ACME-12 was changed meanwhile", and the chart and the table are
+read again so you can see the current dates and try again. The same happens when one of the issues
+that would move changes in the meantime: the window then shows the new preview before you apply.
 
 ## Unscheduled issues
 

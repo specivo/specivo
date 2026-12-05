@@ -11,7 +11,8 @@ export var RESULT_EVENT = 'sp:reschedule-result';
 /**
  * Send *request* ({changes, mode, allowShift, allowOnly, skipWhenSimple, applyWhenSimple})
  * from *source* (the element focus returns to) and resolve with the answer's detail:
- * {action: 'applied' | 'only' | 'simple' | 'cancelled', mode, plan}.
+ * {action: 'applied' | 'only' | 'simple' | 'changed' | 'cancelled', mode, plan}
+ * ('changed': a change's lock_version is stale, nothing was written).
  * Without a working dialog on the page (none included, or the browser has no
  * <dialog>) it resolves {action: 'simple'} at once, so the page saves as before.
  */

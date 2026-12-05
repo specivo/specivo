@@ -290,6 +290,17 @@ class TestPlanPartial:
         assert "CSRF" in resp.json()["detail"]
         assert b.display_key not in resp.text
 
+    async def test_a_stale_lock_version_is_the_api_s_409(self, client: AsyncClient, db_session, cast):
+        a, b, _c = await chain(db_session, cast)
+        stale = {"changes": [{"issue": a.display_key, "due_date": "2026-12-08", "lock_version": a.lock_version + 1}]}
+        resp = await client.post(_PARTIAL, json=stale, headers=bearer(cast.alex))
+        assert resp.status_code == 409
+        assert resp.json()["errors"][0]["code"] == "conflict_lock_version"
+        assert b.display_key not in resp.text
+        current = {"changes": [{"issue": a.display_key, "due_date": "2026-12-08", "lock_version": a.lock_version}]}
+        resp = await client.post(_PARTIAL, json=current, headers=bearer(cast.alex))
+        assert resp.status_code == 200 and b.display_key in rows(resp.text)
+
     async def test_bad_dates_are_the_api_s_422(self, client: AsyncClient, db_session, cast):
         a, _b, _c = await chain(db_session, cast)
         bad = {"changes": [{"issue": a.display_key, "start_date": "2026-12-09", "due_date": "2026-12-02"}]}

@@ -30,14 +30,16 @@
    private titles is kept). A redraw (resize, theme) keeps the span the user
    panned or zoomed to; a new read shows the preset.
 
-   For dragging (the next step): every mount gets a controller (controllerOf)
-   that onTimeline() callbacks receive ("mount", "draw"; a throwing callback is
-   logged, the chart stays); decorators added with addDecorator() may extend
-   each mark's element option (set draggable on it, or the inside dataZoom pans
-   instead); view() gives the visible span from the axis itself, so it holds
-   after any pan or zoom; setBusy(true) holds resize and theme redraws until the
-   drag ends. Extensions must use window.spTimeline (or live in this bundle): a
-   second bundle importing this module gets its own, empty registry. */
+   Extensions (rescheduling: timeline-drag.js, timeline-keys.js): every mount
+   gets a controller (controllerOf) that onTimeline() callbacks receive
+   ("mount", "draw"; a throwing callback is logged, the chart stays);
+   decorators added with addDecorator() may extend each mark's element option;
+   view() gives the visible span from the axis itself, so it holds after any
+   pan or zoom; setBusy(true) holds resize and theme redraws until the drag
+   ends; reload({keepView: true}) reads the rows again without resetting the
+   span; open(ref) opens an issue as a click on its mark would. Extensions use
+   window.spTimeline (or live in this bundle): a second bundle importing this
+   module gets its own, empty registry. */
 
 import { init, markMarks } from '../lib/echarts-gantt';
 import { safeNextPath } from '../lib/safe-url';
@@ -84,6 +86,11 @@ function draw(state) {
             state.chart.on('click', (params) => onChartClick(state, params));
         }
         state.chart.resize();
+        // New data: drop the old elements first. The SVG renderer reuses an element for whatever
+        // mark comes at its place, and the ecmeta_sp_* tags (markMarks) are written only when an
+        // element is created, so a reused one would keep another issue's tags.
+        if (state.freshData) state.chart.clear();
+        state.freshData = false;
         state.chart.setOption(buildOption(state, state.width, keep), { notMerge: true });
         state.el.setAttribute('data-tl-drawn', String(++state.draws));
     } catch (error) {
@@ -138,10 +145,13 @@ function viewRange(state) {
 function onChartClick(state, params) {
     if (params.seriesIndex !== SERIES_MARKS || params.componentType !== 'series') return;
     const entry = state.model.marks[Array.isArray(params.value) ? params.value[3] : -1];
-    const path = entry && safeNextPath(entry.row.url);
+    openRow(entry && entry.row, params.event && params.event.event);
+}
+
+/** Open a row's issue; Ctrl or Cmd + click (*pointer*) opens it in a new tab, as a link would. */
+function openRow(row, pointer) {
+    const path = row && safeNextPath(row.url);
     if (!path) return;
-    const pointer = params.event && params.event.event;
-    // Ctrl or Cmd + click opens the issue in a new tab, as a link would.
     if (pointer && (pointer.ctrlKey || pointer.metaKey)) window.open(spUrl(path), '_blank', 'noopener');
     else window.location.assign(spUrl(path));
 }
@@ -220,8 +230,11 @@ function setStatus(state, value, isError) {
     state.el.classList.toggle('sp-tl-chart-failed', Boolean(isError));
 }
 
-/** Read the timeline and draw it. A newer read wins over an older one still on its way. */
-async function load(state) {
+/**
+ * Read the timeline and draw it. A newer read wins over an older one still on its way. A first read
+ * shows the zoom preset; with *keepView* (a read after the user rescheduled) the span shown stays.
+ */
+async function load(state, keepView = false) {
     const ticket = ++state.ticket;
     setStatus(state, state.text.msg('loading'), false);
     state.el.setAttribute('aria-busy', 'true');
@@ -230,7 +243,8 @@ async function load(state) {
         if (ticket !== state.ticket) return;
         state.data = data;
         state.model = buildModel(data, state.grouping, state.text.groups);
-        state.resetView = true;
+        state.resetView = !(keepView && state.chart);
+        state.freshData = true;
         setStatus(state, fill(state.text.msg('summary'), { rows: state.model.marks.length, links: state.model.deps.length }), false);
         draw(state);
     } catch (_e) {
@@ -246,8 +260,11 @@ function controllerOf(state) {
     return {
         el: state.el,
         state,
-        reload: () => load(state),
+        /** Read and draw again; {keepView: true} keeps the span the user panned or zoomed to. */
+        reload: (options) => load(state, Boolean(options && options.keepView)),
         redraw: () => draw(state),
+        /** Open the issue of row *ref* (a new tab when *pointer* had Ctrl or Cmd held), as a click on its mark. */
+        open: (ref, pointer) => openRow(state.model && state.model.byRef.get(ref), pointer),
         /** The visible window in pixels and milliseconds: {start, end, left, width} (timeline-layout.js). */
         view: () => viewRange(state),
         /** While true (a drag in progress), resizes and theme changes wait; a redraw follows when it ends. */
@@ -362,6 +379,7 @@ export function mountTimeline(el) {
         observer: null,
         resetView: true,
         busy: false,
+        freshData: false,
         stale: false,
     };
     // A page htmx restored from history may hold a drawing without a chart behind it.
@@ -488,7 +506,7 @@ function watchPage() {
 
 /** Draw every timeline on the page, and the ones an htmx swap brings. */
 export function initTimelines() {
-    // The pure layout functions too, for tests and for the reschedule step.
+    // The pure layout functions too, for tests and for rescheduling (timeline-drag.js adds dragRules).
     window.spTimeline = { mount: mountTimeline, onTimeline, addDecorator, layout, buildModel, tickLabel };
     watchPage();
     document.querySelectorAll(SELECTOR).forEach(mountTimeline);

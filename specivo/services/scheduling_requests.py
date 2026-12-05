@@ -18,13 +18,14 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import ValidationError
+from specivo.core.exceptions import ConflictError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.schemas.scheduling import (
     BlockedIssueOut,
+    ScheduleChangeIn,
     ScheduleConflictOut,
     ScheduledMoveOut,
     SchedulePlanOut,
@@ -43,21 +44,44 @@ def _out_of_calendar() -> ValidationError:
 
 @dataclass(frozen=True, slots=True)
 class RequestedChange:
-    """A change as a caller names it: an issue key and the new dates (None keeps a date)."""
+    """A change as a caller names it: an issue key and the new dates (None keeps a date).
+
+    *lock_version*, when given, is the version of the issue the dates were
+    based on: an issue changed since then is refused (409), so dates worked
+    out from a stale picture of it (a dragged bar) are never planned.
+    """
 
     issue_ref: str
     start: date | None = None
     due: date | None = None
+    lock_version: int | None = None
+
+
+def requested_changes(changes: Iterable[ScheduleChangeIn]) -> list[RequestedChange]:
+    """The changes of a preview or apply body (REST and the web dialog alike)."""
+    return [RequestedChange(c.issue, c.start_date, c.due_date, c.lock_version) for c in changes]
+
+
+def _changed_meanwhile(issue_ref: str) -> ConflictError:
+    return ConflictError(
+        _("%(key)s was changed meanwhile. Look at its current dates and try again.") % {"key": issue_ref},
+        field="changes",
+    )
 
 
 async def resolve_changes(session: AsyncSession, user: User, requested: Sequence[RequestedChange]) -> list[Change]:
-    """The changes of *requested* by issue id; an issue *user* may not see is 404, as everywhere."""
+    """The changes of *requested* by issue id; an issue *user* may not see is 404, as everywhere.
+
+    A change naming a ``lock_version`` the issue no longer has is 409 ``conflict_lock_version``.
+    """
     from specivo.services.issue_service import IssueService
 
     issues = IssueService()
     out: list[Change] = []
     for item in requested:
         issue = await issues.get_by_display_key(session, item.issue_ref.strip(), user=user)
+        if item.lock_version is not None and item.lock_version != issue.lock_version:
+            raise _changed_meanwhile(item.issue_ref.strip())
         out.append(Change(issue.id, item.start, item.due))
     return out
 

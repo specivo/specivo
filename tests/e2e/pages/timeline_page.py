@@ -4,11 +4,18 @@ The chart is SVG (ECharts' SVG renderer). Each mark's SVG element carries
 ``ecmeta_sp_mark`` (bar, milestone, open, derived, progress, dep, dep-violated…)
 and ``ecmeta_sp_ref`` (the issue key; for a dependency line, the successor's),
 so marks are found by kind and key.
+
+Rescheduling: a bar is dragged with the mouse API on its SVG element
+(:meth:`TimelinePage.drag`); the keyboard stand-ins of the bars are
+``tl-proxy`` buttons, the table's "Edit dates" buttons ``tl-edit-dates``, and
+the date form lives in the ``tl-dates-dialog``.
 """
 
 from __future__ import annotations
 
 from playwright.sync_api import Locator, Page, expect
+
+DAY_MS = 86_400_000
 
 #: The kinds of mark that stand for one row each.
 ROW_MARKS = ("bar", "milestone", "open", "derived")
@@ -83,3 +90,40 @@ class TimelinePage:
 
     def tooltip(self) -> Locator:
         return self.page.locator(".sp-tl-tip").last
+
+    # --- rescheduling ------------------------------------------------------
+
+    def show_span(self, first_day: str, last_day: str) -> None:
+        """Show the days *first_day* to *last_day* (ISO) on the chart, whatever today is."""
+        self.page.evaluate(
+            """([a, b]) => { const z = document.querySelector('[data-sp-timeline]');
+            window.spTimeline.onTimeline((c) => { if (c.el !== z) return;
+              c.state.chart.dispatchAction({type: 'dataZoom', dataZoomIndex: 0,
+                startValue: Date.parse(a + 'T00:00:00Z'), endValue: Date.parse(b + 'T00:00:00Z') + 86400000}); }); }""",
+            [first_day, last_day],
+        )
+
+    def per_day(self) -> float:
+        """Pixels per day of the chart's visible span."""
+        view = self.view()
+        assert view, "no chart"
+        return view["width"] * DAY_MS / (view["end"] - view["start"])
+
+    def drag(self, locator: Locator, days: float, at: str = "middle") -> None:
+        """Drag the mark *locator* by *days* (pixels of whole days) from its *at* (middle, start or end)."""
+        box = self.box(locator)
+        x = {"middle": box["x"] + box["width"] / 2, "start": box["x"] + 2, "end": box["x"] + box["width"] - 2}[at]
+        y = box["y"] + box["height"] / 2
+        self.page.mouse.move(x, y)
+        self.page.mouse.down()
+        self.page.mouse.move(x + days * self.per_day(), y, steps=12)
+        self.page.mouse.up()
+
+    def proxy(self, ref: str) -> Locator:
+        return self.page.locator(f'[data-testid="tl-proxy"][data-tl-proxy="{ref}"]')
+
+    def row(self, ref: str) -> Locator:
+        return self.table.locator(f'tr[data-ref="{ref}"]')
+
+    def edit_dates(self, ref: str) -> Locator:
+        return self.page.locator(f'[data-sp-tl-edit="{ref}"]')
