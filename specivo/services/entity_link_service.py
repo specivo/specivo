@@ -598,7 +598,7 @@ class EntityLinkService:
     ) -> LinkGraph:
         """Return the neighbours of *root* that *user* may see.
 
-        *root* is an issue, a wiki page or a hub (``entity_link_nodes``: a tag,
+        *root* is an issue, a wiki page, a decision or a hub (``entity_link_nodes``: a tag,
         metadata value, version, sprint or user). The caller has already
         checked that *user* may see it.
 
@@ -730,6 +730,8 @@ class EntityLinkService:
         raw.extend(await frontier_people_edges(reader.hubs, seeds, "out", wanted, limit + 1))
         raw.extend(await frontier_decision_edges(reader.decisions, seeds, "out", wanted, limit + 1))
         walk.take(await _in_window(clock, await reader.filter(raw)), 1, frozenset())
+        # A batched read (people, decisions) that stopped at its cap: some seeds lost edges.
+        walk.graph.truncated |= reader.hubs.capped
         # A seed none of whose links the reader may see is left out: the graph shows links, not a list.
         linked = {end for edge, _adjacent in walk.graph.raw_edges for end in (edge.source, edge.target)}
         await reader.describe(walk.graph, no_root, [node for node in walk.order if node in linked])

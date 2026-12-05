@@ -726,8 +726,11 @@ async def _apply_node_filter(
 
 
 def _with_joined_nodes(graph: LinkGraph, kept: set[str]) -> set[str]:
-    """*kept* plus the nodes that are neither issues nor pages and have an edge to one of *kept*."""
-    items = {ref for ref, key in graph.keys.items() if key[0] in EXPANDING_TYPES}
+    """*kept* plus the nodes that are neither issues nor pages and have an edge to one of *kept*.
+
+    Decisions are kept as such joined nodes: an issue filter says nothing about them.
+    """
+    items = {ref for ref, key in graph.keys.items() if key[0] in (ISSUE, WIKI_PAGE)}
     joined = set(kept)
     for edge in graph.edges:
         if edge.broken:
@@ -756,7 +759,7 @@ def cap_nodes(graph: LinkGraph, limit: int) -> LinkGraph:
 
 
 async def expand_hits(session: AsyncSession, user: User, hits: Sequence[Any]) -> dict[int, LinkGraph]:
-    """The one-hop neighbours of the first ``SEARCH_EXPAND_HITS`` issue and wiki-page *hits*, by hit index.
+    """The one-hop neighbours of the first ``SEARCH_EXPAND_HITS`` issue, wiki-page and decision *hits*, by hit index.
 
     *hits* are search results (``result_type``, ``id``) the user may see.
     Each is read over ``AGENT_DEFAULT_KINDS`` (no attachments; hubs are

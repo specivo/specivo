@@ -37,7 +37,9 @@ like one that does not exist; the reader's own filter
 carries its time (``at``), read with it, and a read's time window bounds the
 rows in SQL too (``entity_link_time``): a link's ``created_at``, for a
 ``decided_in`` edge the decision's, for a ``supersedes`` edge the newer
-decision's (a supersession keeps no time of its own).
+decision's. A supersession keeps no time of its own, so an ``as_of`` read
+leaves ``supersedes`` out; a decision's source and status are shown as they
+are now (neither keeps a history).
 """
 
 from __future__ import annotations
@@ -161,11 +163,14 @@ class DecisionEdges:
 
     def _note_ok(self, journal: Any) -> ColumnElement[bool]:
         """No comment, or one the reader may read: private notes are for administrators only (as on the graph)."""
-        from specivo.services.api_key_scope import acts_as_admin
+        from specivo.services.api_key_scope import acts_as_admin, scope_clause
 
-        if acts_as_admin(self.hubs.user):
-            return true()
-        return or_(journal.id.is_(None), journal.is_private.is_(False))
+        public = or_(journal.id.is_(None), journal.is_private.is_(False))
+        if not acts_as_admin(self.hubs.user):
+            return public
+        # An administrator, within their key's projects (``admin_reaches``, as the reader checks it again).
+        key_limit = scope_clause(journal.project_id)
+        return true() if key_limit is None else or_(public, key_limit)
 
     # -- reads ----------------------------------------------------------------------
 
@@ -178,10 +183,13 @@ class DecisionEdges:
         reader may see (see the module docstring for the directions).
         """
         ends = _Frontier.of(nodes, direction)
-        reads = [read for kind, read in self._reads().items() if kind in kinds and ends.reads(kind)]
+        wanted = kinds - self._timeless()
+        reads = [read for kind, read in self._reads().items() if kind in wanted and ends.reads(kind)]
         if not reads:
             return [], False
         await self._load()
+        if not self._decision_projects:
+            return [], False
         edges: list[_RawEdge] = []
         hit = False
         for read in reads:
@@ -189,6 +197,10 @@ class DecisionEdges:
             edges.extend(found)
             hit = hit or capped
         return edges, hit
+
+    def _timeless(self) -> frozenset[str]:
+        """Kinds left out of an ``as_of`` read: a supersession keeps no time of its own, so it cannot be dated."""
+        return frozenset({KIND_SUPERSEDES}) if self.hubs.window.as_of is not None else frozenset()
 
     def _reads(self) -> dict[str, Callable[[_Frontier, TimeWindow, int], Awaitable[tuple[list[_RawEdge], bool]]]]:
         return {KIND_DECISION_LINK: self._links, KIND_DECIDED_IN: self._sources, KIND_SUPERSEDES: self._supersessions}
@@ -239,7 +251,14 @@ class DecisionEdges:
             select(Decision.id, source_issue, source_page, Decision.source_journal_id, Decision.created_at)
             .outerjoin(note, note.id == Decision.source_journal_id)
             .where(
-                or_(source_issue.in_(ends.issues), source_page.in_(ends.pages), Decision.id.in_(ends.out)),
+                # Each column on its own, so the indexes serve the frontier; the coalesced ends are checked below.
+                or_(
+                    Decision.source_issue_id.in_(ends.issues),
+                    note.issue_id.in_(ends.issues),
+                    Decision.source_wiki_page_id.in_(ends.pages),
+                    note.wiki_page_id.in_(ends.pages),
+                    Decision.id.in_(ends.out),
+                ),
                 self._decision_ok(Decision.project_id),
                 await self._item_ok(source_issue, source_page),
                 self._note_ok(note),

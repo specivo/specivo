@@ -148,7 +148,7 @@ async def get_links(
         min_length=1,
         max_length=600,
         description=(
-            "The root: ACME-12, wiki:ACME/slug, tag:ACME/<name>, component:ACME/<value>, "
+            "The root: ACME-12, wiki:ACME/slug, decision:ACME/<number>, tag:ACME/<name>, component:ACME/<value>, "
             "metadata:ACME/<key>/<value>, version:ACME/<name>, sprint:ACME/<name> or user:<login>"
         ),
     ),

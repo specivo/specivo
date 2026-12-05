@@ -127,7 +127,6 @@ async def test_issue_root_lists_the_decision_it_implements(db_session: AsyncSess
     assert _edges(graph) == {(one, "decision_link", w.ref("open"), "implemented_by")}
     (decision,) = [n for n in graph.nodes if n.type == "decision"]
     assert (decision.ref, decision.status) == (one, "superseded")
-    # The outsider cannot open the issue at all; another project's reader never sees the decision.
     page = await _links(db_session, w, "wiki_reader", w.page_ref, kinds=DECISION_KINDS)
     assert _edges(page) == {(one, "decision_link", w.page_ref, "documented_in")}
 
@@ -224,3 +223,58 @@ async def test_a_deleted_decision_leaves_the_graph(
     assert graph.edges == []
     gone = await call(client, w, "recorder", "GET", "/api/v1/links/", params={"ref": f"decision:{w.prefix}/1"})
     assert gone.status_code == 404
+
+
+async def test_hidden_rows_take_no_place_under_the_cap(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """A link to an issue the reader may not see is read first by id, yet neither fills the cap nor truncates."""
+    w = world
+    await record(client, w, "manager", title="Vendor terms")
+    for link_type, target in (("relates", w.ref("secret")), ("implemented_by", w.ref("open"))):
+        body = {"link_type": link_type, "target": target}
+        resp = await call(client, w, "manager", "POST", _url(w, 1, "links/"), json=body)
+        assert resp.status_code == 201, resp.text
+    one = f"decision:{w.prefix}/1"
+    graph = await _links(db_session, w, "reader", one, kinds=["decision_link"], limit=1)
+    assert _edges(graph) == {(one, "decision_link", w.ref("open"), "implemented_by")}
+    assert graph.truncated is False
+
+
+async def test_decision_edges_cannot_be_reviewed(db_session: AsyncSession, decided: World) -> None:
+    """Decision links belong to the decision log: their edge ids are no link the review confirms or rejects."""
+    from specivo.core.exceptions import ValidationError
+    from specivo.services.link_review import review
+
+    w = decided
+    graph = await _links(db_session, w, "manager", f"decision:{w.prefix}/1", kinds=DECISION_KINDS)
+    ids = [e.id for e in graph.edges if e.id]
+    assert ids
+    for edge_id in ids:
+        with pytest.raises(ValidationError):
+            await review(db_session, w.user("manager"), "confirm", edge_id)
+
+
+async def test_time_window_on_decision_edges(db_session: AsyncSession, decided: World) -> None:
+    """Links and sources keep their time; ``as_of`` leaves supersessions out (they keep no time of their own)."""
+    from datetime import UTC, datetime, timedelta
+
+    from specivo.core.time_window import TimeWindow
+
+    w = decided
+    one = f"decision:{w.prefix}/1"
+    now = datetime.now(UTC)
+    later = await _links(db_session, w, "recorder", one, kinds=DECISION_KINDS, window=TimeWindow(as_of=now))
+    assert {e.kind for e in later.edges} == {"decision_link", "decided_in"}
+    before = TimeWindow(as_of=now - timedelta(days=1))
+    assert (await _links(db_session, w, "recorder", one, kinds=DECISION_KINDS, window=before)).edges == []
+    since = TimeWindow(since=now + timedelta(minutes=5))
+    assert (await _links(db_session, w, "recorder", one, kinds=DECISION_KINDS, window=since)).edges == []
+
+
+async def test_a_decision_without_a_source_has_no_decided_in_edge(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    await record(client, w, title="Keep one region")
+    assert (await _links(db_session, w, "recorder", f"decision:{w.prefix}/1", kinds=["decided_in"])).edges == []

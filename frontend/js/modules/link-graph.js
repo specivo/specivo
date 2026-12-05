@@ -102,7 +102,9 @@ export function nodeLabel(node) {
 }
 
 function edgeKey(edge) {
-    return [edge.source, edge.target, edge.kind, edge.via || '', edge.relation_type || ''].join('\u0000');
+    // An edge with an id is its own row: two decision links of different types to one item stay apart.
+    if (edge.id) return `id\u0000${edge.id}`;
+    return [edge.source, edge.target, edge.kind, edge.via || '', edge.relation_type || '', edge.label || ''].join('\u0000');
 }
 
 /** Fill a message's %(name)s placeholders. */
