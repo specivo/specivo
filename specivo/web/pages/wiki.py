@@ -15,6 +15,7 @@ from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, check_module_permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.tag_service import TagService
+from specivo.services.wiki_link_keys import resolve_wiki_link_keys
 from specivo.services.wiki_service import WikiService
 from specivo.web.deps import (
     ProjectForReader,
@@ -390,6 +391,8 @@ async def wiki_show(
     # (anonymous visitors by the anonymous rules); any other renders like an
     # unknown key, so the page does not tell the reader a hidden issue exists.
     known_issue_refs = await _issue_svc.resolve_known_issue_refs(db, user, content.text)
+    # And [[KEY:Page]] links to a wiki the reader may not read look like links to a missing page.
+    wiki_link_keys = await resolve_wiki_link_keys(db, user, content.text)
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -420,6 +423,7 @@ async def wiki_show(
             "attachment_map": attachment_map,
             "wiki_tags": wiki_tags,
             "known_issue_refs": known_issue_refs,
+            "wiki_link_keys": wiki_link_keys,
         },
     )
 

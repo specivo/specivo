@@ -147,8 +147,13 @@ See [[Release Process]] for the steps.
 
 You can link by title (`[[Release Process]]`) or by slug (`[[release-process]]`) — slugs are normalized, so
 `[[My Page]]`, `[[my-page]]`, and `[[My_Page]]` all resolve to the same page. Double brackets inside
-code (a code block or `` `inline code` ``) or inside a raw HTML block are shown as written, not linked. See
-[Linking & history](../wiki/history-linking.md) for more.
+code (a code block or `` `inline code` ``) or inside a raw HTML block are shown as written, not linked.
+
+A page of another project's wiki takes the project key in front: `[[OPS:Runbook]]` or
+`[[OPS:Runbook|the runbook]]`. When the part before the colon is not a project key, the whole text is a
+page name of the current wiki (`[[Q3: Plans]]`). A reference written as plain text, `wiki:OPS/runbook`,
+links the page too. See [Linking & history](../wiki/history-linking.md#link-to-another-projects-wiki)
+for more.
 
 ## Size and complexity limits
 

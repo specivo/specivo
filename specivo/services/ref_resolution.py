@@ -242,24 +242,25 @@ def _project_id(keys: dict[str, KeyedProject], ref: ItemRef) -> int:
     return keys.get(str(ref.project_key), _NO_PROJECT).id
 
 
-async def _wiki_projects(session: AsyncSession, reader: User, keys: dict[str, KeyedProject]) -> set[int]:
-    """The projects whose wiki *reader* may read, decided at a cost that does not depend on what the batch names.
+async def readable_wiki_projects(session: AsyncSession, reader: User, project_ids: set[int]) -> set[int]:
+    """Which of *project_ids* have a wiki *reader* may read (``view_wiki``, module on), at a cost that hides them.
 
     A non-administrator is checked over its own and the public projects, not
-    over the projects the refs name, so a hidden project's key costs what an
-    unknown key does. An administrator reaches every project anyway (within
-    the key's limit, which ``projects_granting`` applies).
+    over *project_ids*, so a hidden project's id costs what an unknown one
+    does. An administrator reaches every project anyway (within the key's
+    limit, which ``projects_granting`` applies). Also the check behind
+    ``[[KEY:Page]]`` links (``wiki_link_keys``).
     """
     from specivo.services.api_key_scope import acts_as_admin
     from specivo.services.permission_service import Permission, projects_granting, user_memberships
 
     if acts_as_admin(reader):
-        candidates = select(Project).where(Project.id.in_({p.id for p in keys.values()}))
+        candidates = select(Project).where(Project.id.in_(project_ids))
     else:
         member_ids = set(await user_memberships(session, reader))
         candidates = select(Project).where(or_(Project.id.in_(member_ids), Project.is_public.is_(True)))
     projects = list((await session.execute(candidates)).scalars())
-    return await projects_granting(session, reader, projects, Permission.VIEW_WIKI, module=True)
+    return await projects_granting(session, reader, projects, Permission.VIEW_WIKI, module=True) & project_ids
 
 
 async def _wiki_pages(
@@ -268,7 +269,7 @@ async def _wiki_pages(
     """Pages by project and slug (or a slug the page had before a rename), in wikis the reader may read."""
     # A key that names no project still asks (under no project id), so it costs what a hidden one does.
     asked = {ref: (_project_id(keys, ref), slugify(ref.key)) for ref in refs}
-    granted = await _wiki_projects(session, reader, keys)
+    granted = await readable_wiki_projects(session, reader, {p.id for p in keys.values()})
     pairs = sorted(set(asked.values()))
     live = WikiPage.deleted_at.is_(None)
     candidates = union_all(

@@ -31,6 +31,7 @@ decided by :mod:`specivo.services.project_keys`, never here.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -42,6 +43,9 @@ ANCHOR_COMMENT = "comment"
 MAX_NUMBER = 2_147_483_647
 #: The longest ref text read at all.
 MAX_REF_CHARS = 512
+
+#: A project key as written in a ref or a ``[[KEY:Page]]`` link: a current key or a retired alias, any case.
+PROJECT_KEY_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}")
 
 #: :class:`RefError` codes.
 MALFORMED = "malformed"
@@ -138,3 +142,17 @@ def parse_anchor(text: str) -> Anchor:
     if text[:1] in ("p", "P"):
         return Anchor(ANCHOR_PASSAGE, parse_number(text[1:], "A passage anchor"))
     return Anchor(ANCHOR_COMMENT, parse_number(text, "A comment anchor"))
+
+
+def split_project_prefix(title: str) -> tuple[str, str] | None:
+    """``("OTHER", "Some Page")`` of a wiki link target ``OTHER:Some Page`` (or ``other: Some Page``); else None.
+
+    Only the form is read here: whether ``OTHER`` names a project is
+    :mod:`specivo.services.project_keys`'s answer, and a caller that finds no
+    project keeps the whole text as a page title of its own wiki.
+    """
+    key, sep, rest = title.partition(":")
+    key, rest = key.strip(), rest.strip()
+    if not sep or not rest or PROJECT_KEY_RE.fullmatch(key) is None:
+        return None
+    return key.upper(), rest

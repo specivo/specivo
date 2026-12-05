@@ -271,8 +271,11 @@ Agents get no push: ask when you start or resume a session.
 - Issue to issue: add a relation with `specivo_add_relation` (`blocks`, `relates`, `duplicates`, ...)
   or a parent with `parent_ref`. These are typed, so prefer them to mentioning the other issue in text.
 - In prose, write `ACME-42` or `[[Page title]]` only where the text naturally refers to that issue or
-  page. A Markdown link to an issue, wiki page or attachment URL of this instance also counts (use it
-  for another project's wiki page). A key inside code is not a link.
+  page. Another project's wiki page is `[[KEY:Page title]]` (or `[[KEY:Page title|label]]`; `KEY` is
+  a project key, an old key of a renamed project works too); a bare `wiki:KEY/slug` in text links the
+  page as well. `[[Word: rest]]` whose `Word` is no project key is a page title with a colon.
+  A Markdown link to an issue, wiki page or attachment URL of this instance also counts. A key inside
+  code is not a link.
 - Do not add references to text just to connect things; `specivo_get_links` already follows
   relations, parents, children and attachments.
 

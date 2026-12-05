@@ -22,6 +22,7 @@ from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
 from specivo.services.project_service import ProjectService
 from specivo.services.reaction_service import ReactionService
+from specivo.services.wiki_link_keys import resolve_wiki_link_keys
 from specivo.web.comment_files import comment_files_context
 from specivo.web.deps import get_current_user_optional, get_templates, login_redirect
 from specivo.web.pagination import LIST_PAGING, Paging
@@ -163,6 +164,8 @@ async def issue_activity_partial(
     )
 
     comment_files = await comment_files_context(db, user, issue.project_id, journals)
+    # Where [[KEY:Page]] links in the comments go for this reader, as on the issue page.
+    wiki_link_keys = await resolve_wiki_link_keys(db, user, *[j.notes for j in journals])
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -170,6 +173,7 @@ async def issue_activity_partial(
         "pages/issues/_activity.html",
         context={
             **comment_files,
+            "wiki_link_keys": wiki_link_keys,
             "issue": issue,
             "journals": journals,
             "thread_tree": thread_tree,

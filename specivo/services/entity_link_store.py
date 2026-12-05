@@ -9,6 +9,9 @@ new ones inserted with origin ``text``. Typed links of the source are never
 touched. The caller (``EntityLinkService.rebuild_source``) holds the source's
 and the projects' advisory locks.
 
+:func:`wiki_link_row` turns a wiki link the parse found into its row: which
+wiki ``[[Page]]``, ``[[KEY:Page]]`` and a ``wiki:KEY/slug`` mention point at.
+
 :func:`resolve_issue_keys` is the one resolution of ``KEY-123`` refs to
 issue ids for stored links (text links, the issue-key rule of passage
 links): a current key, a ref the issue had before a move, or a number under
@@ -24,10 +27,20 @@ from dataclasses import dataclass
 from sqlalchemy import Select, delete, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.models.entity_link import SOURCE_ISSUE, SOURCE_JOURNAL, SOURCE_WIKI_PAGE, TEXT_KINDS, EntityLink
+from specivo.models.entity_link import (
+    KIND_MENTION,
+    KIND_WIKI_LINK,
+    SOURCE_ISSUE,
+    SOURCE_JOURNAL,
+    SOURCE_WIKI_PAGE,
+    TARGET_WIKI_PAGE,
+    TEXT_KINDS,
+    EntityLink,
+)
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.project import ProjectKeyAlias
 from specivo.models.provenance import ORIGIN_TEXT
+from specivo.services.markdown_service import FoundLink
 
 # The column of ``entity_links`` holding each source type's id.
 SOURCE_COLUMNS = {
@@ -57,6 +70,25 @@ class TextLinkRow:
     @property
     def key(self) -> tuple[str, str, int | None, str]:
         return (self.kind, self.target_type, self.target_project_id, self.target_ref)
+
+
+def wiki_link_row(link: FoundLink, own_project_id: int, project_ids: dict[str, int]) -> TextLinkRow | None:
+    """The row of a wiki link the parse found, or None when it names no page.
+
+    ``[[Page]]`` is a ``wiki_link`` into the text's own wiki; ``[[KEY:Page]]``
+    one into ``KEY``'s wiki when a project has that key, else into the own
+    wiki under the whole text's slug (a title with a colon). A link to a
+    page URL or a ``wiki:KEY/slug`` mention is a ``mention`` of that page.
+    """
+    if link.project_key is not None:
+        kind, project_id, slug = KIND_MENTION, project_ids.get(link.project_key), link.target
+    elif link.prefixed is not None and link.prefixed[0] in project_ids:
+        kind, project_id, slug = KIND_WIKI_LINK, project_ids[link.prefixed[0]], link.prefixed[1]
+    else:
+        kind, project_id, slug = KIND_WIKI_LINK, own_project_id, link.target
+    if project_id is None or not slug:
+        return None
+    return TextLinkRow(kind, TARGET_WIKI_PAGE, project_id, slug[:255], link.label[:255] if link.label else None)
 
 
 def _source_column(source_type: str) -> str:

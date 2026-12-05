@@ -266,3 +266,41 @@ def test_the_tools_document_expand_paths_filters_and_compact():
     doc = specivo_get_links.__doc__ or ""
     assert "to=<ref>" in doc and "no_path_within_4_hops" in doc and "compact" in doc
     assert "expand=1" in (specivo_search.__doc__ or "")
+
+
+async def test_read_wiki_and_get_links_show_cross_project_wiki_links(db_session, world):
+    from specivo.models.project import EnabledModule
+    from tests.factories.project import ProjectFactory
+    from tests.integration.link_graph_helpers import grant
+
+    shared = ProjectFactory.build(key="EMCS", name="EMC Shared", is_public=False)
+    db_session.add(shared)
+    await db_session.flush()
+    db_session.add(EnabledModule(project_id=shared.id, name="wiki"))
+    await db_session.commit()
+    await grant(db_session, world.reader, shared, ["view_wiki"])
+    design = await page(db_session, world, shared, "Design", "")
+    await page(db_session, world, world.hidden, "Roadmap", "")
+    index = await page(
+        db_session, world, world.home, "Index", f"[[{shared.key}:Design]] [[{world.hidden.key}:Roadmap]]"
+    )
+    await rebuild(db_session, index)
+
+    read = await _read_wiki(db_session, world.reader, world.home.key, "index", metadata_only=True)
+    assert f"Links to: {wiki_ref(shared, 'design')} Design" in read
+    assert "Roadmap" not in read and world.hidden.key not in read
+    back = await _read_wiki(db_session, world.reader, shared.key, "design", metadata_only=True)
+    assert f"Linked from: {wiki_ref(world.home, 'index')} Index" in back
+
+    data = json.loads(await _get_links(db_session, world.reader, wiki_ref(shared, "design"), direction="in"))
+    assert [(e["source"], e["kind"]) for e in data["edges"]] == [(wiki_ref(world.home, "index"), "wiki_link")]
+    assert design.id
+
+
+def test_the_guide_and_the_wiki_help_name_the_cross_project_syntax():
+    guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
+    assert "[[KEY:Page title]]" in guide and "wiki:KEY/slug" in guide
+    from specivo.mcp.register.wiki import specivo_create_wiki, specivo_read_wiki
+
+    assert "[[KEY:Page title]]" in (specivo_create_wiki.__doc__ or "")
+    assert "[[KEY:Page]]" in (specivo_read_wiki.__doc__ or "")

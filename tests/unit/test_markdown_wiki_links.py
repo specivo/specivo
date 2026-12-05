@@ -194,3 +194,72 @@ def test_without_a_project_the_link_has_an_empty_key():
 
 def test_project_key_builds_the_url():
     assert link("home", "Home", project_key="OPS") in render("[[Home]]", project_key="OPS")
+
+
+# ---------------------------------------------------------------------------
+# Links into another project's wiki: [[KEY:Page]]
+# ---------------------------------------------------------------------------
+
+
+def render_keys(text: str, keys: dict[str, str] | None, project_key: str = "ACME") -> str:
+    return str(render_wiki_markdown(text, project_key=project_key, wiki_link_keys=keys))
+
+
+def test_a_known_key_links_into_that_projects_wiki():
+    html = render_keys("See [[OPS:Run Book]] and [[ops:Run Book|the runbook]].", {"OPS": "OPS"})
+    assert link("run-book", "OPS:Run Book", project_key="OPS") in html
+    assert link("run-book", "the runbook", project_key="OPS") in html
+
+
+def test_a_retired_key_links_under_the_key_it_maps_to():
+    assert link("run-book", "OLD:Run Book", project_key="OPS") in render_keys("[[OLD:Run Book]]", {"OLD": "OPS"})
+
+
+@pytest.mark.parametrize("keys", [{}, {"OPS": "OPS"}, None], ids=["no-keys", "other-keys", "unresolved"])
+def test_a_word_that_names_no_project_stays_part_of_the_title(keys):
+    html = render_keys("[[Q3: Plans]] and [[Note:Draft]]", keys)
+    assert link("q3-plans", "Q3: Plans") in html
+    assert link("notedraft", "Note:Draft") in html
+
+
+def test_the_own_key_links_into_the_own_wiki_by_the_rest():
+    assert link("run-book", "ACME:Run Book") in render_keys("[[ACME:Run Book]]", {"ACME": "ACME"})
+
+
+def test_a_key_in_code_is_left_as_written():
+    html = render_keys("`[[OPS:Run Book]]`", {"OPS": "OPS"})
+    assert "/wiki/" not in html and "[[OPS:Run Book]]" in html
+
+
+def test_a_hidden_project_link_looks_like_a_link_to_a_missing_page():
+    """The caller maps a project the reader may not see to the key as written: same shape, page or not."""
+    keys = {"SECRET": "SECRET"}
+    existing = render_keys("[[SECRET:Roadmap]]", keys)
+    missing = render_keys("[[SECRET:No Such Page]]", keys)
+    assert existing.replace("roadmap", "X").replace("Roadmap", "X") == (
+        missing.replace("no-such-page", "X").replace("No Such Page", "X")
+    )
+
+
+# ---------------------------------------------------------------------------
+# Bare wiki:KEY/slug mentions
+# ---------------------------------------------------------------------------
+
+
+def test_a_bare_mention_links_the_page():
+    html = render_keys("Background: wiki:OPS/run-book.", {"OPS": "OPS"})
+    assert link("run-book", "wiki:OPS/run-book", project_key="OPS") in html
+
+
+def test_a_mention_of_a_key_no_project_has_stays_text():
+    html = render_keys("wiki:NOPE/run-book", {"OPS": "OPS"})
+    assert "<a" not in html and "wiki:NOPE/run-book" in html
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["`wiki:OPS/run-book`", "[wiki:OPS/run-book](https://example.org/)", "https://example.org/wiki:OPS/run-book"],
+    ids=["code", "link-text", "url"],
+)
+def test_a_mention_in_code_link_text_or_a_url_is_not_linked_again(text):
+    assert "/projects/OPS/wiki/" not in render_keys(text, {"OPS": "OPS"})

@@ -430,7 +430,7 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
     # Likewise, without an explicit ``attachment_map`` argument the filter uses
     # the ``attachment_map`` in the context: the filenames the reader may open
     # on the page's issue or project (AttachmentService.build_*_attachment_map).
-    # With neither, no bare filename is resolved.
+    # With neither, no bare filename is resolved. ``wiki_link_keys``: see resolve_wiki_link_keys.
     from jinja2 import pass_context
 
     @pass_context
@@ -440,6 +440,7 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
             project_key,
             attachment_map if attachment_map is not None else ctx.get("attachment_map"),
             known_issue_refs=ctx.get("known_issue_refs"),
+            wiki_link_keys=ctx.get("wiki_link_keys"),
         )
 
     templates.env.filters["wiki_markdown"] = _wiki_markdown_filter
