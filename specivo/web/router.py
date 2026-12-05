@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from specivo.web.calendar_feeds import router as calendar_feed_route
 from specivo.web.pages.admin import router as admin_pages
 from specivo.web.pages.admin_ai_model_prices import router as admin_ai_model_price_pages
 from specivo.web.pages.admin_exchange_rates import router as admin_exchange_rate_pages
@@ -41,6 +42,8 @@ from specivo.web.partials.scheduling import router as scheduling_partials
 
 web_router = APIRouter(include_in_schema=False)
 
+# The public calendar feed URL first: no sign-in, and no page route may shadow it.
+web_router.include_router(calendar_feed_route)
 web_router.include_router(dashboard_pages)
 web_router.include_router(notification_pages)
 web_router.include_router(auth_pages)

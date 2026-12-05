@@ -55,6 +55,7 @@ RESERVED_FIRST_SEGMENTS = frozenset(
         "ai-usage",
         "api",
         "auth",
+        "calendar",
         "confirm-email",
         "data",
         "docs",
