@@ -90,7 +90,8 @@ def test_confirm_changes_the_label_in_place(admin_page: Page, mentioned: dict) -
     expect(row.get_by_test_id("link-origin")).to_have_text("LLM (autonomous), not confirmed")
     admin_page.evaluate("window.__noReload = true")
 
-    row.get_by_test_id("link-confirm").click()
+    row.get_by_test_id("link-confirm").focus()
+    admin_page.keyboard.press("Enter")
 
     concepts = admin_page.locator("#issue-mentions").get_by_test_id("link-concepts")
     row = concepts.locator(".sp-backlinks-row", has_text="Ledger")
@@ -98,6 +99,8 @@ def test_confirm_changes_the_label_in_place(admin_page: Page, mentioned: dict) -
     expect(row.get_by_test_id("link-confirm")).to_have_count(0)
     expect(row.get_by_test_id("link-reject")).to_be_visible()
     expect(admin_page.locator("#issue-mentions")).to_contain_text("Confirmed.")
+    # The pressed button is gone with the old block: focus moves to the message, which is read out.
+    expect(admin_page.locator("#issue-mentions [data-sp-swap-focus]")).to_be_focused()
     assert admin_page.evaluate("window.__noReload") is True  # no page reload happened
     tracker.assert_no_errors()
 

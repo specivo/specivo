@@ -239,10 +239,10 @@ Agents get no push: ask when you start or resume a session.
    (`person`, `agent`, `text`, `rule`, `similarity`, `llm`, `import`, `unknown`), `detail`, `by`, `agent`
    (client, key label), `on_behalf_of` (login or `unknown`) or `autonomous`, and `confirmation`
    (`explicit`, `confirmed` by a person, `agent_confirmed` through a key, `unconfirmed`) with
-   `confirmed_by` / `confirmed_on_behalf_of`; edges read live (parent, files, tags) have `null`.
+   `confirmed_by` / `confirmed_on_behalf_of`; edges read live (parent, files, tags) have neither.
    `filter` also takes `origin` (a list) and `confirmed`: `true` drops what nobody confirmed, `"person"`,
    `"agent_for_user"`, or `false` for what waits. People confirm or reject a model's concept in the
-   Links block; a key only via `POST /api/v1/links/confirm/` when the project allows agents to confirm.
+   Links block; a key (`POST /api/v1/links/confirm/`) only where every project allows agents to.
 8. How are two things connected? `specivo_get_links("ACME-12", to="wiki:ACME/<slug>")` returns the
    shortest path (at most 4 hops, only through items you may see) as ordered `nodes` and `edges`, or
    `path: null` with `reason` = `no_path_within_4_hops` or `budget_exhausted`. It does not pass through

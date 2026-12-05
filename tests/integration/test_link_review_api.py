@@ -21,12 +21,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.time_window import TimeWindow
 from specivo.models.agent_session import AgentSession
 from specivo.models.concept import ConceptMention
+from specivo.models.entity_link import EntityLink
 from specivo.models.relation import IssueRelation
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.anonymous_access_service import set_anonymous_access_enabled, set_anonymous_permissions
 from specivo.services.anonymous_user_service import get_anonymous_user
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.entity_link_query import apply_filter, parse_filter
+from specivo.services.link_provenance import shape_for
 from specivo.services.security_audit_service import AuditEvent
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import ServiceAccountFactory
@@ -111,7 +113,11 @@ async def test_each_origin_has_its_read_shape(client, db_session, cast):
     agent = _edge(data, f"relation:{by_agent.id}")["provenance"]
     assert agent["origin"] == "agent"
     assert agent["by"] == cast.bot.login
-    assert agent["agent"] == {"client": "claude-code", "key": "night shift"}
+    # The key's label is its owner's (and an administrator's) to see; others get the client only.
+    assert agent["agent"] == {"client": "claude-code"}
+    for owner_or_admin in (cast.bot, world.admin):
+        shape = await shape_for(db, owner_or_admin, by_agent)
+        assert shape["agent"] == {"client": "claude-code", "key": "night shift"}
     assert agent["on_behalf_of"] == cast.alex.login
 
     llm = _edge(data, f"mention:{started.id}")["provenance"]
@@ -145,8 +151,6 @@ async def test_the_anonymous_reader_is_shown_no_people(db_session, cast):
     assert {shape["origin"] for shape in shapes} == {"text", "llm"}
     for shape in shapes:
         assert not {"by", "agent", "on_behalf_of", "confirmed_by", "confirmed_on_behalf_of"} & shape.keys()
-
-    from specivo.services.link_provenance import shape_for
 
     shape = await shape_for(db, anonymous, row)
     assert shape["origin"] == "llm"
@@ -411,3 +415,164 @@ async def test_the_confirmed_and_origin_filters_keep_the_matching_edges(db_sessi
         parse_filter({"origin": ["guess"]})
     with pytest.raises(ValueError, match="confirmed"):
         parse_filter({"confirmed": "maybe"})
+
+
+# -- an edge between two projects -----------------------------------------------------
+
+
+async def _cross_project_relation(db: AsyncSession, cast: Cast) -> tuple[IssueRelation, str]:
+    """An unconfirmed accepted-suggestion relation from an issue of home to one of the other project."""
+    world = cast.world
+    here = await issue(db, world, world.home, "Here")
+    there = await issue(db, world, world.hidden, "There")
+    relation = IssueRelation(
+        issue_from_id=here.id,
+        issue_to_id=there.id,
+        relation_type="relates",
+        origin="similarity",
+        origin_detail="keyword",
+    )
+    db.add(relation)
+    await db.commit()
+    return relation, here.display_key
+
+
+async def test_a_key_confirm_needs_the_agent_setting_in_both_projects(client, db_session, cast):
+    db, world = db_session, cast.world
+    await grant(db, cast.alex, world.hidden, ["view_issues", "manage_issue_relations"])
+    relation, _ref = await _cross_project_relation(db, cast)
+    await allow_agents(db, world.home)
+    await allow_agents(db, world.hidden, False)
+    await use_key(client, db, cast.alex)
+
+    resp = await _review(client, "confirm", f"relation:{relation.id}")
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == "agent_confirm_not_allowed"
+    assert (await stored(db, IssueRelation, relation.id)).confirmed_at is None
+
+    await allow_agents(db, world.hidden)
+    resp = await _review(client, "confirm", f"relation:{relation.id}")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["provenance"]["confirmation"] == "agent_confirmed"
+
+
+async def test_the_permission_on_one_end_only_is_not_enough(client, db_session, cast):
+    db, world = db_session, cast.world
+    # Alex may link in home, and only read the other project.
+    await grant(db, cast.alex, world.hidden, ["view_issues"])
+    relation, _ref = await _cross_project_relation(db, cast)
+    target = await issue(db, world, world.hidden, "Target there")
+    source = await issue(db, world, world.home, "Rule source", f"See {target.display_key}")
+    await rebuild(db, source)
+    link = (await db.execute(select(EntityLink).where(EntityLink.source_issue_id == source.id))).scalar_one()
+    link.origin = "rule"
+    link.origin_detail = "glossary"
+    await db.commit()
+    await use_browser(client, cast.alex)
+
+    for edge in (f"relation:{relation.id}", f"link:{link.id}"):
+        resp = await _review(client, "confirm", edge)
+        assert resp.status_code == 403, (edge, resp.text)
+        assert resp.json()["errors"][0]["code"] == "permission_denied"
+    assert (await stored(db, IssueRelation, relation.id)).confirmed_at is None
+    assert (await stored(db, EntityLink, link.id)).confirmed_at is None
+
+    # With the permission in both projects, both confirm.
+    await add_permissions(db, cast.alex, world.hidden, ["edit_issues", "manage_issue_relations"])
+    for edge in (f"relation:{relation.id}", f"link:{link.id}"):
+        resp = await _review(client, "confirm", edge)
+        assert resp.status_code == 200, (edge, resp.text)
+        assert resp.json()["provenance"]["confirmation"] == "confirmed"
+
+
+# -- agents rejecting, state changes, the agent's person ---------------------------------
+
+
+async def test_a_key_rejects_only_when_the_project_allows_agents(client, db_session, cast):
+    db, world = db_session, cast.world
+    root = await issue(db, world, world.home, "Root")
+    row = await mention(db, root, "Ledger")
+    await use_key(client, db, cast.alex)
+
+    resp = await _review(client, "reject", f"mention:{row.id}")
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == "agent_confirm_not_allowed"
+    assert (await stored(db, ConceptMention, row.id)).rejected_at is None
+
+    await allow_agents(db, world.home)
+    resp = await _review(client, "reject", f"mention:{row.id}")
+    assert resp.status_code == 200, resp.text
+    assert (await stored(db, ConceptMention, row.id)).rejected_at is not None
+
+
+async def test_the_confirmation_states_move_as_documented(client, db_session, cast):
+    db, world = db_session, cast.world
+    await allow_agents(db, world.home)
+    root = await issue(db, world, world.home, "Root")
+    by_agent = await mention(db, root, "Ledger")
+    by_old_accept = await mention(db, root, "Billing")
+    by_old_accept.confirmed_at = by_old_accept.created_at
+    by_old_accept.confirmed_channel_unknown = True
+    await db.commit()
+
+    # An agent's confirm, then the same again: no change, same time.
+    await use_key(client, db, cast.alex)
+    first = await _review(client, "confirm", f"mention:{by_agent.id}")
+    assert first.json()["provenance"]["confirmation"] == "agent_confirmed"
+    at = (await stored(db, ConceptMention, by_agent.id)).confirmed_at
+    again = await _review(client, "confirm", f"mention:{by_agent.id}")
+    assert again.json()["changed"] is False
+    assert (await stored(db, ConceptMention, by_agent.id)).confirmed_at == at
+    # An agent does not overwrite an accept from before provenance; a person does.
+    assert (await _review(client, "confirm", f"mention:{by_old_accept.id}")).json()["changed"] is False
+    await use_browser(client, cast.alex)
+    resp = await _review(client, "confirm", f"mention:{by_old_accept.id}")
+    assert resp.json()["changed"] is True and resp.json()["provenance"]["confirmation"] == "confirmed"
+    # Rejecting a confirmed mention clears the confirmation.
+    resp = await _review(client, "reject", f"mention:{by_old_accept.id}")
+    assert resp.json()["provenance"]["confirmation"] == "rejected"
+    saved = await stored(db, ConceptMention, by_old_accept.id)
+    assert saved.confirmed_at is None and saved.confirmed_by_id is None and not saved.confirmed_channel_unknown
+
+
+async def test_an_agent_is_refused_an_edge_whose_far_end_its_person_cannot_see(client, db_session, cast):
+    db, world = db_session, cast.world
+    await allow_agents(db, world.home)
+    here = await issue(db, world, world.home, "Here")
+    # Private and assigned to the agent: the agent sees it, Alex (its person) does not.
+    secret = await issue(db, world, world.home, "Agent's own plan", private=True)
+    secret.assigned_to_id = cast.bot.id
+    relation = IssueRelation(
+        issue_from_id=here.id, issue_to_id=secret.id, relation_type="relates", origin="rule", origin_detail="glossary"
+    )
+    db.add(relation)
+    await db.commit()
+    await use_key(client, db, cast.bot)
+
+    resp = await _review(client, "confirm", f"relation:{relation.id}")
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+    assert secret.display_key not in resp.text and "Agent's own plan" not in resp.text
+    assert (await stored(db, IssueRelation, relation.id)).confirmed_at is None
+
+
+async def test_the_switch_of_the_agent_setting_is_audited(client, db_session, cast):
+    db, world = db_session, cast.world
+    await add_permissions(db, cast.alex, world.home, ["manage_project"])
+    await use_browser(client, cast.alex)
+    resp = await client.patch(f"/api/v1/projects/{world.home.key}/", json={"ai_agent_confirm": True})
+    assert resp.status_code == 200, resp.text
+    rows = (
+        (
+            await db.execute(
+                only_own_audit_rows(
+                    select(SecurityAuditLog).where(
+                        SecurityAuditLog.event_type == AuditEvent.PROJECT_AGENT_CONFIRM_CHANGED
+                    )
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [(r.user_id, r.details["old"], r.details["new"]) for r in rows] == [(cast.alex.id, False, True)]

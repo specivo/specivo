@@ -223,10 +223,11 @@ async def confirm_link(
 ) -> LinkReviewOut:
     """Confirm a link a rule or a model made (``edge`` from a link graph read, e.g. ``mention:31``).
 
-    Needs what making the link needs: ``manage_issue_relations`` for a relation, ``edit_issues`` or
-    ``manage_wiki`` on the source for a stored link or a concept mention. 404 when the edge does not exist
+    Needs what making the link needs, in every project it touches: ``manage_issue_relations`` for a
+    relation, ``edit_issues`` or ``manage_wiki`` on the source (and on a target in another project) for a
+    stored link or a concept mention. 404 when the edge does not exist
     or you may not see both ends (the same answer for both); 422 ``not_confirmable`` for a link made on
-    purpose or written in a text. Through an API key the project must allow it (``ai_agent_confirm``, else
+    purpose or written in a text. Through an API key every project it touches must allow it (``ai_agent_confirm``, else
     403 ``agent_confirm_not_allowed``) and the state is ``agent_confirmed``; a person signed in gets
     ``confirmed``. Confirming again changes nothing.
     """
@@ -240,6 +241,7 @@ async def reject_link(
     db: AsyncSession = DB_SESSION,
 ) -> LinkReviewOut:
     """Reject a concept mention a model or a rule made: it leaves the graph, and the next extraction run does not
-    bring it back. The same permission and 404 rules as confirming; 422 ``not_confirmable`` for any other link.
+    bring it back. The same permission, 404 and API key rules as confirming; 422 ``not_confirmable`` for any
+    other link.
     """
     return await _review(db, current_user, "reject", data)

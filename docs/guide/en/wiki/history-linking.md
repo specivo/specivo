@@ -238,9 +238,9 @@ hover over a line to see the same: where the link came from, by whom, for whom, 
 confirmed.
 
 By default only people confirm. A project manager can tick **Let agents confirm links** in **Project
-settings → General**; AI agents may then confirm through the API, and their confirmation is shown as
-an agent's (**accepted by** the agent **on behalf of** its person), never as a person's. Only a person
-signed in can switch this on.
+settings → General**; AI agents may then confirm and reject through the API, and their confirmation
+is shown as an agent's (**accepted by** the agent **on behalf of** its person), never as a person's.
+Only a person signed in can switch this on, and the change is recorded in the audit log.
 
 ## Possibly related: suggested links
 

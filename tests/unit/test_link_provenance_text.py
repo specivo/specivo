@@ -108,6 +108,33 @@ def test_matches_confirmed():
         "person": [explicit, person, live],
         False: [waiting],
     }
+    everything = [explicit, person, for_user, alone, waiting, live]
     for wanted, kept in table.items():
-        everything = [explicit, person, for_user, alone, waiting, live]
-        assert [s for s in everything if matches_confirmed(s, wanted)] == kept, wanted
+        # Whether a confirmation names a person comes from the row, not from what this reader is shown.
+        got = [s for s in everything if matches_confirmed(s, wanted, for_person=s is for_user)]
+        assert got == kept, wanted
+
+
+def test_an_edge_filter_keeps_only_what_stays_joined_to_the_root():
+    from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode
+    from specivo.services.link_provenance import filter_edges
+
+    def node(ref: str) -> LinkNode:
+        return LinkNode(ref=ref, type="issue", title=ref, status=None, url=None)
+
+    def edge(source: str, target: str, state: str) -> LinkEdge:
+        shape = {"origin": "llm", "confirmation": state}
+        return LinkEdge(source=source, target=target, kind="relation", direction=None, provenance=shape)
+
+    graph = LinkGraph(
+        root=node("A-1"),
+        nodes=[node("A-2"), node("A-3"), node("A-4")],
+        edges=[
+            edge("A-1", "A-2", "confirmed"),
+            edge("A-1", "A-3", "unconfirmed"),  # dropped: A-3 and what hangs on it go
+            edge("A-3", "A-4", "confirmed"),
+        ],
+    )
+    filter_edges(graph, origins=None, confirmed="any")
+    assert [n.ref for n in graph.nodes] == ["A-2"]
+    assert [(e.source, e.target) for e in graph.edges] == [("A-1", "A-2")]

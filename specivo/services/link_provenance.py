@@ -129,17 +129,19 @@ async def fill(session: AsyncSession, reader: User, pairs: Iterable[tuple[_RawEd
         for row in (await session.execute(select(model).where(model.id.in_(sorted(ids))))).scalars():
             rows[(prefix, row.id)] = row
     people = not reader.is_anonymous
-    names = await _Names.load(session, rows.values(), people=people)
+    names = await _Names.load(session, rows.values(), reader=reader)
     for (prefix, row_id), row in rows.items():
         shape = shape_of(row, names, people=people)
         for edge in by_prefix[prefix][row_id]:
             edge.provenance = shape
+            # Kept on the edge, not in the shape: the person may be hidden from this reader.
+            edge.confirmed_for_person = row.confirmed_on_behalf_of_id is not None
 
 
 async def shape_for(session: AsyncSession, reader: User, row: Any) -> dict[str, Any]:
     """The read shape of one stored row for *reader* (the answer of a confirm or reject)."""
     people = not reader.is_anonymous
-    return shape_of(row, await _Names.load(session, [row], people=people), people=people)
+    return shape_of(row, await _Names.load(session, [row], reader=reader), people=people)
 
 
 def shape_of(row: Any, names: _Names, *, people: bool) -> dict[str, Any]:
@@ -241,6 +243,19 @@ _AUTHOR_READERS: dict[str, Callable[[AsyncSession, set[int]], Awaitable[dict[int
 }
 
 
+async def _key_labels(session: AsyncSession, reader: User, ids: Iterable[int | None]) -> dict[int, str]:
+    """The labels of the API keys *ids* that *reader* owns, or all of them for an instance administrator."""
+    from specivo.services.api_key_scope import is_global_admin
+
+    wanted = sorted({i for i in ids if i is not None})
+    if not wanted:
+        return {}
+    stmt = select(ApiKey.id, ApiKey.name).where(ApiKey.id.in_(wanted))
+    if not is_global_admin(reader):
+        stmt = stmt.where(ApiKey.user_id == reader.id)
+    return {key_id: name for key_id, name in await session.execute(stmt) if name}
+
+
 class _Names:
     """Logins, agent names and text authors of a batch of rows, read in a few queries."""
 
@@ -251,9 +266,10 @@ class _Names:
         self.text_authors: dict[int, int] = {}  # entity_links.id -> author user id
 
     @classmethod
-    async def load(cls, session: AsyncSession, rows: Iterable[Any], *, people: bool) -> _Names:
+    async def load(cls, session: AsyncSession, rows: Iterable[Any], *, reader: User) -> _Names:
+        """The names *reader* may be shown: none for the anonymous user; a key's label only to its owner or an admin."""
         names = cls()
-        if not people:
+        if reader.is_anonymous:
             return names
         rows = list(rows)
         names.text_authors = await _text_authors(
@@ -263,7 +279,7 @@ class _Names:
         for row in rows:
             user_ids.update(_people_of(row))
         names.logins = await _lookup(session, User.id, User.login, user_ids)
-        names.keys = await _lookup(session, ApiKey.id, ApiKey.name, {r.created_via_api_key_id for r in rows})
+        names.keys = await _key_labels(session, reader, {r.created_via_api_key_id for r in rows})
         names.clients = await _lookup(
             session, AgentSession.id, AgentSession.client_name, {r.created_agent_session_id for r in rows}
         )
@@ -293,16 +309,18 @@ class _Names:
 # ---------------------------------------------------------------------------
 
 
-def matches_confirmed(shape: dict[str, Any] | None, wanted: str | bool) -> bool:
+def matches_confirmed(shape: dict[str, Any] | None, wanted: str | bool, *, for_person: bool = False) -> bool:
     """Whether an edge's provenance passes ``confirmed``.
 
     ``True`` or ``"any"``: explicit or accepted by anyone (a person, an agent,
     or before provenance was recorded). ``"agent_for_user"``: explicit, or
-    accepted by a person, or by an agent on behalf of a person (also a
-    pre-provenance accept, whose person is known). ``"person"``: explicit or
-    accepted by a person in a signed-in session. ``False``: only edges still
-    waiting for a decision (``unconfirmed``). An edge read live without a row
-    (parent, a hub, a file) counts as explicit.
+    accepted by a person, or by an agent on behalf of a person (*for_person*:
+    the row names that person, whether or not this reader is shown them; also
+    a pre-provenance accept). ``"person"``: explicit or accepted by a person in
+    a signed-in session. ``False``: only edges still waiting for a decision
+    (``unconfirmed``). Explicit means made on purpose (by a person, an agent,
+    a text, an import) and needs no confirmation. An edge read live without a
+    row (parent, a hub, a file) counts as explicit.
     """
     state = provenance.CONFIRMATION_EXPLICIT if shape is None else shape["confirmation"]
     if wanted is False:
@@ -312,7 +330,7 @@ def matches_confirmed(shape: dict[str, Any] | None, wanted: str | bool) -> bool:
     if wanted == CONFIRMED_PERSON:
         return state in _CONFIRMED_BY_A_PERSON
     if state == provenance.CONFIRMATION_AGENT_CONFIRMED:
-        return "confirmed_on_behalf_of" in (shape or {})
+        return for_person
     return state not in _NOT_CONFIRMED
 
 
@@ -343,18 +361,45 @@ def check_origins(values: Iterable[str]) -> None:
 
 
 def filter_edges(graph: LinkGraph, *, origins: Iterable[str] | None, confirmed: str | None) -> None:
-    """Keep the edges of *graph* whose provenance matches ``origin`` and ``confirmed``, and the nodes they join."""
+    """Keep the edges of *graph* whose provenance matches ``origin`` and ``confirmed``, and what they still join.
+
+    With a root, only what stays connected to it through kept edges is kept:
+    a node whose link to the root was dropped goes, with the edges behind it.
+    """
     wanted: str | bool | None = False if confirmed == CONFIRMED_NONE else confirmed
     kept_origins = None if origins is None else set(origins)
-    graph.edges = [edge for edge in graph.edges if _edge_kept(edge.provenance, kept_origins, wanted)]
-    joined = {end for edge in graph.edges for end in (edge.source, edge.target)}
+    graph.edges = [edge for edge in graph.edges if _edge_kept(edge, kept_origins, wanted)]
+    joined = _joined(graph)
+    graph.edges = [edge for edge in graph.edges if edge.source in joined and edge.target in joined]
     graph.nodes = [node for node in graph.nodes if node.ref in joined]
 
 
-def _edge_kept(shape: dict[str, Any] | None, origins: set[str] | None, wanted: str | bool | None) -> bool:
-    if origins is not None and not matches_origin(shape, origins):
+def _joined(graph: LinkGraph) -> set[str]:
+    """What the edges of *graph* still join: to its root when it has one, else any end."""
+    if graph.root is not None:
+        return _reachable(graph.root.ref, graph.edges)
+    return {end for edge in graph.edges for end in (edge.source, edge.target)}
+
+
+def _reachable(root: str, edges: Iterable[LinkEdge]) -> set[str]:
+    """The refs connected to *root* through *edges*, either way."""
+    neighbours: dict[str, set[str]] = defaultdict(set)
+    for edge in edges:
+        neighbours[edge.source].add(edge.target)
+        neighbours[edge.target].add(edge.source)
+    seen = {root}
+    todo = [root]
+    while todo:
+        for ref in neighbours[todo.pop()] - seen:
+            seen.add(ref)
+            todo.append(ref)
+    return seen
+
+
+def _edge_kept(edge: LinkEdge, origins: set[str] | None, wanted: str | bool | None) -> bool:
+    if origins is not None and not matches_origin(edge.provenance, origins):
         return False
-    return wanted is None or matches_confirmed(shape, wanted)
+    return wanted is None or matches_confirmed(edge.provenance, wanted, for_person=edge.confirmed_for_person)
 
 
 def matches_origin(shape: dict[str, Any] | None, origins: Iterable[str]) -> bool:

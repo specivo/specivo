@@ -183,6 +183,7 @@ async def _try_review(db: AsyncSession, user: User, op: str, edge: str) -> str |
     from specivo.core.exceptions import AppError
     from specivo.core.i18n import gettext as _
     from specivo.services.link_review import review
+    from specivo.services.provenance import CODE_NOT_CONFIRMABLE
 
     savepoint = await db.begin_nested()
     try:
@@ -194,6 +195,8 @@ async def _try_review(db: AsyncSession, user: User, op: str, edge: str) -> str |
             return _("That link is no longer available.")
         if isinstance(exc, PermissionDeniedError) or exc.status_code == 403:
             return _("You do not have permission to confirm or reject this link.")
+        if exc.code == CODE_NOT_CONFIRMABLE:
+            return _("This link needs no confirmation.")
         return exc.message
     await savepoint.commit()
     return None

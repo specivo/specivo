@@ -90,6 +90,8 @@ class LinkEdge:
     id: str | None = None
     # Where it came from and who confirmed it, as the reader may see it; None for an edge read live.
     provenance: dict[str, Any] | None = None
+    # Whether a confirmation names the person it was made for (the ``confirmed`` filter; never written out).
+    confirmed_for_person: bool = False
 
 
 @dataclass(slots=True)
@@ -152,5 +154,6 @@ def _edge_dict(edge: LinkEdge) -> dict[str, Any]:
         out["at"] = edge.at.isoformat()
     if edge.id is not None:
         out["id"] = edge.id
-    out["provenance"] = edge.provenance
+    if edge.provenance is not None:
+        out["provenance"] = edge.provenance
     return out

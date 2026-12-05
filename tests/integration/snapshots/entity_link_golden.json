@@ -213,22 +213,19 @@
      "source": "ELGH-5",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": "out",
-     "provenance": null
+     "direction": "out"
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": "out",
-     "provenance": null
+     "direction": "out"
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": "out",
-     "provenance": null
+     "direction": "out"
     },
     {
      "source": "wiki:ELGH/design-notes",
@@ -246,15 +243,13 @@
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
@@ -272,43 +267,37 @@
      "source": "ELGH-3",
      "target": "commit:deadbeef2222",
      "kind": "commit",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
      "target": "pr:<private>",
      "kind": "pull_request",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
      "target": "user:elg_insider",
      "kind": "assigned_to",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-4",
      "target": "commit:c0ffee001111",
      "kind": "commit",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-4",
      "target": "pr:<public>",
      "kind": "pull_request",
-     "direction": null,
-     "provenance": null
+     "direction": null
     }
    ],
    "truncated": false
@@ -458,8 +447,7 @@
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment",
-     "direction": "out",
-     "provenance": null
+     "direction": "out"
     }
    ],
    "truncated": false
@@ -629,29 +617,25 @@
      "source": "ELGH-3",
      "target": "commit:deadbeef2222",
      "kind": "commit",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
      "target": "pr:<private>",
      "kind": "pull_request",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
      "target": "user:elg_insider",
      "kind": "assigned_to",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-4",
@@ -670,15 +654,13 @@
      "source": "ELGH-4",
      "target": "commit:c0ffee001111",
      "kind": "commit",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-4",
      "target": "pr:<public>",
      "kind": "pull_request",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-5",
@@ -746,29 +728,25 @@
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "wiki:ELGH/design-notes",
@@ -786,22 +764,19 @@
      "source": "wiki:ELGH/design-notes",
      "target": "attachment:<sketch>",
      "kind": "attachment",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     }
    ],
    "truncated": false
@@ -937,15 +912,13 @@
       "source": "ELGH-5",
       "target": "tag:ELGH/design",
       "kind": "tagged",
-      "direction": null,
-      "provenance": null
+      "direction": null
      },
      {
       "source": "wiki:ELGH/design-notes",
       "target": "tag:ELGH/design",
       "kind": "tagged",
-      "direction": null,
-      "provenance": null
+      "direction": null
      }
     ]
    },
@@ -1117,22 +1090,19 @@
      "source": "ELGH-5",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": "out",
-     "provenance": null
+     "direction": "out"
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": "out",
-     "provenance": null
+     "direction": "out"
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": "out",
-     "provenance": null
+     "direction": "out"
     },
     {
      "source": "wiki:ELGH/design-notes",
@@ -1150,29 +1120,25 @@
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-4",
      "target": "commit:c0ffee001111",
      "kind": "commit",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-4",
      "target": "pr:<public>",
      "kind": "pull_request",
-     "direction": null,
-     "provenance": null
+     "direction": null
     }
    ],
    "truncated": false
@@ -1296,8 +1262,7 @@
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment",
-     "direction": "out",
-     "provenance": null
+     "direction": "out"
     }
    ],
    "truncated": false
@@ -1435,15 +1400,13 @@
      "source": "ELGH-4",
      "target": "commit:c0ffee001111",
      "kind": "commit",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-4",
      "target": "pr:<public>",
      "kind": "pull_request",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-5",
@@ -1499,29 +1462,25 @@
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "wiki:ELGH/design-notes",
@@ -1539,22 +1498,19 @@
      "source": "wiki:ELGH/design-notes",
      "target": "attachment:<sketch>",
      "kind": "attachment",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     }
    ],
    "truncated": false
@@ -1711,15 +1667,13 @@
       "source": "ELGH-5",
       "target": "tag:ELGH/design",
       "kind": "tagged",
-      "direction": null,
-      "provenance": null
+      "direction": null
      },
      {
       "source": "wiki:ELGH/design-notes",
       "target": "tag:ELGH/design",
       "kind": "tagged",
-      "direction": null,
-      "provenance": null
+      "direction": null
      }
     ]
    },
@@ -1968,22 +1922,19 @@
      "source": "ELGH-5",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": "out",
-     "provenance": null
+     "direction": "out"
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": "out",
-     "provenance": null
+     "direction": "out"
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": "out",
-     "provenance": null
+     "direction": "out"
     },
     {
      "source": "wiki:ELGH/design-notes",
@@ -2001,15 +1952,13 @@
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
@@ -2027,43 +1976,37 @@
      "source": "ELGH-3",
      "target": "commit:deadbeef2222",
      "kind": "commit",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
      "target": "pr:<private>",
      "kind": "pull_request",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
      "target": "user:elg_insider",
      "kind": "assigned_to",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-4",
      "target": "commit:c0ffee001111",
      "kind": "commit",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-4",
      "target": "pr:<public>",
      "kind": "pull_request",
-     "direction": null,
-     "provenance": null
+     "direction": null
     }
    ],
    "truncated": false
@@ -2236,8 +2179,7 @@
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment",
-     "direction": "out",
-     "provenance": null
+     "direction": "out"
     }
    ],
    "truncated": false
@@ -2415,29 +2357,25 @@
      "source": "ELGH-3",
      "target": "commit:deadbeef2222",
      "kind": "commit",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
      "target": "pr:<private>",
      "kind": "pull_request",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-3",
      "target": "user:elg_insider",
      "kind": "assigned_to",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-4",
@@ -2456,15 +2394,13 @@
      "source": "ELGH-4",
      "target": "commit:c0ffee001111",
      "kind": "commit",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-4",
      "target": "pr:<public>",
      "kind": "pull_request",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-5",
@@ -2546,29 +2482,25 @@
      "source": "ELGH-5",
      "target": "attachment:<chart>",
      "kind": "attachment",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/rollout",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "ELGH-5",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "wiki:ELGH/design-notes",
@@ -2586,22 +2518,19 @@
      "source": "wiki:ELGH/design-notes",
      "target": "attachment:<sketch>",
      "kind": "attachment",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/design",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     },
     {
      "source": "wiki:ELGH/design-notes",
      "target": "tag:ELGH/ops",
      "kind": "tagged",
-     "direction": null,
-     "provenance": null
+     "direction": null
     }
    ],
    "truncated": false
@@ -2737,15 +2666,13 @@
       "source": "ELGH-5",
       "target": "tag:ELGH/design",
       "kind": "tagged",
-      "direction": null,
-      "provenance": null
+      "direction": null
      },
      {
       "source": "wiki:ELGH/design-notes",
       "target": "tag:ELGH/design",
       "kind": "tagged",
-      "direction": null,
-      "provenance": null
+      "direction": null
      }
     ]
    },

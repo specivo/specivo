@@ -104,28 +104,31 @@ kept issue.
 **Where a link came from.** Every stored edge has an `id` (`link:12`, `relation:7`, `mention:31`) and
 `provenance`: `origin` (`person`, `agent`, `text`, `rule`, `similarity`, `llm`, `import` or
 `unknown`), `detail` (the rule or the model), `by` (who made it; for a text link, the author of the
-text), `agent` (the agent's client and the label of its API key), `on_behalf_of` (the person an agent
+text: who wrote the comment, who created the issue, or who last edited the page), `agent` (the
+agent's client, and the label of its API key for the key's owner and administrators), `on_behalf_of` (the person an agent
 or a model run acted for, or `unknown`) or `autonomous: true`, and `confirmation`: `explicit` (made on
 purpose or written in a text, nothing to confirm), `confirmed` (by a person signed in),
 `agent_confirmed` (through an API key, also when the agent acted for a person), `unconfirmed` or
 `rejected`, with `confirmed_by` and `confirmed_on_behalf_of`. Edges Specivo reads live (parent and
-children, attachments, commits, tags) have `provenance: null`. An anonymous reader of the REST API
+children, attachments, commits, tags) have no `id` and no `provenance` (`null` in the REST API). An anonymous reader of the REST API
 gets no names: no `by`, `agent`, `on_behalf_of` or `confirmed_by`.
 
 `filter` also takes two keys on the edges: `origin` (a list, such as `["person", "text"]`) and
-`confirmed`: `true` (or `"any"`) drops the links nobody confirmed and keeps the explicit ones,
-`"person"` keeps only a person's confirmation, `"agent_for_user"` also an agent's on behalf of a
-person, and `false` keeps only the links waiting for a decision.
+`confirmed`: `true` (or `"any"`) drops the links nobody confirmed and keeps the explicit ones (made
+on purpose, by a person or an agent, or written in a text), `"person"` keeps of the others only a
+person's confirmation, `"agent_for_user"` also an agent's on behalf of a person, and `false` keeps
+only the links waiting for a decision. What no longer joins the starting item is left out.
 
 Confirming and rejecting is for people, in the issue's or page's Links block (see
 [Where a link came from](../wiki/history-linking.md#where-a-link-came-from)), or through
 `POST /api/v1/links/confirm/` and `POST /api/v1/links/reject/` with `{"edge": "mention:31"}`. It needs
 what making the link needs (`edit_issues` or `manage_wiki` on the source, `manage_issue_relations`
-for a relation). An edge you cannot see answers 404, like one that does not exist; an explicit link
-answers 422 `not_confirmable`. Through an API key it is refused with 403 `agent_confirm_not_allowed`
-unless the project allows it (`ai_agent_confirm`, **Let agents confirm links** in the project
-settings, which only a person signed in can switch on); the link is then `agent_confirmed`, never
-`confirmed`.
+for a relation), in every project the link touches. An edge you cannot see answers 404, like one
+that does not exist; an explicit link answers 422 `not_confirmable`. Through an API key, confirming
+and rejecting are refused with 403 `agent_confirm_not_allowed` unless every project the link touches
+allows it (`ai_agent_confirm`, **Let agents confirm links** in the project settings, which only a
+person signed in can switch on); a link an agent confirms is `agent_confirmed`, never `confirmed`.
+An agent working for a person may only do what that person could.
 
 **Compact output.** `format="compact"` saves tokens. It starts with a header such as
 `root: ACME-12 "Import fails" [In Progress] (14 nodes, 17 edges)` (plus `, truncated` when

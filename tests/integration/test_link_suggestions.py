@@ -276,7 +276,6 @@ async def test_similar_edges_come_only_when_asked_and_carry_score(db_session, wo
         "direction": "out",
         "label": f"{cos(A, NEAR_A):.3f}",
         "suggested": True,
-        "provenance": None,  # a suggestion is not stored as a link
     }
     # From the page, the same suggestion points the other way.
     back = await links.get_links(db_session, world.reader, key(near), kinds=[KIND_SIMILAR], direction="in")

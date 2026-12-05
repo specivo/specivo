@@ -10,19 +10,27 @@ An edge is named by its id (``link:12``, ``relation:7``, ``mention:31``, see
    same status, code and message. A rejected mention is still found (it can
    be confirmed again, and rejecting it twice is a no-op).
 2. **Permission**, else 403 ``permission_denied``: what making the link
-   needs. ``manage_issue_relations`` in the project of either issue for a
-   relation; ``edit_issues`` (source issue or a comment on it) or
-   ``manage_wiki`` (source wiki page) for a stored link or a concept mention.
-   A service account working for a person is refused what that person could
-   not do (``acting_principal.require``: 403 ``on_behalf_of_not_permitted``,
-   audited without naming an item); an administrator agent working for a
-   person who is not one has no admin shortcut (``admin_held_back``).
+   needs, in **every** project the edge touches (as when a suggested link is
+   accepted). ``manage_issue_relations`` in the project of each issue for a
+   relation; for a stored link or a concept mention, ``edit_issues`` (source
+   issue or a comment on it) or ``manage_wiki`` (source wiki page) in the
+   source's project and, when the link points into another project, the
+   same for its target there (``edit_issues`` for an issue, ``manage_wiki``
+   for a page). Holding it on one end only is not enough. A service account
+   working for a person is refused what that person could not do in any of
+   those projects (``acting_principal.require``: 403
+   ``on_behalf_of_not_permitted``, audited without naming an item); an
+   administrator agent working for a person who is not one has no admin
+   shortcut (``admin_held_back``).
 3. **Confirmable**, else 422 ``not_confirmable``: an explicit link (a
    person's, an agent's, a text link, an import, an unknown row) needs no
    confirmation; only a concept mention keeps a rejected state, so only a
    mention can be rejected.
-4. **Agent**: a confirm through an API key (REST or MCP) needs the project
-   setting ``ai_agent_confirm``, else 403 ``agent_confirm_not_allowed``, and
+4. **Agent**: a confirm or a reject through an API key (REST or MCP) needs
+   the project setting ``ai_agent_confirm`` in every project the edge
+   touches, else 403 ``agent_confirm_not_allowed`` (a reject is a decision
+   that lasts: the next extraction does not bring the mention back). A
+   confirm through a key
    gives ``agent_confirmed``, also when the agent acts for a person; only a
    person in a signed-in session gives ``confirmed``.
 
@@ -120,20 +128,21 @@ async def review(session: AsyncSession, actor: User, op: str, edge: str) -> Revi
     if parsed is None:
         raise ValidationError("edge is an id such as mention:31, link:12 or relation:7", field="edge")
     found = await _find_visible(session, actor, *parsed)
-    grant = await _require_grant(session, actor, found)
+    await _require_grants(session, actor, found)
+    await _require_person_sees(session, actor, parsed[0], found)
+    project_ids = sorted({project_id for _permission, project_id in found.grants})
     row = found.row
     state = _state(row)
     _require_reviewable(op, parsed[0], state)
-    if op == OP_CONFIRM:
-        await _require_agent_allowed(session, actor, grant[1])
-        changed = _confirm(row, actor, state)
-    else:
-        changed = _reject(row, state)
+    await _require_agent_allowed(session, actor, project_ids)
+    changed = _confirm(row, actor, state) if op == OP_CONFIRM else _reject(row, state)
     edge_id = f"{parsed[0]}:{parsed[1]}"
+    # The source's project: where the link is written.
+    home = found.grants[0][1]
     if changed:
         await session.flush()
-        await _audit(session, actor, op, edge_id, grant[1], _state(row))
-    return Review(op=op, edge=edge_id, row=row, project_id=grant[1], changed=changed)
+        await _audit(session, actor, op, edge_id, home, _state(row))
+    return Review(op=op, edge=edge_id, row=row, project_id=home, changed=changed)
 
 
 def _state(row: Any) -> str:
@@ -154,20 +163,22 @@ async def _find_visible(session: AsyncSession, actor: User, prefix: str, row_id:
     from specivo.services.entity_link_service import _Reader
 
     model = MODEL_OF_PREFIX[prefix]
-    row = (await session.execute(select(model).where(model.id == row_id).with_for_update())).scalar_one_or_none()
+    row = (await session.execute(select(model).where(model.id == row_id))).scalar_one_or_none()
     found = None if row is None else await _FINDERS[prefix](session, row)
-    if found is None:
+    if found is None or not await _sees(_Reader(session, actor), prefix, found):
         raise _not_found()
-    reader = _Reader(session, actor)
-    if prefix == EDGE_PREFIX_MENTION:
-        # A concept is visible through the sources that mention it; this one is the source.
-        await reader.load([found.source])
-        visible = reader.visible(found.source)
-    else:
-        visible = bool(await reader.filter([found.raw]))
-    if not visible:
-        raise _not_found()
+    # Locked only once the caller may see it; read again under the lock.
+    stmt = select(model).where(model.id == row_id).with_for_update().execution_options(populate_existing=True)
+    found.row = (await session.execute(stmt)).scalar_one()
     return found
+
+
+async def _sees(reader: Any, prefix: str, found: _Found) -> bool:
+    """Whether *reader* sees the edge: its source for a mention (a concept shows through it), else the raw edge."""
+    if prefix == EDGE_PREFIX_MENTION:
+        await reader.load([found.source])
+        return bool(reader.visible(found.source))
+    return bool(await reader.filter([found.raw]))
 
 
 async def _find_link(session: AsyncSession, link: EntityLink) -> _Found | None:
@@ -180,9 +191,32 @@ async def _find_link(session: AsyncSession, link: EntityLink) -> _Found | None:
     raw = next((e for e in edges if e.identity == ("text", link.id)), None)
     if raw is None:
         return None
-    permission = Permission.EDIT_ISSUES if source[0] == "issue" else Permission.MANAGE_WIKI
-    project_id = await _project_of(session, source)
-    return None if project_id is None else _Found(link, raw, source, [(permission, project_id)])
+    grants = await _item_grants(session, [source, raw.target])
+    return None if not grants else _Found(link, raw, source, grants)
+
+
+async def _item_grants(session: AsyncSession, items: list[NodeKey | None]) -> list[Grant]:
+    """The edit permission of each issue or page in *items* (the source first), in its project, once per project.
+
+    Empty when the source has no project any more. A target in the source's
+    project adds nothing: the source's permission covers the link there.
+    """
+    grants: list[Grant] = []
+    for item in items:
+        if item is None or item[0] not in ("issue", "wiki_page"):
+            continue
+        project_id = await _project_of(session, item)
+        if project_id is None:
+            if not grants:
+                return []
+            continue
+        if all(project_id != held for _permission, held in grants):
+            grants.append((_edit_permission(item), project_id))
+    return grants
+
+
+def _edit_permission(item: NodeKey) -> Permission:
+    return Permission.EDIT_ISSUES if item[0] == "issue" else Permission.MANAGE_WIKI
 
 
 async def _link_source(session: AsyncSession, link: EntityLink) -> NodeKey | None:
@@ -208,13 +242,12 @@ async def _find_relation(session: AsyncSession, relation: IssueRelation) -> _Fou
     raw = next((e for e in edges if e.identity == ("relation", relation.id)), None)
     if raw is None:
         return None
-    projects = (
-        await session.execute(
-            select(Issue.project_id).where(Issue.id.in_([relation.issue_from_id, relation.issue_to_id]))
-        )
-    ).scalars()
-    grants = [(Permission.MANAGE_ISSUE_RELATIONS, project_id) for project_id in sorted(set(projects))]
-    return _Found(relation, raw, source, grants)
+    grants: list[Grant] = []
+    for issue_id in (relation.issue_from_id, relation.issue_to_id):
+        project_id = await session.scalar(select(Issue.project_id).where(Issue.id == issue_id))
+        if project_id is not None and all(project_id != held for _permission, held in grants):
+            grants.append((Permission.MANAGE_ISSUE_RELATIONS, project_id))
+    return _Found(relation, raw, source, grants) if grants else None
 
 
 async def _find_mention(session: AsyncSession, mention: ConceptMention) -> _Found | None:
@@ -225,9 +258,9 @@ async def _find_mention(session: AsyncSession, mention: ConceptMention) -> _Foun
     raw = next((e for e in edges if e.identity == ("mentions", mention.id)), None)
     if raw is None:
         return None
-    permission = Permission.EDIT_ISSUES if source[0] == "issue" else Permission.MANAGE_WIKI
-    project_id = await _project_of(session, source)
-    return None if project_id is None else _Found(mention, raw, source, [(permission, project_id)])
+    # The concept belongs to the source's project: one project.
+    grants = await _item_grants(session, [source])
+    return _Found(mention, raw, source, grants) if grants else None
 
 
 _FINDERS: dict[str, Callable[[AsyncSession, Any], Awaitable[_Found | None]]] = {
@@ -248,24 +281,40 @@ async def _project_of(session: AsyncSession, item: NodeKey) -> int | None:
 # -- 2. permission -------------------------------------------------------------
 
 
-async def _require_grant(session: AsyncSession, actor: User, found: _Found) -> Grant:
-    """The grant *actor* confirms with: one it holds and, for an agent working for a person, that person too.
+async def _require_grants(session: AsyncSession, actor: User, found: _Found) -> None:
+    """*actor* needs every grant of the edge, and so does the person an agent works for.
 
-    Refuses with 403 ``permission_denied`` when *actor* holds none, and
-    through ``acting_principal.require`` (audited) when the person holds none
-    of those *actor* holds.
+    403 ``permission_denied`` when *actor* lacks one; ``acting_principal.require``
+    (audited) when the person lacks one.
     """
     ends = (found.raw.source, found.raw.target)
     items = [end for end in ends if end is not None and end[0] in ("issue", "wiki_page")]
-    held = [grant for grant in found.grants if await check_permission(actor, grant[1], grant[0], session)]
-    if not held:
-        raise PermissionDeniedError("You do not have permission to confirm or reject this link")
-    for permission, project_id in held:
-        if await acting_principal.person_refusal(session, actor, permission, project_id, items) is None:
-            return permission, project_id
-    permission, project_id = held[0]
-    await acting_principal.require(session, actor, permission, project_id, items, check_actor=False)
-    return permission, project_id  # pragma: no cover - require refused above
+    for permission, project_id in found.grants:
+        if not await check_permission(actor, project_id, permission, session):
+            raise PermissionDeniedError("You do not have permission to confirm or reject this link")
+    for permission, project_id in found.grants:
+        await acting_principal.require(session, actor, permission, project_id, items, check_actor=False)
+
+
+async def _require_person_sees(session: AsyncSession, actor: User, prefix: str, found: _Found) -> None:
+    """An agent working for a person reviews only an edge that person sees, every end included.
+
+    ``acting_principal.require`` already checked the issue and page ends;
+    this covers the others (a commit, a file, a hub). Refused the same way:
+    403 ``on_behalf_of_not_permitted``, audited without naming an item.
+    """
+    from specivo.models.user import User as UserModel
+    from specivo.services.entity_link_service import _Reader
+
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return
+    person = await session.get(UserModel, principal.on_behalf_of_id)
+    if person is None or not await _sees(_Reader(session, person), prefix, found):
+        permission, project_id = found.grants[0]
+        await acting_principal.refuse(
+            session, actor, principal, permission, project_id, acting_principal.CODE_NOT_PERMITTED
+        )
 
 
 # -- 3. confirmable -------------------------------------------------------------
@@ -291,15 +340,16 @@ def _require_reviewable(op: str, prefix: str, state: str) -> None:
 # -- 4. agent ---------------------------------------------------------------------
 
 
-async def _require_agent_allowed(session: AsyncSession, actor: User, project_id: int) -> None:
+async def _require_agent_allowed(session: AsyncSession, actor: User, project_ids: list[int]) -> None:
+    """A confirm or reject through an API key needs ``ai_agent_confirm`` in every project the edge touches."""
     principal = acting_principal.principal_for(actor.id)
     if principal is None or principal.api_key_id is None:
         return
-    settings = await session.scalar(select(Project.settings).where(Project.id == project_id))
-    if not agent_confirm_allowed(settings):
+    settings = (await session.execute(select(Project.settings).where(Project.id.in_(project_ids)))).scalars().all()
+    if len(settings) != len(project_ids) or not all(agent_confirm_allowed(value) for value in settings):
         raise AppError(
             code=CODE_AGENT_CONFIRM_NOT_ALLOWED,
-            message="This project does not let agents confirm links; a person confirms them in the browser",
+            message="This project does not let agents confirm or reject links; a person does it in the browser",
             status_code=403,
         )
 
@@ -333,6 +383,14 @@ def _reject(row: Any, state: str) -> bool:
     return True
 
 
+#: The audit ``resource_type`` of each kind of edge row.
+_RESOURCE_TYPES = {
+    EDGE_PREFIX_LINK: "entity_link",
+    EDGE_PREFIX_RELATION: "issue_relation",
+    EDGE_PREFIX_MENTION: "concept_mention",
+}
+
+
 async def _audit(session: AsyncSession, actor: User, op: str, edge: str, project_id: int, state: str) -> None:
     from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
@@ -346,7 +404,7 @@ async def _audit(session: AsyncSession, actor: User, op: str, edge: str, project
         session,
         AuditEvent.LINK_CONFIRMED if op == OP_CONFIRM else AuditEvent.LINK_REJECTED,
         user_id=actor.id,
-        resource_type="link",
+        resource_type=_RESOURCE_TYPES[edge.split(":", 1)[0]],
         resource_id=int(edge.split(":", 1)[1]),
         project_id=project_id,
         details=details,
@@ -365,5 +423,25 @@ async def can_review_mentions(session: AsyncSession, user: User, item: NodeKey) 
     project_id = await _project_of(session, item)
     if project_id is None:
         return False
-    permission = Permission.EDIT_ISSUES if item[0] == "issue" else Permission.MANAGE_WIKI
-    return await check_permission(user, project_id, permission, session)
+    return await check_permission(user, project_id, _edit_permission(item), session)
+
+
+async def audit_agent_confirm_setting(
+    session: AsyncSession, project: Project, old: bool, actor: User | None, request: Any = None
+) -> None:
+    """Audit a change of the project's ``ai_agent_confirm`` (it lets agents' decisions on links count)."""
+    from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+    new = agent_confirm_allowed(project.settings)
+    if new == old:
+        return
+    await SecurityAuditService().log_event(
+        session,
+        AuditEvent.PROJECT_AGENT_CONFIRM_CHANGED,
+        user_id=actor.id if actor is not None else None,
+        resource_type="project",
+        resource_id=project.id,
+        project_id=project.id,
+        details={"project_key": project.key, "old": old, "new": new},
+        request=request,
+    )
