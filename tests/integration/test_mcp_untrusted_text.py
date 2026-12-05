@@ -294,6 +294,8 @@ def _read_calls() -> list[tuple[str, dict[str, Any], bool]]:
         ("specivo_get_links", {"ref": f"{KEY}-1", "to": f"{KEY}-2", "format": "compact"}, False),
         ("specivo_get_links", {"ref": f"{KEY}-1", "as_of": "2099-01-01", "format": "compact", "depth": 2}, False),
         ("specivo_get_links", {"ref": f"{KEY}-1", "to": f"{KEY}-2", "since": "2000-01-01"}, False),
+        ("specivo_context_pack", {"ref": f"{KEY}-1"}, True),
+        ("specivo_context_pack", {"ref": f"{KEY}-1", "format": "compact"}, True),
         ("specivo_resolve_refs", {"refs": [f"{KEY}-1", f"wiki:{KEY}/_SLUG_"]}, False),
         ("specivo_who_knows", {"project_key": KEY, "ref": f"{KEY}-1"}, False),
         ("specivo_who_knows", {"project_key": KEY, "query": "quartz"}, False),

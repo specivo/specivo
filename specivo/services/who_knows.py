@@ -1,8 +1,8 @@
 """Who knows about an issue, a wiki page or a topic: people ranked by their edges to the items around it.
 
-The items are a *neighbourhood*: for a ``ref``, the item and its neighbours
-over links, relations and parent/child (``get_links`` at depth 1, until the
-context pack supplies a ranked one); for a ``query``, the top issue and wiki
+The items are a *neighbourhood*: for a ``ref``, the item and its best-ranked
+neighbours from the context pack (``context_pack.ranked_neighbourhood``: links,
+relations, decisions and parent/child, two hops over the strongest kinds); for a ``query``, the top issue and wiki
 hits of the project's search (hybrid: keyword alone when no embedding model
 is configured). :func:`rank_people` takes the neighbourhood as an argument,
 so any caller can supply its own.
@@ -53,7 +53,7 @@ WEIGHTS: dict[str, int] = {
     KIND_COMMENTED: 1,
     KIND_LOGGED_TIME: 1,
 }
-#: Neighbours of a ``ref`` read at most, and search hits of a ``query`` used at most.
+#: Neighbours of a ``ref`` used at most, and search hits of a ``query`` used at most.
 NEIGHBOURHOOD_LIMIT = 20
 QUERY_HITS = 20
 #: People returned at most.
@@ -149,29 +149,20 @@ async def require_graph_readable(session: AsyncSession, user: User, project: Pro
 
 
 async def ref_neighbourhood(session: AsyncSession, user: User, project: Project, ref: str) -> list[NodeKey]:
-    """*ref* and its neighbours over links, relations and parent/child that *user* may see (depth 1)."""
-    from specivo.services.entity_link_service import (
-        KIND_CHILD,
-        KIND_PARENT,
-        KIND_RELATION,
-        STORED_LINK_KINDS,
-        EntityLinkService,
-        resolve_root,
-    )
+    """*ref* and the best linked issues and pages around it that *user* may see: the context pack's neighbourhood.
+
+    Ranked by ``context_pack`` (kind, provenance, recency, hop; one hop over
+    any link, two over typed links, decisions and parent/child), at most
+    :data:`NEIGHBOURHOOD_LIMIT` items besides *ref*.
+    """
+    from specivo.services.context_pack import ranked_neighbourhood
+    from specivo.services.entity_link_service import resolve_root
 
     root = await resolve_root(session, user, ref)
     described = await item_type(root[0]).describe(session, {root[1]})
     if root[0] not in (ISSUE, WIKI_PAGE) or root not in described or described[root].project != project.key:
         raise ValidationError(f"{ref} is not an issue or wiki page of project {project.key}", field="ref")
-    graph = await EntityLinkService().get_links(
-        session,
-        user,
-        root,
-        kinds=STORED_LINK_KINDS | {KIND_RELATION, KIND_PARENT, KIND_CHILD},
-        limit=NEIGHBOURHOOD_LIMIT,
-    )
-    neighbours = [graph.keys[node.ref] for node in graph.nodes if node.type in (ISSUE, WIKI_PAGE)]
-    return [root, *(node for node in neighbours if node != root)]
+    return await ranked_neighbourhood(session, user, root, limit=NEIGHBOURHOOD_LIMIT)
 
 
 async def query_items(session: AsyncSession, user: User, project: Project, query: str) -> list[NodeKey]:

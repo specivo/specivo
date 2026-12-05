@@ -6,10 +6,16 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
-from specivo.core.constants import RESOLVE_REFS_MAX
+from specivo.core.constants import (
+    CONTEXT_PACK_DEFAULT_BUDGET,
+    CONTEXT_PACK_MAX_BUDGET,
+    CONTEXT_PACK_MIN_BUDGET,
+    RESOLVE_REFS_MAX,
+)
 from specivo.core.time_window import AS_OF, SINCE, UNTIL, WINDOW_DOCS
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
+from specivo.mcp.tools.context_pack import _context_pack
 from specivo.mcp.tools.links import _get_links, _link_suggestion, _resolve_refs
 from specivo.mcp.untrusted import UserText
 from specivo.services.entity_link_refs import MAX_REF_CHARS
@@ -298,6 +304,68 @@ async def specivo_link_suggestion(
     """
     async with _get_session_and_user() as (session, user):
         return await _link_suggestion(session, user, op, ref, other_ref, link_type)
+
+
+@mcp.tool(
+    user_text=UserText.CONTENT,
+    annotations=TOOL_ANNOTATIONS["specivo_context_pack"],
+    summary=(
+        "Call before coding: what to read for an issue, page or decision, ranked (specs, decisions, issues, "
+        "people), with why and excerpts, within budget_tokens."
+    ),
+    params={"ref": "", "budget_tokens": "", "sections": "", "as_of": "", "format": ""},
+)
+async def specivo_context_pack(
+    ref: Annotated[
+        str,
+        Field(
+            description="An issue (ACME-12), a wiki page (wiki:ACME/<slug>) or a decision (decision:ACME/<number>).",
+            max_length=MAX_REF_CHARS,
+        ),
+    ],
+    budget_tokens: Annotated[
+        int,
+        Field(
+            description="Tokens the items may cost at most (characters / 4).",
+            ge=CONTEXT_PACK_MIN_BUDGET,
+            le=CONTEXT_PACK_MAX_BUDGET,
+        ),
+    ] = CONTEXT_PACK_DEFAULT_BUDGET,
+    sections: Annotated[
+        list[Annotated[str, StringConstraints(max_length=20)]] | None,
+        Field(
+            description=(
+                "Only these sections (default: all): specs, decisions, issues, passages, glossary, people, suggested."
+            ),
+            max_length=10,
+        ),
+    ] = None,
+    as_of: Annotated[str | None, Field(description=WINDOW_DOCS[AS_OF])] = None,
+    format: Annotated[
+        Literal["json", "compact"],
+        Field(description="'json' (default; one content block) or 'compact' (one line per item)."),
+    ] = "json",
+) -> str:
+    """What to read before working on an issue, a wiki page or a decision, most useful first.
+
+    Sections, in order: ``specs`` (wiki pages), ``decisions``, ``issues``,
+    ``passages`` (empty until meetings join the graph), ``glossary`` (concepts
+    the item mentions), ``people`` (assignee and the project's people edges)
+    and, with an embedding model, ``suggested`` (similar items, not linked).
+    Items come from the item's links (one hop; two over typed links,
+    decisions and parent/child), ranked by kind, provenance, recency and hop.
+    Each has ``ref``, ``url``, ``title``, ``updated_at``, ``why`` (the edges
+    on the way), ``provenance`` / ``state`` (confirmed or unconfirmed),
+    ``excerpt`` and ``tokens``; ``omitted`` counts per section what the budget
+    left out, ``gaps`` the sections that are off. Only what you may see is
+    used; a ref you may not open is not found, like a missing one.
+
+    ``json`` returns the pack as one content block; ``compact`` one line per
+    item with its excerpt in a content block below it. Follow up with
+    ``specivo_show_issue`` or ``specivo_read_wiki``.
+    """
+    async with _get_session_and_user() as (session, user):
+        return await _context_pack(session, user, ref, budget_tokens, sections, as_of, format)
 
 
 @mcp.tool(
