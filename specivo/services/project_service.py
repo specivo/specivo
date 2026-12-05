@@ -39,7 +39,7 @@ from specivo.services.api_key_scope import acts_as_admin, is_global_admin, proje
 from specivo.services.branch_name import BRANCH_NAME_SETTINGS_KEY
 from specivo.services.computed_metadata_service import COMPUTED_METADATA_SETTINGS_KEY
 from specivo.services.entity_link_nodes import GRAPH_METADATA_KEYS_SETTING
-from specivo.services.link_review import audit_agent_confirm_setting
+from specivo.services.entity_link_people import PEOPLE_EDGES_SETTING
 from specivo.services.permission_service import (
     Permission,
     anonymous_role,
@@ -49,7 +49,7 @@ from specivo.services.permission_service import (
     membership_roles,
     projects_granting,
 )
-from specivo.services.provenance import agent_confirm_allowed, refuse_key_enabling_agent_confirm
+from specivo.services.project_privacy_settings import apply_audited_settings, refuse_key_privilege_settings
 from specivo.services.similar_issues import SIMILAR_ISSUES_PROJECT_KEY
 
 logger = logging.getLogger(__name__)
@@ -182,6 +182,8 @@ def _settings_changes(data: ProjectUpdate) -> dict[str, Any]:
         from specivo.services.provenance import AGENT_CONFIRM_SETTING
 
         changes[AGENT_CONFIRM_SETTING] = data.ai_agent_confirm
+    if data.graph_people_edges is not None:
+        changes[PEOPLE_EDGES_SETTING] = data.graph_people_edges
     return changes
 
 
@@ -529,8 +531,8 @@ class ProjectService:
         moves the project to root; an integer value sets a new parent. The new
         parent is checked before anything changes.
         """
-        # Before anything changes: an API key may not let agents confirm links.
-        refuse_key_enabling_agent_confirm(actor, enabling=data.ai_agent_confirm is True)
+        # Before anything changes: an API key may not let agents confirm links, nor make the graph name people.
+        refuse_key_privilege_settings(actor, project, data)
         await self._require_new_parent_manageable(session, data, actor)
         if data.name is not None:
             project.name = data.name
@@ -562,10 +564,7 @@ class ProjectService:
             project.color = data.color
         settings_changes = _settings_changes(data) | await _concept_extraction_changes(session, project, data, actor)
         if settings_changes:
-            agents_confirmed = agent_confirm_allowed(project.settings)
-            # Reassign a new dict so SQLAlchemy marks the JSONB column dirty.
-            project.settings = {**(project.settings or {}), **settings_changes}
-            await audit_agent_confirm_setting(session, project, agents_confirmed, actor, request)
+            await apply_audited_settings(session, project, settings_changes, actor, request)
         if "reporting_currency_code" in data.model_fields_set:
             from specivo.services.currency_service import CurrencyService
 

@@ -62,3 +62,7 @@ select:not([multiple]):not([size]):disabled { opacity: 0.6; cursor: not-allowed;
   .sp-form-row .sp-btn { align-self: flex-start; }
   .sp-form-row .sp-issue-combo { width: 100%; }
 }
+
+/* A group of checkboxes under one legend, laid out like a .form-group (no fieldset frame). */
+.sp-fieldset-plain { border: 0; padding: 0; min-width: 0; }
+.sp-fieldset-plain legend { padding: 0; }

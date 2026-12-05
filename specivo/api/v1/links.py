@@ -40,9 +40,10 @@ _KINDS = Query(
         "Comma-separated edge kinds to keep: "
         + ", ".join(sorted(ALL_KINDS))
         + ". When omitted, every kind except the structured-node ones (tagged, in_component, in_metadata, "
-        "targets_version, in_sprint, assigned_to, mentions), which add tag, component, metadata, version, sprint, "
-        "user and concept nodes with their degree, and except similar (suggested links), which comes only when "
-        "named or with include_suggestions=true"
+        "targets_version, in_sprint, assigned_to, mentions, and the people edges authored, commented, edited, "
+        "logged_time that a project switches on in graph_people_edges), which add tag, component, metadata, "
+        "version, sprint, user and concept nodes with their degree, and except similar (suggested links), which "
+        "comes only when named or with include_suggestions=true"
     ),
 )
 _INCLUDE_SUGGESTIONS = Query(

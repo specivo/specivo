@@ -32,7 +32,7 @@
   </div>
 
   <!-- General tab -->
-  <div x-show="tab === 'general'" x-data='projectGeneralSettings({ name: {{ project.name | tojson }}, description: {{ (project.description or "") | tojson }}, projectKey: {{ project.key | tojson }}, parentId: {{ project.parent_id | tojson }}, availableParents: {{ available_parents | tojson }}, similarIssues: {{ similar_issues | tojson }}, graphMetadataKeys: {{ graph_metadata_keys | tojson }}, agentConfirm: {{ ai_agent_confirm | tojson }}, reportingCurrency: {{ (project.reporting_currency_code or "") | tojson }}, payerDefault: {{ ai_usage_payer_default | tojson }}, i18n: {{ {
+  <div x-show="tab === 'general'" x-data='projectGeneralSettings({ name: {{ project.name | tojson }}, description: {{ (project.description or "") | tojson }}, projectKey: {{ project.key | tojson }}, parentId: {{ project.parent_id | tojson }}, availableParents: {{ available_parents | tojson }}, similarIssues: {{ similar_issues | tojson }}, graphMetadataKeys: {{ graph_metadata_keys | tojson }}, agentConfirm: {{ ai_agent_confirm | tojson }}, peopleEdges: {{ graph_people_edges | tojson }}, reportingCurrency: {{ (project.reporting_currency_code or "") | tojson }}, payerDefault: {{ ai_usage_payer_default | tojson }}, i18n: {{ {
     "saved": _("Saved successfully."),
     "errorWithMessage": _("Error: %(message)s"),
     "saveFailed": _("Failed to save"),
@@ -87,6 +87,26 @@
         </label>
         <div class="form-hint" id="project-agent-confirm-hint">{% trans %}Agents (API keys and MCP) may then confirm links that a rule or a model made. Their confirmation is shown as an agent's, never as a person's. Only a person signed in can switch this on.{% endtrans %}</div>
       </div>
+      <fieldset class="form-group sp-form-group-mb-md sp-fieldset-plain" aria-describedby="project-people-edges-hint" data-testid="project-people-edges">
+        <legend class="form-label">{% trans %}People in the link graph{% endtrans %}</legend>
+        <label class="checkbox-row" for="project-people-edges-author">
+          <input type="checkbox" id="project-people-edges-author" value="author" x-model="peopleEdges" class="sp-checkbox-accent-pointer">
+          {% trans %}Issue authors{% endtrans %}
+        </label>
+        <label class="checkbox-row" for="project-people-edges-commenter">
+          <input type="checkbox" id="project-people-edges-commenter" value="commenter" x-model="peopleEdges" class="sp-checkbox-accent-pointer">
+          {% trans %}People who commented on an issue{% endtrans %}
+        </label>
+        <label class="checkbox-row" for="project-people-edges-wiki-editor">
+          <input type="checkbox" id="project-people-edges-wiki-editor" value="wiki_editor" x-model="peopleEdges" class="sp-checkbox-accent-pointer">
+          {% trans %}Wiki page editors{% endtrans %}
+        </label>
+        <label class="checkbox-row" for="project-people-edges-time-logger">
+          <input type="checkbox" id="project-people-edges-time-logger" value="time_logger" x-model="peopleEdges" class="sp-checkbox-accent-pointer">
+          {% trans %}People who logged time on an issue{% endtrans %}
+        </label>
+        <div class="form-hint" id="project-people-edges-hint">{% trans %}Off by default. When on, the link graph and "who knows" show who worked on each issue or page, to signed-in readers only, and only from comments and time entries the reader may see. Only a person signed in can switch these on.{% endtrans %}</div>
+      </fieldset>
       <div class="form-group sp-form-group-mb-md">
         <label class="form-label" for="project-reporting-currency">{% trans %}Reporting currency{% endtrans %}</label>
         <select class="form-input" id="project-reporting-currency" x-model="reportingCurrency" data-testid="project-reporting-currency">

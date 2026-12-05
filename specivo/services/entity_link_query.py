@@ -91,13 +91,15 @@ from specivo.models.wiki import WikiPage
 from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode, NodeKey, _RawEdge
 from specivo.services.entity_link_nodes import (
     COMPONENT_KEY,
-    HUB_KIND_OF,
     HUB_KINDS,
+    HUB_KINDS_OF,
     HUB_TYPES,
     graph_metadata_keys,
     hub_edges_of,
+    member_kinds,
     metadata_values,
 )
+from specivo.services.entity_link_people import PEOPLE_KINDS
 from specivo.services.entity_link_service import (
     AGENT_DEFAULT_KINDS,
     ALL_KINDS,
@@ -222,7 +224,9 @@ class _PathSearch:
         self.backward = _Side(goal)
         # Edges to hubs are read for the hubs it steps through, and for a hub at either end, so the
         # two searches meet there whichever side reaches it first; the other hubs stay dead ends.
-        self.read_hub_kinds = hub_kinds | {HUB_KIND_OF[n[0]] for n in (start, goal) if n[0] in HUB_TYPES}
+        ends = (member_kinds(n[0], hub_kinds) for n in (start, goal) if n[0] in HUB_TYPES)
+        self.read_hub_kinds = hub_kinds.union(*ends)
+        reader.hubs.kinds = kinds | self.read_hub_kinds
         # Something was left out (a capped query, hub or frontier): a miss is then no proof of "no path".
         self.partial = False
         # The node budget is spent.
@@ -295,7 +299,7 @@ class _PathSearch:
     def _steps_through(self, node: NodeKey) -> bool:
         if node[0] in EXPANDING_TYPES:
             return True
-        return node[0] in HUB_TYPES and HUB_KIND_OF[node[0]] in self.hub_kinds
+        return node[0] in HUB_TYPES and bool(HUB_KINDS_OF[node[0]] & self.hub_kinds)
 
     async def _edges(self, frontier: Sequence[NodeKey], budget: int) -> list[_RawEdge]:
         """The edges around *frontier*, in a fixed number of queries plus one per hub (at most a few hubs)."""
@@ -303,14 +307,23 @@ class _PathSearch:
         issues = {n[1] for n in frontier if n[0] == ISSUE}
         pages = {n[1] for n in frontier if n[0] == WIKI_PAGE}
         edges = await item_edges(self.session, issues, pages, self.kinds, cap)
-        if self.read_hub_kinds:
-            hub_edges, hit = await hub_edges_of(self.session, issues, pages, self.read_hub_kinds, cap.limit)
-            cap.hit = cap.hit or hit
-            edges.extend(hub_edges)
+        edges.extend(await self._hub_edges(issues, pages, cap))
         edges.extend(await self._member_edges([n for n in frontier if n[0] in HUB_TYPES], budget))
         self.partial = self.partial or cap.hit
         # A path runs over links, never over suggestions (low-confidence concept mentions).
         return [e for e in edges if not e.suggested]
+
+    async def _hub_edges(self, issues: set[int], pages: set[int], cap: _RowCap) -> list[_RawEdge]:
+        """The edges from the frontier's items to the hubs the search reads: fields, tags, concepts, people."""
+        if not self.read_hub_kinds:
+            return []
+        edges, hit = await hub_edges_of(self.session, issues, pages, self.read_hub_kinds, cap.limit)
+        if self.read_hub_kinds & PEOPLE_KINDS:
+            people, people_hit = await self.reader.hubs.people.item_edges(issues, pages, self.read_hub_kinds, cap.limit)
+            edges.extend(people)
+            hit = hit or people_hit
+        cap.hit = cap.hit or hit
+        return edges
 
     async def _target_clause(self) -> Any:
         """The reader's ``visible_targets_clause`` for text links, read once; None when no text link is read."""
@@ -331,7 +344,7 @@ class _PathSearch:
             if left <= 0:
                 self.partial = True
                 break
-            members = await self.reader.hubs.member_edges(hub, frozenset({HUB_KIND_OF[hub[0]]}), left + 1)
+            members = await self.reader.hubs.member_edges(hub, member_kinds(hub[0], self.read_hub_kinds), left + 1)
             if len(members) > left:
                 self.partial = True
                 members = members[:left]

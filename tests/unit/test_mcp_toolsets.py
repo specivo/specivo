@@ -18,6 +18,7 @@ from specivo.mcp.toolsets import (
     AI_SPEND,
     CORE,
     DEFAULT_TOOLSETS,
+    KNOWLEDGE,
     MEETINGS,
     PLANNING,
     RECURRING,
@@ -54,7 +55,7 @@ def test_every_registered_tool_is_in_exactly_one_toolset() -> None:
 
 
 def test_the_toolsets_are_the_documented_ones() -> None:
-    assert list(TOOLSETS) == [CORE, PLANNING, RECURRING, ADMIN, AI_SPEND, MEETINGS]
+    assert list(TOOLSETS) == [CORE, PLANNING, RECURRING, ADMIN, AI_SPEND, MEETINGS, KNOWLEDGE]
     assert DEFAULT_TOOLSETS == {CORE}
 
 

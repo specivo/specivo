@@ -73,15 +73,17 @@ from specivo.services.entity_link_model import (
     _RawEdge,
 )
 from specivo.services.entity_link_nodes import (
-    HUB_KIND_OF,
     HUB_KINDS,
+    HUB_KINDS_OF,
     HUB_TYPES,
     HubReader,
     attachment_counts,
     is_hub_ref,
     item_hub_edges,
+    member_kinds,
     resolve_hub_root,
 )
+from specivo.services.entity_link_people import item_people_edges
 from specivo.services.entity_link_store import TextLinkRow as _Row
 from specivo.services.entity_link_store import delete_text_links, resolve_issue_keys, store_text_links, wiki_link_rows
 from specivo.services.entity_link_types import (
@@ -132,7 +134,8 @@ STRUCTURED_KINDS = frozenset({KIND_RELATION, KIND_PARENT, KIND_CHILD, KIND_ATTAC
 # What the REST API and the web pages read when no kinds are given: links between items, no hubs.
 ITEM_KINDS = STORED_LINK_KINDS | STRUCTURED_KINDS
 # Every kind a read may name: items, the edges from an issue or page to a tag, metadata value,
-# version, sprint or assignee (``entity_link_nodes``), and suggested links.
+# version, sprint, assignee or (opt-in per project) another person who worked on it
+# (``entity_link_nodes``, ``entity_link_people``), and suggested links.
 ALL_KINDS = ITEM_KINDS | HUB_KINDS | {KIND_SIMILAR}
 # What a read without kinds may return at most: suggestions only ever come when asked for.
 DEFAULT_KINDS = ALL_KINDS - {KIND_SIMILAR}
@@ -628,12 +631,13 @@ class EntityLinkService:
         """
         wanted, explicit = _check_read(direction, depth, kinds, default_kinds, hub_root=root[0] in HUB_TYPES)
         if root[0] in HUB_TYPES:
-            wanted |= {HUB_KIND_OF[root[0]]}
+            wanted |= member_kinds(root[0], wanted)
         limit = max(1, min(limit, ENTITY_LINKS_MAX_LIMIT))
 
         reader = reader or _Reader(session, user)
         clock = _clock(session, window, reader)
         wanted = _kinds_in(wanted, window)
+        reader.hubs.kinds = wanted
         model_id = None
         if KIND_SIMILAR in wanted:
             from specivo.services.link_suggestion_service import default_model_id
@@ -698,6 +702,7 @@ class EntityLinkService:
         reader = _Reader(session, user)
         clock = _clock(session, window, reader)
         wanted = _kinds_in(wanted, window)
+        reader.hubs.kinds = wanted
         seeds = await self._project_seeds(
             session, reader, project_id, wanted, min(limit, ENTITY_LINKS_MAX_EXPANDED), window or TimeWindow()
         )
@@ -867,6 +872,7 @@ class EntityLinkService:
             edges.extend(await _hierarchy_edges(session, WikiPage, node, kinds))
             edges.extend(await _attachment_edges(session, "WikiPage", node, kinds))
             edges.extend(await item_hub_edges(session, node, kinds))
+        edges.extend(await item_people_edges(hubs, node, kinds, cap))
         return edges
 
     @staticmethod
@@ -1214,7 +1220,7 @@ def _expands(node: NodeKey, explicit: frozenset[str]) -> bool:
     """Whether a neighbour is read again on the next hop: issues and pages, and hubs whose kind was asked for."""
     if node[0] in EXPANDING_TYPES:
         return True
-    return node[0] in HUB_TYPES and HUB_KIND_OF[node[0]] in explicit
+    return node[0] in HUB_TYPES and bool(HUB_KINDS_OF[node[0]] & explicit)
 
 
 def _clock(session: AsyncSession, window: TimeWindow | None, reader: _Reader) -> EdgeClock | None:

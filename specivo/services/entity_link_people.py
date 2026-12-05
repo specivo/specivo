@@ -1,0 +1,377 @@
+"""People edges of the link graph: who wrote, commented on, edited or logged time on an issue or wiki page.
+
+A project switches them on in ``project.settings["graph_people_edges"]``, a
+list out of the values below; nothing is shown without it (the assignee edge,
+``assigned_to``, is the only person edge every project has). Nothing is
+stored: the edges are read live, like the assignee, each labelled with the
+number of contributions it stands for:
+
+==================  ===============  =========  =========================================
+Setting value       Edge kind        From       Read from
+==================  ===============  =========  =========================================
+``author``          ``authored``     issue      ``issues.author_id``
+``commenter``       ``commented``    issue      ``journals`` with notes the reader may read
+``wiki_editor``     ``edited``       wiki page  ``wiki_contents.author_id`` (every version)
+``time_logger``     ``logged_time``  issue      ``time_entries`` the reader may read
+``meeting_speaker`` (none yet)       meeting    accepted and ignored until meetings join the graph
+==================  ===============  =========  =========================================
+
+Each edge points from the item at the ``user`` hub; its ``at`` is the newest
+contribution it counts. With a time window only the contributions inside it
+count (with ``as_of``, those made by then), so the count, ``at`` and whether
+the edge exists at all follow the window.
+
+Who may see what
+----------------
+- The anonymous reader is never shown people (:func:`shows_people`, the same
+  rule as the ``by`` of a link's provenance).
+- A comment counts only when the reader may read it: a private note needs
+  *View private notes* in its project, or to be the reader's own
+  (``JournalService.readable_clause``).
+- Logged time counts only where the reader may read the entries
+  (``view_time_entries``, ``TimeEntryService.visible_entries_clause_any``,
+  which also honours "own entries only" roles).
+- Members of a person (``user:alex`` as a root) and their ``degree`` count
+  only items the reader may see, in SQL, so a hidden issue or page never
+  shows up in a number.
+- The setting of the item's own project decides, item by item.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import Select, false, func, literal, or_, select, true, union
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.models.issue import Issue
+from specivo.models.journal import Journal
+from specivo.models.project import Project
+from specivo.models.time_entry import TimeEntry
+from specivo.models.user import User
+from specivo.models.wiki import Wiki, WikiContent, WikiPage
+from specivo.services.entity_link_model import LinkNode, NodeKey, _RawEdge
+
+if TYPE_CHECKING:
+    from sqlalchemy.sql.elements import ColumnElement
+
+    from specivo.services.entity_link_nodes import HubReader
+
+#: The ``project.settings`` entry listing the people edges a project shows; off (empty) unless set.
+PEOPLE_EDGES_SETTING = "graph_people_edges"
+
+AUTHOR = "author"
+COMMENTER = "commenter"
+WIKI_EDITOR = "wiki_editor"
+TIME_LOGGER = "time_logger"
+MEETING_SPEAKER = "meeting_speaker"
+#: Every value the setting takes, in the order the form and the API list them.
+PEOPLE_EDGE_VALUES: tuple[str, ...] = (AUTHOR, COMMENTER, WIKI_EDITOR, TIME_LOGGER, MEETING_SPEAKER)
+
+KIND_AUTHORED = "authored"
+KIND_COMMENTED = "commented"
+KIND_EDITED = "edited"
+KIND_LOGGED_TIME = "logged_time"
+#: Setting value -> the edge kind it switches on (``meeting_speaker`` has none yet).
+KIND_OF_VALUE: dict[str, str] = {
+    AUTHOR: KIND_AUTHORED,
+    COMMENTER: KIND_COMMENTED,
+    WIKI_EDITOR: KIND_EDITED,
+    TIME_LOGGER: KIND_LOGGED_TIME,
+}
+VALUE_OF_KIND = {kind: value for value, kind in KIND_OF_VALUE.items()}
+PEOPLE_KINDS = frozenset(KIND_OF_VALUE.values())
+
+_ISSUE = "issue"
+_WIKI_PAGE = "wiki_page"
+_USER = "user"
+#: The item type each kind's edges start from.
+ITEM_TYPE_OF_KIND = {
+    KIND_AUTHORED: _ISSUE,
+    KIND_COMMENTED: _ISSUE,
+    KIND_EDITED: _WIKI_PAGE,
+    KIND_LOGGED_TIME: _ISSUE,
+}
+
+
+def people_edge_values(settings: dict[str, Any] | None) -> tuple[str, ...]:
+    """The known people-edge values a project with these *settings* lists, in the canonical order."""
+    raw = (settings or {}).get(PEOPLE_EDGES_SETTING)
+    if not isinstance(raw, list):
+        return ()
+    return tuple(value for value in PEOPLE_EDGE_VALUES if value in raw)
+
+
+def people_edge_kinds(settings: dict[str, Any] | None) -> frozenset[str]:
+    """The edge kinds a project with these *settings* shows (``meeting_speaker`` adds none yet)."""
+    return frozenset(KIND_OF_VALUE[v] for v in people_edge_values(settings) if v in KIND_OF_VALUE)
+
+
+def shows_people(user: User) -> bool:
+    """Whether *user* may be shown people at all: anyone but the anonymous user.
+
+    The one rule for people in graph reads: the user hub, the people edges and
+    the ``by`` of a link's provenance all follow it.
+    """
+    return not user.is_anonymous
+
+
+# A user who can no longer sign in: shown with this status, their history kept.
+INACTIVE = "inactive"
+_INACTIVE_STATUSES = frozenset({"locked", "deactivated"})
+
+
+async def describe_people(session: AsyncSession, person_ids: Iterable[int]) -> dict[NodeKey, LinkNode]:
+    """The ``user:<login>`` nodes of *person_ids* (already visible to the reader); inactive ones say so."""
+    ids = set(person_ids)
+    if not ids:
+        return {}
+    rows = await session.execute(select(User.id, User.login, User.display_name, User.status).where(User.id.in_(ids)))
+    return {
+        (_USER, user_id): LinkNode(
+            f"{_USER}:{login}", _USER, display_name or login, INACTIVE if status in _INACTIVE_STATUSES else None, None
+        )
+        for user_id, login, display_name, status in rows
+    }
+
+
+async def item_people_edges(hubs: HubReader | None, node: NodeKey, kinds: frozenset[str], cap: int) -> list[_RawEdge]:
+    """The people edges of one issue or wiki page *node* (none without a reader or a people kind)."""
+    if hubs is None or not kinds & PEOPLE_KINDS or node[0] not in (_ISSUE, _WIKI_PAGE):
+        return []
+    issues = {node[1]} if node[0] == _ISSUE else set()
+    pages = {node[1]} if node[0] == _WIKI_PAGE else set()
+    return (await hubs.people.item_edges(issues, pages, kinds, cap))[0]
+
+
+def people_edge(kind: str, item: NodeKey, person_id: int, count: int, at: datetime | None) -> _RawEdge:
+    """The edge from *item* to the person, labelled with the number of contributions it stands for."""
+    person: NodeKey = (_USER, person_id)
+    return _RawEdge(item, person, kind, label=str(count), identity=(kind, item, person), at=at)
+
+
+# ---------------------------------------------------------------------------
+# Contributions: (item, person, at, project) rows of each kind
+# ---------------------------------------------------------------------------
+
+
+# (item, person, at, project) rows; the item is an issue or a wiki page, by kind.
+_Rows = Select[Any, Any, Any, Any]
+
+
+def _base(kind: str) -> _Rows:
+    """Every contribution of *kind*, before the reader, the window and the project setting narrow it."""
+    if kind == KIND_AUTHORED:
+        return select(
+            Issue.id.label("item"),
+            Issue.author_id.label("person"),
+            Issue.created_at.label("at"),
+            Issue.project_id.label("project"),
+        )
+    if kind == KIND_COMMENTED:
+        return select(
+            Journal.issue_id.label("item"),
+            Journal.user_id.label("person"),
+            Journal.created_at.label("at"),
+            Journal.project_id.label("project"),
+        ).where(Journal.issue_id.is_not(None), func.length(func.btrim(func.coalesce(Journal.notes, ""))) > 0)
+    if kind == KIND_EDITED:
+        return (
+            select(
+                WikiContent.page_id.label("item"),
+                WikiContent.author_id.label("person"),
+                WikiContent.created_at.label("at"),
+                Wiki.project_id.label("project"),
+            )
+            .join(WikiPage, WikiPage.id == WikiContent.page_id)
+            .join(Wiki, Wiki.id == WikiPage.wiki_id)
+            .where(WikiPage.deleted_at.is_(None))
+        )
+    return select(
+        TimeEntry.issue_id.label("item"),
+        TimeEntry.user_id.label("person"),
+        TimeEntry.created_at.label("at"),
+        TimeEntry.project_id.label("project"),
+    ).where(TimeEntry.issue_id.is_not(None))
+
+
+_AT_COLUMN: dict[str, Any] = {
+    KIND_AUTHORED: Issue.created_at,
+    KIND_COMMENTED: Journal.created_at,
+    KIND_EDITED: WikiContent.created_at,
+    KIND_LOGGED_TIME: TimeEntry.created_at,
+}
+_PERSON_COLUMN: dict[str, Any] = {
+    KIND_AUTHORED: Issue.author_id,
+    KIND_COMMENTED: Journal.user_id,
+    KIND_EDITED: WikiContent.author_id,
+    KIND_LOGGED_TIME: TimeEntry.user_id,
+}
+_PROJECT_COLUMN: dict[str, Any] = {
+    KIND_AUTHORED: Issue.project_id,
+    KIND_COMMENTED: Journal.project_id,
+    KIND_EDITED: Wiki.project_id,
+    KIND_LOGGED_TIME: TimeEntry.project_id,
+}
+
+
+class PeopleReader:
+    """The people edges one reader may see; the people half of a ``HubReader`` (which owns the window)."""
+
+    def __init__(self, hubs: HubReader) -> None:
+        self.hubs = hubs
+        self.session: AsyncSession = hubs.session
+        self.user: User = hubs.user
+        self._enabled: dict[str, list[int]] = {}
+        self._private_notes: list[int] | None = None
+        self._entries_loaded = False
+        self._entries: ColumnElement[bool] | None = None
+
+    # -- what the reader may count ----------------------------------------------
+
+    async def _enabled_projects(self, kind: str) -> list[int]:
+        """The projects that switched *kind* on, read once per reader."""
+        if kind not in self._enabled:
+            value = VALUE_OF_KIND[kind]
+            rows = await self.session.execute(
+                select(Project.id).where(Project.settings.contains({PEOPLE_EDGES_SETTING: [value]}))
+            )
+            self._enabled[kind] = sorted(rows.scalars())
+        return self._enabled[kind]
+
+    async def _readable_notes(self) -> ColumnElement[bool]:
+        """Journals the reader may read: not private, their own, or in a project granting *View private notes*."""
+        if self._private_notes is None:
+            from specivo.services.permission_service import Permission, projects_granting
+
+            ids = await self._enabled_projects(KIND_COMMENTED)
+            projects = list((await self.session.execute(select(Project).where(Project.id.in_(ids)))).scalars())
+            granted = await projects_granting(self.session, self.user, projects, Permission.VIEW_PRIVATE_NOTES)
+            self._private_notes = sorted(granted)
+        return or_(
+            Journal.is_private.is_(False),
+            Journal.user_id == self.user.id,
+            Journal.project_id.in_(self._private_notes),
+        )
+
+    async def _readable_entries(self) -> ColumnElement[bool] | None:
+        """The time entries the reader may read (``view_time_entries``); None: every one."""
+        if not self._entries_loaded:
+            from specivo.services.time_entry_service import TimeEntryService
+
+            self._entries = await TimeEntryService().visible_entries_clause_any(self.session, self.user)
+            self._entries_loaded = True
+        return self._entries
+
+    async def contributions(self, kind: str) -> _Rows:
+        """The contributions of *kind* the reader may count, inside the read's window, in enabled projects."""
+        stmt = _base(kind).where(
+            _PROJECT_COLUMN[kind].in_(await self._enabled_projects(kind)),
+            self.hubs.window.clause(_AT_COLUMN[kind]),
+            _PERSON_COLUMN[kind].not_in(select(User.id).where(User.is_anonymous.is_(True))),
+        )
+        if kind == KIND_COMMENTED:
+            stmt = stmt.where(await self._readable_notes())
+        elif kind == KIND_LOGGED_TIME:
+            entries = await self._readable_entries()
+            if entries is not None:
+                stmt = stmt.where(entries)
+        return stmt
+
+    async def _items_visible(self, kind: str, rows: Any) -> ColumnElement[bool]:
+        """The items of *rows* (a contributions subquery) that the reader may see."""
+        if ITEM_TYPE_OF_KIND[kind] == _ISSUE:
+            clause = await self.hubs.issue_clause()
+            return true() if clause is None else rows.c.item.in_(select(Issue.id).where(clause))
+        readable = await self.hubs.wikis_readable(set(await self._enabled_projects(kind)))
+        return rows.c.project.in_(sorted(readable)) if readable else false()
+
+    # -- reads ----------------------------------------------------------------------
+
+    async def item_edges(
+        self, issues: set[int], pages: set[int], kinds: Iterable[str], limit: int
+    ) -> tuple[list[_RawEdge], bool]:
+        """The people edges of many issues and pages (the reader filters the items), one query per kind.
+
+        Returns the edges and whether a query stopped at *limit* rows.
+        """
+        if not shows_people(self.user):
+            return [], False
+        edges: list[_RawEdge] = []
+        hit = False
+        for kind in sorted(set(kinds) & PEOPLE_KINDS):
+            item_type = ITEM_TYPE_OF_KIND[kind]
+            ids = issues if item_type == _ISSUE else pages
+            if not ids:
+                continue
+            rows = (await self.contributions(kind)).subquery()
+            found = (
+                await self.session.execute(
+                    select(rows.c.item, rows.c.person, func.count(), func.max(rows.c.at))
+                    .where(rows.c.item.in_(ids))
+                    .group_by(rows.c.item, rows.c.person)
+                    .order_by(rows.c.item, rows.c.person)
+                    .limit(limit)
+                )
+            ).all()
+            hit = hit or len(found) >= limit
+            edges.extend(people_edge(kind, (item_type, item), person, count, at) for item, person, count, at in found)
+        return edges, hit
+
+    async def member_edges(self, person_id: int, kinds: Iterable[str], cap: int) -> list[_RawEdge]:
+        """The items the reader may see that *person_id* worked on, newest first, at most *cap* per kind."""
+        if not shows_people(self.user):
+            return []
+        edges: list[_RawEdge] = []
+        for kind in sorted(set(kinds) & PEOPLE_KINDS):
+            rows = (await self.contributions(kind)).subquery()
+            found = (
+                await self.session.execute(
+                    select(rows.c.item, func.count(), func.max(rows.c.at))
+                    .where(rows.c.person == person_id, await self._items_visible(kind, rows))
+                    .group_by(rows.c.item)
+                    .order_by(rows.c.item.desc())
+                    .limit(cap)
+                )
+            ).all()
+            self.hubs.count_cap(found, cap)
+            item_type = ITEM_TYPE_OF_KIND[kind]
+            edges.extend(people_edge(kind, (item_type, item), person_id, count, at) for item, count, at in found)
+        return edges
+
+    async def degrees(self, person_ids: Iterable[int], kinds: Iterable[str], *, assigned: bool) -> dict[int, int]:
+        """How many items the reader may see point at each person, over *kinds* (and the assignee when *assigned*).
+
+        One query: an item that points at a person through several kinds counts once.
+        """
+        ids = sorted(set(person_ids))
+        counts = dict.fromkeys(ids, 0)
+        if not ids or not shows_people(self.user):
+            return counts
+        parts: list[Any] = []
+        for kind in sorted(set(kinds) & PEOPLE_KINDS):
+            rows = (await self.contributions(kind)).subquery()
+            parts.append(
+                select(
+                    rows.c.person.label("person"),
+                    literal(ITEM_TYPE_OF_KIND[kind]).label("item_type"),
+                    rows.c.item.label("item"),
+                ).where(rows.c.person.in_(ids), await self._items_visible(kind, rows))
+            )
+        if assigned:
+            clause = await self.hubs.issue_clause()
+            assignees = select(
+                Issue.assigned_to_id.label("person"), literal(_ISSUE).label("item_type"), Issue.id.label("item")
+            ).where(Issue.assigned_to_id.in_(ids))
+            parts.append(assignees if clause is None else assignees.where(clause))
+        if not parts:
+            return counts
+        compound: Any = union(*parts) if len(parts) > 1 else parts[0].distinct()
+        joined = compound.subquery()
+        for person, count in await self.session.execute(
+            select(joined.c.person, func.count()).group_by(joined.c.person)
+        ):
+            counts[person] = count
+        return counts

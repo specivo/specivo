@@ -35,6 +35,7 @@ from specivo.services.computed_metadata_service import computed_values
 from specivo.services.concept_extraction import confidence_threshold, extraction_enabled, run_limit
 from specivo.services.currency_service import reporting_currency_for
 from specivo.services.entity_link_nodes import graph_metadata_keys
+from specivo.services.entity_link_people import people_edge_values
 from specivo.services.key_self_grant import refuse_key_granting_self
 from specivo.services.link_suggestion_service import similarity_threshold
 from specivo.services.meeting_media_store import retention_days
@@ -154,6 +155,7 @@ def _project_out(
         concept_confidence_threshold=confidence_threshold(project.settings) if detail else None,
         concept_extraction_run_limit=run_limit(project.settings) if detail else None,
         ai_agent_confirm=agent_confirm_allowed(project.settings) if detail else None,
+        graph_people_edges=list(people_edge_values(project.settings)) if detail else None,
         meeting_media_retention_days=retention_days(project.settings) if detail else None,
         reporting_currency_code=project.reporting_currency_code,
         reporting_currency=reporting_currency,

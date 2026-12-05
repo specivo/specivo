@@ -146,6 +146,26 @@ node in the project's link graph, so an AI agent can list everything in one comp
 [Navigating the link graph](../ai-agents/capabilities.md#navigating-the-link-graph)). You can list
 up to 10 keys; leave the field empty for none. Only people who can manage the project see it.
 
+### People in the link graph
+
+By default the only person in the link graph is an issue's assignee. **People in the link graph**,
+also on the **General** tab, adds more, one box each, all off by default:
+
+- **Issue authors**: the person who created an issue;
+- **People who commented on an issue**;
+- **Wiki page editors**: everyone who saved a version of a page;
+- **People who logged time on an issue**.
+
+Each box you tick connects people to the issues and pages they worked on, with the number of
+comments, versions or time entries. AI agents can then list what a person worked on and ask who
+knows about an issue, a page or a topic (see
+[Who knows about it](../ai-agents/capabilities.md#who-knows-about-it)). People only ever see what
+they could open anyway: a private note counts only for those who may read it, time entries only for
+those who may view them, and signed-out visitors see no people at all.
+
+Only a person who can manage the project can switch a box on; an API key may only switch boxes
+off. Every change is recorded in the security audit log.
+
 ### Concept extraction (AI)
 
 A project can let an AI model read its issues and wiki pages and list the **concepts** they talk
