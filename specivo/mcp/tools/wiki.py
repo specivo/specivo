@@ -5,9 +5,11 @@ from __future__ import annotations
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
-from specivo.mcp.tools._common import _extract_section, _get_project, _log_tool, _require_permission, _wiki_svc
+from specivo.mcp import untrusted
+from specivo.mcp.tools._common import _get_project, _log_tool, _matched_text_lines, _require_permission, _wiki_svc
 from specivo.mcp.tools.links import _link_lines
 from specivo.mcp.tools.tags import _add_tags, _clean_tag_names
+from specivo.mcp.untrusted import one_line
 from specivo.models.user import User
 from specivo.services.entity_link_types import wiki_ref
 from specivo.services.markdown_sections import find_section, split_into_sections
@@ -27,28 +29,14 @@ async def _read_wiki(
     await _require_permission(session, user, project.id, "view_wiki")
     page, content = await _wiki_svc.get_page(session, project.id, slug)
     lines = [
-        f"Wiki: {page.title}",
+        f"Wiki: {one_line(page.title)}",
         f"Slug: {page.slug}",
         f"Version: {content.version}",
         f"Lock version: {page.lock_version}",
     ]
     lines.extend(await _link_lines(session, user, ("wiki_page", page.id)))
     if not metadata_only:
-        text = content.text or ""
-        if search and text:
-            section = _extract_section(text, search)
-            if section is not None:
-                lines.append("")
-                lines.append(f"Content (section matching '{search}'):")
-                lines.append(section)
-            else:
-                lines.append("")
-                lines.append(f"Content ('{search}' not found in text):")
-                lines.append(text)
-        else:
-            lines.append("")
-            lines.append("Content:")
-            lines.append(text)
+        lines.extend(_page_lines(content.text or "", search))
     await _log_tool(
         session,
         user,
@@ -58,6 +46,11 @@ async def _read_wiki(
         project_id=project.id,
     )
     return "\n".join(lines)
+
+
+def _page_lines(text: str, search: str | None) -> list[str]:
+    """The page text (or the section matching *search*) as a content block, after a heading line."""
+    return _matched_text_lines(text, search, "Content", "wiki page")
 
 
 async def _list_wiki_pages(
@@ -71,7 +64,7 @@ async def _list_wiki_pages(
     pages = await _wiki_svc.list_pages(session, project.id)
     lines = [f"Wiki pages for {project.key} ({len(pages)} total):", ""]
     for p in pages:
-        lines.append(f"  {p.slug}  —  {p.title}")  # noqa: PERF401
+        lines.append(f"  {p.slug}  —  {one_line(p.title)}")  # noqa: PERF401
     if not pages:
         lines.append("  (none)")
     await _log_tool(session, user, AuditEvent.WIKI_LISTED, "list_wiki_pages", {"project_key": project_key})
@@ -93,7 +86,7 @@ async def _edit_wiki(
     current = content.text or ""
     if search_text not in current:
         raise ValidationError(
-            f"search text not found in wiki page '{page.title}'.\nContent length: {len(current)} chars.",
+            f"search text not found in wiki page '{one_line(page.title)}'.\nContent length: {len(current)} chars.",
             field="search_text",
         )
     new_text = current.replace(search_text, replace_text, 1)
@@ -101,7 +94,7 @@ async def _edit_wiki(
     await session.flush()
     await _log_tool(session, user, AuditEvent.WIKI_UPDATED, "edit_wiki", {"project_key": project_key, "slug": slug})
     return (
-        f"Updated wiki page '{page.title}' (version {new_content.version}).\n"
+        f"Updated wiki page '{one_line(page.title)}' (version {new_content.version}).\n"
         f"Replaced '{search_text}' -> '{replace_text}'."
     )
 
@@ -142,7 +135,7 @@ async def _create_wiki(
         project_id=project.id,
     )
     result = (
-        f"Created wiki page '{page.title}' (slug: {page.slug}).\n"
+        f"Created wiki page '{one_line(page.title)}' (slug: {page.slug}).\n"
         f"Version: {content.version}\nLock version: {page.lock_version}"
     )
     if tag_names:
@@ -243,7 +236,7 @@ async def _update_wiki_metadata(
         old_title = page.title
         old_slug = page.slug
         page = await _wiki_svc.rename_page(session, page.id, title, page.lock_version, user)
-        changes.append(f"title -> '{page.title}' (new slug: {page.slug})")
+        changes.append(f"title -> '{one_line(page.title)}' (new slug: {page.slug})")
         audit_changes["title"] = {"old": old_title, "new": page.title}
         audit_changes["slug"] = {"old": old_slug, "new": page.slug}
 
@@ -274,7 +267,7 @@ async def _update_wiki_metadata(
         {"project_key": project_key, "slug": slug, "changes": audit_changes},
         project_id=project.id,
     )
-    return f"Updated wiki page '{page.title}': " + ", ".join(changes) + "."
+    return f"Updated wiki page '{one_line(page.title)}': " + ", ".join(changes) + "."
 
 
 # ---------------------------------------------------------------------------
@@ -309,7 +302,7 @@ async def _append_wiki(
         match = find_section(sections, heading_query)
         if match is None:
             raise ValidationError(
-                f"heading '{heading_query}' not found in wiki page '{page.title}'.\n"
+                f"heading '{one_line(heading_query)}' not found in wiki page '{one_line(page.title)}'.\n"
                 f"Content length: {len(current)} chars.",
                 field="position",
             )
@@ -353,7 +346,7 @@ async def _append_wiki(
         project_id=project.id,
     )
     return (
-        f"Appended to wiki page '{page.title}' (version {new_content.version}).\n"
+        f"Appended to wiki page '{one_line(page.title)}' (version {new_content.version}).\n"
         f"Position: {position}. New content length: {len(new_text)} chars."
     )
 
@@ -377,39 +370,14 @@ async def _read_wiki_section(
     match = find_section(sections, heading)
     if match is None:
         raise ValidationError(
-            f"heading '{heading}' not found in wiki page '{page.title}'.\n"
-            f"Available headings: {', '.join(s['heading'] for s in sections if s['heading'])}",
+            f"heading '{one_line(heading)}' not found in wiki page '{one_line(page.title)}'.\n"
+            f"Available headings: {', '.join(one_line(s['heading']) for s in sections if s['heading'])}",
             field="heading",
         )
 
     sec_idx, section = match
-    sec_level = section["level"]
-    lines = text.split("\n")
-
-    if include_children:
-        # Include everything until the next same-or-higher-level heading
-        end_line: int | None = None
-        for s in sections[sec_idx + 1 :]:
-            if s["heading"] is not None and s["level"] <= sec_level:
-                end_line = s["start"]
-                break
-        if end_line is not None:  # noqa: SIM108
-            result_lines = lines[section["start"] : end_line]
-        else:
-            result_lines = lines[section["start"] :]
-    else:
-        # Stop at the first sub-heading
-        end_line = None
-        for s in sections[sec_idx + 1 :]:
-            if s["heading"] is not None:
-                end_line = s["start"]
-                break
-        if end_line is not None:  # noqa: SIM108
-            result_lines = lines[section["start"] : end_line]
-        else:
-            result_lines = lines[section["start"] :]
-
-    result_text = "\n".join(result_lines).strip()
+    end_line = _section_end(sections, sec_idx, include_children)
+    result_text = "\n".join(text.split("\n")[section["start"] : end_line]).strip()
     await _log_tool(
         session,
         user,
@@ -418,7 +386,18 @@ async def _read_wiki_section(
         {"project_key": project_key, "slug": slug, "heading": heading},
         project_id=project.id,
     )
-    return f"Wiki: {page.title} (section)\n\n{result_text}"
+    block = untrusted.content(result_text, "wiki section") or ["(empty)"]
+    return "\n".join([f"Wiki: {one_line(page.title)} (section)", "", *block])
+
+
+def _section_end(sections: list, index: int, include_children: bool) -> int | None:
+    """The line the section at *index* ends before: the next heading of its level or higher (any heading
+    without *include_children*); ``None`` when it runs to the end of the page."""
+    level = sections[index]["level"]
+    for s in sections[index + 1 :]:
+        if s["heading"] is not None and (not include_children or s["level"] <= level):
+            return int(s["start"])
+    return None
 
 
 async def _replace_wiki_section(
@@ -440,8 +419,8 @@ async def _replace_wiki_section(
     match = find_section(sections, heading)
     if match is None:
         raise ValidationError(
-            f"heading '{heading}' not found in wiki page '{page.title}'.\n"
-            f"Available headings: {', '.join(s['heading'] for s in sections if s['heading'])}",
+            f"heading '{one_line(heading)}' not found in wiki page '{one_line(page.title)}'.\n"
+            f"Available headings: {', '.join(one_line(s['heading']) for s in sections if s['heading'])}",
             field="heading",
         )
 
@@ -489,7 +468,7 @@ async def _replace_wiki_section(
         project_id=project.id,
     )
     return (
-        f"Replaced section '{heading}' in wiki page '{page.title}' "
+        f"Replaced section '{one_line(heading)}' in wiki page '{one_line(page.title)}' "
         f"(version {new_content.version}).\n"
         f"New content length: {len(new_text)} chars."
     )

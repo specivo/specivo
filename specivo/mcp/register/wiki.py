@@ -20,9 +20,11 @@ from specivo.mcp.tools.wiki import (
     _restore_wiki,
     _update_wiki_metadata,
 )
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_read_wiki"],
     summary=(
         "Read a wiki page by slug (from specivo_list_wiki_pages), with its links and backlinks. search= returns one "
@@ -52,6 +54,7 @@ async def specivo_read_wiki(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_wiki_pages"],
     summary="List a project's wiki pages: slug and title. Use the slug with the other wiki tools.",
 )
@@ -67,6 +70,7 @@ async def specivo_list_wiki_pages(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_edit_wiki"],
     summary=(
         "Search-and-replace in a wiki page (first occurrence, exact text). Read the page first (specivo_read_wiki or "
@@ -89,6 +93,7 @@ async def specivo_edit_wiki(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_append_wiki"],
     summary=(
         "Append Markdown to a wiki page: position='end' (default) or 'after:## Heading' (inserted at the end of that "
@@ -118,6 +123,7 @@ async def specivo_append_wiki(
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_read_wiki_section"],
     summary=(
         "Read one section of a wiki page by heading ('## Name' exact, or 'Name' at any level). Saves tokens on long "
@@ -158,6 +164,7 @@ async def specivo_read_wiki_section(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_replace_wiki_section"],
     summary=(
         "Replace a wiki section's body up to the next same-or-higher heading; the heading line stays. Read it first "
@@ -187,6 +194,7 @@ async def specivo_replace_wiki_section(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_create_wiki"],
     summary=(
         "Create a wiki page; the slug is derived from the title. parent_slug nests it; tags tags it in the same call "
@@ -225,6 +233,7 @@ async def specivo_create_wiki(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_update_wiki_metadata"],
     summary=(
         "Change a wiki page's title (old slug redirects), parent (parent_slug, '' = root) or protected flag without "
@@ -263,6 +272,7 @@ async def specivo_update_wiki_metadata(
 
 
 @mcp.tool(
+    user_text=UserText.NONE,
     annotations=TOOL_ANNOTATIONS["specivo_delete_wiki"],
     summary=(
         "Destructive: move a wiki page to the trash (restore with specivo_restore_wiki). Children are re-parented "
@@ -290,6 +300,7 @@ async def specivo_delete_wiki(
 
 
 @mcp.tool(
+    user_text=UserText.NONE,
     annotations=TOOL_ANNOTATIONS["specivo_restore_wiki"],
     summary="Restore a deleted wiki page from the trash; fails if an active page has the same slug.",
 )

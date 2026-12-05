@@ -9,7 +9,6 @@ session, then call them.
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass
 
 from sqlalchemy import func, select, update
@@ -17,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.mcp.client_context import agent_session_id_var
+from specivo.mcp.untrusted import content, one_line
 from specivo.models.agent_session import AgentSession
 from specivo.models.project import Project
 from specivo.models.user import User
@@ -98,26 +98,6 @@ async def _log_tool(
     await session.flush()
 
 
-def _one_line(text: str) -> str:
-    """*text* with control characters, line breaks and format characters replaced by spaces.
-
-    Names and titles are stored as people typed them (file names, display
-    names, status names); one holding a line break could otherwise forge
-    further lines of a tool's listing.
-    """
-    return "".join(" " if _hidden_char(ch) else ch for ch in text)
-
-
-#: Format characters kept: the zero-width joiner, which emoji sequences need.
-_KEPT_FORMAT = frozenset({"\u200d"})
-
-
-def _hidden_char(ch: str) -> bool:
-    """Control characters, line and paragraph separators, and format characters (bidi overrides, zero-width)."""
-    category = unicodedata.category(ch)
-    return category in ("Cc", "Zl", "Zp") or (category == "Cf" and ch not in _KEPT_FORMAT)
-
-
 #: The longest ref a message echoes back.
 _REF_ECHO_MAX = 80
 
@@ -138,7 +118,7 @@ class MeetingRef:
 
 def _echo(ref: str) -> str:
     """*ref* as an error message may repeat it: one line, cut short."""
-    text = _one_line(ref.strip())
+    text = one_line(ref.strip())
     return text if len(text) <= _REF_ECHO_MAX else text[: _REF_ECHO_MAX - 3] + "..."
 
 
@@ -239,3 +219,15 @@ def _extract_section(text: str, search: str) -> str | None:
             return part.strip()
 
     return None
+
+
+def _matched_text_lines(text: str, search: str | None, heading: str, label: str) -> list[str]:
+    """*text* (or its section matching *search*) as a content block *label*, after a *heading* line."""
+    shown = text
+    if search and text:
+        section = _extract_section(text, search)
+        if section is not None:
+            shown, heading = section, f"{heading} (section matching '{one_line(search)}')"
+        else:
+            heading = f"{heading} ('{one_line(search)}' not found in text)"
+    return ["", f"{heading}:", *(content(shown, label) or ["(empty)"])]

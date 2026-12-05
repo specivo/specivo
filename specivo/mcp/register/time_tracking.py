@@ -9,9 +9,11 @@ from pydantic import Field
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.time_tracking import _log_time, _timer
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_log_time"],
     summary=(
         "Log time on a project and optionally an issue. activity_id comes from specivo_list_lookups; spent_on is "
@@ -58,6 +60,7 @@ async def specivo_log_time(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_timer"],
     summary=(
         "Your own timer: op get, start (issue_ref; a running timer is stopped and logged first), stop (logs the time, "

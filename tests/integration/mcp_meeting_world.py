@@ -23,6 +23,7 @@ from specivo.mcp.audit_hold import drain
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.models.meeting import Meeting
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.testing.untrusted import block_lines
 from tests.integration.meeting_world import World
 
 ToolFn = Callable[..., Awaitable[str]]
@@ -99,8 +100,5 @@ async def audit_rows(db: AsyncSession, user_id: int, event: str | None = None) -
 
 
 def content_lines(text: str) -> list[str]:
-    """The lines between the content markers."""
-    lines = text.splitlines()
-    start = lines.index("<<<MEETING CONTENT")
-    end = lines.index("MEETING CONTENT>>>")
-    return lines[start + 1 : end]
+    """The lines inside the first content block."""
+    return block_lines(text)

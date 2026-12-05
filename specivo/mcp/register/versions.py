@@ -15,9 +15,11 @@ from specivo.mcp.tools.versions import (
     _list_versions,
     _update_version,
 )
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_versions"],
     summary="List a project's versions (releases) with ID, status and due date; the ID is fixed_version_id on issues.",
 )
@@ -33,6 +35,7 @@ async def specivo_list_versions(
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_list_version_issues"],
     summary=(
         "List the issues of a version (version_id from specivo_list_versions; 0 = no version). fields: minimal, default"
@@ -82,6 +85,7 @@ async def specivo_list_version_issues(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_create_version"],
     summary="Create a version (release) in a project; status open (default), locked or closed; due_date YYYY-MM-DD.",
 )
@@ -105,6 +109,7 @@ async def specivo_create_version(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_update_version"],
     summary=(
         "Update a version (version_id from specivo_list_versions); pass only the fields to change. due_date YYYY-MM-DD."
@@ -142,6 +147,7 @@ async def specivo_update_version(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_delete_version"],
     summary="Destructive: delete a version (version_id from specivo_list_versions). Refused while issues target it.",
 )

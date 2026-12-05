@@ -849,18 +849,19 @@ class TestMcpListComments:
 
         issue = await self._make_issue(db_session, admin, seed)
         for i in range(5):
-            await _add_comment(db_session, admin, issue.display_key, f"c{i}")
+            # Bodies with letters past f: a block tag is hex and must not match them by chance.
+            await _add_comment(db_session, admin, issue.display_key, f"note-{'vwxyz'[i]}")
             await db_session.commit()
 
         page1 = await _list_comments(db_session, admin, issue.display_key, limit=2, offset=0, order="asc")
         assert "5 total" in page1
-        assert "c0" in page1 and "c1" in page1
-        assert "c2" not in page1
+        assert "note-v" in page1 and "note-w" in page1
+        assert "note-x" not in page1
         assert "offset=2" in page1  # more hint
 
         page2 = await _list_comments(db_session, admin, issue.display_key, limit=2, offset=2, order="asc")
-        assert "c2" in page2 and "c3" in page2
-        assert "c0" not in page2
+        assert "note-x" in page2 and "note-y" in page2
+        assert "note-v" not in page2
 
     async def test_asc_ordering(self, db_session: AsyncSession, admin: User, seed: dict):
         from specivo.mcp.tools import _add_comment, _list_comments

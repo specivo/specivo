@@ -12,6 +12,8 @@ from specivo.core.exceptions import (
     ValidationError,
 )
 from specivo.mcp.tools._common import _log_tool, _project_svc, _search_svc
+from specivo.mcp.tools.links import _one_line_in_place
+from specivo.mcp.untrusted import content_block, one_line
 from specivo.models.user import User
 from specivo.services.entity_link_query import compact_edges, expand_hits
 from specivo.services.entity_link_service import LinkGraph
@@ -66,15 +68,19 @@ async def _search(
         )
 
     context = await expand_hits(session, user, results) if expand else {}
-    lines = [f"Search results for '{query}' [mode={mode}] ({total} total):", ""]
+    hits: list[str] = []
     for index, r in enumerate(results):
-        lines.append(f"  [{r.result_type}] {r.title}  —  {r.subtitle or ''}")
+        hits.append(f"  [{r.result_type}] {one_line(r.title)}  —  {one_line(r.subtitle)}")
         if r.snippet:
-            lines.append(f"    {r.snippet[:SEARCH_SNIPPET_MAX_CHARS]}")
+            hits.append(f"    {one_line(r.snippet[:SEARCH_SNIPPET_MAX_CHARS])}")
         if index in context:
-            lines.extend(_context_lines(context[index]))
-    if not results:
-        lines.append("  (no results)")
+            hits.extend(_context_lines(context[index]))
+    # The hits are one block: titles and snippets are what people wrote, each on a line of its own.
+    lines = [
+        f"Search results for '{one_line(query)}' [mode={mode}] ({total} total):",
+        "",
+        *(content_block(hits, "search results") or ["  (no results)"]),
+    ]
     await _log_tool(
         session,
         user,
@@ -87,7 +93,8 @@ async def _search(
 
 def _context_lines(graph: LinkGraph) -> list[str]:
     """The links of one hit, indented under it: its ref, then one line per edge."""
-    root = graph.root.ref if graph.root else "?"
+    _one_line_in_place(graph)
+    root = one_line(graph.root.ref) if graph.root else "?"
     if not graph.edges:
         return [f"    links of {root}: none"]
     more = " (more left out)" if graph.truncated else ""

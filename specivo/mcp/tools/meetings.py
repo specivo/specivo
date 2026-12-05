@@ -23,9 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.core.exceptions import ConflictError, ValidationError
-from specivo.mcp.tools._common import _log_tool, _one_line
+from specivo.mcp.tools._common import _log_tool
 from specivo.mcp.tools.meeting_common import (
-    content_block,
     local,
     open_meeting,
     participant_line,
@@ -36,6 +35,7 @@ from specivo.mcp.tools.meeting_common import (
     validated,
     zone_of,
 )
+from specivo.mcp.untrusted import content_block, one_line
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.user import User
@@ -113,7 +113,7 @@ IncludeRenderer = Callable[[Shown], Awaitable[list[str]]]
 def _list_line(out: MeetingOut, zone: str) -> str:
     people = len(out.participants)
     return (
-        f'{out.ref} {local(out.starts_at, zone)} "{_one_line(out.title)}" '
+        f'{out.ref} {local(out.starts_at, zone)} "{one_line(out.title)}" '
         f"[{out.status}; transcript {out.transcript_status}; {people} participant{'' if people == 1 else 's'}]"
     )
 
@@ -161,19 +161,19 @@ def _recording_line(media: MeetingMediaOut) -> str:
     if media.duration_ms is not None:
         facts.append(f"duration {media.duration_ms // 1000} s")
     facts.append(f"playable {media.playable}")
-    return f'Recording: "{_one_line(media.filename)}" ({"; ".join(facts)})'
+    return f'Recording: "{one_line(media.filename)}" ({"; ".join(facts)})'
 
 
 def _probe_lines(media: MeetingMediaOut, zone: str) -> list[str]:
     """What the probe found beyond the recording line: why it does not play, streams, warnings, a date hint."""
     optional = [
-        f"Not playable: {_one_line(media.unplayable_reason)}" if media.unplayable_reason else None,
-        f"Probe error: {_one_line(media.probe_error)}" if media.probe_error else None,
+        f"Not playable: {one_line(media.unplayable_reason)}" if media.unplayable_reason else None,
+        f"Probe error: {one_line(media.probe_error)}" if media.probe_error else None,
     ]
     if media.probe is not None and media.probe.streams:
         streams = ", ".join(f"{s.type} {s.codec or 'unknown'}" for s in media.probe.streams)
         optional.append(f"Streams: {media.probe.container or 'unknown'} container; {streams}")
-    optional.extend(f"Warning: {w.code}: {_one_line(w.message)}" for w in media.warnings)
+    optional.extend(f"Warning: {w.code}: {one_line(w.message)}" for w in media.warnings)
     if media.suggested_starts_at is not None:
         optional.append(f"The recording says it started {local(media.suggested_starts_at, zone)} (not applied)")
     return [line for line in optional if line]
@@ -181,7 +181,7 @@ def _probe_lines(media: MeetingMediaOut, zone: str) -> list[str]:
 
 def _media_lines(media: MeetingMediaOut | None, media_url: str | None, zone: str) -> list[str]:
     lines = [] if media is None else [_recording_line(media), *_probe_lines(media, zone)]
-    return [*lines, f"Recording link: {_one_line(media_url)}"] if media_url else lines
+    return [*lines, f"Recording link: {one_line(media_url)}"] if media_url else lines
 
 
 def _optional_lines(out: MeetingOut, zone: str) -> list[str]:
@@ -203,7 +203,7 @@ def _field_lines(out: MeetingOut, zone: str, passages: int) -> list[str]:
         when += f" to {local(out.ends_at, zone)}"
     planned = "" if out.timezone == zone else f"; planned in {out.timezone}"
     return [
-        f'{out.ref} "{_one_line(out.title)}"',
+        f'{out.ref} "{one_line(out.title)}"',
         f"When: {when} ({zone}{planned})",
         f"Status: {out.status}. Visibility: {out.visibility}. Participants: {len(out.participants)}.",
         f"Transcript: {out.transcript_status}, {passages} passage{'' if passages == 1 else 's'}.",
@@ -229,7 +229,7 @@ async def _speaker_part(shown: Shown) -> list[str]:
 
 async def _link_part(shown: Shown) -> list[str]:
     links = await _links.list_for_reader(shown.session, shown.meeting, shown.reader)
-    rows = [f'- {_one_line(link.target_ref)} "{_one_line(link.target_title)}" ({link.target_type})' for link in links]
+    rows = [f'- {one_line(link.target_ref)} "{one_line(link.target_title)}" ({link.target_type})' for link in links]
     return ["Links:", *rows] if rows else ["Links: none"]
 
 
@@ -242,22 +242,22 @@ async def _agenda_part(shown: Shown) -> list[str]:
     target = await _series.agenda_for_meeting(shown.session, shown.meeting, shown.reader)
     agenda = await _agenda.build(shown.session, shown.project, target, shown.reader)
     lines = [f"Agenda (series id {agenda.series_id})" if agenda.series_id is not None else "Agenda (no series)"]
-    lines.extend(f'- standing topic {_one_line(i.issue_ref)} "{_one_line(i.subject)}"' for i in agenda.standing_topics)
+    lines.extend(f'- standing topic {one_line(i.issue_ref)} "{one_line(i.subject)}"' for i in agenda.standing_topics)
     items = [
         f"| open action item from {item.meeting_ref}"
-        + (f" ({_one_line(item.issue_ref)})" if item.issue_ref else "")
-        + f": {_one_line(item.text)}"
+        + (f" ({one_line(item.issue_ref)})" if item.issue_ref else "")
+        + f": {one_line(item.text)}"
         for item in agenda.action_items
     ]
     if agenda.previous_meeting_ref is not None:
         lines.append(f"- previous meeting: {agenda.previous_meeting_ref}")
         lines.extend(
-            f'- open issue of the previous meeting {_one_line(i.issue_ref)} "{_one_line(i.subject)}"'
+            f'- open issue of the previous meeting {one_line(i.issue_ref)} "{one_line(i.subject)}"'
             for i in agenda.previous_meeting_issues
         )
     if len(lines) == 1 and not items:
         lines.append("- nothing from the series; the meeting's own agenda text is in the content block")
-    return [*lines, *content_block(items)]
+    return [*lines, *content_block(items, "open action items")]
 
 
 #: The renderer of each ``include`` part.
@@ -303,7 +303,8 @@ async def _show_meeting(session: AsyncSession, user: User, ref: str, include: Se
                 *text_lines("Agenda", out.agenda),
                 *text_lines("Notes", out.notes),
                 *text_lines("Summary", out.summary),
-            ]
+            ],
+            "meeting text",
         )
     )
     await _log_tool(
@@ -359,7 +360,7 @@ async def _create_meeting(
     )
     zone = zone_of(user.timezone)
     return (
-        f'Created {ref} "{_one_line(meeting.title)}" at {local(meeting.starts_at, zone)} ({zone}), '
+        f'Created {ref} "{one_line(meeting.title)}" at {local(meeting.starts_at, zone)} ({zone}), '
         f"{meeting.visibility} visibility, {len(entries)} participants named. lock_version={meeting.lock_version}"
     )
 

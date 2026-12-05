@@ -19,6 +19,12 @@ short without changing what a tool accepts:
   help (``specivo.mcp.tool_help``), returned by ``tool_help`` and appended to
   the error of a call whose arguments fail validation.
 
+- **Declared user text.** ``@mcp.tool(user_text=...)`` is required: every
+  tool says what it returns of the text people wrote
+  (:class:`specivo.mcp.untrusted.UserText`), and a tool registered without it
+  fails at import. ``tests/integration/test_mcp_untrusted_text.py`` checks the
+  answers against the declarations.
+
 Only the advertised list changes. Arguments are validated against the tool's
 original ``parameters`` (``Tool.parameters`` and the argument model built from
 the function signature), so an explicit ``null`` is still accepted where the
@@ -45,6 +51,7 @@ from specivo.mcp.tool_help import (
     short_description,
     tool_listing_var,
 )
+from specivo.mcp.untrusted import UserText
 
 _CallableT = TypeVar("_CallableT", bound=Callable[..., Any])
 
@@ -138,6 +145,7 @@ class SpecivoMCPServer(MCPServer):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._tool_docs: dict[str, ToolDoc] = {}
+        self._user_text: dict[str, UserText] = {}
 
     def tool(
         self,
@@ -151,17 +159,23 @@ class SpecivoMCPServer(MCPServer):
         *,
         summary: str | None = None,
         params: Mapping[str, str] | None = None,
+        user_text: UserText | None = None,
     ) -> Callable[[_CallableT], _CallableT]:
         """Register a tool; ``summary`` and ``params`` are its advertised short form.
 
         ``summary`` replaces the description in ``tools/list``; ``params`` maps a
         parameter name to its short description ("" for none). The docstring (or
         ``description``) and the ``Field`` descriptions stay the full help.
+        ``user_text`` (required) declares what the answer holds of the text
+        people wrote (:mod:`specivo.mcp.untrusted`).
         """
         if callable(name):
             raise TypeError("Use @mcp.tool(...), not @mcp.tool")
+        if not isinstance(user_text, UserText):
+            raise TypeError("@mcp.tool(...) needs user_text=UserText.CONTENT, NAMES or NONE (specivo.mcp.untrusted)")
 
         def decorator(fn: _CallableT) -> _CallableT:
+            self._user_text[name or fn.__name__] = user_text
             self.add_tool(
                 fn,
                 name=name,
@@ -200,6 +214,10 @@ class SpecivoMCPServer(MCPServer):
             meta=meta,
             structured_output=False if structured_output is None else structured_output,
         )
+
+    def user_text(self, name: str) -> UserText | None:
+        """What tool *name* declared it returns of the text people wrote; ``None`` for an unknown tool."""
+        return self._user_text.get(name)
 
     def tool_doc(self, name: str) -> ToolDoc | None:
         """The short form registered for tool *name*, if any."""

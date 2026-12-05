@@ -9,9 +9,11 @@ from pydantic import Field
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.relations import _add_relation, _list_relations, _remove_relation
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.NONE,
     annotations=TOOL_ANNOTATIONS["specivo_list_relations"],
     summary="List an issue's relations with relation IDs (for specivo_remove_relation).",
 )
@@ -28,6 +30,7 @@ async def specivo_list_relations(
 
 
 @mcp.tool(
+    user_text=UserText.NONE,
     annotations=TOOL_ANNOTATIONS["specivo_add_relation"],
     summary=(
         "Relate two issues: 'issue_ref <relation_type> issue_to_key', e.g. ACME-1 blocks ACME-2. delay (days) only for "
@@ -67,6 +70,7 @@ async def specivo_add_relation(
 
 
 @mcp.tool(
+    user_text=UserText.NONE,
     annotations=TOOL_ANNOTATIONS["specivo_remove_relation"],
     summary="Remove a relation by ID (from specivo_list_relations) attached to issue_ref.",
 )

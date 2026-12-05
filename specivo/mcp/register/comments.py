@@ -9,9 +9,11 @@ from pydantic import Field
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.comments import _add_comment, _list_comments
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.NONE,
     annotations=TOOL_ANNOTATIONS["specivo_add_comment"],
     summary="Add a comment (Markdown) to an issue's history.",
 )
@@ -28,6 +30,7 @@ async def specivo_add_comment(
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_list_comments"],
     summary="List an issue's comments, newest first, paginated. include_changes=true lists field changes too.",
     params={

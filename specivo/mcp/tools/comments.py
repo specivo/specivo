@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.app_url import prefixed, public_url
 from specivo.core.exceptions import ValidationError
 from specivo.mcp.client_context import mcp_api_key_id_var
-from specivo.mcp.tools._common import _issue_svc, _journal_svc, _log_tool, _one_line, _require_permission
+from specivo.mcp.tools._common import _issue_svc, _journal_svc, _log_tool, _require_permission
+from specivo.mcp.untrusted import content, one_line
 from specivo.models.attachment import Attachment
 from specivo.models.journal import ATTACHMENT_DETAIL, SCHEDULE_DETAIL, SPRINT_DETAIL, JournalDetail
 from specivo.models.user import User
@@ -27,7 +28,7 @@ async def _add_comment(
     journal = await _journal_svc.add_comment(session, issue, user, notes, api_key_id=mcp_api_key_id_var.get())
     await session.flush()
     await _log_tool(session, user, AuditEvent.COMMENT_ADDED, "add_comment", {"issue_ref": issue_ref})
-    return f"Added comment to {issue.display_key} (journal #{journal.sequence}).\nNotes: {notes[:100]}"
+    return f"Added comment to {issue.display_key} (journal #{journal.sequence}).\nNotes: {one_line(notes[:100])}"
 
 
 async def _list_comments(
@@ -74,15 +75,13 @@ async def _list_comments(
         lines.append("  (none)")
     else:
         for j in comments:
-            author = j.user.display_name if j.user else "(unknown)"
+            author = one_line(j.user.display_name) if j.user else "(unknown)"
             lines.append(f"[#{j.id}] {author}  {j.created_at}")
             if names is not None:
                 shown = [d for d in j.details if not names.hides(d, anonymous=user.is_anonymous)]
-                lines.extend(f"  * {_change_line(d, names)}" for d in shown)
-            body = j.notes or ""
-            if body or names is None:
-                for body_line in body.splitlines() or [""]:
-                    lines.append(f"  {body_line}")  # noqa: PERF401
+                lines.extend(f"  * {one_line(_change_line(d, names))}" for d in shown)
+            # Each comment its own block, so no comment can pass for the header of another.
+            lines.extend(content(j.notes, f"comment #{j.id}"))
             if j.edited_at is not None:
                 lines.append(f"  (edited {j.edited_at})")
             if j.id in files:
@@ -108,8 +107,8 @@ def _file_line(attachment: Attachment) -> str:
     """One file of a comment: name, size, type, id and where to download it."""
     url = AttachmentService.download_url(attachment.id)
     where = public_url(url) or prefixed(url)
-    kind = _one_line(attachment.content_type or "application/octet-stream")
-    name = _one_line(attachment.filename)
+    kind = one_line(attachment.content_type or "application/octet-stream")
+    name = one_line(attachment.filename)
     return f"{name} ({_size(attachment.filesize)}, {kind}) id {attachment.id}: {where}"
 
 

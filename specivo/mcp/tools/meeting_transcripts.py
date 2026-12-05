@@ -30,15 +30,15 @@ from specivo.conversations.schemas.transcript import (
 )
 from specivo.core.config import get_settings
 from specivo.core.exceptions import AppError, NotFoundError, ValidationError
-from specivo.mcp.tools._common import _log_tool, _meeting_not_found, _one_line, _parse_meeting_ref
+from specivo.mcp.tools._common import _log_tool, _meeting_not_found, _parse_meeting_ref
 from specivo.mcp.tools.meeting_common import (
     clock,
-    content_block,
     open_meeting,
     passage_line,
     speaker_line,
     validated,
 )
+from specivo.mcp.untrusted import content_block, one_line
 from specivo.models.user import User
 from specivo.services import transcript_access
 from specivo.services.meeting_service import principal_details
@@ -148,13 +148,13 @@ async def _read_transcript(session: AsyncSession, user: User, ref: str, page: Tr
         {"ref": parsed.text, "op": "read", "from_number": start, "passages": len(lines), **principal_details(user)},
         project_id=project.id,
     )
-    scope = f" by speaker '{_one_line(speaker)}'" if speaker else ""
+    scope = f" by speaker '{one_line(speaker)}'" if speaker else ""
     if not lines:
         return f"Transcript of {parsed.text}: no passages{scope}{' from p' + str(start) if start else ''}."
     out = [
         f"Transcript of {parsed.text}{scope}: {len(lines)} passage{'s' if len(lines) != 1 else ''} of {total} "
         f"from p{rows[0].number} on, in reading order. Times are from the start of the recording.",
-        *content_block(lines),
+        *content_block(lines, "transcript passages"),
     ]
     if next_from is None:
         out.append("End of transcript.")
@@ -181,30 +181,30 @@ def _issue_lines(kind: str, issues: Sequence[ParseIssueOut], counts: dict[str, i
     # A parser message may quote the file, so the issues are content too.
     listed = []
     for issue in issues[:ISSUES_SHOWN]:
-        where = f"line {issue.line}" if issue.line is not None else (_one_line(issue.path or "") or "-")
-        listed.append(f"| {where}: {_one_line(issue.code)}: {_one_line(issue.message)}")
+        where = f"line {issue.line}" if issue.line is not None else (one_line(issue.path or "") or "-")
+        listed.append(f"| {where}: {one_line(issue.code)}: {one_line(issue.message)}")
     if len(issues) > ISSUES_SHOWN:
         listed.append(f"| ... and {len(issues) - ISSUES_SHOWN} more")
-    return [*lines, *content_block(listed)]
+    return [*lines, *content_block(listed, "parser messages")]
 
 
 def _speaker_counts(speakers: Sequence[SpeakerCountOut]) -> str:
     if not speakers:
         return "Speaker labels: none"
-    return "Speaker labels: " + ", ".join(f'"{_one_line(s.label)}" {s.count}' for s in speakers)
+    return "Speaker labels: " + ", ".join(f'"{one_line(s.label)}" {s.count}' for s in speakers)
 
 
 def _preview_text(report: TranscriptPreviewOut, data: TranscriptIn) -> list[str]:
     first = []
     for p in report.passages[:5]:
-        head = " ".join(part for part in (clock(p.start_ms), _one_line(p.speaker) if p.speaker else None) if part)
-        first.append(f"| {p.position} [{head or '-'}] {_one_line(p.text)}")
+        head = " ".join(part for part in (clock(p.start_ms), one_line(p.speaker) if p.speaker else None) if part)
+        first.append(f"| {p.position} [{head or '-'}] {one_line(p.text)}")
     return [
         "Dry run: nothing was stored. Call again with dry_run=false to import.",
         f"Format: {report.format}. Passages: {report.passage_count}. Mode: {data.mode}, offset_ms {data.offset_ms}.",
         _speaker_counts(report.speakers),
         *_issue_lines("Warnings", report.warnings, report.warning_counts),
-        *(["The first passages:", *content_block(first)] if first else []),
+        *(["The first passages:", *content_block(first, "transcript passages")] if first else []),
     ]
 
 
@@ -246,7 +246,7 @@ def _upload(data: TranscriptIn) -> conversations.TranscriptUpload:
     options = validated(
         TranscriptOptions, {"format": data.format, "mode": data.mode, "offset_ms": data.offset_ms, "force": data.force}
     )
-    filename = _one_line(data.filename.strip())[:255] if data.filename and data.filename.strip() else None
+    filename = one_line(data.filename.strip())[:255] if data.filename and data.filename.strip() else None
     return conversations.TranscriptUpload(
         content=raw,
         filename=filename,

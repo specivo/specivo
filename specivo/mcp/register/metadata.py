@@ -15,9 +15,11 @@ from specivo.mcp.tools.metadata import (
     _metadata,
     _update_metadata_schema,
 )
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_metadata_schemas"],
     summary=(
         "List a project's metadata schemas: the custom keys issues and pages may carry, with types and allowed values. "
@@ -47,6 +49,7 @@ async def specivo_list_metadata_schemas(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_create_metadata_schema"],
     summary=(
         "Create a metadata schema (JSON Schema Draft 2020-12) for a project. Needs manage_project; audited. Check "
@@ -101,6 +104,7 @@ async def specivo_create_metadata_schema(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_update_metadata_schema"],
     summary=(
         "Patch a metadata schema (schema_id from specivo_list_metadata_schemas); omitted fields stay. Needs "
@@ -149,6 +153,7 @@ async def specivo_update_metadata_schema(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_delete_metadata_schema"],
     summary=(
         "Destructive: delete a metadata schema. Refused while issues still hold values for its keys. Needs "
@@ -173,6 +178,7 @@ async def specivo_delete_metadata_schema(
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_metadata"],
     summary=(
         "Get, set, delete, append to or remove from one metadata key on an issue or wiki page ('issue:ACME-12', "
@@ -216,7 +222,7 @@ async def specivo_metadata(
 
     Supported operations:
     - set: metadata[key] = value (any JSON value)
-    - get: return metadata[key] as JSON, or '(not set)' if missing
+    - get: return metadata[key] as JSON inside a content block, or '(not set)' if missing
     - delete: remove key (silent no-op if missing)
     - append: append to a list at key (missing key -> new list)
     - remove: drop matching items from a list at key

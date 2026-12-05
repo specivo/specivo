@@ -10,6 +10,7 @@ current version (the last change wins).
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -308,7 +309,9 @@ async def test_redacted_words_never_come_back_through_the_tools(world: World, db
         ),
     ]
     for answer in answers:
-        assert SECRET not in answer and "7712" not in answer
+        # Block tags are random hex: leave them out, they could hold the digits by chance.
+        text = re.sub(r"CONTENT [0-9a-f]{8,16}", "CONTENT", answer)
+        assert SECRET not in text and "7712" not in text
     assert any("[redacted]" in answer for answer in answers)
     issue = await db_session.scalar(
         select(Issue).where(Issue.project_id == world.project.id, Issue.subject == "Vault follow-up")

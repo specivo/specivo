@@ -17,9 +17,11 @@ from specivo.mcp.tools.issues import (
     _show_issue,
     _update_issue,
 )
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_issues"],
     summary=(
         "List a project's issues (tags shown inline). Filters: status ('open' default, 'closed', 'all', a status name "
@@ -138,6 +140,7 @@ async def specivo_list_issues(  # noqa: PLR0913
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_show_issue"],
     summary=(
         "Show an issue (ACME-12): fields, description, parent/children, tags, commits, PRs, links and relations. "
@@ -189,6 +192,7 @@ async def specivo_show_issue(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_issue_development"],
     summary=(
         "An issue's development activity as JSON: commits, PRs/MRs, reviews, CI, deployments, releases; a summary and a"
@@ -231,6 +235,7 @@ async def specivo_issue_development(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_create_issue"],
     summary=(
         "Create an issue. tracker_id/status_id/priority_id come from specivo_list_lookups, assigned_to_id from "
@@ -354,6 +359,7 @@ async def specivo_create_issue(  # noqa: PLR0913
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_update_issue"],
     summary=(
         "Update an issue (ACME-12); pass only the fields to change. IDs from specivo_list_lookups / "
@@ -443,6 +449,7 @@ async def specivo_update_issue(  # noqa: PLR0913
 
 
 @mcp.tool(
+    user_text=UserText.NONE,
     annotations=TOOL_ANNOTATIONS["specivo_move_issue"],
     summary=(
         "Move an issue to another project: it gets a new KEY-N (the old one still resolves); version, sprint, category "
@@ -466,6 +473,7 @@ async def specivo_move_issue(
 
 
 @mcp.tool(
+    user_text=UserText.NONE,
     annotations=TOOL_ANNOTATIONS["specivo_edit_description"],
     summary=(
         "Search-and-replace in an issue description (first occurrence, exact text). Find the text first with "

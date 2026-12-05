@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from specivo.mcp.compact_server import SpecivoMCPServer, compact_input_schema
 from specivo.mcp.server import mcp
+from specivo.mcp.untrusted import UserText
 
 pytestmark = pytest.mark.unit
 
@@ -173,7 +174,7 @@ class _Item(BaseModel):
 async def test_an_explicit_null_is_still_accepted_and_the_result_is_text_only() -> None:
     server = SpecivoMCPServer("compact-test")
 
-    @server.tool()
+    @server.tool(user_text=UserText.NONE)
     async def echo(
         limit: Annotated[int | None, Field(description="Max.")] = None,
         items: list[_Item] | None = None,

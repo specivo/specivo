@@ -9,9 +9,11 @@ from pydantic import Field
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.tags import _create_tag, _delete_tag, _list_tags, _tag, _update_tag
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_tags"],
     summary="List a project's tags with colors and usage counts. Call before tagging and reuse existing names.",
 )
@@ -28,6 +30,7 @@ async def specivo_list_tags(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_create_tag"],
     summary=(
         "Create a project tag with an optional hex color. Needs manage_project; specivo_tag(op='add') also creates tags"
@@ -49,6 +52,7 @@ async def specivo_create_tag(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_update_tag"],
     summary="Rename or recolor a tag (tag_id from specivo_list_tags). Needs manage_project.",
 )
@@ -64,6 +68,7 @@ async def specivo_update_tag(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_delete_tag"],
     summary="Destructive: delete a tag and detach it everywhere (tag_id from specivo_list_tags). Needs manage_project.",
 )
@@ -77,6 +82,7 @@ async def specivo_delete_tag(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_tag"],
     summary=(
         "Get, add, remove or set the tags on an issue ('ACME-12') or wiki page ('wiki:ACME/slug'). add/set create "

@@ -18,7 +18,7 @@ Agents tab) or a project's sessions with their subagents (the project's
 session list). Rows are built by ``specivo.schemas.agent_session_views``, as
 REST builds them, so the visibility rules are the same: hidden issues are left
 out everywhere and a session seen only as the parent of visible work is an
-outline. Every stored name goes through ``_one_line``.
+outline. Every stored name goes through ``one_line``.
 """
 
 from __future__ import annotations
@@ -31,7 +31,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.mcp.client_context import agent_session_id_var, record_working_issue
-from specivo.mcp.tools._common import _get_project, _issue_svc, _log_tool, _one_line, _require_permission
+from specivo.mcp.tools._common import _get_project, _issue_svc, _log_tool, _require_permission
+from specivo.mcp.untrusted import one_line
 from specivo.models.agent_session import AgentSession
 from specivo.models.agent_work_session import (
     MATCH_DECLARED,
@@ -81,13 +82,13 @@ async def _issue_key(session: AsyncSession, issue_id: int | None) -> str:
 
 
 async def _describe(session: AsyncSession, user: User, agent_session: AgentSession) -> str:
-    client = " ".join(part for part in (agent_session.client_name, agent_session.client_version) if part)
+    client = one_line(" ".join(part for part in (agent_session.client_name, agent_session.client_version) if part))
     lines = [
         f"id: {agent_session.id}",
         f"client: {client or '(unknown)'}",
-        f"client_type: {agent_session.client_type or '(unknown)'}",
-        f"external_session_id: {agent_session.external_session_id or '(none)'}",
-        f"parent_external_session_id: {agent_session.parent_external_session_id or '(none)'}",
+        f"client_type: {one_line(agent_session.client_type) or '(unknown)'}",
+        f"external_session_id: {one_line(agent_session.external_session_id) or '(none)'}",
+        f"parent_external_session_id: {one_line(agent_session.parent_external_session_id) or '(none)'}",
         f"parent_session_id: {agent_session.parent_session_id or '(not linked)'}",
         f"issue: {await _issue_key(session, agent_session.issue_id)}",
         f"started_at: {agent_session.started_at.isoformat()}",
@@ -299,7 +300,7 @@ def _client(item: AgentSessionOut | IssueAgentSessionOut) -> str:
     name = " ".join(part for part in (item.client_name, item.client_version) if part)
     if not name and isinstance(item, AgentSessionOut):
         name = item.tool or ""
-    return _one_line(name)
+    return one_line(name)
 
 
 _BASIS_LABELS = {"declared": "session id declared", "marks": "matched by issue marks", "origin": "connection only"}
@@ -307,7 +308,7 @@ _BASIS_LABELS = {"declared": "session id declared", "marks": "matched by issue m
 
 def _head(item: AgentSessionOut) -> str:
     """The first line of a parent: id, account, client, state and how it is known."""
-    parts = [f"#{item.id} {_one_line(item.account_login or '')}"]
+    parts = [f"#{item.id} {one_line(item.account_login or '')}"]
     if item.identity is None:
         # Seen only as the parent of visible work: nothing of its own.
         return " · ".join([*parts, "parent session (outline only)", item.state or "idle"])
@@ -345,7 +346,7 @@ def _figures(item: AgentSessionOut) -> str:
 
 def _child_name(child: AgentSessionOut) -> str:
     if child.kind == "subagent":
-        return _one_line(child.agent_type or "") or f"subagent {_one_line((child.thread or '')[:8])}".rstrip()
+        return one_line(child.agent_type or "") or f"subagent {one_line((child.thread or '')[:8])}".rstrip()
     return f"session {_client(child)}".rstrip()
 
 
@@ -354,7 +355,7 @@ def _child(child: AgentSessionOut) -> str:
     if child.depth is not None and child.depth > 1 and child.parent_id is not None:
         # A subagent another subagent started: named under it (the list is flat).
         parts[0] += f" (under #{child.parent_id})"
-    keys = [_one_line(i.issue_ref) for i in child.issues if i.issue_ref]
+    keys = [one_line(i.issue_ref) for i in child.issues if i.issue_ref]
     if keys:
         parts[0] += " on " + ", ".join(keys[:2]) + (f" (+{len(keys) - 2})" if len(keys) > 2 else "")
     if child.agent_time is not None:
@@ -377,7 +378,7 @@ def _project_text(project_key: str, total: int, offset: int, items: list[AgentSe
         lines += ["", _head(item), "  " + _figures(item)]
         keys: list[str] = []
         for member in (item, *item.children):
-            keys += [ref for i in member.issues if (ref := _one_line(i.issue_ref or "")) and ref not in keys]
+            keys += [ref for i in member.issues if (ref := one_line(i.issue_ref or "")) and ref not in keys]
         if keys:
             lines.append("  Issues: " + _named(keys))
         if item.child_count:
@@ -391,7 +392,7 @@ def _member(member: IssueAgentMemberOut) -> str:
     if member.kind == "main":
         parts = ["main"]
     elif member.kind == "subagent":
-        parts = [_one_line(member.agent_type or "") or f"subagent {_one_line((member.thread or '')[:8])}".rstrip()]
+        parts = [one_line(member.agent_type or "") or f"subagent {one_line((member.thread or '')[:8])}".rstrip()]
     else:
         parts = [f"session #{member.id}"]
     if member.thread_seconds is not None:
@@ -415,7 +416,7 @@ def _member(member: IssueAgentMemberOut) -> str:
 def _issue_text(issue_key: str, total: int, offset: int, blocks: list[IssueAgentSessionOut]) -> str:
     lines = [_header(f"on {issue_key}", total, offset, len(blocks))]
     for block in blocks:
-        head = [f"#{block.session_id} {_one_line(block.user_login)}"]
+        head = [f"#{block.session_id} {one_line(block.user_login)}"]
         if block.stub:
             head.append("parent session (outline only)")
         else:

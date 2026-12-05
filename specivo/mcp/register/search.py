@@ -9,9 +9,11 @@ from pydantic import Field
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.search import _search
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_search"],
     summary=(
         "Search issues, comments and wiki pages (hybrid full-text + semantic by default). An issue key such as ACME-42 "

@@ -52,8 +52,9 @@ from specivo.conversations.schemas.transcript_review import (
     TranscriptChangeOut,
 )
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError, PermissionDeniedError, ValidationError
-from specivo.mcp.tools._common import MeetingRef, _log_tool, _one_line
-from specivo.mcp.tools.meeting_common import content_block, open_meeting, passage_line, validated
+from specivo.mcp.tools._common import MeetingRef, _log_tool
+from specivo.mcp.tools.meeting_common import open_meeting, passage_line, validated
+from specivo.mcp.untrusted import content_block, one_line
 from specivo.models.lookups import Tracker
 from specivo.models.meeting import TRANSCRIPT_VERIFIED, Meeting
 from specivo.models.passage_link import LINK_TYPES
@@ -143,9 +144,7 @@ def unregister_outcome(op: str) -> None:
 
 def _check_op(op: str, ops: tuple[str, ...]) -> None:
     if op not in ops:
-        raise ValidationError(
-            message=f"Invalid op '{_one_line(op)[:40]}'. Must be one of: {', '.join(ops)}", field="op"
-        )
+        raise ValidationError(message=f"Invalid op '{one_line(op)[:40]}'. Must be one of: {', '.join(ops)}", field="op")
 
 
 async def _audit(session: AsyncSession, user: User, tool: str, target: _Target, op: str, **extra: Any) -> None:
@@ -173,7 +172,7 @@ def _change_text(head: str, out: TranscriptChangeOut, was_verified: bool) -> str
     return "\n".join(
         [
             head,
-            *content_block(passage_line(p) for p in out.passages),
+            *content_block((passage_line(p) for p in out.passages), "passages"),
             *([f"lock_version: {versions}"] if versions else []),
             _status_line(was_verified, out.transcript_status),
         ]
@@ -346,7 +345,7 @@ async def _edit_passage(
 def _link_line(out: PassageLinkOut) -> str:
     """``Link #12: p3-p5 -> ACME-41 "Subject" (discussed)``."""
     passages = f"p{out.passage_number}" + (f"-p{out.end_number}" if out.end_number else "")
-    return f'Link #{out.id}: {passages} -> {out.target_ref} "{_one_line(out.target_title)}" ({out.link_type})'
+    return f'Link #{out.id}: {passages} -> {out.target_ref} "{one_line(out.target_title)}" ({out.link_type})'
 
 
 async def _link_out(session: AsyncSession, link: Any, user: User) -> PassageLinkOut:
@@ -378,7 +377,7 @@ async def _tracker_id(session: AsyncSession, tracker: str | None) -> int:
     ids = list(await session.scalars(select(Tracker.id).where(func.lower(Tracker.name) == value.lower())))
     if len(ids) != 1:
         raise ValidationError(
-            message=f"Unknown tracker '{_one_line(value)[:40]}'; see specivo_list_lookups", field="tracker"
+            message=f"Unknown tracker '{one_line(value)[:40]}'; see specivo_list_lookups", field="tracker"
         )
     return int(ids[0])
 
@@ -397,9 +396,7 @@ async def _assignee_id(session: AsyncSession, user: User, assignee: str | None) 
             return found.pop()
         return (await meeting_participants.user_ids_by_login(session, user, [value]))[0]
     except ValidationError:
-        raise ValidationError(
-            message=f"Unknown user '{_one_line(value)[:40]}' for assignee", field="assignee"
-        ) from None
+        raise ValidationError(message=f"Unknown user '{one_line(value)[:40]}' for assignee", field="assignee") from None
 
 
 async def _link(session: AsyncSession, user: User, target: _Target, data: PassageLinkIn) -> tuple[str, str]:
@@ -419,7 +416,7 @@ async def _link(session: AsyncSession, user: User, target: _Target, data: Passag
     except AppError as exc:
         if exc.code != CODE_LINK_EXISTS:
             raise
-        already = f"p{target.number} of {target.ref.text} is already linked to {_one_line(to)[:80]} ({body.link_type})"
+        already = f"p{target.number} of {target.ref.text} is already linked to {one_line(to)[:80]} ({body.link_type})"
         return "already_linked", f"{already}; nothing was changed."
     out = await _link_out(session, link, user)
     return "linked", f"Linked p{target.number} of {target.ref.text}.\n{_link_line(out)}"
@@ -432,8 +429,8 @@ async def _unlink(session: AsyncSession, user: User, target: _Target, data: Pass
     removed = await _links.unlink_target(session, target.meeting, target.number, to, user, data.link_type)
     where = f"p{target.number} of {target.ref.text}"
     if not removed:
-        return "not_linked", f"{where} was not linked to {_one_line(to)[:80]}; nothing was changed."
-    return "unlinked", f"Removed {removed} link{'s' if removed != 1 else ''} of {where} to {_one_line(to)[:80]}."
+        return "not_linked", f"{where} was not linked to {one_line(to)[:80]}; nothing was changed."
+    return "unlinked", f"Removed {removed} link{'s' if removed != 1 else ''} of {where} to {one_line(to)[:80]}."
 
 
 async def _create_issue(session: AsyncSession, user: User, target: _Target, data: PassageLinkIn) -> tuple[str, str]:
@@ -512,6 +509,6 @@ async def _link_passage(
     outcome, _sep, created = outcome.partition(":")
     extra: dict[str, Any] = {"outcome": outcome, **({"created": created} if created else {})}
     if data.target_ref and op in ("link", "unlink"):
-        extra["target_ref"] = _one_line(data.target_ref.strip())[:300]
+        extra["target_ref"] = one_line(data.target_ref.strip())[:300]
     await _audit(session, user, "link_passage", target, op, **extra)
     return answer

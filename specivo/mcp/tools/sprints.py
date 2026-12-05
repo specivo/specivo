@@ -14,6 +14,7 @@ from specivo.core.exceptions import (
 )
 from specivo.mcp.tools._common import _get_project, _issue_svc, _log_tool, _require_permission, _sprint_svc
 from specivo.mcp.tools.issue_listing import issue_listing_lines
+from specivo.mcp.untrusted import one_line
 from specivo.models.user import User
 from specivo.schemas.sprint import SprintCreate, SprintUpdate
 from specivo.services import agent_write_guard
@@ -37,7 +38,7 @@ async def _list_sprints(session: AsyncSession, user: User, project_key: str) -> 
         snap = velocity.get(s.id)
         if snap:
             vel = f" | velocity: {snap['completed_issues']} completed"
-        lines.append(f"  [{s.id}] {s.name} ({s.status}){dates}{vel}")
+        lines.append(f"  [{s.id}] {one_line(s.name)} ({s.status}){dates}{vel}")
     if not sprints:
         lines.append("  (none)")
     await _log_tool(
@@ -74,7 +75,7 @@ async def _create_sprint(
         {"project_key": project_key, "name": name, "sprint_id": sprint.id},
         project_id=project.id,
     )
-    return f"Created sprint '{sprint.name}' (ID: {sprint.id}) in {project.key}. Status: {sprint.status}"
+    return f"Created sprint '{one_line(sprint.name)}' (ID: {sprint.id}) in {project.key}. Status: {sprint.status}"
 
 
 async def _update_sprint(
@@ -104,7 +105,7 @@ async def _update_sprint(
         {"project_key": project_key, "sprint_id": sprint_id},
         project_id=project.id,
     )
-    return f"Updated sprint '{sprint.name}' (ID: {sprint.id}). Status: {sprint.status}"
+    return f"Updated sprint '{one_line(sprint.name)}' (ID: {sprint.id}). Status: {sprint.status}"
 
 
 async def _start_sprint(
@@ -129,7 +130,9 @@ async def _start_sprint(
         {"project_key": project_key, "sprint_id": sprint_id},
         project_id=project.id,
     )
-    return f"Started sprint '{sprint.name}' (ID: {sprint.id}). Status: active, start_date: {sprint.start_date}"
+    return (
+        f"Started sprint '{one_line(sprint.name)}' (ID: {sprint.id}). Status: active, start_date: {sprint.start_date}"
+    )
 
 
 async def _complete_sprint(
@@ -157,7 +160,7 @@ async def _complete_sprint(
         project_id=project.id,
     )
     return (
-        f"Completed sprint '{sprint.name}' (ID: {sprint.id}).\n"
+        f"Completed sprint '{one_line(sprint.name)}' (ID: {sprint.id}).\n"
         f"Total issues: {vel.get('total_issues', '?')}, "
         f"Completed: {vel.get('completed_issues', '?')}"
     )
@@ -229,9 +232,8 @@ async def _list_sprint_issues(
         )
         result = await session.execute(stmt)
         issues = list(result.scalars().all())
-        header = (
-            f'Issues in Sprint {sprint.id} "{sprint.name}" ({total} total, showing {offset}..{offset + len(issues)}):'
-        )
+        shown = f"showing {offset}..{offset + len(issues)}"
+        header = f'Issues in Sprint {sprint.id} "{one_line(sprint.name)}" ({total} total, {shown}):'
 
     lines = [header]
     lines.extend(

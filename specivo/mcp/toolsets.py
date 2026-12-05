@@ -30,6 +30,11 @@ carries the parameter too (``specivo.mcp.mount``).
 The selection is static per connection: ``tools/list`` is filtered, and a
 ``tools/call`` of a tool outside the selection answers a tool error naming
 the toolset to add. ``notifications/tools/list_changed`` is never sent.
+
+**Filters.** :func:`read_only` keeps the tools whose ``readOnlyHint`` is true
+(``specivo.mcp.annotations``, where every tool is classified), so a read-only
+toolset is a filter over others, for example
+``read_only(tools_in({CORE, MEETINGS}))``, not a second list to keep in step.
 """
 
 from __future__ import annotations
@@ -40,6 +45,8 @@ from typing import TYPE_CHECKING, Any
 
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS, CallToolResult, TextContent
+
+from specivo.mcp.annotations import TOOL_ANNOTATIONS
 
 if TYPE_CHECKING:
     from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
@@ -222,6 +229,17 @@ def toolset_of(tool: str) -> str | None:
 def tools_in(toolsets: Iterable[str]) -> frozenset[str]:
     """The names of the tools in *toolsets*."""
     return frozenset(tool for name in toolsets for tool in TOOLSETS.get(name, ()))
+
+
+def read_only(tools: Iterable[str]) -> frozenset[str]:
+    """The tools of *tools* that never change state (``readOnlyHint: true``).
+
+    A tool with no entry in the annotation table counts as a write: a client
+    treats a missing hint the same way.
+    """
+    return frozenset(
+        tool for tool in tools if (hints := TOOL_ANNOTATIONS.get(tool)) is not None and hints.read_only_hint is True
+    )
 
 
 def is_tool_enabled(tool: str, toolsets: frozenset[str]) -> bool:

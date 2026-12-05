@@ -17,9 +17,11 @@ from specivo.mcp.tools.recurring import (
     _take_over_recurring_pattern,
     _update_recurring_pattern,
 )
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_recurring_patterns"],
     summary=(
         "List a project's recurring task patterns with rule, anchor mode and next occurrence; pattern IDs for the other"
@@ -39,6 +41,7 @@ async def specivo_list_recurring_patterns(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_create_recurring_pattern"],
     summary=(
         "Create a recurring task pattern that generates issues on a schedule. Needs manage_recurring_tasks. Choose "
@@ -198,6 +201,7 @@ async def specivo_create_recurring_pattern(  # noqa: PLR0913
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_update_recurring_pattern"],
     summary=(
         "Update a recurring pattern (pattern_id from specivo_list_recurring_patterns); only future occurrences change. "
@@ -262,6 +266,7 @@ async def specivo_update_recurring_pattern(  # noqa: PLR0913
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_take_over_recurring_pattern"],
     summary="Become a recurring pattern's author (its author left); its next issues are yours. Needs add_issues.",
 )
@@ -285,6 +290,7 @@ async def specivo_take_over_recurring_pattern(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_delete_recurring_pattern"],
     summary="Destructive: delete a recurring pattern; issues it generated stay. Needs manage_recurring_tasks.",
 )
@@ -302,6 +308,7 @@ async def specivo_delete_recurring_pattern(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_skip_recurrence_occurrence"],
     summary=(
         "Skip one occurrence of a recurring pattern (occurrence_at from specivo_list_recurrence_occurrences); an "
@@ -335,6 +342,7 @@ async def specivo_skip_recurrence_occurrence(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_recurrence_occurrences"],
     summary="Preview the upcoming occurrences of a recurring pattern (without generating issues) and its latest skips.",
     params={

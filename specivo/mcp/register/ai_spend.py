@@ -12,9 +12,11 @@ from specivo.mcp.ai_spend_budget_tools import _ai_spend_budgets
 from specivo.mcp.ai_subscription_tools import SubscriptionPeriod, _ai_subscriptions
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
+from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_ai_subscriptions"],
     summary=(
         "Your flat-rate AI subscriptions (seats): op list, presets (plan keys and prices), add (periods), update, end, "
@@ -139,6 +141,7 @@ async def specivo_ai_subscriptions(  # noqa: PLR0913
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_ai_billing_accounts"],
     summary=(
         "AI billing accounts (gateway, subscription, api_key, local) and who pays (employer or employee): op list, "
@@ -222,6 +225,7 @@ async def specivo_ai_billing_accounts(  # noqa: PLR0913
 
 
 @mcp.tool(
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_ai_reimbursement_claims"],
     summary=(
         "Monthly AI reimbursement claims for self-paid usage in company projects: op list, get, create (month YYYY-MM, "
@@ -284,6 +288,7 @@ async def specivo_ai_reimbursement_claims(
 
 
 @mcp.tool(
+    user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_ai_spend_budgets"],
     summary=(
         "Monthly AI spend budgets on a billing account or a payer, alerting at thresholds (default [80, 100]): op list,"
