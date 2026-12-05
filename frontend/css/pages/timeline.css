@@ -93,7 +93,8 @@
 /* The table under the chart. */
 .sp-tl-h2 { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-lg, 1.1rem); }
 .sp-tl-count { font-weight: 400; color: var(--sp-text-secondary); }
-.sp-tl-table-wrap { overflow-x: auto; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); }
+/* Positioned, so absolute children (visually hidden marker text) scroll and clip with the table instead of widening the page. */
+.sp-tl-table-wrap { position: relative; overflow-x: auto; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); }
 .sp-tl-table th { color: var(--sp-text-secondary); }
 .sp-tl-table tbody th[scope="row"] { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: var(--sp-font-size-sm); }
 .sp-tl-table td, .sp-tl-table tbody th[scope="row"] { padding: var(--sp-space-sm) var(--sp-space-md); border-bottom: 1px solid var(--sp-border); vertical-align: top; }
