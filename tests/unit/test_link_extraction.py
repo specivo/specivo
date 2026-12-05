@@ -243,15 +243,27 @@ class TestRenderAndStoreAgree:
         ],
     )
     def test_the_rendered_target_is_the_stored_one(self, written):
-        from specivo.services.entity_link_store import wiki_link_row
+        """A reader of every wiki sees the row without ``prefix_project_id``; that row names the rendered page."""
+        from specivo.services.entity_link_store import wiki_link_rows
         from specivo.services.markdown_wiki_links import wiki_link_target
 
         rendered = wiki_link_target(written, "ACME", self.KEYS)
         (found,) = extract_links(f"[[{written}]]")
-        row = wiki_link_row(found, self.IDS["ACME"], self.IDS)
-        assert row is not None
+        rows = [r for r in wiki_link_rows(found, self.IDS["ACME"], self.IDS) if r.prefix_project_id is None]
+        assert len(rows) == 1
         by_id = {1: "ACME", 2: "OPS"}
-        assert (by_id[row.target_project_id], row.target_ref) == rendered
+        assert (by_id[rows[0].target_project_id], rows[0].target_ref) == rendered
+
+    @pytest.mark.parametrize("written", ["OPS:Run Book", "OLD:Run Book", "NOPE:Run Book", "Q3: Plans"])
+    def test_a_reader_of_no_other_wiki_gets_the_own_title(self, written):
+        """Without the key's wiki the page renders the own-wiki title; the row for that reader names it."""
+        from specivo.services.entity_link_store import wiki_link_rows
+        from specivo.services.markdown_wiki_links import wiki_link_target
+
+        rendered = wiki_link_target(written, "ACME", {"ACME": "ACME"})
+        (found,) = extract_links(f"[[{written}]]")
+        rows = [r for r in wiki_link_rows(found, self.IDS["ACME"], self.IDS) if r.target_project_id == 1]
+        assert [(r.target_ref, r.only_if_resolved) for r in rows] == [(rendered[1], True)]
 
     def test_a_rest_that_makes_no_slug_is_no_prefix(self):
         assert extract_links("[[OPS: !!!]]") == [FoundLink("wiki", "ops")]

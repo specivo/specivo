@@ -9,8 +9,9 @@ new ones inserted with origin ``text``. Typed links of the source are never
 touched. The caller (``EntityLinkService.rebuild_source``) holds the source's
 and the projects' advisory locks.
 
-:func:`wiki_link_row` turns a wiki link the parse found into its row: which
-wiki ``[[Page]]``, ``[[KEY:Page]]`` and a ``wiki:KEY/slug`` mention point at.
+:func:`wiki_link_rows` turns a wiki link the parse found into its rows: which
+wiki ``[[Page]]``, ``[[KEY:Page]]`` (both its readings) and a
+``wiki:KEY/slug`` mention point at.
 
 :func:`resolve_issue_keys` is the one resolution of ``KEY-123`` refs to
 issue ids for stored links (text links, the issue-key rule of passage
@@ -49,7 +50,13 @@ SOURCE_COLUMNS = {
     SOURCE_WIKI_PAGE: "source_wiki_page_id",
 }
 # What a rebuild may change on a kept text link: its resolved target and its label.
-_MUTABLE_FIELDS = ("target_issue_id", "target_wiki_page_id", "target_attachment_id", "display_text")
+_MUTABLE_FIELDS = (
+    "target_issue_id",
+    "target_wiki_page_id",
+    "target_attachment_id",
+    "display_text",
+    "prefix_project_id",
+)
 # Refs resolved per query.
 _RESOLVE_BATCH = 100
 
@@ -66,7 +73,9 @@ class TextLinkRow:
     target_issue_id: int | None = None
     target_wiki_page_id: int | None = None
     target_attachment_id: int | None = None
-    # Kept only when its target exists (see ``wiki_link_row``); never stored itself.
+    # The own-wiki reading of ``[[KEY:rest]]``: the project ``KEY`` names (see ``wiki_link_rows``).
+    prefix_project_id: int | None = None
+    # Kept only when its target exists (see ``wiki_link_rows``); never stored itself.
     only_if_resolved: bool = False
 
     @property
@@ -74,34 +83,45 @@ class TextLinkRow:
         return (self.kind, self.target_type, self.target_project_id, self.target_ref)
 
 
-def wiki_link_row(link: FoundLink, own_project_id: int, project_ids: dict[str, int]) -> TextLinkRow | None:
-    """The row of a wiki link the parse found, or None when it names no page.
+def wiki_link_rows(link: FoundLink, own_project_id: int, project_ids: dict[str, int]) -> list[TextLinkRow]:
+    """The rows of a wiki link the parse found; none when it names no page.
 
-    ``[[Page]]`` is a ``wiki_link`` into the text's own wiki; ``[[KEY:Page]]``
-    one into ``KEY``'s wiki when a project has that key, else into the own
-    wiki under the whole text's slug (a title with a colon). A link to a
-    page URL or a ``wiki:KEY/slug`` mention is a ``mention`` of that page.
+    ``[[Page]]`` is a ``wiki_link`` into the text's own wiki. A link to a page
+    URL or a ``wiki:KEY/slug`` mention is a ``mention`` of that page.
 
-    That last reading is kept only when the page exists (``only_if_resolved``):
-    a broken ``[[Word:rest]]`` is not stored, as a key of an unknown project
-    never is. Otherwise a reader could write ``[[GUESS:x]]`` and tell from the
-    graph whether ``GUESS`` is a project they may not see: an unknown key
-    would come back as a broken link of their own wiki, a hidden project's as
-    nothing (left out for them).
+    ``[[KEY:Page]]`` reads two ways, and the page shows each reader one of
+    them: a link into ``KEY``'s wiki to a reader who may read it, else the
+    title ``KEY:Page`` of the own wiki (``wiki_link_keys``), exactly as when no
+    project has the key. So when a project has the key, both rows are stored:
+    the cross-project one, and the own-wiki one carrying that project
+    (``prefix_project_id``), which the reads show only to readers who may not
+    read its wiki. A reader then gets the same graph for a hidden project and
+    for a key no project has.
+
+    The own-wiki reading is kept only when that page exists
+    (``only_if_resolved``): a broken ``[[Word:rest]]`` is not stored, whether
+    ``Word`` names a project or not, since its broken row would otherwise tell
+    the two apart. A plain ``[[Word Rest]]`` to the same slug is stored broken
+    as usual. The own key (``[[ACME:Page]]`` in ACME) has a single reading.
     """
-    if link.project_key is not None:
-        kind, project_id, slug = KIND_MENTION, project_ids.get(link.project_key), link.target
-    elif link.prefixed is not None and link.prefixed[0] in project_ids:
-        kind, project_id, slug = KIND_WIKI_LINK, project_ids[link.prefixed[0]], link.prefixed[1]
-    else:
-        kind, project_id, slug = KIND_WIKI_LINK, own_project_id, link.target
-    if project_id is None or not slug:
-        return None
     label = link.label[:255] if link.label else None
-    row = TextLinkRow(kind, TARGET_WIKI_PAGE, project_id, slug[:255], label)
-    unknown_key = link.prefixed is not None and link.prefixed[0] not in project_ids
-    row.only_if_resolved = link.project_key is None and unknown_key
-    return row
+    if link.project_key is not None:
+        project_id = project_ids.get(link.project_key)
+        if project_id is None or not link.target:
+            return []
+        return [TextLinkRow(KIND_MENTION, TARGET_WIKI_PAGE, project_id, link.target[:255], label)]
+    rows: list[TextLinkRow] = []
+    prefix_id = project_ids.get(link.prefixed[0]) if link.prefixed is not None else None
+    if prefix_id is not None and link.prefixed is not None:
+        rows.append(TextLinkRow(KIND_WIKI_LINK, TARGET_WIKI_PAGE, prefix_id, link.prefixed[1][:255], label))
+        if prefix_id == own_project_id:
+            return rows
+    if link.target:
+        own = TextLinkRow(KIND_WIKI_LINK, TARGET_WIKI_PAGE, own_project_id, link.target[:255], label)
+        own.only_if_resolved = link.prefixed is not None
+        own.prefix_project_id = prefix_id
+        rows.append(own)
+    return rows
 
 
 def _source_column(source_type: str) -> str:
@@ -151,6 +171,7 @@ async def store_text_links(
             target_project_id=r.target_project_id,
             target_ref=r.target_ref,
             display_text=r.display_text,
+            prefix_project_id=r.prefix_project_id,
             origin=ORIGIN_TEXT,
             **{column: source_id},
         )

@@ -75,7 +75,7 @@ from specivo.services.entity_link_nodes import (
     resolve_hub_root,
 )
 from specivo.services.entity_link_store import TextLinkRow as _Row
-from specivo.services.entity_link_store import delete_text_links, resolve_issue_keys, store_text_links, wiki_link_row
+from specivo.services.entity_link_store import delete_text_links, resolve_issue_keys, store_text_links, wiki_link_rows
 from specivo.services.entity_link_types import (
     ATTACHMENT,
     COMMIT,
@@ -433,7 +433,7 @@ class EntityLinkService:
         project_ids = await self._project_ids_by_key(session, _named_keys(found))
 
         def add(row: _Row) -> None:
-            if row.key in rows and rows[row.key].only_if_resolved and not row.only_if_resolved:
+            if row.key in rows and _reach(row) < _reach(rows[row.key]):
                 rows[row.key] = row  # [[Nope Page]] after [[NOPE:Page]]: the plain link is kept broken
             elif row.key not in rows and len(rows) < ENTITY_LINKS_MAX_PER_SOURCE:
                 rows[row.key] = row
@@ -443,7 +443,7 @@ class EntityLinkService:
         try:
             for link in found:
                 if link.kind == "wiki":
-                    if (row := wiki_link_row(link, source.project_id, project_ids)) is not None:
+                    for row in wiki_link_rows(link, source.project_id, project_ids):
                         add(row)
                 elif link.kind == "issue":
                     key = link.target.rpartition("-")[0]
@@ -953,6 +953,7 @@ class EntityLinkService:
                     broken_project_id=link.target_project_id,
                     broken_target_type=link.target_type,
                     identity=("text", link.id),
+                    unless_wiki_of=link.prefix_project_id,
                 )
             )
         return edges
@@ -992,18 +993,23 @@ class EntityLinkService:
                     label=link_label(link),
                     via_journal_id=link.source_journal_id,
                     identity=("text", link.id),
+                    unless_wiki_of=link.prefix_project_id,
                 )
             )
         return edges
 
     # -- wiki graph (GET /projects/{key}/wiki/graph/) -------------------------
 
-    async def get_wiki_graph(self, session: AsyncSession, wiki_id: int) -> dict[str, list[dict[str, Any]]]:
+    async def get_wiki_graph(
+        self, session: AsyncSession, wiki_id: int, reader: User
+    ) -> dict[str, list[dict[str, Any]]]:
         """Return ``[[...]]`` links between the live pages of a wiki as ``{"nodes": [...], "edges": [...]}``.
 
         A link to a page that does not exist, or is in the trash, is broken.
         ``[[KEY:Page]]`` links into another project's wiki are not part of
-        this wiki's graph (``get_links`` shows them, to readers of that wiki).
+        this wiki's graph (``get_links`` shows them, to readers of that wiki);
+        their own-wiki reading is, for a *reader* who may not read ``KEY``'s
+        wiki, who sees that title on the page.
         """
         pages = (
             await session.execute(
@@ -1014,20 +1020,30 @@ class EntityLinkService:
         ).all()
         nodes = [{"id": r.id, "slug": r.slug, "title": r.title} for r in pages]
         live = {r.id for r in pages}
-        rows = await session.execute(
-            select(
-                EntityLink.source_wiki_page_id,
-                EntityLink.target_wiki_page_id,
-                EntityLink.target_ref,
-                EntityLink.display_text,
-            ).where(
-                EntityLink.source_wiki_page_id.in_(live),
-                EntityLink.kind == KIND_WIKI_LINK,
-                EntityLink.target_project_id == select(Wiki.project_id).where(Wiki.id == wiki_id).scalar_subquery(),
+        rows = (
+            await session.execute(
+                select(
+                    EntityLink.source_wiki_page_id,
+                    EntityLink.target_wiki_page_id,
+                    EntityLink.target_ref,
+                    EntityLink.display_text,
+                    EntityLink.prefix_project_id,
+                ).where(
+                    EntityLink.source_wiki_page_id.in_(live),
+                    EntityLink.kind == KIND_WIKI_LINK,
+                    EntityLink.target_project_id == select(Wiki.project_id).where(Wiki.id == wiki_id).scalar_subquery(),
+                )
             )
-        )
+        ).all()
+        # The own-wiki reading of [[KEY:Page]] is left out for a reader of KEY's wiki (they see the cross link).
+        from specivo.services.ref_resolution import readable_wiki_projects
+
+        prefixes = {r.prefix_project_id for r in rows if r.prefix_project_id is not None}
+        readable = await readable_wiki_projects(session, reader, prefixes)
         edges = []
-        for source_id, target_id, slug, label in rows:
+        for source_id, target_id, slug, label, prefix_id in rows:
+            if prefix_id in readable:
+                continue
             target = target_id if target_id in live else None
             edges.append(
                 {
@@ -1046,6 +1062,13 @@ def _named_keys(found: Sequence[FoundLink]) -> set[str]:
     keys = {link.project_key for link in found if link.project_key}
     keys |= {link.prefixed[0] for link in found if link.prefixed}
     return keys | {link.target.rpartition("-")[0] for link in found if link.kind == "issue"}
+
+
+def _reach(row: _Row) -> int:
+    """Of two rows to one target, the one shown to more readers wins (lower): plain, unknown key, prefixed."""
+    if not row.only_if_resolved:
+        return 0
+    return 1 if row.prefix_project_id is None else 2
 
 
 def _kept(row: _Row, owner: NodeKey) -> bool:
@@ -1155,6 +1178,9 @@ class _RawEdge:
     # A repository commit matched from the source issue's ``commits`` metadata: the bare
     # ``commit:<sha12>`` node shown instead when the reader may not see that commit.
     fallback: NodeKey | None = None
+    # The own-wiki reading of ``[[KEY:rest]]``: the project ``KEY`` names. Shown only to a reader
+    # who may not read that project's wiki (the page renders the cross-project link for the others).
+    unless_wiki_of: int | None = None
     # A suggestion rather than a link: a ``similar`` edge, or a ``mentions`` edge below the
     # project's confidence threshold. Read only when suggestions are asked for.
     suggested: bool = False
@@ -1395,7 +1421,10 @@ class _Reader:
         # Attachments, commits and pull requests make the visibility of their containers matter too.
         await self.load(nodes)
         await self.hubs.load(node for node in nodes if node[0] in HUB_TYPES)
-        await self._load_broken_scopes({e.broken_project_id for e in edges if e.broken_ref is not None})
+        await self._load_broken_scopes(
+            {e.broken_project_id for e in edges if e.broken_ref is not None}
+            | {e.unless_wiki_of for e in edges if e.unless_wiki_of is not None}
+        )
         # A hand-entered SHA never reveals a commit the reader could not see otherwise:
         # unless a visible issue links that commit, it stays a bare SHA.
         # Two typed prefixes of one visible commit name the same node: keep one edge.
@@ -1410,13 +1439,17 @@ class _Reader:
                 merged.add((edge.source, edge.target))
             kept.append(edge)
         edges = kept
-        return [
-            e
-            for e in edges
-            if (e.source is None or self.visible(e.source))
+        return [e for e in edges if self._shows(e)]
+
+    def _shows(self, e: _RawEdge) -> bool:
+        """Whether the reader may see *e*, once ``filter`` has loaded what it needs."""
+        if e.unless_wiki_of is not None and e.unless_wiki_of in self._wiki_projects:
+            return False  # the own-wiki reading of [[KEY:Page]]: this reader sees the link into KEY's wiki
+        return (
+            (e.source is None or self.visible(e.source))
             and (e.target is not None and self.visible(e.target) or e.target is None and self._broken_visible(e))
             and (e.via_journal_id is None or self._journals.get(e.via_journal_id, False))
-        ]
+        )
 
     def _broken_visible(self, edge: _RawEdge) -> bool:
         """Whether a link to a missing target may be shown: only where the reader could see the target.
