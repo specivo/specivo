@@ -39,6 +39,11 @@
 .search-result.result-type-wiki { border-left: 3px solid var(--sp-success); }
 .search-result.result-type-comment { border-left: 3px solid var(--sp-info); }
 .search-result.result-type-attachment { border-left: 3px solid var(--sp-text-muted); }
+.search-result.result-type-decision { border-left: 3px solid var(--sp-chart-7, #DB2777); }
+.sp-search-decision-status { padding: 1px 6px; border-radius: 4px; background: var(--sp-bg-input); color: var(--sp-text-secondary); }
+.sp-search-decision-status--accepted { background: var(--sp-success-subtle); color: var(--sp-success); }
+.sp-search-decision-status--superseded,
+.sp-search-decision-status--rejected { text-decoration: line-through; }
 .result-header { display: flex; align-items: center; gap: var(--sp-space-sm); margin-bottom: var(--sp-space-xs); }
 .result-type-icon { width: 18px; height: 18px; color: #a09880; flex-shrink: 0; }
 .result-title { font-size: var(--sp-font-size-md); font-weight: 600; color: var(--sp-accent); text-decoration: none; }

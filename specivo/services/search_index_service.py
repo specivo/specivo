@@ -1,6 +1,6 @@
 """Keep the search index in step with content, inside the writing transaction.
 
-Every issue, wiki page, comment and attachment has a ``search_sources`` row and
+Every issue, wiki page, comment, attachment and decision has a ``search_sources`` row and
 one or more ``search_chunks`` rows. Chunks need no embedding model: the
 ``trg_search_chunks_search_vector`` trigger fills their full-text vector, so a
 chunk is keyword-searchable as soon as its transaction commits. Embeddings are
@@ -10,8 +10,8 @@ The chunks are written from SQLAlchemy session events rather than from each
 service, because every surface (web, REST, MCP, recurring generation, issue
 move, git commit refs) changes content through ORM objects:
 
-* ``after_flush`` looks at the issues, journals, wiki pages, wiki contents and
-  attachments the flush wrote, re-reads each affected source from the database
+* ``after_flush`` looks at the issues, journals, wiki pages, wiki contents,
+  attachments and decisions the flush wrote (``_TRACKED``), re-reads each affected source from the database
   and writes, replaces or deletes its chunks on the same connection. Unchanged
   chunk text is left alone, so its embeddings survive.
 * ``after_commit`` of the outermost transaction (not a released savepoint)
@@ -43,6 +43,7 @@ from sqlalchemy.orm import Session
 from specivo.core.config import get_settings
 from specivo.core.constants import SEARCH_EMBED_DEBOUNCE_SECONDS
 from specivo.models.attachment import Attachment
+from specivo.models.decision import Decision
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
@@ -67,6 +68,7 @@ _ISSUE = SearchSourceType.ISSUE.value
 _WIKI_PAGE = SearchSourceType.WIKI_PAGE.value
 _JOURNAL = SearchSourceType.JOURNAL.value
 _ATTACHMENT = SearchSourceType.ATTACHMENT.value
+_DECISION = SearchSourceType.DECISION.value
 
 # Attributes whose change alters a source's chunks. A journal's is_private flag
 # is not here on purpose: search reads it live from ``journals``.
@@ -74,6 +76,7 @@ _ISSUE_ATTRS = ("subject", "description")
 _JOURNAL_ATTRS = ("notes", "user_id", "api_key_id", "issue_id")
 _WIKI_PAGE_ATTRS = ("title", "deleted_at", "wiki_id")
 _ATTACHMENT_ATTRS = ("filename", "description", "file_metadata", "container_type", "container_id")
+_DECISION_ATTRS = ("title", "statement", "rationale", "project_id")
 
 _chunking = ChunkingService()
 _sources = cast(Table, SearchSource.__table__)
@@ -115,73 +118,97 @@ def _comment_excluded(api_key_id: int | None, is_service_account: bool | None) -
     return bool(settings.search_exclude_bot_comments and (api_key_id is not None or is_service_account))
 
 
-def load_source_chunks(conn: Connection, source_type: str, entity_id: int) -> tuple[int, list[str]] | None:  # noqa: PLR0911
+def _issue_chunks(conn: Connection, entity_id: int) -> tuple[int, list[str]] | None:
+    row = conn.execute(select(Issue.project_id, Issue.subject, Issue.description).where(Issue.id == entity_id)).first()
+    if row is None:
+        return None
+    return row.project_id, _chunking.chunk_issue(row.subject, row.description)
+
+
+def _wiki_page_chunks(conn: Connection, entity_id: int) -> tuple[int, list[str]] | None:
+    page = conn.execute(
+        select(WikiPage.title, WikiPage.deleted_at, Wiki.project_id)
+        .join(Wiki, Wiki.id == WikiPage.wiki_id)
+        .where(WikiPage.id == entity_id)
+    ).first()
+    if page is None or page.deleted_at is not None:
+        return None
+    text = conn.execute(
+        select(WikiContent.text).where(WikiContent.page_id == entity_id).order_by(WikiContent.version.desc()).limit(1)
+    ).scalar_one_or_none()
+    return page.project_id, _chunking.chunk_wiki_page(page.title, text or "")
+
+
+def _journal_chunks(conn: Connection, entity_id: int) -> tuple[int, list[str]] | None:
+    note = conn.execute(
+        select(Journal.notes, Journal.api_key_id, Issue.project_id, User.is_service_account)
+        .join(Issue, Issue.id == Journal.issue_id)
+        .outerjoin(User, User.id == Journal.user_id)
+        .where(Journal.id == entity_id)
+    ).first()
+    if note is None or _comment_excluded(note.api_key_id, note.is_service_account):
+        return None
+    chunks = _chunking.chunk_journal(note.notes)
+    return (note.project_id, chunks) if chunks else None
+
+
+def _attachment_chunks(conn: Connection, entity_id: int) -> tuple[int, list[str]] | None:
+    att = conn.execute(
+        select(
+            Attachment.filename,
+            Attachment.description,
+            Attachment.file_metadata.label("file_metadata"),
+            Attachment.container_type,
+            Attachment.container_id,
+        ).where(Attachment.id == entity_id)
+    ).first()
+    if att is None:
+        return None
+    project_id = _attachment_project_id(conn, att.container_type, att.container_id)
+    if project_id is None:
+        return None
+    meta = att.file_metadata or {}
+    description = att.description
+    ai_description = meta.get("ai_description")
+    if ai_description:
+        description = f"{description}\n\n{ai_description}" if description else ai_description
+    chunks = _chunking.chunk_attachment(att.filename, description, extracted_text=meta.get("extracted_text"))
+    return project_id, chunks
+
+
+def _decision_chunks(conn: Connection, entity_id: int) -> tuple[int, list[str]] | None:
+    """A decision's title, statement and rationale. Its status is read live by search, never indexed."""
+    row = conn.execute(
+        select(Decision.project_id, Decision.title, Decision.statement, Decision.rationale).where(
+            Decision.id == entity_id
+        )
+    ).first()
+    if row is None:
+        return None
+    return row.project_id, _chunking.chunk_decision(row.title, row.statement, row.rationale)
+
+
+#: How each source type reads its chunks.
+_CHUNK_READERS: dict[str, Callable[[Connection, int], tuple[int, list[str]] | None]] = {
+    _ISSUE: _issue_chunks,
+    _WIKI_PAGE: _wiki_page_chunks,
+    _JOURNAL: _journal_chunks,
+    _ATTACHMENT: _attachment_chunks,
+    _DECISION: _decision_chunks,
+}
+
+
+def load_source_chunks(conn: Connection, source_type: str, entity_id: int) -> tuple[int, list[str]] | None:
     """Return ``(project_id, chunks)`` for a source, or None when it must not be indexed.
 
     None covers a deleted entity, a soft-deleted wiki page, a comment the
     comment settings exclude, and an attachment whose container is gone or is
     a wiki page in the trash.
     """
-    if source_type == _ISSUE:
-        row = conn.execute(
-            select(Issue.project_id, Issue.subject, Issue.description).where(Issue.id == entity_id)
-        ).first()
-        if row is None:
-            return None
-        return row.project_id, _chunking.chunk_issue(row.subject, row.description)
-
-    if source_type == _WIKI_PAGE:
-        page = conn.execute(
-            select(WikiPage.title, WikiPage.deleted_at, Wiki.project_id)
-            .join(Wiki, Wiki.id == WikiPage.wiki_id)
-            .where(WikiPage.id == entity_id)
-        ).first()
-        if page is None or page.deleted_at is not None:
-            return None
-        text = conn.execute(
-            select(WikiContent.text)
-            .where(WikiContent.page_id == entity_id)
-            .order_by(WikiContent.version.desc())
-            .limit(1)
-        ).scalar_one_or_none()
-        return page.project_id, _chunking.chunk_wiki_page(page.title, text or "")
-
-    if source_type == _JOURNAL:
-        note = conn.execute(
-            select(Journal.notes, Journal.api_key_id, Issue.project_id, User.is_service_account)
-            .join(Issue, Issue.id == Journal.issue_id)
-            .outerjoin(User, User.id == Journal.user_id)
-            .where(Journal.id == entity_id)
-        ).first()
-        if note is None or _comment_excluded(note.api_key_id, note.is_service_account):
-            return None
-        chunks = _chunking.chunk_journal(note.notes)
-        return (note.project_id, chunks) if chunks else None
-
-    if source_type == _ATTACHMENT:
-        att = conn.execute(
-            select(
-                Attachment.filename,
-                Attachment.description,
-                Attachment.file_metadata.label("file_metadata"),
-                Attachment.container_type,
-                Attachment.container_id,
-            ).where(Attachment.id == entity_id)
-        ).first()
-        if att is None:
-            return None
-        project_id = _attachment_project_id(conn, att.container_type, att.container_id)
-        if project_id is None:
-            return None
-        meta = att.file_metadata or {}
-        description = att.description
-        ai_description = meta.get("ai_description")
-        if ai_description:
-            description = f"{description}\n\n{ai_description}" if description else ai_description
-        chunks = _chunking.chunk_attachment(att.filename, description, extracted_text=meta.get("extracted_text"))
-        return project_id, chunks
-
-    raise ValueError(f"Unknown search source type {source_type!r}")
+    reader = _CHUNK_READERS.get(source_type)
+    if reader is None:
+        raise ValueError(f"Unknown search source type {source_type!r}")
+    return reader(conn, entity_id)
 
 
 # ---------------------------------------------------------------------------
@@ -464,6 +491,7 @@ _TRACKED: dict[type, _Tracked] = {
     WikiContent: _Tracked(_WIKI_PAGE, ("text", "page_id"), entity=attrgetter("page_id")),
     WikiPage: _Tracked(_WIKI_PAGE, _WIKI_PAGE_ATTRS, on_dirty=_page_dirty, on_deleted=_page_deleted),
     Attachment: _Tracked(_ATTACHMENT, _ATTACHMENT_ATTRS),
+    Decision: _Tracked(_DECISION, _DECISION_ATTRS),
 }
 
 

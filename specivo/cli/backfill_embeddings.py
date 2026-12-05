@@ -1,4 +1,4 @@
-"""Rebuild the search index: chunk every issue, wiki page, comment and attachment, then embed the chunks.
+"""Rebuild the search index: chunk every issue, wiki page, comment, attachment and decision, then embed the chunks.
 
 Chunks are what keyword search reads, and they need no model. Embeddings are
 what semantic search reads, and they need the embedding model files in
@@ -7,7 +7,7 @@ and exits 0; ``--require-model`` makes that an error instead.
 
 Each source is brought in line with the database as it is now:
 
-* issues and wiki pages get their chunks rewritten when the text changed;
+* issues, wiki pages and decisions get their chunks rewritten when the text changed;
 * every attachment is indexed (its filename alone is enough), whatever it is
   attached to: an issue, a comment or a wiki page;
 * comments follow the current ``SEARCH_INDEX_COMMENTS``,
@@ -47,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
 from specivo.models.attachment import Attachment
+from specivo.models.decision import Decision
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
@@ -69,12 +70,14 @@ _SOURCE_TYPES = (
     SearchSourceType.WIKI_PAGE.value,
     SearchSourceType.JOURNAL.value,
     SearchSourceType.ATTACHMENT.value,
+    SearchSourceType.DECISION.value,
 )
 _LABELS = {
     SearchSourceType.ISSUE.value: "issues",
     SearchSourceType.WIKI_PAGE.value: "wiki pages",
     SearchSourceType.JOURNAL.value: "comments",
     SearchSourceType.ATTACHMENT.value: "attachments",
+    SearchSourceType.DECISION.value: "decisions",
 }
 
 
@@ -106,6 +109,8 @@ def _candidate_ids(source_type: str) -> Select[Any]:
         entities = select(WikiPage.id.label("id"))
     elif source_type == SearchSourceType.JOURNAL.value:
         entities = select(Journal.id.label("id")).where(Journal.notes.isnot(None), Journal.notes != "")
+    elif source_type == SearchSourceType.DECISION.value:
+        entities = select(Decision.id.label("id"))
     else:
         entities = select(Attachment.id.label("id"))
     indexed = select(SearchSource.entity_id.label("id")).where(SearchSource.source_type == source_type)

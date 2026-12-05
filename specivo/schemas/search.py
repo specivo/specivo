@@ -25,6 +25,7 @@ class SearchResultType(StrEnum):
     WIKI = "wiki"
     COMMENT = "comment"
     ATTACHMENT = "attachment"
+    DECISION = "decision"
 
 
 class SearchSourceType(StrEnum):
@@ -41,6 +42,7 @@ class SearchSourceType(StrEnum):
     WIKI_PAGE = "wiki_page"
     JOURNAL = "journal"
     ATTACHMENT = "attachment"
+    DECISION = "decision"
 
 
 #: Map DB source_type values to canonical display types.
@@ -51,11 +53,17 @@ SOURCE_TYPE_TO_DISPLAY: dict[str, SearchResultType] = {
     SearchSourceType.JOURNAL.value: SearchResultType.COMMENT,
     "comment": SearchResultType.COMMENT,
     SearchSourceType.ATTACHMENT.value: SearchResultType.ATTACHMENT,
+    SearchSourceType.DECISION.value: SearchResultType.DECISION,
 }
 
 
 class SearchResult(BaseModel):
-    """A single search result from issues, wiki pages, or comments."""
+    """A single search result: an issue, a wiki page, a comment, an attachment or a decision.
+
+    A decision's ``title`` is its ref (``decision:ACME/12``), ``subtitle`` its
+    title, and ``status`` its status (``proposed``, ``accepted``,
+    ``superseded`` or ``rejected``), read when the search runs.
+    """
 
     result_type: str
     id: int
@@ -64,6 +72,7 @@ class SearchResult(BaseModel):
     snippet: str | None = None
     score: float
     project_key: str
+    status: str | None = Field(default=None, description="A decision's status; null for the other result types.")
     fts_rank: int | None = None
     sem_rank: int | None = None
     links: LinkGraphOut | None = Field(

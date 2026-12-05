@@ -44,14 +44,16 @@
         ('issues', _('Issues'), tc.get('issues', '')),
         ('wiki', _('Wiki'), tc.get('wiki', '')),
         ('comments', _('Comments'), tc.get('comments', '')),
-        ('attachments', _('Attachments'), tc.get('attachments', ''))
+        ('attachments', _('Attachments'), tc.get('attachments', '')),
+        ('decisions', _('Decisions'), tc.get('decisions', ''))
       ] %}
       {% set tab_icons = {
         'all': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>',
         'issues': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>',
         'wiki': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>',
         'comments': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>',
-        'attachments': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>'
+        'attachments': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>',
+        'decisions': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M5 7h14M5 7l-3 7a4 4 0 006 0L5 7zM19 7l-3 7a4 4 0 006 0l-3-7zM8 21h8"/></svg>'
       } %}
       {% for s_val, s_label, s_count in tab_defs %}
       <button type="button" class="scope-tab{{ ' active' if scope == s_val else '' }}" :disabled="submitting"
@@ -162,6 +164,7 @@
 {% set icon_issue = '<svg class="result-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>' %}
 {% set icon_wiki = '<svg class="result-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>' %}
 {% set icon_comment = '<svg class="result-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>' %}
+{% set icon_decision = '<svg class="result-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M5 7h14M5 7l-3 7a4 4 0 006 0L5 7zM19 7l-3 7a4 4 0 006 0l-3-7zM8 21h8"/></svg>' %}
 {% set icon_attachment = '<svg class="result-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>' %}
 
 {# Pagination. Every parameter goes through urlencode as a (name, value) pair,
@@ -187,6 +190,8 @@
     {% set border_class = 'search-result result-type-comment' %}
   {% elif r.result_type == 'attachment' %}
     {% set border_class = 'search-result result-type-attachment' %}
+  {% elif r.result_type == 'decision' %}
+    {% set border_class = 'search-result result-type-decision' %}
   {% else %}
     {% set border_class = 'search-result' %}
   {% endif %}
@@ -255,6 +260,19 @@
       <span>{% trans %}Attachment{% endtrans %}</span>
     </div>
 
+    {# --- Decision result: its ref (title), its title (subtitle) and its status --- #}
+    {% elif r.result_type == 'decision' %}
+    {% set number = r.title.rsplit('/', 1)[-1] %}
+    <div class="result-header">
+      {{ icon_decision | safe }}
+      <a class="result-title" href="{{ base }}/projects/{{ r.project_key }}/decisions/{{ number }}/">{{ r.subtitle or r.title }}</a>
+    </div>
+    <div class="result-subtitle">
+      <span class="project-key">{{ r.project_key }}</span>
+      <span>{% trans number=number %}Decision %(number)s{% endtrans %}</span>
+      {% if r.status %}<span class="sp-search-decision-status sp-search-decision-status--{{ r.status }}" data-testid="decision-status">{{ {'proposed': _('Proposed'), 'accepted': _('Accepted'), 'superseded': _('Superseded'), 'rejected': _('Rejected')}.get(r.status, r.status) }}</span>{% endif %}
+    </div>
+
     {# --- Fallback for unknown result types --- #}
     {% else %}
     <div class="result-header">
@@ -300,7 +318,7 @@
 
 {% else %}
 <div class="card search-empty">
-  {% trans %}Enter a search query to find issues, wiki pages, and comments.{% endtrans %}
+  {% trans %}Enter a search query to find issues, wiki pages, comments and decisions.{% endtrans %}
 </div>
 {% endif %}
 {% endblock %}

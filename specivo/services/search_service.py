@@ -47,7 +47,7 @@ from specivo.schemas.search import (
     SearchSourceType,
 )
 from specivo.search import vectors
-from specivo.services import issue_ownership
+from specivo.services import issue_ownership, search_decisions
 from specivo.services.api_key_scope import acts_as_admin, scope_project_ids
 from specivo.services.permission_service import Permission
 from specivo.services.search_module_gate import WIKI_GATE
@@ -71,11 +71,12 @@ logger = logging.getLogger(__name__)
 
 # Which branches of the semantic query each search scope keeps.
 _SEMANTIC_SCOPES: dict[str, frozenset[str]] = {
-    "all": frozenset({"issue", "wiki", "comment", "att"}),
+    "all": frozenset({"issue", "wiki", "comment", "att", "decision"}),
     "issues": frozenset({"issue"}),
     "wiki": frozenset({"wiki"}),
     "comments": frozenset({"comment"}),
     "attachments": frozenset({"att"}),
+    "decisions": frozenset({"decision"}),
 }
 
 # ---------------------------------------------------------------------------
@@ -356,6 +357,7 @@ def _empty_type_counts(*, include_all: bool = False) -> dict[str, int]:
         "wiki": 0,
         "comments": 0,
         "attachments": 0,
+        "decisions": 0,
     }
     if include_all:
         counts["all"] = 0
@@ -363,9 +365,9 @@ def _empty_type_counts(*, include_all: bool = False) -> dict[str, int]:
 
 
 #: Keyword-search result types, in the order their parts are joined.
-_FTS_TYPES: tuple[str, ...] = ("issues", "wiki", "comments", "attachments")
+_FTS_TYPES: tuple[str, ...] = ("issues", "wiki", "comments", "attachments", "decisions")
 #: Types that cannot carry tags: left out while a tag filter is on.
-_UNTAGGABLE_TYPES = frozenset({"comments", "attachments"})
+_UNTAGGABLE_TYPES = frozenset({"comments", "attachments", "decisions"})
 
 
 @dataclass
@@ -387,6 +389,8 @@ class _FtsQuery:
     pinned_exclusion: str = ""
     wiki_tag_filter: str = ""
     tags_active: bool = False
+    decision_project_filter: str = ""
+    tsq_d: str = ""
 
 
 def _fts_result(row: Any) -> SearchResult:
@@ -451,7 +455,11 @@ class SearchService:
         (``issue_ownership.own_sql_params``) are there for everyone, admins
         included.
         """
-        gates = {**await WIKI_GATE.params(session), **issue_ownership.own_sql_params(user)}
+        gates = {
+            **await WIKI_GATE.params(session),
+            **await search_decisions.ISSUE_GATE.params(session),
+            **issue_ownership.own_sql_params(user),
+        }
         if acts_as_admin(user):
             return {"current_user_id": user.id, **gates}
 
@@ -991,7 +999,7 @@ class SearchService:
             user: Authenticated user for visibility filtering.
             project_id: Optional single project ID to scope the search.
             project_ids: Optional list of project IDs for multi-project.
-            scope: "all", "issues", or "wiki".
+            scope: "all", "issues", "wiki", "comments", "attachments" or "decisions".
             offset: Pagination offset.
             limit: Pagination limit.
             filters: Optional metadata filters for issues.
@@ -1002,7 +1010,7 @@ class SearchService:
 
         Returns:
             Tuple of (results, total count for current scope, per-type counts dict).
-            The type_counts dict has keys: issues, wiki, comments, attachments, all.
+            The type_counts dict has keys: issues, wiki, comments, attachments, decisions, all.
         """
         # Narrow to the authenticating API key's project limit, if any.
         project_id, project_ids = scope_project_ids(project_id, project_ids)
@@ -1066,6 +1074,7 @@ class SearchService:
 
         result = await session.execute(text(full_sql), params)
         results = [_fts_result(row) for row in result]
+        await search_decisions.fill_statuses(session, results)
         if pinned:
             results = self._rank_pinned_first(pinned[pinned_slice], results)
 
@@ -1089,7 +1098,7 @@ class SearchService:
         filters: SearchFilters | None,
     ) -> _FtsQuery:
         """The SQL fragments every keyword-search part shares; binds the project and issue filter parameters."""
-        project_filters = {"i": "", "w": "", "ci": ""}
+        project_filters = {"i": "", "w": "", "ci": "", "d": ""}
         if project_ids is not None:
             # Multi-project: use IN clause
             project_filters = {alias: f"AND {alias}.project_id = ANY(:project_ids)" for alias in project_filters}
@@ -1110,6 +1119,8 @@ class SearchService:
             tsq_i=parsed.tsquery_from_sql("specivo_fts_config(i.project_id)"),
             tsq_w=parsed.tsquery_from_sql("specivo_fts_config(w.project_id)"),
             tsq_ci=parsed.tsquery_from_sql("specivo_fts_config(ci.project_id)"),
+            decision_project_filter=project_filters["d"],
+            tsq_d=parsed.tsquery_from_sql("specivo_fts_config(d.project_id)"),
         )
 
     def _fts_part(self, q: _FtsQuery, type_name: str, scope: str) -> str | None:
@@ -1123,6 +1134,7 @@ class SearchService:
             "wiki": self._fts_part_wiki,
             "comments": self._fts_part_comment,
             "attachments": self._fts_part_attachment,
+            "decisions": self._fts_part_decision,
         }
         return builders[type_name](q)
 
@@ -1214,6 +1226,11 @@ class SearchService:
         """Attachments: search_chunks of source_type ``attachment`` (the issue project filter, re-aliased)."""
         return self._attachment_fts_sql(q.user, q.issue_project_filter, q.parsed)
 
+    @staticmethod
+    def _fts_part_decision(q: _FtsQuery) -> str:
+        """Decisions: search_chunks of source_type ``decision`` (``search_decisions``)."""
+        return search_decisions.fts_part(q.user, q.tsq_d, q.decision_project_filter)
+
     def _fts_count_parts(self, q: _FtsQuery) -> dict[str, str]:
         """COUNT SQL of every type, whatever the scope, so one query gives the filter tabs their totals."""
         counts = {
@@ -1246,9 +1263,10 @@ class SearchService:
         """,  # noqa: S608
         }
         if q.tags_active:
-            # Comments/attachments cannot carry tags — report zero for their tabs.
+            # Comments, attachments and decisions cannot carry tags — report zero for their tabs.
             counts["comments"] = "SELECT 0 as cnt"
             counts["attachments"] = "SELECT 0 as cnt"
+            counts["decisions"] = "SELECT 0 as cnt"
             return counts
         counts["comments"] = f"""
                 SELECT COUNT(*) as cnt
@@ -1263,6 +1281,7 @@ class SearchService:
                 {q.comment_visibility}
             """  # noqa: S608
         counts["attachments"] = self._attachment_fts_count_sql(q.user, q.issue_project_filter, q.parsed)
+        counts["decisions"] = search_decisions.fts_count(q.user, q.tsq_d, q.decision_project_filter)
         return counts
 
     @staticmethod
@@ -1615,6 +1634,7 @@ class SearchService:
             rows = await self._run_semantic_rounds(session, params, needed, min_similarity, semantic_sql)
 
         results = [_semantic_result(row) for row in rows[ranked_offset:]]
+        await search_decisions.fill_statuses(session, results)
         if pinned:
             results = self._rank_pinned_first(pinned[pinned_slice], results)
 
@@ -1740,12 +1760,11 @@ class SearchService:
         _result_branches = [b for kind, b in (("issue", issue_branch), ("wiki", wiki_branch)) if kind in in_scope]
         _count_branches = list(_result_branches)
         if not tags_active:
-            _result_branches += [
-                b for kind, b in (("comment", comment_branch), ("att", att_branch)) if kind in in_scope
-            ]
-            _count_branches += [
-                b for kind, b in (("comment", comment_branch), ("att", att_count_branch)) if kind in in_scope
-            ]
+            decision = ("decision", search_decisions.semantic_branch(user))
+            branches = (("comment", comment_branch), ("att", att_branch), decision)
+            counted = (("comment", comment_branch), ("att", att_count_branch), decision)
+            _result_branches += [b for kind, b in branches if kind in in_scope]
+            _count_branches += [b for kind, b in counted if kind in in_scope]
         if not _result_branches:
             return None
         sem_where_or = "(\n                    " + _or_join.join(_result_branches) + "\n                )"
@@ -1900,6 +1919,7 @@ _COUNT_KEY_OF_TYPE: dict[str, str] = {
     SearchResultType.WIKI: "wiki",
     SearchResultType.COMMENT: "comments",
     SearchResultType.ATTACHMENT: "attachments",
+    SearchResultType.DECISION: search_decisions.SCOPE,
 }
 
 
@@ -1971,6 +1991,7 @@ class _Fused:
             project_key=r.project_key,
             fts_rank=self.fts_ranks.get(key),
             sem_rank=self.sem_ranks.get(key),
+            status=r.status,
         )
 
 
@@ -2066,6 +2087,7 @@ def _semantic_ranked_sql(project_filter: str, score_filter: str, sem_where_or: s
                                 WHEN att.container_type = 'WikiPage' THEN att_wp.title
                                 ELSE CAST(att.container_id AS text)
                             END
+                        {search_decisions.SEMANTIC_TITLE}
                         ELSE CAST(ss.entity_id AS text)
                     END as title,
                     CASE
@@ -2077,6 +2099,7 @@ def _semantic_ranked_sql(project_filter: str, score_filter: str, sem_where_or: s
                             left(sc.content, {SEARCH_SNIPPET_MAX_CHARS})
                         WHEN ss.source_type = '{_SST_ATTACHMENT}' THEN
                             att.filename
+                        {search_decisions.SEMANTIC_SUBTITLE}
                         ELSE NULL
                     END as subtitle,
                     left(sc.content, {SEARCH_SNIPPET_MAX_CHARS}) as snippet,
@@ -2090,6 +2113,7 @@ def _semantic_ranked_sql(project_filter: str, score_filter: str, sem_where_or: s
                             cmt_iss.project_key
                         WHEN ss.source_type = '{_SST_ATTACHMENT}' THEN
                             COALESCE(att_iss_p.key, att_wp_p.key)
+                        {search_decisions.SEMANTIC_PROJECT_KEY}
                         ELSE ''
                     END as project_key
                 FROM nearest n
@@ -2107,6 +2131,7 @@ def _semantic_ranked_sql(project_filter: str, score_filter: str, sem_where_or: s
                 LEFT JOIN wiki_pages att_wp ON att.container_type = 'WikiPage' AND att_wp.id = att.container_id
                 LEFT JOIN wikis att_w ON att_w.id = att_wp.wiki_id
                 LEFT JOIN projects att_wp_p ON att_wp_p.id = att_w.project_id
+                {search_decisions.SEMANTIC_JOINS}
                 WHERE 1=1
                 {project_filter}
                 {score_filter}

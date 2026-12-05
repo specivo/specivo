@@ -55,14 +55,8 @@ async def _search(
         )
     elif mode == "semantic":
         results, total = await _search_svc.semantic_search(
-            session, query, user=user, project_id=project_id, limit=limit
+            session, query, user=user, project_id=project_id, limit=limit, scope=scope
         )
-        if scope != "all":
-            scope_map = {"issues": "issue", "wiki": "wiki", "comments": "comment", "attachments": "attachment"}
-            target = scope_map.get(scope)
-            if target:
-                results = [r for r in results if r.result_type == target]
-                total = len(results)
     else:
         results, total, _type_counts = await _search_svc.search(
             session, query, user=user, project_id=project_id, scope=scope, limit=limit
@@ -71,7 +65,8 @@ async def _search(
     context = await expand_hits(session, user, results) if expand else {}
     hits: list[str] = []
     for index, r in enumerate(results):
-        hits.append(f"  [{r.result_type}] {one_line(r.title)}  —  {one_line(r.subtitle)}")
+        status = f" [{one_line(r.status)}]" if r.status else ""
+        hits.append(f"  [{r.result_type}] {one_line(r.title)}  —  {one_line(r.subtitle)}{status}")
         if r.snippet:
             hits.append(f"    {one_line(r.snippet[:SEARCH_SNIPPET_MAX_CHARS])}")
         if index in context:
