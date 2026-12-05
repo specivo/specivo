@@ -181,6 +181,14 @@ project's AI provider found in its issues and pages (see
 [Concept extraction](../projects/index.md#concept-extraction-ai)), and is empty while that is off.
 **Accepted suggestions** are the typed links made from [suggestions](#possibly-related-suggested-links).
 
+On the project's **Graph** page, **From** and **To** keep only the links made between those days
+(both included), and **As of** shows the graph as it was at the start of that day: links made later
+and issues and pages created later are left out, and each issue shows the status it had then. **As
+of** cannot be combined with **From** and **To**: while it is filled, they are turned off. Days are read in your own time zone
+(your profile setting). Links and items removed since are not brought back, so **As of** shows what
+still exists and already existed then. The numbers on the diamonds count all their items, whatever
+the dates.
+
 Click an issue, page, commit or pull request to open it. Click a diamond (a tag, version and so on) to
 add its items to the graph. Drag anywhere on the picture to move it, scroll or pinch to zoom, or use the
 **Zoom in**, **Zoom out** and **Reset the view** buttons over the picture. Hover over an item or a line

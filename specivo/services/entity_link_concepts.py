@@ -36,8 +36,8 @@ from specivo.models.wiki import Wiki, WikiPage
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
 
+    from specivo.services.entity_link_model import LinkNode, NodeKey, _RawEdge
     from specivo.services.entity_link_nodes import HubReader
-    from specivo.services.entity_link_service import LinkNode, NodeKey, _RawEdge
 
 KIND_MENTIONS = "mentions"
 NODE_CONCEPT = "concept"
@@ -78,7 +78,7 @@ def _mentions(columns: Iterable[Any], *, pages: bool) -> Any:
 
 
 def _edge(item: NodeKey, concept_id: int, mention_id: int, confidence: float, passage: str, threshold: float) -> Any:
-    from specivo.services.entity_link_service import _RawEdge
+    from specivo.services.entity_link_model import _RawEdge
 
     return _RawEdge(
         item,
@@ -231,7 +231,7 @@ async def concept_degrees(hubs: HubReader, ids: list[int], wiki_projects: set[in
 
 async def describe_concepts(session: AsyncSession, ids: list[int], keys: dict[int, str]) -> dict[NodeKey, LinkNode]:
     """``concept:KEY/<normalized>`` nodes: the name as title, the kind as status."""
-    from specivo.services.entity_link_service import LinkNode
+    from specivo.services.entity_link_model import LinkNode
 
     out: dict[NodeKey, LinkNode] = {}
     if not ids:

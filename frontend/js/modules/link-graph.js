@@ -10,6 +10,10 @@
    - Every request names the checked kinds; changing a checkbox reloads.
      "Show suggestions" adds include_suggestions=true, which a server without
      suggested links ignores. An edge with ``suggested: true`` is dashed.
+   - The date inputs (data-graph-date, the project page) are sent by their
+     name (since, until, as_of) when filled; "As of" and the From/To pair
+     exclude each other, so filling one disables the other. A refused window
+     (HTTP 422) says so in the status line.
    - Clicking an issue, page, commit or pull request opens it; clicking a hub
      shows its items. The list offers the same with links and buttons.
    - The node count is capped (MAX_NODES) across expansions; a truncated
@@ -185,18 +189,42 @@ function suggestionsOn(el) {
     return Boolean(box && box.checked);
 }
 
+/** The filled, enabled date inputs as ``[name, value]`` pairs. */
+function dateParams(el) {
+    const pairs = [];
+    el.querySelectorAll('[data-graph-date]').forEach((input) => {
+        if (!input.disabled && input.value) pairs.push([input.name, input.value]);
+    });
+    return pairs;
+}
+
+/** "As of" excludes From and To: disable whichever side is not in use. */
+export function syncDates(el) {
+    const inputs = Array.from(el.querySelectorAll('[data-graph-date]'));
+    const asOf = inputs.find((input) => input.name === 'as_of');
+    const range = inputs.filter((input) => input.name !== 'as_of');
+    if (!asOf) return;
+    asOf.disabled = range.some((input) => input.value);
+    range.forEach((input) => { input.disabled = Boolean(asOf.value); });
+}
+
 /** The query of a request for the current controls. */
 export function requestParams(state, extra) {
     const params = new URLSearchParams();
     params.set('kinds', checkedKinds(state.el).join(','));
     if (suggestionsOn(state.el)) params.set('include_suggestions', 'true');
+    dateParams(state.el).forEach(([name, value]) => params.set(name, value));
     Object.keys(extra).forEach((name) => params.set(name, String(extra[name])));
     return params;
 }
 
 async function fetchGraph(url) {
     const response = await spFetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) {
+        const error = new Error(`HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
+    }
     return response.json();
 }
 
@@ -568,9 +596,9 @@ async function load(state) {
         }
         if (ticket !== state.ticket) return;
         showResult(state);
-    } catch (_e) {
+    } catch (e) {
         if (ticket !== state.ticket) return;
-        setStatus(state, state.text.msg('error'), true);
+        setStatus(state, state.text.msg(e && e.status === 422 ? 'dates' : 'error'), true);
     } finally {
         if (ticket === state.ticket) state.el.removeAttribute('aria-busy');
     }
@@ -688,7 +716,9 @@ export function mountLinkGraph(el) {
     el.addEventListener('change', (event) => {
         const target = event.target;
         if (!(target instanceof HTMLInputElement)) return;
-        if (!target.hasAttribute('data-graph-kind') && !target.hasAttribute('data-graph-suggestions')) return;
+        const isDate = target.hasAttribute('data-graph-date');
+        if (!isDate && !target.hasAttribute('data-graph-kind') && !target.hasAttribute('data-graph-suggestions')) return;
+        if (isDate) syncDates(el);
         clearTimeout(state.timer);
         state.timer = setTimeout(() => load(state), 150);
     });

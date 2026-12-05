@@ -29,8 +29,8 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, false, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,6 +43,7 @@ from specivo.core.constants import (
     ENTITY_LINKS_MAX_LIMIT,
     ENTITY_LINKS_MAX_PER_SOURCE,
 )
+from specivo.core.time_window import TimeWindow
 from specivo.models.attachment import Attachment
 from specivo.models.entity_link import (
     KIND_ATTACHMENT_LINK,
@@ -64,6 +65,13 @@ from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
 from specivo.services.api_key_scope import admin_reaches, is_global_admin
+from specivo.services.entity_link_model import (
+    LinkEdge,
+    LinkGraph,
+    LinkNode,
+    NodeKey,
+    _RawEdge,
+)
 from specivo.services.entity_link_nodes import (
     HUB_KIND_OF,
     HUB_KINDS,
@@ -94,6 +102,9 @@ from specivo.services.entity_link_types import (
 )
 from specivo.services.markdown_service import FoundLink, extract_links
 from specivo.services.project_keys import resolve_project_keys
+
+if TYPE_CHECKING:
+    from specivo.services.entity_link_time import EdgeClock
 
 logger = logging.getLogger(__name__)
 
@@ -128,11 +139,6 @@ DEFAULT_KINDS = ALL_KINDS - {KIND_SIMILAR}
 AGENT_DEFAULT_KINDS = DEFAULT_KINDS - {KIND_ATTACHMENT}
 
 DIRECTIONS = ("in", "out", "both")
-
-# (item type, id) for the item types of ``entity_link_types``, or a structured node of
-# ``entity_link_nodes``: ("tag" | "version" | "sprint" | "user", id), ("component" | "metadata",
-# (project id, key, value)) and ("commit", "<sha12>") for a hand-entered commit no repository knows.
-NodeKey = tuple[str, Any]
 
 
 # ---------------------------------------------------------------------------
@@ -581,6 +587,7 @@ class EntityLinkService:
         count_attachments: bool = False,
         reader: _Reader | None = None,
         suggestions: bool = False,
+        window: TimeWindow | None = None,
     ) -> LinkGraph:
         """Return the neighbours of *root* that *user* may see.
 
@@ -614,6 +621,9 @@ class EntityLinkService:
         - ``suggestions``: also keep the ``mentions`` edges below their
           project's confidence threshold (``suggested: true``); the ``similar``
           suggestions follow *kinds* as above.
+        - ``window``: give every edge its time (``at``) and keep, at every
+          hop, only the edges inside the window (``entity_link_time``); with
+          ``as_of``, issue nodes report their status then. None: no times.
         """
         wanted, explicit = _check_read(direction, depth, kinds, default_kinds, hub_root=root[0] in HUB_TYPES)
         if root[0] in HUB_TYPES:
@@ -621,6 +631,8 @@ class EntityLinkService:
         limit = max(1, min(limit, ENTITY_LINKS_MAX_LIMIT))
 
         reader = reader or _Reader(session, user)
+        clock = _clock(session, window, reader)
+        wanted = _kinds_in(wanted, window)
         model_id = None
         if KIND_SIMILAR in wanted:
             from specivo.services.link_suggestion_service import default_model_id
@@ -638,13 +650,15 @@ class EntityLinkService:
                 )
             if not suggestions:
                 raw = [e for e in raw if not e.suggested or e.kind == KIND_SIMILAR]
-            next_frontier = walk.take(await reader.filter(raw), hop, explicit)
+            next_frontier = walk.take(await _in_window(clock, await reader.filter(raw)), hop, explicit)
             # The last frontier is never expanded, so capping it would leave nothing out.
             if hop < depth - 1 and len(next_frontier) > ENTITY_LINKS_MAX_EXPANDED:
                 next_frontier = next_frontier[:ENTITY_LINKS_MAX_EXPANDED]
                 walk.graph.truncated = True
             frontier = next_frontier
         await reader.describe(walk.graph, root, walk.order, count_attachments=count_attachments)
+        walk.graph.truncated |= reader.hubs.capped
+        await _finish(clock, walk.graph)
         return walk.graph
 
     async def get_project_graph(
@@ -656,6 +670,7 @@ class EntityLinkService:
         kinds: Iterable[str] | None = None,
         limit: int = ENTITY_LINKS_DEFAULT_LIMIT,
         default_kinds: frozenset[str] = ALL_KINDS,
+        window: TimeWindow | None = None,
     ) -> LinkGraph:
         """Return the links between the most linked issues and wiki pages of a project that *user* may see.
 
@@ -674,12 +689,17 @@ class EntityLinkService:
         a hidden neighbour is left out with its edge, and hub neighbours are
         leaves with their ``degree`` (they are never expanded here). Edges have
         no ``direction``. ``limit`` caps the nodes, seeds included;
-        ``truncated`` says when more were left out.
+        ``truncated`` says when more were left out. ``window`` works as in
+        :meth:`get_links`; the seeds are then ranked by the links inside it.
         """
         wanted, _explicit = _check_read("out", 1, kinds, default_kinds)
         limit = max(1, min(limit, ENTITY_LINKS_MAX_LIMIT))
         reader = _Reader(session, user)
-        seeds = await self._project_seeds(session, reader, project_id, wanted, min(limit, ENTITY_LINKS_MAX_EXPANDED))
+        clock = _clock(session, window, reader)
+        wanted = _kinds_in(wanted, window)
+        seeds = await self._project_seeds(
+            session, reader, project_id, wanted, min(limit, ENTITY_LINKS_MAX_EXPANDED), window or TimeWindow()
+        )
 
         # A root that is never a node: every seed and neighbour is listed in ``nodes``.
         no_root: NodeKey = ("project", project_id)
@@ -696,33 +716,46 @@ class EntityLinkService:
             raw.extend(
                 await self._raw_edges(session, seed, "out", wanted, hubs=reader.hubs, cap=limit + 1, model_id=model_id)
             )
-        walk.take(await reader.filter(raw), 1, frozenset())
+        walk.take(await _in_window(clock, await reader.filter(raw)), 1, frozenset())
         # A seed none of whose links the reader may see is left out: the graph shows links, not a list.
         linked = {end for edge, _adjacent in walk.graph.raw_edges for end in (edge.source, edge.target)}
         await reader.describe(walk.graph, no_root, [node for node in walk.order if node in linked])
+        await _finish(clock, walk.graph)
         return walk.graph
 
     async def _project_seeds(
-        self, session: AsyncSession, reader: _Reader, project_id: int, wanted: frozenset[str], count: int
+        self,
+        session: AsyncSession,
+        reader: _Reader,
+        project_id: int,
+        wanted: frozenset[str],
+        count: int,
+        window: TimeWindow,
     ) -> list[NodeKey]:
         """The *count* most linked issues and live wiki pages of the project that the reader may see.
 
         Only links between two items of the project that the reader may see
         are counted, so what the reader may not see (a private issue, another
         project, a comment) never decides which items are picked. The seeds
-        come back sorted by type and id, not by their score.
+        come back sorted by type and id, not by their score. With a *window*,
+        only text links and relations made inside it count, and only items
+        that existed at its ``as_of``.
         """
         from specivo.services.issue_service import IssueService
 
         visible = await IssueService().visible_issues_clause(session, reader.user)
-        issue_query = select(Issue.id).where(Issue.project_id == project_id)
+        issue_query = select(Issue.id).where(Issue.project_id == project_id, window.created_clause(Issue.created_at))
         if visible is not None:
             issue_query = issue_query.where(visible)
         issue_ids = issue_query.scalar_subquery()
         page_query = (
             select(WikiPage.id)
             .join(Wiki, Wiki.id == WikiPage.wiki_id)
-            .where(Wiki.project_id == project_id, WikiPage.deleted_at.is_(None))
+            .where(
+                Wiki.project_id == project_id,
+                WikiPage.deleted_at.is_(None),
+                window.created_clause(WikiPage.created_at),
+            )
         )
         if not await reader.hubs.wiki_readable(project_id):
             page_query = page_query.where(false())
@@ -735,6 +768,7 @@ class EntityLinkService:
             # A text link counts for both of its ends when both are visible items of the project.
             both_ends = and_(
                 EntityLink.kind.in_(text_kinds),
+                window.clause(EntityLink.created_at),
                 or_(EntityLink.source_issue_id.in_(issue_ids), EntityLink.source_wiki_page_id.in_(page_ids)),
                 or_(EntityLink.target_issue_id.in_(issue_ids), EntityLink.target_wiki_page_id.in_(page_ids)),
             )
@@ -746,7 +780,11 @@ class EntityLinkService:
             ):
                 parts.append(select(column.label("id")).where(both_ends, column.is_not(None)))
         if KIND_RELATION in wanted:
-            both_issues = and_(IssueRelation.issue_from_id.in_(issue_ids), IssueRelation.issue_to_id.in_(issue_ids))
+            both_issues = and_(
+                IssueRelation.issue_from_id.in_(issue_ids),
+                IssueRelation.issue_to_id.in_(issue_ids),
+                window.clause(IssueRelation.created_at),
+            )
             for column in (IssueRelation.issue_from_id, IssueRelation.issue_to_id):
                 issue_parts.append(select(column.label("id")).where(both_issues))  # noqa: PERF401
         if wanted & {KIND_PARENT, KIND_CHILD}:
@@ -1178,6 +1216,35 @@ def _expands(node: NodeKey, explicit: frozenset[str]) -> bool:
     return node[0] in HUB_TYPES and HUB_KIND_OF[node[0]] in explicit
 
 
+def _clock(session: AsyncSession, window: TimeWindow | None, reader: _Reader) -> EdgeClock | None:
+    """The edge clock of a read with a *window* (``entity_link_time``); None for a read without times.
+
+    Also hands the window to the reader's hub members, so that ``as_of`` reads no member created later.
+    """
+    if window is None:
+        return None
+    from specivo.services.entity_link_time import EdgeClock
+
+    reader.hubs.window = window
+    return EdgeClock(session, window, reader.user)
+
+
+def _kinds_in(wanted: frozenset[str], window: TimeWindow | None) -> frozenset[str]:
+    """The kinds a read with *window* reads: never suggestions ``as_of`` a time (they are no link that existed)."""
+    return wanted - {KIND_SIMILAR} if window is not None and window.as_of is not None else wanted
+
+
+async def _finish(clock: EdgeClock | None, graph: LinkGraph) -> None:
+    """The window and the statuses ``as_of`` of a read with a window (``EdgeClock.finish``)."""
+    if clock is not None:
+        await clock.finish(graph)
+
+
+async def _in_window(clock: EdgeClock | None, edges: list[_RawEdge]) -> list[_RawEdge]:
+    """*edges* (filtered for the reader) stamped with their time and cut to the window, when the read has one."""
+    return edges if clock is None else await clock.keep(edges)
+
+
 class _CapReachedError(Exception):
     """Raised inside ``_resolve`` when a source holds more links than are stored."""
 
@@ -1185,34 +1252,6 @@ class _CapReachedError(Exception):
 # ---------------------------------------------------------------------------
 # Read model
 # ---------------------------------------------------------------------------
-
-
-@dataclass(slots=True)
-class _RawEdge:
-    source: NodeKey | None
-    target: NodeKey | None
-    kind: str
-    label: str | None = None
-    relation_type: str | None = None
-    via_journal_id: int | None = None
-    # For a link whose target does not exist: what it names, of which type, in which project.
-    broken_ref: str | None = None
-    broken_project_id: int | None = None
-    broken_target_type: str | None = None
-    # What the edge stands for, the same from either end: a relation, a text link or a parent/child
-    # pair. None for edges read from one end only (attachments, commits, pull requests).
-    identity: tuple[Any, ...] | None = None
-    # A repository commit matched from the source issue's ``commits`` metadata: the bare
-    # ``commit:<sha12>`` node shown instead when the reader may not see that commit.
-    fallback: NodeKey | None = None
-    # The own-wiki reading of ``[[KEY:rest]]``: the project ``KEY`` names. Shown only to a reader
-    # who may not read that project's wiki (the page renders the cross-project link for the others).
-    unless_wiki_of: int | None = None
-    # A suggestion rather than a link: a ``similar`` edge, or a ``mentions`` edge below the
-    # project's confidence threshold. Read only when suggestions are asked for.
-    suggested: bool = False
-    # For a ``mentions`` edge: the passage of the source that mentions the concept.
-    passage: str | None = None
 
 
 def _first_sighting(seen: set[tuple[Any, ...]], edge: _RawEdge) -> bool:
@@ -1314,91 +1353,6 @@ def _hierarchy_edge(node_type: str, child_id: int, parent_id: int, *, from_child
     if from_child:
         return _RawEdge(child, parent, KIND_PARENT, identity=identity)
     return _RawEdge(parent, child, KIND_CHILD, identity=identity)
-
-
-@dataclass(slots=True)
-class LinkNode:
-    ref: str
-    type: str
-    title: str
-    status: str | None
-    url: str | None
-    project: str | None = None
-    # A hub (tag, component, metadata, version, sprint, user): how many items the reader may see point at it.
-    degree: int | None = None
-    # An issue or wiki page, when asked for: how many files are attached to it.
-    attachments: int | None = None
-
-
-@dataclass(slots=True)
-class LinkEdge:
-    source: str
-    target: str
-    kind: str
-    direction: str | None
-    label: str | None = None
-    relation_type: str | None = None
-    via: str | None = None
-    broken: bool = False
-    # Where the comment a link is written in is shown; for the web page, not the JSON.
-    via_url: str | None = None
-    # A suggested link (kind ``similar``, or a low-confidence ``mentions``), not a link anyone made.
-    suggested: bool = False
-    # For a ``mentions`` edge: the passage that mentions the concept.
-    passage: str | None = None
-
-
-@dataclass(slots=True)
-class LinkGraph:
-    root: LinkNode | None = None
-    nodes: list[LinkNode] = field(default_factory=list)
-    edges: list[LinkEdge] = field(default_factory=list)
-    truncated: bool = False
-    raw_edges: list[tuple[_RawEdge, bool]] = field(default_factory=list)
-    # Node ref -> node key, for the root and every node: lets a caller filter or format by key.
-    keys: dict[str, NodeKey] = field(default_factory=dict)
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "root": _node_dict(self.root) if self.root else None,
-            "nodes": [_node_dict(n) for n in self.nodes],
-            "edges": [_edge_dict(e) for e in self.edges],
-            "truncated": self.truncated,
-        }
-
-
-def _node_dict(node: LinkNode) -> dict[str, Any]:
-    out: dict[str, Any] = {
-        "ref": node.ref,
-        "type": node.type,
-        "title": node.title,
-        "status": node.status,
-        "url": node.url,
-        "project": node.project,
-    }
-    if node.degree is not None:
-        out["degree"] = node.degree
-    if node.attachments is not None:
-        out["attachments"] = node.attachments
-    return out
-
-
-def _edge_dict(edge: LinkEdge) -> dict[str, Any]:
-    out: dict[str, Any] = {
-        "source": edge.source,
-        "target": edge.target,
-        "kind": edge.kind,
-        "direction": edge.direction,
-    }
-    for name in ("label", "relation_type", "via", "passage"):
-        value = getattr(edge, name)
-        if value:
-            out[name] = value
-    if edge.broken:
-        out["broken"] = True
-    if edge.suggested:
-        out["suggested"] = True
-    return out
 
 
 def _target_node(link: EntityLink) -> NodeKey | None:
@@ -1613,6 +1567,7 @@ class _Reader:
                     broken=raw.target is None,
                     suggested=raw.suggested or raw.kind == KIND_SIMILAR,
                     passage=raw.passage,
+                    at=raw.at,
                 )
             )
         graph.raw_edges = []

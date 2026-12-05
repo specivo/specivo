@@ -92,7 +92,7 @@ from specivo.services.entity_link_refs import (
 )
 
 if TYPE_CHECKING:
-    from specivo.services.entity_link_service import LinkNode, NodeKey
+    from specivo.services.entity_link_model import LinkNode, NodeKey
 
 ISSUE = "issue"
 WIKI_PAGE = "wiki_page"
@@ -237,7 +237,7 @@ class IssueType(ItemType):
 
     @override
     async def describe(self, session: AsyncSession, ids: set[Any]) -> dict[NodeKey, LinkNode]:
-        from specivo.services.entity_link_service import LinkNode
+        from specivo.services.entity_link_model import LinkNode
 
         out: dict[NodeKey, LinkNode] = {}
         for issue_id, key, subject, status, project_key in await session.execute(
@@ -331,7 +331,7 @@ class WikiPageType(ItemType):
 
     @override
     async def describe(self, session: AsyncSession, ids: set[Any]) -> dict[NodeKey, LinkNode]:
-        from specivo.services.entity_link_service import LinkNode
+        from specivo.services.entity_link_model import LinkNode
 
         out: dict[NodeKey, LinkNode] = {}
         for page_id, slug, title, project_key in await session.execute(
@@ -408,7 +408,7 @@ class AttachmentType(ItemType):
 
     @override
     async def describe(self, session: AsyncSession, ids: set[Any]) -> dict[NodeKey, LinkNode]:
-        from specivo.services.entity_link_service import LinkNode
+        from specivo.services.entity_link_model import LinkNode
 
         out: dict[NodeKey, LinkNode] = {}
         for attachment_id, filename in await session.execute(
@@ -455,7 +455,7 @@ class CommitType(ItemType):
     @override
     async def describe(self, session: AsyncSession, ids: set[Any]) -> dict[NodeKey, LinkNode]:
         from specivo.models.repository import RepositoryCommit
-        from specivo.services.entity_link_service import LinkNode
+        from specivo.services.entity_link_model import LinkNode
 
         out: dict[NodeKey, LinkNode] = {}
         for commit_id, sha, message, url in await session.execute(
@@ -493,7 +493,7 @@ class PullRequestType(ItemType):
     @override
     async def describe(self, session: AsyncSession, ids: set[Any]) -> dict[NodeKey, LinkNode]:
         from specivo.models.repository import PullRequest
-        from specivo.services.entity_link_service import LinkNode
+        from specivo.services.entity_link_model import LinkNode
 
         out: dict[NodeKey, LinkNode] = {}
         for pr_id, number, title, url, state in await session.execute(
@@ -541,7 +541,7 @@ class MeetingType(ItemType):
 
     @override
     async def describe(self, session: AsyncSession, ids: set[Any]) -> dict[NodeKey, LinkNode]:
-        from specivo.services.entity_link_service import LinkNode
+        from specivo.services.entity_link_model import LinkNode
 
         out: dict[NodeKey, LinkNode] = {}
         for meeting_id, number, title, status, project_key in await session.execute(

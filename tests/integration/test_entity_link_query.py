@@ -18,13 +18,12 @@ from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.models.wiki import WikiPage
 from specivo.services import entity_link_query
+from specivo.services.entity_link_compact import compact_graph, compact_path
 from specivo.services.entity_link_query import (
     BUDGET_EXHAUSTED,
     NO_PATH,
     apply_filter,
     cap_nodes,
-    compact_graph,
-    compact_path,
     expand_hits,
     find_path,
     parse_filter,

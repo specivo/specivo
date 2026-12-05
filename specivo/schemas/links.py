@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from pydantic import BaseModel, Field
+
+from specivo.schemas.time_window import TimeWindowOut
 
 
 class LinkNodeOut(BaseModel):
@@ -39,6 +43,9 @@ class LinkNodeOut(BaseModel):
             "For a tag, component, metadata value, version, sprint, user or concept: the items you may see that "
             "point at it (for a concept, its mentions at or above the confidence threshold)"
         ),
+    )
+    status_as_of: datetime | None = Field(
+        default=None, description="With as_of, on issues: status is the status the issue had at this time"
     )
 
 
@@ -82,6 +89,14 @@ class LinkEdgeOut(BaseModel):
     passage: str | None = Field(
         default=None, description="For mentions: the passage of the issue or page that mentions the concept"
     )
+    at: datetime | None = Field(
+        default=None,
+        description=(
+            "When the edge came into being: a text link when it first appeared in its text; a relation, tag, file, "
+            "commit or pull request when it was added; a version, sprint, assignee or parent when the current "
+            "value was set (else when the issue was created)"
+        ),
+    )
 
 
 class LinkGraphOut(BaseModel):
@@ -91,6 +106,16 @@ class LinkGraphOut(BaseModel):
     nodes: list[LinkNodeOut]
     edges: list[LinkEdgeOut]
     truncated: bool = Field(description="True when the limit left neighbours out")
+    window: TimeWindowOut | None = Field(
+        default=None, description="The time window asked for (since, until or as_of), in UTC; null without one"
+    )
+    as_of_semantics: str | None = Field(
+        default=None,
+        description=(
+            "With as_of: created_before, the graph shows what existed at as_of and still exists; links removed "
+            "since are not brought back"
+        ),
+    )
 
 
 class LinkSuggestionDecisionIn(BaseModel):

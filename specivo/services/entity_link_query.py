@@ -45,13 +45,15 @@ the traversal:
   stay while an edge still joins them to the root or a kept issue; edges to a
   dropped node, and links to missing targets, are dropped.
 
-Compact text (:func:`compact_graph`, :func:`compact_path`)
----------------------------------------------------------
-One line per edge, ``SRC -kind-> DST "title"``, refs as a user types them.
-A node's title (and status, degree, files) is written the first time the node
-appears, right after its ref, so ``ACME-3 "Login fails" [Open] -relation:blocks->
-ACME-1`` reads the same as an outgoing edge. The first line names the root and
-says when the read was truncated.
+Time window
+-----------
+:func:`find_path` with a ``window`` (``entity_link_time``) follows only the
+edges inside it, and with ``as_of`` only items that existed then: the text
+link and relation reads bound their rows in SQL, next to the reader's
+``visible_targets_clause`` and before the row cap, and every edge goes
+through the same clock as a neighbourhood read.
+
+The compact text of a graph or a path is ``entity_link_compact``.
 """
 
 from __future__ import annotations
@@ -70,6 +72,7 @@ from specivo.core.constants import (
     SEARCH_EXPAND_HITS,
     SEARCH_EXPAND_NEIGHBOURS,
 )
+from specivo.core.time_window import TimeWindow
 from specivo.models.entity_link import TARGET_ISSUE, TARGET_WIKI_PAGE, EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -79,6 +82,7 @@ from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.models.wiki import WikiPage
+from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode, NodeKey, _RawEdge
 from specivo.services.entity_link_nodes import (
     COMPONENT_KEY,
     HUB_KIND_OF,
@@ -96,12 +100,10 @@ from specivo.services.entity_link_service import (
     KIND_RELATION,
     STORED_LINK_KINDS,
     EntityLinkService,
-    LinkEdge,
-    LinkGraph,
-    LinkNode,
-    NodeKey,
+    _clock,
+    _finish,
     _hierarchy_edge,
-    _RawEdge,
+    _in_window,
     _Reader,
     _target_node,
     link_label,
@@ -128,9 +130,10 @@ class PathResult:
     edges: list[LinkEdge] | None = None
     reason: str | None = None
     explored: int = 0
+    window: TimeWindow | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        from specivo.services.entity_link_service import _edge_dict, _node_dict
+        from specivo.services.entity_link_model import _edge_dict, _node_dict
 
         path = None
         if self.nodes is not None and self.edges is not None:
@@ -145,6 +148,7 @@ class PathResult:
             "path": path,
             "reason": self.reason,
             "explored": self.explored,
+            **(self.window.echo() if self.window else {}),
         }
 
 
@@ -199,11 +203,14 @@ class _PathSearch:
         goal: NodeKey,
         kinds: frozenset[str],
         hub_kinds: frozenset[str],
+        window: TimeWindow | None = None,
     ) -> None:
         self.session = session
         self.reader = reader
         self.kinds = kinds
         self.hub_kinds = hub_kinds
+        self.window = window or TimeWindow()
+        self.clock = _clock(session, window, reader)
         self.forward = _Side(start)
         self.backward = _Side(goal)
         # Edges to hubs are read for the hubs it steps through, and for a hub at either end, so the
@@ -257,7 +264,7 @@ class _PathSearch:
         frontier_list = side.frontier[:budget]
         self.partial = self.partial or len(frontier_list) < len(side.frontier)
         frontier = set(frontier_list)
-        edges = await self.reader.filter(await self._edges(frontier_list, budget))
+        edges = await _in_window(self.clock, await self.reader.filter(await self._edges(frontier_list, budget)))
         side.level += 1
         found: list[NodeKey] = []
         meets: list[tuple[int, NodeKey]] = []
@@ -285,7 +292,7 @@ class _PathSearch:
 
     async def _edges(self, frontier: Sequence[NodeKey], budget: int) -> list[_RawEdge]:
         """The edges around *frontier*, in a fixed number of queries plus one per hub (at most a few hubs)."""
-        cap = _RowCap(budget + 1, targets=await self._target_clause())
+        cap = _RowCap(budget + 1, targets=await self._target_clause(), window=self.window)
         issues = {n[1] for n in frontier if n[0] == ISSUE}
         pages = {n[1] for n in frontier if n[0] == WIKI_PAGE}
         edges = await item_edges(self.session, issues, pages, self.kinds, cap)
@@ -333,6 +340,8 @@ class _RowCap:
     hit: bool = False
     # For text links: the reader's ``visible_targets_clause``, applied before the limit.
     targets: Any = None
+    # The read's time window: text links and relations made inside it, items that existed at its ``as_of``.
+    window: TimeWindow = field(default_factory=TimeWindow)
 
     def check(self, rows: Sequence[Any]) -> Sequence[Any]:
         self.hit = self.hit or len(rows) >= self.limit
@@ -369,7 +378,10 @@ async def item_edges(
 async def _relations_of(session: AsyncSession, issues: set[int], cap: _RowCap) -> list[_RawEdge]:
     stmt = (
         select(IssueRelation)
-        .where(or_(IssueRelation.issue_from_id.in_(issues), IssueRelation.issue_to_id.in_(issues)))
+        .where(
+            or_(IssueRelation.issue_from_id.in_(issues), IssueRelation.issue_to_id.in_(issues)),
+            cap.window.clause(IssueRelation.created_at),
+        )
         .order_by(IssueRelation.id)
         .limit(cap.limit)
     )
@@ -395,7 +407,10 @@ async def _hierarchy_of(
     model: type[Issue] | type[WikiPage] = Issue if node_type == ISSUE else WikiPage
     stmt = (
         select(model.id, model.parent_id)
-        .where(or_(model.id.in_(ids) & model.parent_id.is_not(None), model.parent_id.in_(ids)))
+        .where(
+            or_(model.id.in_(ids) & model.parent_id.is_not(None), model.parent_id.in_(ids)),
+            cap.window.created_clause(model.created_at),
+        )
         .order_by(model.id)
         .limit(cap.limit)
     )
@@ -431,6 +446,7 @@ async def _text_edges(
             or_(*conditions),
             EntityLink.target_type.in_((TARGET_ISSUE, TARGET_WIKI_PAGE)),
             true() if cap.targets is None else cap.targets,
+            cap.window.clause(EntityLink.created_at),
         )
         .order_by(EntityLink.id)
         .limit(cap.limit)
@@ -470,24 +486,37 @@ def _link_source(link: EntityLink, journal_issue_id: int | None, journal_page_id
 
 
 async def find_path(
-    session: AsyncSession, user: User, start: NodeKey, goal: NodeKey, *, types: Iterable[str] | None = None
+    session: AsyncSession,
+    user: User,
+    start: NodeKey,
+    goal: NodeKey,
+    *,
+    types: Iterable[str] | None = None,
+    window: TimeWindow | None = None,
 ) -> PathResult:
-    """The shortest path from *start* to *goal* over edges *user* may see (both already checked visible)."""
+    """The shortest path from *start* to *goal* over edges *user* may see (both already checked visible).
+
+    With a *window*, only over edges inside it (see "Time window" above).
+    """
     kinds, hub_kinds = path_kinds(types)
     reader = _Reader(session, user)
     await reader.hubs.load([start, goal])
-    search = _PathSearch(session, reader, start, goal, kinds, hub_kinds)
+    search = _PathSearch(session, reader, start, goal, kinds, hub_kinds, window)
     meet, reason = await search.run()
     graph = LinkGraph()
     if meet is None:
         await reader.describe(graph, start, [start, goal])
-        return PathResult(graph.root, _node_for(graph, goal), reason=reason, explored=search.explored)
+        await _finish(search.clock, graph)
+        return PathResult(
+            graph.root, _node_for(graph, goal), reason=reason, explored=search.explored, window=graph.window
+        )
     forward = search.forward.chain(meet)  # meet -> ... -> start
     backward = search.backward.chain(meet)  # meet -> ... -> goal
     nodes = [step[0] for step in reversed(forward)] + [meet] + [step[0] for step in backward]
     edges = [step[1] for step in reversed(forward)] + [step[1] for step in backward]
     graph.raw_edges = [(edge, False) for edge in edges]
     await reader.describe(graph, start, nodes)
+    await _finish(search.clock, graph)
     described = [n for n in (_node_for(graph, key) for key in nodes) if n is not None]
     return PathResult(
         graph.root,
@@ -495,6 +524,7 @@ async def find_path(
         nodes=described,
         edges=graph.edges,
         explored=search.explored,
+        window=graph.window,
     )
 
 
@@ -665,83 +695,6 @@ def cap_nodes(graph: LinkGraph, limit: int) -> LinkGraph:
     graph.edges = [e for e in graph.edges if e.source in kept and (e.broken or e.target in kept)]
     graph.truncated = True
     return graph
-
-
-# ---------------------------------------------------------------------------
-# Compact text
-# ---------------------------------------------------------------------------
-
-
-def _label(node: LinkNode | None, ref: str) -> str:
-    if node is None:
-        return ref
-    text = ref
-    if node.title and node.title != ref and not ref.endswith("/" + node.title):
-        text += ' "' + node.title.replace('"', "'") + '"'
-    if node.status:
-        text += f" [{node.status}]"
-    if node.degree is not None:
-        text += f" (degree {node.degree})"
-    if node.attachments:
-        text += f" (files {node.attachments})"
-    return text
-
-
-class _Writer:
-    """Writes refs, adding a node's title the first time it is named."""
-
-    def __init__(self, nodes: Iterable[LinkNode], shown: Iterable[str] = ()) -> None:
-        self.nodes = {n.ref: n for n in nodes}
-        self.shown = set(shown)
-
-    def node(self, ref: str) -> str:
-        if ref in self.shown:
-            return ref
-        self.shown.add(ref)
-        return _label(self.nodes.get(ref), ref)
-
-    def edge(self, edge: LinkEdge) -> str:
-        kind = f"{edge.kind}:{edge.relation_type}" if edge.relation_type else edge.kind
-        if edge.suggested or edge.kind in ("typed_link", "mentions"):
-            # The score of a suggestion, the type of a typed link, the confidence of a mention.
-            kind = f"{edge.kind}:{edge.label}"
-        source = self.node(edge.source)
-        target = f"{edge.target} (broken)" if edge.broken else self.node(edge.target)
-        line = f"{source} -{kind}-> {target}"
-        if edge.via:
-            line += f" (in {edge.via})"
-        if edge.suggested:
-            line += " (suggested)"
-        return line
-
-
-def compact_edges(graph: LinkGraph) -> list[str]:
-    """One line per edge of *graph*; the root counts as already shown."""
-    writer = _Writer(graph.nodes, [graph.root.ref] if graph.root else [])
-    lines = [writer.edge(e) for e in graph.edges]
-    lines += [_label(n, n.ref) for n in graph.nodes if n.ref not in writer.shown]
-    return lines
-
-
-def compact_graph(graph: LinkGraph) -> str:
-    """The header line (root, counts, truncated) and one line per edge."""
-    root = _label(graph.root, graph.root.ref) if graph.root else "(none)"
-    head = f"root: {root} ({len(graph.nodes)} nodes, {len(graph.edges)} edges"
-    head += ", truncated)" if graph.truncated else ")"
-    return "\n".join([head, *compact_edges(graph)])
-
-
-def compact_path(result: PathResult) -> str:
-    """``path: A -> B, N hops`` and the edges in order, or ``path: none (reason)``."""
-    start = result.root.ref if result.root else "?"
-    goal = result.to.ref if result.to else "?"
-    if result.edges is None or result.nodes is None:
-        return f"path: {start} -> {goal}: none ({result.reason}, {result.explored} nodes explored)"
-    writer = _Writer(result.nodes)
-    head = f"path: {start} -> {goal}, {len(result.edges)} hops"
-    if not result.edges:
-        return "\n".join([head, writer.node(start)])
-    return "\n".join([head, *(writer.edge(e) for e in result.edges)])
 
 
 # ---------------------------------------------------------------------------

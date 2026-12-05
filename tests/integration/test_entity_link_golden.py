@@ -40,7 +40,8 @@ from specivo.models.relation import IssueRelation
 from specivo.models.repository import IssueCommitLink, IssuePullRequestLink, PullRequest, RepositoryCommit
 from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
-from specivo.services.entity_link_query import compact_graph, compact_path, find_path
+from specivo.services.entity_link_compact import compact_graph, compact_path
+from specivo.services.entity_link_query import find_path
 from specivo.services.entity_link_service import AGENT_DEFAULT_KINDS, ITEM_KINDS, resolve_root
 from tests.factories.user import UserFactory
 from tests.fixtures.forge_hooks import make_integration

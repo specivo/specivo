@@ -47,7 +47,7 @@ _TOOL_SUMMARIES: dict[str, str] = {
     "specivo_get_links": (
         "Link graph of an issue, wiki page, tag, version, sprint, component or user: backlinks, links, "
         "relations, members, extracted concepts; depth 1-2 (3 from a hub); to= finds a path; filter=; "
-        "format='compact'; include_suggestions=true adds suggested links"
+        "since/until/as_of date windows; format='compact'; include_suggestions=true adds suggested links"
     ),
     "specivo_link_suggestion": (
         "Accept (as a relation or a typed link) or dismiss a suggested link between two issues or wiki pages"
@@ -240,7 +240,14 @@ Agents get no push: ask when you start or resume a session.
    `path: null` with `reason` = `no_path_within_4_hops` or `budget_exhausted`. It does not pass through
    tags, versions and other structured nodes unless `types` names their kind.
 9. Save tokens with `format="compact"`: one line per edge, `ACME-12 -wiki_link-> wiki:ACME/runbook
-   "Runbook"`, titles written once, after a header line with the root and whether it was truncated.
+   "Runbook" @2026-11-10T08:15Z` (when the link was made, UTC), titles written once, after a header
+   line with the root, whether it was truncated and the date window.
+   Links by date: every edge has `at`. `since` / `until` keep the links made in that period (`until`
+   excluded; a date as `until` means the end of that day); `as_of` shows the graph as it was then: no
+   later links or items, issue `status` as of then with `status_as_of`, no suggestions, and
+   `as_of_semantics: "created_before"` (removed links are not brought back). Dates, and times without
+   an offset, are in your owner's time zone; `as_of` cannot be combined with `since` / `until` or `filter`. The
+   root is always returned; `to=` paths use only links in the window.
 10. Suggested links: `specivo_show_issue` and `specivo_read_wiki` end with `Possibly related (suggested,
    not linked):` -- up to 5 issues or pages of the same project whose content is close to this one
    (cosine score in brackets) and that nothing links yet. They are hints from embeddings, not links:

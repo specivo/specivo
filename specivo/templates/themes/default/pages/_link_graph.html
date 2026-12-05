@@ -8,10 +8,12 @@
    - scope: "item" (an issue or a page: two hops) or "project" (no root, one hop from the most linked items).
    - opened: true when the graph is drawn on load (the project page); otherwise the tab or block that holds
      it sets data-sp-graph-open when it is first opened (modules/link-graph-loader.js), which loads the bundle.
+   - dates: show the From / To / As of date inputs (the project page); the script sends them as since, until
+     and as_of, which the server reads in the reader's time zone.
 
    Every text the script shows is rendered here, translated, in data-msg-* attributes or <template>s: the
    script never builds HTML from strings, and node titles only ever reach the page as text. #}
-{% macro link_graph(endpoint, scope="item", testid="link-graph", opened=false) %}
+{% macro link_graph(endpoint, scope="item", testid="link-graph", opened=false, dates=false) %}
 {% set kinds = [
   ("wiki_link", _("Wiki links"), true),
   ("mention", _("Mentions"), true),
@@ -76,6 +78,7 @@
      data-kind-labels='{{ kind_labels | tojson }}'
      data-msg-loading="{{ _('Loading the graph…') }}"
      data-msg-error="{{ _('The graph could not be loaded.') }}"
+     data-msg-dates="{{ _('Check the dates: From must not be after To.') }}"
      data-msg-empty="{{ _('No links to show. Links appear here when issues, wiki pages and comments link to each other, or when issues are related.') if scope == 'project' else _('No links to show with these filters.') }}"
      data-msg-truncated="{{ _('Not every link is shown: the graph stops at %(count)s items.') }}"
      data-msg-cap="{{ _('The graph is full: open an item to explore from there.') }}"
@@ -96,6 +99,15 @@
       {% endfor %}
     </fieldset>
     <label class="sp-graph-check sp-graph-suggest"><input type="checkbox" data-graph-suggestions data-testid="{{ testid }}-suggestions"> {% trans %}Show suggestions{% endtrans %}</label>
+    {% if dates %}
+    <fieldset class="sp-graph-dates" data-testid="{{ testid }}-dates" aria-describedby="{{ testid }}-dates-hint">
+      <legend class="sp-graph-controls-label">{% trans %}Time{% endtrans %}</legend>
+      <label class="sp-graph-date"><span>{% trans %}From{% endtrans %}</span><input type="date" class="form-control form-control-sm" name="since" data-graph-date data-testid="{{ testid }}-since"></label>
+      <label class="sp-graph-date"><span>{% trans %}To{% endtrans %}</span><input type="date" class="form-control form-control-sm" name="until" data-graph-date data-testid="{{ testid }}-until"></label>
+      <label class="sp-graph-date"><span>{% trans %}As of{% endtrans %}</span><input type="date" class="form-control form-control-sm" name="as_of" data-graph-date data-testid="{{ testid }}-as-of"></label>
+      <p class="sp-graph-dates-hint" id="{{ testid }}-dates-hint">{% trans %}From and To show the links made in that period. As of shows the graph as it was at the start of that day, with the statuses of that day; links removed since are not shown.{% endtrans %}</p>
+    </fieldset>
+    {% endif %}
   </div>
 
   <p class="sp-graph-status" data-graph-status role="status" aria-live="polite">{% trans %}Loading the graph…{% endtrans %}</p>

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.exceptions import ValidationError
+from specivo.core.time_window import SINCE, TimeWindow, parse_time_bound, parse_window
 from specivo.mcp.tools._common import _link_svc, _log_tool
 from specivo.mcp.untrusted import one_line, one_line_strings
 from specivo.models.user import User
@@ -140,6 +141,22 @@ def _agent_json(data: dict[str, Any]) -> str:
     return json.dumps(one_line_strings(data), ensure_ascii=False, indent=1)
 
 
+def _checked_read(
+    user: User, format: str, filter: dict[str, Any] | None, bounds: tuple[str | None, str | None, str | None]
+) -> tuple[dict[str, Any], TimeWindow]:
+    """The parsed filter and time window of a ``specivo_get_links`` call, after checking the format."""
+    from specivo.services.entity_link_query import parse_filter
+
+    if format not in GET_LINKS_FORMATS:
+        raise ValueError(f"format must be one of: {', '.join(GET_LINKS_FORMATS)}")
+    flt = parse_filter(filter)
+    window = parse_window(*bounds, tz=user.timezone)
+    if flt and window.as_of is not None:
+        # The filter matches today's values; the nodes would show those of then.
+        raise ValidationError("filter cannot be combined with as_of", field="filter")
+    return flt, window
+
+
 async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
     session: AsyncSession,
     user: User,
@@ -152,23 +169,18 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
     filter: dict[str, Any] | None = None,
     format: str = "json",
     include_suggestions: bool = False,
+    since: str | None = None,
+    until: str | None = None,
+    as_of: str | None = None,
 ) -> str:
 
     from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
+    from specivo.services.entity_link_compact import compact_graph, compact_path
     from specivo.services.entity_link_concepts import KIND_MENTIONS, NODE_CONCEPT
-    from specivo.services.entity_link_query import (
-        apply_filter,
-        cap_nodes,
-        compact_graph,
-        compact_path,
-        find_path,
-        parse_filter,
-    )
+    from specivo.services.entity_link_query import apply_filter, cap_nodes, find_path
     from specivo.services.entity_link_service import AGENT_DEFAULT_KINDS, KIND_SIMILAR, resolve_root
 
-    if format not in GET_LINKS_FORMATS:
-        raise ValueError(f"format must be one of: {', '.join(GET_LINKS_FORMATS)}")
-    flt = parse_filter(filter)
+    flt, window = _checked_read(user, format, filter, (since, until, as_of))
     root = await resolve_root(session, user, ref, hubs=True)
     event = AuditEvent.WIKI_READ if root[0] == "wiki_page" else AuditEvent.ISSUE_READ
     if to is not None:
@@ -176,7 +188,7 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
             raise ValueError("filter cannot be combined with to=; a path is the shortest one, whatever it passes")
         goal = await resolve_root(session, user, to, hubs=True)
         path_types = [KIND_MENTIONS if t == NODE_CONCEPT else t for t in types] if types else types
-        path = await find_path(session, user, root, goal, types=path_types)
+        path = await find_path(session, user, root, goal, types=path_types, window=window)
         await _log_tool(session, user, event, "get_links", {"ref": ref, "to": to})
         if format == "compact":
             return compact_path(_one_line_in_place(path))
@@ -197,6 +209,7 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
         default_kinds=AGENT_DEFAULT_KINDS,
         count_attachments=True,
         suggestions=include_suggestions,
+        window=window,
     )
     if flt:
         cap_nodes(await apply_filter(session, user, graph, flt), limit)
@@ -232,27 +245,12 @@ async def _link_suggestion(
     return one_line(decision.describe())
 
 
-def _since(text: str | None) -> datetime | None:
-    """An ISO date (the start of that day) or date-time; naive times are UTC. ``ValidationError`` otherwise."""
-    from specivo.core.exceptions import ValidationError
-
-    if text is None or not text.strip():
-        return None
-    try:
-        when = datetime.fromisoformat(text.strip())
-    except ValueError:
-        raise ValidationError(
-            "since is an ISO date or date-time, e.g. 2026-12-01 or 2026-12-01T09:00:00Z", field="since"
-        ) from None
-    return when if when.tzinfo is not None else when.replace(tzinfo=UTC)
-
-
 async def _resolve_refs(session: AsyncSession, user: User, refs: list[str], since: str | None = None) -> str:
     """JSON: per ref, whether *user* may open it now, its page, when it changed and whether after *since*."""
 
     from specivo.services.ref_resolution import resolve_refs
 
-    when = _since(since)
+    when = parse_time_bound(since, field=SINCE, tz=user.timezone)
     answers = await resolve_refs(session, user, refs, when)
     await _log_tool(session, user, AuditEvent.REFS_RESOLVED, "resolve_refs", {"count": len(refs)})
     items = []
