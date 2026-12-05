@@ -175,6 +175,14 @@ msgstr "{actor} сменил(а) статус"
 msgid "{actor} updated the issue"
 msgstr "{actor} обновил(а) задачу"
 
+#: specivo/core/notification_templates.py:112
+#, python-brace-format
+msgid "{actor} rescheduled this and {count} other issue"
+msgid_plural "{actor} rescheduled this and {count} other issues"
+msgstr[0] "{actor} перенёс(ла) сроки этой и ещё {count} задачи"
+msgstr[1] "{actor} перенёс(ла) сроки этой и ещё {count} задач"
+msgstr[2] "{actor} перенёс(ла) сроки этой и ещё {count} задач"
+
 #: specivo/core/notification_templates.py:111
 msgid "System notice"
 msgstr "Системное уведомление"

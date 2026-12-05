@@ -175,6 +175,13 @@ msgstr "{actor} a changé le statut"
 msgid "{actor} updated the issue"
 msgstr "{actor} a modifié le ticket"
 
+#: specivo/core/notification_templates.py:112
+#, python-brace-format
+msgid "{actor} rescheduled this and {count} other issue"
+msgid_plural "{actor} rescheduled this and {count} other issues"
+msgstr[0] "{actor} a replanifié ce ticket et {count} autre"
+msgstr[1] "{actor} a replanifié ce ticket et {count} autres"
+
 #: specivo/core/notification_templates.py:111
 msgid "System notice"
 msgstr "Avis système"

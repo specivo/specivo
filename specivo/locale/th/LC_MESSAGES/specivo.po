@@ -172,6 +172,12 @@ msgstr "{actor} เปลี่ยนสถานะ"
 msgid "{actor} updated the issue"
 msgstr "{actor} อัปเดตงาน"
 
+#: specivo/core/notification_templates.py:112
+#, python-brace-format
+msgid "{actor} rescheduled this and {count} other issue"
+msgid_plural "{actor} rescheduled this and {count} other issues"
+msgstr[0] "{actor} เลื่อนกำหนดการของงานนี้และงานอื่นอีก {count} งาน"
+
 #: specivo/core/notification_templates.py:111
 msgid "System notice"
 msgstr "ประกาศจากระบบ"
