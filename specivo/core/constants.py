@@ -166,6 +166,52 @@ ENTITY_LINKS_PATH_MAX_HOPS = 4
 ENTITY_LINKS_PATH_NODE_BUDGET = 500
 # Hubs (tags, versions, ...) whose members one hop of path finding reads at most.
 ENTITY_LINKS_PATH_MAX_HUBS = 20
+# Context pack (``services/context_pack``): what to read before working on an issue or page.
+# Token budget: default and bounds (tokens are estimated as characters / 4, rounded up).
+CONTEXT_PACK_DEFAULT_BUDGET = 4000
+CONTEXT_PACK_MIN_BUDGET = 500
+CONTEXT_PACK_MAX_BUDGET = 20_000
+# Neighbours each graph read gathers at most: the first hop over every kind, the second over the
+# typed links, decisions and parent/child only. Both reads filter for the reader before the cap.
+CONTEXT_PACK_HOP1_LIMIT = 200
+CONTEXT_PACK_HOP2_LIMIT = 100
+# Items one section lists at most (more are counted in its ``omitted``).
+CONTEXT_PACK_SECTION_MAX_ITEMS = 25
+# Characters of plain text in one excerpt at most.
+CONTEXT_PACK_EXCERPT_CHARS = 480
+# People ranked for the people section at most.
+CONTEXT_PACK_PEOPLE_MAX = 10
+# kind_weight of the ranking, by the edge that reaches the item (see ``context_pack_score``).
+CONTEXT_PACK_KIND_WEIGHTS: dict[str, float] = {
+    "typed_link:documents": 1.0,
+    "typed_link:implements": 1.0,
+    "decision": 1.0,
+    "parent": 0.8,
+    "child": 0.8,
+    "relation:blocks": 0.8,
+    "relation:precedes": 0.8,
+    "relation:relates": 0.6,
+    "relation": 0.5,
+    "typed_link": 0.5,
+    "passage": 0.7,
+    "text_link": 0.6,
+    "concept": 0.3,
+}
+# confidence of the ranking, by the link's confirmation; an unconfirmed LLM link counts its own
+# confidence (a concept mention's), or this when it records none.
+CONTEXT_PACK_CONFIDENCE: dict[str, float] = {
+    "explicit": 1.0,
+    "confirmed": 1.0,
+    "confirmed_channel_unknown": 1.0,
+    "agent_confirmed": 0.9,
+    "unconfirmed": 0.8,
+    "rejected": 0.0,
+}
+CONTEXT_PACK_UNCONFIRMED_LLM_DEFAULT = 0.5
+# hop of the ranking: one hop, two hops.
+CONTEXT_PACK_HOP_FACTORS: tuple[float, float] = (1.0, 0.5)
+# similarity_bonus of the ranking (AI level 1): this times the centred cosine to the root.
+CONTEXT_PACK_SIMILARITY_BONUS = 0.3
 # Search with expand=1: the top hits (issues and wiki pages) expanded, and neighbours listed per hit.
 SEARCH_EXPAND_HITS = 5
 SEARCH_EXPAND_NEIGHBOURS = 10

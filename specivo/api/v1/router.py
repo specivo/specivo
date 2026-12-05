@@ -37,6 +37,7 @@ from specivo.api.v1.api_keys import router as api_keys_router
 from specivo.api.v1.attachments import router as attachments_router
 from specivo.api.v1.auth import router as auth_router
 from specivo.api.v1.concepts import router as concepts_router
+from specivo.api.v1.context_pack import router as context_pack_router
 from specivo.api.v1.currencies import router as currencies_router
 from specivo.api.v1.decisions import router as decisions_router
 from specivo.api.v1.exchange_rates import router as exchange_rates_router
@@ -82,6 +83,7 @@ api_router.include_router(issues_router)
 api_router.include_router(relations_router)
 api_router.include_router(links_router)
 api_router.include_router(who_knows_router)
+api_router.include_router(context_pack_router)
 api_router.include_router(link_suggestions_router)
 api_router.include_router(refs_router)
 api_router.include_router(concepts_router)

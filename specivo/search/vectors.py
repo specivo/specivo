@@ -25,8 +25,8 @@ ranks with (search applies visibility to their rows in its own SQL);
 :func:`count_embeddings` cover writing and coverage.
 
 Document vectors: :func:`refresh_entity_vectors`, :func:`entity_neighbours`,
-:func:`rescope_entity_vectors`, and the two rankings of the suggestion
-evaluation.
+:func:`rescope_entity_vectors`, :func:`centred_to_root` (the context pack), and the two
+rankings of the suggestion evaluation.
 
 Model ids and sizes are put into SQL as integers (``int()``), never as text
 from input: the index is only used when the query repeats its cast with the
@@ -416,6 +416,59 @@ async def entity_neighbours(
     centred = CENTRED_COSINE_SQL.format(a="nb.vector::vector", b="ev1.vector::vector", m="c.m")
     sql = _NEIGHBOURS_SQL.format(model_id=int(model_id), scope=scope, centred=centred)
     return list(await session.execute(text(sql), params))
+
+
+# The centred cosine of the root's document vector with each of some issues and pages, around the
+# mean vector of the root's project (the context pack's similarity bonus). No row for an item without
+# a vector, and none at all when the root has none or its project has fewer than :min_items vectors.
+_CENTRED_TO_ROOT_SQL = """
+WITH root AS (
+    SELECT ev.vector::vector AS v, ev.project_id
+    FROM entity_vectors ev
+    JOIN search_sources ss ON ss.id = ev.search_source_id
+    WHERE ev.model_id = {model_id} AND ev.source_type = :root_type AND ss.entity_id = :root_id
+),
+centre AS (
+    SELECT avg(ev.vector::vector) AS m
+    FROM entity_vectors ev
+    JOIN root ON root.project_id = ev.project_id
+    WHERE ev.model_id = {model_id} AND ev.source_type IN ('issue', 'wiki_page')
+    HAVING count(*) >= :min_items
+)
+SELECT ev.source_type, ss.entity_id, {centred} AS centred
+FROM entity_vectors ev
+JOIN search_sources ss ON ss.id = ev.search_source_id
+CROSS JOIN root
+CROSS JOIN centre
+WHERE ev.model_id = {model_id}
+  AND ((ev.source_type = 'issue' AND ss.entity_id = ANY(:issue_ids))
+       OR (ev.source_type = 'wiki_page' AND ss.entity_id = ANY(:page_ids)))
+"""
+
+
+async def centred_to_root(
+    session: AsyncSession,
+    model_id: int,
+    root: tuple[str, int],
+    *,
+    issue_ids: Sequence[int],
+    page_ids: Sequence[int],
+    min_items: int,
+) -> dict[tuple[str, int], float]:
+    """``{(type, id): centred cosine to root}`` for the issues and pages given that have a vector."""
+    if not issue_ids and not page_ids:
+        return {}
+    centred = CENTRED_COSINE_SQL.format(a="ev.vector::vector", b="root.v", m="centre.m")
+    sql = _CENTRED_TO_ROOT_SQL.format(model_id=int(model_id), centred=centred)
+    params = {
+        "root_type": root[0],
+        "root_id": int(root[1]),
+        "issue_ids": list(issue_ids),
+        "page_ids": list(page_ids),
+        "min_items": min_items,
+    }
+    rows = await session.execute(text(sql), params)
+    return {(source_type, entity_id): float(score) for source_type, entity_id, score in rows}
 
 
 # Rankings of the suggestion evaluation, computed from the chunk embeddings with no stored state.
