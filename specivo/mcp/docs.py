@@ -53,9 +53,10 @@ _TOOL_SUMMARIES: dict[str, str] = {
         "Accept (as a relation or a typed link) or dismiss a suggested link between two issues or wiki pages"
     ),
     "specivo_who_knows": "Who knows about an issue, page or topic: people ranked by graph edges, with evidence",
+    "specivo_decisions": "A project's decision log: list, get, create, update, supersede, link, unlink",
     "specivo_resolve_refs": (
-        "Check refs you cite (ACME-12, ACME-12#3, wiki:ACME/slug, meeting:ACME/12#p41): still visible, url, "
-        "updated_at, changed since; a hidden ref answers like a missing one"
+        "Check refs you cite (ACME-12, ACME-12#3, wiki:ACME/slug, meeting:ACME/12#p41, decision:ACME/12): "
+        "still visible, url, updated_at, changed since; a hidden ref answers like a missing one"
     ),
     "specivo_create_wiki": "Create a new wiki page, optionally with tags (slug auto-derived from title)",
     "specivo_update_wiki_metadata": "Update wiki page parent, title, or protected flag",
@@ -281,8 +282,8 @@ Agents get no push: ask when you start or resume a session.
    a model's reading of the text, not links anyone made: check the passage. You see a concept only
    when you may see an issue or page that mentions it.
 12. Citing: refs are `ACME-12` (`ACME-12#3` is its comment 3), `wiki:ACME/<slug>` (`#2` a comment),
-   `meeting:ACME/12` (`#p41` its passage 41); a renamed project's old key still works. Before you
-   answer with citations, `specivo_resolve_refs(refs, since=...)` says per ref whether you may still
+   `meeting:ACME/12` (`#p41` its passage 41), `decision:ACME/12`; a renamed project's old key still
+   works. Before you answer with citations, `specivo_resolve_refs(refs, since=...)` says per ref whether you may still
    open it, its `url` and `updated_at`, `changed` after `since`, and `current` when its ref changed
    (cite that one). A ref you may not open answers like one that does not exist (`visible: false`).
 

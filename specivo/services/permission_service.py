@@ -139,6 +139,7 @@ class Permission(StrEnum):
     VIEW_ISSUES = "view_issues"
     VIEW_PRIVATE_NOTES = "view_private_notes"
     SET_ISSUES_PRIVATE = "set_issues_private"
+    MANAGE_DECISIONS = "manage_decisions"
     # --- Project management ---
     MANAGE_MEMBERS = "manage_members"
     MANAGE_VERSIONS = "manage_versions"

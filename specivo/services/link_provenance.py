@@ -145,6 +145,19 @@ async def shape_for(session: AsyncSession, reader: User, row: Any) -> dict[str, 
     return shape_of(row, await _Names.load(session, [row], reader=reader), people=people)
 
 
+async def shapes_for(session: AsyncSession, reader: User, rows: Iterable[Any]) -> list[dict[str, Any]]:
+    """The read shapes of several stored rows for *reader*, in their order, with the names read in one batch.
+
+    For any table with ``ProvenanceMixin``, not only link edges (a decision, a decision's links).
+    """
+    rows = list(rows)
+    if not rows:
+        return []
+    people = shows_people(reader)
+    names = await _Names.load(session, rows, reader=reader)
+    return [shape_of(row, names, people=people) for row in rows]
+
+
 def shape_of(row: Any, names: _Names, *, people: bool) -> dict[str, Any]:
     """The read shape of one stored row (see the module docstring); only non-empty values."""
     derived = provenance.describe(row)
@@ -453,6 +466,22 @@ def describe_label(shape: dict[str, Any] | None) -> str | None:
     if shape is None:
         return None
     return _LABELS.get(shape["origin"], _unknown_label)(shape)
+
+
+def recorded_label(shape: dict[str, Any] | None) -> str | None:
+    """Who made a record, for "Recorded by ...": "alex", "claude-code on behalf of alex", "build-bot (autonomous)".
+
+    None when nothing may be said: no shape, a person the reader may not be
+    shown (the anonymous reader), or an origin that names nobody. For an agent
+    whose person is hidden from the reader only the agent is named.
+    """
+    if shape is None:
+        return None
+    if shape["origin"] == ORIGIN_AGENT:
+        return _agent_name(shape) + _acting_suffix(shape)
+    if shape["origin"] == ORIGIN_PERSON:
+        return shape.get("by")
+    return None
 
 
 def _text_label(_shape: dict[str, Any]) -> str:

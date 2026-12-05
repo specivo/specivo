@@ -130,6 +130,9 @@ _ADDITIVE = (
     "specivo_create_metadata_schema",
     "specivo_create_recurring_pattern",
     "specivo_create_meeting",
+    # Ops list, get, create, update, supersede, link, unlink: create adds a decision every time; an
+    # unlinked link can be made again and a superseded decision set back, so nothing is lost for good.
+    "specivo_decisions",
     # Ops link, unlink, create_issue, decision, action_item: a repeated link answers "already
     # linked", but create_issue adds an issue every time. An unlinked link can be made again.
     "specivo_link_passage",

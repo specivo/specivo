@@ -250,6 +250,22 @@ def _seed_calls(s: Seed) -> list[tuple[str, dict[str, Any]]]:
             },
         ),
         ("specivo_update_issue", {"issue_ref": f"{KEY}-1", "notes": BODY, "done_ratio": 10}),
+        (
+            "specivo_decisions",
+            {
+                "project_key": KEY,
+                "op": "create",
+                "title": TITLE,
+                "statement": BODY,
+                "rationale": BODY,
+                "deciders": [TITLE, "user:untx_admin"],
+                "source": f"{KEY}-1",
+            },
+        ),
+        (
+            "specivo_decisions",
+            {"project_key": KEY, "op": "link", "number": 1, "link_type": "relates", "target_ref": f"{KEY}-2"},
+        ),
         ("specivo_edit_wiki", {"project_key": KEY, "slug": "_SLUG_", "search_text": "Intro", "replace_text": "Intro"}),
         ("specivo_update_wiki_metadata", {"project_key": KEY, "slug": "_SLUG_", "protected": False}),
     ]
@@ -281,6 +297,9 @@ def _read_calls() -> list[tuple[str, dict[str, Any], bool]]:
         ("specivo_resolve_refs", {"refs": [f"{KEY}-1", f"wiki:{KEY}/_SLUG_"]}, False),
         ("specivo_who_knows", {"project_key": KEY, "ref": f"{KEY}-1"}, False),
         ("specivo_who_knows", {"project_key": KEY, "query": "quartz"}, False),
+        ("specivo_decisions", {"project_key": KEY, "op": "list"}, False),
+        ("specivo_decisions", {"project_key": KEY, "op": "get", "number": 1}, True),
+        ("specivo_resolve_refs", {"refs": [f"decision:{KEY}/1"]}, False),
         ("specivo_get_links", {"ref": "user:untx_admin", "types": ["authored", "commented"]}, False),
         ("specivo_metadata", {"target_ref": f"{KEY}-1", "key": "note", "op": "get"}, True),
         ("specivo_list_metadata_schemas", {"project_key": KEY}, False),

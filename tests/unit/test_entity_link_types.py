@@ -9,6 +9,7 @@ from specivo.services.entity_link_nodes import HUB_TYPES
 from specivo.services.entity_link_types import (
     ATTACHMENT,
     COMMIT,
+    DECISION,
     EXPANDING_TYPES,
     ISSUE,
     ITEM_TYPES,
@@ -24,7 +25,7 @@ pytestmark = pytest.mark.unit
 
 
 def test_registry_holds_every_item_type_once_and_no_hub():
-    assert list(ITEM_TYPES) == [ISSUE, WIKI_PAGE, ATTACHMENT, COMMIT, PULL_REQUEST, MEETING]
+    assert list(ITEM_TYPES) == [ISSUE, WIKI_PAGE, ATTACHMENT, COMMIT, PULL_REQUEST, MEETING, DECISION]
     assert all(handler.name == name for name, handler in ITEM_TYPES.items())
     assert not set(ITEM_TYPES) & HUB_TYPES
     assert EXPANDING_TYPES == {ISSUE, WIKI_PAGE}
@@ -33,10 +34,10 @@ def test_registry_holds_every_item_type_once_and_no_hub():
 
 def test_unknown_type_is_a_not_found_error():
     with pytest.raises(UnknownItemTypeError) as caught:
-        item_type("decision")
+        item_type("glossary")
     assert isinstance(caught.value, NotFoundError)
     assert caught.value.status_code == 404
-    assert "decision" in caught.value.message
+    assert "glossary" in caught.value.message
 
 
 def test_search_hits_map_to_node_types():
@@ -56,7 +57,7 @@ def test_search_hits_map_to_node_types():
         ("42", "42"),
         # Malformed keys are judged by the lookup ("not found"), as before.
         ("ACME-", "ACME-"),
-        ("decision:ACME-1", "decision:ACME-1"),
+        ("glossary:ACME-1", "glossary:ACME-1"),
     ],
 )
 def test_issue_parse_ref(ref, expected):
@@ -64,7 +65,16 @@ def test_issue_parse_ref(ref, expected):
 
 
 @pytest.mark.parametrize(
-    "ref", ["wiki:ACME/home", "WIKI:ACME/home", "attachment:7", "commit:abcdef12", "pr:3", "meeting:ACME/1"]
+    "ref",
+    [
+        "wiki:ACME/home",
+        "WIKI:ACME/home",
+        "attachment:7",
+        "commit:abcdef12",
+        "pr:3",
+        "meeting:ACME/1",
+        "decision:ACME/1",
+    ],
 )
 def test_issue_parse_ref_leaves_other_types(ref):
     assert item_type(ISSUE).parse_ref(ref) is None

@@ -11,6 +11,11 @@ other node is an *item*, and each item type has exactly one handler here:
 - ``meeting``: a leaf too; its refs (``meeting:ACME/12``, with a passage
   anchor ``meeting:ACME/12#p41``) are part of the grammar, and its
   visibility is the meetings' one rule (``meeting_visibility``).
+- ``decision``: a leaf too, for now (``decision:ACME/12``): its refs are part
+  of the grammar, its visibility is the decision log's read rule
+  (``decision_access``: ``view_issues`` or ``view_wiki`` in its project), and
+  it describes itself with its title and status. The edges that reach it come
+  with the decision graph.
 
 The ref grammar
 ---------------
@@ -68,6 +73,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError
 from specivo.models.attachment import Attachment
+from specivo.models.decision import Decision
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.lookups import IssueStatus
@@ -100,6 +106,7 @@ ATTACHMENT = "attachment"
 COMMIT = "commit"
 PULL_REQUEST = "pull_request"
 MEETING = "meeting"
+DECISION = "decision"
 
 _SHA = re.compile(r"[0-9a-f]{4,40}")
 _ISSUE_KEY = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,127})-(\d{1,10})")
@@ -555,6 +562,61 @@ class MeetingType(ItemType):
         return out
 
 
+class DecisionType(ItemType):
+    """A decision of the decision log (``decision:ACME/12``); see the module docstring."""
+
+    name = DECISION
+    scheme = "decision"
+
+    @override
+    def _parse_rest(self, rest: str) -> tuple[str, int]:
+        project_key, number = _keyed_body(rest, "A decision ref is decision:KEY/<number>, e.g. decision:ACME/12")
+        return project_key, parse_number(number.strip(), "A decision number")
+
+    @override
+    def parse_body(self, rest: str) -> tuple[str | None, Any]:
+        """``ACME/12`` gives ``("ACME", 12)``."""
+        return self._parse_rest(rest.strip())
+
+    @override
+    def format_body(self, project_key: str | None, key: Any) -> str:
+        return f"{(project_key or '').upper()}/{key}"
+
+    @override
+    async def load_visible(self, reader: VisibilityReader, ids: set[Any]) -> set[Any]:
+        from specivo.services.decision_access import readable_project_ids
+
+        rows = (
+            await reader.session.execute(
+                select(Decision.id, Project)
+                .join(Project, Project.id == Decision.project_id)
+                .where(Decision.id.in_(ids))
+            )
+        ).all()
+        readable = await readable_project_ids(reader.session, reader.user, {p.id: p for _, p in rows}.values())
+        return {decision_id for decision_id, project in rows if project.id in readable}
+
+    @override
+    async def describe(self, session: AsyncSession, ids: set[Any]) -> dict[NodeKey, LinkNode]:
+        from specivo.services.entity_link_model import LinkNode
+
+        out: dict[NodeKey, LinkNode] = {}
+        for decision_id, number, title, status, project_key in await session.execute(
+            select(Decision.id, Decision.number, Decision.title, Decision.status, Project.key)
+            .join(Project, Project.id == Decision.project_id)
+            .where(Decision.id.in_(ids))
+        ):
+            out[(DECISION, decision_id)] = LinkNode(
+                decision_ref(project_key, number),
+                DECISION,
+                title,
+                status,
+                decision_url(project_key, number),
+                project_key,
+            )
+        return out
+
+
 def _keyed_body(rest: str, message: str) -> tuple[str, str]:
     """``("ACME", "<rest>")`` of ``ACME/<rest>``, the key in upper case; ``RefError`` without a key."""
     project_key, sep, tail = rest.strip().partition("/")
@@ -574,7 +636,15 @@ async def _linked_to_visible_issue(reader: VisibilityReader, pairs: Iterable[Any
 # The registry, in the order the reader loads and describes the types.
 ITEM_TYPES: dict[str, ItemType] = {
     handler.name: handler
-    for handler in (IssueType(), WikiPageType(), AttachmentType(), CommitType(), PullRequestType(), MeetingType())
+    for handler in (
+        IssueType(),
+        WikiPageType(),
+        AttachmentType(),
+        CommitType(),
+        PullRequestType(),
+        MeetingType(),
+        DecisionType(),
+    )
 }
 # The types a walk reads again on the next hop and a path steps through.
 EXPANDING_TYPES = frozenset(name for name, handler in ITEM_TYPES.items() if handler.expands)
@@ -657,6 +727,11 @@ def meeting_ref(project_key: str, number: int, passage: int | None = None) -> st
     return item_ref(MEETING, project_key, number, Anchor(ANCHOR_PASSAGE, passage) if passage is not None else None)
 
 
+def decision_ref(project_key: str, number: int) -> str:
+    """``decision:ACME/12``."""
+    return item_ref(DECISION, project_key, number)
+
+
 def issue_url(display_key: str) -> str:
     """The page of issue ``ACME-12``."""
     return f"/issue/{display_key}/"
@@ -670,6 +745,11 @@ def wiki_url(project_key: str, slug: str) -> str:
 def meeting_url(project_key: str, number: int) -> str:
     """The page of a meeting."""
     return f"/projects/{project_key}/meetings/{number}/"
+
+
+def decision_url(project_key: str, number: int) -> str:
+    """The page of a decision."""
+    return f"/projects/{project_key}/decisions/{number}/"
 
 
 async def resolve_item_ref(session: AsyncSession, user: User, ref: str) -> NodeKey:

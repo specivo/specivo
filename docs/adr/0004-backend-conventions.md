@@ -46,6 +46,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-04 — recorded one own-issue rule for visibility, search, live updates, thread resolve and files, and that an agent's authorship counts only for the person it works for now (§6).
 **Revised:** 2026-12-04 — recorded that changing who an agent works for needs a session, and that an API key cannot grant rights to its own account (§7).
 **Revised:** 2026-12-05 — recorded how MCP tools mark text people wrote (content blocks, one-line names) and the `user_text` declaration every tool registers with, and the `read_only` toolset filter (§4).
+**Revised:** 2026-12-05 — recorded the decision log's per-project numbers, provenance and read rule (§4), and its audit events (§18).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -635,6 +636,15 @@ could not (403 `on_behalf_of_not_permitted` / `on_behalf_of_inactive`, audited a
 `journals.on_behalf_of_id` and `api_key_id` are filled from the same principal. `confirmation` and "on behalf of /
 autonomous / unknown" are derived, never stored. Text links are rebuilt as a diff, so a kept link keeps its row
 and `created_at`.
+
+**Decision log.** `decisions` are numbered per project from `projects.decision_sequence`, incremented with
+`UPDATE ... RETURNING` in the creating transaction (as `meeting_sequence`), so concurrent creates queue on the
+project row and a deleted number is never reused. `decisions` and `decision_links` mix in `ProvenanceMixin`; a
+write needs `manage_decisions` and runs `acting_principal.require` over every item it names (the source, a link
+target). Reading needs `view_issues` or `view_wiki` in the project (`specivo.services.decision_access`); a project
+the reader cannot read is the same 404 as a missing one, and a source or link target the reader may not open is
+left out of the answer (no ref, no title), the same as none. Refs are `decision:KEY/N` (`DecisionType` in the
+`entity_link_types` registry).
 
 **Every FK leads an index.** PostgreSQL does not auto-index foreign key columns, so every FK column is the leading column of some index: its own, a composite or unique one it leads, or a partial `WHERE col IS NOT NULL` one when the column is mostly null. No index duplicates another or is led by a longer one with the same predicate. `tests/integration/test_schema_guards.py` enforces both on the migrated catalogue; its allow-list names the foreign keys of small lookup tables that need no index.
 
@@ -1267,6 +1277,13 @@ hook URL and rotates its secret. Actor: whoever saved the change. `resource_type
 `new_provider`, `old_repository`, `new_repository` (full names) and `secret_rotated: true`; never the
 secret. Other edits of an integration are project settings, not audit events. Like every audit write,
 a failure is logged and never fails the change (it runs in a savepoint).
+
+**Decision events.** `DECISION_CREATED` / `_UPDATED` / `_SUPERSEDED` / `_DELETED` (category Issues and wiki,
+`resource_type` `decision`, `project_id` the decision's project) are written by `decision_service.log`, for the
+REST routes and the `specivo_decisions` MCP tool alike (deleting is REST only: the tool has no delete op). Details: `number`, `source` (the channel: `api`, `mcp`,
+`web`), `on_behalf_of` (the person's id) or `autonomous` through a key, and per event `changed` (field names;
+`links` for a link added or removed, with `link_type`, `target` as `issue:<id>` / `wiki_page:<id>` and `removed`),
+or `by` (the superseding number). Never titles or text. An MCP call also writes its `resource_access` row.
 
 **Development link detach and move.** `DEVELOPMENT_LINK_DETACHED` and `DEVELOPMENT_LINK_MOVED`
 (category Issues and wiki) are written by `repository_activity.detach_item`, the one path for the
