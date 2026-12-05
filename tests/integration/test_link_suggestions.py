@@ -425,7 +425,9 @@ async def test_typed_links_count_in_paths_and_inline_lines(db_session, world, mo
     path = await find_path(db_session, world.reader, key(root), key(spec))
     assert path.edges is not None and [e.kind for e in path.edges] == [KIND_TYPED_LINK]
     lines = await _link_lines(db_session, world.reader, key(root))
-    assert f"Links to: {wiki_ref(world.home, 'spec')} Spec (implements)" in lines
+    # An accepted suggestion is not a link someone wrote: the line says where it came from.
+    marker = "{similarity confirmed_channel_unknown}"
+    assert f"Links to: {wiki_ref(world.home, 'spec')} Spec (implements) {marker}" in lines
 
 
 async def test_deciding_checks_visibility_itself(db_session, world, model):

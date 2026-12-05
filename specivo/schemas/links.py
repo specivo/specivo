@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -47,6 +48,60 @@ class LinkNodeOut(BaseModel):
     status_as_of: datetime | None = Field(
         default=None, description="With as_of, on issues: status is the status the issue had at this time"
     )
+
+
+def _is_none(value: Any) -> bool:
+    return value is None
+
+
+#: An optional field that is left out when it has no value: a reader is never shown ``"by": null`` for a
+#: name it may not see.
+def _omitted(description: str) -> Any:
+    return Field(default=None, description=description, exclude_if=_is_none)
+
+
+class LinkAgentOut(BaseModel):
+    """The agent a link was written through: the agent session's client and the API key's label."""
+
+    client: str | None = _omitted("The agent's client name, e.g. claude-code")
+    key: str | None = _omitted("The label of the API key it used")
+
+
+class LinkProvenanceOut(BaseModel):
+    """Where a stored link came from and whether a person confirmed it.
+
+    People (``by``, ``agent``, ``on_behalf_of``, ``confirmed_by``,
+    ``confirmed_on_behalf_of``) are left out for a reader who may not be shown
+    people (the anonymous user).
+    """
+
+    origin: str = Field(
+        description=(
+            "person (a signed-in person), agent (an API key or MCP), text (written in a description, comment or "
+            "page), rule, similarity (an accepted suggestion), llm (a model's reading), import, or unknown (older "
+            "than provenance)"
+        )
+    )
+    detail: str | None = _omitted("The rule, model or importer")
+    by: str | None = _omitted("Login of whoever made it; for a text link, the author of the text")
+    agent: LinkAgentOut | None = _omitted("For a link written through an API key")
+    on_behalf_of: str | None = _omitted(
+        (
+            "For an agent's, a rule's or a model's link: login of the person it acted for, or unknown when that "
+            "was not recorded"
+        ),
+    )
+    autonomous: bool | None = _omitted("True for a run nobody started")
+    confirmation: str = Field(
+        description=(
+            "explicit (needs no confirmation), confirmed (by a person in a signed-in session), agent_confirmed "
+            "(through an API key, also on behalf of a person), confirmed_channel_unknown (accepted before "
+            "provenance was recorded), unconfirmed or rejected"
+        )
+    )
+    confirmed_by: str | None = _omitted("Login of whoever confirmed it")
+    confirmed_on_behalf_of: str | None = _omitted("Login of the person an agent confirmed it for")
+    confirmed_at: datetime | None = _omitted("When it was confirmed")
 
 
 class LinkEdgeOut(BaseModel):
@@ -96,6 +151,16 @@ class LinkEdgeOut(BaseModel):
             "commit or pull request when it was added; a version, sprint, assignee or parent when the current "
             "value was set (else when the issue was created)"
         ),
+    )
+    id: str | None = Field(
+        default=None,
+        description=(
+            "link:ID, relation:ID or mention:ID for an edge stored as a row (confirm and reject take it); "
+            "null for edges read live (parent, child, files, commits, structured nodes, suggestions)"
+        ),
+    )
+    provenance: LinkProvenanceOut | None = Field(
+        default=None, description="Where the link came from and who confirmed it; null for edges read live"
     )
 
 
@@ -148,3 +213,18 @@ class LinkSuggestionDecisionOut(BaseModel):
     link_type: str | None = Field(default=None, description="The relation type or typed link type, when accepted")
     relation_id: int | None = Field(default=None, description="The relation created between two issues")
     message: str
+
+
+class LinkReviewIn(BaseModel):
+    """The stored link to confirm or reject."""
+
+    edge: str = Field(min_length=1, max_length=40, description="The edge id from a link graph read, e.g. mention:31")
+
+
+class LinkReviewOut(BaseModel):
+    """A confirmed or rejected link, as it is now."""
+
+    op: str = Field(description="confirm or reject")
+    edge: str
+    changed: bool = Field(description="False when the link was already in that state")
+    provenance: LinkProvenanceOut

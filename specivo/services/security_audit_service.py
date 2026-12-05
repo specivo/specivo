@@ -171,6 +171,11 @@ class AuditEvent(StrEnum):
     RELATION_REMOVED = "relation_removed"
     LINK_SUGGESTION_ACCEPTED = "link_suggestion_accepted"
     LINK_SUGGESTION_DISMISSED = "link_suggestion_dismissed"
+    # A rule's or model's link confirmed or rejected (details: edge, the new confirmation, the key and person).
+    LINK_CONFIRMED = "link_confirmed"
+    LINK_REJECTED = "link_rejected"
+    # A project's ``ai_agent_confirm`` switched (details: ``project_key``, ``old``, ``new``).
+    PROJECT_AGENT_CONFIRM_CHANGED = "project_agent_confirm_changed"
     PASSWORD_RESET_REQUESTED = "password_reset_requested"  # noqa: S105
     PASSWORD_RESET_COMPLETED = "password_reset_completed"  # noqa: S105
     PASSWORD_RESET_FAILED = "password_reset_failed"  # noqa: S105
@@ -607,6 +612,9 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.RELATION_REMOVED,
             AuditEvent.LINK_SUGGESTION_ACCEPTED,
             AuditEvent.LINK_SUGGESTION_DISMISSED,
+            AuditEvent.LINK_CONFIRMED,
+            AuditEvent.LINK_REJECTED,
+            AuditEvent.PROJECT_AGENT_CONFIRM_CHANGED,
             AuditEvent.AI_SUBSCRIPTIONS_CHANGED,
             AuditEvent.AI_BILLING_ACCOUNTS_CHANGED,
             AuditEvent.AI_REIMBURSEMENT_CLAIMS_CHANGED,

@@ -259,3 +259,38 @@ def describe(row: Any) -> dict[str, Any]:
         "confirmed_on_behalf_of_id": row.confirmed_on_behalf_of_id,
         "confirmed_at": row.confirmed_at,
     }
+
+
+# ---------------------------------------------------------------------------
+# Confirming and rejecting a stored link (``link_review`` does it)
+# ---------------------------------------------------------------------------
+
+#: The project setting that lets an agent (an API key or MCP) confirm links; off unless set.
+AGENT_CONFIRM_SETTING = "ai_agent_confirm"
+
+CODE_NOT_CONFIRMABLE = "not_confirmable"
+CODE_AGENT_CONFIRM_NOT_ALLOWED = "agent_confirm_not_allowed"
+
+
+def agent_confirm_allowed(settings: dict[str, Any] | None) -> bool:
+    """Whether the project lets an agent confirm links (``ai_agent_confirm``, default false)."""
+    return bool((settings or {}).get(AGENT_CONFIRM_SETTING) is True)
+
+
+def refuse_key_enabling_agent_confirm(actor: User | None, *, enabling: bool) -> None:
+    """Only a person signed in lets agents confirm links: a key switching it on is 403 ``api_key_not_allowed``.
+
+    An agent could otherwise turn on the setting that lets its own confirmations count. Switching it off
+    through a key stays allowed.
+    """
+    from specivo.core.exceptions import AppError
+
+    if not enabling or actor is None:
+        return
+    principal = acting_principal.principal_for(actor.id)
+    if principal is not None and principal.api_key_id is not None:
+        raise AppError(
+            code="api_key_not_allowed",
+            message="An API key cannot let agents confirm links; sign in to change this setting",
+            status_code=403,
+        )

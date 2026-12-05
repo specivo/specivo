@@ -86,6 +86,12 @@ class LinkEdge:
     passage: str | None = None
     # When the edge came into being; see ``_RawEdge.at``.
     at: datetime | None = None
+    # ``link:12``, ``relation:7`` or ``mention:31`` for an edge with a row of its own (``link_provenance``).
+    id: str | None = None
+    # Where it came from and who confirmed it, as the reader may see it; None for an edge read live.
+    provenance: dict[str, Any] | None = None
+    # Whether a confirmation names the person it was made for (the ``confirmed`` filter; never written out).
+    confirmed_for_person: bool = False
 
 
 @dataclass(slots=True)
@@ -146,4 +152,8 @@ def _edge_dict(edge: LinkEdge) -> dict[str, Any]:
         out["suggested"] = True
     if edge.at is not None:
         out["at"] = edge.at.isoformat()
+    if edge.id is not None:
+        out["id"] = edge.id
+    if edge.provenance is not None:
+        out["provenance"] = edge.provenance
     return out

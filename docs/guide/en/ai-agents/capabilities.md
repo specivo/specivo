@@ -100,11 +100,45 @@ after the read, which then reads up to 200 nodes and cuts the result to `limit`.
 kept, wiki pages are dropped, and tags, versions and other nodes stay while they are linked to a
 kept issue.
 
+<a id="link-provenance"></a>
+**Where a link came from.** Every stored edge has an `id` (`link:12`, `relation:7`, `mention:31`) and
+`provenance`: `origin` (`person`, `agent`, `text`, `rule`, `similarity`, `llm`, `import` or
+`unknown`), `detail` (the rule or the model), `by` (who made it; for a text link, the author of the
+text: who wrote the comment, who created the issue, or who last edited the page), `agent` (the
+agent's client, and the label of its API key for the key's owner and administrators), `on_behalf_of` (the person an agent
+or a model run acted for, or `unknown`) or `autonomous: true`, and `confirmation`: `explicit` (made on
+purpose or written in a text, nothing to confirm), `confirmed` (by a person signed in),
+`agent_confirmed` (through an API key, also when the agent acted for a person), `unconfirmed` or
+`rejected`, with `confirmed_by` and `confirmed_on_behalf_of`. Edges Specivo reads live (parent and
+children, attachments, commits, tags) have no `id` and no `provenance` (`null` in the REST API). An anonymous reader of the REST API
+gets no names: no `by`, `agent`, `on_behalf_of` or `confirmed_by`.
+
+`filter` also takes two keys on the edges: `origin` (a list, such as `["person", "text"]`) and
+`confirmed`: `true` (or `"any"`) drops the links nobody confirmed and keeps the explicit ones (made
+on purpose, by a person or an agent, or written in a text), `"person"` keeps of the others only a
+person's confirmation, `"agent_for_user"` also an agent's on behalf of a person, and `false` keeps
+only the links waiting for a decision. What no longer joins the starting item is left out.
+
+Confirming and rejecting is for people, in the issue's or page's Links block (see
+[Where a link came from](../wiki/history-linking.md#where-a-link-came-from)), or through
+`POST /api/v1/links/confirm/` and `POST /api/v1/links/reject/` with `{"edge": "mention:31"}`. It needs
+what making the link needs (`edit_issues` or `manage_wiki` on the source, `manage_issue_relations`
+for a relation), in every project the link touches. An edge you cannot see answers 404, like one
+that does not exist; an explicit link answers 422 `not_confirmable`. Through an API key, confirming
+and rejecting are refused with 403 `agent_confirm_not_allowed` unless every project the link touches
+allows it (`ai_agent_confirm`, **Let agents confirm links** in the project settings, which only a
+person signed in can switch on); a link an agent confirms is `agent_confirmed`, never `confirmed`.
+An agent working for a person may only do what that person could.
+
 **Compact output.** `format="compact"` saves tokens. It starts with a header such as
 `root: ACME-12 "Import fails" [In Progress] (14 nodes, 17 edges)` (plus `, truncated` when
 applicable, and the date window when one is given), then one line per edge,
 `ACME-12 -wiki_link-> wiki:ACME/runbook "Runbook" @2026-11-10T08:15Z`. A node's title is written
-once, after its ref; the time after `@` is when the link was made, in UTC.
+once, after its ref; the time after `@` is when the link was made, in UTC. A link nobody made on
+purpose ends with its provenance, such as `{rule:glossary}`, `{llm 0.72 unconfirmed}` or
+`{similarity confirmed}`, and an agent's link with `{agent for alex}` or `{agent autonomous}`. The
+`Links to:` lines of `specivo_show_issue` and `specivo_read_wiki` carry the same marker for the links
+nobody made on purpose only.
 
 <a id="links-by-date"></a>
 **Links by date.** Every edge has an `at` time: when the link was made. For a text link that is

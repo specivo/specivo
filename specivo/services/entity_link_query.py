@@ -44,6 +44,12 @@ the traversal:
 - Other nodes (tags, versions, users, commits, pull requests, attachments)
   stay while an edge still joins them to the root or a kept issue; edges to a
   dropped node, and links to missing targets, are dropped.
+- ``origin`` (a list of origins) and ``confirmed`` (``true`` or ``"any"``,
+  ``"agent_for_user"``, ``"person"``, or ``false`` for what still waits for a
+  decision) are on the edges' provenance (``link_provenance``) instead: they
+  keep the matching edges first, and the nodes those still join. Explicit
+  links pass every ``confirmed`` but ``false``; an edge read live without a
+  row (parent, a file, a hub) counts as explicit and has no origin.
 
 Time window
 -----------
@@ -109,6 +115,7 @@ from specivo.services.entity_link_service import (
     link_label,
 )
 from specivo.services.entity_link_types import EXPANDING_TYPES, ISSUE, WIKI_PAGE, item_type_of_search_hit
+from specivo.services.link_provenance import check_origins, confirmed_filter_value, filter_edges
 
 # What a path follows when ``types`` is not given: links between items, no hubs.
 PATH_KINDS = STORED_LINK_KINDS | {KIND_RELATION, KIND_PARENT, KIND_CHILD}
@@ -547,12 +554,19 @@ FILTER_TRACKER = "tracker"
 FILTER_VERSION = "version"
 FILTER_ASSIGNEE = "assignee"
 FILTER_FIXED_KEYS = (FILTER_STATUS, FILTER_TRACKER, FILTER_VERSION, FILTER_ASSIGNEE)
+# Keys on the edges' provenance rather than on the issues (``link_provenance``).
+FILTER_ORIGIN = "origin"
+FILTER_CONFIRMED = "confirmed"
+EDGE_FILTER_KEYS = (FILTER_ORIGIN, FILTER_CONFIRMED)
 _FILTER_MAX_KEYS = 10
 _FILTER_MAX_VALUES = 20
 
 
 def parse_filter(raw: Mapping[str, Any] | None) -> dict[str, tuple[str, ...]]:
-    """``{key: value or [values]}`` as ``{key: (lower-cased values)}``; raise ValueError when malformed."""
+    """``{key: value or [values]}`` as ``{key: (lower-cased values)}``; raise ValueError when malformed.
+
+    ``confirmed`` also takes ``true`` (as ``any``) and ``false`` (as ``unconfirmed``).
+    """
     if not raw:
         return {}
     if not isinstance(raw, Mapping):
@@ -561,13 +575,21 @@ def parse_filter(raw: Mapping[str, Any] | None) -> dict[str, tuple[str, ...]]:
         raise ValueError(f"filter takes at most {_FILTER_MAX_KEYS} keys")
     parsed: dict[str, tuple[str, ...]] = {}
     for key, value in raw.items():
-        values = [value] if isinstance(value, str) else value
-        if not isinstance(values, list) or not values or not all(isinstance(v, str) and v.strip() for v in values):
-            raise ValueError(f"filter[{key!r}] is a non-empty string or a list of them")
-        if len(values) > _FILTER_MAX_VALUES:
-            raise ValueError(f"filter[{key!r}] takes at most {_FILTER_MAX_VALUES} values")
-        parsed[str(key).strip()] = tuple(v.strip().lower() for v in values)
+        if str(key).strip() == FILTER_CONFIRMED:
+            parsed[FILTER_CONFIRMED] = (confirmed_filter_value(value),)
+            continue
+        parsed[str(key).strip()] = _filter_values(key, value)
+    check_origins(parsed.get(FILTER_ORIGIN, ()))
     return parsed
+
+
+def _filter_values(key: Any, value: Any) -> tuple[str, ...]:
+    values = [value] if isinstance(value, str) else value
+    if not isinstance(values, list) or not values or not all(isinstance(v, str) and v.strip() for v in values):
+        raise ValueError(f"filter[{key!r}] is a non-empty string or a list of them")
+    if len(values) > _FILTER_MAX_VALUES:
+        raise ValueError(f"filter[{key!r}] takes at most {_FILTER_MAX_VALUES} values")
+    return tuple(v.strip().lower() for v in values)
 
 
 @dataclass(slots=True)
@@ -658,8 +680,18 @@ async def apply_filter(
     session: AsyncSession, user: User, graph: LinkGraph, flt: Mapping[str, tuple[str, ...]]
 ) -> LinkGraph:
     """Keep the root, the issues matching *flt* and what still joins them; see the module docstring."""
-    if not flt:
-        return graph
+    edge_flt = {key: values for key, values in flt.items() if key in EDGE_FILTER_KEYS}
+    node_flt = {key: values for key, values in flt.items() if key not in EDGE_FILTER_KEYS}
+    if edge_flt:
+        filter_edges(graph, origins=edge_flt.get(FILTER_ORIGIN), confirmed=edge_flt.get(FILTER_CONFIRMED, (None,))[0])
+    if node_flt:
+        await _apply_node_filter(session, user, graph, node_flt)
+    return graph
+
+
+async def _apply_node_filter(
+    session: AsyncSession, user: User, graph: LinkGraph, flt: Mapping[str, tuple[str, ...]]
+) -> None:
     root_ref = graph.root.ref if graph.root else None
     issue_ids = {key[1]: ref for ref, key in graph.keys.items() if key[0] == ISSUE and ref != root_ref}
     facts = await _issue_facts(session, set(issue_ids))
@@ -669,7 +701,6 @@ async def apply_filter(
     kept = _with_joined_nodes(graph, {root_ref} | matched if root_ref else matched)
     graph.nodes = [n for n in graph.nodes if n.ref in kept]
     graph.edges = [e for e in graph.edges if not e.broken and e.source in kept and e.target in kept]
-    return graph
 
 
 def _with_joined_nodes(graph: LinkGraph, kept: set[str]) -> set[str]:

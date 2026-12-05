@@ -19,6 +19,8 @@ the reader may read and nothing else.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import delete, select
@@ -597,6 +599,9 @@ class TestHiddenIsUnknown:
             for slug, name in slugs:
                 text = text.replace(f"/{slug}", f"/{name}").replace(f"'{slug}'", f"'{name}'")
             text = text.replace(world.home.key, "HOME").replace(world.home.name, "HOME")
+            # Edge ids and the authors of the texts differ between the two worlds.
+            text = re.sub(r"\b(link|relation|mention):\d+", r"\1:N", text)
+            text = text.replace(world.admin.login, "ADMIN").replace(world.reader.login, "READER")
             for i, own in enumerate(owns):
                 text = text.replace(own.title, f"OWN{i}")
             return self._masked(text, key)

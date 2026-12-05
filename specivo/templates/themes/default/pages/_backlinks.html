@@ -1,30 +1,63 @@
-{# Incoming text links, grouped by the kind of text they are written in.
+{# The Links block: incoming text links, grouped by the kind of text they are written in, and the
+   concepts this item mentions. Each row says where the link came from; a concept mention a model
+   made can be confirmed or rejected by whoever may edit the item, and the block is shown again.
    Rendered by specivo.web.partials.links; only what the reader may see. #}
-{% if total == 0 %}
-<div class="sp-backlinks-empty">{{ empty_text }}</div>
-{% else %}
-<div class="sp-backlinks">
-  {% for group, heading in [("wiki_pages", _("Wiki pages")), ("issues", _("Issues")), ("comments", _("Comments"))] %}
-  {% set rows = groups[group] %}
-  {% if rows %}
-  <section class="sp-backlinks-group">
-    <h4 class="sp-backlinks-heading">{{ heading }} <span class="sp-backlinks-count">{{ rows | length }}</span></h4>
-    <ul class="sp-backlinks-list">
-      {% for row in rows %}
-      <li class="sp-backlinks-row">
-        <a class="sp-backlinks-ref" href="{{ row.url | prefixed }}">{{ row.via if row.via else row.ref }}</a>
-        <span class="sp-backlinks-title">{{ row.title }}</span>
-        {% if row.status %}<span class="badge-status sp-backlinks-status">{{ row.status }}</span>{% endif %}
-        {% if row.label %}<span class="sp-backlinks-label">&ldquo;{{ row.label }}&rdquo;</span>{% endif %}
-        {% if row.project %}<span class="sp-backlinks-project">{{ row.project }}</span>{% endif %}
-      </li>
-      {% endfor %}
-    </ul>
-  </section>
-  {% endif %}
-  {% endfor %}
-  {% if truncated %}
-  <div class="sp-backlinks-more">{% trans %}More links exist than are shown here.{% endtrans %}</div>
+<div class="sp-backlinks-block">
+  {% if error %}<div class="sp-suggestions-message sp-suggestions-error" role="alert" tabindex="-1" data-sp-swap-focus>{{ error }}</div>{% endif %}
+  {% if done %}<div class="sp-suggestions-message sp-backlinks-message" role="status" tabindex="-1" data-sp-swap-focus>{{ done }}</div>{% endif %}
+  {% if total == 0 and not concepts %}
+  <div class="sp-backlinks-empty">{{ empty_text }}</div>
+  {% else %}
+  <div class="sp-backlinks">
+    {% for group, heading in [("wiki_pages", _("Wiki pages")), ("issues", _("Issues")), ("comments", _("Comments"))] %}
+    {% set rows = groups[group] %}
+    {% if rows %}
+    <section class="sp-backlinks-group">
+      <h4 class="sp-backlinks-heading">{{ heading }} <span class="sp-backlinks-count">{{ rows | length }}</span></h4>
+      <ul class="sp-backlinks-list">
+        {% for row in rows %}
+        <li class="sp-backlinks-row">
+          <a class="sp-backlinks-ref" href="{{ row.url | prefixed }}">{{ row.via if row.via else row.ref }}</a>
+          <span class="sp-backlinks-title">{{ row.title }}</span>
+          {% if row.status %}<span class="badge-status sp-backlinks-status">{{ row.status }}</span>{% endif %}
+          {% if row.label %}<span class="sp-backlinks-label">&ldquo;{{ row.label }}&rdquo;</span>{% endif %}
+          {% if row.project %}<span class="sp-backlinks-project">{{ row.project }}</span>{% endif %}
+          {% if row.origin %}<span class="sp-backlinks-origin" data-testid="link-origin">{{ row.origin }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+    {% endfor %}
+    {% if concepts %}
+    <section class="sp-backlinks-group" data-testid="link-concepts">
+      <h4 class="sp-backlinks-heading">{% trans %}Concepts{% endtrans %} <span class="sp-backlinks-count">{{ concepts | length }}</span></h4>
+      <ul class="sp-backlinks-list">
+        {% for row in concepts %}
+        <li class="sp-backlinks-row" data-edge="{{ row.edge }}">
+          <span class="sp-backlinks-title sp-backlinks-concept">{{ row.name }}</span>
+          {% if row.kind %}<span class="badge-status sp-backlinks-status">{{ row.kind }}</span>{% endif %}
+          {% if row.confidence %}<span class="sp-suggestions-score sp-backlinks-score" title="{{ _('Confidence of the model, from 0 to 1') }}"><span class="sp-visually-hidden">{{ _('Confidence of the model, from 0 to 1:') }} </span>{{ row.confidence }}</span>{% endif %}
+          {% if row.origin %}<span class="sp-backlinks-origin" data-testid="link-origin">{{ row.origin }}</span>{% endif %}
+          {% if row.can_confirm or row.can_reject %}
+          <form class="sp-backlinks-review"
+                hx-post="{{ base }}/partials/links/review/"
+                hx-target="closest .sp-backlinks-block"
+                hx-swap="outerHTML">
+            <input type="hidden" name="ref" value="{{ root_ref }}">
+            <input type="hidden" name="edge" value="{{ row.edge }}">
+            {% if row.can_confirm %}<button type="submit" name="op" value="confirm" class="sp-btn sp-btn-sm sp-btn-primary" data-testid="link-confirm" aria-label="{{ _('Confirm the concept %(name)s') | format(name=row.name) }}">{% trans %}Confirm{% endtrans %}</button>{% endif %}
+            {% if row.can_reject %}<button type="submit" name="op" value="reject" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="link-reject" aria-label="{{ _('Reject the concept %(name)s') | format(name=row.name) }}">{% trans %}Reject{% endtrans %}</button>{% endif %}
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+    {% if truncated %}
+    <div class="sp-backlinks-more">{% trans %}More links exist than are shown here.{% endtrans %}</div>
+    {% endif %}
+  </div>
   {% endif %}
 </div>
-{% endif %}

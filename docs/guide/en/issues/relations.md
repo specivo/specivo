@@ -61,6 +61,10 @@ shows what you can open yourself: mentions in a private issue, a private note or
 are left out. Unlike relations, mentions come from the text, so to remove one, edit the text that
 contains it.
 
+Each row also says where the link came from (**written in the text**, **added by alex**, ...), and
+the section lists the **Concepts** the issue mentions, which you can **Confirm** or **Reject**. See
+[Where a link came from](../wiki/history-linking.md#where-a-link-came-from).
+
 To see the links of an issue as a picture, open its **Graph** tab. See
 [Seeing the graph](../wiki/history-linking.md#seeing-the-graph).
 

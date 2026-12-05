@@ -2,8 +2,8 @@
    Rendered by specivo.web.partials.links; only items the reader may see. Accept and
    Dismiss post back here and the list is shown again. #}
 <div class="sp-suggestions" id="link-suggestions">
-  {% if error %}<div class="sp-suggestions-message sp-suggestions-error" role="alert">{{ error }}</div>{% endif %}
-  {% if done %}<div class="sp-suggestions-message" role="status">{{ done }}</div>{% endif %}
+  {% if error %}<div class="sp-suggestions-message sp-suggestions-error" role="alert" tabindex="-1" data-sp-swap-focus>{{ error }}</div>{% endif %}
+  {% if done %}<div class="sp-suggestions-message" role="status" tabindex="-1" data-sp-swap-focus>{{ done }}</div>{% endif %}
   {% if total == 0 %}
   <div class="sp-backlinks-empty">{% trans %}No suggestions: nothing similar that is not linked already.{% endtrans %}</div>
   {% else %}

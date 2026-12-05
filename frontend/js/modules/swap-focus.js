@@ -1,0 +1,30 @@
+/**
+ * Keeps keyboard focus after a block that swaps itself (htmx outerHTML) on a button press.
+ *
+ * The Links block (Confirm / Reject a concept) and the Possibly related block (Accept / Dismiss a
+ * suggestion) replace themselves, and the pressed button with them. Focus would fall back to the
+ * page. Instead it moves to the block's message ("Confirmed.", a refusal), marked
+ * data-sp-swap-focus with tabindex="-1", which a screen reader then reads; without one, to the
+ * block itself.
+ */
+
+const BLOCKS = '.sp-backlinks-block, .sp-suggestions';
+
+export function initSwapFocus() {
+    let scope = null;
+    document.addEventListener('htmx:beforeRequest', (event) => {
+        const elt = event.detail && event.detail.elt;
+        const block = elt && elt.closest ? elt.closest(BLOCKS) : null;
+        scope = block && elt.tagName === 'FORM' ? block.parentElement : null;
+    });
+    document.addEventListener('htmx:afterSettle', () => {
+        if (!scope) return;
+        const container = scope;
+        scope = null;
+        const block = container.querySelector(BLOCKS);
+        if (!block) return;
+        const target = block.querySelector('[data-sp-swap-focus]') || block;
+        if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+        target.focus();
+    });
+}

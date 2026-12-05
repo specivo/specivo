@@ -30,7 +30,7 @@ from specivo.services.entity_link_refs import MAX_REF_CHARS
         "types": "Edge kinds to keep, e.g. ['relation', 'wiki_link', 'tagged'].",
         "limit": "",
         "to": "Another ref: return the shortest path to it instead.",
-        "filter": 'Keep issues matching every key, e.g. {"status": "open"}.',
+        "filter": 'Keep issues matching every key, e.g. {"status": "open"}; origin/confirmed keep edges.',
         "format": "'json' (default) or 'compact' (one line per edge).",
         "include_suggestions": "Also list suggested (similar) links.",
         "since": "Edges made from this ISO date/time on.",
@@ -98,13 +98,15 @@ async def specivo_get_links(  # noqa: PLR0913 - one parameter per tool argument
         ),
     ] = None,
     filter: Annotated[
-        dict[str, str | list[str]] | None,
+        dict[str, str | bool | list[str]] | None,
         Field(
             description=(
                 'Keep only the issues whose properties match every key, e.g. {"status": "open", '
                 '"component": "importer"}. Keys: status (open, closed or a status name), tracker, '
                 "version, assignee (a login or me), component or another metadata key in graph_metadata_keys. "
-                "A list means any of them. The root is always kept; wiki pages are dropped."
+                "A list means any of them. The root is always kept; wiki pages are dropped. On the edges "
+                'instead: origin (e.g. ["person", "text"]) and confirmed (true, "person", "agent_for_user", '
+                "or false for what nobody confirmed yet)."
             )
         ),
     ] = None,
@@ -192,6 +194,14 @@ async def specivo_get_links(  # noqa: PLR0913 - one parameter per tool argument
     ``version:ACME/1.2`` with ``{"component": "importer"}``); tags, versions and
     other structured nodes stay while they are linked to a kept issue.
     ``format="compact"`` saves tokens: one line per edge, titles written once.
+
+    Every stored edge has ``id`` (``link:12``, ``relation:7``, ``mention:31``)
+    and ``provenance``: ``origin``, ``detail``, ``by``, ``agent``,
+    ``on_behalf_of`` or ``autonomous``, ``confirmation`` (``explicit``,
+    ``confirmed``, ``agent_confirmed``, ``unconfirmed``), ``confirmed_by``,
+    ``confirmed_on_behalf_of``; null for an edge read live (parent, file,
+    tag). The compact format marks a link nobody made on purpose
+    (``{llm 0.72 unconfirmed}``) and an agent's (``{agent for alex}``).
 
     Every edge carries ``at``: when it came into being (a link: when it first
     appeared in its text; a relation, tag, file, commit or pull request: when

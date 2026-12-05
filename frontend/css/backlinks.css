@@ -38,6 +38,11 @@
 .sp-backlinks-status { font-size: var(--sp-font-size-xs); }
 .sp-backlinks-label { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); font-style: italic; overflow-wrap: anywhere; }
 .sp-backlinks-project { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-left: auto; }
+/* Where a link came from ("written in the text", "LLM, not confirmed"), and Confirm / Reject on a concept. */
+.sp-backlinks-origin { flex-basis: 100%; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); overflow-wrap: anywhere; }
+.sp-backlinks-review { display: flex; gap: var(--sp-space-xs); margin: 0; }
+.sp-backlinks-score { color: var(--sp-text-secondary); }
+[data-sp-swap-focus]:focus { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
 .sp-backlinks-empty,
 .sp-backlinks-more { padding: var(--sp-space-md); color: var(--sp-text-muted); font-size: var(--sp-font-size-sm); text-align: center; }
 

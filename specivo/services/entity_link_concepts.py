@@ -5,7 +5,9 @@ name>``, joined to each issue or wiki page that mentions it by an edge of kind
 ``mentions`` from the item to the concept. The edge's ``label`` is the model's
 confidence (two decimals) and ``passage`` the excerpt it quoted. A mention
 below the project's confidence threshold is a suggestion: ``suggested: true``,
-and only read when suggestions are asked for, like the ``similar`` edges.
+and only read when suggestions are asked for, like the ``similar`` edges. A
+mention a person rejected is never read: not as an edge, not for a concept's
+visibility, not in its ``degree``.
 
 Visibility
 ----------
@@ -60,14 +62,20 @@ def _page_join() -> Any:
     return and_(WikiPage.id == ConceptMention.source_wiki_page_id, WikiPage.deleted_at.is_(None))
 
 
-def _mentions(columns: Iterable[Any], *, pages: bool) -> Any:
-    """``select(columns)`` over the mentions of enabled projects, joined to their issue or page source."""
+def _mentions(columns: Iterable[Any], *, pages: bool, rejected: bool = False) -> Any:
+    """``select(columns)`` over the mentions of enabled projects, joined to their issue or page source.
+
+    A rejected mention is left out (it is kept only so the next run does not
+    bring it back), unless *rejected* asks for it.
+    """
     stmt = (
         select(*columns)
         .select_from(ConceptMention)
         .join(EntityConcept, EntityConcept.id == ConceptMention.concept_id)
         .join(Project, Project.id == EntityConcept.project_id)
     )
+    if not rejected:
+        stmt = stmt.where(ConceptMention.rejected_at.is_(None))
     if pages:
         return (
             stmt.join(WikiPage, _page_join())
@@ -106,12 +114,17 @@ _EDGE_COLUMNS = (
 )
 
 
-async def item_concept_edges(session: AsyncSession, node: NodeKey) -> list[_RawEdge]:
-    """The ``mentions`` edges of one issue or page (any confidence; the reader drops suggestions not asked for)."""
+async def item_concept_edges(session: AsyncSession, node: NodeKey, *, rejected: bool = False) -> list[_RawEdge]:
+    """The ``mentions`` edges of one issue or page (any confidence; the reader drops suggestions not asked for).
+
+    *rejected*: the rejected mentions too (confirming or rejecting one again finds it).
+    """
     if node[0] == "issue":
-        stmt = _mentions(_EDGE_COLUMNS, pages=False).where(ConceptMention.source_issue_id == node[1])
+        stmt = _mentions(_EDGE_COLUMNS, pages=False, rejected=rejected).where(ConceptMention.source_issue_id == node[1])
     elif node[0] == "wiki_page":
-        stmt = _mentions(_EDGE_COLUMNS, pages=True).where(ConceptMention.source_wiki_page_id == node[1])
+        stmt = _mentions(_EDGE_COLUMNS, pages=True, rejected=rejected).where(
+            ConceptMention.source_wiki_page_id == node[1]
+        )
     else:
         return []
     rows = await session.execute(stmt.order_by(ConceptMention.confidence.desc(), ConceptMention.id))
