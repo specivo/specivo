@@ -201,15 +201,19 @@ function line(className, value) {
     return el;
 }
 
-function dateLines(state, entry) {
-    const { msg } = state.text;
-    const { row, mark } = entry;
-    const lines = [];
+/** A row's start and due date in words ("Start: Dec 8, 2026", "No due date: …"), with the page's messages. */
+export function rowDates(msg, row) {
     const start = dayMs(row.start);
     const due = dayMs(row.due);
-    lines.push(Number.isNaN(start) ? msg('no-start') : fill(msg('start'), { date: formatDay(start) }));
-    lines.push(Number.isNaN(due) ? msg('no-due') : fill(msg('due'), { date: formatDay(due) }));
-    if (mark.kind === MILESTONE) lines.push(msg('milestone'));
+    return [
+        Number.isNaN(start) ? msg('no-start') : fill(msg('start'), { date: formatDay(start) }),
+        Number.isNaN(due) ? msg('no-due') : fill(msg('due'), { date: formatDay(due) }),
+    ];
+}
+
+function dateLines(state, entry) {
+    const lines = rowDates(state.text.msg, entry.row);
+    if (entry.mark.kind === MILESTONE) lines.push(state.text.msg('milestone'));
     return lines;
 }
 
@@ -226,6 +230,8 @@ export function markTooltip(state, entry) {
     if (status.length) box.append(line('sp-tl-tip-meta', Array.from(new Set(status)).join(' · ')));
     if (mark.kind === BAR || mark.kind === OPEN) box.append(line('sp-tl-tip-meta', fill(msg('done'), { percent: row.done_ratio })));
     if (mark.kind === DERIVED) box.append(line('sp-tl-tip-meta', msg('derived')));
+    const reschedule = rescheduleNote(state, row);
+    if (reschedule) box.append(reschedule);
     const broken = state.model.deps.filter((d) => d.violated && d.to.row.ref === row.ref).map((d) => d.from.row.ref);
     broken.forEach((ref) => box.append(line('sp-tl-tip-risk', fill(msg('violated'), { ref }))));
     row.markers
@@ -233,6 +239,18 @@ export function markTooltip(state, entry) {
         .forEach((marker) => box.append(line('sp-tl-tip-risk', markerText(markers, marker))));
     if (safeNextPath(row.url)) box.append(line('sp-tl-tip-hint', msg('open-hint')));
     return box;
+}
+
+/**
+ * On a page that offers rescheduling: why a row does not drag (closed, or no right to edit; a
+ * parent's own line says it already), or how it drags while dragging is on. Null otherwise.
+ */
+function rescheduleNote(state, row) {
+    if (!state.el || !state.el.hasAttribute('data-reschedule') || row.derived) return null;
+    const { msg } = state.text;
+    if (row.closed) return line('sp-tl-tip-meta', msg('locked-closed'));
+    if (!row.editable) return line('sp-tl-tip-meta', msg('locked-rights'));
+    return state.dragOn ? line('sp-tl-tip-hint', msg('drag-hint')) : null;
 }
 
 /** The tooltip of a dependency line: who precedes whom, the delay, and whether it is broken. */

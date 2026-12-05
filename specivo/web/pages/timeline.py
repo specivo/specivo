@@ -18,6 +18,13 @@ A filter the page cannot use is dropped with a notice instead of failing: an
 assignee the reader may not list (the same for an unknown login), a window
 the endpoint refuses. A project the reader may not read answers 404, the same
 as an unknown key; a project with issue tracking off shows the empty state.
+
+Rescheduling (``frontend/js/modules/timeline-drag.js`` and
+``timeline-keys.js``): a reader who may edit the project's issues gets the
+reschedule preview dialog and the date form dialog on the page, and an "Edit
+dates" button on each row they may move. The date form of one issue is
+:func:`timeline_date_form`; every change still goes through the preview and
+``POST /api/v1/scheduling/apply/``, which check the permissions again.
 """
 
 from __future__ import annotations
@@ -143,6 +150,15 @@ async def _build(db: AsyncSession, user: User, project: Project, read: _Read, wi
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND) from None
 
 
+async def _can_reschedule(db: AsyncSession, user: User, project: Project, read: _Read) -> bool:
+    """Whether the page offers rescheduling: issue tracking on and ``edit_issues`` in the project.
+
+    Each row says whether it may be moved (``editable``); this decides only
+    whether the dialogs are on the page, so rows a filter brings in later work.
+    """
+    return read.timeline is not None and await check_permission(user, project.id, Permission.EDIT_ISSUES, db)
+
+
 async def _read(db: AsyncSession, user: User, project: Project, state: TimelineState) -> _Read:
     """The timeline for *state*, dropping what the endpoint would refuse (see the module docstring)."""
     read = _Read(state)
@@ -213,9 +229,13 @@ async def _chips(db: AsyncSession, user: User, project: Project, read: _Read) ->
     return chips
 
 
-def _context(user: User, project: Project, read: _Read, chips: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def _context(
+    user: User, project: Project, read: _Read, chips: dict[str, dict[str, Any]], can_reschedule: bool
+) -> dict[str, Any]:
     timeline, state, path = read.timeline, read.state, page_path(project.key)
     return {
+        "can_reschedule": can_reschedule,
+        "dates_path": f"{path}dates/",
         "user": user,
         "project": project,
         "state": state,
@@ -246,11 +266,43 @@ async def project_timeline(
     """A project's timeline: its dated issues as bars and milestones on a time axis, and the same rows as a table."""
     project = await readable_project(db, user, key)
     read = await _read(db, user, project, parse_state(request.query_params))
-    context = _context(user, project, read, await _chips(db, user, project, read))
+    chips = await _chips(db, user, project, read)
+    context = _context(user, project, read, chips, await _can_reschedule(db, user, project, read))
     body_only = _wants_body(request)
     template = "pages/timeline/_body.html" if body_only else "pages/timeline/index.html"
     response = get_templates().TemplateResponse(request, template, context=context)
     response.headers.update(_HEADERS)
     if body_only:
         response.headers["HX-Push-Url"] = prefixed(read.state.url(page_path(project.key)))
+    return response
+
+
+@router.get("/projects/{key}/timeline/dates/{ref}/", response_class=HTMLResponse)
+async def timeline_date_form(
+    request: Request,
+    key: str,
+    ref: str,
+    user: WebUser,
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """The date form of one issue of the timeline (``pages/timeline/_date_form.html``), read afresh.
+
+    200 with the form and the issue's ``lock_version`` when the reader may
+    move it; 403 with the reason (closed, a parent, no right to edit) when not;
+    404 for an issue that is not one of this project's issues the reader may
+    see, and for a project the reader may not read. Submitting it opens the
+    reschedule preview: nothing is written here.
+    """
+    project = await readable_project(db, user, key)
+    try:
+        row = await _service.row(db, user, project.key, ref)
+    except NotFoundError:
+        raise HTTPException(status_code=404, detail="Not found") from None
+    response = get_templates().TemplateResponse(
+        request,
+        "pages/timeline/_date_form.html",
+        context={"user": user, "project": project, "row": row},
+        status_code=200 if row.editable else 403,
+    )
+    response.headers["Cache-Control"] = "private, no-store"
     return response

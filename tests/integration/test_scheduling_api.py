@@ -330,6 +330,60 @@ class TestErrors:
         assert error(resp)["code"] == "cascade_too_large"
 
 
+class TestLockVersion:
+    """A change may name the lock_version its dates were based on (the timeline's dragged bar)."""
+
+    async def test_the_current_lock_version_previews_and_applies(self, client: AsyncClient, db_session, cast):
+        a, b, _c = await chain(db_session, cast)
+        payload = {"changes": [{"issue": a.display_key, "due_date": "2026-12-08", "lock_version": a.lock_version}]}
+        preview = await client.post("/api/v1/scheduling/preview/", json=payload, headers=auth(cast.alex))
+        assert preview.status_code == 200, preview.text
+        token = preview.json()["plan_token"]
+        resp = await client.post(
+            "/api/v1/scheduling/apply/", json={**payload, "plan_token": token}, headers=auth(cast.alex)
+        )
+        assert resp.status_code == 200, resp.text
+        assert await reread(db_session, a, b) == [(dec(1), dec(8)), (dec(9), dec(13))]
+
+    async def test_a_stale_lock_version_is_refused_on_preview(self, client: AsyncClient, db_session, cast):
+        a, b, c = await chain(db_session, cast)
+        stale = {"changes": [{"issue": a.display_key, "due_date": "2026-12-08", "lock_version": a.lock_version - 1}]}
+        resp = await client.post("/api/v1/scheduling/preview/", json=stale, headers=auth(cast.alex))
+        assert resp.status_code == 409, resp.text
+        err = error(resp)
+        assert err["code"] == "conflict_lock_version"
+        assert a.display_key in err["message"] and b.display_key not in resp.text
+
+    async def test_an_issue_changed_between_preview_and_apply_is_refused_and_nothing_moves(
+        self, client: AsyncClient, db_session, cast
+    ):
+        a, b, c = await chain(db_session, cast)
+        payload = {"changes": [{"issue": a.display_key, "due_date": "2026-12-08", "lock_version": a.lock_version}]}
+        token = (await client.post("/api/v1/scheduling/preview/", json=payload, headers=auth(cast.alex))).json()[
+            "plan_token"
+        ]
+        # Someone else changes the issue meanwhile (its subject only: the dates stay).
+        current = (await client.get(f"/api/v1/issues/{a.display_key}/", headers=auth(cast.alex))).json()
+        edit = {"subject": "Lay the foundation slab", "lock_version": current["lock_version"]}
+        assert (
+            await client.patch(f"/api/v1/issues/{a.display_key}/", json=edit, headers=auth(cast.alex))
+        ).status_code == 200
+        before = await journal_count(db_session, a, b, c)
+        resp = await client.post(
+            "/api/v1/scheduling/apply/", json={**payload, "plan_token": token}, headers=auth(cast.alex)
+        )
+        assert resp.status_code == 409, resp.text
+        assert error(resp)["code"] == "conflict_lock_version"
+        assert await reread(db_session, a, b, c) == [(dec(1), dec(5)), (dec(6), dec(10)), (dec(11), dec(12))]
+        assert await journal_count(db_session, a, b, c) == before
+
+    async def test_a_negative_lock_version_is_a_422(self, client: AsyncClient, db_session, cast):
+        a, _b, _c = await chain(db_session, cast)
+        bad = {"changes": [{"issue": a.display_key, "due_date": "2026-12-08", "lock_version": -1}]}
+        resp = await client.post("/api/v1/scheduling/preview/", json=bad, headers=auth(cast.alex))
+        assert resp.status_code == 422
+
+
 # ---------------------------------------------------------------------------
 # Who may: editor, viewer, non-member, hidden issues, a project-limited key
 # ---------------------------------------------------------------------------

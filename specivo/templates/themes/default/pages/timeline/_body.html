@@ -67,11 +67,30 @@
          data-msg-open-hint="{{ _('Click to open the issue') }}"
          data-group-none="{{ group_label({'key': 'none'}, state.group) | striptags }}"
          data-group-other="{{ group_label({'key': 'other'}, state.group) | striptags }}"
+         {%- if can_reschedule %}
+         data-reschedule
+         data-msg-drag-hint="{{ _('Drag to move it; drag an end to change one date.') }}"
+         data-msg-locked-closed="{{ _('Closed: it is not rescheduled.') }}"
+         data-msg-locked-rights="{{ _('You may not change its dates.') }}"
+         data-msg-saved="{{ _('The new dates are saved. The chart shows them.') }}"
+         data-msg-changed="{{ _('%(ref)s was changed meanwhile, so nothing was saved. The chart now shows its current dates.') }}"
+         data-msg-unsaved="{{ _('The dates could not be saved. Nothing was changed.') }}"
+         data-msg-proxies="{{ _('Bars of the chart. Arrow keys move between them; Enter changes the dates.') }}"
+         data-msg-proxy="{{ _('%(ref)s %(title)s. %(dates)s') }}"
+         data-msg-proxy-edit="{{ _('Press Enter to change the dates.') }}"
+         {%- endif %}
          data-marker-labels='{{ {"overdue": _("Overdue"), "due_after_version": _("Due after version %(name)s (%(date)s)"), "due_after_sprint": _("Due after %(name)s ends (%(date)s)"), "starts_before_predecessor_ends": _("Starts before %(ref)s is due (%(date)s)"), "version_overdue": _("Past its date with open issues")} | tojson }}'>
       <p class="sp-tl-status" data-tl-status data-testid="tl-status">{% trans %}Loading the timeline…{% endtrans %}</p>
       <div class="sp-tl-scroll" data-tl-scroll>
         <div class="sp-tl-canvas" data-tl-canvas role="img" aria-label="{{ _('Timeline chart of the issues listed in the table “Issues on the timeline”') }}"></div>
+        {%- if can_reschedule %}
+        {#- Keyboard stand-ins for the bars and the drag ghost (modules/timeline-keys.js, timeline-drag.js). -#}
+        <div class="sp-tl-overlay" data-tl-overlay></div>
+        {%- endif %}
       </div>
+      {%- if can_reschedule %}
+      <p class="sp-tl-notice" data-tl-drag-notice data-testid="tl-drag-notice" hidden></p>
+      {%- endif %}
       {% include "pages/timeline/_legend.html" %}
     </div>
   </section>

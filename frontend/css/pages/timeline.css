@@ -55,9 +55,44 @@
 }
 .sp-tl-status { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
 .sp-tl-status-error { color: var(--sp-cal-late-text); font-weight: 600; }
-.sp-tl-scroll { overflow: auto; max-height: 75vh; max-width: 100%; overscroll-behavior: contain; }
+/* Positioned: the overlay's stand-ins and ghost scroll with the chart inside it. */
+.sp-tl-scroll { position: relative; overflow: auto; max-height: 75vh; max-width: 100%; overscroll-behavior: contain; }
 .sp-tl-canvas { width: 100%; min-height: 120px; }
 .sp-tl-chart-failed .sp-tl-scroll { display: none; }
+
+/* Rescheduling (modules/timeline-drag.js, timeline-keys.js). The overlay sits on the chart's origin
+   and takes no pointer events: the chart under it keeps its hover, clicks and drags. */
+.sp-tl-overlay { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: visible; pointer-events: none; }
+.sp-tl-proxies { position: static; }
+.sp-tl-proxy {
+  position: absolute; margin: 0; padding: 0; border: 0; border-radius: 3px;
+  background: transparent; color: transparent; pointer-events: none;
+}
+.sp-tl-proxy:focus { outline: none; }
+.sp-tl-proxy:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
+.sp-tl-dragging, .sp-tl-dragging * { user-select: none; }
+.sp-tl-ghost {
+  position: absolute; box-sizing: border-box; pointer-events: none;
+  border: 2px dashed var(--sp-text-primary); border-radius: 3px; background: color-mix(in srgb, var(--sp-chart-2) 18%, transparent);
+}
+.sp-tl-ghost-milestone { border-style: solid; }
+.sp-tl-ghost-label {
+  position: absolute; left: 0; bottom: calc(100% + 4px); padding: 2px 6px; white-space: nowrap;
+  border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius);
+  background: var(--sp-bg-elevated); color: var(--sp-text-primary); font-size: var(--sp-font-size-xs); box-shadow: var(--sp-shadow-sm, none);
+}
+@media (forced-colors: active) {
+  .sp-tl-ghost { border-color: Highlight; background: transparent; }
+  .sp-tl-proxy:focus-visible { outline: 2px solid Highlight; }
+}
+
+/* The date form dialog: the reschedule preview's frame (reschedule-preview.css), narrower. */
+.sp-tl-dates { width: min(440px, calc(100vw - 2 * var(--sp-space-md))); }
+.sp-tl-dates-body { padding: var(--sp-space-lg) var(--sp-space-xl); }
+.sp-tl-dates-issue { margin: 0 0 var(--sp-space-md); font-weight: 600; overflow-wrap: anywhere; }
+.sp-tl-dates-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0 var(--sp-space-md); }
+.sp-tl-dates-fields .form-group { margin-bottom: var(--sp-space-md); }
+.sp-tl-dates .form-error:empty { display: none; }
 
 .sp-tl-legend {
   display: flex; flex-wrap: wrap; gap: var(--sp-space-xs) var(--sp-space-lg); margin: var(--sp-space-sm) 0 0; padding: 0;
@@ -118,6 +153,10 @@
 }
 .sp-tl-none { color: var(--sp-text-secondary); }
 .sp-tl-markers .sp-cal-marker { margin: 0 var(--sp-space-xs) var(--sp-space-xs) 0; }
+.sp-tl-table td.sp-tl-actions { text-align: right; }
+/* Rows take the focus (Enter opens their date form): show it on the whole row. */
+.sp-tl-row:focus { outline: none; }
+.sp-tl-row:focus-visible { outline: var(--sp-focus-ring); outline-offset: -2px; }
 
 /* The empty state and the unscheduled issues. */
 .sp-tl-empty { padding: var(--sp-space-xl); border: 1px dashed var(--sp-border); border-radius: var(--sp-border-radius); text-align: center; }

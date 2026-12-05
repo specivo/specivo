@@ -66,7 +66,7 @@ from sqlalchemy import ColumnElement, and_, case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, aliased
 
-from specivo.core.exceptions import ValidationError
+from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import recipient_timezone
 from specivo.core.time_window import SINCE, UNTIL, TimeWindow
 from specivo.models.issue import Issue
@@ -327,6 +327,14 @@ def _nearest_today(today: date) -> list[ColumnElement[Any]]:
     return [case((past, 1), else_=0), case((past, _last_date(today))).desc().nulls_first(), _first_date()]
 
 
+def _key_of(ref: str) -> tuple[str, int] | None:
+    """The project key and number of an issue key (``ACME-12``: ``("ACME", 12)``); None for anything else."""
+    prefix, _sep, number = ref.strip().rpartition("-")
+    if not prefix or len(prefix) > 128 or not _is_id(number):
+        return None
+    return prefix.upper(), int(number)
+
+
 def _pad(day: date, days: int) -> date:
     try:
         return day + timedelta(days=days)
@@ -412,6 +420,25 @@ class TimelineService:
             truncated=more,
             unscheduled_truncated=more_loose,
         )
+
+    async def row(self, session: AsyncSession, reader: User, project: str, ref: str) -> TimelineRow:
+        """Issue *ref* of project *project* as a row of its timeline: dates, ``lock_version``, ``editable``.
+
+        What the timeline's date form shows (no markers, no group). The same
+        404 as for the project when *reader* may not read it, and a 404 for an
+        issue that is not one of its issues *reader* may see, whatever the
+        reason (another project's issue included).
+        """
+        found = await _project(session, reader, project)
+        key = _key_of(ref)
+        if key is None:
+            raise NotFoundError(f"Issue '{ref[:64]}' not found")
+        base = await self._base(session, reader, found, TimelineFilters())
+        conditions = [*base, Issue.project_key == key[0], Issue.sequence_number == key[1]]
+        rows, _more = await self._read(session, conditions, [Issue.id])
+        if not rows:
+            raise NotFoundError(f"Issue '{ref[:64]}' not found")
+        return _row(rows[0], await _editable(session, reader, found.id, rows), {}, ())
 
     @staticmethod
     async def _base(

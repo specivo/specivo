@@ -17,7 +17,7 @@ from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.schemas.scheduling import ScheduleApplyIn, SchedulePlanOut, SchedulePreviewIn
 from specivo.services import scheduling_requests
-from specivo.services.scheduling_requests import RequestedChange
+from specivo.services.scheduling_requests import RequestedChange, requested_changes
 
 router = APIRouter(prefix="/scheduling", tags=["scheduling"])
 
@@ -25,7 +25,8 @@ _ERRORS = (
     "Errors: 404 `not_found` for an issue you may not see; 403 `permission_denied` without `edit_issues` on a "
     "requested issue (`on_behalf_of_not_permitted` when the person an agent works for lacks it); 422 "
     "`validation_error` (bad dates, start after due, dates past the calendar), `scheduling_cycle`, "
-    "`cascade_too_large`; 429 when called too often."
+    "`cascade_too_large`; 409 `conflict_lock_version` when a change names a `lock_version` the issue no longer has; "
+    "429 when called too often."
 )
 
 # Per user, not per address: people behind one proxy must not share a budget. The web
@@ -41,7 +42,7 @@ async def limit_per_user(request: Request, response: Response, user: User, limit
 
 
 def _requested(data: SchedulePreviewIn) -> list[RequestedChange]:
-    return [RequestedChange(c.issue, c.start_date, c.due_date) for c in data.changes]
+    return requested_changes(data.changes)
 
 
 @router.post(

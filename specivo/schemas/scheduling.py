@@ -20,11 +20,20 @@ ScheduleMode = Literal["push", "shift"]
 
 
 class ScheduleChangeIn(BaseModel):
-    """One requested change: the issue and its new dates. An omitted (or null) date keeps the current one."""
+    """One requested change: the issue and its new dates. An omitted (or null) date keeps the current one.
+
+    ``lock_version``, when sent, is the issue's ``lock_version`` the caller's
+    dates were based on: a preview or apply of an issue changed since then is
+    refused with 409 ``conflict_lock_version`` (the timeline sends the one of
+    the bar that was dragged).
+    """
 
     issue: str = Field(min_length=1, max_length=64, description="Issue display key, e.g. ACME-12.")
     start_date: date | None = None
     due_date: date | None = None
+    lock_version: int | None = Field(
+        default=None, ge=0, le=2_147_483_647, description="Refuse (409) when the issue's lock_version differs."
+    )
 
     @field_validator("due_date")
     @classmethod

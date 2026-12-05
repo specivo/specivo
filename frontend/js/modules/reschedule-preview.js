@@ -15,10 +15,16 @@
          applyWhenSimple: false   // ... or apply it straight away and answer 'applied'
      }}));
 
+   A change may carry the issue's `lock_version` (the timeline sends the
+   dragged bar's): when the issue changed since, the server refuses the
+   preview or the apply with 409 conflict_lock_version and the dialog closes
+   with the answer 'changed', so the page can read the issue again.
+
    The answer is `sp:reschedule-result` on the same element, detail
    {action, mode, plan}: 'applied' (the plan was written), 'only' (the
    person chose to change only the requested issues: the page saves them
-   itself), 'simple' (see skipWhenSimple) or 'cancelled'. Focus returns to
+   itself), 'simple' (see skipWhenSimple), 'changed' (see above, nothing was
+   written) or 'cancelled'. Focus returns to
    the element. Once Apply was pressed the dialog cannot be cancelled until
    the server answers, so 'applied' always reaches the page; a request sent
    meanwhile is answered 'cancelled'. lib/reschedule.js wraps this in a
@@ -35,6 +41,9 @@
 import {apiErrorMessage} from '../lib/api-error';
 import {readI18n} from '../components/header-timer';
 import {REQUEST_EVENT, RESULT_EVENT} from '../lib/reschedule';
+
+/* The server's answer to a change naming a lock_version the issue no longer has. */
+var STALE_ISSUE = 'conflict_lock_version';
 
 var FOCUSABLE = 'button:not([disabled]):not([hidden]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
@@ -206,7 +215,10 @@ function createDialog(dialog) {
         /* A redirect means the session ended (the login page): not a plan. */
         if (!res || res.redirected) return {error: i18n.failed};
         if (res.status === 429) return {error: i18n.rateLimited};
-        if (!res.ok) return {error: (await readError(res, i18n.failed)).message};
+        if (!res.ok) {
+            var err = await readError(res, i18n.failed);
+            return {error: err.message, code: err.code};
+        }
         return {html: await res.text()};
     }
 
@@ -245,6 +257,7 @@ function createDialog(dialog) {
         var result = await fetchPlan();
         if (current !== req || mine !== seq) return;
         busy = false;
+        if (result.code === STALE_ISSUE) { answer('changed'); return; }
         render(result, keep);
         syncButtons();
         var simple = !dialog.open && req.plan && req.plan.simple;
@@ -260,6 +273,7 @@ function createDialog(dialog) {
         var req = current;
         var err = res ? await readError(res, i18n.applyFailed) : {code: '', message: i18n.applyFailed};
         if (current !== req) return;
+        if (err.code === STALE_ISSUE) { answer('changed'); return; }
         if (err.code === 'plan_changed') { await preview(i18n.changed); return; }
         if (err.code === 'cascade_blocked') { await preview(i18n.blocked); return; }
         say(res && res.status === 429 ? i18n.rateLimited : err.message, 'alert');
