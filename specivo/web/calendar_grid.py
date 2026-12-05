@@ -73,23 +73,26 @@ def wanted_kinds(kinds: Iterable[str]) -> tuple[str, ...]:
     return asked
 
 
+def _spans_days(item: CalendarItem) -> bool:
+    """Whether *item* is an issue span that ends after it starts (a due date before the start does not count)."""
+    return item.kind == ISSUE_SPAN and isinstance(item.end, date) and item.end > item.start
+
+
 def grid_items(items: Iterable[CalendarItem]) -> list[CalendarItem]:
     """*items* with each multi-day issue span in place of that issue's start and due items.
 
-    A span of one day (start and due the same) is dropped: the due item says it.
+    A span of one day (start and due the same) is dropped: the due item says it. So is a span whose
+    due date is before its start (old or imported data): the start and due items stay on their days.
     """
     listed = list(items)
-    spanned = {
-        item.source_id for item in listed if item.kind == ISSUE_SPAN and item.end is not None and item.end != item.start
-    }
-    out: list[CalendarItem] = []
-    for item in listed:
+    spanned = {item.source_id for item in listed if _spans_days(item)}
+
+    def keep(item: CalendarItem) -> bool:
         if item.kind == ISSUE_SPAN:
-            if item.source_id in spanned:
-                out.append(item)
-        elif not (item.kind in (ISSUE_START, ISSUE_DUE) and item.source_id in spanned):
-            out.append(item)
-    return out
+            return item.source_id in spanned
+        return not (item.kind in (ISSUE_START, ISSUE_DUE) and item.source_id in spanned)
+
+    return [item for item in listed if keep(item)]
 
 
 def item_days(item: CalendarItem, zone: tzinfo) -> tuple[date, date]:
@@ -272,10 +275,16 @@ _Minutes = tuple[int, int, CalendarItem]
 
 
 def _timed_by_day(days: Iterable[date], timed: list[CalendarItem], zone: tzinfo) -> dict[date, list[_Minutes]]:
-    """Each day's timed items with their minutes on it (an item belongs to the day it starts on)."""
+    """Each day's timed items with their minutes on it (an item belongs to the day it starts on).
+
+    An item that started before the first day (and runs into it) goes on the first day, from midnight.
+    """
     out: dict[date, list[_Minutes]] = {day: [] for day in days}
+    first = min(out)
     for item in timed:
         day = item.first_day(zone)
+        if day < first and _ends_after(item, first, zone):
+            day = first
         if day in out:
             out[day].append(_minutes(item, day, zone))
     return out
@@ -295,6 +304,11 @@ def _hour_grid(row: GridRow, timed: list[CalendarItem], zone: tzinfo) -> list[in
     return list(range(first_hour, max(last_hour, first_hour + 1)))
 
 
+def _ends_after(item: CalendarItem, day: date, zone: tzinfo) -> bool:
+    """Whether timed *item* is still running at the start of *day* in *zone*."""
+    return isinstance(item.end, datetime) and item.end > datetime.combine(day, time.min, tzinfo=zone)
+
+
 def _day_order(item: CalendarItem) -> tuple[int, float]:
     at = item.start if isinstance(item.start, datetime) else None
     return (0, at.timestamp()) if at is not None and not item.all_day else (1, 0.0)
@@ -305,9 +319,11 @@ def _minutes(item: CalendarItem, day: date, zone: tzinfo) -> _Minutes:
     midnight = datetime.combine(day, time.min, tzinfo=zone)
     start = item.start if isinstance(item.start, datetime) else midnight
     end = item.end if isinstance(item.end, datetime) else start + timedelta(minutes=SLOT_MINUTES)
-    lo = max(0, int((start.astimezone(zone) - midnight).total_seconds() // 60))
+    # Wall-clock minutes; at least a quarter of an hour, and never past midnight (no "24:00" row).
+    shortest = SLOT_MINUTES // 2
+    lo = min(max(0, int((start.astimezone(zone) - midnight).total_seconds() // 60)), _DAY_MINUTES - shortest)
     hi = min(_DAY_MINUTES, int((end.astimezone(zone) - midnight).total_seconds() // 60))
-    return lo, max(hi, lo + SLOT_MINUTES // 2), item
+    return lo, max(hi, lo + shortest), item
 
 
 def _blocks(found: list[_Minutes], first_hour: int) -> list[TimedBlock]:

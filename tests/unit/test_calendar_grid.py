@@ -290,3 +290,42 @@ def test_month_lists_timed_items_on_their_start_day() -> None:
     # 18:00 UTC on 31 Dec is already 1 Jan in Bangkok.
     assert cell(build_month([meeting], UTC, date(2026, 12, 1), MONDAY), date(2026, 12, 31)).items == [meeting]
     assert cell(build_month([meeting], BANGKOK, date(2026, 12, 1), MONDAY), date(2027, 1, 1)).items == [meeting]
+
+
+def test_stored_preferences_that_are_not_an_object_follow_the_language():
+    user = SimpleNamespace(language="fr", preferences=["broken"])
+    assert week_start_preference(user) == "" and first_weekday(user) == MONDAY
+    assert set_week_start(user, "sunday") and user.preferences == {"calendar_week_start": "sunday"}
+    user.preferences = {"calendar_week_start": ["sunday"]}
+    assert week_start_preference(user) == ""
+
+
+def test_a_due_date_before_the_start_keeps_both_days() -> None:
+    # Old or imported data: due 8 Dec, start 10 Dec. No bar; the issue shows on both days.
+    start = item("Backwards", date(2026, 12, 10), kind=ISSUE_START, source_id=1)
+    due = item("Backwards", date(2026, 12, 8), source_id=1)
+    span = item("Backwards", date(2026, 12, 10), date(2026, 12, 8), kind=ISSUE_SPAN, source_id=1)
+    assert grid_items([start, due, span]) == [start, due]
+    rows = build_month([start, due, span], UTC, date(2026, 12, 1), MONDAY)
+    assert cell(rows, date(2026, 12, 8)).items == [due] and cell(rows, date(2026, 12, 10)).items == [start]
+
+
+def test_a_timed_item_late_at_night_ends_the_grid_at_midnight() -> None:
+    late = item("Late deploy", datetime(2026, 12, 3, 23, 50, tzinfo=UTC), kind="meeting", all_day=False)
+    week = build_week([late], UTC, date(2026, 12, 3), MONDAY)
+    assert week.hours == [23]
+
+
+def test_a_timed_item_from_before_the_week_shows_on_its_first_day() -> None:
+    # Sunday 23:00 to Monday 02:00, in a week that starts on Monday 7 Dec.
+    overnight = item(
+        "Overnight migration",
+        datetime(2026, 12, 6, 23, 0, tzinfo=UTC),
+        datetime(2026, 12, 7, 2, 0, tzinfo=UTC),
+        kind="meeting",
+        all_day=False,
+    )
+    week = build_week([overnight], UTC, date(2026, 12, 7), MONDAY)
+    monday = week.row.days[0]
+    assert monday.day == date(2026, 12, 7) and monday.items == [overnight]
+    assert week.hours == [0, 1] and (monday.timed[0].row, monday.timed[0].rows) == (1, 4)

@@ -6,7 +6,7 @@
    - arrow keys move a day or a week (rows are weeks), Home and End to the row's first and last
      day, Page Up and Page Down by four weeks (the edge of the grid stops them);
    - Enter or Space opens the day's list: in a popover at desktop widths, as the selected day under
-     the grid (a boosted link, the page's own navigation) at 768px and below.
+     the grid (a boosted link, the page's own navigation) at 768px and below or when the day is empty.
    "+N more" opens the same popover. The popover is a non-modal dialog: Escape, its Close button,
    a click outside it or the focus leaving it close it, and the focus goes back to the day's cell
    (except after a click elsewhere). Its content is a copy of the day's <template>.
@@ -26,11 +26,26 @@ export function calendarGrid() {
         opener: null,
 
         init() {
+            // A press anywhere outside the popover closes it (the grid's own click handler only sees the grid).
+            this.onOutside = (event) => {
+                if (this.isOpen() && !this.$refs.pop.contains(event.target)) this.close(false);
+            };
+            // htmx keeps a copy of the page for Back: never with the popover open.
+            this.onHistorySave = () => {
+                if (this.isOpen()) this.close(false);
+            };
+            document.addEventListener('pointerdown', this.onOutside, true);
+            document.body.addEventListener('htmx:beforeHistorySave', this.onHistorySave);
             this.$el.querySelectorAll('[role="gridcell"] a').forEach((link) => link.setAttribute('tabindex', '-1'));
             const cells = this.cells();
             if (cells.length && !cells.some((cell) => cell.getAttribute('tabindex') === '0')) {
                 cells[0].setAttribute('tabindex', '0');
             }
+        },
+
+        destroy() {
+            document.removeEventListener('pointerdown', this.onOutside, true);
+            document.body.removeEventListener('htmx:beforeHistorySave', this.onHistorySave);
         },
 
         cells() {
@@ -89,11 +104,14 @@ export function calendarGrid() {
         onFocusOut(event) {
             const pop = this.$refs.pop;
             const next = event.relatedTarget;
-            if (this.isOpen() && pop.contains(event.target) && next && !pop.contains(next)) this.close(false);
+            // No next element: the focus went to the page itself (a click on plain text), also outside.
+            if (this.isOpen() && pop.contains(event.target) && !(next && pop.contains(next))) this.close(false);
         },
 
         openDay(cell) {
-            if (window.matchMedia(NARROW).matches) {
+            const empty = !this.$el.querySelector(`template[data-sp-cal-daylist="${cell.getAttribute('data-date')}"]`);
+            // At phone widths, or for a day with nothing on it, Enter selects the day (its list under the grid).
+            if (empty || window.matchMedia(NARROW).matches) {
                 const link = cell.querySelector('[data-sp-cal-select]');
                 if (link) link.click();
                 return;
@@ -114,10 +132,16 @@ export function calendarGrid() {
             popTitle.textContent = source.getAttribute('data-title') || '';
             popBody.replaceChildren(source.content.cloneNode(true));
             pop.hidden = false;
+            this.expanded(cell, true);
             this.place(pop, cell);
             this.opener = cell;
             this.moveTo(cell);
             popTitle.focus();
+        },
+
+        expanded(cell, open) {
+            const more = cell.querySelector('[data-sp-cal-more]');
+            if (more) more.setAttribute('aria-expanded', open ? 'true' : 'false');
         },
 
         place(pop, cell) {
@@ -133,6 +157,7 @@ export function calendarGrid() {
             const { pop, popBody } = this.$refs;
             pop.hidden = true;
             popBody.replaceChildren();
+            if (this.opener) this.expanded(this.opener, false);
             const opener = this.opener;
             this.opener = null;
             if (refocus && opener && opener.isConnected) opener.focus();

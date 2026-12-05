@@ -9,7 +9,7 @@
     (sp-cal-span-N). The other cells repeat the link for the mouse only (aria-hidden, no tab stop)
     and say "continued" to a screen reader. Links are not boosted: they leave the calendar.
 -#}
-{% from "pages/calendar/_item.html" import calendar_item, kind_label, marker_text with context %}
+{% from "pages/calendar/_item.html" import calendar_item, kind_icon, kind_label, marker_text with context %}
 
 {% macro day_label(day, count, today) -%}
 {{ day | localdate('yEEEEMMMMd') }}{% if day == today %}, {% trans %}today{% endtrans %}{% endif %}, {% if count %}{% trans count=count %}{{ count }} item{% pluralize %}{{ count }} items{% endtrans %}{% else %}{% trans %}no items{% endtrans %}{% endif %}
@@ -29,6 +29,7 @@
 <li class="sp-cal-slot sp-cal-bar sp-cal-kind-{{ item.kind | replace('_', '-') }}{% if not slot.starts %} sp-cal-bar-cont{% endif %}{% if not slot.ends %} sp-cal-bar-on{% endif %}{% if slot.head %} sp-cal-bar-head sp-cal-span-{{ slot.span }}{% endif %}{% if item.closed %} sp-cal-bar-closed{% endif %}{% if overdue %} sp-cal-bar-late{% endif %}" data-testid="cal-bar" data-kind="{{ item.kind }}"{% if item.ref %} data-ref="{{ item.ref }}"{% endif %}{% if slot.head %} data-head{% endif %}>
   {%- if slot.head -%}
   <a class="sp-cal-bar-link" href="{{ item.url | prefixed }}" hx-boost="false" title="{{ kind_label(item.kind) }}: {% if item.ref %}{{ item.ref }} {% endif %}{{ item.title }}">
+    {{- kind_icon(item.kind) -}}
     {%- if not item.all_day %}<time class="sp-cal-bar-time" datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time> {% endif -%}
     <span class="sp-visually-hidden">{{ kind_label(item.kind) }}: </span>
     {%- if item.ref %}<span class="sp-cal-bar-ref">{{ item.ref }}</span> {% endif -%}

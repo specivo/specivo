@@ -172,9 +172,6 @@ class Period:
     def selected(self) -> date:
         return self.anchor or self.first
 
-    def holds(self, day: date) -> bool:
-        return self.first <= day <= self.last
-
     @property
     def last(self) -> date:
         return self.first + timedelta(days=self.days - 1)

@@ -8,7 +8,7 @@
 {% set n_items = selected_day.count %}
 <section class="sp-cal-dayl sp-cal-dayl-{{ state.view }}" id="sp-cal-dayl" aria-labelledby="sp-cal-dayl-h" data-testid="cal-daylist" data-date="{{ selected_day.day.isoformat() }}">
   {% if links.previous_day %}
-  <nav class="sp-cal-daypager" aria-label="{{ _('Day') }}" hx-boost="true" data-testid="cal-daypager">
+  <nav class="sp-cal-daypager" aria-label="{{ _('Choose day') }}" hx-boost="true" data-testid="cal-daypager">
     <a class="sp-btn sp-btn-ghost sp-cal-pager-btn" href="{{ links.previous_day | prefixed }}" data-sp-cal-select="list" data-testid="cal-prev-day">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
       <span>{% trans %}Previous day{% endtrans %}</span>

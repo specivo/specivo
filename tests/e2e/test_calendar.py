@@ -248,6 +248,12 @@ def test_more_opens_the_days_list_in_a_popover(admin_page: Page, busy: dict) -> 
     grid.more(day).click()
     grid.popover.get_by_test_id("cal-popover-close").click()
     expect(grid.popover).to_be_hidden()
+    expect(grid.more(day)).to_have_attribute("aria-expanded", "false")
+    # A press outside the grid (the page heading) closes it too.
+    grid.more(day).click()
+    expect(grid.popover).to_be_visible()
+    admin_page.locator("h1").first.click()
+    expect(grid.popover).to_be_hidden()
     tracker.assert_no_errors()
 
 
@@ -275,9 +281,10 @@ def test_keyboard_moves_through_the_month_and_enter_lists_the_day(admin_page: Pa
     expect(grid.cell((busy_day + week).isoformat())).to_have_attribute("tabindex", "0")
     admin_page.keyboard.press(back)
     expect(cell).to_be_focused()
-    expect(cell).to_have_attribute("aria-label", re.compile(r", 5 items$"))
+    expect(cell).to_have_accessible_name(re.compile(r", 5 items$"))
     admin_page.keyboard.press("Enter")
     expect(grid.popover).to_be_visible()
+    expect(cell.get_by_test_id("cal-more-link")).to_have_attribute("aria-expanded", "true")
     expect(grid.popover.get_by_test_id("cal-item")).to_have_count(5)
     # Tab goes into the list; Enter on an item opens it.
     admin_page.keyboard.press("Tab")

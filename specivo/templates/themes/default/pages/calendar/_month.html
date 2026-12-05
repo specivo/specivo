@@ -29,10 +29,10 @@
       {% set is_selected = cell.day == period.selected %}
       {% set label = day_label(cell.day, cell.count, period.today) %}
       <div role="gridcell" class="sp-cal-cell{% if not cell.in_month %} sp-cal-cell-out{% endif %}{% if cell.day == period.today %} sp-cal-cell-today{% endif %}{% if is_selected %} sp-cal-cell-selected{% endif %}"
-           tabindex="{{ 0 if is_selected else -1 }}" aria-label="{{ label }}"{% if is_selected %} aria-selected="true"{% endif %}
+           tabindex="{{ 0 if is_selected else -1 }}" aria-labelledby="sp-cal-n-{{ iso }}" aria-selected="{{ 'true' if is_selected else 'false' }}"
            data-testid="cal-cell" data-date="{{ iso }}" data-count="{{ cell.count }}" data-sp-cal-day="{{ iso }}">
         <div class="sp-cal-cell-head">
-          <a class="sp-cal-cell-num" href="{{ state.url(page_path, start=cell.day) | prefixed }}" data-sp-cal-select="{{ iso }}" aria-label="{{ label }}">{{ cell.day | localdate('d') }}</a>
+          <a class="sp-cal-cell-num" href="{{ state.url(page_path, start=cell.day) | prefixed }}" data-sp-cal-select="{{ iso }}" id="sp-cal-n-{{ iso }}" aria-label="{{ label }}">{{ cell.day | localdate('d') }}</a>
           {%- if cell.count %}<span class="sp-cal-dot" aria-hidden="true" data-testid="cal-dot">{{ cell.count }}</span>{% endif %}
         </div>
         {% if cell.slots %}
@@ -41,14 +41,14 @@
         </ul>
         {% endif %}
         {% if cell.more %}
-        <a class="sp-cal-more-link" href="{{ state.url(page_path, start=cell.day) | prefixed }}" data-sp-cal-more="{{ iso }}" data-sp-cal-select="{{ iso }}" aria-haspopup="dialog" data-testid="cal-more-link">{% trans count=cell.more %}+{{ count }} more{% pluralize %}+{{ count }} more{% endtrans %}<span class="sp-visually-hidden">: {{ cell.day | localdate('yEEEEMMMMd') }}</span></a>
+        <a class="sp-cal-more-link" href="{{ state.url(page_path, start=cell.day) | prefixed }}" data-sp-cal-more="{{ iso }}" data-sp-cal-select="{{ iso }}" aria-haspopup="dialog" aria-expanded="false" data-testid="cal-more-link">{% trans count=cell.more %}+{{ count }} more{% pluralize %}+{{ count }} more{% endtrans %}<span class="sp-visually-hidden">: {{ cell.day | localdate('yEEEEMMMMd') }}</span></a>
         {% endif %}
       </div>
       {% endfor %}
     </div>
     {% endfor %}
   </div>
-  <p class="sp-visually-hidden" id="sp-cal-grid-help">{% trans %}Use the arrow keys to move between days and Enter to list a day's items.{% endtrans %}</p>
+  <p class="sp-visually-hidden" id="sp-cal-grid-help">{% trans %}Use the arrow keys to move between days, Home and End for the start and end of a week, Page Up and Page Down by four weeks, and Enter to list a day's items.{% endtrans %}</p>
 
   {#- The popover lists one day; its content comes from the day's template below. -#}
   <div class="sp-cal-pop" role="dialog" aria-modal="false" aria-labelledby="sp-cal-pop-h" x-ref="pop" hidden data-testid="cal-popover">

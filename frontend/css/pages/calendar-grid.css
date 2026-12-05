@@ -48,8 +48,9 @@
 .sp-cal-cell:focus { outline: none; }
 .sp-cal-cell:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: -2px; z-index: 2; }
 .sp-cal-cell-out { background: var(--sp-cal-out-bg); }
-.sp-cal-cell-today { box-shadow: inset 0 3px 0 var(--sp-accent); }
-.sp-cal-cell-selected:not(.sp-cal-cell-today) { box-shadow: inset 0 3px 0 var(--sp-border-strong); }
+/* Today and the selected day: 3px top lines at 3:1 or better against the cell (1.4.11). */
+.sp-cal-cell-today { box-shadow: inset 0 3px 0 var(--sp-cal-today-num); }
+.sp-cal-cell-selected:not(.sp-cal-cell-today) { box-shadow: inset 0 3px 0 var(--sp-text-secondary); }
 
 .sp-cal-cell-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 1.9rem; }
 .sp-cal-cell-num {
@@ -66,19 +67,23 @@
 /* Lanes: one row per lane, the same height in every cell, so a ribbon lines up across its days. */
 .sp-cal-slots { display: flex; flex-direction: column; gap: 3px; margin: 2px 0 0; padding: 0; list-style: none; }
 .sp-cal-slot { height: var(--sp-cal-lane); min-width: 0; }
+/* --sp-cal-edge: the kind's colour. A 1px rule on the top and bottom of every part keeps a ribbon's
+   length visible where the tint alone would not (4.6:1 or better against the cell). */
 .sp-cal-bar {
+  --sp-cal-edge: var(--sp-cal-start);
   position: relative; display: flex; align-items: center;
   background: var(--sp-cal-span-tint); border-left: 3px solid transparent; border-radius: 4px;
+  box-shadow: inset 0 1px 0 var(--sp-cal-edge), inset 0 -1px 0 var(--sp-cal-edge);
 }
 .sp-cal-bar:not(.sp-cal-bar-cont) { border-left-color: var(--sp-cal-start); }
 .sp-cal-bar-cont { margin-left: calc(-1 * var(--sp-cal-cell-pad) - 1px); border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .sp-cal-bar-on { margin-right: calc(-1 * var(--sp-cal-cell-pad)); border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.sp-cal-kind-issue-due.sp-cal-bar { background: var(--sp-cal-due-tint); border-left-color: var(--sp-cal-due); }
-.sp-cal-kind-issue-start.sp-cal-bar { background: var(--sp-cal-start-tint); border-left-color: var(--sp-cal-start); }
-.sp-cal-kind-version.sp-cal-bar { background: var(--sp-cal-version-tint); border-left-color: var(--sp-cal-version); }
-.sp-cal-kind-sprint.sp-cal-bar { background: var(--sp-cal-sprint-tint); }
+.sp-cal-kind-issue-due.sp-cal-bar { --sp-cal-edge: var(--sp-cal-due); background: var(--sp-cal-due-tint); border-left-color: var(--sp-cal-due); }
+.sp-cal-kind-issue-start.sp-cal-bar { --sp-cal-edge: var(--sp-cal-start); background: var(--sp-cal-start-tint); border-left-color: var(--sp-cal-start); }
+.sp-cal-kind-version.sp-cal-bar { --sp-cal-edge: var(--sp-cal-version); background: var(--sp-cal-version-tint); border-left-color: var(--sp-cal-version); }
+.sp-cal-kind-sprint.sp-cal-bar { --sp-cal-edge: var(--sp-cal-sprint); background: var(--sp-cal-sprint-tint); }
 .sp-cal-kind-sprint.sp-cal-bar:not(.sp-cal-bar-cont) { border-left-color: var(--sp-cal-sprint); }
-.sp-cal-kind-recurring.sp-cal-bar { background: var(--sp-cal-recurring-tint); border-left-color: var(--sp-cal-recurring); }
+.sp-cal-kind-recurring.sp-cal-bar { --sp-cal-edge: var(--sp-cal-recurring); background: var(--sp-cal-recurring-tint); border-left-color: var(--sp-cal-recurring); }
 .sp-cal-bar-cont.sp-cal-bar { border-left-color: transparent; }
 .sp-cal-bar-late:not(.sp-cal-bar-cont) { border-left-color: var(--sp-cal-late-edge); }
 
@@ -100,6 +105,8 @@
 .sp-cal-bar-link > span:not(.sp-visually-hidden), .sp-cal-bar-link > time { min-width: 0; }
 .sp-cal-bar-title { overflow: hidden; text-overflow: ellipsis; }
 .sp-cal-bar-ref { flex: none; font-family: var(--sp-font-mono); font-size: 0.92em; color: var(--sp-text-secondary); }
+/* The kind's icon: the kind is not told by colour alone (1.4.1). */
+.sp-cal-bar-link > .sp-cal-kind-icon { flex: none; width: 12px; height: 12px; color: var(--sp-cal-edge); }
 .sp-cal-bar-time { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sp-cal-bar-flag { flex: none; width: 12px; height: 12px; color: var(--sp-cal-risk-text); }
 .sp-cal-bar-late .sp-cal-bar-title { color: var(--sp-cal-late-text); font-weight: 600; }
@@ -227,6 +234,7 @@
   .sp-cal-cell-num::after { content: ''; position: absolute; inset: 0; }
   .sp-cal-cell-selected .sp-cal-cell-num { background: var(--sp-text-primary); color: var(--sp-bg-surface); }
   .sp-cal-cell-selected:not(.sp-cal-cell-today) { box-shadow: none; }
+  .sp-cal-cell-today.sp-cal-cell-selected .sp-cal-cell-num { box-shadow: 0 0 0 2px var(--sp-cal-today-num); }
   .sp-cal-slots, .sp-cal-more-link, .sp-cal-pop { display: none; }
   .sp-cal-dot {
     display: inline-flex; align-items: center; justify-content: center; min-width: 1.1rem; height: 1.1rem; padding: 0 4px;
@@ -253,3 +261,11 @@
   .sp-cal-pop:not([hidden]) { animation: sp-cal-pop-in 120ms ease-out; }
 }
 @keyframes sp-cal-pop-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+/* Windows high contrast: shadows and fills are dropped, so draw today, the selection and the bars with system colours. */
+@media (forced-colors: active) {
+  .sp-cal-cell-today .sp-cal-cell-num { outline: 2px solid CanvasText; outline-offset: 1px; }
+  .sp-cal-cell-selected .sp-cal-cell-num { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .sp-cal-bar, .sp-cal-block { border: 1px solid CanvasText; }
+  .sp-cal-dot { border: 1px solid CanvasText; }
+}

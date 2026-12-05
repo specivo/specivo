@@ -41,10 +41,15 @@ def language_week_start(language: str) -> int:
         return MONDAY
 
 
+def _preferences(user: User) -> dict[str, object]:
+    """The user's preferences, or an empty dict when the stored value is not an object."""
+    return user.preferences if isinstance(user.preferences, dict) else {}
+
+
 def week_start_preference(user: User) -> str:
     """The user's stored choice (a key of :data:`WEEK_STARTS`), or "" for "as in my language"."""
-    value = (user.preferences or {}).get(PREFERENCE_KEY, "")
-    return value if value in WEEK_STARTS else ""
+    value = _preferences(user).get(PREFERENCE_KEY, "")
+    return value if isinstance(value, str) and value in WEEK_STARTS else ""
 
 
 def first_weekday(user: User) -> int:
@@ -59,7 +64,7 @@ def set_week_start(user: User, value: str) -> bool:
         value = ""
     if value and value not in WEEK_STARTS:
         return False
-    prefs = {key: val for key, val in (user.preferences or {}).items() if key != PREFERENCE_KEY}
+    prefs = {key: val for key, val in _preferences(user).items() if key != PREFERENCE_KEY}
     if value:
         prefs[PREFERENCE_KEY] = value
     user.preferences = prefs

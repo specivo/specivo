@@ -151,7 +151,10 @@ async def test_a_busy_day_shows_three_and_more(
     more = busy.find_all(data_testid="cal-more-link")
     assert len(more) == 1 and more[0].all_text().startswith("+2 more")
     assert more[0].attrs["href"] == project_url(cw, "view=month&date=2026-12-16")
-    assert busy.attrs["aria-label"] == "Wed, December 16, 2026, 5 items"
+    # The cell is named by its day link: the date and the count.
+    number = busy.find_all(id="sp-cal-n-2026-12-16")
+    assert busy.attrs["aria-labelledby"] == "sp-cal-n-2026-12-16"
+    assert len(number) == 1 and number[0].attrs["aria-label"] == "Wed, December 16, 2026, 5 items"
     # The day's list (the popover's content) holds all five.
     listed = daylist_template(html, "2026-12-16")
     assert listed is not None and len(item_refs(listed)) == 5
@@ -165,7 +168,8 @@ async def test_the_selected_day_is_listed_under_the_grid(client: AsyncClient, cw
     assert cw.key("late_for_version") in item_refs(daylist[0])
     selected = cells(html)["2026-12-05"]
     assert selected.attrs["tabindex"] == "0" and selected.attrs.get("aria-selected") == "true"
-    assert all(cell.attrs["tabindex"] == "-1" for day, cell in cells(html).items() if day != "2026-12-05")
+    others = [cell for day, cell in cells(html).items() if day != "2026-12-05"]
+    assert all(cell.attrs["tabindex"] == "-1" and cell.attrs["aria-selected"] == "false" for cell in others)
     # Without a date, today is selected (3 Dec in Bangkok).
     today = parse(await page(client, cw.alex, project_url(cw, "view=month"))).find_all(data_testid="cal-daylist")
     assert today[0].attrs["data-date"] == "2026-12-03"
