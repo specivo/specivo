@@ -1,0 +1,129 @@
+{# The plan of a date change, as the reschedule preview dialog shows it
+   (pages/_reschedule_preview.html; rendered by /partials/scheduling/preview/).
+
+   Everything listed is an issue the reader may see: the service counts the
+   others in plan.hidden_blocked and leaves a hidden cause out of a move
+   (because_issue is null, and so is its delay), so no hidden key reaches
+   this HTML. Subjects are user text and are escaped like any other value.
+
+   The root's data attributes drive the dialog's buttons: the plan token
+   applies exactly this plan, "applicable" is false while anything blocks it,
+   and "simple" says the change moves nothing else (the page then saves
+   without asking). #}
+{% macro date_cell(old, new) -%}
+  {%- if old == new -%}
+    <span class="sp-rsp-same">{{ new | localdate if new else _('No date') }}</span>
+  {%- else -%}
+    <span class="sp-rsp-old"><span class="sp-visually-hidden">{{ _('From') }} </span>{{ old | localdate if old else _('No date') }}</span>
+    <span class="sp-rsp-arrow" aria-hidden="true">&rarr;</span>
+    <span class="sp-rsp-new"><span class="sp-visually-hidden">{{ _('to') }} </span>{{ new | localdate if new else _('No date') }}</span>
+  {%- endif -%}
+{%- endmacro %}
+{% macro shift(days) -%}
+  {%- if days > 0 -%}
+    {% trans count=days %}{{ count }} day later{% pluralize %}{{ count }} days later{% endtrans %}
+  {%- elif days < 0 -%}
+    {% set back = -days %}{% trans count=back %}{{ count }} day earlier{% pluralize %}{{ count }} days earlier{% endtrans %}
+  {%- endif -%}
+{%- endmacro %}
+{% macro reason(m) -%}
+  {%- if m.because == 'requested' -%}
+    {{ _('Your change') }}
+  {%- elif m.because == 'parent' -%}
+    {{ _('Moves with its parent') }}
+  {%- elif m.because_issue -%}
+    {% set key = m.because_issue %}{% trans %}Follows {{ key }}{% endtrans %}
+    {%- if m.delay %}<span class="sp-rsp-delay">, {% set gap = m.delay %}{% trans count=gap %}{{ count }} day gap{% pluralize %}{{ count }} days gap{% endtrans %}</span>{% endif -%}
+  {%- else -%}
+    {{ _('Follows a preceding issue') }}
+  {%- endif -%}
+{%- endmacro %}
+<div class="sp-rsp-plan" data-sp-rsp-plan
+     data-plan-token="{{ plan.plan_token }}"
+     data-applicable="{{ 'true' if plan.applicable else 'false' }}"
+     data-simple="{{ 'true' if simple else 'false' }}"
+     data-apply-label="{% trans count=move_count %}Apply to {{ count }} issue{% pluralize %}Apply to {{ count }} issues{% endtrans %}"
+     data-testid="reschedule-plan">
+
+  <p class="sp-rsp-summary" id="sp-rsp-summary">
+    {%- if not plan.applicable -%}
+      {{ _('Nothing will move: the change would have to move issues you cannot change.') }}
+    {%- elif followers -%}
+      {% set others = followers | length %}{% trans count=others %}This change also moves {{ count }} other issue.{% pluralize %}This change also moves {{ count }} other issues.{% endtrans %}
+    {%- else -%}
+      {{ _('No other issue moves.') }}
+    {%- endif -%}
+  </p>
+
+  {% if plan.moves %}
+  {# Explicit roles: on phones the rows are stacked blocks (display: block), which drops a table's semantics. #}
+  <table class="sp-rsp-table" role="table" data-testid="reschedule-moves">
+    <caption class="sp-visually-hidden">{{ _('New dates') }}</caption>
+    <thead role="rowgroup">
+      <tr role="row">
+        <th scope="col" role="columnheader">{{ _('Issue') }}</th>
+        <th scope="col" role="columnheader">{{ _('Start date') }}</th>
+        <th scope="col" role="columnheader">{{ _('Due date') }}</th>
+        <th scope="col" role="columnheader">{{ _('Why') }}</th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup">
+      {% for m in plan.moves %}
+      <tr role="row" data-issue="{{ m.issue }}" class="{{ 'sp-rsp-requested' if m.because == 'requested' else 'sp-rsp-follower' }}">
+        <th scope="row" role="rowheader" class="sp-rsp-issue">
+          <span class="sp-rsp-key">{{ m.issue }}</span>
+          <span class="sp-rsp-subject">{{ m.subject }}</span>
+        </th>
+        <td role="cell" data-label="{{ _('Start date') }}" data-testid="reschedule-start">{{ date_cell(m.old_start_date, m.start_date) }}</td>
+        <td role="cell" data-label="{{ _('Due date') }}" data-testid="reschedule-due">{{ date_cell(m.old_due_date, m.due_date) }}</td>
+        <td role="cell" data-label="{{ _('Why') }}" class="sp-rsp-why">
+          <span>{{ reason(m) }}</span>
+          {%- if m.delta_days %}<span class="sp-rsp-shift">{{ shift(m.delta_days) }}</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if plan.derived %}
+  <div class="sp-rsp-section">
+    <h3 class="sp-rsp-heading">{{ _('Parent issues take new dates from their children') }}</h3>
+    <ul class="sp-rsp-list">
+      {% for m in plan.derived %}
+      <li><span class="sp-rsp-key">{{ m.issue }}</span> <span class="sp-rsp-subject">{{ m.subject }}</span>
+        <span class="sp-rsp-dates">{{ _('Start:') }} {{ date_cell(m.old_start_date, m.start_date) }}, {{ _('Due:') }} {{ date_cell(m.old_due_date, m.due_date) }}</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if plan.blocked or plan.hidden_blocked %}
+  <div class="sp-rsp-section sp-rsp-blocked" data-testid="reschedule-blocked">
+    <h3 class="sp-rsp-heading">{{ _('Blocked') }}</h3>
+    {% if blocked %}
+    <ul class="sp-rsp-list">
+      {% for b in blocked %}
+      <li data-issue="{{ b.issue }}"><span class="sp-rsp-key">{{ b.issue }}</span> <span class="sp-rsp-subject">{{ b.subject }}</span>
+        <span class="sp-rsp-reason">{{ b.reason }}</span></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if plan.hidden_blocked %}
+    <p class="sp-rsp-hidden" data-testid="reschedule-hidden">{% set hidden = plan.hidden_blocked %}{% trans count=hidden %}{{ count }} issue you cannot see would stay in conflict.{% pluralize %}{{ count }} issues you cannot see would stay in conflict.{% endtrans %}</p>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if plan.conflicts_remaining %}
+  <div class="sp-rsp-section">
+    <h3 class="sp-rsp-heading">{{ _('Still in conflict afterwards') }}</h3>
+    <ul class="sp-rsp-list">
+      {% for c in plan.conflicts_remaining %}
+      {% set successor = c.successor %}{% set predecessor = c.predecessor %}
+      <li>{% trans %}{{ successor }} starts before {{ predecessor }} ends{% endtrans %}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+</div>

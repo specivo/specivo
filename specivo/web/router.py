@@ -37,6 +37,7 @@ from specivo.web.partials.dashboard import router as dashboard_partials
 from specivo.web.partials.issues import router as issue_partials
 from specivo.web.partials.links import router as link_partials
 from specivo.web.partials.notifications import router as notification_partials
+from specivo.web.partials.scheduling import router as scheduling_partials
 
 web_router = APIRouter(include_in_schema=False)
 
@@ -62,6 +63,7 @@ web_router.include_router(context_partials)
 web_router.include_router(dashboard_partials)
 web_router.include_router(notification_partials)
 web_router.include_router(board_partials)
+web_router.include_router(scheduling_partials)
 web_router.include_router(sprint_pages)
 web_router.include_router(recurring_pages)
 web_router.include_router(time_pages)

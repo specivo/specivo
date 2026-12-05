@@ -173,6 +173,13 @@ msgstr ""
 msgid "{actor} updated the issue"
 msgstr ""
 
+#: specivo/core/notification_templates.py:112
+#, python-brace-format
+msgid "{actor} rescheduled this and {count} other issue"
+msgid_plural "{actor} rescheduled this and {count} other issues"
+msgstr[0] "{actor} rescheduled this and {count} other issue"
+msgstr[1] "{actor} rescheduled this and {count} other issues"
+
 #: specivo/core/notification_templates.py:111
 msgid "System notice"
 msgstr ""

@@ -48,6 +48,7 @@
        projectKey: {{ project.key | tojson }},
        displayKey: {{ (issue.display_key if issue else "") | tojson }},
        lockVersion: {{ issue.lock_version if issue else 0 }},
+       staleText: {{ _("Someone else changed this issue meanwhile. Nothing more was saved: reload the page and make your changes again.") | tojson }},
        tags: {{ (issue_tags if issue_tags is defined else []) | tojson }},
        similarEnabled: {{ "true" if (mode == 'create' and similar_issues_enabled) else "false" }},
        canManageRelations: {{ "true" if can_manage_relations else "false" }},
@@ -165,11 +166,11 @@
         </div>
         <div class="form-group">
           <label class="modal-label" for="start_date">{% trans %}Start Date{% endtrans %}</label>
-          <input type="date" id="start_date" class="modal-input" x-model="start_date">
+          <input type="date" id="start_date" class="modal-input" x-model="start_date" x-ref="startDate">
         </div>
         <div class="form-group">
           <label class="modal-label" for="due_date">{% trans %}Due Date{% endtrans %}</label>
-          <input type="date" id="due_date" class="modal-input" x-model="due_date">
+          <input type="date" id="due_date" class="modal-input" x-model="due_date" x-ref="dueDate">
         </div>
         <div class="form-group">
           <label class="modal-label">{% trans %}Estimated{% endtrans %}</label>
@@ -430,6 +431,9 @@
       </template>
     </div>
 
+    {% if mode == 'edit' %}
+    <p class="form-error sp-form-stale" role="alert" data-testid="issue-form-stale" x-text="staleNotice"></p>
+    {% endif %}
     {# Actions #}
     <div class="form-actions">
       <button class="sp-btn sp-btn-primary"
@@ -445,4 +449,6 @@
     </div>
   </form>
 </div>
+{# Saving changed dates asks the reschedule preview first (issueForm._submitEdit). #}
+{% if mode == 'edit' %}{% include "pages/_reschedule_preview.html" %}{% endif %}
 {% endblock %}

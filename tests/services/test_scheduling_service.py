@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.i18n import recipient_locale
 from specivo.models.auth import ApiKey
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
@@ -258,6 +259,22 @@ class TestPlanAndApply:
         assert rows[0].data["events"][-1]["cascade_issues"] == 3
         (view,) = await render_notifications(db_session, cast.priya, rows)
         assert view.title.endswith("rescheduled this and 2 other issues")
+
+    async def test_the_summary_notification_is_translated_for_a_thai_reader(self, db_session, cast):
+        a, b, c = await chain(db_session, cast)
+        for item in (a, b, c):
+            await WatcherService().auto_watch(db_session, item, cast.priya)
+        await db_session.commit()
+        plan = await _scheduling.plan(db_session, cast.alex, [Change(a.id, due=dec(8))])
+        await _scheduling.apply(db_session, cast.alex, [Change(a.id, due=dec(8))], "push", plan.plan_token)
+        await db_session.commit()
+        rows = list(
+            (await db_session.execute(select(Notification).where(Notification.user_id == cast.priya.id))).scalars()
+        )
+        with recipient_locale("th"):
+            (view,) = await render_notifications(db_session, cast.priya, rows)
+        assert "rescheduled" not in view.title
+        assert "เลื่อนกำหนดการของงานนี้และงานอื่นอีก 2 งาน" in view.title
 
     async def test_applying_the_current_dates_is_a_no_op(self, db_session, cast):
         a, b, c = await chain(db_session, cast)

@@ -52,7 +52,7 @@
 
 import { readI18n } from './header-timer';
 import { normaliseTopic } from '../lib/realtime';
-import { plural } from './live-board';
+import { plural } from '../lib/plural';
 import { askConfirm } from '../modules/confirm-dialog';
 
 /** `changed` entries that are history entries only: no field the page shows changed. */

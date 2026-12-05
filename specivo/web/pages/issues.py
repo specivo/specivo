@@ -65,6 +65,7 @@ from specivo.web.deps import (
 )
 from specivo.web.deps import get_active_sprint_id as _get_active_sprint_id
 from specivo.web.issue_activity import activity_window
+from specivo.web.issue_schedule import bulk_dates_for, schedule_notice_context
 from specivo.web.live_issue import live_issue_config
 from specivo.web.pages.ai_issue_usage import can_open_ai_usage
 from specivo.web.pages.issue_agents import can_view_agents
@@ -394,6 +395,8 @@ async def issues_list(  # noqa: PLR0913
             "has_tags": has_tags,
             # Pagination keeps the filters and the view (never the page or its size).
             "list_query": list_query_string(params, drop=("per_page", "board_per_col")),
+            # Row checkboxes and the date form, for a reader who may edit issues (list view only).
+            "bulk_dates": await bulk_dates_for(db, user, project.id, list_view=view != "board"),
             "paging": paging,
             "sort": sort,
             "view": view,
@@ -531,6 +534,8 @@ async def _issue_page_permissions(db: AsyncSession, user: User, project: Project
         "can_view_time_entries": can_view_time_entries,
         "can_log_time": can_log_time,
         "can_tag_issue": can_tag_issue,
+        # The same check: the date fields (and the rest of the sidebar's editors) need edit_issues.
+        "can_edit_issue": can_tag_issue,
         "show_ai_usage_tab": show_ai_usage_tab,
         "show_agents_tab": show_agents_tab,
     }
@@ -735,6 +740,7 @@ async def issue_detail(
         else await metadata_value_names(db, user, sidebar["issue_schemas"], issue.issue_metadata, members=members)
     )
     development = await _issue_development(db, user, project, issue)
+    schedule = await schedule_notice_context(db, user, issue, can_edit=flags["can_edit_issue"])
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -761,6 +767,7 @@ async def issue_detail(
             "current_sprint": sidebar["current_sprint"],
             "relations": relations,
             **flags,
+            **schedule,
             "ai_usage_count": counts.ai_usage,
             "agent_session_count": counts.agent_blocks,
             "issue_tags": sidebar["issue_tags"],

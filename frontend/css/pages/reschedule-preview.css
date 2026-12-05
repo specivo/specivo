@@ -1,0 +1,234 @@
+/* ============================================================
+   RESCHEDULE PREVIEW DIALOG (pages/_reschedule_preview.html)
+   and the issue page's schedule conflict notice, the issue
+   list's bulk date form.
+
+   The table reads old date -> new date per issue. Followers (the
+   cascade) carry a warning bar on the left so the issues that move
+   because of the change stand out from the one that was asked for.
+   Below 640px each row becomes a stacked card with its own labels,
+   so the dialog never scrolls sideways.
+   ============================================================ */
+
+.sp-rsp-dialog {
+  border: none;
+  padding: 0;
+  width: min(760px, calc(100vw - 2 * var(--sp-space-md)));
+  max-width: none;
+  max-height: calc(100dvh - 2 * var(--sp-space-md));
+  border-radius: var(--sp-border-radius-lg);
+  background: var(--sp-bg-surface);
+  color: var(--sp-text-primary);
+  box-shadow: var(--sp-shadow-lg);
+  overflow: hidden;
+}
+.sp-rsp-dialog[open] { display: flex; }
+.sp-rsp-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+
+.sp-rsp-frame {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  max-height: inherit;
+}
+
+.sp-rsp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-space-md);
+  padding: var(--sp-space-lg) var(--sp-space-xl);
+  border-bottom: 1px solid var(--sp-border);
+}
+.sp-rsp-title {
+  margin: 0;
+  font-family: var(--sp-font-display);
+  font-size: var(--sp-font-size-lg);
+  font-weight: 700;
+}
+.sp-rsp-title:focus { outline: none; }
+.sp-rsp-title:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-rsp-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin: calc(-1 * var(--sp-space-sm));
+  border: none;
+  border-radius: var(--sp-border-radius);
+  background: none;
+  color: var(--sp-text-secondary);
+  cursor: pointer;
+}
+.sp-rsp-close svg { width: 20px; height: 20px; }
+.sp-rsp-close:hover { color: var(--sp-text-primary); background: var(--sp-bg-hover, rgba(0, 0, 0, 0.04)); }
+.sp-rsp-close:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+
+.sp-rsp-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-space-lg) var(--sp-space-xl);
+}
+.sp-rsp-body:focus { outline: none; }
+.sp-rsp-body:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: -2px; }
+
+.sp-rsp-status:empty { display: none; }
+.sp-rsp-status {
+  margin: 0 0 var(--sp-space-md);
+  padding: var(--sp-space-sm) var(--sp-space-md);
+  border-left: 3px solid var(--sp-warning);
+  background: var(--sp-warning-subtle);
+  color: var(--sp-text-primary);
+  font-size: var(--sp-font-size-sm);
+}
+
+.sp-rsp-summary { margin: 0 0 var(--sp-space-md); color: var(--sp-text-primary); }
+
+/* --- The table of moves --- */
+.sp-rsp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--sp-font-size-sm);
+}
+.sp-rsp-table th,
+.sp-rsp-table td {
+  padding: var(--sp-space-sm);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--sp-border);
+}
+.sp-rsp-table thead th {
+  font-size: var(--sp-font-size-xs);
+  font-weight: 600;
+  color: var(--sp-text-secondary);
+}
+.sp-rsp-table tbody th { font-weight: 400; }
+.sp-rsp-follower > :first-child { box-shadow: inset 3px 0 0 var(--sp-warning); }
+.sp-rsp-issue { min-width: 12rem; }
+.sp-rsp-key {
+  font-family: var(--sp-font-mono);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sp-rsp-subject { color: var(--sp-text-secondary); overflow-wrap: anywhere; }
+.sp-rsp-issue .sp-rsp-subject { display: block; }
+
+.sp-rsp-old { color: var(--sp-text-secondary); text-decoration: line-through; white-space: nowrap; }
+.sp-rsp-arrow { color: var(--sp-text-secondary); padding: 0 2px; }
+.sp-rsp-new { font-weight: 600; white-space: nowrap; }
+.sp-rsp-same { white-space: nowrap; }
+
+.sp-rsp-why span { display: block; }
+.sp-rsp-shift { color: var(--sp-warning-text); font-size: var(--sp-font-size-xs); }
+
+/* --- Parents, blocked issues, conflicts left --- */
+.sp-rsp-section { margin-top: var(--sp-space-lg); }
+.sp-rsp-heading {
+  margin: 0 0 var(--sp-space-xs);
+  font-size: var(--sp-font-size-sm);
+  font-weight: 600;
+}
+.sp-rsp-list { margin: 0; padding-left: var(--sp-space-lg); font-size: var(--sp-font-size-sm); }
+.sp-rsp-list li + li { margin-top: var(--sp-space-xs); }
+.sp-rsp-reason,
+.sp-rsp-dates { display: block; color: var(--sp-text-secondary); }
+.sp-rsp-blocked {
+  padding: var(--sp-space-sm) var(--sp-space-md);
+  border-left: 3px solid var(--sp-danger);
+  background: var(--sp-danger-subtle);
+}
+.sp-rsp-hidden { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-sm); }
+
+.sp-rsp-mode {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-space-sm);
+  margin-top: var(--sp-space-lg);
+  font-size: var(--sp-font-size-sm);
+  cursor: pointer;
+}
+.sp-rsp-mode[hidden] { display: none; }
+
+.sp-rsp-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sp-space-sm);
+  padding: var(--sp-space-md) var(--sp-space-xl);
+  border-top: 1px solid var(--sp-border);
+}
+.sp-rsp-footer [hidden] { display: none; }
+/* Unavailable buttons keep focus (aria-disabled), so they look disabled without being so. */
+.sp-rsp-dialog .sp-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
+.sp-rsp-dialog .sp-btn-primary[aria-disabled="true"]:hover { background: var(--sp-accent); }
+.sp-rsp-close[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+
+/* Phones: rows become stacked blocks with their column names; buttons full width. */
+@media (max-width: 640px) {
+  .sp-rsp-header,
+  .sp-rsp-body,
+  .sp-rsp-footer { padding-left: var(--sp-space-md); padding-right: var(--sp-space-md); }
+  .sp-rsp-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .sp-rsp-table,
+  .sp-rsp-table tbody,
+  .sp-rsp-table tr,
+  .sp-rsp-table th,
+  .sp-rsp-table td { display: block; width: 100%; }
+  .sp-rsp-table tr { padding: var(--sp-space-sm) 0; border-bottom: 1px solid var(--sp-border); }
+  .sp-rsp-follower { box-shadow: inset 3px 0 0 var(--sp-warning); padding-left: var(--sp-space-sm) !important; }
+  .sp-rsp-follower > :first-child { box-shadow: none; }
+  .sp-rsp-table th,
+  .sp-rsp-table td { border: none; padding: 2px var(--sp-space-sm); }
+  .sp-rsp-issue { min-width: 0; }
+  /* The label is already the column header: screen readers skip it (alt text ""). */
+  .sp-rsp-table td[data-label]::before {
+    content: attr(data-label);
+    content: attr(data-label) / "";
+    display: block;
+    font-size: var(--sp-font-size-xs);
+    color: var(--sp-text-secondary);
+  }
+  .sp-rsp-old,
+  .sp-rsp-new,
+  .sp-rsp-same { white-space: normal; }
+  .sp-rsp-footer { flex-direction: column-reverse; }
+  .sp-rsp-footer .sp-btn { width: 100%; min-height: 2.75rem; justify-content: center; }
+}
+
+/* ============================================================
+   Schedule conflict notice (issue sidebar)
+   ============================================================ */
+.sp-schedule-conflict {
+  display: flex;
+  gap: var(--sp-space-sm);
+  padding: var(--sp-space-sm) var(--sp-space-md);
+  border-left: 3px solid var(--sp-warning);
+  background: var(--sp-warning-subtle);
+  border-radius: 0 var(--sp-border-radius) var(--sp-border-radius) 0;
+  font-size: var(--sp-font-size-sm);
+}
+.sp-schedule-conflict-icon { flex: none; width: 18px; height: 18px; color: var(--sp-warning-text); margin-top: 2px; }
+.sp-schedule-conflict-text p { margin: 0 0 var(--sp-space-xs); color: var(--sp-text-primary); }
+.sp-schedule-conflict-text .sp-btn { margin-top: var(--sp-space-xs); }
+
+/* ============================================================
+   Bulk date form on the issue list
+   ============================================================ */
+.sp-bulk-dates { margin-bottom: var(--sp-space-md); }
+.sp-bulk-dates-count {
+  align-self: center;
+  margin: 0;
+  min-width: 10rem;
+  font-size: var(--sp-font-size-sm);
+  color: var(--sp-text-secondary);
+}
+.sp-bulk-dates-error { flex-basis: 100%; margin: 0; }
+.sp-bulk-dates-error:empty { display: none; }
+.sp-bulk-check { width: 2.25rem; }
+.sp-bulk-check input { width: 1.125rem; height: 1.125rem; cursor: pointer; }
+
+/* The edit form's "changed meanwhile" notice (pages/issues/form.html): no space while empty. */
+.sp-form-stale:empty { display: none; }
