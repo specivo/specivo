@@ -164,7 +164,7 @@ async def get_wiki_graph(
     wiki = await _service.get_wiki(db, project.id)
     if wiki is None:
         return WikiGraphResponse(nodes=[], edges=[])
-    graph = await _link_service.get_wiki_graph(db, wiki.id)
+    graph = await _link_service.get_wiki_graph(db, wiki.id, current_user)
 
     return WikiGraphResponse(
         nodes=[WikiGraphNode(**n) for n in graph["nodes"]],

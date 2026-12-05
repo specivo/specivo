@@ -427,6 +427,7 @@ async def _text_edges(
                 label=link_label(link),
                 via_journal_id=link.source_journal_id,
                 identity=("text", link.id),
+                unless_wiki_of=link.prefix_project_id,
             )
         )
     return edges

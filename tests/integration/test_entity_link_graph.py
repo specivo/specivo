@@ -521,7 +521,7 @@ async def test_wiki_graph_lists_live_pages_and_flags_broken_links(db_session, wo
 
     wiki = await WikiService().get_wiki(db_session, world.home.id)
     assert wiki is not None
-    graph = await links.get_wiki_graph(db_session, wiki.id)
+    graph = await links.get_wiki_graph(db_session, wiki.id, world.admin)
     assert {n["slug"] for n in graph["nodes"]} == {"alpha", "beta"}
     edges = {(e["source_page_id"], e["target_slug"]): e["is_broken"] for e in graph["edges"]}
     assert edges == {

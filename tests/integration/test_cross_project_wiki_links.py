@@ -87,6 +87,21 @@ class TestStoring:
         await rebuild(db_session, source)
         assert await _rows(db_session, source.id) == [("wiki_link", shared.id, "service-design", design.id)]
 
+    async def test_an_own_page_with_the_whole_title_is_stored_as_the_second_reading(self, db_session, world, shared):
+        """Readers who may not read the key's wiki see that title on the page; the row carries the key's project."""
+        design = await page(db_session, world, shared, "Design")
+        own = await page(db_session, world, world.home, f"{shared.key}:Design")
+        source = await page(db_session, world, world.home, "Pointers", f"[[{shared.key}:Design]]")
+        await rebuild(db_session, source)
+        stored = (
+            await db_session.execute(
+                select(EntityLink.target_project_id, EntityLink.target_wiki_page_id, EntityLink.prefix_project_id)
+                .where(EntityLink.source_wiki_page_id == source.id)
+                .order_by(EntityLink.id)
+            )
+        ).all()
+        assert [tuple(r) for r in stored] == [(shared.id, design.id, None), (world.home.id, own.id, shared.id)]
+
     async def test_a_word_that_names_no_project_stays_a_title_of_the_own_wiki(self, db_session, world):
         """Kept when the page exists; a broken one is not stored, as a key of an unknown project never is."""
         plans = await page(db_session, world, world.home, "Q3: Plans")
@@ -194,7 +209,7 @@ class TestResolution:
         await rebuild(db_session, source)
         wiki = await WikiService().get_wiki(db_session, world.home.id)
         assert wiki is not None
-        graph = await links.get_wiki_graph(db_session, wiki.id)
+        graph = await links.get_wiki_graph(db_session, wiki.id, world.reader)
         assert [(e["source_page_id"], e["target_page_id"]) for e in graph["edges"]] == [(source.id, local.id)]
 
 
@@ -375,30 +390,73 @@ class TestHiddenIsUnknown:
             pages.append(self._masked(resp.text[start : resp.text.index("</div>", start)], key))
         assert pages[0] == pages[1]
 
-    async def test_the_link_graph_is_identical(self, db_session, world):
-        await page(db_session, world, world.hidden, "Roadmap")
-        body = "[[{k}:Roadmap]] [[{k}:No Page]] wiki:{k}/roadmap wiki:{k}/no-page"
-        probes = [
-            await page(db_session, world, world.home, f"Probe {i}", body.format(k=key))
-            for i, key in enumerate((world.hidden.key, self.UNKNOWN))
+    async def test_the_link_graph_is_identical(self, db_session):
+        """Two worlds: one links its hidden project, the other a key no project has; the reader can't tell."""
+        hidden_world = await build_world(db_session, "XPVA")
+        unknown_world = await build_world(db_session, "XPVB")
+        answers = [
+            await self._graph_answers(db_session, hidden_world, hidden_world.hidden.key),
+            await self._graph_answers(db_session, unknown_world, "XPVQQ"),
         ]
-        await rebuild(db_session, *probes)
+        assert answers[0] == answers[1]
+        out_edges, in_edges = answers[0][0], answers[0][1]
+        # The link to the trashed own page is left out like any link to a page in the trash.
+        assert out_edges == [("wiki_link", "wiki:HOME/OWN-ROADMAP", False)]
+        assert in_edges == [("wiki_link", "wiki:HOME/PROBE")]
+
+    async def _graph_answers(self, db: AsyncSession, world: World, key: str) -> tuple:
+        """Everything the reader may ask the graph about a probe linking ``[[key:...]]``, ids and keys masked."""
         from specivo.mcp.tools import _get_links, _read_wiki
 
-        answers = []
-        for probe, key in zip(probes, (world.hidden.key, self.UNKNOWN), strict=True):
-            graph = await links.get_links(db_session, world.reader, ("wiki_page", probe.id))
-            data = await _get_links(db_session, world.reader, wiki_ref(world.home, probe.slug))
-            read = await _read_wiki(db_session, world.reader, world.home.key, probe.slug, metadata_only=True)
-            stats = await project_stats(db_session, world.reader, world.home.id)
-            answers.append(
-                (
-                    [(e.kind, e.target, e.broken) for e in graph.edges],
-                    self._masked(data.replace(probe.slug, "SLUG").replace(probe.title, "TITLE"), key),
-                    self._masked(read.replace(probe.slug, "SLUG").replace(probe.title, "TITLE"), key),
-                    stats["unresolved"],
-                    stats["top_unresolved"],
-                )
-            )
-        assert answers[0] == answers[1]
-        assert answers[0][0] == []
+        if key == world.hidden.key:
+            await page(db, world, world.hidden, "Roadmap")
+            await page(db, world, world.hidden, "Gone")
+        own = await page(db, world, world.home, f"{key}:Roadmap")
+        gone = await page(db, world, world.home, f"{key}:Gone")
+        body = "[[{k}:Roadmap]] [[{k}:Gone]] [[{k}:No Page]] wiki:{k}/roadmap wiki:{k}/no-page"
+        probe = await page(db, world, world.home, "Probe", body.format(k=key))
+        await rebuild(db, probe)
+        await WikiService().delete_page(db, gone.id, world.admin)
+        await db.commit()
+
+        def mask(text: str) -> str:
+            for slug, name in ((own.slug, "OWN-ROADMAP"), (gone.slug, "OWN-GONE"), (probe.slug, "PROBE")):
+                text = text.replace(slug, name)
+            return self._masked(text.replace(world.home.key, "HOME").replace(world.home.name, "HOME"), key)
+
+        reader = world.reader
+        out = await links.get_links(db, reader, ("wiki_page", probe.id), direction="out")
+        incoming = await links.get_links(db, reader, ("wiki_page", own.id), direction="in")
+        stats = await project_stats(db, reader, world.home.id)
+        wiki = await WikiService().get_wiki(db, world.home.id)
+        assert wiki is not None
+        graph = await links.get_wiki_graph(db, wiki.id, reader)
+        return (
+            [(e.kind, mask(e.target), e.broken) for e in out.edges],
+            [(e.kind, mask(e.source)) for e in incoming.edges if e.kind == "wiki_link"],
+            mask(await _get_links(db, reader, wiki_ref(world.home, probe.slug))),
+            mask(await _get_links(db, reader, wiki_ref(world.home, own.slug))),
+            mask(await _read_wiki(db, reader, world.home.key, probe.slug, metadata_only=True)),
+            mask(await _read_wiki(db, reader, world.home.key, own.slug, metadata_only=True)),
+            {k: v for k, v in stats.items() if k not in ("last_update", "last_rebuild", "links_rebuilt_at")},
+            sorted(
+                (e["source_page_id"] == probe.id, e["target_page_id"] == own.id, mask(e["target_slug"]), e["is_broken"])
+                for e in graph["edges"]
+            ),
+        )
+
+    async def test_a_reader_of_the_key_wiki_sees_only_the_cross_project_link(self, db_session, world, shared):
+        design = await page(db_session, world, shared, "Design")
+        own = await page(db_session, world, world.home, f"{shared.key}:Design")
+        source = await page(db_session, world, world.home, "Pointers", f"[[{shared.key}:Design]]")
+        await rebuild(db_session, source)
+        out = await links.get_links(db_session, world.reader, ("wiki_page", source.id), direction="out")
+        assert [e.target for e in out.edges if e.kind == "wiki_link"] == [wiki_ref(shared, design.slug)]
+        incoming = await links.get_links(db_session, world.reader, ("wiki_page", own.id), direction="in")
+        assert [e for e in incoming.edges if e.kind == "wiki_link"] == []
+        wiki = await WikiService().get_wiki(db_session, world.home.id)
+        assert wiki is not None
+        graph = await links.get_wiki_graph(db_session, wiki.id, world.reader)
+        assert graph["edges"] == []
+        stats = await project_stats(db_session, world.reader, world.home.id)
+        assert stats["by_kind"] == {"wiki_link": 1}

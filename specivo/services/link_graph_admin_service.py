@@ -314,13 +314,16 @@ async def visible_targets_clause(session: AsyncSession, user: User, project_id: 
     project; issue targets in projects where *user* may view issues, wiki
     targets where they may read the wiki, attachment filenames where either.
     An attachment named by id has no project and counts for global admins
-    only.
+    only. The own-wiki reading of a ``[[KEY:Page]]`` link counts only for a
+    viewer who may not read ``KEY``'s wiki, as the page shows it
+    (``own_reading_clause``).
     """
     from specivo.services.api_key_scope import is_global_admin
     from specivo.services.permission_service import Permission, projects_granting
 
+    own_reading = await own_reading_clause(session, user, project_id)
     if is_global_admin(user):
-        return true()
+        return own_reading
     target_ids = set(
         (
             await session.execute(
@@ -333,12 +336,39 @@ async def visible_targets_clause(session: AsyncSession, user: User, project_id: 
     projects = list((await session.execute(select(Project).where(Project.id.in_(target_ids)))).scalars())
     issue_ok = await projects_granting(session, user, projects, Permission.VIEW_ISSUES)
     wiki_ok = await projects_granting(session, user, projects, Permission.VIEW_WIKI, module=True)
-    return or_(
-        EntityLink.target_project_id == project_id if project_id is not None else false(),
-        and_(EntityLink.target_type == "issue", EntityLink.target_project_id.in_(issue_ok)),
-        and_(EntityLink.target_type == "wiki_page", EntityLink.target_project_id.in_(wiki_ok)),
-        and_(EntityLink.target_type == "attachment", EntityLink.target_project_id.in_(issue_ok | wiki_ok)),
+    return and_(
+        own_reading,
+        or_(
+            EntityLink.target_project_id == project_id if project_id is not None else false(),
+            and_(EntityLink.target_type == "issue", EntityLink.target_project_id.in_(issue_ok)),
+            and_(EntityLink.target_type == "wiki_page", EntityLink.target_project_id.in_(wiki_ok)),
+            and_(EntityLink.target_type == "attachment", EntityLink.target_project_id.in_(issue_ok | wiki_ok)),
+        ),
     )
+
+
+async def own_reading_clause(session: AsyncSession, user: User, project_id: int | None) -> Any:
+    """Leave out the own-wiki readings of ``[[KEY:Page]]`` links whose ``KEY`` wiki *user* may read.
+
+    Such a reader sees the link into ``KEY``'s wiki on the page; anyone else
+    sees the own-wiki title, as when no project has the key
+    (``entity_link_store.wiki_link_rows``).
+    """
+    from specivo.services.ref_resolution import readable_wiki_projects
+
+    prefix_ids = {
+        prefix_id
+        for prefix_id in (
+            await session.execute(
+                select(EntityLink.prefix_project_id)
+                .where(_scope(project_id), EntityLink.prefix_project_id.is_not(None))
+                .distinct()
+            )
+        ).scalars()
+        if prefix_id is not None
+    }
+    readable = await readable_wiki_projects(session, user, prefix_ids)
+    return or_(EntityLink.prefix_project_id.is_(None), EntityLink.prefix_project_id.not_in(readable))
 
 
 async def edge_counts(session: AsyncSession, project_id: int | None, targets: Any = None) -> dict[str, Any]:

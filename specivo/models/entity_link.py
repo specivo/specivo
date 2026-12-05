@@ -104,6 +104,11 @@ class EntityLink(Base, ProvenanceMixin):
         Index("ix_entity_links_target_attachment_id", "target_attachment_id"),
         Index("ix_entity_links_target_project_id", "target_project_id"),
         Index(
+            "ix_entity_links_prefix_project_id",
+            "prefix_project_id",
+            postgresql_where=text("prefix_project_id IS NOT NULL"),
+        ),
+        Index(
             "ix_entity_links_unresolved",
             "target_type",
             "target_project_id",
@@ -135,6 +140,11 @@ class EntityLink(Base, ProvenanceMixin):
     target_project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=True)
     target_ref: Mapped[str] = mapped_column(String(255), nullable=False)
     display_text: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # The own-wiki reading of ``[[KEY:rest]]`` when ``KEY`` names this project: shown only to a
+    # reader who may not read that project's wiki, who sees the link as a title of the own wiki
+    # (see ``wiki_link_rows``). NULL for every other row; the key's project going away (SET NULL)
+    # leaves the row a plain own-wiki title, as the key now names no project.
+    prefix_project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True)
     # Only for ``typed_link``: one of ``TYPED_LINK_TYPES``.
     link_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

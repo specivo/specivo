@@ -90,8 +90,9 @@ exists; while it does not, it is not listed among the broken links.
 
 For people who may not read the other project's wiki (they are not a member, or its wiki is switched
 off), the link reads exactly as if no project had that key: as a page name of the current wiki.
-Specivo never tells them whether that project or its page exists. The link appears in nobody's
-**Linked from** list, link graph or broken-link figures unless they may read the wiki it points to.
+Specivo never tells them whether that project or its page exists: their **Linked from** lists, link
+graph and broken-link figures show the link the way their page does, as a link to that page of the
+current wiki when it exists, and not at all otherwise.
 
 You can also write a page's reference as plain text, `wiki:OPS/service-design` (the form AI agents use);
 it becomes a link to that page as well.
