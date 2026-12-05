@@ -47,3 +47,14 @@ async def test_one_client_is_limited_across_tokens_before_any_lookup(
     monkeypatch.setattr(calendar_feed_delivery, "_client_limiter", RateLimiter(CLIENT_LIMIT_BUCKET, 3, 3600))
     answers = [(await fetch(client, secrets.token_urlsafe(32))).status_code for _ in range(4)]
     assert answers == [404, 404, 404, 429]
+
+
+async def test_ipv6_addresses_of_one_64_share_one_client_bucket(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host rotating through its own IPv6 /64 gets no fresh bucket; another /64 does."""
+    monkeypatch.setattr(calendar_feed_delivery, "_client_limiter", RateLimiter(CLIENT_LIMIT_BUCKET, 1, 3600))
+    first = await calendar_feed_delivery.deliver(db_session, secrets.token_urlsafe(32), client="2001:db8:5:7::1")
+    same_64 = await calendar_feed_delivery.deliver(db_session, secrets.token_urlsafe(32), client="2001:db8:5:7:ffff::9")
+    other_64 = await calendar_feed_delivery.deliver(db_session, secrets.token_urlsafe(32), client="2001:db8:5:8::1")
+    assert (first.status, same_64.status, other_64.status) == (404, 429, 404)
