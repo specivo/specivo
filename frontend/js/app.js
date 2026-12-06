@@ -33,6 +33,7 @@ import { initBoardDnd } from './modules/board-dnd';
 import { initReschedulePreview } from './modules/reschedule-preview';
 import { initIssueBulkDates } from './modules/issue-bulk-dates';
 import { initCalendarNav } from './modules/calendar-nav';
+import { initTranscript } from './modules/transcript';
 
 document.addEventListener('DOMContentLoaded', function () {
     initCsrf();
@@ -61,4 +62,5 @@ document.addEventListener('DOMContentLoaded', function () {
     initReschedulePreview();
     initIssueBulkDates();
     initCalendarNav();
+    initTranscript();
 });

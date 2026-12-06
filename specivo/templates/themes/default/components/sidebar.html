@@ -80,6 +80,13 @@
       <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
       {% trans %}Calendar{% endtrans %}
     </a>
+    {# Pages that know the meetings module is on for the reader pass meetings_nav. #}
+    {% if meetings_nav is defined and meetings_nav %}
+    <a class="sidebar-item{% if active_page == 'meetings' %} active{% endif %}"{% if active_page == 'meetings' %} aria-current="page"{% endif %} href="{{ base }}/projects/{{ active_project.key }}/meetings/" data-testid="sidebar-project-meetings">
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H8l-5 4V5a2 2 0 012-2h14a2 2 0 012 2z"/><path d="M8 9h8M8 13h5"/></svg>
+      {% trans %}Meetings{% endtrans %}
+    </a>
+    {% endif %}
     <a class="sidebar-item{% if active_page == 'project_timeline' %} active{% endif %}"{% if active_page == 'project_timeline' %} aria-current="page"{% endif %} href="{{ base }}/projects/{{ active_project.key }}/timeline/" data-testid="sidebar-project-timeline">
       <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h10M7 12h12M5 19h8"/><path d="M3 3v18" stroke-width="1.5"/></svg>
       {% trans %}Timeline{% endtrans %}

@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+{% from "components/filter_combobox.html" import issue_combobox %}
+{% from "pages/meetings/_macros.html" import status_badge, transcript_badge, restricted_badge, time_range %}
+
+{% block title %}{{ meeting.title }} - {% trans %}Meetings{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Meetings"), "url": base ~ "/projects/" ~ project.key ~ "/meetings/"},
+  {"label": meeting.title}
+]) }}
+
+<header class="page-header sp-meeting-head" data-testid="meeting-header">
+  <div class="sp-meeting-head-main">
+    <h1 class="sp-meeting-title{% if meeting.status == 'cancelled' %} sp-meeting-title-cancelled{% endif %}">{{ meeting.title }}</h1>
+    <p class="sp-meeting-head-when">
+      <span class="sp-meeting-day">{{ when.day }}</span>
+      {{ time_range(when) }}
+    </p>
+    <div class="sp-meeting-head-badges">
+      {{ status_badge(meeting.status) }}
+      {{ restricted_badge(meeting.visibility) }}
+      {{ transcript_badge(meeting.transcript_status) }}
+      {% if meeting.transcript_status == "verified" and out.verified_at %}
+      <span class="sp-meeting-verified-by" data-testid="meeting-verified-by">{% trans who=out.verified_by.name if out.verified_by else _('someone'), date=out.verified_at | localdt(user.timezone, 'yMMMd') %}Verified by %(who)s on %(date)s{% endtrans %}</span>
+      {% endif %}
+    </div>
+  </div>
+  {% if can_manage %}
+  <div class="page-header-actions">
+    <a class="sp-btn sp-btn-ghost" href="{{ meeting_url | prefixed }}edit/" data-testid="meeting-edit">{% trans %}Edit{% endtrans %}</a>
+  </div>
+  {% endif %}
+</header>
+
+{% if notice == "created" %}<div class="flash flash-success" role="status">{% trans %}Meeting created.{% endtrans %}</div>
+{% elif notice == "saved" %}<div class="flash flash-success" role="status">{% trans %}Changes saved.{% endtrans %}</div>
+{% elif notice == "linked" %}<div class="flash flash-success" role="status">{% trans %}Attached.{% endtrans %}</div>
+{% elif notice == "unlinked" %}<div class="flash flash-success" role="status">{% trans %}Detached.{% endtrans %}</div>{% endif %}
+
+{% if meeting.status == "cancelled" %}
+<div class="sp-meeting-note sp-meeting-note-cancelled" data-testid="meeting-cancelled">{% trans %}This meeting was cancelled.{% endtrans %}</div>
+{% endif %}
+
+<div class="sp-meeting-layout">
+  <div class="sp-meeting-main">
+    <nav class="sp-meeting-tabs" aria-label="{{ _('Meeting sections') }}" data-testid="meeting-tabs">
+      {% set labels = {"transcript": _("Transcript"), "summary": _("Summary and outcomes"), "links": _("Links"), "history": _("History")} %}
+      {% for name in tabs %}
+      <a class="sp-meeting-tab{% if tab == name %} sp-meeting-tab-current{% endif %}" href="{{ meeting_url | prefixed }}{% if name != 'transcript' %}?tab={{ name }}{% endif %}"{% if tab == name %} aria-current="page"{% endif %} data-testid="meeting-tab-{{ name }}">
+        {{ labels[name] }}{% if name == "links" and links %} <span class="sp-meeting-count">{{ links | length }}</span>{% endif %}
+      </a>
+      {% endfor %}
+    </nav>
+
+    <section class="sp-meeting-panel" aria-label="{{ labels[tab] }}" data-testid="meeting-panel-{{ tab }}">
+    {% if tab == "transcript" %}
+      {% include "pages/meetings/_transcript.html" %}
+
+    {% elif tab == "summary" %}
+      <h2 class="sp-meeting-panel-title">{% trans %}Summary{% endtrans %}</h2>
+      {% if out.summary %}
+      <div class="sp-meeting-summary" data-testid="meeting-summary">{{ out.summary }}</div>
+      {% else %}
+      <p class="sp-meeting-none">{% trans %}No summary yet.{% endtrans %}</p>
+      {% endif %}
+      <h2 class="sp-meeting-panel-title">{% trans %}Agenda{% endtrans %}</h2>
+      {% if out.agenda %}
+      <div class="wiki-content sp-meeting-agenda-view" data-testid="meeting-agenda">{{ out.agenda | markdown }}</div>
+      {% else %}
+      <p class="sp-meeting-none">{% trans %}No agenda.{% endtrans %}</p>
+      {% endif %}
+      <p class="form-hint">{% trans %}Decisions, action items and proposals found in the transcript will be listed here.{% endtrans %}</p>
+
+    {% elif tab == "links" %}
+      <h2 class="sp-meeting-panel-title">{% trans %}Issues and pages{% endtrans %}</h2>
+      {% if links %}
+      <ul class="sp-meeting-links" data-testid="meeting-links">
+        {% for link in links %}
+        <li class="sp-meeting-link" data-testid="meeting-link" data-ref="{{ link.target_ref }}">
+          <span class="sp-meeting-link-kind">{% if link.target_type == "issue" %}{% trans %}Issue{% endtrans %}{% else %}{% trans %}Page{% endtrans %}{% endif %}</span>
+          <a class="sp-meeting-link-ref" href="{{ link.url | prefixed }}">{{ link.target_ref }}</a>
+          <span class="sp-meeting-link-title">{{ link.target_title }}</span>
+          {% if can_manage %}
+          <form method="post" action="{{ meeting_url | prefixed }}links/{{ link.id }}/delete/" class="sp-meeting-link-remove">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" aria-label="{% trans ref=link.target_ref %}Detach %(ref)s{% endtrans %}">{% trans %}Detach{% endtrans %}</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="sp-meeting-none" data-testid="meeting-links-empty">{% trans %}No issues or pages are attached to this meeting.{% endtrans %}</p>
+      {% endif %}
+      {% if can_manage %}
+      <form method="post" action="{{ meeting_url | prefixed }}links/" class="sp-form-row sp-meeting-link-add" data-testid="meeting-link-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="sp-form-field sp-meeting-link-field">
+          <label class="filter-label" for="sp-meeting-link-target">{% trans %}Attach an issue or a page{% endtrans %}</label>
+          {{ issue_combobox("target", "sp-meeting-link-target", _("Issues"), _("ACME-12 or wiki:ACME/page-name"), base ~ "/api/v1/issues/autocomplete/", testid="meeting-link-target", maxlength=300, value=link_value, described_by="sp-meeting-link-error" if link_error else "") }}
+        </div>
+        <button type="submit" class="sp-btn sp-btn-primary" data-testid="meeting-link-submit">{% trans %}Attach{% endtrans %}</button>
+      </form>
+      {% if link_error %}<p class="form-error" id="sp-meeting-link-error" role="alert" data-testid="meeting-link-error">{{ link_error }}</p>{% endif %}
+      {% endif %}
+
+    {% elif tab == "history" %}
+      <h2 class="sp-meeting-panel-title">{% trans %}Transcript history{% endtrans %}</h2>
+      {% if revisions %}
+      <ol class="sp-meeting-history" data-testid="meeting-history">
+        {% set actions = {"edit_text": _("Edited the text"), "change_speaker": _("Changed the speaker"), "split": _("Split a passage"), "merge": _("Merged passages"), "delete": _("Deleted a passage"), "import": _("Imported the transcript"), "verify": _("Marked it verified"), "unverify": _("Took the verified mark back"), "redact": _("Hid part of a passage")} %}
+        {% for rev in revisions %}
+        <li class="sp-meeting-history-item">
+          <span class="sp-meeting-history-who">{{ rev.user.name if rev.user else _("Someone") }}</span>
+          <span class="sp-meeting-history-what">{{ actions.get(rev.action, rev.action) }}{% if rev.passage_number %} <a href="{{ meeting_url | prefixed }}#p{{ rev.passage_number }}">#{{ rev.passage_number }}</a>{% endif %}</span>
+          <time class="sp-meeting-history-when" datetime="{{ rev.created_at.isoformat() }}">{{ rev.created_at | localdt(user.timezone) }}</time>
+        </li>
+        {% endfor %}
+      </ol>
+      {% if revisions_total > revisions | length %}<p class="form-hint">{% trans shown=revisions | length, total=revisions_total %}The latest %(shown)s of %(total)s changes.{% endtrans %}</p>{% endif %}
+      {% else %}
+      <p class="sp-meeting-none" data-testid="meeting-history-empty">{% trans %}No changes to the transcript yet.{% endtrans %}</p>
+      {% endif %}
+    {% endif %}
+    </section>
+  </div>
+
+  <aside class="sp-meeting-aside" aria-label="{{ _('Meeting details') }}" data-testid="meeting-details">
+    <dl class="sp-meeting-facts">
+      {% if meeting.location %}
+      <dt>{% trans %}Where{% endtrans %}</dt><dd class="sp-meeting-location">{{ meeting.location }}</dd>
+      {% endif %}
+      <dt>{% trans %}Participants{% endtrans %}</dt>
+      <dd>
+        {% if out.participants %}
+        <ul class="sp-meeting-people-view" data-testid="meeting-participants-view">
+          {% for p in out.participants %}
+          <li>{% if p.external %}{{ p.external.name }} <span class="sp-meeting-person-tag">{% trans %}Guest{% endtrans %}</span>{% elif p.user %}{{ p.user.name }}{% endif %}{% if p.role == "organizer" %} <span class="sp-meeting-person-tag">{% trans %}Organizer{% endtrans %}</span>{% endif %}</li>
+          {% endfor %}
+        </ul>
+        {% else %}<span class="sp-meeting-none">{% trans %}None listed{% endtrans %}</span>{% endif %}
+      </dd>
+      {% if version_name %}<dt>{% trans %}Version{% endtrans %}</dt><dd>{{ version_name }}</dd>{% endif %}
+      {% if sprint_name %}<dt>{% trans %}Sprint{% endtrans %}</dt><dd>{{ sprint_name }}</dd>{% endif %}
+      {% if out.media or out.media_url %}
+      <dt>{% trans %}Recording{% endtrans %}</dt>
+      <dd>
+        {% if out.media %}<a href="{{ out.media.download_url | prefixed }}" data-testid="meeting-media-download">{% trans %}Download{% endtrans %}</a>{% endif %}
+        {% if out.media_url %}<a href="{{ out.media_url | prefixed }}" rel="noopener noreferrer" target="_blank">{% trans %}Open recording{% endtrans %}</a>{% endif %}
+      </dd>
+      {% endif %}
+      {% if out.author %}<dt>{% trans %}Created by{% endtrans %}</dt><dd>{{ out.author.name }}</dd>{% endif %}
+    </dl>
+  </aside>
+</div>
+{% endblock %}

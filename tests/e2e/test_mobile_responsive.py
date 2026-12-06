@@ -683,3 +683,88 @@ class TestResponsiveTimeline:
                 assert scroll.evaluate("el => el.scrollWidth > el.clientWidth"), "the chart should scroll in its box"
         else:
             assert box["y"] < table_box["y"], "the chart should come before the table"
+
+
+class TestResponsiveMeetings:
+    """The meeting list, the form and the meeting page fit every viewport; the player stays on screen while the
+    transcript scrolls."""
+
+    LONG_TITLE = "Quarterly planning with the regional distribution partners and the warehouse operations team"
+    LONG_SPEAKER = "Dr. Wanida Chaiyaporn-Srisawat (Operations)"
+
+    @pytest.fixture(autouse=True)
+    def _meeting(self, api_client, responsive_project: str) -> None:
+        import io
+        import wave
+
+        base = f"/api/v1/projects/{responsive_project}/meetings/"
+        listed = api_client.get(base, params={"limit": 100}).json()
+        if any(m["title"] == self.LONG_TITLE for m in listed["items"]):
+            self.number = next(m["number"] for m in listed["items"] if m["title"] == self.LONG_TITLE)
+            return
+        resp = api_client.post(
+            base,
+            json={
+                "title": self.LONG_TITLE,
+                "starts_at": "2026-11-20T10:00:00",
+                "timezone": "Asia/Bangkok",
+                "location": "Building C, meeting room on the fourth floor next to the logistics office",
+                "status": "held",
+                "participants": [{"external_name": self.LONG_SPEAKER}],
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        self.number = resp.json()["number"]
+        lines = [
+            f"[00:{n // 12:02d}:{n % 12 * 5:02d}] {self.LONG_SPEAKER if n % 4 < 2 else 'Alex Kim'}: "
+            f"Point {n + 1}: https://example.com/a/very/long/address/without/any/spaces/{'x' * 80}"
+            for n in range(120)
+        ]
+        imported = api_client.post(f"{base}{self.number}/transcript/", json={"content": "\n".join(lines)})
+        assert imported.status_code == 201, imported.text
+        out = io.BytesIO()
+        with wave.open(out, "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(1)
+            handle.setframerate(8000)
+            handle.writeframes(b"\x80" * 8000 * 20)
+        media = api_client.post(
+            f"{base}{self.number}/media/", files={"file": ("plan.wav", out.getvalue(), "audio/wav")}
+        )
+        assert media.status_code == 201, media.text
+
+    def test_list_fits(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/")
+        expect(responsive_page.get_by_test_id("meeting-row").filter(has_text=self.LONG_TITLE)).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Meeting list has horizontal overflow"
+        _buttons_within_viewport(
+            responsive_page, ".page-header-actions .sp-btn, .sp-meeting-row", viewport_size["width"]
+        )
+
+    def test_form_fits(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/{self.number}/edit/")
+        expect(responsive_page.get_by_test_id("meeting-form")).to_be_visible()
+        responsive_page.wait_for_load_state("networkidle")
+        assert _no_horizontal_overflow(responsive_page), "Meeting form has horizontal overflow"
+        _buttons_within_viewport(
+            responsive_page,
+            ".sp-meeting-form .form-input, .sp-meeting-form .sp-btn, .sp-meeting-person",
+            viewport_size["width"],
+        )
+
+    def test_meeting_page_fits_and_keeps_the_player(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/{self.number}/")
+        passages = responsive_page.get_by_test_id("transcript-passage")
+        expect(passages.first).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Meeting page has horizontal overflow"
+        _buttons_within_viewport(
+            responsive_page, ".sp-meeting-tab, .sp-transcript-text, .sp-meeting-aside", viewport_size["width"]
+        )
+        player = responsive_page.locator("[data-sp-transcript-player]")
+        passages.nth(100).scroll_into_view_if_needed()
+        expect(player).to_be_in_viewport()
+        # The transcript is a list a screen reader announces with each passage's speaker and time.
+        assert responsive_page.locator("ol#sp-transcript-list[aria-label] > li").count() >= 100
+        second = passages.nth(1)
+        expect(second.get_by_test_id("transcript-speaker")).to_have_text(self.LONG_SPEAKER)
+        expect(second.get_by_test_id("transcript-time")).to_have_attribute("aria-label", re.compile(r"0:05"))
