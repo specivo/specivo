@@ -19,7 +19,7 @@ typed and an error by field.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError as PydanticValidationError
@@ -43,6 +43,8 @@ _FIELD_OF = {
     "fixed_version_id": "fixed_version_id",
     "sprint_id": "sprint_id",
 }
+#: The largest id an integer column holds; a larger number in a form or URL names nothing.
+MAX_DB_INT = 2_147_483_647
 _KINDS = ("u", "x", "n")
 _ROLES = ("organizer", "attendee")
 
@@ -170,7 +172,8 @@ def _entry(person: Person) -> ParticipantIn:
     _kind, _role, value = person.token.split(":", 2)
     if person.kind == "n":
         return ParticipantIn(external_name=value, role=person.role)
-    number = int(value) if value.isdecimal() else 0
+    number = int(value) if value.isdecimal() and len(value) <= 10 else 0
+    number = number if number <= MAX_DB_INT else 0
     if person.kind == "u":
         return ParticipantIn(user_id=number, role=person.role)
     return ParticipantIn(external_participant_id=number, role=person.role)
@@ -211,9 +214,17 @@ def _end_time(form: MeetingForm) -> time | None:
 def _optional_id(value: str, name: str) -> int | None:
     if not value:
         return None
-    if not value.isdecimal():
+    if not value.isdecimal() or len(value) > 10 or int(value) > MAX_DB_INT:
         raise FormError({name: _("Choose one of the listed options.")})
     return int(value)
+
+
+def _end_at(day: date, start: time, end: time | None) -> datetime | None:
+    """The end on the start's day, or on the next day when it is not after the start (23:30 to 00:30)."""
+    if end is None:
+        return None
+    ends = datetime.combine(day, end)
+    return ends + timedelta(days=1) if end <= start else ends
 
 
 def _fields(form: MeetingForm) -> dict[str, Any]:
@@ -224,7 +235,7 @@ def _fields(form: MeetingForm) -> dict[str, Any]:
     return {
         "title": form.title,
         "starts_at": datetime.combine(day, start),
-        "ends_at": datetime.combine(day, end) if end is not None else None,
+        "ends_at": _end_at(day, start, end),
         "timezone": form.timezone,
         "location": form.location or None,
         "visibility": form.visibility,

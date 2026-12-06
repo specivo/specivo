@@ -45,6 +45,11 @@ function fail(box) {
 
 async function fetchInto(box, url, apply) {
     const response = await window.fetch(url, { credentials: 'same-origin', headers: { 'HX-Request': 'true' } });
+    if (response.redirected) {
+        // The session ended and the answer is the sign-in page: let the browser go there.
+        window.location.reload();
+        return false;
+    }
     if (!response.ok) {
         fail(box);
         return false;
@@ -73,10 +78,21 @@ async function reach(box, number) {
     let item = document.getElementById(`p${number}`);
     if (!item) {
         const more = list(box).querySelector('[data-sp-transcript-more]');
-        if (!more) return;
+        if (!more || more.hasAttribute('data-sp-loading')) return;
+        more.setAttribute('data-sp-loading', '');
         const url = `${more.getAttribute('data-url')}&through=${number}`;
-        const done = await fetchInto(box, url, (html) => { more.outerHTML = html; });
+        let replaced = false;
+        const done = await fetchInto(box, url, (html) => {
+            // htmx's own "load more" may have swapped the item meanwhile: then keep its page and go on from there.
+            if (!more.isConnected) return;
+            more.outerHTML = html;
+            replaced = true;
+        });
         if (!done) return;
+        if (!replaced) {
+            reach(box, number);
+            return;
+        }
         item = document.getElementById(`p${number}`);
     }
     if (item) mark(item);

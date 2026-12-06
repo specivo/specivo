@@ -53,7 +53,8 @@
     </div>
     <div class="form-group">
       <label class="form-label" for="sp-mf-end">{% trans %}Ends (optional){% endtrans %}</label>
-      <input id="sp-mf-end" name="end_time" type="time" class="form-input" value="{{ form.end_time }}"{{ invalid("end_time") }}>
+      <input id="sp-mf-end" name="end_time" type="time" class="form-input" value="{{ form.end_time }}" aria-describedby="sp-mf-end-hint{% if errors.get('end_time') %} sp-mf-end_time-error{% endif %}"{% if errors.get('end_time') %} aria-invalid="true"{% endif %}>
+      <span class="form-hint" id="sp-mf-end-hint">{% trans %}A time before the start is on the next day.{% endtrans %}</span>
       {{ field_error("end_time") }}
     </div>
     <div class="form-group sp-meeting-form-zone">
@@ -175,7 +176,7 @@
   <div class="form-group">
     <label class="form-label" for="sp-mf-agenda-text">{% trans %}Agenda (optional){% endtrans %}</label>
     <div class="sp-meeting-agenda"
-         x-data='markdownEditor({ initial: {{ form.agenda | tojson }}, previewUrl: "{{ base }}/api/v1/markdown/preview/", context: "wiki", previewParams: {{ {"project_key": project.key} | tojson }}, i18n: {{ markdown_editor_i18n() }} })'>
+         x-data='markdownEditor({ initial: {{ form.agenda | tojson }}, previewUrl: "{{ base }}/api/v1/markdown/preview/", i18n: {{ markdown_editor_i18n() }} })'>
       <textarea id="sp-mf-agenda-text" name="agenda" x-ref="textarea" class="form-input" rows="8">{{ form.agenda }}</textarea>
     </div>
     <p class="form-hint">{% trans %}Supports Markdown.{% endtrans %}</p>

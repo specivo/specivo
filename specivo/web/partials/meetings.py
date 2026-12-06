@@ -18,6 +18,7 @@ from specivo.core.database import DB_SESSION
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_pages import MeetingPageService
 from specivo.web.deps import ProjectForReader, WebUser, get_templates
+from specivo.web.meeting_form import MAX_DB_INT
 from specivo.web.meeting_view import passage_rows, plays
 
 router = APIRouter(tags=["web-meetings"], include_in_schema=False)
@@ -32,7 +33,7 @@ async def transcript_partial(
     project: ProjectForReader,
     db: AsyncSession = DB_SESSION,
     offset: int = Query(0, ge=0, le=1_000_000),
-    through: int | None = Query(None, gt=0),
+    through: int | None = Query(None, gt=0, le=MAX_DB_INT),
     q: str = Query("", max_length=200),
 ) -> Response:
     """Passages of the meeting from *offset* (see the module docstring)."""

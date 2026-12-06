@@ -27,11 +27,11 @@ them escaped, never as Markdown.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import urlencode
 from zoneinfo import available_timezones
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,6 +51,7 @@ from specivo.services.settings_service import SettingsService
 from specivo.services.version_service import VersionService
 from specivo.web.deps import ProjectForReader, WebUser, get_templates, redirect_to
 from specivo.web.meeting_form import (
+    MAX_DB_INT,
     FormError,
     MeetingForm,
     blank_form,
@@ -193,7 +194,7 @@ async def _render_form(
     meeting: Meeting | None = None,
     errors: dict[str, str] | None = None,
 ) -> Response:
-    versions, sprints = await _pages.form_choices(db, project, meeting)
+    versions, sprints = await _pages.form_choices(db, project, user, meeting)
     action = (
         meeting_path(project.key, meeting.number) + "edit/" if meeting is not None else list_path(project.key) + "new/"
     )
@@ -280,6 +281,8 @@ async def meeting_update(
         data, entries = to_update(form), participants(form)
         await _save(db, lambda: _meetings.update_with_participants(db, meeting, data, entries, user))
     except FormError as exc:
+        # A rolled-back savepoint expires what it flushed: load the meeting again before showing it.
+        await db.refresh(meeting)
         return await _render_form(request, db, user, project, form, meeting=meeting, errors=exc.errors)
     return redirect_to(meeting_path(project.key, number) + "?notice=saved", 303)
 
@@ -384,24 +387,25 @@ async def meeting_link_add(
         await _save(db, lambda: _links.add(db, meeting, target, user))
     except FormError as exc:
         error = next(iter(exc.errors.values()))
-        return await _render_detail(
-            request, db, user, project, meeting, tab="links", link_form=(error, target), status_code=422
-        )
     except AppError as exc:
-        if exc.status_code != 404:
+        if exc.status_code not in (403, 404):
             raise
-        error = _("No issue or page with this key, or you may not see it.")
-        return await _render_detail(
-            request, db, user, project, meeting, tab="links", link_form=(error, target), status_code=422
-        )
-    return redirect_to(meeting_path(project.key, number) + "?tab=links&notice=linked", 303)
+        error = _("No issue or page with this key, or you may not attach it.")
+    else:
+        return redirect_to(meeting_path(project.key, number) + "?tab=links&notice=linked", 303)
+    # The refusal may be the meeting's own (the reader lost it meanwhile): check it again before showing it.
+    project, meeting = await find_meeting(db, project.key, number, user, Permission.MANAGE_MEETINGS, request=request)
+    await db.refresh(meeting)
+    return await _render_detail(
+        request, db, user, project, meeting, tab="links", link_form=(error, target), status_code=422
+    )
 
 
 @router.post("/projects/{project_key}/meetings/{number}/links/{link_id}/delete/", response_model=None)
 async def meeting_link_remove(
     request: Request,
     number: int,
-    link_id: int,
+    link_id: Annotated[int, Path(ge=1, le=MAX_DB_INT)],
     user: WebUser,
     project: ProjectForReader,
     db: AsyncSession = DB_SESSION,

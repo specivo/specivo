@@ -431,10 +431,14 @@ async def test_form_errors_keep_the_values(client: AsyncClient, db_session: Asyn
     assert 'data-testid="meeting-error-start_time"' in resp.text
     assert "1. Numbers\n2. Plans" in resp.text
 
-    resp = await post_form(client, world, "author", list_url(world) + "new/", form_data(end_time="09:00"))
+    resp = await post_form(client, world, "author", list_url(world) + "new/", form_data(end_time="9 am"))
     assert resp.status_code == 422
     assert 'data-testid="meeting-error-end_time"' in resp.text
-    assert 'value="09:00"' in resp.text
+    assert 'value="9 am"' in resp.text
+
+    resp = await post_form(client, world, "author", list_url(world) + "new/", form_data(sprint_id="99999999999"))
+    assert resp.status_code == 422
+    assert 'data-testid="meeting-error-sprint_id"' in resp.text
 
     resp = await post_form(client, world, "author", list_url(world) + "new/", form_data(timezone="Mars/Olympus"))
     assert resp.status_code == 422
@@ -500,3 +504,49 @@ async def test_attach_and_detach_an_issue(client: AsyncClient, db_session: Async
     assert resp.status_code == 303
     html = (await get(client, world, "member", url + "?tab=links")).text
     assert "Budget subject" not in html
+
+
+async def test_an_end_before_the_start_is_on_the_next_day(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    resp = await post_form(
+        client, world, "author", list_url(world) + "new/", form_data(start_time="23:30", end_time="00:30")
+    )
+    assert resp.status_code == 303, resp.text
+    meeting = await db_session.scalar(select(Meeting).where(Meeting.project_id == world.project.id))
+    assert meeting is not None and meeting.ends_at is not None
+    assert (meeting.ends_at - meeting.starts_at).total_seconds() == 3600
+    form = await get(client, world, "author", page_url(world, meeting.number) + "edit/")
+    assert 'value="23:30"' in form.text and 'value="00:30"' in form.text
+
+
+async def test_a_refused_edit_after_a_flush_comes_back_as_the_form(client: AsyncClient, world: World) -> None:
+    # Restricting the meeting flushes its roster before the unknown version is refused.
+    meeting = await create_meeting(client, world, title=OPEN)
+    url = page_url(world, meeting["number"]) + "edit/"
+    body = [
+        *form_data(title="Restricted now", visibility="participants", fixed_version_id="999999"),
+        ("participant", f"u:attendee:{world.user('member').id}"),
+        ("participant_label", "Member"),
+        ("lock_version", str(meeting["lock_version"])),
+    ]
+    resp = await post_form(client, world, "author", url, body)
+    assert resp.status_code == 422, resp.text
+    assert 'value="Restricted now"' in resp.text
+    page = await get(client, world, "member", page_url(world, meeting["number"]))
+    assert page.status_code == 200 and OPEN in page.text
+
+
+async def test_attaching_what_the_reader_may_not_see_is_a_form_error(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    meeting = await create_meeting(client, world, title=OPEN)
+    url = page_url(world, meeting["number"])
+    resp = await post_form(client, world, "author", url + "links/", {"target": "NOPE-1"})
+    assert resp.status_code == 422
+    assert 'data-testid="meeting-link-error"' in resp.text
+    # A link id out of range is a 404, not a server error.
+    huge = await post_form(client, world, "author", url + "links/99999999999/delete/", {})
+    assert huge.status_code in (404, 422)
+    partial = await get(client, world, "member", url + "transcript/?through=99999999999")
+    assert partial.status_code == 422
