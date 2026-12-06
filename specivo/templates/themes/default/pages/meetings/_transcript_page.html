@@ -2,7 +2,7 @@
    `transcript` is a TranscriptPage, `rows` its PassageRows. The first page carries the list's summary in a
    <template> (transcript.js moves it to the status line after a search); passages that remain are loaded
    by the last item, when it scrolls into view or its button is pressed. #}
-{% if transcript.offset == 0 %}
+{% if transcript.offset == 0 and not redraw %}
 <template data-sp-transcript-summary>{% if transcript.query %}{% trans count=transcript.total, q=transcript.query %}%(count)s passage contains “%(q)s”.{% pluralize %}%(count)s passages contain “%(q)s”.{% endtrans %}{% else %}{% trans count=transcript.total %}%(count)s passage.{% pluralize %}%(count)s passages.{% endtrans %}{% endif %}</template>
 {% endif %}
 {% for r in rows %}{% include "pages/meetings/_passage.html" %}{% endfor %}

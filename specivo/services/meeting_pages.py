@@ -11,7 +11,12 @@ REST routes use, so a page never shows what the API would hide:
   (``TranscriptService.list_passages``), in reading order, 200 passages at a
   time. A page can be asked to reach a given passage (``through``): it then
   runs on to the end of the page that holds it, so a link to a passage far
-  down the transcript loads it without leaving a gap.
+  down the transcript loads it without leaving a gap. Review mode asks for
+  the passages an edit changed by number (``numbers``), to redraw them.
+- **History** goes through ``RevisionReader.list_for_reader``, the latest
+  changes first, optionally those of one passage number.
+- **Speakers** for review mode's speaker select go through
+  ``SpeakerService.list_for_reader``.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ from specivo.services.version_service import VersionService
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from specivo.conversations.schemas.speaker import SpeakerOut
     from specivo.conversations.schemas.transcript import PassageOut
     from specivo.conversations.schemas.transcript_review import PassageRevisionOut
     from specivo.models.meeting import Meeting
@@ -45,12 +51,17 @@ TRANSCRIPT_PAGE_SIZE = 200
 UPCOMING_LIMIT = 20
 #: Revisions the History tab lists, the latest ones.
 HISTORY_LIMIT = 50
+#: Passages review mode may ask for by number at once (an edit changes at most two).
+REDRAW_LIMIT = 20
+#: Speakers review mode's speaker select offers (the speaker screen's limit).
+SPEAKER_CHOICES = 500
 #: The period filter: days either side of now (empty is any time).
 PERIOD_DAYS: dict[str, int] = {"7": 7, "30": 30, "90": 90, "365": 365}
 
 _meetings = MeetingService()
 _transcripts = conversations.TranscriptService()
 _revisions = conversations.RevisionReader()
+_speakers = conversations.SpeakerService()
 _ONE_MICROSECOND = timedelta(microseconds=1)
 
 
@@ -190,15 +201,39 @@ class MeetingPageService:
         )
         return total - from_there
 
-    async def history(
-        self, session: AsyncSession, meeting: Meeting, reader: User
-    ) -> tuple[list[PassageRevisionOut], int]:
-        """The latest transcript revisions, newest first, and how many there are in all."""
+    async def passages(
+        self, session: AsyncSession, meeting: Meeting, reader: User, numbers: tuple[int, ...]
+    ) -> TranscriptPage:
+        """The passages of *numbers* that exist, in reading order: review mode redraws them after an edit.
+
+        The page knows nothing of its neighbours; the script marks where turns start in the list.
+        """
         conversation = await conversations.get(session, meeting.conversation_id)
-        _rows, total = await _revisions.list_for_reader(session, conversation, reader, offset=0, limit=1)
+        wanted = tuple(sorted(set(numbers)))[:REDRAW_LIMIT]
+        rows, _count = await _transcripts.list_passages(
+            session, conversation, reader, conversations.PassageFilters(numbers=wanted), 0, REDRAW_LIMIT
+        )
+        return TranscriptPage(passages=rows, total=len(rows), offset=0, next_offset=None, previous_speaker=None)
+
+    async def history(
+        self, session: AsyncSession, meeting: Meeting, reader: User, passage: int | None = None
+    ) -> tuple[list[PassageRevisionOut], int]:
+        """The latest transcript revisions (of passage number *passage* when given), newest first, and the count."""
+        conversation = await conversations.get(session, meeting.conversation_id)
+        _rows, total = await _revisions.list_for_reader(
+            session, conversation, reader, passage=passage, offset=0, limit=1
+        )
         start = max(total - HISTORY_LIMIT, 0)
-        rows, total = await _revisions.list_for_reader(session, conversation, reader, offset=start, limit=HISTORY_LIMIT)
+        rows, total = await _revisions.list_for_reader(
+            session, conversation, reader, passage=passage, offset=start, limit=HISTORY_LIMIT
+        )
         return list(reversed(rows)), total
+
+    async def speaker_choices(self, session: AsyncSession, meeting: Meeting, reader: User) -> list[SpeakerOut]:
+        """The meeting's speakers for review mode's speaker select, in order of first appearance."""
+        conversation = await conversations.get(session, meeting.conversation_id)
+        rows, _total = await _speakers.list_for_reader(session, conversation, reader, limit=SPEAKER_CHOICES)
+        return rows
 
     async def form_choices(
         self, session: AsyncSession, project: Project, reader: User, meeting: Meeting | None = None

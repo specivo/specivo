@@ -148,12 +148,25 @@
 
 /* History tab */
 .sp-meeting-history { list-style: none; margin: 0; padding: 0; }
-.sp-meeting-history-item {
-  display: grid; grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr) auto; gap: var(--sp-space-md);
-  padding: var(--sp-space-sm) 0; border-bottom: 1px solid var(--sp-border); font-size: var(--sp-font-size-sm);
+.sp-meeting-history-item { padding: var(--sp-space-sm) 0; border-bottom: 1px solid var(--sp-border); font-size: var(--sp-font-size-sm); }
+.sp-meeting-history-head {
+  display: grid; grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr) auto; gap: var(--sp-space-md);
 }
 .sp-meeting-history-who { font-weight: 600; overflow-wrap: anywhere; }
+.sp-meeting-history-for { font-weight: 400; color: var(--sp-text-secondary); }
 .sp-meeting-history-when { color: var(--sp-text-secondary); white-space: nowrap; }
+.sp-history-filter { margin-bottom: var(--sp-space-md); }
+.sp-history-filter .sp-history-passage { width: 8rem; }
+.sp-history-all { align-self: center; font-size: var(--sp-font-size-sm); }
+.sp-history-diff, .sp-history-detail {
+  margin: var(--sp-space-xs) 0 0; max-width: 70ch; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.sp-history-label { color: var(--sp-text-secondary); }
+.sp-history-del { background: var(--sp-danger-subtle); color: var(--sp-danger-text); text-decoration: line-through; }
+.sp-history-ins {
+  background: var(--sp-success-subtle); color: var(--sp-success-text);
+  text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 2px;
+}
 
 /* ---- The transcript ---- */
 /* The player sticks to the top of the window while the transcript scrolls. .main-content hides its
@@ -169,6 +182,65 @@
 .sp-transcript-player audio, .sp-transcript-player video { display: block; width: 100%; }
 .sp-transcript-player video { max-height: 40vh; background: #000; }
 .sp-transcript-player-note { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+
+/* The player bar under the media element (transcript-player.js). */
+.sp-player-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs) var(--sp-space-sm); margin-top: var(--sp-space-xs); }
+.sp-player-btn { display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: var(--sp-control-height); padding: 0 var(--sp-space-sm); }
+.sp-player-btn svg { width: 18px; height: 18px; flex: none; }
+.sp-player-back-text { font-size: var(--sp-font-size-xs); font-variant-numeric: tabular-nums; }
+.sp-player-icon-pause, .sp-player-playing .sp-player-icon-play { display: none; }
+.sp-player-playing .sp-player-icon-pause { display: block; }
+.sp-player-speed-label { font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); margin-left: var(--sp-space-xs); }
+.sp-player-speed { width: auto; }
+.sp-player-time { min-width: 4.5rem; font-variant-numeric: tabular-nums; font-size: var(--sp-font-size-sm); }
+.sp-player-follow { margin-left: auto; }
+.sp-player-follow[aria-pressed="true"], .sp-review-toggle[aria-pressed="true"] {
+  background: var(--sp-accent-subtle); border-color: var(--sp-accent-strong); color: var(--sp-accent-text);
+  box-shadow: inset 0 0 0 1px var(--sp-accent-strong);
+}
+
+/* Review mode (transcript-review.js): the tools of each passage, the editor, messages, the shortcut list. */
+.sp-review-message { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-review-message:empty { margin: 0; }
+.sp-review-message-error { color: var(--sp-danger-text); }
+.sp-review-keys-wrap { position: relative; }
+.sp-review-keys {
+  position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; width: min(24rem, calc(100vw - 2rem));
+  padding: var(--sp-space-md); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg);
+  background: var(--sp-bg-surface); box-shadow: var(--sp-shadow-md, var(--sp-shadow-sm)); font-size: var(--sp-font-size-sm);
+}
+.sp-review-keys dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-space-xs) var(--sp-space-md); margin: 0; }
+.sp-review-keys dt { white-space: nowrap; }
+.sp-review-keys dd { margin: 0; }
+.sp-review-keys kbd, .sp-review-editor kbd {
+  display: inline-block; padding: 0 4px; border: 1px solid var(--sp-border-strong); border-radius: 3px;
+  background: var(--sp-bg-page); font-family: inherit; font-size: var(--sp-font-size-xs); line-height: 1.5;
+}
+.sp-review-tools { display: none; }
+.sp-transcript-reviewing .sp-transcript-text, .sp-transcript-reviewing .sp-review-editor,
+.sp-transcript-reviewing .sp-review-tools { grid-column: 2; }
+.sp-transcript-reviewing .sp-review-tools { display: block; position: relative; margin-bottom: var(--sp-space-xs); }
+.sp-review-menu-toggle { display: none; }
+.sp-review-menu-toggle svg { width: 16px; height: 16px; }
+.sp-review-actions { display: flex; flex-wrap: wrap; gap: 2px; }
+.sp-review-actions .sp-btn { white-space: nowrap; }
+.sp-review-delete { color: var(--sp-danger-text); }
+.sp-review-editing { background: var(--sp-bg-page); }
+/* The editor has its own buttons; the passage's tools come back when it closes (keys still merge). */
+.sp-transcript-reviewing .sp-review-editing .sp-review-tools { display: none; }
+.sp-review-editor { margin: var(--sp-space-xs) 0 var(--sp-space-sm); max-width: 70ch; }
+.sp-review-text { width: 100%; min-height: 6rem; resize: vertical; line-height: 1.6; }
+.sp-review-field .form-hint { margin-top: 2px; }
+.sp-review-speaker-row { margin-top: var(--sp-space-sm); }
+.sp-review-speaker-field { min-width: 0; flex: 1 1 12rem; }
+.sp-review-speaker-field .filter-select, .sp-review-speaker-field .filter-input { width: 100%; }
+.sp-review-editor-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); margin-top: var(--sp-space-md); }
+.sp-review-error { margin: var(--sp-space-sm) 0 0; }
+.sp-review-keys-note { margin: var(--sp-space-sm) 0 0; }
+.sp-review-conflict {
+  margin: 0 0 var(--sp-space-sm); padding: var(--sp-space-sm) var(--sp-space-md); border: 1px solid var(--sp-warning-border);
+  border-radius: var(--sp-border-radius); background: var(--sp-warning-subtle); color: var(--sp-warning-text); font-size: var(--sp-font-size-sm);
+}
 
 .sp-transcript-search { margin-bottom: var(--sp-space-sm); }
 .sp-transcript-search-field { flex: 1 1 16rem; min-width: 0; }
@@ -216,7 +288,16 @@
 .sp-transcript-context { grid-column: 2; font-size: var(--sp-font-size-xs); }
 .sp-transcript-passage:focus { outline: none; }
 .sp-transcript-passage:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: -2px; }
-.sp-transcript-current { background: var(--sp-accent-subtle); box-shadow: inset 3px 0 0 var(--sp-speaker); }
+.sp-transcript-current {
+  background: var(--sp-accent-subtle); box-shadow: inset 3px 0 0 var(--sp-speaker);
+  outline: 2px solid var(--sp-accent-strong); outline-offset: -2px;
+}
+/* Whatever has the focus scrolls clear of the sticky player (transcript-player.js measures it). */
+.sp-transcript-passage, .sp-transcript :focus { scroll-margin-top: calc(var(--sp-player-h, 6rem) + 1rem); }
+@media (max-height: 500px) {
+  .sp-transcript-player { position: static; }
+  .sp-transcript-passage, .sp-transcript :focus { scroll-margin-top: 1rem; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .sp-transcript-current { transition: background-color 0.6s ease-out; }
 }
@@ -264,6 +345,19 @@
   .sp-meeting-layout { grid-template-columns: minmax(0, 1fr); }
   .sp-meeting-aside { order: -1; }
 }
+/* Tablet and mobile: each passage's review tools sit behind its menu button. */
+@media (max-width: 1100px) {
+  .sp-transcript-reviewing .sp-transcript-passage { grid-template-columns: 9.5rem minmax(0, 1fr) auto; }
+  .sp-transcript-reviewing .sp-review-tools { grid-column: 3; grid-row: 1; align-self: start; margin: 0; }
+  .sp-review-menu-toggle { display: inline-flex; align-items: center; justify-content: center; min-width: 2.25rem; }
+  .sp-review-actions {
+    display: none; position: absolute; z-index: 10; top: calc(100% + 2px); right: 0; min-width: 12rem;
+    flex-direction: column; align-items: stretch; padding: var(--sp-space-xs); border: 1px solid var(--sp-border);
+    border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); box-shadow: var(--sp-shadow-sm);
+  }
+  .sp-review-open .sp-review-actions { display: flex; }
+  .sp-review-actions .sp-btn { justify-content: flex-start; align-self: stretch; width: 100%; }
+}
 @media (max-width: 640px) {
   .sp-meeting-row { grid-template-columns: 3rem minmax(0, 1fr); }
   .sp-meeting-tile { width: 3rem; height: 3rem; }
@@ -276,5 +370,13 @@
   .sp-transcript-player { padding: var(--sp-space-xs); }
   .sp-meeting-tabs { flex-wrap: wrap; overflow-x: visible; }
   .sp-meeting-tab { padding: 0 var(--sp-space-md); }
-  .sp-meeting-history-item { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .sp-meeting-history-head { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .sp-transcript-reviewing .sp-transcript-passage { grid-template-columns: minmax(0, 1fr) auto; }
+  .sp-transcript-reviewing .sp-transcript-meta { grid-column: 1; grid-row: 1; }
+  .sp-transcript-reviewing .sp-review-tools { grid-column: 2; grid-row: 1; }
+  .sp-transcript-reviewing .sp-transcript-text, .sp-transcript-reviewing .sp-review-editor,
+  .sp-transcript-reviewing .sp-transcript-context { grid-column: 1 / -1; }
+  .sp-player-follow { margin-left: 0; }
+  .sp-review-keys { right: auto; left: 0; }
+  .sp-player-speed-label { margin-left: 0; }
 }

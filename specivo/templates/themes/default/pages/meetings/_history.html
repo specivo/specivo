@@ -1,0 +1,58 @@
+{# The History tab: the latest changes to the transcript, newest first (`revisions`: HistoryRows from
+   services.meeting_history), optionally those of one passage number (`history_passage`). Each row says who
+   made the change and, for an agent, whom it acted for; an edit shows a word diff of the text. All text is
+   plain text, printed escaped. #}
+{% set actions = {"edit_text": _("Edited the text"), "change_speaker": _("Changed the speaker"), "split": _("Split a passage"), "merge": _("Merged passages"), "delete": _("Deleted a passage"), "import": _("Imported the transcript"), "verify": _("Marked it verified"), "unverify": _("Took the verified mark back"), "redact": _("Hid part of a passage")} %}
+<h2 class="sp-meeting-panel-title">{% if history_passage %}{% trans number=history_passage %}Changes to passage %(number)s{% endtrans %}{% else %}{% trans %}Transcript history{% endtrans %}{% endif %}</h2>
+<form method="get" action="{{ base }}{{ meeting_url }}" class="sp-form-row sp-history-filter" data-testid="history-filter">
+  <input type="hidden" name="tab" value="history">
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-history-passage">{% trans %}Passage number{% endtrans %}</label>
+    <input type="number" id="sp-history-passage" name="passage" min="1" inputmode="numeric" class="filter-input sp-history-passage"
+           value="{{ history_passage or '' }}" data-testid="history-passage">
+  </div>
+  <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Show its changes{% endtrans %}</button>
+  {% if history_passage %}<a class="sp-history-all" href="{{ base }}{{ meeting_url }}?tab=history" data-testid="history-all">{% trans %}All changes{% endtrans %}</a>{% endif %}
+</form>
+{% if revisions %}
+<ol class="sp-meeting-history" data-testid="meeting-history">
+  {% for rev in revisions %}
+  <li class="sp-meeting-history-item" data-testid="history-row" data-action="{{ rev.action }}">
+    <div class="sp-meeting-history-head">
+      <span class="sp-meeting-history-who" data-testid="history-who">
+        {{- rev.who -}}
+        {%- if rev.on_behalf_of %} <span class="sp-meeting-history-for" data-testid="history-for">{% trans name=rev.on_behalf_of %}for %(name)s{% endtrans %}</span>
+        {%- elif rev.via_agent and rev.autonomous %} <span class="sp-meeting-history-for">{% trans %}(agent acting on its own){% endtrans %}</span>{% endif -%}
+      </span>
+      <span class="sp-meeting-history-what">{{ actions.get(rev.action, rev.action) }}
+        {%- if rev.passage_number %} <a href="{{ base }}{{ meeting_url }}#p{{ rev.passage_number }}" aria-label="{% trans number=rev.passage_number %}Passage %(number)s{% endtrans %}">#{{ rev.passage_number }}</a>{% endif %}
+        {%- if rev.action == "split" and rev.new_number %} {% trans first=rev.passage_number, second=rev.new_number %}into #%(first)s and #%(second)s{% endtrans %}{% endif %}
+        {%- if rev.action == "merge" and rev.merged_number %} {% trans number=rev.merged_number %}with #%(number)s{% endtrans %}{% endif %}
+        {%- if rev.redacted %} <span class="sp-meeting-person-tag">{% trans %}Text hidden{% endtrans %}</span>{% endif %}
+      </span>
+      <time class="sp-meeting-history-when" datetime="{{ rev.created_at.isoformat() }}">{{ rev.created_at | localdt(user.timezone) }}</time>
+    </div>
+    {% if rev.diff %}
+    <p class="sp-history-diff" data-testid="history-diff">
+      {%- for part in rev.diff -%}
+      {%- if part.op == "removed" -%}<del class="sp-history-del"><span class="sp-visually-hidden">{% trans %}removed:{% endtrans %} </span>{{ part.text }}</del>
+      {%- elif part.op == "added" -%}<ins class="sp-history-ins"><span class="sp-visually-hidden">{% trans %}added:{% endtrans %} </span>{{ part.text }}</ins>
+      {%- else -%}{{ part.text }}{%- endif -%}
+      {%- endfor -%}
+    </p>
+    {% elif rev.action == "change_speaker" %}
+    <p class="sp-history-detail" data-testid="history-detail">{{ rev.old_speaker or _("No speaker") }} <span aria-hidden="true">→</span><span class="sp-visually-hidden">{% trans %}changed to{% endtrans %}</span> {{ rev.new_speaker or _("No speaker") }}</p>
+    {% elif rev.extra_text %}
+    <p class="sp-history-detail" data-testid="history-detail">
+      {%- if rev.action == "split" %}<span class="sp-history-label">{% trans %}Second part:{% endtrans %}</span> {{ rev.extra_text }}
+      {%- elif rev.action == "merge" %}<span class="sp-history-label">{% trans %}Now reads:{% endtrans %}</span> {{ rev.extra_text }}
+      {%- else %}<del class="sp-history-del"><span class="sp-visually-hidden">{% trans %}removed:{% endtrans %} </span>{{ rev.extra_text }}</del>{% endif -%}
+    </p>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% if revisions_total > revisions | length %}<p class="form-hint">{% trans shown=revisions | length, total=revisions_total %}The latest %(shown)s of %(total)s changes.{% endtrans %}</p>{% endif %}
+{% else %}
+<p class="sp-meeting-none" data-testid="meeting-history-empty">{% if history_passage %}{% trans %}No changes to this passage.{% endtrans %}{% else %}{% trans %}No changes to the transcript yet.{% endtrans %}{% endif %}</p>
+{% endif %}
