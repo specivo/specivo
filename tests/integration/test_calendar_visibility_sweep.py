@@ -12,7 +12,6 @@ Priya, who may not. The MCP agenda is swept in the serial module ``test_calendar
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 import pytest
@@ -21,40 +20,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.user import User
 from tests.integration import scenario_surfaces as surf
-from tests.integration.scenario_support import no_ai, scenario_factory  # noqa: F401
-from tests.integration.scenario_world import BEFORE, SECRET, Scenario, dec, issue
+from tests.integration.scenario_support import (  # noqa: F401
+    DUE_TITLE,
+    add_private_extras,
+    has_key,
+    leaks,
+    no_ai,
+    scenario_factory,
+)
+from tests.integration.scenario_world import BEFORE, SECRET, Scenario
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
-
-LOOSE_TITLE = "Sealed vendor contract"
-DUE_TITLE = "Confidential payroll run"
 
 
 @pytest.fixture
 async def sc(scenario_factory, db_session: AsyncSession) -> Scenario:  # noqa: F811
     sc: Scenario = await scenario_factory("SWP")
-    sc.add("loose_private", await issue(db_session, sc, LOOSE_TITLE, None, None, assignee=sc.alex, private=True))
-    sc.add("due_private", await issue(db_session, sc, DUE_TITLE, None, dec(12), assignee=sc.alex, private=True))
+    await add_private_extras(db_session, sc)
     return sc
-
-
-def secrets_of(sc: Scenario) -> dict[str, str]:
-    """The keys and titles Priya must never read, by scenario name."""
-    return {name: sc.key(name) for name in ("c", "loose_private", "due_private")}
-
-
-TITLES = {"c": SECRET, "loose_private": LOOSE_TITLE, "due_private": DUE_TITLE}
-
-
-def leaks(text: str, sc: Scenario) -> list[str]:
-    """The private issues' keys and titles found in *text* (keys as whole words: DBG-1 is not in DBG-10)."""
-    found = []
-    for name, key in secrets_of(sc).items():
-        if re.search(rf"(?<![\w-]){re.escape(key)}(?![\w])", text):
-            found.append(key)
-        if TITLES[name].lower() in text.lower():
-            found.append(TITLES[name])
-    return found
 
 
 async def _text(resp) -> str:
@@ -125,8 +108,8 @@ async def test_the_reader_who_may_see_the_private_issues_finds_them_on_every_sur
     ]
     assert missing == []
     for name in ("calendar month", "ics due", "ics span", "timeline page", "timeline {}"):
-        assert c_key in bodies[name] and SECRET in bodies[name], name
-    assert sc.key("loose_private") in bodies["timeline {}"]  # the unscheduled list
+        assert has_key(bodies[name], c_key) and SECRET in bodies[name], name
+    assert has_key(bodies["timeline {}"], sc.key("loose_private"))  # the unscheduled list
     assert DUE_TITLE in bodies["ics due"]
 
 
@@ -139,7 +122,7 @@ async def test_the_reader_who_may_not_sees_no_key_and_no_title_anywhere(
     assert found == {}
     # The sweep read real, non-empty answers: the visible neighbours are there.
     for name in ("calendar month", "ics due", "timeline page"):
-        assert sc.key("b") in bodies[name] and sc.key("d") in bodies[name], name
+        assert has_key(bodies[name], sc.key("b")) and has_key(bodies[name], sc.key("d")), name
 
 
 async def test_the_timeline_lists_no_dependency_with_a_hidden_end_and_no_hidden_unscheduled_issue(

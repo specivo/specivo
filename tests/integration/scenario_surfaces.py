@@ -49,12 +49,16 @@ def cookie(user: User) -> dict[str, str]:
 
 
 def mask(expected: dict[str, Dates], days: tuple[date, date] | None) -> dict[str, Dates]:
-    """*expected* with every date outside *days* (first, last) left out, for a surface that shows only those days."""
+    """*expected* with every date not strictly inside *days* (first, last) left out.
+
+    The month grid cannot tell its own first and last day: a span listed there may go on outside the grid, and
+    an item cannot be told from one that starts or ends there. :func:`month_dates` leaves those days out too.
+    """
     if days is None:
         return dict(expected)
 
     def keep(day: date | None) -> date | None:
-        return day if day is not None and days[0] <= day <= days[1] else None
+        return day if day is not None and days[0] < day < days[1] else None
 
     return {name: (keep(start), keep(due)) for name, (start, due) in expected.items()}
 
@@ -185,7 +189,8 @@ def month_dates(html: str, sc: Scenario) -> dict[str, Dates]:
 
     The grid draws an issue with both dates as one span listed on each of its days, and an issue with a due date
     only as a due item. A span's first and last listed day are its start and due, except at the grid's own edges,
-    where the span may go on outside the grid: that end is unknown (``None``), and the tests mask it the same way.
+    where the span may go on outside the grid: that end is unknown (``None``), and the tests mask it the same way
+    (an issue whose start equals its due date is listed as one span day, so its two dates are one day).
     """
     spans: dict[str, list[date]] = {}
     due_only: dict[str, date] = {}
@@ -197,7 +202,7 @@ def month_dates(html: str, sc: Scenario) -> dict[str, Dates]:
             ref, kind = item.attrs.get("data-ref", ""), item.attrs.get("data-kind")
             if kind == "issue_span":
                 spans.setdefault(ref, []).append(date.fromisoformat(iso))
-            elif kind == "issue_due":
+            elif kind == "issue_due" and MONTH[0] < date.fromisoformat(iso) < MONTH[1]:
                 due_only[ref] = date.fromisoformat(iso)
     rows: list[tuple[str, str, date]] = []
     for ref, days in spans.items():
@@ -280,23 +285,8 @@ async def ics(db: AsyncSession, client: AsyncClient, user: User, sc: Scenario) -
 
 
 def ics_text_of(calendar: Calendar) -> str:
-    """The calendar serialized back to text, for the visibility sweep's "absent from the body"."""
-    return calendar.to_ical().decode()
+    """The calendar serialized back to text, for the visibility sweep's "absent from the body".
 
-
-# ---------------------------------------------------------------------------
-# Whole bodies, for "absent from" checks
-# ---------------------------------------------------------------------------
-
-
-def contains(text: str, *needles: str) -> list[str]:
-    """The *needles* found in *text*, case-insensitively and with HTML entities left alone."""
-    low = text.lower()
-    return [needle for needle in needles if needle.lower() in low]
-
-
-_TAGS = re.compile(r"<[^>]+>")
-
-
-def visible_text(html: str) -> str:
-    return _TAGS.sub(" ", html)
+    Lines folded at 75 octets are joined again, so a key or a title split across a fold is still found.
+    """
+    return re.sub(r"\r?\n[ \t]", "", calendar.to_ical().decode())

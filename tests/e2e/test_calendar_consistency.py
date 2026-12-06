@@ -76,6 +76,7 @@ class Person:
     token: str
     cookies: list[dict]
     api: httpx.Client
+    user_id: int
 
 
 @dataclass
@@ -107,8 +108,7 @@ def _make_user(admin: httpx.Client, server: str, prefix: str, **fields: str) -> 
     assert resp.status_code == 201, resp.text
     token, cookies = _login_and_get_token(server, login, E2E_PASSWORD)
     api = httpx.Client(base_url=server, timeout=15, headers={"Authorization": f"Bearer {token}"})
-    api.user_id = resp.json()["id"]  # type: ignore[attr-defined]
-    return Person(login, token, cookies, api)
+    return Person(login, token, cookies, api, resp.json()["id"])
 
 
 @pytest.fixture
@@ -118,7 +118,7 @@ def journey(api_client: httpx.Client, e2e_server: str) -> Iterator[Journey]:
     priya = _make_user(api_client, e2e_server, "priya", language="en", timezone="UTC")
     key = create_project(api_client, "CVJ")["key"]
     for person in (alex, priya):
-        join_as_developer(api_client, key, person.api.user_id)  # type: ignore[attr-defined]
+        join_as_developer(api_client, key, person.user_id)
     version = api_client.post(
         f"/api/v1/projects/{key}/versions/",
         json={"name": "1.4.0", "effective_date": (today + timedelta(days=VERSION_OFFSET)).isoformat()},
@@ -140,7 +140,7 @@ def journey(api_client: httpx.Client, e2e_server: str) -> Iterator[Journey]:
             subject,
             start_date=start.isoformat() if start else None,
             due_date=due.isoformat() if due else None,
-            assigned_to_id=owner.api.user_id,  # type: ignore[attr-defined]
+            assigned_to_id=owner.user_id,
             **extra,
         )["key"]
     for pred, succ, delay in (("a", "b", 0), ("b", "c", 2), ("c", "d", None)):
@@ -151,7 +151,7 @@ def journey(api_client: httpx.Client, e2e_server: str) -> Iterator[Journey]:
         }
         resp = api_client.post(f"/api/v1/issues/{refs[pred]}/relations/", json=body)
         assert resp.status_code == 201, resp.text
-    parent = create_issue(api_client, key, "Prepare the launch", assigned_to_id=alex.api.user_id)  # type: ignore[attr-defined]
+    parent = create_issue(api_client, key, "Prepare the launch", assigned_to_id=alex.user_id)
     refs["p"] = parent["key"]
     for name, subject in (("k1", "Book the venue"), ("k2", "Print the leaflets")):
         start, due = _dates(BEFORE_OFFSETS, today)[name]
@@ -162,14 +162,14 @@ def journey(api_client: httpx.Client, e2e_server: str) -> Iterator[Journey]:
             parent_id=parent["id"],
             start_date=start.isoformat(),
             due_date=due.isoformat(),
-            assigned_to_id=alex.api.user_id,  # type: ignore[attr-defined]
+            assigned_to_id=alex.user_id,
         )["key"]
     refs["q"] = create_issue(
         api_client,
         key,
         "Renew the licence",
         due_date=_dates(BEFORE_OFFSETS, today)["q"][1].isoformat(),  # type: ignore[union-attr]
-        assigned_to_id=alex.api.user_id,  # type: ignore[attr-defined]
+        assigned_to_id=alex.user_id,
     )["key"]
     yield Journey(key, refs, today, alex, priya, e2e_server)
     alex.api.close()
@@ -293,6 +293,11 @@ def read_timeline_table(j: Journey, page: Page) -> dict[str, Dates]:
     return {names[ref]: (_day(start), _day(due)) for ref, start, due in rows if ref in names}
 
 
+def unfold(text: str) -> str:
+    """iCalendar text with its 75-octet line folds undone, so a search cannot miss a word split across one."""
+    return re.sub(r"\r?\n[ \t]", "", text)
+
+
 def read_ics(j: Journey, who: Person, ids: dict[str, int]) -> tuple[dict[str, Dates], str]:
     """Two new project feeds (due, span), fetched, parsed and revoked; and the text of both."""
     cals: dict[str, Calendar] = {}
@@ -306,7 +311,7 @@ def read_ics(j: Journey, who: Person, ids: dict[str, int]) -> tuple[dict[str, Da
         fetched = httpx.get(made.json()["url"], timeout=15)
         assert fetched.status_code == 200
         cals[span] = Calendar.from_ical(fetched.content)
-        texts.append(fetched.text)
+        texts.append(unfold(fetched.text))
         assert who.api.delete(f"/api/v1/calendar-feeds/{made.json()['id']}/").status_code in (200, 204)
     out: dict[str, Dates] = {}
     by_uid = {span: {str(e.get("uid")).split("@")[0]: e for e in cal.walk("VEVENT")} for span, cal in cals.items()}
@@ -328,30 +333,48 @@ def _issue_ids(j: Journey, api: httpx.Client) -> dict[str, int]:
     return {name: resp.json()["id"] for name, resp in found.items() if resp.status_code == 200}
 
 
-def read_bars(j: Journey, page: Page) -> dict[str, Dates]:
-    """The bars drawn on the chart for the chain, as days: their pixels against the day scale of the chart.
+def _day_x(tl: TimelinePage, day: date) -> float:
+    """The page x of *day*'s midnight (UTC) on the chart's own axis, from the visible span, not from any bar."""
+    view = tl.view()
+    assert view, "no chart"
+    ms = int(datetime(day.year, day.month, day.day, tzinfo=UTC).timestamp() * 1000)
+    canvas = tl.box(tl.canvas)
+    return canvas["x"] + view["left"] + (ms - view["start"]) / (view["end"] - view["start"]) * view["width"]
 
-    The chart is zoomed to a known span; A's start is the one date the change leaves alone, so it anchors the
-    scale: a bar starts ``(x - x_A) / per_day`` days after it and covers ``width / per_day`` days (its due day
-    included). Nothing the server printed is read.
+
+#: Pixels a drawn bar's box reaches past its day boundaries on each side (the mark's stroke): inset is negative.
+BAR_INSET = -2.0
+
+
+def read_bars(j: Journey, page: Page) -> dict[str, Dates]:
+    """The bars drawn on the chart for the chain, as days: each bar's pixels against the chart's own day scale.
+
+    The scale is the chart's axis (midnight UTC of each day), so a bar drawn a whole day or a few hours off
+    (a local-midnight bug in a Bangkok browser) is measured against it: nothing the server printed is read and
+    nothing is relative to another bar. A bar starts at its start day's midnight and ends at the end of its due day.
     """
     tl = TimelinePage(page)
     w = _window(j)
     tl.open(j.key, f"?since={w['since']}&until={w['until']}")
     tl.wait_drawn()
-    tl.show_span((j.today).isoformat(), (j.today + timedelta(days=28)).isoformat())
-    page.wait_for_timeout(400)
+    # No zoom is forced: every bar is measured against the chart's axis as drawn, whatever span it shows.
     per_day = tl.per_day()
-    anchor = tl.box(tl.mark("bar", j.refs["a"]))["x"]
-    anchor_day = j.today + timedelta(days=BEFORE_OFFSETS["a"][0])  # type: ignore[operator]
+    tolerance = 1.0
     out: dict[str, Dates] = {}
     for name in ("a", "b", "c", "d"):
         marks = tl.mark("bar", j.refs[name])
         if marks.count() == 0:
             continue
         box = tl.box(marks)
-        start = anchor_day + timedelta(days=round((box["x"] - anchor) / per_day))
-        out[name] = (start, start + timedelta(days=round(box["width"] / per_day) - 1))
+        days_from_today = (box["x"] - _day_x(tl, j.today)) / per_day
+        start = j.today + timedelta(days=round(days_from_today))
+        length = round(box["width"] / per_day)
+        due = start + timedelta(days=length - 1)
+        overshoot_start = box["x"] - _day_x(tl, start)
+        overshoot_end = (box["x"] + box["width"]) - _day_x(tl, due + timedelta(days=1))
+        assert abs(overshoot_start - BAR_INSET) <= tolerance, (name, "bar starts off its day boundary", overshoot_start)
+        assert abs(overshoot_end + BAR_INSET) <= tolerance, (name, "bar ends off its day boundary", overshoot_end)
+        out[name] = (start, due)
     return out
 
 
@@ -364,11 +387,11 @@ def mask(expected: dict[str, Dates], first: date, last: date) -> dict[str, Dates
     return {n: (keep(s), keep(d)) for n, (s, d) in expected.items() if (keep(s), keep(d)) != (None, None)}
 
 
-def read_all(j: Journey, who: Person, page: Page) -> dict[str, dict[str, Dates]]:
+def read_all(j: Journey, who: Person, page: Page) -> tuple[dict[str, dict[str, Dates]], tuple[date, date]]:
     ids = _issue_ids(j, who.api)
     month, grid = read_month_page(j, page)
     ics, _text = read_ics(j, who, ids)
-    return {
+    surfaces = {
         "issue API": read_issue_api(j, who),
         "agenda REST": read_agenda_rest(j, who)[0],
         "agenda page": read_agenda_page(j, page),
@@ -376,17 +399,19 @@ def read_all(j: Journey, who: Person, page: Page) -> dict[str, dict[str, Dates]]
         "timeline REST": read_timeline_rest(j, who)[0],
         "timeline table": read_timeline_table(j, page),
         "ICS feed": ics,
-        "_grid": {"days": (grid[0], grid[1])},  # type: ignore[dict-item]
     }
+    return surfaces, (grid[0], grid[1])
 
 
-def check(j: Journey, seen: dict[str, dict[str, Dates]], after: bool, hidden: tuple[str, ...] = ()) -> None:
+def check(
+    j: Journey, read: tuple[dict[str, dict[str, Dates]], tuple[date, date]], after: bool, hidden: tuple[str, ...] = ()
+) -> None:
     """Every surface says the same dates; a surface lists only what it can show (the month, the bars)."""
-    grid = seen.pop("_grid")["days"]  # type: ignore[assignment]
+    seen, grid = read
     wanted = {n: d for n, d in j.expected(after).items() if n not in hidden}
     bad = {}
     for surface, got in seen.items():
-        want = mask(wanted, grid[0], grid[1]) if surface == "month view" else dict(wanted)  # type: ignore[arg-type,index]
+        want = mask(wanted, grid[0], grid[1]) if surface == "month view" else dict(wanted)
         if surface != "issue API":
             want = {n: d for n, d in want.items() if d != (None, None)}
         if got != want:
@@ -408,7 +433,7 @@ def test_one_change_through_the_dialog_reads_the_same_everywhere(browser: Browse
     tracker = ConsoleErrorTracker().attach(page)
 
     before = read_all(j, j.alex, page)
-    check(j, dict(before), after=False)
+    check(j, before, after=False)
 
     # The dialog: A's due date moves; B, C and D are listed as moving with it; applied with the cascade.
     dialog = ReschedulePreview(page)
@@ -421,10 +446,10 @@ def test_one_change_through_the_dialog_reads_the_same_everywhere(browser: Browse
     dialog.apply_and_reload()
 
     after = read_all(j, j.alex, page)
-    check(j, dict(after), after=True)
+    check(j, after, after=True)
     # The change is on every surface: none still shows a chain issue as before.
     for surface in ("issue API", "agenda REST", "agenda page", "timeline REST", "timeline table", "ICS feed"):
-        assert all(after[surface][n] != before[surface][n] for n in ("a", "b", "c", "d")), surface
+        assert all(after[0][surface][n] != before[0][surface][n] for n in ("a", "b", "c", "d")), surface
 
     # Markers: A and B are past version 1.4.0 now, on the agenda, the month's lists and the timeline row.
     body = read_agenda_rest(j, j.alex)[1]
@@ -462,7 +487,7 @@ def test_the_utc_user_reads_the_same_dates_and_never_the_private_issue(browser: 
     priya_ctx = _context(browser, j.priya, j.server, "UTC")
     page = priya_ctx.new_page()
     seen = read_all(j, j.priya, page)
-    check(j, dict(seen), after=True, hidden=("c",))
+    check(j, seen, after=True, hidden=("c",))
 
     # Nothing she is sent names the private issue: the pages, the REST bodies and the feed text.
     ids = _issue_ids(j, j.alex.api)

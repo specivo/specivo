@@ -7,6 +7,8 @@ read it through the calendar service) and the AI guard makes any model call fail
 
 from __future__ import annotations
 
+import re
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -17,13 +19,41 @@ from specivo.models.issue import Issue
 from specivo.models.user import User
 from specivo.services import calendar_service
 from tests.integration import scenario_surfaces as surf
-from tests.integration.scenario_world import AFTER, NOW, Dates, Scenario, build_scenario
+from tests.integration.scenario_world import NOW, SECRET, Dates, Scenario, build_scenario, dec, issue
 
 
-def freeze(monkeypatch: pytest.MonkeyPatch, now=NOW) -> None:
+def freeze(monkeypatch: pytest.MonkeyPatch, now: datetime = NOW) -> None:
     """Make *now* the clock of the calendar service and of the timeline."""
     monkeypatch.setattr(calendar_service, "utc_now", lambda: now)
     monkeypatch.setattr("specivo.services.timeline_service.utc_now", lambda: now)
+
+
+#: The two private issues the sweeps add besides C: one without dates, one with a due date only.
+LOOSE_TITLE = "Sealed vendor contract"
+DUE_TITLE = "Confidential payroll run"
+TITLES = {"c": SECRET, "loose_private": LOOSE_TITLE, "due_private": DUE_TITLE}
+
+
+async def add_private_extras(db: AsyncSession, sc: Scenario) -> None:
+    """Add the two private issues (assigned to Alex) the visibility sweeps look for besides C."""
+    sc.add("loose_private", await issue(db, sc, LOOSE_TITLE, None, None, assignee=sc.alex, private=True))
+    sc.add("due_private", await issue(db, sc, DUE_TITLE, None, dec(12), assignee=sc.alex, private=True))
+
+
+def has_key(text: str, key: str) -> bool:
+    """Whether *key* is in *text* as a whole word (``DBG-1`` is not in ``DBG-10``)."""
+    return re.search(rf"(?<![\w-]){re.escape(key)}(?![\w])", text) is not None
+
+
+def leaks(text: str, sc: Scenario) -> list[str]:
+    """The private issues' keys and titles found in *text*."""
+    found = []
+    for name, title in TITLES.items():
+        if has_key(text, sc.key(name)):
+            found.append(sc.key(name))
+        if title.lower() in text.lower():
+            found.append(title)
+    return found
 
 
 @pytest.fixture
@@ -126,4 +156,15 @@ def disagreements(
     return bad
 
 
-__all__ = ["AFTER", "Scenario", "disagreements", "freeze", "preview_and_apply", "read_everything", "scenario_factory"]
+__all__ = [
+    "DUE_TITLE",
+    "LOOSE_TITLE",
+    "Scenario",
+    "add_private_extras",
+    "disagreements",
+    "has_key",
+    "leaks",
+    "preview_and_apply",
+    "read_everything",
+    "scenario_factory",
+]

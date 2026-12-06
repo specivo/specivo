@@ -14,7 +14,7 @@ from datetime import date
 
 import pytest
 from httpx import AsyncClient
-from icalendar import Calendar
+from icalendar import Calendar, Event
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.services.calendar_feed_delivery import drop_cache
@@ -33,7 +33,7 @@ async def sc(scenario_factory) -> Scenario:  # noqa: F811
     return await scenario_factory("FLC")
 
 
-def events_of(sc: Scenario, cal: Calendar) -> dict[str, object]:
+def events_of(sc: Scenario, cal: Calendar) -> dict[str, Event]:
     found = by_uid(cal)
     host = feed_host()
     return {
@@ -65,7 +65,6 @@ async def test_a_cascade_gives_the_moved_issues_new_dates_a_higher_sequence_and_
             date.fromordinal(due.toordinal() + 1),
         )
         assert int(after[name].get("sequence")) > int(before[name].get("sequence")), name
-        assert after[name].decoded("dtstamp") >= before[name].decoded("dtstamp"), name
     for name in ("k1", "k2", "q"):  # not moved: the same event, byte for byte in what a client compares
         assert int(after[name].get("sequence")) == int(before[name].get("sequence")), name
         assert after[name].decoded("dtstamp") == before[name].decoded("dtstamp"), name

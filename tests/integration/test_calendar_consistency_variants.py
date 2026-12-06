@@ -21,6 +21,7 @@ from tests.integration import scenario_surfaces as surf
 from tests.integration.calendar_html import parse
 from tests.integration.scenario_support import (  # noqa: F401
     disagreements,
+    has_key,
     no_ai,
     read_everything,
     scenario_factory,
@@ -156,7 +157,7 @@ async def test_a_broken_constraint_with_a_private_predecessor_is_alexs_to_see_no
             "ics": surf.ics_text_of(await surf.feed_calendar(db_session, client, reader, sc, "span")),
         }
         for name, text in bodies.items():
-            named = sc.key("c") in text or SECRET in text
+            named = has_key(text, sc.key("c")) or SECRET in text
             assert named == (reader is sc.alex), (name, reader.login)
     timeline = await surf.timeline_json(client, sc.priya, sc)
     assert [d for d in timeline["dependencies"] if d["violated"]] == []

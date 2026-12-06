@@ -155,5 +155,6 @@ async def test_a_bangkok_morning_pattern_stays_on_its_monday_for_the_utc_reader(
         feed = await surf.feed_calendar(db_session, client, user, sc, "due")
         events = [e for e in feed.walk("VEVENT") if "Weekly report" in str(e.get("summary"))]
         assert events, user.login
-        first = events[0].decoded("dtstart")
-        assert isinstance(first, date) and not isinstance(first, datetime) and first.weekday() == 0
+        for event in events:  # every occurrence stays on its Monday: all-day, so no zone can move it
+            day = event.decoded("dtstart")
+            assert isinstance(day, date) and not isinstance(day, datetime) and day.weekday() == 0, (user.login, day)

@@ -27,14 +27,17 @@ from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
 from tests.integration import scenario_surfaces as surf
 from tests.integration.scenario_support import (  # noqa: F401
+    DUE_TITLE,
+    add_private_extras,
     disagreements,
+    has_key,
+    leaks,
     no_ai,
     preview_and_apply,
     read_everything,
     scenario_factory,
 )
-from tests.integration.scenario_world import AFTER, BEFORE, SECRET, Dates, Scenario, dec, issue
-from tests.integration.test_calendar_visibility_sweep import DUE_TITLE, LOOSE_TITLE, leaks
+from tests.integration.scenario_world import AFTER, BEFORE, SECRET, Dates, Scenario, dec
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="function"),
@@ -62,8 +65,7 @@ def use_test_session(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) 
 @pytest.fixture
 async def sc(scenario_factory, use_test_session: None, db_session: AsyncSession) -> Scenario:  # noqa: F811
     sc: Scenario = await scenario_factory("SMC")
-    sc.add("loose_private", await issue(db_session, sc, LOOSE_TITLE, None, None, assignee=sc.alex, private=True))
-    sc.add("due_private", await issue(db_session, sc, DUE_TITLE, None, dec(12), assignee=sc.alex, private=True))
+    await add_private_extras(db_session, sc)
     return sc
 
 
@@ -96,11 +98,8 @@ def text_dates(text: str, sc: Scenario) -> dict[str, Dates]:
 def expected(after: bool, hidden: tuple[str, ...] = ()) -> dict[str, Dates]:
     """The dated issues each reader may see; the extra private issue with a due date is Alex's alone."""
     dates = {**(AFTER if after else BEFORE), "due_private": (None, dec(12))}
-    return {n: d for n, d in dates.items() if d != (None, None) and n not in hidden and n not in _hidden_of(hidden)}
-
-
-def _hidden_of(hidden: tuple[str, ...]) -> tuple[str, ...]:
-    return ("due_private",) if hidden else ()
+    gone = (*hidden, "due_private") if hidden else ()
+    return {n: d for n, d in dates.items() if d != (None, None) and n not in gone}
 
 
 @pytest.mark.parametrize("who", ["alex", "priya"])
@@ -160,12 +159,12 @@ async def test_the_agenda_tool_never_names_the_private_issues_to_the_reader_who_
                 )
         found = {name: leaks(text, sc) for name, text in answers.items() if leaks(text, sc)}
         if may_see:  # the positive control: the same sweep finds the private issues where they are allowed
-            assert sc.key("c") in answers[f"project:{sc.home.key} text"]
+            assert has_key(answers[f"project:{sc.home.key} text"], sc.key("c"))
             assert SECRET in answers[f"project:{sc.home.key} json"]
             assert DUE_TITLE in answers[f"user:{sc.alex.login} text"]
         else:
             assert found == {}, user.login
-            assert sc.key("b") in answers[f"project:{sc.home.key} text"]
+            assert has_key(answers[f"project:{sc.home.key} text"], sc.key("b"))
 
 
 async def test_a_dry_run_through_the_hidden_issue_counts_it_and_the_apply_is_refused_without_naming_it(

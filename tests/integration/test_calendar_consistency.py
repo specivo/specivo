@@ -29,7 +29,7 @@ from tests.integration.scenario_support import (  # noqa: F401
     read_everything,
     scenario_factory,
 )
-from tests.integration.scenario_world import AFTER, BEFORE, CHAIN, SECRET, Scenario, dec
+from tests.integration.scenario_world import AFTER, BEFORE, CHAIN, Scenario, dec
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -184,13 +184,12 @@ async def test_the_overdue_marker_follows_the_readers_zone_while_the_dates_do_no
     assert surf.agenda_dates(bangkok, sc)["a"] == surf.agenda_dates(utc, sc)["a"] == AFTER["a"]
 
 
-async def test_nothing_in_the_scenario_needs_an_ai_provider(sc: Scenario, db_session: AsyncSession) -> None:
-    """No provider and no embedding model exist in the test database (and ``no_ai`` fails any call to one)."""
-    from sqlalchemy import func, select
+async def test_the_no_ai_guard_fails_any_call_to_a_model(sc: Scenario) -> None:
+    """The suite runs with no provider: ``no_ai`` makes an embedding or a chat-client call an error."""
+    from specivo.services.embedding_service import EmbeddingService
+    from specivo.services.llm_client import OpenAICompatibleClient
 
-    from specivo.models.ai_provider import ProjectAiProvider
-    from specivo.models.search import EmbeddingModel
-
-    assert await db_session.scalar(select(func.count()).select_from(ProjectAiProvider)) == 0
-    assert await db_session.scalar(select(func.count()).select_from(EmbeddingModel)) == 0
-    assert SECRET  # the scenario module loads without any model
+    with pytest.raises(AssertionError, match="must not call an AI provider"):
+        await EmbeddingService().generate_embedding("text")  # type: ignore[call-arg]
+    with pytest.raises(AssertionError, match="must not call an AI provider"):
+        OpenAICompatibleClient()  # type: ignore[call-arg]

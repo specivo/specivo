@@ -54,14 +54,14 @@ from specivo.schemas.issue import IssueCreate
 from specivo.services.issue_service import IssueService
 from tests.factories.lookups import ClosedStatusFactory
 from tests.factories.user import UserFactory
-from tests.integration.calendar_world import BANGKOK, member, weekly_pattern
+from tests.integration.calendar_world import member, weekly_pattern
 from tests.integration.link_graph_helpers import World, build_world
 
 #: The fixed "now" of the scenario tests.
 NOW = datetime(2026, 12, 2, 18, 30, tzinfo=UTC)
 #: The subject of the private issue in the chain: it must never reach Priya.
 SECRET = "Fit the roof"
-#: Titles that must be absent from Priya's reads, by key and title (the private issue's).
+#: The rights Alex and Priya have in the project: they may edit, which is what rescheduling needs.
 EDITING = ["view_issues", "add_issues", "edit_issues", "manage_issue_relations"]
 
 Dates = tuple[date | None, date | None]
@@ -196,10 +196,14 @@ async def build_scenario(db: AsyncSession, prefix: str) -> Scenario:
 
 
 async def _chain(db: AsyncSession, sc: Scenario) -> None:
-    ver = {"fixed_version_id": sc.version.id}
     made = {
-        "a": sc.add("a", await issue(db, sc, "Lay the foundation", *BEFORE["a"], assignee=sc.alex, **ver)),
-        "b": sc.add("b", await issue(db, sc, "Raise the walls", *BEFORE["b"], assignee=sc.alex, **ver)),
+        "a": sc.add(
+            "a",
+            await issue(db, sc, "Lay the foundation", *BEFORE["a"], assignee=sc.alex, fixed_version_id=sc.version.id),
+        ),
+        "b": sc.add(
+            "b", await issue(db, sc, "Raise the walls", *BEFORE["b"], assignee=sc.alex, fixed_version_id=sc.version.id)
+        ),
         "c": sc.add("c", await issue(db, sc, SECRET, *BEFORE["c"], assignee=sc.alex, private=True)),
         "d": sc.add("d", await issue(db, sc, "Paint the facade", *BEFORE["d"], assignee=sc.priya)),
     }
@@ -215,4 +219,4 @@ async def _parent_and_loose(db: AsyncSession, sc: Scenario) -> None:
     sc.add("q", await issue(db, sc, "Renew the licence", *BEFORE["q"], assignee=sc.alex))
 
 
-__all__ = ["AFTER", "BANGKOK", "BEFORE", "CHAIN", "NOW", "SECRET", "Scenario", "build_scenario", "dec", "nov"]
+__all__ = ["AFTER", "BEFORE", "CHAIN", "NOW", "SECRET", "Scenario", "build_scenario", "dec", "issue", "nov"]
