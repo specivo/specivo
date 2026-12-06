@@ -61,16 +61,31 @@ async function fetchInto(box, url, apply) {
     return true;
 }
 
-function mark(item) {
+/**
+ * Make *item* the current passage (.sp-transcript-current, aria-current); none when *item* is null.
+ * @param {HTMLElement|null} item
+ * @param {{focus?: boolean, scroll?: ScrollLogicalPosition|null}} [how] focus it (default yes) and scroll
+ *   it to `scroll` ('center' by default, null for no scrolling). Review mode's follow uses it without focus.
+ */
+export function markCurrent(item, how = {}) {
+    const { focus = true, scroll = 'center' } = how;
     document.querySelectorAll(`.${CURRENT}`).forEach((el) => {
+        if (el === item) return;
         el.classList.remove(CURRENT);
         el.removeAttribute('aria-current');
     });
+    if (!item) return;
     item.classList.add(CURRENT);
     item.setAttribute('aria-current', 'true');
-    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    item.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
-    item.focus({ preventScroll: true });
+    if (scroll) {
+        const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        item.scrollIntoView({ block: scroll, behavior: smooth ? 'smooth' : 'auto' });
+    }
+    if (focus) item.focus({ preventScroll: true });
+}
+
+function mark(item) {
+    markCurrent(item);
 }
 
 /* Show passage *number*, loading the pages before it when it is not in the list yet. */

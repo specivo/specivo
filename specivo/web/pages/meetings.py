@@ -10,6 +10,10 @@
   transcript shows its first 200 passages; the rest load through
   ``web.partials.meetings`` as the reader scrolls, and ``#p34`` scrolls to
   passage 34 and highlights it (``frontend/js/modules/transcript.js``).
+  People with ``manage_meetings`` get review mode and Mark verified
+  (``transcript-review.js``), which write through the meetings REST routes;
+  the History tab lists the latest changes, ``?passage=`` those of one
+  passage, with a word diff of each edit (``services.meeting_history``).
 - ``POST /{n}/links/`` and ``/{n}/links/{id}/delete/``: attach an issue or a
   page, detach one.
 
@@ -27,6 +31,7 @@ them escaped, never as Markdown.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import urlencode
 from zoneinfo import available_timezones
@@ -42,6 +47,7 @@ from specivo.core.utils import utcnow
 from specivo.models.meeting import STATUSES, TRANSCRIPT_NONE, VISIBILITIES, Meeting
 from specivo.models.sprint import Sprint
 from specivo.services.meeting_access import require_access
+from specivo.services.meeting_history import history_rows
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_pages import PERIOD_DAYS, ListQuery, MeetingPageService
@@ -304,16 +310,30 @@ async def _sprint_name(db: AsyncSession, project: Project, sprint_id: int | None
     return sprint.name if sprint is not None and sprint.project_id == project.id else ""
 
 
+@dataclass(frozen=True, slots=True)
+class _TabAsk:
+    """What the reader asked of the open tab: the tab, a transcript search, the History tab's passage filter."""
+
+    tab: str = "transcript"
+    q: str = ""
+    passage: int | None = None
+
+
 async def _tab_context(
-    db: AsyncSession, meeting: Meeting, out: MeetingOut, user: User, tab: str, q: str
+    db: AsyncSession, meeting: Meeting, out: MeetingOut, user: User, ask: _TabAsk, manage: bool
 ) -> dict[str, Any]:
-    """What the open tab needs: a transcript page, or the history."""
-    if tab == "transcript" and meeting.transcript_status != TRANSCRIPT_NONE:
-        page = await _pages.transcript_page(db, meeting, user, query=q)
-        return {"transcript": page, "rows": passage_rows(page, out.media_offset_ms)}
-    if tab == "history":
-        revisions, total = await _pages.history(db, meeting, user)
-        return {"revisions": revisions, "revisions_total": total}
+    """What the open tab needs: a transcript page (and the speakers review mode offers), or the history."""
+    if ask.tab == "transcript" and meeting.transcript_status != TRANSCRIPT_NONE:
+        page = await _pages.transcript_page(db, meeting, user, query=ask.q)
+        speakers = await _pages.speaker_choices(db, meeting, user) if manage else []
+        return {"transcript": page, "rows": passage_rows(page, out.media_offset_ms), "speakers": speakers}
+    if ask.tab == "history":
+        revisions, total = await _pages.history(db, meeting, user, ask.passage)
+        return {
+            "revisions": history_rows(revisions, _("Someone")),
+            "revisions_total": total,
+            "history_passage": ask.passage,
+        }
     return {}
 
 
@@ -324,8 +344,7 @@ async def _render_detail(
     project: Project,
     meeting: Meeting,
     *,
-    tab: str = "transcript",
-    q: str = "",
+    ask: _TabAsk = _TabAsk(),
     notice: str = "",
     link_form: tuple[str, str] = ("", ""),
     status_code: int = 200,
@@ -333,27 +352,29 @@ async def _render_detail(
     """The meeting page; *link_form* is the Links tab's (error, value typed) after a refused attach."""
     out = await _participants_of(db, project, meeting, user)
     links = await _links.list_for_reader(db, meeting, user)
+    manage = await can_manage(db, user, project, request)
     context = {
         **_nav(user, project),
         "meeting": meeting,
         "out": out,
         "when": when(meeting, user.timezone),
         "links": links,
-        "tab": tab,
+        "tab": ask.tab,
         "tabs": TABS,
-        "q": q,
+        "q": ask.q,
         "notice": notice if notice in _NOTICES else "",
         "link_error": link_form[0],
         "link_value": link_form[1],
-        "can_manage": await can_manage(db, user, project, request),
+        "can_manage": manage,
         "version_name": await _version_name(db, project, user, meeting.fixed_version_id),
         "sprint_name": await _sprint_name(db, project, meeting.sprint_id),
         "meeting_url": meeting_path(project.key, meeting.number),
         "transcript_url": meeting_path(project.key, meeting.number) + "transcript/",
         "has_player": plays(meeting),
         "media_api_url": f"/api/v1/projects/{project.key}/meetings/{meeting.number}/media/",
+        "meeting_api_url": f"/api/v1/projects/{project.key}/meetings/{meeting.number}/",
         **import_limits(),
-        **await _tab_context(db, meeting, out, user, tab, q),
+        **await _tab_context(db, meeting, out, user, ask, manage),
     }
     return _render(request, "pages/meetings/detail.html", context, status_code)
 
@@ -368,11 +389,12 @@ async def meeting_detail(
     tab: str = Query("transcript", max_length=20),
     q: str = Query("", max_length=200),
     notice: str = Query("", max_length=20),
+    passage: int | None = Query(None, gt=0, le=MAX_DB_INT),
 ) -> Response:
     """One meeting; a meeting the reader may not open is 404, like one that does not exist."""
     project, meeting = await find_meeting(db, project.key, number, user, request=request)
-    tab = tab if tab in TABS else TABS[0]
-    return await _render_detail(request, db, user, project, meeting, tab=tab, q=q.strip(), notice=notice)
+    ask = _TabAsk(tab=tab if tab in TABS else TABS[0], q=q.strip(), passage=passage)
+    return await _render_detail(request, db, user, project, meeting, ask=ask, notice=notice)
 
 
 @router.post("/projects/{project_key}/meetings/{number}/links/", response_model=None)
@@ -399,7 +421,7 @@ async def meeting_link_add(
     project, meeting = await find_meeting(db, project.key, number, user, Permission.MANAGE_MEETINGS, request=request)
     await db.refresh(meeting)
     return await _render_detail(
-        request, db, user, project, meeting, tab="links", link_form=(error, target), status_code=422
+        request, db, user, project, meeting, ask=_TabAsk(tab="links"), link_form=(error, target), status_code=422
     )
 
 

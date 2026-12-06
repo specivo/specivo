@@ -21,6 +21,7 @@ from specivo.core.config import get_settings
 from specivo.core.constants import (
     TRANSCRIPT_MAX_PASSAGE_CHARS,
     TRANSCRIPT_MAX_PASSAGES,
+    TRANSCRIPT_MAX_SPEAKER_CHARS,
 )
 from specivo.core.i18n import format_date, recipient_timezone
 from specivo.services.meeting_pages import speaker_key
@@ -126,6 +127,12 @@ class PassageRow:
     hue: int
     time: str
     seek: str
+    #: For review mode: what makes a turn (speaker id or label, as text), the speaker row, the times, the version.
+    speaker_key: str = ""
+    speaker_id: int | None = None
+    start_ms: int | None = None
+    end_ms: int | None = None
+    lock_version: int = 0
 
 
 def seek_of(passage: PassageOut, offset_ms: int) -> str:
@@ -149,6 +156,11 @@ def passage_rows(page: TranscriptPage, offset_ms: int | None) -> list[PassageRow
                 hue=speaker_hue(key),
                 time=clock(passage.start_ms),
                 seek=seek_of(passage, offset_ms or 0),
+                speaker_key="" if key is None else f"{'s' if isinstance(key, int) else 'l'}:{key}",
+                speaker_id=passage.speaker_id,
+                start_ms=passage.start_ms,
+                end_ms=passage.end_ms,
+                lock_version=passage.lock_version,
             )
         )
         previous = key
@@ -165,12 +177,13 @@ MEETINGS_GUIDE_URL = "https://specivo.io/docs/specivo/projects/meetings/"
 
 
 def import_limits() -> dict[str, int | str]:
-    """The limits the import dialog and the recording control state, and the guide they link to."""
+    """The limits the import dialog, the review editor and the recording control state, and the guide they link to."""
     settings = get_settings()
     return {
         "transcript_limit_mb": settings.meeting_transcript_max_size_mb,
         "transcript_max_passages": TRANSCRIPT_MAX_PASSAGES,
         "transcript_max_passage_chars": TRANSCRIPT_MAX_PASSAGE_CHARS,
+        "transcript_max_speaker_chars": TRANSCRIPT_MAX_SPEAKER_CHARS,
         "media_limit_mb": settings.meeting_media_max_size_mb,
         "meetings_guide_url": MEETINGS_GUIDE_URL,
     }

@@ -769,6 +769,39 @@ class TestResponsiveMeetings:
         expect(second.get_by_test_id("transcript-speaker")).to_have_text(self.LONG_SPEAKER)
         expect(second.get_by_test_id("transcript-time")).to_have_attribute("aria-label", re.compile(r"0:05"))
 
+    def test_review_mode_fits_with_a_menu_per_passage(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/{self.number}/")
+        passages = responsive_page.get_by_test_id("transcript-passage")
+        expect(passages.first).to_be_visible()
+        responsive_page.get_by_test_id("review-toggle").click()
+        second = passages.nth(1)
+        menu = second.get_by_test_id("review-menu")
+        edit = second.get_by_test_id("review-edit")
+        if viewport_size["width"] <= 1100:
+            # Tablet and mobile: the tools sit behind the passage's menu button.
+            expect(menu).to_be_visible()
+            expect(edit).to_be_hidden()
+            menu.click()
+            expect(menu).to_have_attribute("aria-expanded", "true")
+            assert _no_horizontal_overflow(responsive_page), "An open passage menu overflows"
+        else:
+            expect(menu).to_be_hidden()
+        expect(edit).to_be_visible()
+        _buttons_within_viewport(responsive_page, ".sp-review-tools .sp-btn:visible", viewport_size["width"])
+        edit.click()
+        editor = second.get_by_test_id("review-editor")
+        expect(editor).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Review mode has horizontal overflow"
+        _buttons_within_viewport(
+            responsive_page,
+            ".sp-review-editor .sp-btn, .sp-review-editor textarea, .sp-player-bar .sp-btn",
+            viewport_size["width"],
+        )
+        # The player stays on screen while the transcript scrolls in review mode.
+        passages.nth(100).scroll_into_view_if_needed()
+        expect(responsive_page.locator("[data-sp-transcript-player]")).to_be_in_viewport()
+        expect(responsive_page.get_by_test_id("player-bar")).to_be_in_viewport()
+
     def test_import_dialog_fits(self, responsive_page: Page, viewport_size: dict):
         responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/{self.number}/")
         responsive_page.get_by_test_id("transcript-import-open").click()

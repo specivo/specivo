@@ -23,14 +23,26 @@
     <div class="sp-meeting-head-badges">
       {{ status_badge(meeting.status) }}
       {{ restricted_badge(meeting.visibility) }}
+      {# transcript-review.js rewrites this part after verify, unverify, or an edit of a verified transcript. #}
+      <span class="sp-meeting-review-state" data-sp-review-state
+            data-label-verified="{{ _('Verified') }}" data-label-unverified="{{ _('Not verified') }}"
+            data-verified-by="{{ _('Verified by %(who)s on %(date)s') }}" data-someone="{{ _('someone') }}"
+            data-zone="{{ user.timezone or 'UTC' }}">
       {{ transcript_badge(meeting.transcript_status) }}
-      {% if meeting.transcript_status == "verified" and out.verified_at %}
-      <span class="sp-meeting-verified-by" data-testid="meeting-verified-by">{% trans who=out.verified_by.name if out.verified_by else _('someone'), date=out.verified_at | localdt(user.timezone, 'yMMMd') %}Verified by %(who)s on %(date)s{% endtrans %}</span>
-      {% endif %}
+      <span class="sp-meeting-verified-by" data-testid="meeting-verified-by" data-sp-review-verified-by{% if not (meeting.transcript_status == "verified" and out.verified_at) %} hidden{% endif %}>
+        {%- if meeting.transcript_status == "verified" and out.verified_at -%}
+        {% trans who=out.verified_by.name if out.verified_by else _('someone'), date=out.verified_at | localdt(user.timezone, 'yMMMd') %}Verified by %(who)s on %(date)s{% endtrans %}
+        {%- endif -%}
+      </span>
+      </span>
     </div>
   </div>
   {% if can_manage %}
   <div class="page-header-actions">
+    {% if meeting.transcript_status != "none" %}
+    <button type="button" class="sp-btn sp-btn-ghost" data-sp-verify="mark" data-testid="meeting-verify"{% if meeting.transcript_status == "verified" %} hidden{% endif %}>{% trans %}Mark verified{% endtrans %}</button>
+    <button type="button" class="sp-btn sp-btn-ghost" data-sp-verify="remove" data-testid="meeting-unverify"{% if meeting.transcript_status != "verified" %} hidden{% endif %}>{% trans %}Remove verification{% endtrans %}</button>
+    {% endif %}
     <a class="sp-btn sp-btn-ghost" href="{{ meeting_url | prefixed }}edit/" data-testid="meeting-edit">{% trans %}Edit{% endtrans %}</a>
   </div>
   {% endif %}
@@ -41,6 +53,30 @@
 {% elif notice == "linked" %}<div class="flash flash-success" role="status">{% trans %}Attached.{% endtrans %}</div>
 {% elif notice == "unlinked" %}<div class="flash flash-success" role="status">{% trans %}Detached.{% endtrans %}</div>
 {% elif notice == "imported" %}<div class="flash flash-success" role="status" data-testid="meeting-imported">{% trans %}Transcript imported.{% endtrans %}</div>{% endif %}
+
+{% if can_manage %}
+{# Review mode and verification (transcript-review.js): the meetings API and the messages it shows. #}
+<div hidden data-sp-review-config data-api="{{ meeting_api_url }}"
+     data-i18n='{{ {
+       "saved": _("Saved."),
+       "unchanged": _("Nothing changed."),
+       "split": _("Split into passages %(first)s and %(second)s."),
+       "merged": _("Merged into passage %(number)s."),
+       "deleted": _("Passage %(number)s deleted."),
+       "verified": _("The transcript is marked verified."),
+       "unverified": _("The verified mark was removed."),
+       "conflict": _("Someone else changed this passage while you were editing it. Your text is kept below; the current version is shown above it. Save again to replace it."),
+       "failed": _("That did not work. Try again."),
+       "deleteConfirm": _("Delete passage %(number)s? Its text stays in the history."),
+       "forceMerge": _("The next passage has another speaker. Merge anyway? The first passage's speaker is kept."),
+       "saveFirst": _("Save or cancel the open edit first."),
+       "splitUnsaved": _("Save the text first, then split it."),
+       "newLabel": _("Type the new speaker label."),
+       "reviewOn": _("Review mode on. Press Enter on a passage to edit it."),
+       "reviewOff": _("Review mode off.")
+     } | tojson }}'></div>
+{% endif %}
+<p class="sp-review-message" role="status" aria-live="polite" data-sp-review-message data-testid="review-message"></p>
 
 {% if meeting.status == "cancelled" %}
 <div class="sp-meeting-note sp-meeting-note-cancelled" data-testid="meeting-cancelled">{% trans %}This meeting was cancelled.{% endtrans %}</div>
@@ -110,22 +146,7 @@
       {% endif %}
 
     {% elif tab == "history" %}
-      <h2 class="sp-meeting-panel-title">{% trans %}Transcript history{% endtrans %}</h2>
-      {% if revisions %}
-      <ol class="sp-meeting-history" data-testid="meeting-history">
-        {% set actions = {"edit_text": _("Edited the text"), "change_speaker": _("Changed the speaker"), "split": _("Split a passage"), "merge": _("Merged passages"), "delete": _("Deleted a passage"), "import": _("Imported the transcript"), "verify": _("Marked it verified"), "unverify": _("Took the verified mark back"), "redact": _("Hid part of a passage")} %}
-        {% for rev in revisions %}
-        <li class="sp-meeting-history-item">
-          <span class="sp-meeting-history-who">{{ rev.user.name if rev.user else _("Someone") }}</span>
-          <span class="sp-meeting-history-what">{{ actions.get(rev.action, rev.action) }}{% if rev.passage_number %} <a href="{{ meeting_url | prefixed }}#p{{ rev.passage_number }}">#{{ rev.passage_number }}</a>{% endif %}</span>
-          <time class="sp-meeting-history-when" datetime="{{ rev.created_at.isoformat() }}">{{ rev.created_at | localdt(user.timezone) }}</time>
-        </li>
-        {% endfor %}
-      </ol>
-      {% if revisions_total > revisions | length %}<p class="form-hint">{% trans shown=revisions | length, total=revisions_total %}The latest %(shown)s of %(total)s changes.{% endtrans %}</p>{% endif %}
-      {% else %}
-      <p class="sp-meeting-none" data-testid="meeting-history-empty">{% trans %}No changes to the transcript yet.{% endtrans %}</p>
-      {% endif %}
+      {% include "pages/meetings/_history.html" %}
     {% endif %}
     </section>
   </div>

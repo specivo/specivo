@@ -1,0 +1,38 @@
+{# Review mode's passage editor (people who manage meetings only): transcript-review.js clones it into the
+   passage being edited, one at a time. The speaker select lists the meeting's speakers (`speakers`, at most
+   500) and "New label…", which asks for a label typed in. Save sends the text and the speaker with the
+   passage's lock version; Split at cursor sends the cursor's offset and, while the recording plays inside
+   the passage, the time. #}
+<template data-sp-review-editor>
+  <form class="sp-review-editor" data-sp-review-form novalidate data-testid="review-editor">
+    <p class="sp-review-conflict" role="alert" data-sp-review-conflict data-testid="review-conflict" hidden></p>
+    <div class="sp-review-field">
+      <label class="form-label" for="sp-review-text">{% trans %}Text{% endtrans %}</label>
+      <textarea id="sp-review-text" class="form-input sp-review-text" rows="3" maxlength="{{ transcript_max_passage_chars }}"
+                aria-describedby="sp-review-hint" data-sp-review-text data-testid="review-text"></textarea>
+      <p class="form-hint" id="sp-review-hint">{% trans %}Ctrl+Enter saves, Esc cancels, Ctrl+Shift+S splits at the cursor.{% endtrans %}</p>
+    </div>
+    <div class="sp-form-row sp-review-speaker-row">
+      <div class="sp-form-field sp-review-speaker-field">
+        <label class="filter-label" for="sp-review-speaker">{% trans %}Speaker{% endtrans %}</label>
+        <select id="sp-review-speaker" class="filter-select" data-sp-review-speaker data-testid="review-speaker">
+          <option value="">{% trans %}No speaker{% endtrans %}</option>
+          {% for s in speakers %}
+          <option value="{{ s.id }}">{{ s.name }}{% if s.name != s.label %} ({{ s.label }}){% endif %}</option>
+          {% endfor %}
+          <option value="new">{% trans %}New label…{% endtrans %}</option>
+        </select>
+      </div>
+      <div class="sp-form-field sp-review-speaker-field" data-sp-review-new hidden>
+        <label class="filter-label" for="sp-review-new-label">{% trans %}New speaker label{% endtrans %}</label>
+        <input type="text" id="sp-review-new-label" class="filter-input" maxlength="{{ transcript_max_speaker_chars }}" autocomplete="off"
+               data-sp-review-new-label data-testid="review-new-label">
+      </div>
+    </div>
+    <div class="sp-review-editor-actions">
+      <button type="submit" class="sp-btn sp-btn-primary" data-testid="review-save">{% trans %}Save{% endtrans %}</button>
+      <button type="button" class="sp-btn sp-btn-ghost" data-sp-review-cancel data-testid="review-cancel">{% trans %}Cancel{% endtrans %}</button>
+      <button type="button" class="sp-btn sp-btn-ghost" data-sp-review-split data-testid="review-split">{% trans %}Split at cursor{% endtrans %}</button>
+    </div>
+  </form>
+</template>
