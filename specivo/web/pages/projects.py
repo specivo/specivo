@@ -202,6 +202,7 @@ async def project_detail(
         members = await _svc.list_members(db, project, limit=10)
         modules = await _svc.get_modules(db, project)
     can_view_time_entries = not anonymous and await check_permission(user, project.id, Permission.VIEW_TIME_ENTRIES, db)
+    meetings_nav = await _shows_meetings(db, user, project, modules, anonymous=anonymous)
     show_ai_usage = not anonymous and (
         await check_permission(user, project.id, Permission.VIEW_AI_USAGE, db)
         or await check_permission(user, project.id, Permission.LOG_AI_USAGE, db)
@@ -236,10 +237,20 @@ async def project_detail(
             "modules": modules,
             "can_view_time_entries": can_view_time_entries,
             "show_ai_usage": show_ai_usage,
+            "meetings_nav": meetings_nav,
             "subprojects": subprojects,
             "status_label": _STATUS_LABELS.get(project.status, "unknown"),
         },
     )
+
+
+async def _shows_meetings(
+    db: AsyncSession, user: User, project: Project, modules: dict[str, bool], *, anonymous: bool
+) -> bool:
+    """Whether the sidebar links the project's meetings: a signed-in reader who may view them, the module on."""
+    if anonymous or not modules.get("meetings"):
+        return False
+    return await check_permission(user, project.id, Permission.VIEW_MEETINGS, db)
 
 
 def _version_sort_for(user: User, requested: str | None = None) -> str:

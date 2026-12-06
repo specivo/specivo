@@ -1,0 +1,155 @@
+"""How the meeting pages show a meeting's time and its transcript: formatting only, no reads.
+
+- **Times** are shown in the reader's time zone. When the meeting was
+  planned in another zone, its own local time follows with that zone named,
+  so 10:00 in ``Asia/Bangkok`` reads "03:00" with "10:00 Asia/Bangkok" to a
+  reader in UTC, and just "10:00" to a reader in Bangkok.
+- **Passages** become rows: the speaker is shown at the start of a turn (a
+  change of speaker) and kept for screen readers on the others; each row has
+  its time as text and the second the recording should seek to (the
+  passage's start plus the meeting's ``media_offset_ms``).
+"""
+
+from __future__ import annotations
+
+import zlib
+from dataclasses import dataclass
+from datetime import UTC, datetime, tzinfo
+from typing import TYPE_CHECKING
+
+from specivo.core.i18n import format_date, recipient_timezone
+from specivo.services.meeting_pages import speaker_key
+
+if TYPE_CHECKING:
+    from specivo.conversations.schemas.transcript import PassageOut
+    from specivo.models.meeting import Meeting
+    from specivo.services.meeting_pages import TranscriptPage
+
+#: How many speaker colours the transcript cycles through (``.sp-transcript-hue-1`` to ``-8``).
+SPEAKER_HUES = 8
+
+
+def zone_name(zone: tzinfo) -> str:
+    return getattr(zone, "key", None) or "UTC"
+
+
+@dataclass(frozen=True, slots=True)
+class When:
+    """A meeting's date and times for one reader; ``planned_*`` set only when the meeting's zone is another one."""
+
+    day: str
+    start: str
+    end: str
+    zone: str
+    iso: str
+    planned_day: str = ""
+    planned_start: str = ""
+    planned_end: str = ""
+    planned_zone: str = ""
+
+    @property
+    def other_zone(self) -> bool:
+        return bool(self.planned_zone)
+
+
+def _clock(value: datetime | None, zone: tzinfo) -> str:
+    return value.astimezone(zone).strftime("%H:%M") if value is not None else ""
+
+
+def when(meeting: Meeting, reader_zone: str | None, *, skeleton: str = "yMMMEd") -> When:
+    """*meeting*'s day and times in *reader_zone*, with its own local times when it was planned elsewhere."""
+    zone = recipient_timezone(reader_zone)
+    starts = meeting.starts_at if meeting.starts_at.tzinfo else meeting.starts_at.replace(tzinfo=UTC)
+    ends = meeting.ends_at
+    if ends is not None and ends.tzinfo is None:
+        ends = ends.replace(tzinfo=UTC)
+    out = When(
+        day=format_date(starts.astimezone(zone), skeleton),
+        start=_clock(starts, zone),
+        end=_clock(ends, zone),
+        zone=zone_name(zone),
+        iso=starts.astimezone(UTC).isoformat(),
+    )
+    planned = recipient_timezone(meeting.timezone)
+    if zone_name(planned) == out.zone:
+        return out
+    return When(
+        day=out.day,
+        start=out.start,
+        end=out.end,
+        zone=out.zone,
+        iso=out.iso,
+        planned_day=format_date(starts.astimezone(planned), skeleton),
+        planned_start=_clock(starts, planned),
+        planned_end=_clock(ends, planned),
+        planned_zone=zone_name(planned),
+    )
+
+
+def date_tile(meeting: Meeting, reader_zone: str | None) -> tuple[str, str]:
+    """The day of the month and the short month of *meeting*'s start in *reader_zone*, for the list's date tile."""
+    local = meeting.starts_at.astimezone(recipient_timezone(reader_zone))
+    return format_date(local, "d"), format_date(local, "MMM")
+
+
+def clock(ms: int | None) -> str:
+    """A passage time as text: ``4:05`` under an hour, ``1:04:05`` from an hour on; "" without one."""
+    if ms is None:
+        return ""
+    seconds = max(ms, 0) // 1000
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def speaker_hue(key: int | str | None) -> int:
+    """The colour (1 to :data:`SPEAKER_HUES`) of a speaker: the same speaker always gets the same one."""
+    if key is None:
+        return 0
+    number = key if isinstance(key, int) else zlib.crc32(key.encode("utf-8"))
+    return number % SPEAKER_HUES + 1
+
+
+@dataclass(frozen=True, slots=True)
+class PassageRow:
+    """One passage as the transcript list shows it."""
+
+    number: int
+    text: str
+    speaker: str
+    turn_start: bool
+    hue: int
+    time: str
+    seek: str
+
+
+def _seek(passage: PassageOut, offset_ms: int) -> str:
+    if passage.start_ms is None:
+        return ""
+    return f"{max(passage.start_ms + offset_ms, 0) / 1000:.3f}"
+
+
+def passage_rows(page: TranscriptPage, offset_ms: int | None) -> list[PassageRow]:
+    """The rows of *page*; a turn starts where the speaker changes (search results: at every match)."""
+    rows: list[PassageRow] = []
+    previous = page.previous_speaker
+    for passage in page.passages:
+        key = speaker_key(passage)
+        rows.append(
+            PassageRow(
+                number=passage.number,
+                text=passage.text,
+                speaker=passage.speaker_name or passage.speaker or "",
+                turn_start=bool(page.query) or not rows and page.offset == 0 or key != previous,
+                hue=speaker_hue(key),
+                time=clock(passage.start_ms),
+                seek=_seek(passage, offset_ms or 0),
+            )
+        )
+        previous = key
+    return rows
+
+
+def plays(meeting: Meeting) -> bool:
+    """Whether the meeting page shows a player: an uploaded recording that browsers are not known to refuse."""
+    return meeting.media_attachment_id is not None and meeting.media_playable != "no"

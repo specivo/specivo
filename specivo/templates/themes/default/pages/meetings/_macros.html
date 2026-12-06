@@ -1,0 +1,39 @@
+{# Badges and the date tile shared by the meeting list and the meeting page. #}
+
+{% macro status_badge(status) %}
+{% if status == "cancelled" %}
+<span class="sp-meeting-badge sp-meeting-badge-cancelled" data-testid="meeting-status" data-status="cancelled">{% trans %}Cancelled{% endtrans %}</span>
+{% elif status == "held" %}
+<span class="sp-meeting-badge sp-meeting-badge-held" data-testid="meeting-status" data-status="held">{% trans %}Held{% endtrans %}</span>
+{% else %}
+<span class="sp-meeting-badge sp-meeting-badge-scheduled" data-testid="meeting-status" data-status="scheduled">{% trans %}Scheduled{% endtrans %}</span>
+{% endif %}
+{% endmacro %}
+
+{% macro transcript_badge(transcript_status) %}
+{% if transcript_status == "verified" %}
+<span class="sp-meeting-badge sp-meeting-badge-verified" data-testid="meeting-transcript" data-status="verified">{% trans %}Verified{% endtrans %}</span>
+{% elif transcript_status == "imported" %}
+<span class="sp-meeting-badge sp-meeting-badge-unverified" data-testid="meeting-transcript" data-status="imported">{% trans %}Not verified{% endtrans %}</span>
+{% endif %}
+{% endmacro %}
+
+{% macro restricted_badge(visibility) %}
+{% if visibility == "participants" %}
+<span class="sp-meeting-badge sp-meeting-badge-restricted" data-testid="meeting-restricted" title="{{ _('Only its participants can open this meeting') }}">
+  <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
+  {% trans %}Restricted{% endtrans %}<span class="sp-visually-hidden">: {% trans %}only its participants can open this meeting{% endtrans %}</span>
+</span>
+{% endif %}
+{% endmacro %}
+
+{# The time line of a meeting: the reader's local times, then the meeting's own when it was planned in another zone. #}
+{% macro time_range(w, testid="meeting-when") %}
+<span class="sp-meeting-when" data-testid="{{ testid }}">
+  <time datetime="{{ w.iso }}">{{ w.start }}{% if w.end %}&ndash;{{ w.end }}{% endif %}</time>
+  <span class="sp-meeting-zone">{{ w.zone }}</span>
+  {% if w.other_zone %}
+  <span class="sp-meeting-planned" data-testid="meeting-planned">({% trans start=w.planned_start ~ ('–' ~ w.planned_end if w.planned_end else ''), zone=w.planned_zone %}%(start)s %(zone)s{% endtrans %}{% if w.planned_day != w.day %}, {{ w.planned_day }}{% endif %})</span>
+  {% endif %}
+</span>
+{% endmacro %}

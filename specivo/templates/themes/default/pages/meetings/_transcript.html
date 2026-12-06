@@ -1,0 +1,53 @@
+{# The Transcript tab: the player when there is a recording, the search, and the passages in reading order.
+   Without a transcript: what to do instead (transcripts are imported, never recorded here). #}
+{% set out_media = out.media %}
+{% if out_media and has_player %}
+<div class="sp-transcript-player" data-testid="meeting-player">
+  {% if out_media.content_type.startswith("video/") %}
+  <video controls preload="metadata" src="{{ out_media.url | prefixed }}" data-sp-transcript-player aria-label="{{ _('Meeting recording') }}" playsinline></video>
+  {% else %}
+  <audio controls preload="metadata" src="{{ out_media.url | prefixed }}" data-sp-transcript-player aria-label="{{ _('Meeting recording') }}"></audio>
+  {% endif %}
+  {% if out.media_offset_ms %}<p class="sp-transcript-player-note">{% trans %}Passage times are shifted to match the recording.{% endtrans %}</p>{% endif %}
+</div>
+{% elif out_media %}
+<div class="sp-meeting-note" data-testid="meeting-media-unplayable">
+  {% trans %}Browsers cannot play this recording.{% endtrans %}{% if out_media.unplayable_reason %} {{ out_media.unplayable_reason }}{% endif %}
+  <a href="{{ out_media.download_url | prefixed }}">{% trans %}Download it{% endtrans %}</a>
+</div>
+{% elif out.media_deleted_at %}
+<div class="sp-meeting-note" data-testid="meeting-media-deleted">
+  {% trans date=out.media_deleted_at | localdt(user.timezone, 'yMMMd') %}The recording was deleted on %(date)s. The transcript stays.{% endtrans %}
+</div>
+{% endif %}
+
+{% if meeting.transcript_status == "none" %}
+<div class="sp-meeting-empty sp-transcript-empty" data-testid="transcript-empty">
+  <h2>{% trans %}No transcript yet{% endtrans %}</h2>
+  <p>{% trans %}Specivo does not record or transcribe meetings. A transcript is imported from the file your meeting tool exports (WebVTT, SRT, JSON or plain text), through the meetings API or an AI agent (specivo_import_transcript).{% endtrans %}</p>
+  {% if not can_manage %}<p>{% trans %}Ask someone who manages meetings in this project to import it.{% endtrans %}</p>{% endif %}
+</div>
+{% else %}
+<div class="sp-transcript" data-sp-transcript data-testid="transcript"
+     data-url="{{ transcript_url | prefixed }}"
+     data-error="{{ _('The passages could not be loaded. Try again.') }}">
+  <form method="get" action="{{ base }}{{ meeting_url }}" class="sp-form-row sp-transcript-search" role="search" data-sp-transcript-search>
+    <div class="sp-form-field sp-transcript-search-field">
+      <label class="filter-label" for="sp-transcript-q">{% trans %}Search the transcript{% endtrans %}</label>
+      <input type="search" id="sp-transcript-q" name="q" value="{{ q }}" class="filter-input" maxlength="200" autocomplete="off" data-testid="transcript-search">
+    </div>
+    <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Search{% endtrans %}</button>
+    <a class="sp-transcript-clear" href="{{ base }}{{ meeting_url }}" data-sp-transcript-clear{% if not q %} hidden{% endif %}>{% trans %}Clear search{% endtrans %}</a>
+  </form>
+  <p class="sp-transcript-summary" role="status" aria-live="polite" data-sp-transcript-status data-testid="transcript-status">
+    {%- if transcript.query -%}
+    {% trans count=transcript.total, q=transcript.query %}%(count)s passage contains “%(q)s”.{% pluralize %}%(count)s passages contain “%(q)s”.{% endtrans %}
+    {%- else -%}
+    {% trans count=transcript.total %}%(count)s passage.{% pluralize %}%(count)s passages.{% endtrans %}
+    {%- endif -%}
+  </p>
+  <ol class="sp-transcript-list" id="sp-transcript-list" aria-label="{{ _('Transcript') }}" data-testid="transcript-list">
+    {% include "pages/meetings/_transcript_page.html" %}
+  </ol>
+</div>
+{% endif %}

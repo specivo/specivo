@@ -26,6 +26,7 @@ from specivo.web.pages.hermes_receivers import router as hermes_receiver_pages
 from specivo.web.pages.issue_agents import router as issue_agent_pages
 from specivo.web.pages.issues import router as issue_pages
 from specivo.web.pages.issues import short_router as issue_short_pages
+from specivo.web.pages.meetings import router as meeting_pages
 from specivo.web.pages.notifications import router as notification_pages
 from specivo.web.pages.projects import router as project_pages
 from specivo.web.pages.recurring import router as recurring_pages
@@ -40,6 +41,7 @@ from specivo.web.partials.context import router as context_partials
 from specivo.web.partials.dashboard import router as dashboard_partials
 from specivo.web.partials.issues import router as issue_partials
 from specivo.web.partials.links import router as link_partials
+from specivo.web.partials.meetings import router as meeting_partials
 from specivo.web.partials.notifications import router as notification_partials
 from specivo.web.partials.scheduling import router as scheduling_partials
 
@@ -57,6 +59,8 @@ web_router.include_router(hermes_receiver_pages)
 web_router.include_router(calendar_feed_pages)
 web_router.include_router(calendar_pages)
 web_router.include_router(timeline_pages)
+web_router.include_router(meeting_pages)
+web_router.include_router(meeting_partials)
 # Before the project and admin pages, whose paths could otherwise match first.
 web_router.include_router(ai_spend_report_pages)
 web_router.include_router(ai_issue_usage_pages)

@@ -1,0 +1,18 @@
+{# One passage of the transcript (a PassageRow `r`). The text and the speaker are plain text, always escaped.
+   The speaker is shown where a turn starts and kept for screen readers on the other passages of the turn.
+   The time links to the passage (#pN); with a player, transcript.js also seeks to `data-seek` seconds. #}
+<li id="p{{ r.number }}" class="sp-transcript-passage sp-transcript-hue-{{ r.hue }}{% if r.turn_start %} sp-transcript-turn{% endif %}" data-passage="{{ r.number }}" tabindex="-1" data-testid="transcript-passage">
+  <div class="sp-transcript-meta">
+    {% if r.speaker %}<span class="sp-transcript-speaker{% if not r.turn_start %} sp-visually-hidden{% endif %}" data-testid="transcript-speaker">{{ r.speaker }}</span>{% endif %}
+    {% if r.time %}
+    <a class="sp-transcript-time" href="#p{{ r.number }}"{% if r.seek %} data-seek="{{ r.seek }}"{% endif %} data-testid="transcript-time"
+       aria-label="{% if has_player and r.seek %}{% trans time=r.time %}Play from %(time)s{% endtrans %}{% else %}{% trans time=r.time %}Passage at %(time)s{% endtrans %}{% endif %}">{{ r.time }}</a>
+    {% else %}
+    <a class="sp-transcript-time sp-transcript-time-none" href="#p{{ r.number }}" aria-label="{% trans number=r.number %}Passage %(number)s{% endtrans %}">#{{ r.number }}</a>
+    {% endif %}
+  </div>
+  <p class="sp-transcript-text" data-testid="transcript-text">{{ r.text }}</p>
+  {% if transcript.query %}
+  <a class="sp-transcript-context" href="{{ base }}{{ meeting_url }}#p{{ r.number }}" data-sp-transcript-context="{{ r.number }}">{% trans %}Show in the transcript{% endtrans %}</a>
+  {% endif %}
+</li>

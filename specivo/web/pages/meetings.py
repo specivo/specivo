@@ -1,0 +1,412 @@
+"""Meeting pages: a project's meetings, one meeting with its transcript, and the create and edit form.
+
+- ``/projects/{key}/meetings/``: upcoming meetings (soonest first) and past
+  ones (latest first, paged), filtered by period and by transcript.
+- ``/projects/{key}/meetings/new/`` and ``/{n}/edit/``: the form
+  (:mod:`specivo.web.meeting_form`); a form that fails validation comes back
+  with what was typed and the errors (422).
+- ``/projects/{key}/meetings/{n}/``: the meeting, with the tabs Transcript
+  (the default), Summary and outcomes, Links and History (``?tab=``). The
+  transcript shows its first 200 passages; the rest load through
+  ``web.partials.meetings`` as the reader scrolls, and ``#p34`` scrolls to
+  passage 34 and highlights it (``frontend/js/modules/transcript.js``).
+- ``POST /{n}/links/`` and ``/{n}/links/{id}/delete/``: attach an issue or a
+  page, detach one.
+
+Access is decided as on the REST routes (``meeting_lookup.find_meeting``,
+``meeting_access.require_access``): with the module off, without
+``view_meetings``, or for a meeting the reader may not open, every page is
+404; writing needs ``manage_meetings`` (403), and the pages show no write
+control without it. Signed-out visitors go to the login page. Every answer
+is ``private, no-store``: transcripts are private.
+
+Transcript text and speaker labels are plain text: the templates print
+them escaped, never as Markdown.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlencode
+from zoneinfo import available_timezones
+
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import HTMLResponse, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.core.database import DB_SESSION
+from specivo.core.exceptions import AppError
+from specivo.core.i18n import gettext as _
+from specivo.core.utils import utcnow
+from specivo.models.meeting import STATUSES, TRANSCRIPT_NONE, VISIBILITIES, Meeting
+from specivo.models.sprint import Sprint
+from specivo.services.meeting_access import require_access
+from specivo.services.meeting_link_service import MeetingLinkService
+from specivo.services.meeting_lookup import find_meeting
+from specivo.services.meeting_pages import PERIOD_DAYS, ListQuery, MeetingPageService
+from specivo.services.meeting_service import MeetingService
+from specivo.services.permission_service import Permission, check_permission
+from specivo.services.settings_service import SettingsService
+from specivo.services.version_service import VersionService
+from specivo.web.deps import ProjectForReader, WebUser, get_templates, redirect_to
+from specivo.web.meeting_form import (
+    FormError,
+    MeetingForm,
+    blank_form,
+    form_from_meeting,
+    participants,
+    read_form,
+    service_errors,
+    to_create,
+    to_update,
+)
+from specivo.web.meeting_view import date_tile, passage_rows, plays, when
+from specivo.web.pagination import LIST_PAGING, Paging
+
+if TYPE_CHECKING:
+    from specivo.models.project import Project
+    from specivo.models.user import User
+    from specivo.schemas.meeting import MeetingOut
+
+router = APIRouter(tags=["web-meetings"], include_in_schema=False)
+
+_meetings = MeetingService()
+_pages = MeetingPageService()
+_links = MeetingLinkService()
+_settings = SettingsService()
+
+#: The tabs of a meeting page, in order; the first is the default.
+TABS = ("transcript", "summary", "links", "history")
+_HEADERS = {"Cache-Control": "private, no-store"}
+_NOTICES = frozenset({"created", "saved", "linked", "unlinked"})
+_TIMEZONES = sorted(available_timezones())
+
+
+def list_path(key: str) -> str:
+    return f"/projects/{key}/meetings/"
+
+
+def meeting_path(key: str, number: int) -> str:
+    return f"/projects/{key}/meetings/{number}/"
+
+
+async def can_manage(db: AsyncSession, user: User, project: Project, request: Request) -> bool:
+    """Whether *user* may create, edit and attach meetings in *project* (the pages hide the controls otherwise)."""
+    return await check_permission(user, project.id, Permission.MANAGE_MEETINGS, db, request)
+
+
+def _render(request: Request, template: str, context: dict[str, Any], status_code: int = 200) -> Response:
+    response = get_templates().TemplateResponse(request, template, context=context, status_code=status_code)
+    response.headers.update(_HEADERS)
+    return response
+
+
+def _nav(user: User, project: Project) -> dict[str, Any]:
+    return {
+        "user": user,
+        "project": project,
+        "active_project": project,
+        "active_page": "meetings",
+        "meetings_nav": True,
+    }
+
+
+async def _default_zone(db: AsyncSession, user: User) -> str:
+    """A new meeting's zone: the reader's own, else the instance default, else UTC."""
+    if user.timezone and user.timezone != "UTC":
+        return user.timezone
+    return str((await _settings.get_all(db)).get("default_timezone") or "UTC")
+
+
+# ---------------------------------------------------------------------------
+# The list
+# ---------------------------------------------------------------------------
+
+
+def _list_query(period: str, transcript: str) -> ListQuery:
+    has = {"yes": True, "no": False}.get(transcript)
+    return ListQuery(period=period if period in PERIOD_DAYS else "", has_transcript=has)
+
+
+def _filter_query(query: ListQuery) -> str:
+    pairs = [("period", query.period)] if query.period else []
+    if query.has_transcript is not None:
+        pairs.append(("transcript", "yes" if query.has_transcript else "no"))
+    return urlencode(pairs)
+
+
+def _list_rows(meetings: list[Meeting], user: User) -> list[dict[str, Any]]:
+    return [{"meeting": m, "when": when(m, user.timezone), "tile": date_tile(m, user.timezone)} for m in meetings]
+
+
+@router.get("/projects/{project_key}/meetings/", response_class=HTMLResponse)
+async def meeting_list(
+    request: Request,
+    user: WebUser,
+    project: ProjectForReader,
+    db: AsyncSession = DB_SESSION,
+    paging: Paging = Depends(LIST_PAGING),
+    period: str = Query("", max_length=8),
+    transcript: str = Query("", max_length=8),
+    notice: str = Query("", max_length=20),
+) -> Response:
+    """The project's meetings the reader may open: upcoming, then past (paged)."""
+    await require_access(db, user, project, request=request)
+    query = _list_query(period, transcript)
+    lists = await _pages.lists(
+        db, project, user, query, now=utcnow(), past_offset=paging.offset, past_limit=paging.limit
+    )
+    return _render(
+        request,
+        "pages/meetings/list.html",
+        {
+            **_nav(user, project),
+            "upcoming": _list_rows(lists.upcoming, user),
+            "upcoming_total": lists.upcoming_total,
+            "past": _list_rows(lists.past, user),
+            "past_total": lists.past_total,
+            "paging": paging,
+            "query": query,
+            "filter_query": _filter_query(query),
+            "filtered": bool(query.period) or query.has_transcript is not None,
+            "periods": list(PERIOD_DAYS),
+            "can_manage": await can_manage(db, user, project, request),
+            "notice": notice if notice in _NOTICES else "",
+            "zone": user.timezone or "UTC",
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
+# The form
+# ---------------------------------------------------------------------------
+
+
+async def _render_form(
+    request: Request,
+    db: AsyncSession,
+    user: User,
+    project: Project,
+    form: MeetingForm,
+    *,
+    meeting: Meeting | None = None,
+    errors: dict[str, str] | None = None,
+) -> Response:
+    versions, sprints = await _pages.form_choices(db, project, meeting)
+    action = (
+        meeting_path(project.key, meeting.number) + "edit/" if meeting is not None else list_path(project.key) + "new/"
+    )
+    return _render(
+        request,
+        "pages/meetings/form.html",
+        {
+            **_nav(user, project),
+            "meeting": meeting,
+            "form": form,
+            "errors": errors or {},
+            "action": action,
+            "versions": versions,
+            "sprints": sprints,
+            "statuses": STATUSES,
+            "visibilities": VISIBILITIES,
+            "timezones": _TIMEZONES,
+        },
+        status_code=422 if errors else 200,
+    )
+
+
+@router.get("/projects/{project_key}/meetings/new/", response_class=HTMLResponse)
+async def meeting_new(
+    request: Request, user: WebUser, project: ProjectForReader, db: AsyncSession = DB_SESSION
+) -> Response:
+    """The form of a new meeting; its zone is the reader's."""
+    await require_access(db, user, project, Permission.MANAGE_MEETINGS, request=request)
+    return await _render_form(request, db, user, project, blank_form(await _default_zone(db, user)))
+
+
+async def _save[T](db: AsyncSession, write: Callable[[], Awaitable[T]]) -> T:
+    """Run *write* in a savepoint, so a refusal leaves nothing of it behind; a refusal becomes a :class:`FormError`."""
+    try:
+        async with db.begin_nested():
+            return await write()
+    except FormError:
+        raise
+    except AppError as exc:
+        if exc.status_code in (403, 404):
+            raise
+        raise FormError(service_errors(exc)) from None
+
+
+@router.post("/projects/{project_key}/meetings/new/", response_model=None)
+async def meeting_create(
+    request: Request, user: WebUser, project: ProjectForReader, db: AsyncSession = DB_SESSION
+) -> Response:
+    """Create the meeting the form describes and open it; a form with errors comes back (422)."""
+    await require_access(db, user, project, Permission.MANAGE_MEETINGS, request=request)
+    form = read_form(await request.form())
+    try:
+        data = to_create(form)
+        meeting = await _save(db, lambda: _meetings.create(db, project, data, user))
+    except FormError as exc:
+        return await _render_form(request, db, user, project, form, errors=exc.errors)
+    return redirect_to(meeting_path(project.key, meeting.number) + "?notice=created", 303)
+
+
+async def _participants_of(db: AsyncSession, project: Project, meeting: Meeting, user: User) -> MeetingOut:
+    return (await _meetings.to_out(db, project, [meeting], user))[0]
+
+
+@router.get("/projects/{project_key}/meetings/{number}/edit/", response_class=HTMLResponse)
+async def meeting_edit(
+    request: Request, number: int, user: WebUser, project: ProjectForReader, db: AsyncSession = DB_SESSION
+) -> Response:
+    """The form of an existing meeting, with its times in its own zone."""
+    project, meeting = await find_meeting(db, project.key, number, user, Permission.MANAGE_MEETINGS, request=request)
+    out = await _participants_of(db, project, meeting, user)
+    return await _render_form(request, db, user, project, form_from_meeting(meeting, out.participants), meeting=meeting)
+
+
+@router.post("/projects/{project_key}/meetings/{number}/edit/", response_model=None)
+async def meeting_update(
+    request: Request, number: int, user: WebUser, project: ProjectForReader, db: AsyncSession = DB_SESSION
+) -> Response:
+    """Save the form; a stale ``lock_version`` or an invalid field brings the form back with the values typed."""
+    project, meeting = await find_meeting(db, project.key, number, user, Permission.MANAGE_MEETINGS, request=request)
+    out = await _participants_of(db, project, meeting, user)
+    hidden = sum(1 for p in out.participants if p.user is not None and p.user.id is None)
+    form = read_form(await request.form(), hidden_people=hidden)
+    try:
+        data, entries = to_update(form), participants(form)
+        await _save(db, lambda: _meetings.update_with_participants(db, meeting, data, entries, user))
+    except FormError as exc:
+        return await _render_form(request, db, user, project, form, meeting=meeting, errors=exc.errors)
+    return redirect_to(meeting_path(project.key, number) + "?notice=saved", 303)
+
+
+# ---------------------------------------------------------------------------
+# The meeting page
+# ---------------------------------------------------------------------------
+
+
+async def _version_name(db: AsyncSession, project: Project, user: User, version_id: int | None) -> str:
+    if version_id is None:
+        return ""
+    version = await VersionService().get_visible(db, project, user, version_id)
+    return version.name if version is not None else ""
+
+
+async def _sprint_name(db: AsyncSession, project: Project, sprint_id: int | None) -> str:
+    sprint = await db.get(Sprint, sprint_id) if sprint_id is not None else None
+    return sprint.name if sprint is not None and sprint.project_id == project.id else ""
+
+
+async def _tab_context(
+    db: AsyncSession, meeting: Meeting, out: MeetingOut, user: User, tab: str, q: str
+) -> dict[str, Any]:
+    """What the open tab needs: a transcript page, or the history."""
+    if tab == "transcript" and meeting.transcript_status != TRANSCRIPT_NONE:
+        page = await _pages.transcript_page(db, meeting, user, query=q)
+        return {"transcript": page, "rows": passage_rows(page, out.media_offset_ms)}
+    if tab == "history":
+        revisions, total = await _pages.history(db, meeting, user)
+        return {"revisions": revisions, "revisions_total": total}
+    return {}
+
+
+async def _render_detail(
+    request: Request,
+    db: AsyncSession,
+    user: User,
+    project: Project,
+    meeting: Meeting,
+    *,
+    tab: str = "transcript",
+    q: str = "",
+    notice: str = "",
+    link_form: tuple[str, str] = ("", ""),
+    status_code: int = 200,
+) -> Response:
+    """The meeting page; *link_form* is the Links tab's (error, value typed) after a refused attach."""
+    out = await _participants_of(db, project, meeting, user)
+    links = await _links.list_for_reader(db, meeting, user)
+    context = {
+        **_nav(user, project),
+        "meeting": meeting,
+        "out": out,
+        "when": when(meeting, user.timezone),
+        "links": links,
+        "tab": tab,
+        "tabs": TABS,
+        "q": q,
+        "notice": notice if notice in _NOTICES else "",
+        "link_error": link_form[0],
+        "link_value": link_form[1],
+        "can_manage": await can_manage(db, user, project, request),
+        "version_name": await _version_name(db, project, user, meeting.fixed_version_id),
+        "sprint_name": await _sprint_name(db, project, meeting.sprint_id),
+        "meeting_url": meeting_path(project.key, meeting.number),
+        "transcript_url": meeting_path(project.key, meeting.number) + "transcript/",
+        "has_player": plays(meeting),
+        **await _tab_context(db, meeting, out, user, tab, q),
+    }
+    return _render(request, "pages/meetings/detail.html", context, status_code)
+
+
+@router.get("/projects/{project_key}/meetings/{number}/", response_class=HTMLResponse)
+async def meeting_detail(
+    request: Request,
+    number: int,
+    user: WebUser,
+    project: ProjectForReader,
+    db: AsyncSession = DB_SESSION,
+    tab: str = Query("transcript", max_length=20),
+    q: str = Query("", max_length=200),
+    notice: str = Query("", max_length=20),
+) -> Response:
+    """One meeting; a meeting the reader may not open is 404, like one that does not exist."""
+    project, meeting = await find_meeting(db, project.key, number, user, request=request)
+    tab = tab if tab in TABS else TABS[0]
+    return await _render_detail(request, db, user, project, meeting, tab=tab, q=q.strip(), notice=notice)
+
+
+@router.post("/projects/{project_key}/meetings/{number}/links/", response_model=None)
+async def meeting_link_add(
+    request: Request, number: int, user: WebUser, project: ProjectForReader, db: AsyncSession = DB_SESSION
+) -> Response:
+    """Attach the issue or page the form names (``ACME-12`` or ``wiki:ACME/slug``)."""
+    project, meeting = await find_meeting(db, project.key, number, user, Permission.MANAGE_MEETINGS, request=request)
+    raw = (await request.form()).get("target")
+    target = raw.strip() if isinstance(raw, str) else ""
+    try:
+        if not target:
+            raise FormError({"target": _("Enter an issue key such as ACME-12, or a page as wiki:ACME/page-name.")})
+        await _save(db, lambda: _links.add(db, meeting, target, user))
+    except FormError as exc:
+        error = next(iter(exc.errors.values()))
+        return await _render_detail(
+            request, db, user, project, meeting, tab="links", link_form=(error, target), status_code=422
+        )
+    except AppError as exc:
+        if exc.status_code != 404:
+            raise
+        error = _("No issue or page with this key, or you may not see it.")
+        return await _render_detail(
+            request, db, user, project, meeting, tab="links", link_form=(error, target), status_code=422
+        )
+    return redirect_to(meeting_path(project.key, number) + "?tab=links&notice=linked", 303)
+
+
+@router.post("/projects/{project_key}/meetings/{number}/links/{link_id}/delete/", response_model=None)
+async def meeting_link_remove(
+    request: Request,
+    number: int,
+    link_id: int,
+    user: WebUser,
+    project: ProjectForReader,
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """Detach a link of the meeting."""
+    project, meeting = await find_meeting(db, project.key, number, user, Permission.MANAGE_MEETINGS, request=request)
+    await _links.remove(db, meeting, link_id, user)
+    return redirect_to(meeting_path(project.key, number) + "?tab=links&notice=unlinked", 303)
