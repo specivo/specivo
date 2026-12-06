@@ -34,7 +34,7 @@ _pages = MeetingPageService()
 def _numbers(raw: str) -> tuple[int, ...]:
     """The passage numbers of ``numbers=3,17``; 422 for anything else."""
     parts = [p.strip() for p in raw.split(",") if p.strip()]
-    if len(parts) > REDRAW_LIMIT or not all(p.isdigit() and 0 < int(p) <= MAX_DB_INT for p in parts):
+    if len(parts) > REDRAW_LIMIT or not all(p.isascii() and p.isdigit() and 0 < int(p) <= MAX_DB_INT for p in parts):
         raise ValidationError(f"numbers: at most {REDRAW_LIMIT} passage numbers, separated by commas")
     return tuple(int(p) for p in parts)
 

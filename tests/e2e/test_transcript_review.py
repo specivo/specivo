@@ -128,7 +128,8 @@ def test_the_pure_rules(review: TranscriptReview) -> None:
             gap: at(12.5),
             kinds: [kind('<input type="text">'), kind('<textarea></textarea>'), kind('<select></select>'),
                     kind('<button></button>'), kind('<input type="checkbox">'), kind('<li></li>'),
-                    kind('<div contenteditable="true"></div>')],
+                    kind('<div contenteditable="true"></div>'), kind('<video></video>'),
+                    kind('<input type="range">')],
             typingSpace: key(' ', 'typing'), typingUp: key('ArrowUp', 'typing'), typingEnter: key('Enter', 'typing'),
             typingSave: key('Enter', 'typing', {ctrlKey: true}),
             typingSplit: key('S', 'typing', {ctrlKey: true, shiftKey: true}),
@@ -148,7 +149,7 @@ def test_the_pure_rules(review: TranscriptReview) -> None:
     assert out["before"] == -1 and out["none"] == -1
     assert (out["at0"], out["at5"], out["at12"], out["at13999"], out["after"]) == (1, 4, 3, 3, None)
     assert out["gap"] == 3
-    assert out["kinds"] == ["typing", "typing", "typing", "control", "control", "other", "typing"]
+    assert out["kinds"] == ["typing", "typing", "typing", "control", "control", "other", "typing", "typing", "typing"]
     assert [out[k] for k in ("typingSpace", "typingUp", "typingEnter")] == [None, None, None]
     assert [out[k] for k in ("typingSave", "typingSplit", "typingMerge", "typingEsc")] == [
         "save",
@@ -289,9 +290,10 @@ def test_keyboard_only_edit_split_merge_and_three_history_entries(
     expect(review.passages).to_have_count(5)
     expect(review.text_of(3)).to_have_text("We ship on Friday. Tests first.")
 
-    # Escape leaves an edit without saving.
+    # Escape leaves an edit without saving (after asking, since text was typed).
     page.keyboard.press("Enter")
     page.keyboard.type(" unsaved")
+    page.once("dialog", lambda dialog: dialog.accept())
     page.keyboard.press("Escape")
     expect(review.editor).to_have_count(0)
     expect(review.text_of(3)).to_have_text("We ship on Friday. Tests first.")
@@ -380,6 +382,62 @@ def test_a_second_browser_saving_first_gets_a_conflict_and_loses_nothing(
     expect(review.text_of(2)).to_have_text("The build is green on every branch.")
 
 
+def test_a_conflict_keeps_only_what_the_reader_changed(
+    review: TranscriptReview, second_context: BrowserContext, project: str, meeting: int
+) -> None:
+    """A changes the speaker, B the text: A's save after the conflict keeps B's text."""
+    other = TranscriptReview(second_context.new_page())
+    other.open(project, meeting)
+    review.start_review()
+    other.start_review()
+    review.edit(2)
+    other.edit(2)
+    other.text.fill("The build is red.")
+    other.save.click()
+    expect(other.text_of(2)).to_have_text("The build is red.")
+
+    review.speaker.select_option(label="Alex Kim")
+    review.save.click()
+    expect(review.conflict).to_be_visible()
+    expect(review.text).to_have_value("The build is red.")
+    expect(review.speaker.locator("option:checked")).to_have_text("Alex Kim")
+    review.save.click()
+    expect(review.editor).to_have_count(0)
+    review.open(project, meeting)
+    expect(review.text_of(2)).to_have_text("The build is red.")
+    expect(review.passage(2).get_by_test_id("transcript-speaker")).to_have_text("Alex Kim")
+
+
+def test_a_split_after_someone_else_saved_asks_to_split_again(
+    review: TranscriptReview, api_client: httpx.Client, project: str, meeting: int
+) -> None:
+    review.start_review()
+    review.edit(3)
+    base = f"/api/v1/projects/{project}/meetings/{meeting}/passages/"
+    lock = next(p["lock_version"] for p in api_client.get(base).json()["items"] if p["number"] == 3)
+    changed = api_client.patch(f"{base}3/", json={"text": "We ship on Monday. Tests first.", "lock_version": lock})
+    assert changed.status_code == 200, changed.text
+    review.text.evaluate("el => el.setSelectionRange(18, 18)")
+    review.split.click()
+    expect(review.message).to_contain_text("split again")
+    expect(review.editor).to_have_count(0)
+    expect(review.passages).to_have_count(5)
+    expect(review.text_of(3)).to_have_text("We ship on Monday. Tests first.")
+
+
+def test_escape_asks_before_discarding_an_edit(review: TranscriptReview) -> None:
+    review.start_review()
+    review.edit(2)
+    review.text.fill("Half typed")
+    review.page.once("dialog", lambda dialog: dialog.dismiss())
+    review.text.press("Escape")
+    expect(review.text).to_have_value("Half typed")
+    review.page.once("dialog", lambda dialog: dialog.accept())
+    review.text.press("Escape")
+    expect(review.editor).to_have_count(0)
+    expect(review.text_of(2)).to_have_text("The build is green.")
+
+
 def test_a_new_speaker_label_and_delete(review: TranscriptReview, project: str, meeting: int) -> None:
     review.start_review()
     review.edit(4)
@@ -415,8 +473,11 @@ def test_without_media_the_tools_work_without_the_player(
     expect(review.text_of(2)).to_have_text("The build is green again.")
 
 
-def test_a_viewer_has_no_review_toggle(auth_page: Page, api_client: httpx.Client, project: str, meeting: int) -> None:
-    """The regular user is no member of the project: the meeting is not there for them at all."""
+def test_a_non_member_gets_no_meeting_and_no_review_toggle(
+    auth_page: Page, api_client: httpx.Client, project: str, meeting: int
+) -> None:
+    """The regular user is no member of the project: the meeting is not there for them at all (a viewer's
+    page without review controls is covered by tests/integration/test_meeting_review_pages.py)."""
     resp = auth_page.goto(f"/projects/{project}/meetings/{meeting}/")
     assert resp is not None and resp.status == 404
     expect(auth_page.get_by_test_id("review-toggle")).to_have_count(0)

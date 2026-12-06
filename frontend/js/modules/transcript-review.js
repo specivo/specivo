@@ -76,7 +76,7 @@ async function send(method, path, body) {
         return { ok: false, status: 0, data: null };
     }
     if (response.status === 401) {
-        window.location.reload();
+        // Signed out: keep the page (and any open edit) and say so, rather than reloading the text away.
         return { ok: false, status: 401, data: null };
     }
     let data = null;
@@ -87,6 +87,7 @@ async function send(method, path, body) {
 }
 
 function errorOf(result) {
+    if (result.status === 401) return t('signedOut');
     return result.data ? apiErrorMessage(result.data, t('failed')) : t('failed');
 }
 
@@ -152,10 +153,9 @@ async function redraw(numbers, removed = []) {
 function formatDay(iso, zone) {
     const options = { day: 'numeric', month: 'short', year: 'numeric' };
     try {
-        return new Intl.DateTimeFormat(document.documentElement.lang || undefined, { ...options, timeZone: zone })
-            .format(new Date(iso));
+        return window.spFormatDate(iso, { ...options, timeZone: zone });
     } catch (_e) {
-        return new Date(iso).toLocaleDateString(undefined, options);
+        return window.spFormatDate(iso, options);
     }
 }
 
@@ -203,6 +203,20 @@ function speakerOption(select, item) {
     select.value = id;
 }
 
+/** Show *message* under the editor's fields and mark *field* invalid; no field clears it. */
+function fieldError(editor, field, message = '') {
+    const out = editor.error;
+    [editor.text, editor.newLabel].forEach((el) => {
+        el.removeAttribute('aria-invalid');
+        el.setAttribute('aria-describedby', el.getAttribute('data-described') || '');
+    });
+    out.textContent = message;
+    out.hidden = !field;
+    if (!field) return;
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', `${out.id} ${field.getAttribute('data-described') || ''}`.trim());
+}
+
 function dirty(editor) {
     return editor.text.value.trim() !== editor.original.text || editor.speaker.value !== editor.original.speakerId;
 }
@@ -223,11 +237,13 @@ function closeEditor(focus = true) {
  * (a 409): it is put back, with the notice, under the passage's current text.
  */
 function openEditor(item, kept = null) {
+    if (state.busy && !kept) return;
     if (state.editor && state.editor.item === item) {
         state.editor.text.focus();
         return;
     }
     if (state.editor && dirty(state.editor)) {
+        fieldError(state.editor, state.editor.text, t('saveFirst'));
         say(t('saveFirst'), true);
         state.editor.text.focus();
         return;
@@ -244,21 +260,17 @@ function openEditor(item, kept = null) {
         newWrap: form.querySelector('[data-sp-review-new]'),
         newLabel: form.querySelector('[data-sp-review-new-label]'),
         conflict: form.querySelector('[data-sp-review-conflict]'),
+        error: form.querySelector('[data-sp-review-error]'),
         original: null,
     };
+    form.setAttribute('aria-label', fill(form.getAttribute('data-label') || '', { number: numberOf(item) }));
     const current = item.querySelector('.sp-transcript-text');
     const currentText = current ? current.textContent.trim() : '';
     speakerOption(editor.speaker, item);
     editor.original = { text: currentText, speakerId: editor.speaker.value };
-    editor.text.value = kept ? kept.text : currentText;
-    if (kept) {
-        editor.speaker.value = kept.speaker;
-        editor.newLabel.value = kept.newLabel;
-        editor.conflict.textContent = t('conflict');
-        editor.conflict.hidden = false;
-    } else if (current) {
-        current.hidden = true;
-    }
+    editor.text.value = currentText;
+    if (kept) applyKept(editor, kept);
+    else if (current) current.hidden = true;
     editor.newWrap.hidden = editor.speaker.value !== 'new';
     (current || item.lastElementChild).after(form);
     item.classList.add(EDITING);
@@ -266,6 +278,30 @@ function openEditor(item, kept = null) {
     bindEditor(editor);
     editor.text.focus();
     editor.text.setSelectionRange(editor.text.value.length, editor.text.value.length);
+}
+
+/**
+ * Put back what the reader had changed when someone else saved the passage first: only the fields they
+ * changed (the rest show the other person's version), with the notice under the passage's current text.
+ */
+function applyKept(editor, kept) {
+    if (kept.text !== null) editor.text.value = kept.text;
+    if (kept.speaker !== null) {
+        const { value, label, newLabel } = kept.speaker;
+        if (value && !editor.speaker.querySelector(`option[value="${CSS.escape(value)}"]`)) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            editor.speaker.insertBefore(option, editor.speaker.querySelector('option[value="new"]'));
+        }
+        editor.speaker.value = value;
+        editor.newLabel.value = newLabel;
+    }
+    editor.conflict.textContent = t('conflict');
+    editor.conflict.hidden = false;
+    const described = `${editor.conflict.id} ${editor.text.getAttribute('data-described') || ''}`.trim();
+    editor.text.setAttribute('data-described', described);
+    editor.text.setAttribute('aria-describedby', described);
 }
 
 function bindEditor(editor) {
@@ -277,8 +313,8 @@ function bindEditor(editor) {
     editor.form.querySelector('[data-sp-review-split]').addEventListener('click', () => split());
     editor.speaker.addEventListener('change', () => {
         editor.newWrap.hidden = editor.speaker.value !== 'new';
-        if (!editor.newWrap.hidden) editor.newLabel.focus();
     });
+    [editor.text, editor.newLabel].forEach((field) => field.addEventListener('input', () => fieldError(editor, null)));
 }
 
 /** What Save sends: the changed text and/or speaker, null when nothing changed, a string for a problem. */
@@ -299,7 +335,13 @@ function changesOf(editor) {
 
 /** Someone saved the passage first: show its current version and keep the reader's edit open under it. */
 async function keepThroughConflict(editor) {
-    const kept = { text: editor.text.value, speaker: editor.speaker.value, newLabel: editor.newLabel.value };
+    const option = editor.speaker.selectedOptions[0];
+    const kept = {
+        text: editor.text.value.trim() !== editor.original.text ? editor.text.value : null,
+        speaker: editor.speaker.value !== editor.original.speakerId
+            ? { value: editor.speaker.value, label: option ? option.textContent : '', newLabel: editor.newLabel.value }
+            : null,
+    };
     const number = numberOf(editor.item);
     closeEditor(false);
     try {
@@ -311,11 +353,11 @@ async function keepThroughConflict(editor) {
         return;
     }
     openEditor(item, kept);
-    say(t('conflict'), true);
+    say(t('conflictShort'), true);
 }
 
-async function afterChange(data, message, focusNumber) {
-    closeEditor(false);
+async function afterChange(data, message, focusNumber, editor = null) {
+    if (!editor || state.editor === editor) closeEditor(false);
     try {
         await redraw(data.passages.map((p) => p.number), data.removed_numbers || []);
     } catch (_e) {
@@ -344,6 +386,7 @@ function save() {
         if (!editor) return;
         const body = changesOf(editor);
         if (typeof body === 'string') {
+            fieldError(editor, editor.newLabel, body);
             say(body, true);
             editor.newLabel.focus();
             return;
@@ -360,7 +403,7 @@ function save() {
         } else if (!result.ok) {
             say(errorOf(result), true);
         } else {
-            await afterChange(result.data, t('saved'), number);
+            await afterChange(result.data, t('saved'), number, editor);
         }
     });
 }
@@ -371,9 +414,8 @@ function playingAt(item) {
     if (!player || !player.playing()) return null;
     const start = Number(item.getAttribute('data-start-ms'));
     const end = Number(item.getAttribute('data-end-ms'));
-    const seek = Number(item.getAttribute('data-seek'));
-    if (!item.hasAttribute('data-start-ms') || !item.hasAttribute('data-end-ms') || Number.isNaN(seek)) return null;
-    const offset = Math.round(seek * 1000) - start;
+    if (!item.hasAttribute('data-start-ms') || !item.hasAttribute('data-end-ms')) return null;
+    const offset = Number(state.box.getAttribute('data-media-offset')) || 0;
     const at = Math.round(player.media.currentTime * 1000) - offset;
     return at > start && at < end ? at : null;
 }
@@ -383,6 +425,7 @@ function split() {
         const editor = state.editor;
         if (!editor) return;
         if (editor.text.value.trim() !== editor.original.text) {
+            fieldError(editor, editor.text, t('splitUnsaved'));
             say(t('splitUnsaved'), true);
             editor.text.focus();
             return;
@@ -397,20 +440,33 @@ function split() {
         const number = numberOf(editor.item);
         const result = await send('POST', `passages/${number}/split/`, body);
         if (result.status === 409) {
-            await keepThroughConflict(editor);
+            // Nothing was typed (a split needs the saved text): show the new version and ask to split again.
+            if (state.editor === editor) closeEditor(false);
+            await refocusAfterRedraw(number);
+            say(t('splitConflict'), true);
         } else if (!result.ok) {
             say(errorOf(result), true);
         } else {
             const numbers = result.data.passages.map((p) => p.number);
-            await afterChange(result.data, t('split', { first: numbers[0], second: numbers[1] }), number);
+            await afterChange(result.data, t('split', { first: numbers[0], second: numbers[1] }), number, editor);
         }
     });
+}
+
+/** Redraw passage *number* after a refusal and give it the focus the replaced row had. */
+async function refocusAfterRedraw(number) {
+    try {
+        await redraw([number]);
+    } catch (_e) { /* the old row stays */ }
+    const item = document.getElementById(`p${number}`);
+    if (item) markCurrent(item, { scroll: 'nearest' });
 }
 
 function editingOther(item) {
     const editor = state.editor;
     if (!editor) return false;
     if (editor.item !== item || dirty(editor)) {
+        fieldError(editor, editor.text, t('saveFirst'));
         say(t('saveFirst'), true);
         editor.text.focus();
         return true;
@@ -429,7 +485,7 @@ function merge(item) {
             result = await send('POST', `passages/${number}/merge/`, { ...body, force: true });
         }
         if (!result.ok) {
-            if (result.status === 409) await redraw([number]).catch(() => {});
+            if (result.status === 409) await refocusAfterRedraw(number);
             if (codeOf(result) !== 'different_speakers') say(errorOf(result), true);
             return;
         }
@@ -447,7 +503,7 @@ function remove(item) {
         const lock = item.getAttribute('data-lock');
         const result = await send('DELETE', `passages/${number}/?${new URLSearchParams({ lock_version: lock })}`);
         if (!result.ok) {
-            if (result.status === 409) await redraw([number]).catch(() => {});
+            if (result.status === 409) await refocusAfterRedraw(number);
             say(errorOf(result), true);
             return;
         }
@@ -482,6 +538,7 @@ function verify(mark) {
 function setReviewing(on) {
     const toggle = document.querySelector('[data-sp-review-toggle]');
     if (!toggle) return;
+    if (!on && state.editor && dirty(state.editor) && !askConfirm(t('discard'))) return;
     state.reviewing = on;
     toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
     state.box.classList.toggle('sp-transcript-reviewing', on);
@@ -512,11 +569,15 @@ function toggleMenu(button) {
     }
 }
 
+/** Where the focus was when ? opened the shortcut list: Esc goes back there. */
+let helpOpener = null;
+
 function toggleHelp(force = null) {
     const button = document.querySelector('[data-sp-review-keys-toggle]');
     const panel = document.querySelector('[data-sp-review-keys]');
     if (!button || !panel) return;
     const open = force === null ? panel.hidden : force;
+    if (open && panel.hidden) helpOpener = document.activeElement;
     panel.hidden = !open;
     button.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
@@ -530,7 +591,11 @@ function onToolClick(event) {
     const action = event.target.closest('[data-sp-review-action]');
     if (!action) return;
     const item = action.closest(PASSAGE);
+    const tools = action.closest('[data-sp-review-tools]');
+    const fromMenu = tools && tools.classList.contains('sp-review-open');
     closeMenus();
+    // At tablet and mobile width the action was in the menu, now hidden: keep the focus on its button.
+    if (fromMenu) tools.querySelector('[data-sp-review-menu]').focus();
     const name = action.getAttribute('data-sp-review-action');
     if (name === 'edit') openEditor(item);
     else if (name === 'merge') merge(item);
@@ -550,6 +615,12 @@ function targetPassage() {
     return state.list.querySelector(`${PASSAGE}[aria-current]`);
 }
 
+function chosenPassage() {
+    if (state.editor) return state.editor.item;
+    const focused = document.activeElement && document.activeElement.closest(PASSAGE);
+    return focused && state.list && state.list.contains(focused) ? focused : null;
+}
+
 function step(delta) {
     const all = passages();
     if (!all.length) return;
@@ -562,14 +633,16 @@ function step(delta) {
 
 function inTranscript() {
     const active = document.activeElement;
-    return state.reviewing || (active && state.list.contains(active));
+    return Boolean(active && active.closest(SCOPE));
 }
 
 function cancel() {
     const panel = document.querySelector('[data-sp-review-keys]');
     if (panel && !panel.hidden) {
         toggleHelp(false);
-        document.querySelector('[data-sp-review-keys-toggle]').focus();
+        const back = helpOpener && helpOpener.isConnected && helpOpener !== document.body
+            ? helpOpener : document.querySelector('[data-sp-review-keys-toggle]');
+        back.focus();
         return true;
     }
     const open = document.querySelector('[data-sp-review-menu][aria-expanded="true"]');
@@ -579,7 +652,7 @@ function cancel() {
         return true;
     }
     if (state.editor) {
-        closeEditor();
+        if (!dirty(state.editor) || askConfirm(t('discard'))) closeEditor();
         return true;
     }
     return false;
@@ -622,7 +695,8 @@ const ACTIONS = {
         return true;
     },
     merge() {
-        const item = reviewing() ? targetPassage() : null;
+        // Only a passage the reader picked (edited or focused), never the one playback made current.
+        const item = reviewing() ? chosenPassage() : null;
         if (item) merge(item);
         return Boolean(item);
     },
@@ -636,10 +710,17 @@ const ACTIONS = {
     },
 };
 
+/** The plain keys (no Ctrl, not Esc) act only while the focus is in the transcript, its tools or the player. */
+const PLAIN_KEYS = new Set(['play', 'prev', 'next', 'edit', 'help']);
+const SCOPE = '[data-sp-transcript], [data-sp-player-bar], .sp-transcript-tools, .sp-transcript-player';
+
 function onKey(event) {
     if (event.defaultPrevented) return;
     const action = shortcutFor(event, targetKind(event.target));
-    if (action && ACTIONS[action]()) event.preventDefault();
+    if (!action) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (PLAIN_KEYS.has(action) && !(target && target.closest(SCOPE))) return;
+    if (ACTIONS[action]()) event.preventDefault();
 }
 
 // ---------------------------------------------------------------------------
@@ -676,4 +757,14 @@ export function initTranscriptReview() {
         if (panel && !panel.hidden && !event.target.closest('.sp-review-keys-wrap')) toggleHelp(false);
     });
     document.addEventListener('keydown', onKey);
+    // A passage menu closes when the focus leaves it, so it never covers the next control.
+    document.addEventListener('focusout', (event) => {
+        const tools = event.target.closest && event.target.closest('[data-sp-review-tools]');
+        if (tools && !tools.contains(event.relatedTarget)) closeMenus();
+        const wrap = event.target.closest && event.target.closest('.sp-review-keys-wrap');
+        if (wrap && event.relatedTarget && !wrap.contains(event.relatedTarget)) toggleHelp(false);
+    });
+    window.addEventListener('beforeunload', (event) => {
+        if (state.editor && dirty(state.editor)) event.preventDefault();
+    });
 }

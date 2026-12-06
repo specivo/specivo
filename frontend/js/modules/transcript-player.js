@@ -107,6 +107,13 @@ function bindFollow(media, list, followButton, editing) {
 export function initTranscriptPlayer(editing = () => false) {
     const media = document.querySelector('[data-sp-transcript-player]');
     if (!media) return null;
+    const box = media.closest('.sp-transcript-player');
+    if (box && window.ResizeObserver) {
+        // Passages and focused controls scroll clear of the sticky player (scroll-margin-top in the CSS).
+        new ResizeObserver(() => {
+            document.documentElement.style.setProperty('--sp-player-h', `${box.offsetHeight}px`);
+        }).observe(box);
+    }
     const bar = document.querySelector('[data-sp-player-bar]');
     const toggle = bar ? bindBar(bar, media) : () => {};
     const list = document.querySelector('[data-sp-transcript] .sp-transcript-list');

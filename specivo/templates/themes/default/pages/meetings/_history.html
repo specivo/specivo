@@ -41,7 +41,7 @@
       {%- endfor -%}
     </p>
     {% elif rev.action == "change_speaker" %}
-    <p class="sp-history-detail" data-testid="history-detail">{{ rev.old_speaker or _("No speaker") }} → {{ rev.new_speaker or _("No speaker") }}</p>
+    <p class="sp-history-detail" data-testid="history-detail">{{ rev.old_speaker or _("No speaker") }} <span aria-hidden="true">→</span><span class="sp-visually-hidden">{% trans %}changed to{% endtrans %}</span> {{ rev.new_speaker or _("No speaker") }}</p>
     {% elif rev.extra_text %}
     <p class="sp-history-detail" data-testid="history-detail">
       {%- if rev.action == "split" %}<span class="sp-history-label">{% trans %}Second part:{% endtrans %}</span> {{ rev.extra_text }}

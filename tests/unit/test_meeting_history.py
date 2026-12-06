@@ -90,7 +90,8 @@ def test_split_merge_delete_and_speaker_details() -> None:
     )
     assert (split.new_number, split.extra_text, split.numbers, split.diff) == (9, "Tests first.", (3, 9), ())
     merge = history_row(
-        _rev(action="merge", details={"numbers": [3, 4], "merged_number": 4, "merged_text": "A. B."}), "S"
+        _rev(action="merge", new_text="A. B.", details={"numbers": [3, 4], "merged_number": 4, "merged_text": "B."}),
+        "S",
     )
     assert (merge.merged_number, merge.extra_text) == (4, "A. B.")
     assert history_row(_rev(action="delete", new_text=None), "S").extra_text == "We ship on Friday."

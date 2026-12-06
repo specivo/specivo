@@ -59,18 +59,21 @@ const TEXT_INPUTS = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'passw
     'time', 'datetime-local', 'month', 'week']);
 
 /**
- * What a key press lands in: 'typing' (a text field, a textarea, a select, editable content), 'control'
- * (a button, link or summary, where Space and Enter already mean something), or 'other'.
+ * What a key press lands in: 'typing' (a text field, a textarea, a select, editable content, and the
+ * native player or a slider, which use Space and the arrows themselves), 'control' (a button, link or
+ * summary, where Space and Enter already mean something), or 'other'.
  * @param {Element|null} el
  * @returns {'typing'|'control'|'other'}
  */
 export function targetKind(el) {
     if (!el || !el.tagName) return 'other';
     const tag = el.tagName.toLowerCase();
-    if (tag === 'textarea' || tag === 'select' || el.isContentEditable) return 'typing';
+    if (tag === 'textarea' || tag === 'select' || tag === 'audio' || tag === 'video' || el.isContentEditable) {
+        return 'typing';
+    }
     if (tag === 'input') {
         const type = (el.getAttribute('type') || '').toLowerCase();
-        return TEXT_INPUTS.has(type) ? 'typing' : 'control';
+        return TEXT_INPUTS.has(type) || type === 'range' ? 'typing' : 'control';
     }
     if (tag === 'button' || tag === 'a' || tag === 'summary') return 'control';
     return 'other';

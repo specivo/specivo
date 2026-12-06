@@ -24,10 +24,10 @@
       <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
     </button>
     <div class="sp-review-actions" id="p{{ r.number }}-tools" role="group" aria-label="{% trans number=r.number %}Review passage %(number)s{% endtrans %}">
-      <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-review-action="edit" aria-label="{% trans number=r.number %}Edit passage %(number)s{% endtrans %}" data-testid="review-edit">{% trans %}Edit{% endtrans %}</button>
-      <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-review-action="merge" aria-label="{% trans number=r.number %}Merge passage %(number)s with the next one{% endtrans %}" data-testid="review-merge">{% trans %}Merge with next{% endtrans %}</button>
-      <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost sp-review-delete" data-sp-review-action="delete" aria-label="{% trans number=r.number %}Delete passage %(number)s{% endtrans %}" data-testid="review-delete">{% trans %}Delete{% endtrans %}</button>
-      <a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ base }}{{ meeting_url }}?tab=history&amp;passage={{ r.number }}" aria-label="{% trans number=r.number %}History of passage %(number)s{% endtrans %}" data-testid="review-history">{% trans %}History{% endtrans %}</a>
+      <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-review-action="edit" data-testid="review-edit">{% trans %}Edit{% endtrans %}<span class="sp-visually-hidden">, {% trans number=r.number %}passage %(number)s{% endtrans %}</span></button>
+      <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-review-action="merge" data-testid="review-merge">{% trans %}Merge with next{% endtrans %}<span class="sp-visually-hidden">, {% trans number=r.number %}passage %(number)s{% endtrans %}</span></button>
+      <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost sp-review-delete" data-sp-review-action="delete" data-testid="review-delete">{% trans %}Delete{% endtrans %}<span class="sp-visually-hidden">, {% trans number=r.number %}passage %(number)s{% endtrans %}</span></button>
+      <a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ base }}{{ meeting_url }}?tab=history&amp;passage={{ r.number }}" data-testid="review-history">{% trans %}History{% endtrans %}<span class="sp-visually-hidden">, {% trans number=r.number %}passage %(number)s{% endtrans %}</span></a>
     </div>
   </div>
   {% endif %}

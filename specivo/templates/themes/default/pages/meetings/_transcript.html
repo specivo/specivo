@@ -25,7 +25,7 @@
       {% for rate in ("0.75", "1", "1.25", "1.5", "1.75", "2") %}<option value="{{ rate }}"{% if rate == "1" %} selected{% endif %}>{{ rate }}×</option>{% endfor %}
     </select>
     <span class="sp-player-time" data-sp-player-time data-testid="player-time"><span class="sp-visually-hidden">{% trans %}Current time{% endtrans %} </span><span data-sp-player-now>0:00</span></span>
-    <button type="button" class="sp-btn sp-btn-ghost sp-player-follow" aria-pressed="true" data-sp-player-follow data-testid="player-follow">{% trans %}Follow{% endtrans %}</button>
+    <button type="button" class="sp-btn sp-btn-ghost sp-player-follow" aria-pressed="true" data-sp-player-follow data-testid="player-follow">{% trans %}Follow playback{% endtrans %}</button>
   </div>
   {% if out.media_offset_ms %}<p class="sp-transcript-player-note">{% trans %}Passage times are shifted to match the recording.{% endtrans %}</p>{% endif %}
 </div>
@@ -67,6 +67,7 @@
         {% endif %}
         <dt><kbd>?</kbd></dt><dd>{% trans %}Show or hide this list{% endtrans %}</dd>
       </dl>
+      <p class="form-hint sp-review-keys-note">{% trans %}The keys work while the focus is in the transcript or the player. Some browsers keep Ctrl+Shift+S or Ctrl+Shift+M for themselves; the buttons do the same.{% endtrans %}</p>
     </div>
   </div>
   {% endif %}
@@ -83,7 +84,7 @@
 <div class="sp-transcript" data-sp-transcript data-testid="transcript"
      data-url="{{ transcript_url | prefixed }}"
      data-error="{{ _('The passages could not be loaded. Try again.') }}"
-     {% if can_manage %}data-sp-review{% endif %}>
+     data-media-offset="{{ meeting.media_offset_ms or 0 }}"{% if can_manage %} data-sp-review{% endif %}>
   <form method="get" action="{{ base }}{{ meeting_url }}" class="sp-form-row sp-transcript-search" role="search" data-sp-transcript-search>
     <div class="sp-form-field sp-transcript-search-field">
       <label class="filter-label" for="sp-transcript-q">{% trans %}Search the transcript{% endtrans %}</label>

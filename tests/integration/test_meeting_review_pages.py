@@ -152,7 +152,7 @@ async def test_the_partial_redraws_given_passages_only(client: AsyncClient, worl
     assert re.findall(r'<li id="p(\d+)"', html) == ["1", "3"]
     assert "data-sp-transcript-summary" not in html and "data-sp-transcript-more" not in html
     assert 'data-start-ms="8000"' in html and 'data-end-ms="12000"' in html and 'data-seek-end="12.000"' in html
-    for bad in ("abc", "1,-2", ",".join(str(n) for n in range(1, 30))):
+    for bad in ("abc", "1,-2", "\u00b2", ",".join(str(n) for n in range(1, 30))):
         resp = await page(client, world, "author", page_url(world, number) + f"transcript/?numbers={bad}")
         assert resp.status_code == 422, bad
 
@@ -226,7 +226,10 @@ async def test_history_filters_by_passage_and_shows_splits_and_speakers(client: 
     assert 'data-testid="history-all"' in html
 
     everything = (await page(client, world, "member", page_url(world, number) + "?tab=history")).text
-    assert "Alex Kim → Somchai Wong" in everything
+    assert re.search(
+        r'Alex Kim <span aria-hidden="true">→</span><span class="sp-visually-hidden">changed to</span> Somchai Wong',
+        everything,
+    )
     assert (await page(client, world, "member", page_url(world, number) + "?tab=history&passage=0")).status_code == 422
     empty = (await page(client, world, "member", page_url(world, number) + "?tab=history&passage=500")).text
     assert "No changes to this passage." in empty

@@ -9,7 +9,7 @@ redactions applied): no reads, no writes.
 - **What**: the action, the passages it involved (``details.numbers``), and
   the change itself: a word diff of the old and new text for an edit, the
   speaker labels for a speaker change, the text a split cut off, the text a
-  merge joined, the text a delete removed.
+  merge made (the joined passage), the text a delete removed.
 - **Diff**: words and the spaces between them are compared
   (``difflib.SequenceMatcher``), so a corrected word shows as one word
   removed and one added, not as a changed line. The segments are plain
@@ -124,7 +124,7 @@ def history_row(rev: PassageRevisionOut, someone: str) -> HistoryRow:
     diff = word_diff(rev.old_text or "", rev.new_text or "") if rev.action == "edit_text" else ()
     extra = {
         "split": _text(details, "second_text"),
-        "merge": _text(details, "merged_text"),
+        "merge": rev.new_text or "",
         "delete": rev.old_text or "",
     }.get(rev.action, "")
     return HistoryRow(
