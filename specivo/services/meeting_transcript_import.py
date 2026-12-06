@@ -1,0 +1,170 @@
+"""The import dialog of a meeting page: preview a transcript, then import it.
+
+Both steps go through the services the REST routes use
+(``TranscriptService.preview`` and ``import_``), after the same access check
+(``transcript_access.authorize``, run by the page before the body is read):
+
+- :meth:`TranscriptImportPages.preview` parses the upload and reports what an
+  import would store: the format, the counts, the warnings grouped by code
+  with their lines, the first passages, and the speakers found with the
+  person each would be (``SpeakerService.propose``). It also says whether
+  the meeting has a transcript to replace and whether its passages carry
+  links, so the dialog can ask before a replace removes them. **Nothing is
+  stored**: the preview only reads.
+- :meth:`TranscriptImportPages.import_` imports it. A refusal the person can
+  act on comes back as an :class:`ImportPreview` with what to show (the
+  fatal errors with their lines, "passages are linked: replace anyway?", a
+  size or field error); a refusal of access (403, 404) is raised.
+
+Parser codes stay codes here; the templates name them.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from specivo.conversations import api as conversations
+from specivo.conversations.schemas.transcript import ParseIssueOut
+from specivo.core.exceptions import AppError
+
+if TYPE_CHECKING:
+    from fastapi import Request
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from specivo.conversations.schemas.speaker import SpeakerProposalOut
+    from specivo.conversations.schemas.transcript import TranscriptImportOut, TranscriptPreviewOut
+    from specivo.models.meeting import Meeting
+    from specivo.models.user import User
+
+#: Speakers of a preview shown with their proposed match (a transcript may name thousands).
+PREVIEW_SPEAKERS = 200
+#: Lines listed under one warning code; the rest are counted.
+LINES_PER_WARNING = 12
+
+CODE_HAS_LINKS = "transcript_has_links"
+CODE_HAS_REDACTIONS = "transcript_has_redactions"
+CODE_INVALID = "transcript_invalid"
+
+_transcripts = conversations.TranscriptService()
+_speakers = conversations.SpeakerService()
+
+
+@dataclass(frozen=True, slots=True)
+class WarningGroup:
+    """The warnings of one code: how many there are, and where (``Line 12`` or a JSON path) for the first ones."""
+
+    code: str
+    count: int
+    issues: list[ParseIssueOut]
+
+    @property
+    def more(self) -> int:
+        return max(self.count - len(self.issues), 0)
+
+
+@dataclass(slots=True)
+class ImportPreview:
+    """What the dialog shows after Preview, or after an import it refused.
+
+    ``report`` is None when the transcript cannot be imported: then
+    ``errors`` (fatal, with lines) or ``problem`` (a message, with the
+    ``problem_field`` it is about) say why. ``force_needed`` is set after an
+    import was refused until the person confirms it: ``links`` (a replace
+    would remove passages that carry links) or ``redactions`` (parts of the
+    transcript were redacted).
+    """
+
+    report: TranscriptPreviewOut | None = None
+    errors: list[ParseIssueOut] = field(default_factory=list)
+    error_count: int = 0
+    problem: str = ""
+    problem_field: str = ""
+    speakers: list[SpeakerProposalOut] = field(default_factory=list)
+    groups: list[WarningGroup] = field(default_factory=list)
+    existing: int = 0
+    has_links: bool = False
+    force_needed: str = ""
+
+    @property
+    def importable(self) -> bool:
+        return self.report is not None and not self.problem
+
+
+@dataclass(frozen=True, slots=True)
+class ImportDone:
+    """An import that was stored, and how many labels it left unmapped."""
+
+    result: TranscriptImportOut
+    unmapped: int
+
+
+def group_warnings(report: TranscriptPreviewOut) -> list[WarningGroup]:
+    """The warnings by code in order of first appearance, with their count from ``warning_counts``."""
+    issues: dict[str, list[ParseIssueOut]] = {}
+    for warning in report.warnings:
+        issues.setdefault(warning.code, []).append(warning)
+    for code in report.warning_counts:
+        issues.setdefault(code, [])
+    return [
+        WarningGroup(code, max(report.warning_counts.get(code, 0), len(found)), found[:LINES_PER_WARNING])
+        for code, found in issues.items()
+    ]
+
+
+def _refusal(exc: AppError) -> ImportPreview:
+    """What the dialog shows for a refusal the person can act on; re-raises a refusal of access."""
+    if exc.status_code in (401, 403, 404):
+        raise exc
+    details: dict[str, Any] = exc.details if isinstance(exc.details, dict) else {}
+    if exc.code == CODE_INVALID:
+        errors = [ParseIssueOut.model_validate(e) for e in details.get("errors", [])]
+        return ImportPreview(errors=errors, error_count=int(details.get("error_count") or len(errors)))
+    return ImportPreview(problem=exc.message, problem_field=exc.field or "")
+
+
+class TranscriptImportPages:
+    """See the module docstring."""
+
+    async def preview(
+        self, session: AsyncSession, meeting: Meeting, actor: User, upload: conversations.TranscriptUpload
+    ) -> ImportPreview:
+        """The report of *upload* for *meeting*; stores nothing. The caller ran ``transcript_access.authorize``."""
+        try:
+            report = await _transcripts.preview(session, upload)
+        except AppError as exc:
+            return _refusal(exc)
+        conversation = await conversations.get(session, meeting.conversation_id)
+        labels = [(s.label, s.count) for s in report.speakers[:PREVIEW_SPEAKERS]]
+        existing = await _transcripts.count(session, conversation)
+        return ImportPreview(
+            report=report,
+            speakers=await _speakers.propose(session, conversation, actor, labels),
+            groups=group_warnings(report),
+            existing=existing,
+            has_links=existing > 0 and await conversations.transcript_has_links(session, conversation.id),
+        )
+
+    async def import_(
+        self,
+        session: AsyncSession,
+        meeting: Meeting,
+        actor: User,
+        upload: conversations.TranscriptUpload,
+        request: Request | None = None,
+    ) -> ImportDone | ImportPreview:
+        """Import *upload*; a refusal the person can act on comes back as the preview to show again."""
+        conversation = await conversations.get(session, meeting.conversation_id)
+        try:
+            # The import writes in its own savepoint and ends the read transaction itself (no outer one here).
+            result = await _transcripts.import_(session, conversation, actor, upload, request)
+        except AppError as exc:
+            if exc.code in (CODE_HAS_LINKS, CODE_HAS_REDACTIONS):
+                again = await self.preview(session, meeting, actor, upload)
+                again.has_links = again.has_links or exc.code == CODE_HAS_LINKS
+                again.force_needed = "links" if exc.code == CODE_HAS_LINKS else "redactions"
+                return again
+            return _refusal(exc)
+        speakers, _total = await _speakers.list_for_reader(session, conversation, actor)
+        unmapped = sum(1 for s in speakers if s.passage_count and s.mapped_by is None)
+        return ImportDone(result, unmapped)

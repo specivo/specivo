@@ -78,3 +78,52 @@ class MeetingPage:
 
     def current_time(self) -> float:
         return float(self.player.evaluate("el => el.currentTime"))
+
+
+class ImportDialog:
+    """The import dialog of a meeting page (``import-dialog``) and its report (``import-report``)."""
+
+    def __init__(self, page: Page) -> None:
+        self.page = page
+        self.open_button = page.get_by_test_id("transcript-import-open")
+        self.dialog = page.get_by_test_id("import-dialog")
+        self.file = page.get_by_test_id("import-file")
+        self.paste = page.get_by_test_id("import-source-paste")
+        self.content = page.get_by_test_id("import-content")
+        self.preview = page.get_by_test_id("import-preview")
+        self.report = page.get_by_test_id("import-report")
+        self.submit = page.get_by_test_id("import-submit")
+        self.replace_anyway = page.get_by_test_id("import-replace-anyway")
+
+    def open(self) -> None:
+        self.open_button.click()
+        expect(self.dialog).to_be_visible()
+
+    def choose_file(self, name: str, content: bytes, mime: str = "text/vtt") -> None:
+        with self.page.expect_file_chooser() as chooser:
+            self.file.click()
+        chooser.value.set_files({"name": name, "mimeType": mime, "buffer": content})
+
+    def run_preview(self) -> None:
+        self.preview.click()
+        expect(self.report).to_be_visible()
+
+
+class SpeakerScreen:
+    """The speaker mapping screen (``/meetings/{n}/speakers/``): one ``speaker-row`` per label."""
+
+    def __init__(self, page: Page) -> None:
+        self.page = page
+        self.table = page.get_by_test_id("speakers-table")
+        self.rows = page.get_by_test_id("speaker-row")
+
+    def row(self, label: str) -> Locator:
+        return self.rows.filter(has=self.page.get_by_test_id("speaker-label").filter(has_text=label))
+
+    def map_to(self, label: str, query: str, option: str) -> None:
+        """Type *query* in the label's "mapped to" field and pick the suggestion named *option*."""
+        self.page.wait_for_function("() => window.Alpine !== undefined")
+        field = self.row(label).get_by_test_id("speaker-target")
+        field.fill(query)
+        self.row(label).get_by_role("option").filter(has_text=option).first.click()
+        expect(self.row(label).get_by_test_id("speaker-saved")).to_be_visible()

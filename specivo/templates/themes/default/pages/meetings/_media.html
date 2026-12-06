@@ -1,0 +1,46 @@
+{# The recording control of the Transcript tab (people who manage meetings only): upload or replace
+   the meeting's audio or video file with a progress bar, or delete it. The limit is stated before a
+   file is chosen; a file over it is refused in the page (the server refuses it too, 413), without a
+   reload. Deleting asks first and says the transcript stays. Driven by
+   frontend/js/modules/transcript-import.js, through the media API (.../meetings/{n}/media/). #}
+{% set media = out.media %}
+<section class="sp-media-control" aria-labelledby="sp-media-title" data-sp-media
+         data-url="{{ media_api_url | prefixed }}"
+         data-max-bytes="{{ media_limit_mb * 1024 * 1024 }}"
+         data-i18n='{{ {
+           "tooLarge": _("This file is %(size)s MB; a recording can be at most %(limit)s MB.") | replace("%(limit)s", media_limit_mb | string),
+           "uploading": _("Uploading…"),
+           "processing": _("Saving the recording…"),
+           "failed": _("The recording could not be uploaded. Try again."),
+           "deleteFailed": _("The recording could not be deleted. Try again."),
+           "choose": _("Choose a file first.")
+         } | tojson }}'
+         data-testid="media-control">
+  <h2 class="sp-meeting-panel-title" id="sp-media-title">{% trans %}Recording{% endtrans %}</h2>
+  {% if media %}
+  <p class="sp-media-current" data-testid="media-current">
+    <span class="sp-media-name">{{ media.filename }}</span>
+    <span class="sp-media-size">{{ media.filesize | filesizeformat }}</span>
+    <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost sp-media-delete" data-sp-media-delete
+            data-confirm-text="{{ _('Delete the recording? The transcript and its times stay.') }}"
+            data-testid="media-delete">{% trans %}Delete recording{% endtrans %}</button>
+  </p>
+  {% else %}
+  <p class="sp-meeting-none" data-testid="media-none">{% trans %}No recording uploaded. Specivo plays it next to the transcript; it never transcribes it.{% endtrans %}</p>
+  {% endif %}
+  <div class="sp-form-row sp-media-upload">
+    <div class="sp-form-field sp-media-field">
+      <label class="filter-label" for="sp-media-file">{% if media %}{% trans %}Replace with another file{% endtrans %}{% else %}{% trans %}Audio or video file{% endtrans %}{% endif %}</label>
+      <input type="file" id="sp-media-file" class="filter-input sp-media-file"
+             accept=".mp3,.m4a,.mp4,.ogg,.oga,.opus,.wav,.webm,audio/*,video/mp4,video/webm"
+             aria-describedby="sp-media-hint sp-media-error" data-sp-media-file data-testid="media-file">
+    </div>
+    <button type="button" class="sp-btn sp-btn-ghost" data-sp-media-upload data-testid="media-upload">{% trans %}Upload{% endtrans %}</button>
+  </div>
+  <p class="form-hint" id="sp-media-hint">{% trans mb=media_limit_mb %}MP3, M4A, MP4, Ogg, WAV or WebM, up to %(mb)s MB.{% endtrans %}</p>
+  <div class="sp-media-progress" data-sp-media-progress hidden>
+    <progress max="100" value="0" aria-labelledby="sp-media-status" data-testid="media-progress"></progress>
+  </div>
+  <p class="sp-media-status" id="sp-media-status" role="status" aria-live="polite" data-sp-media-status></p>
+  <p class="form-error" id="sp-media-error" role="alert" data-sp-media-error data-testid="media-error" hidden></p>
+</section>

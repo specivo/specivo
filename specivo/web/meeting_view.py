@@ -17,6 +17,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING
 
+from specivo.core.config import get_settings
+from specivo.core.constants import (
+    TRANSCRIPT_MAX_PASSAGE_CHARS,
+    TRANSCRIPT_MAX_PASSAGES,
+    TRANSCRIPT_MAX_SPEAKER_CHARS,
+)
 from specivo.core.i18n import format_date, recipient_timezone
 from specivo.services.meeting_pages import speaker_key
 
@@ -123,7 +129,7 @@ class PassageRow:
     seek: str
 
 
-def _seek(passage: PassageOut, offset_ms: int) -> str:
+def seek_of(passage: PassageOut, offset_ms: int) -> str:
     if passage.start_ms is None:
         return ""
     return f"{max(passage.start_ms + offset_ms, 0) / 1000:.3f}"
@@ -143,7 +149,7 @@ def passage_rows(page: TranscriptPage, offset_ms: int | None) -> list[PassageRow
                 turn_start=bool(page.query) or not rows and page.offset == 0 or key != previous,
                 hue=speaker_hue(key),
                 time=clock(passage.start_ms),
-                seek=_seek(passage, offset_ms or 0),
+                seek=seek_of(passage, offset_ms or 0),
             )
         )
         previous = key
@@ -153,3 +159,20 @@ def passage_rows(page: TranscriptPage, offset_ms: int | None) -> list[PassageRow
 def plays(meeting: Meeting) -> bool:
     """Whether the meeting page shows a player: an uploaded recording that browsers are not known to refuse."""
     return meeting.media_attachment_id is not None and meeting.media_playable != "no"
+
+
+#: The guide page on meetings: importing a transcript, its formats and limits, speakers, recordings.
+MEETINGS_GUIDE_URL = "https://specivo.io/docs/specivo/projects/meetings/"
+
+
+def import_limits() -> dict[str, int | str]:
+    """The limits the import dialog and the recording control state, and the guide they link to."""
+    settings = get_settings()
+    return {
+        "transcript_limit_mb": settings.meeting_transcript_max_size_mb,
+        "transcript_max_passages": TRANSCRIPT_MAX_PASSAGES,
+        "transcript_max_passage_chars": TRANSCRIPT_MAX_PASSAGE_CHARS,
+        "transcript_max_label_chars": TRANSCRIPT_MAX_SPEAKER_CHARS,
+        "media_limit_mb": settings.meeting_media_max_size_mb,
+        "meetings_guide_url": MEETINGS_GUIDE_URL,
+    }

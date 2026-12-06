@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+{# The speaker mapping screen: every speaker label of the transcript, its passages, a sample quote
+   (with a play button when the recording plays) and who it is. Each row is pages/meetings/_speaker_row.html;
+   with manage_meetings picking a person saves that row. On a phone the table becomes cards. #}
+
+{% block title %}{% trans %}Speakers{% endtrans %} - {{ meeting.title }} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Meetings"), "url": base ~ "/projects/" ~ project.key ~ "/meetings/"},
+  {"label": meeting.title, "url": base ~ meeting_url},
+  {"label": _("Speakers")}
+]) }}
+
+<header class="page-header sp-speakers-head">
+  <div>
+    <h1>{% trans %}Speakers{% endtrans %}</h1>
+    <p class="sp-meeting-lead">{% trans %}Who each speaker label of the transcript is. The transcript shows the person's name instead of the label; the text never changes, and a mapping gives nobody access to the meeting.{% endtrans %}</p>
+  </div>
+  <div class="page-header-actions">
+    <a class="sp-btn sp-btn-ghost" href="{{ meeting_url | prefixed }}" data-testid="speakers-back">{% trans %}Back to the transcript{% endtrans %}</a>
+  </div>
+</header>
+
+{% if notice == "imported" %}
+<div class="flash flash-success" role="status" data-testid="speakers-imported">
+  {% trans count=unmapped %}Transcript imported. %(count)s speaker label is not mapped yet: choose who it is below.{% pluralize %}Transcript imported. %(count)s speaker labels are not mapped yet: choose who they are below.{% endtrans %}
+</div>
+{% endif %}
+
+{% if has_player and media_url %}
+<div class="sp-transcript-player sp-speakers-player" data-testid="speakers-player">
+  <audio controls preload="metadata" src="{{ media_url | prefixed }}" data-sp-speaker-player aria-label="{{ _('Meeting recording') }}"></audio>
+</div>
+{% endif %}
+
+{% if rows %}
+<p class="sp-speakers-summary" data-testid="speakers-summary">
+  {% trans count=total %}%(count)s speaker label.{% pluralize %}%(count)s speaker labels.{% endtrans %}
+  {% if unmapped %}<strong>{% trans count=unmapped %}%(count)s not mapped.{% pluralize %}%(count)s not mapped.{% endtrans %}</strong>{% endif %}
+</p>
+<table class="sp-speakers" data-sp-speakers data-testid="speakers-table">
+  <caption class="sp-visually-hidden">{% trans %}Speaker labels and who they are{% endtrans %}</caption>
+  <thead>
+    <tr>
+      <th scope="col">{% trans %}Label in the transcript{% endtrans %}</th>
+      <th scope="col" class="sp-num">{% trans %}Passages{% endtrans %}</th>
+      <th scope="col">{% trans %}Sample{% endtrans %}</th>
+      <th scope="col">{% trans %}Mapped to{% endtrans %}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}{% include "pages/meetings/_speaker_row.html" %}{% endfor %}
+  </tbody>
+</table>
+{% if total > rows | length %}<p class="form-hint">{% trans shown=rows | length, total=total %}The first %(shown)s of %(total)s labels.{% endtrans %}</p>{% endif %}
+{% if can_manage %}<p class="form-hint">{% trans %}Pick a person to save the row. “New external person” adds someone without an account to the project, or reuses one of that name.{% endtrans %} <a href="{{ meetings_guide_url }}#speakers" target="_blank" rel="noopener">{% trans %}About speakers{% endtrans %}</a></p>{% endif %}
+{% else %}
+<div class="sp-meeting-empty" data-testid="speakers-empty">
+  <h2>{% trans %}No speakers yet{% endtrans %}</h2>
+  <p>{% trans %}Speaker labels appear here once a transcript is imported.{% endtrans %}</p>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,154 @@
+{# The import dialog's report (an ImportPreview `preview`), put under the dialog's fields.
+
+   Nothing is stored until Import. A transcript that cannot be imported lists its errors with their
+   lines and shows no Import button. With a transcript already on the meeting the person chooses to
+   replace it or add after it; when its passages carry links, replacing needs "Replace anyway"
+   (force). Labels and passage text are plain text, escaped like everything here. #}
+{% set codes = {
+  "not_text": _("Not a text file"),
+  "unknown_format": _("Unknown format"),
+  "invalid_json": _("Invalid JSON"),
+  "invalid_structure": _("Unexpected structure"),
+  "no_passages": _("No passages found"),
+  "too_large": _("File too large"),
+  "too_many_passages": _("Too many passages"),
+  "bad_encoding": _("Unsupported text encoding"),
+  "bad_timestamp": _("Unreadable or impossible times"),
+  "out_of_order": _("Passages out of time order"),
+  "overlap": _("Passages that overlap"),
+  "empty_cue": _("Empty passages skipped"),
+  "no_speaker": _("Passages without a speaker"),
+  "long_passage_split": _("Long passages split"),
+  "markup_stripped": _("Subtitle markup removed"),
+  "duplicate_cue": _("Repeated passages skipped"),
+  "speaker_truncated": _("Speaker labels cut to 200 characters"),
+} %}
+{% set formats = {"vtt": "WebVTT", "srt": "SubRip", "whisperx_json": _("WhisperX JSON"), "plain": _("Plain text"), "specivo_json": _("Specivo JSON")} %}
+{% macro where(issue) -%}
+{%- if issue.line %}{% trans line=issue.line %}Line %(line)s{% endtrans %}{% elif issue.path %}{{ issue.path }}{% else %}{% trans %}Whole file{% endtrans %}{% endif -%}
+{%- endmacro %}
+
+<div class="sp-import-report" data-testid="import-report">
+{% if preview.problem %}
+  <div class="sp-import-alert sp-import-alert-error" role="alert" data-testid="import-problem">
+    <h3 class="sp-import-report-title" tabindex="-1" data-sp-import-focus>{% trans %}Nothing was imported{% endtrans %}</h3>
+    <p>{{ preview.problem }}</p>
+  </div>
+
+{% elif not preview.report %}
+  <div class="sp-import-alert sp-import-alert-error" role="alert" data-testid="import-fatal">
+    <h3 class="sp-import-report-title" tabindex="-1" data-sp-import-focus>{% trans %}This transcript cannot be imported{% endtrans %}</h3>
+    <p>{% trans %}Fix these problems in the file, or choose its format, and preview it again.{% endtrans %}</p>
+    <ul class="sp-import-issues">
+      {% for error in preview.errors %}
+      <li data-testid="import-error" data-code="{{ error.code }}"><span class="sp-import-where">{{ where(error) }}</span> <strong>{{ codes.get(error.code, error.code) }}</strong>{% if error.message %}: {{ error.message }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% if preview.error_count > preview.errors | length %}<p class="form-hint">{% trans count=preview.error_count - preview.errors | length %}And %(count)s more.{% endtrans %}</p>{% endif %}
+  </div>
+
+{% else %}
+  {% set report = preview.report %}
+  <h3 class="sp-import-report-title" tabindex="-1" data-sp-import-focus>{% trans %}Preview{% endtrans %}</h3>
+  <dl class="sp-import-facts" data-testid="import-facts">
+    <div><dt>{% trans %}Format{% endtrans %}</dt><dd data-testid="import-format-found">{{ formats.get(report.format, report.format or "") }}</dd></div>
+    <div><dt>{% trans %}Passages{% endtrans %}</dt><dd data-testid="import-passage-count">{{ report.passage_count }}</dd></div>
+    <div><dt>{% trans %}Speakers{% endtrans %}</dt><dd data-testid="import-speaker-count">{{ report.speakers | length }}</dd></div>
+    <div><dt>{% trans %}Warnings{% endtrans %}</dt><dd data-testid="import-warning-count">{{ report.warning_counts.values() | sum }}</dd></div>
+  </dl>
+
+  {% if preview.groups %}
+  <section class="sp-import-section" aria-labelledby="sp-import-warnings-title">
+    <h4 class="sp-import-section-title" id="sp-import-warnings-title">{% trans %}Warnings{% endtrans %}</h4>
+    <p class="form-hint">{% trans %}These do not stop the import.{% endtrans %}</p>
+    <ul class="sp-import-groups">
+      {% for group in preview.groups %}
+      <li class="sp-import-group" data-testid="import-warning" data-code="{{ group.code }}">
+        <span class="sp-import-group-name">{{ codes.get(group.code, group.code) }}</span> <span class="sp-meeting-count">{{ group.count }}</span>
+        {% if group.issues %}
+        <ul class="sp-import-issues">
+          {% for issue in group.issues %}<li><span class="sp-import-where" data-testid="import-warning-line">{{ where(issue) }}</span>{% if issue.message %} {{ issue.message }}{% endif %}</li>{% endfor %}
+        </ul>
+        {% if group.more %}<p class="form-hint">{% trans count=group.more %}And %(count)s more.{% endtrans %}</p>{% endif %}
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if preview.speakers %}
+  <section class="sp-import-section" aria-labelledby="sp-import-speakers-title">
+    <h4 class="sp-import-section-title" id="sp-import-speakers-title">{% trans %}Speakers found{% endtrans %}</h4>
+    <table class="sp-import-speakers" data-testid="import-speakers">
+      <thead><tr><th scope="col">{% trans %}Label in the file{% endtrans %}</th><th scope="col" class="sp-num">{% trans %}Passages{% endtrans %}</th><th scope="col">{% trans %}Will show as{% endtrans %}</th></tr></thead>
+      <tbody>
+        {% for s in preview.speakers %}
+        <tr data-testid="import-speaker">
+          <td class="sp-import-label" data-testid="import-speaker-label">{{ s.label }}</td>
+          <td class="sp-num">{{ s.count }}</td>
+          <td>
+            {% if s.name %}<span data-testid="import-speaker-match">{{ s.name }}</span>
+            <span class="sp-import-how">{% if s.how == "kept" %}{% trans %}mapped before{% endtrans %}{% elif s.how == "series" %}{% trans %}remembered from the series{% endtrans %}{% else %}{% trans %}matched by name{% endtrans %}{% endif %}</span>
+            {% elif s.how == "kept" %}<span class="sp-import-how">{% trans %}Nobody (mapped before){% endtrans %}</span>
+            {% else %}<span class="sp-import-how">{% trans %}Not mapped yet: choose after the import{% endtrans %}</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if report.speakers | length > preview.speakers | length %}<p class="form-hint">{% trans shown=preview.speakers | length, total=report.speakers | length %}The first %(shown)s of %(total)s speakers.{% endtrans %}</p>{% endif %}
+  </section>
+  {% endif %}
+
+  <section class="sp-import-section" aria-labelledby="sp-import-passages-title">
+    <h4 class="sp-import-section-title" id="sp-import-passages-title">{% if report.passage_count > report.passages | length %}{% trans count=report.passages | length %}The first %(count)s passages{% endtrans %}{% else %}{% trans %}Passages{% endtrans %}{% endif %}</h4>
+    <ol class="sp-import-passages" data-testid="import-passages">
+      {% for p in report.passages %}
+      <li class="sp-import-passage" data-testid="import-passage">
+        <span class="sp-import-passage-time">{{ clock(p.start_ms) }}</span>
+        <span class="sp-import-passage-speaker">{{ p.speaker or "" }}</span>
+        <span class="sp-import-passage-text">{{ p.text }}</span>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+
+  {% set replacing = preview.existing and mode != "append" %}
+  {% if preview.existing %}
+  <fieldset class="sp-import-section sp-import-mode" data-testid="import-mode">
+    <legend class="sp-import-section-title">{% trans count=preview.existing %}This meeting already has a transcript of %(count)s passage{% pluralize %}This meeting already has a transcript of %(count)s passages{% endtrans %}</legend>
+    <label class="sp-import-choice"><input type="radio" name="mode" value="replace" {{ 'checked' if mode != 'append' }} data-sp-import-mode data-testid="import-mode-replace"> <span>{% trans %}Replace it{% endtrans %}</span></label>
+    <label class="sp-import-choice"><input type="radio" name="mode" value="append" {{ 'checked' if mode == 'append' }} data-sp-import-mode data-testid="import-mode-append"> <span>{% trans %}Add these passages after it{% endtrans %}</span></label>
+  </fieldset>
+  {% endif %}
+
+  {% if preview.force_needed == "redactions" %}
+  <div class="sp-import-alert sp-import-alert-warning" role="alert" data-testid="import-redactions">
+    <p>{% trans %}Parts of this transcript were redacted. Importing brings the file's text in, including what was hidden.{% endtrans %}</p>
+  </div>
+  {% endif %}
+  {% if preview.has_links %}
+  <div class="sp-import-alert sp-import-alert-warning" role="{{ 'alert' if preview.force_needed == 'links' else 'note' }}" data-sp-import-when="replace" {{ 'hidden' if not replacing }} data-testid="import-links-warning">
+    <p><strong>{% trans %}Passages of the current transcript are linked{% endtrans %}</strong></p>
+    <p>{% trans %}Issues, pages, decisions or action items point at them. Replacing the transcript removes those links; adding after it keeps them.{% endtrans %}</p>
+  </div>
+  {% endif %}
+
+  <div class="sp-import-actions">
+    {% set force_all = preview.force_needed == "redactions" %}
+    {% if preview.has_links %}
+    <button type="button" class="sp-btn sp-btn-primary" data-sp-import-when="append" {{ 'hidden' if replacing }}
+            hx-post="{{ meeting_url | prefixed }}import/" hx-encoding="multipart/form-data" hx-target="#sp-import-result"
+            {% if force_all %}hx-vals='{"force": "1"}'{% endif %} data-testid="import-submit-append">{% trans %}Import{% endtrans %}</button>
+    <button type="button" class="sp-btn sp-btn-danger" data-sp-import-when="replace" {{ 'hidden' if not replacing }}
+            hx-post="{{ meeting_url | prefixed }}import/" hx-encoding="multipart/form-data" hx-target="#sp-import-result"
+            hx-vals='{"force": "1"}' data-testid="import-replace-anyway">{% trans %}Replace anyway{% endtrans %}</button>
+    {% else %}
+    <button type="button" class="sp-btn sp-btn-primary"
+            hx-post="{{ meeting_url | prefixed }}import/" hx-encoding="multipart/form-data" hx-target="#sp-import-result"
+            {% if force_all %}hx-vals='{"force": "1"}'{% endif %} data-testid="import-submit">{% if force_all %}{% trans %}Import anyway{% endtrans %}{% else %}{% trans %}Import{% endtrans %}{% endif %}</button>
+    {% endif %}
+  </div>
+{% endif %}
+</div>

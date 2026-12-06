@@ -39,7 +39,8 @@
 {% if notice == "created" %}<div class="flash flash-success" role="status">{% trans %}Meeting created.{% endtrans %}</div>
 {% elif notice == "saved" %}<div class="flash flash-success" role="status">{% trans %}Changes saved.{% endtrans %}</div>
 {% elif notice == "linked" %}<div class="flash flash-success" role="status">{% trans %}Attached.{% endtrans %}</div>
-{% elif notice == "unlinked" %}<div class="flash flash-success" role="status">{% trans %}Detached.{% endtrans %}</div>{% endif %}
+{% elif notice == "unlinked" %}<div class="flash flash-success" role="status">{% trans %}Detached.{% endtrans %}</div>
+{% elif notice == "imported" %}<div class="flash flash-success" role="status" data-testid="meeting-imported">{% trans %}Transcript imported.{% endtrans %}</div>{% endif %}
 
 {% if meeting.status == "cancelled" %}
 <div class="sp-meeting-note sp-meeting-note-cancelled" data-testid="meeting-cancelled">{% trans %}This meeting was cancelled.{% endtrans %}</div>
@@ -157,4 +158,5 @@
     </dl>
   </aside>
 </div>
+{% if can_manage %}{% include "pages/meetings/_import.html" %}{% endif %}
 {% endblock %}

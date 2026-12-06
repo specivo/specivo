@@ -36,6 +36,12 @@ Automatic matching (:meth:`SpeakerService.auto_match`)
     restricted meetings is never matched or hinted at. Both come from core
     through the ``People`` port (:mod:`specivo.conversations.ports`).
 
+Proposals for a preview (:meth:`SpeakerService.propose`)
+    The import dialog shows who each label of a previewed file would be:
+    the mapping a label the transcript already has keeps, else what the
+    steps above would find for the importer. It only reads (labels not yet
+    stored stand in as rows outside the session); the import decides again.
+
 Mapping by hand (:meth:`SpeakerService.map`)
     Every mapping saved by hand is passed on to the listeners registered with
     :func:`register_mapping_listener` (the meeting series remembers it there).
@@ -105,7 +111,13 @@ from specivo.conversations.models.passage import (
 )
 from specivo.conversations.policy import EVENT_SPEAKER_MAPPED, ConversationPolicy, TranscriptOwner, policy_for
 from specivo.conversations.ports import Candidate, PersonKey
-from specivo.conversations.schemas.speaker import MappedBy, SpeakerMappingIn, SpeakerOut
+from specivo.conversations.schemas.speaker import (
+    MappedBy,
+    ProposalHow,
+    SpeakerMappingIn,
+    SpeakerOut,
+    SpeakerProposalOut,
+)
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 
@@ -277,6 +289,53 @@ class SpeakerService:
                 self._set(speaker, *decided[speaker.id])
         await session.flush()
         return len(decided)
+
+    async def propose(
+        self, session: AsyncSession, conversation: Conversation, actor: User, labels: Sequence[tuple[str, int]]
+    ) -> list[SpeakerProposalOut]:
+        """Who each ``(label, passage count)`` of a previewed transcript would be after an import; stores nothing.
+
+        A label the transcript already has keeps its mapping when someone made one (``kept``); the
+        others go through the steps of :meth:`auto_match` (``series``, ``auto``) as the importer
+        *actor*; a label nothing matches is proposed as nobody. Read only, without the owner's lock:
+        the import decides again under it.
+        """
+        wanted = [label for label, _count in labels]
+        if not wanted:
+            return []
+        found = await self._proposed(session, conversation, actor, wanted)
+        names = await _names_of_keys(session, actor, {key for key, _how in found.values() if key is not None})
+        out = []
+        for label, count in labels:
+            key, how = found.get(label, (None, None))
+            name = names.get(key) if key is not None else None
+            out.append(SpeakerProposalOut(label=label, count=count, name=name, how=cast("ProposalHow | None", how)))
+        return out
+
+    async def _proposed(
+        self, session: AsyncSession, conversation: Conversation, actor: User, wanted: Sequence[str]
+    ) -> dict[str, tuple[PersonKey | None, str]]:
+        """The person and the way (``kept``, ``series``, ``auto``) of each of *wanted* that has one."""
+        rows = await session.scalars(
+            select(Speaker).where(Speaker.conversation_id == conversation.id, Speaker.label.in_(wanted))
+        )
+        kept = {s.label: s for s in rows if s.mapped_by is not None}
+        found: dict[str, tuple[PersonKey | None, str]] = {
+            label: (Target(s.user_id, s.external_participant_id).key, "kept") for label, s in kept.items()
+        }
+        # Not added to the session: stand-ins for the rows an import would create, numbered below zero.
+        pending = [
+            Speaker(id=-(index + 1), label=label, label_normalized=normalize_label(label))
+            for index, label in enumerate(wanted)
+            if label not in kept and not is_diarisation_label(label)
+        ]
+        if not pending:
+            return found
+        policy = policy_for(conversation.kind)
+        scope = _Scope(conversation, policy, await policy.owner(session, conversation))
+        decided = await self._decide(session, scope, actor, pending)
+        found.update({s.label: decided[s.id] for s in pending if s.id in decided})
+        return found
 
     async def _unmapped(self, session: AsyncSession, conversation: Conversation) -> list[Speaker]:
         """The speakers nobody mapped yet whose label could name someone (no diarisation labels)."""
@@ -573,6 +632,16 @@ async def _people_of(
     external_ids = {s.external_participant_id for s in speakers if s.external_participant_id is not None}
     people = ports.people()
     return await people.people_out(session, reader, user_ids), await people.externals_out(session, external_ids)
+
+
+async def _names_of_keys(session: AsyncSession, reader: User, keys: set[PersonKey]) -> dict[PersonKey, str]:
+    """The name *reader* sees for each person of *keys* ("Someone" for a user they may not list)."""
+    people = ports.people()
+    users = await people.people_out(session, reader, {pid for kind, pid in keys if kind == "user"})
+    guests = await people.externals_out(session, {pid for kind, pid in keys if kind == "external"})
+    names: dict[PersonKey, str] = {("user", uid): person.name for uid, person in users.items()}
+    names.update({("external", gid): guest.name for gid, guest in guests.items()})
+    return names
 
 
 def _external(externals: dict[int, ExternalParticipantOut], speaker: Speaker) -> ExternalParticipantOut | None:

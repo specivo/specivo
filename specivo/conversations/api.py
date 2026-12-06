@@ -128,6 +128,7 @@ from specivo.conversations.services.transcript_service import (
     register_forced_clear_check,
     register_link_check,
     release_connection,
+    transcript_has_links,
 )
 from specivo.conversations.services.transcript_text import (
     BadSpanError,
@@ -231,4 +232,5 @@ __all__ = [
     "sweep_orphans",
     "sweep_orphans_batch",
     "texts_between",
+    "transcript_has_links",
 ]
