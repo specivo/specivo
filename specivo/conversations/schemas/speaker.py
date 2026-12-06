@@ -88,3 +88,20 @@ class SpeakerOut(BaseModel):
     on_behalf_of: ParticipantUserOut | None = None
     via_api_key: bool = False
     updated_at: datetime
+
+
+#: How a previewed label would be mapped: ``kept`` (the transcript already has the label and keeps its
+#: mapping), ``series`` (the series remembers it), ``auto`` (an exact name match); null: nobody yet.
+ProposalHow = Literal["kept", "series", "auto"]
+
+
+class SpeakerProposalOut(BaseModel):
+    """A speaker label of a transcript preview and who it would be once imported; nothing is stored.
+
+    ``name`` is the person as the reader sees them (null for nobody, also for a label kept as nobody).
+    """
+
+    label: str
+    count: int
+    name: str | None = None
+    how: ProposalHow | None = None

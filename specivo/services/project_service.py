@@ -1062,13 +1062,18 @@ class ProjectService:
         query: str | None = None,
         offset: int = 0,
         limit: int = 20,
+        *,
+        people_only: bool = False,
     ) -> list[User]:
         """Page through the people issues of *project* can be assigned to.
 
         A non-empty *query* is a case-insensitive substring match on login or
         display name. Ordered by display name, then login, so pages are stable.
+        *people_only* keeps active accounts that are no service accounts.
         """
         stmt = select(User).where(self.assignable_users_clause(project))
+        if people_only:
+            stmt = stmt.where(User.status == "active", User.is_service_account.is_(False))
         q = (query or "").strip()
         if q:
             pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"

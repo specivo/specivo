@@ -64,7 +64,7 @@ def _check_declared(request: Request, bound: int) -> None:
         raise too_large()
 
 
-async def _read_body(request: Request, bound: int) -> bytes:
+async def read_body(request: Request, bound: int) -> bytes:
     """The whole body, or 413 once it passes *bound* bytes (declared or actually sent), 408 when it is too slow."""
     _check_declared(request, bound)
     chunks: list[bytes] = []
@@ -98,7 +98,7 @@ async def _once(body: bytes) -> AsyncGenerator[bytes]:
 
 async def _from_multipart(request: Request) -> TranscriptUpload:
     limit = file_limit()
-    body = await _read_body(request, limit + TRANSCRIPT_UPLOAD_OVERHEAD_BYTES)
+    body = await read_body(request, limit + TRANSCRIPT_UPLOAD_OVERHEAD_BYTES)
     parser = MultiPartParser(request.headers, _once(body), max_files=1, max_fields=len(_OPTION_FIELDS))
     try:
         form = await parser.parse()
@@ -120,7 +120,7 @@ async def _from_multipart(request: Request) -> TranscriptUpload:
 
 async def _from_json(request: Request) -> TranscriptUpload:
     limit = file_limit()
-    body = await _read_body(request, 2 * limit + TRANSCRIPT_UPLOAD_OVERHEAD_BYTES)
+    body = await read_body(request, 2 * limit + TRANSCRIPT_UPLOAD_OVERHEAD_BYTES)
     try:
         data = await asyncio.to_thread(json.loads, body)  # up to twice the file limit: off the event loop
     except (ValueError, RecursionError) as exc:

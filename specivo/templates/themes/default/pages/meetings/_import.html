@@ -1,0 +1,91 @@
+{# The import dialog of a meeting page (people who manage meetings only).
+
+   Step one, Preview, posts the form to .../import/preview/ (htmx) and puts the report
+   (_import_preview.html) under the fields; nothing is stored. Step two, Import, is a button of
+   that report: it posts the same form to .../import/. Changing the file, the text, the format or
+   the offset clears the report, so Import always imports what was previewed.
+   Opened by any [data-open-modal="sp-import-dialog"] (modal.js); keyboard: Tab stays inside,
+   Escape closes. Driven by frontend/js/modules/transcript-import.js. #}
+<dialog class="sp-import-dialog" id="sp-import-dialog" aria-labelledby="sp-import-title" data-sp-import-dialog data-testid="import-dialog">
+  <form class="sp-import-form" enctype="multipart/form-data"
+        hx-post="{{ meeting_url | prefixed }}import/preview/"
+        hx-encoding="multipart/form-data"
+        hx-target="#sp-import-result" hx-swap="innerHTML"
+        data-sp-import-form data-testid="import-form">
+    <header class="sp-import-header">
+      <h2 class="sp-import-title" id="sp-import-title" tabindex="-1">{% trans %}Import a transcript{% endtrans %}</h2>
+      <button type="button" class="sp-import-close" data-close-modal="sp-import-dialog" aria-label="{{ _('Close') }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+
+    <div class="sp-import-body">
+      <fieldset class="sp-import-source">
+        <legend class="form-label">{% trans %}Transcript{% endtrans %}</legend>
+        <div class="sp-import-switch" role="radiogroup">
+          <label class="sp-import-switch-option"><input type="radio" name="source" value="file" checked data-sp-import-source data-testid="import-source-file"> <span>{% trans %}Upload a file{% endtrans %}</span></label>
+          <label class="sp-import-switch-option"><input type="radio" name="source" value="paste" data-sp-import-source data-testid="import-source-paste"> <span>{% trans %}Paste text{% endtrans %}</span></label>
+        </div>
+        <div class="sp-import-pane" data-sp-import-pane="file">
+          <label class="sp-visually-hidden" for="sp-import-file">{% trans %}Transcript file{% endtrans %}</label>
+          <input type="file" id="sp-import-file" name="file" class="form-input sp-import-file"
+                 accept=".vtt,.srt,.json,.txt,text/vtt,text/plain,application/json,application/x-subrip"
+                 aria-describedby="sp-import-limits" data-testid="import-file">
+        </div>
+        <div class="sp-import-pane" data-sp-import-pane="paste" hidden>
+          <label class="sp-visually-hidden" for="sp-import-content">{% trans %}Transcript text{% endtrans %}</label>
+          <textarea id="sp-import-content" name="content" class="form-input sp-import-text" rows="8" spellcheck="false"
+                    placeholder="{{ _('Alex Kim: Shall we start with the delivery dates?') }}"
+                    aria-describedby="sp-import-limits" data-testid="import-content"></textarea>
+        </div>
+      </fieldset>
+
+      <div class="sp-form-row sp-import-options">
+        <div class="sp-form-field">
+          <label class="filter-label" for="sp-import-format">{% trans %}Format{% endtrans %}</label>
+          <select id="sp-import-format" name="format" class="filter-select" data-testid="import-format">
+            <option value="">{% trans %}Detect{% endtrans %}</option>
+            <option value="vtt">WebVTT (.vtt)</option>
+            <option value="srt">SubRip (.srt)</option>
+            <option value="whisperx_json">{% trans %}WhisperX or Whisper JSON{% endtrans %}</option>
+            <option value="plain">{% trans %}Plain text, “Name: text”{% endtrans %}</option>
+            <option value="specivo_json">{% trans %}Specivo JSON{% endtrans %}</option>
+          </select>
+        </div>
+        <div class="sp-form-field">
+          <label class="filter-label" for="sp-import-offset">{% trans %}Shift times by (optional){% endtrans %}</label>
+          <input type="text" id="sp-import-offset" name="offset" class="filter-input sp-import-offset" inputmode="numeric"
+                 placeholder="0:00" maxlength="16" autocomplete="off" aria-describedby="sp-import-offset-hint" data-testid="import-offset">
+        </div>
+      </div>
+      <p class="form-hint" id="sp-import-offset-hint">{% trans %}Added to every passage time, as seconds, m:ss or h:mm:ss: useful when a second file continues the first.{% endtrans %}</p>
+
+      <details class="sp-import-help" data-testid="import-help">
+        <summary>{% trans %}Accepted formats and limits{% endtrans %}</summary>
+        <table class="sp-import-formats">
+          <thead><tr><th scope="col">{% trans %}Format{% endtrans %}</th><th scope="col">{% trans %}Where it comes from{% endtrans %}</th></tr></thead>
+          <tbody>
+            <tr><td>WebVTT (.vtt)</td><td>{% trans %}Teams, Zoom cloud recordings, most meeting tools{% endtrans %}</td></tr>
+            <tr><td>SubRip (.srt)</td><td>{% trans %}Subtitle files; a “Name:” or “[Name]” prefix names the speaker{% endtrans %}</td></tr>
+            <tr><td>{% trans %}WhisperX JSON{% endtrans %}</td><td>{% trans %}WhisperX with diarisation (SPEAKER_00), or plain Whisper JSON{% endtrans %}</td></tr>
+            <tr><td>{% trans %}Plain text{% endtrans %}</td><td>{% trans %}Lines “Name: text”, with an optional time first; Google Meet and Zoom saved transcripts{% endtrans %}</td></tr>
+            <tr><td>{% trans %}Specivo JSON{% endtrans %}</td><td>{% trans %}A transcript exported from Specivo{% endtrans %}</td></tr>
+          </tbody>
+        </table>
+        <p class="form-hint">{% trans %}Encodings: UTF-8, or UTF-16 with a byte order mark.{% endtrans %}</p>
+      </details>
+      <p class="form-hint sp-import-limits" id="sp-import-limits">
+        {% trans mb=transcript_limit_mb, passages="{:,}".format(transcript_max_passages), chars="{:,}".format(transcript_max_passage_chars) %}Up to %(mb)s MB and %(passages)s passages; a passage longer than %(chars)s characters is split.{% endtrans %}
+        <a href="{{ meetings_guide_url }}#importing-a-transcript" target="_blank" rel="noopener">{% trans %}How importing works{% endtrans %}</a>
+      </p>
+
+      <div class="sp-import-result" id="sp-import-result" aria-live="polite" data-sp-import-result data-testid="import-result"></div>
+    </div>
+
+    <footer class="sp-import-footer">
+      <span class="sp-import-busy htmx-indicator" aria-hidden="true">{% trans %}Reading the transcript…{% endtrans %}</span>
+      <button type="button" class="sp-btn sp-btn-ghost" data-close-modal="sp-import-dialog" data-testid="import-cancel">{% trans %}Cancel{% endtrans %}</button>
+      <button type="submit" class="sp-btn sp-btn-ghost" data-testid="import-preview">{% trans %}Preview{% endtrans %}</button>
+    </footer>
+  </form>
+</dialog>

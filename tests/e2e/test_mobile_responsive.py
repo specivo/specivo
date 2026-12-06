@@ -768,3 +768,33 @@ class TestResponsiveMeetings:
         second = passages.nth(1)
         expect(second.get_by_test_id("transcript-speaker")).to_have_text(self.LONG_SPEAKER)
         expect(second.get_by_test_id("transcript-time")).to_have_attribute("aria-label", re.compile(r"0:05"))
+
+    def test_import_dialog_fits(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/{self.number}/")
+        responsive_page.get_by_test_id("transcript-import-open").click()
+        dialog = responsive_page.get_by_test_id("import-dialog")
+        expect(dialog).to_be_visible()
+        responsive_page.get_by_test_id("import-source-paste").check()
+        responsive_page.get_by_test_id("import-content").fill(
+            f"{self.LONG_SPEAKER}: https://example.com/a/very/long/address/{'y' * 120}\nAlex Kim: Agreed."
+        )
+        responsive_page.get_by_test_id("import-preview").click()
+        expect(responsive_page.get_by_test_id("import-report")).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Import dialog has horizontal overflow"
+        box = dialog.bounding_box()
+        assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= viewport_size["width"]
+        assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 2"), "Import dialog scrolls sideways"
+        _buttons_within_viewport(responsive_page, ".sp-import-dialog .sp-btn", viewport_size["width"])
+
+    def test_speaker_screen_fits(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/{self.number}/speakers/")
+        rows = responsive_page.get_by_test_id("speaker-row")
+        expect(rows.first).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Speaker screen has horizontal overflow"
+        _buttons_within_viewport(
+            responsive_page, ".sp-speaker-row, .sp-speaker-row .sp-btn, .sp-speaker-row input", viewport_size["width"]
+        )
+        if viewport_size["width"] <= 640:
+            # A card per label: the table header is gone and each row is a block.
+            expect(responsive_page.locator(".sp-speakers thead")).to_be_hidden()
+            assert rows.first.evaluate("el => getComputedStyle(el).display") == "block"

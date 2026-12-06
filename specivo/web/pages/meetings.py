@@ -62,7 +62,7 @@ from specivo.web.meeting_form import (
     to_create,
     to_update,
 )
-from specivo.web.meeting_view import date_tile, passage_rows, plays, when
+from specivo.web.meeting_view import date_tile, import_limits, passage_rows, plays, when
 from specivo.web.pagination import LIST_PAGING, Paging
 
 if TYPE_CHECKING:
@@ -80,7 +80,7 @@ _settings = SettingsService()
 #: The tabs of a meeting page, in order; the first is the default.
 TABS = ("transcript", "summary", "links", "history")
 _HEADERS = {"Cache-Control": "private, no-store"}
-_NOTICES = frozenset({"created", "saved", "linked", "unlinked"})
+_NOTICES = frozenset({"created", "saved", "linked", "unlinked", "imported"})
 _TIMEZONES = sorted(available_timezones())
 
 
@@ -351,6 +351,8 @@ async def _render_detail(
         "meeting_url": meeting_path(project.key, meeting.number),
         "transcript_url": meeting_path(project.key, meeting.number) + "transcript/",
         "has_player": plays(meeting),
+        "media_api_url": f"/api/v1/projects/{project.key}/meetings/{meeting.number}/media/",
+        **import_limits(),
         **await _tab_context(db, meeting, out, user, tab, q),
     }
     return _render(request, "pages/meetings/detail.html", context, status_code)

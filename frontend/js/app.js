@@ -34,6 +34,7 @@ import { initReschedulePreview } from './modules/reschedule-preview';
 import { initIssueBulkDates } from './modules/issue-bulk-dates';
 import { initCalendarNav } from './modules/calendar-nav';
 import { initTranscript } from './modules/transcript';
+import { initTranscriptImport } from './modules/transcript-import';
 
 document.addEventListener('DOMContentLoaded', function () {
     initCsrf();
@@ -63,4 +64,5 @@ document.addEventListener('DOMContentLoaded', function () {
     initIssueBulkDates();
     initCalendarNav();
     initTranscript();
+    initTranscriptImport();
 });

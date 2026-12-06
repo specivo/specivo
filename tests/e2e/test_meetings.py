@@ -19,7 +19,7 @@ from playwright.sync_api import Page, expect
 
 from specivo.testing.e2e_base import create_issue, create_project
 from tests.e2e.e2e_helpers import ConsoleErrorTracker
-from tests.e2e.pages.meeting_page import MeetingForm, MeetingList, MeetingPage
+from tests.e2e.pages.meeting_page import ImportDialog, MeetingForm, MeetingList, MeetingPage, SpeakerScreen
 
 pytestmark = [pytest.mark.e2e]
 
@@ -167,3 +167,174 @@ def test_attach_an_issue_on_the_links_tab(admin_page: Page, api_client: httpx.Cl
     expect(page.links).to_have_count(1)
     expect(page.links.first).to_contain_text("Prepare the budget table")
     expect(admin_page.get_by_test_id("meeting-tab-links")).to_contain_text("1")
+
+
+# ---------------------------------------------------------------------------
+# Import dialog, speaker mapping, recording
+# ---------------------------------------------------------------------------
+
+DIARISED_VTT = (
+    "WEBVTT\n\n"
+    "00:00:01.000 --> 00:00:04.000\n<v SPEAKER_00>Shall we start with the delivery dates?</v>\n\n"
+    "00:00:05.000 --> 00:00:08.000\n<v SPEAKER_01>The warehouse confirmed Tuesday.</v>\n\n"
+    "00:00:09.000 --> 00:00:12.000\n<v SPEAKER_00>Then the pallets go out on Wednesday.</v>\n"
+)
+
+
+def _new_meeting(api_client: httpx.Client, project: str, title: str) -> int:
+    resp = api_client.post(
+        f"/api/v1/projects/{project}/meetings/",
+        json={"title": title, "starts_at": "2026-11-24T09:00:00", "timezone": "Asia/Bangkok", "status": "held"},
+    )
+    assert resp.status_code == 201, resp.text
+    return int(resp.json()["number"])
+
+
+def _seed_transcript(api_client: httpx.Client, base: str) -> None:
+    resp = api_client.post(base + "transcript/", json={"content": transcript(3), "filename": "a.txt"})
+    assert resp.status_code == 201, resp.text
+
+
+def test_import_a_file_and_map_its_speakers(admin_page: Page, api_client: httpx.Client, project: str) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    number = _new_meeting(api_client, project, "Logistics sync")
+    page = MeetingPage(admin_page)
+    page.open(project, number)
+    dialog = ImportDialog(admin_page)
+    dialog.open()
+    expect(admin_page.locator("#sp-import-title")).to_be_focused()
+    dialog.choose_file("logistics.vtt", DIARISED_VTT.encode())
+    dialog.run_preview()
+    expect(admin_page.get_by_test_id("import-passage-count")).to_have_text("3")
+    expect(admin_page.get_by_test_id("import-speaker")).to_have_count(2)
+    # Nothing is stored by the preview.
+    assert api_client.get(f"/api/v1/projects/{project}/meetings/{number}/passages/").json()["total_count"] == 0
+    dialog.submit.click()
+
+    # Two diarisation labels are left unmapped: the speaker screen opens.
+    expect(admin_page).to_have_url(re.compile(rf"/meetings/{number}/speakers/\?notice=imported$"))
+    screen = SpeakerScreen(admin_page)
+    expect(screen.rows).to_have_count(2)
+    expect(admin_page.get_by_test_id("speaker-unmapped")).to_have_count(2)
+    screen.map_to("SPEAKER_00", "E2E Admin", "E2E Admin")
+    expect(screen.row("SPEAKER_00").get_by_test_id("speaker-name")).to_have_text("E2E Admin")
+    screen.map_to("SPEAKER_01", "Napat Srisuk", "New external person")
+    expect(screen.row("SPEAKER_01").get_by_test_id("speaker-name")).to_have_text("Napat Srisuk")
+    expect(admin_page.get_by_test_id("speaker-unmapped")).to_have_count(0)
+
+    page.open(project, number)
+    expect(page.passages).to_have_count(3)
+    expect(page.passage(1).get_by_test_id("transcript-speaker")).to_have_text("E2E Admin")
+    expect(page.passage(2).get_by_test_id("transcript-speaker")).to_have_text("Napat Srisuk")
+    tracker.assert_no_errors()
+
+
+def test_paste_plain_text_and_import(admin_page: Page, api_client: httpx.Client, project: str) -> None:
+    number = _new_meeting(api_client, project, "Budget call")
+    page = MeetingPage(admin_page)
+    page.open(project, number)
+    dialog = ImportDialog(admin_page)
+    dialog.open()
+    dialog.paste.check()
+    dialog.content.fill("E2E Admin: The budget table is ready.\nE2E Admin: I will send it today.")
+    dialog.run_preview()
+    expect(admin_page.get_by_test_id("import-format-found")).to_have_text("Plain text")
+    # Editing the text drops the report, so Import always imports what was previewed.
+    dialog.content.press("End")
+    dialog.content.type(" Thanks.")
+    expect(dialog.submit).to_have_count(0)
+    dialog.run_preview()
+    dialog.submit.click()
+    # The admin is no member of the project, so the label stays unmapped: the speaker screen opens.
+    expect(admin_page).to_have_url(re.compile(rf"/meetings/{number}/speakers/\?notice=imported$"))
+    expect(SpeakerScreen(admin_page).row("E2E Admin").get_by_test_id("speaker-unmapped")).to_be_visible()
+    page.open(project, number)
+    expect(page.passages).to_have_count(2)
+    expect(page.passage(2)).to_contain_text("I will send it today. Thanks.")
+
+
+def test_replacing_a_linked_transcript_asks_first(admin_page: Page, api_client: httpx.Client, project: str) -> None:
+    number = _new_meeting(api_client, project, "Supplier review")
+    base = f"/api/v1/projects/{project}/meetings/{number}/"
+    _seed_transcript(api_client, base)
+    issue = create_issue(api_client, project, "Confirm the supplier dates")
+    linked = api_client.post(base + "passages/1/links/", json={"target": issue["key"]})
+    assert linked.status_code == 201, linked.text
+
+    page = MeetingPage(admin_page)
+    page.open(project, number)
+    dialog = ImportDialog(admin_page)
+    dialog.open()
+    dialog.choose_file("again.vtt", DIARISED_VTT.encode())
+    dialog.run_preview()
+    expect(admin_page.get_by_test_id("import-links-warning")).to_be_visible()
+    expect(dialog.submit).to_have_count(0)
+    # Adding after the transcript keeps the links: the plain Import comes back.
+    admin_page.get_by_test_id("import-mode-append").check()
+    expect(admin_page.get_by_test_id("import-submit-append")).to_be_visible()
+    expect(dialog.replace_anyway).to_be_hidden()
+    admin_page.get_by_test_id("import-mode-replace").check()
+    dialog.replace_anyway.click()
+    expect(admin_page).to_have_url(re.compile(rf"/meetings/{number}/speakers/"))
+    assert api_client.get(base + "passages/").json()["total_count"] == 3
+    assert api_client.get(base + "passages/").json()["items"][0]["text"] == "Shall we start with the delivery dates?"
+
+
+def test_the_dialog_works_from_the_keyboard(admin_page: Page, api_client: httpx.Client, project: str) -> None:
+    number = _new_meeting(api_client, project, "Keyboard check")
+    page = MeetingPage(admin_page)
+    page.open(project, number)
+    opener = admin_page.get_by_test_id("transcript-import-open")
+    opener.focus()
+    admin_page.keyboard.press("Enter")
+    expect(admin_page.locator("#sp-import-title")).to_be_focused()
+    admin_page.keyboard.press("Tab")
+    expect(admin_page.locator("[data-close-modal='sp-import-dialog']").first).to_be_focused()
+    admin_page.keyboard.press("Escape")
+    expect(admin_page.get_by_test_id("import-dialog")).to_be_hidden()
+    expect(opener).to_be_focused()
+
+
+def test_upload_and_delete_a_recording(admin_page: Page, api_client: httpx.Client, project: str) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    number = _new_meeting(api_client, project, "Recording check")
+    base = f"/api/v1/projects/{project}/meetings/{number}/"
+    _seed_transcript(api_client, base)
+    page = MeetingPage(admin_page)
+    page.open(project, number)
+    control = admin_page.get_by_test_id("media-control")
+    expect(control).to_contain_text("up to 500 MB")
+    expect(admin_page.get_by_test_id("media-none")).to_be_visible()
+
+    with admin_page.expect_file_chooser() as chooser:
+        admin_page.get_by_test_id("media-file").click()
+    chooser.value.set_files({"name": "check.wav", "mimeType": "audio/wav", "buffer": silence_wav(2)})
+    admin_page.get_by_test_id("media-upload").click()
+    expect(admin_page.get_by_test_id("media-current")).to_contain_text("check.wav")
+    expect(admin_page.get_by_test_id("meeting-player")).to_be_visible()
+
+    admin_page.once("dialog", lambda d: d.accept() if "transcript and its times stay" in d.message else d.dismiss())
+    admin_page.get_by_test_id("media-delete").click()
+    expect(admin_page.get_by_test_id("media-none")).to_be_visible()
+    expect(admin_page.get_by_test_id("meeting-media-deleted")).to_contain_text("The transcript stays")
+    expect(page.passages).to_have_count(3)
+    tracker.assert_no_errors()
+
+
+def test_a_recording_over_the_limit_is_refused_in_place(
+    admin_page: Page, api_client: httpx.Client, project: str
+) -> None:
+    number = _new_meeting(api_client, project, "Limit check")
+    page = MeetingPage(admin_page)
+    page.open(project, number)
+    # The limit is read from the page: lower it there, so a small file stands for a huge one.
+    admin_page.get_by_test_id("media-control").evaluate("el => el.setAttribute('data-max-bytes', '1000')")
+    admin_page.evaluate("() => { window.__sp_marker = 1; }")
+    with admin_page.expect_file_chooser() as chooser:
+        admin_page.get_by_test_id("media-file").click()
+    chooser.value.set_files({"name": "big.wav", "mimeType": "audio/wav", "buffer": silence_wav(1)})
+    admin_page.get_by_test_id("media-upload").click()
+    expect(admin_page.get_by_test_id("media-error")).to_contain_text("at most 500 MB")
+    # No reload happened, and nothing was uploaded.
+    assert admin_page.evaluate("() => window.__sp_marker") == 1
+    assert api_client.get(f"/api/v1/projects/{project}/meetings/{number}/").json()["media"] is None

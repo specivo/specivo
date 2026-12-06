@@ -21,10 +21,23 @@
 </div>
 {% endif %}
 
+{% if can_manage or meeting.transcript_status != "none" %}
+<div class="sp-transcript-tools" data-testid="transcript-tools">
+  {% if can_manage %}
+  <button type="button" class="sp-btn {{ 'sp-btn-primary' if meeting.transcript_status == 'none' else 'sp-btn-ghost' }}" data-open-modal="sp-import-dialog" aria-haspopup="dialog" data-testid="transcript-import-open">
+    {% if meeting.transcript_status == "none" %}{% trans %}Import a transcript{% endtrans %}{% else %}{% trans %}Import again{% endtrans %}{% endif %}
+  </button>
+  {% endif %}
+  {% if meeting.transcript_status != "none" %}
+  <a class="sp-btn sp-btn-ghost" href="{{ meeting_url | prefixed }}speakers/" data-testid="transcript-speakers">{% trans %}Speakers{% endtrans %}</a>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if meeting.transcript_status == "none" %}
 <div class="sp-meeting-empty sp-transcript-empty" data-testid="transcript-empty">
   <h2>{% trans %}No transcript yet{% endtrans %}</h2>
-  <p>{% trans %}Specivo does not record or transcribe meetings. A transcript is imported from the file your meeting tool exports (WebVTT, SRT, JSON or plain text), through the meetings API or an AI agent (specivo_import_transcript).{% endtrans %}</p>
+  <p>{% trans %}Specivo does not record or transcribe meetings. A transcript is imported from the file your meeting tool exports (WebVTT, SRT, JSON or plain text): here with “Import a transcript”, through the meetings API or by an AI agent (specivo_import_transcript).{% endtrans %}</p>
   {% if not can_manage %}<p>{% trans %}Ask someone who manages meetings in this project to import it.{% endtrans %}</p>{% endif %}
 </div>
 {% else %}
@@ -51,3 +64,5 @@
   </ol>
 </div>
 {% endif %}
+
+{% if can_manage %}{% include "pages/meetings/_media.html" %}{% endif %}
