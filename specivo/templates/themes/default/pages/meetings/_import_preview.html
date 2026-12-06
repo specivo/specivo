@@ -123,8 +123,8 @@
   </fieldset>
   {% endif %}
 
-  {% if preview.force_needed == "redactions" %}
-  <div class="sp-import-alert sp-import-alert-warning" role="alert" data-testid="import-redactions">
+  {% if preview.has_redactions %}
+  <div class="sp-import-alert sp-import-alert-warning" role="{{ 'alert' if preview.force_needed == 'redactions' else 'note' }}" data-testid="import-redactions">
     <p>{% trans %}Parts of this transcript were redacted. Importing brings the file's text in, including what was hidden.{% endtrans %}</p>
   </div>
   {% endif %}
@@ -136,11 +136,11 @@
   {% endif %}
 
   <div class="sp-import-actions">
-    {% set force_all = preview.force_needed == "redactions" %}
+    {% set force_all = preview.has_redactions %}
     {% if preview.has_links %}
     <button type="button" class="sp-btn sp-btn-primary" data-sp-import-when="append" {{ 'hidden' if replacing }}
             hx-post="{{ meeting_url | prefixed }}import/" hx-encoding="multipart/form-data" hx-target="#sp-import-result"
-            {% if force_all %}hx-vals='{"force": "1"}'{% endif %} data-testid="import-submit-append">{% trans %}Import{% endtrans %}</button>
+            {% if force_all %}hx-vals='{"force": "1"}'{% endif %} data-testid="import-submit-append">{% if force_all %}{% trans %}Import anyway{% endtrans %}{% else %}{% trans %}Import{% endtrans %}{% endif %}</button>
     <button type="button" class="sp-btn sp-btn-danger" data-sp-import-when="replace" {{ 'hidden' if not replacing }}
             hx-post="{{ meeting_url | prefixed }}import/" hx-encoding="multipart/form-data" hx-target="#sp-import-result"
             hx-vals='{"force": "1"}' data-testid="import-replace-anyway">{% trans %}Replace anyway{% endtrans %}</button>

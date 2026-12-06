@@ -84,11 +84,8 @@ class ImportPreview:
     groups: list[WarningGroup] = field(default_factory=list)
     existing: int = 0
     has_links: bool = False
+    has_redactions: bool = False
     force_needed: str = ""
-
-    @property
-    def importable(self) -> bool:
-        return self.report is not None and not self.problem
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +140,8 @@ class TranscriptImportPages:
             groups=group_warnings(report),
             existing=existing,
             has_links=existing > 0 and await conversations.transcript_has_links(session, conversation.id),
+            # Any import of a redacted transcript brings the file's text back: said before Import, not after.
+            has_redactions=existing > 0 and await conversations.has_redactions(session, conversation.id),
         )
 
     async def import_(
@@ -162,6 +161,7 @@ class TranscriptImportPages:
             if exc.code in (CODE_HAS_LINKS, CODE_HAS_REDACTIONS):
                 again = await self.preview(session, meeting, actor, upload)
                 again.has_links = again.has_links or exc.code == CODE_HAS_LINKS
+                again.has_redactions = again.has_redactions or exc.code == CODE_HAS_REDACTIONS
                 again.force_needed = "links" if exc.code == CODE_HAS_LINKS else "redactions"
                 return again
             return _refusal(exc)

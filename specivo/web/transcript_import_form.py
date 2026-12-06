@@ -111,7 +111,10 @@ async def read_import_form(request: Request) -> TranscriptUpload:
         )
     # Room for a file and pasted text both: the one not chosen is ignored.
     body = await read_body(request, 2 * file_limit() + TRANSCRIPT_UPLOAD_OVERHEAD_BYTES)
-    parser = MultiPartParser(request.headers, _once(body), max_files=1, max_fields=len(_FIELDS))
+    # Pasted text is a form field: its bound is the transcript limit, not Starlette's 1 MiB.
+    parser = MultiPartParser(
+        request.headers, _once(body), max_files=1, max_fields=len(_FIELDS) + 8, max_part_size=2 * file_limit()
+    )
     try:
         form = await parser.parse()
     except MultiPartException as exc:

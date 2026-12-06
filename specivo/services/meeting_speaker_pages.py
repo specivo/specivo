@@ -31,7 +31,7 @@ from specivo.core.constants import EXTERNAL_NAME_MAX
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.services.external_participant_service import ExternalParticipantService
-from specivo.services.meeting_service import MeetingService
+from specivo.services.meeting_participants import participants_out
 from specivo.services.project_service import ProjectService
 
 if TYPE_CHECKING:
@@ -56,7 +56,6 @@ GROUP_NEW = "new"
 
 _speakers = conversations.SpeakerService()
 _transcripts = conversations.TranscriptService()
-_meetings = MeetingService()
 _projects = ProjectService()
 _guests = ExternalParticipantService()
 
@@ -153,11 +152,13 @@ class SpeakerPages:
         """A page of the suggestions for *q* (see the module docstring); "New external person" on the first page."""
         q = " ".join(q.split())
         wanted = offset + limit
-        out = (await _meetings.to_out(session, project, [meeting], reader))[0]
-        choices = _participant_choices(out.participants, q)
+        listed, _people = await participants_out(session, reader, [meeting.id])
+        choices = _participant_choices(listed.get(meeting.id, []), q)
         taken = {choice.value for choice in choices}
         if len(choices) < wanted:
-            members = await _projects.search_assignable_users(session, project, q, offset=0, limit=wanted + len(taken))
+            members = await _projects.search_assignable_users(
+                session, project, q, offset=0, limit=wanted + len(taken), people_only=True
+            )
             choices += _member_choices(members)
         if len(choices) < wanted:
             guests, _total = await _guests.list_for_project(session, project.id, reader, q, 0, wanted + len(taken))
@@ -169,9 +170,8 @@ class SpeakerPages:
 
 
 def _member_choices(members: Sequence[User]) -> list[PersonChoice]:
-    """The members who may be named: active, real people."""
-    usable = (u for u in members if u.status == "active" and not u.is_service_account)
-    return [PersonChoice(f"u:{u.id}", u.display_name or u.login, GROUP_MEMBER) for u in usable]
+    """The members who may be named (the query kept active, real people only)."""
+    return [PersonChoice(f"u:{u.id}", u.display_name or u.login, GROUP_MEMBER) for u in members]
 
 
 def _unique(choices: list[PersonChoice]) -> list[PersonChoice]:

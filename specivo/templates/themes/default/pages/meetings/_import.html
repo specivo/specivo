@@ -7,8 +7,7 @@
    Opened by any [data-open-modal="sp-import-dialog"] (modal.js); keyboard: Tab stays inside,
    Escape closes. Driven by frontend/js/modules/transcript-import.js. #}
 <dialog class="sp-import-dialog" id="sp-import-dialog" aria-labelledby="sp-import-title" data-sp-import-dialog data-testid="import-dialog">
-  <form class="sp-import-form" method="post" enctype="multipart/form-data"
-        action="{{ meeting_url | prefixed }}import/preview/"
+  <form class="sp-import-form" enctype="multipart/form-data"
         hx-post="{{ meeting_url | prefixed }}import/preview/"
         hx-encoding="multipart/form-data"
         hx-target="#sp-import-result" hx-swap="innerHTML"

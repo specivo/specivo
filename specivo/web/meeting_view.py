@@ -21,7 +21,6 @@ from specivo.core.config import get_settings
 from specivo.core.constants import (
     TRANSCRIPT_MAX_PASSAGE_CHARS,
     TRANSCRIPT_MAX_PASSAGES,
-    TRANSCRIPT_MAX_SPEAKER_CHARS,
 )
 from specivo.core.i18n import format_date, recipient_timezone
 from specivo.services.meeting_pages import speaker_key
@@ -172,7 +171,6 @@ def import_limits() -> dict[str, int | str]:
         "transcript_limit_mb": settings.meeting_transcript_max_size_mb,
         "transcript_max_passages": TRANSCRIPT_MAX_PASSAGES,
         "transcript_max_passage_chars": TRANSCRIPT_MAX_PASSAGE_CHARS,
-        "transcript_max_label_chars": TRANSCRIPT_MAX_SPEAKER_CHARS,
         "media_limit_mb": settings.meeting_media_max_size_mb,
         "meetings_guide_url": MEETINGS_GUIDE_URL,
     }

@@ -207,6 +207,8 @@ async def speaker_map(
                 db, meeting, speaker_id, raw if isinstance(raw, str) else "", user
             )
     except ValidationError as exc:
+        if not request.headers.get("hx-request"):
+            raise  # a plain form gets the usual error page rather than a silent redirect
         error = exc.message
         rows, _total = await _speaker_pages.rows(db, meeting, user, speaker_id=speaker_id)
         row = rows[0]

@@ -565,3 +565,31 @@ async def test_a_second_preview_keeps_the_mappings_made(client: AsyncClient, wor
     rows = re.findall(r'data-testid="import-speaker">(.*?)</tr>', resp.text, re.S)
     assert 'data-testid="import-speaker-match">MIM member<' in rows[0] and "mapped before" in rows[0]
     assert "Nobody (mapped before)" in rows[1]
+
+
+async def test_a_redacted_transcript_is_said_before_import_in_either_mode(client: AsyncClient, world: World) -> None:
+    from tests.integration.test_meeting_transcript_redaction_api import _redact, _session
+
+    meeting = await create_meeting(client, world)
+    number = meeting["number"]
+    assert (await import_file(client, world, number, "call.vtt", GOOD_VTT.encode())).status_code == 204
+    redacted = await _redact(client, world, number, 1, await _session(client, world, "author"))
+    assert redacted.status_code == 200, redacted.text
+
+    for mode in ("replace", "append"):
+        preview = await preview_file(client, world, number, "call.vtt", GOOD_VTT.encode(), mode=mode)
+        # Said up front, and the one Import button carries the confirmation it names.
+        assert 'data-testid="import-redactions"' in preview.text
+        assert re.search(r'hx-vals=\'\{"force": "1"\}\' data-testid="import-submit">Import anyway<', preview.text)
+
+
+async def test_pasted_text_over_a_mebibyte_is_accepted(client: AsyncClient, world: World) -> None:
+    meeting = await create_meeting(client, world)
+    line = "MIM member: " + "The pallets go out on Wednesday. " * 6 + "\r\n"
+    text = line * (1_500_000 // len(line))
+    url = page_url(world, meeting["number"]) + "import/preview/"
+
+    preview = await post(client, world, "author", url, {"source": "paste", "content": text})
+
+    assert preview.status_code == 200
+    assert 'data-testid="import-format-found">Plain text<' in preview.text, preview.text[:2000]

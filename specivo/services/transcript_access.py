@@ -28,7 +28,9 @@ when there is one, as on the other meetings routes.
 Not checked again (accepted, each changes rarely and the window is the few
 seconds of a parse): a browser session revoked meanwhile (the account and its
 roles are checked again), the instance's "API keys refused" SSO policy and a
-key's IP allowlist.
+key's IP allowlist. The import dialog's preview also reads the meeting's
+passage count, links, redactions and kept speaker names after the parse
+without a second check: the reader held ``manage_meetings`` a moment before.
 """
 
 from __future__ import annotations
