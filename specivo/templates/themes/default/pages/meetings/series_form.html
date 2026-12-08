@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+{% from "components/filter_combobox.html" import pick_combobox %}
+{% from "components/_recurrence_controls.html" import recurrence_controls %}
+
+{% set editing = series is not none %}
+{% set series_form = true %}
+{% block title %}{% if editing %}{% trans %}Edit meeting series{% endtrans %}{% else %}{% trans %}New meeting series{% endtrans %}{% endif %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% macro field_error(name) %}
+{% if errors.get(name) %}<p class="form-error" id="sp-sf-{{ name }}-error" data-testid="series-error-{{ name }}">{{ errors[name] }}</p>{% endif %}
+{% endmacro %}
+{% macro invalid(name) %}{% if errors.get(name) %} aria-invalid="true" aria-describedby="sp-sf-{{ name }}-error"{% endif %}{% endmacro %}
+
+{% block content %}
+{% set list_url = base ~ "/projects/" ~ project.key ~ "/meeting-series/" %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Meetings"), "url": base ~ "/projects/" ~ project.key ~ "/meetings/"},
+  {"label": _("Series"), "url": list_url},
+  {"label": series.name if editing else _("New series")}
+]) }}
+
+<div class="page-header">
+  <h1>{% if editing %}{% trans %}Edit meeting series{% endtrans %}{% else %}{% trans %}New meeting series{% endtrans %}{% endif %}</h1>
+</div>
+
+{% set weekday_names = {"MO": _("Monday"), "TU": _("Tuesday"), "WE": _("Wednesday"), "TH": _("Thursday"), "FR": _("Friday"), "SA": _("Saturday"), "SU": _("Sunday")} %}
+<form method="post" action="{{ base }}{{ action }}" class="sp-meeting-form sp-series-form card" data-testid="series-form" novalidate
+      x-data="meetingSeriesForm"
+      data-rule='{{ form.rule_state() | tojson }}'
+      data-weekdays='{{ weekday_names | tojson }}'>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if editing %}<input type="hidden" name="lock_version" value="{{ form.lock_version }}">{% endif %}
+
+  {% if errors %}
+  <div class="flash flash-error" role="alert" data-testid="series-form-errors">
+    {% if errors.get("") %}{{ errors[""] }}{% else %}{% trans %}The series was not saved. Correct the fields marked below.{% endtrans %}{% endif %}
+  </div>
+  {% endif %}
+
+  {% if editing %}
+  <p class="sp-meeting-note">{% trans %}Changes apply to meetings not prepared yet. Meetings already prepared keep their own time, title and participants.{% endtrans %}</p>
+  {% endif %}
+
+  <div class="form-group">
+    <label class="form-label" for="sp-sf-name">{% trans %}Name{% endtrans %}</label>
+    <input id="sp-sf-name" name="name" class="form-input" maxlength="255" required value="{{ form.name }}" placeholder="{{ _('e.g. Weekly planning') }}"{{ invalid("name") }}>
+    {{ field_error("name") }}
+  </div>
+  <div class="form-group">
+    <label class="form-label" for="sp-sf-title">{% trans %}Meeting title (optional){% endtrans %}</label>
+    <input id="sp-sf-title" name="title" class="form-input" maxlength="255" value="{{ form.title }}" aria-describedby="sp-sf-title-hint{% if errors.get('title') %} sp-sf-title-error{% endif %}"{% if errors.get("title") %} aria-invalid="true"{% endif %}>
+    <p class="form-hint" id="sp-sf-title-hint">{% trans %}The title each meeting of the series gets. Empty: the series name.{% endtrans %}</p>
+    {{ field_error("title") }}
+  </div>
+
+  <div class="sp-section-label">{% trans %}When{% endtrans %}</div>
+  <div class="sp-meeting-form-when">
+    <div class="form-group">
+      <label class="form-label" for="sp-sf-date">{% trans %}First meeting{% endtrans %}</label>
+      <input id="sp-sf-date" name="date" type="date" class="form-input" required value="{{ form.date }}"{{ invalid("date") }}>
+      {{ field_error("date") }}
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="sp-sf-start">{% trans %}Starts{% endtrans %}</label>
+      <input id="sp-sf-start" name="start_time" type="time" class="form-input" required value="{{ form.start_time }}"{{ invalid("start_time") }}>
+      {{ field_error("start_time") }}
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="sp-sf-duration">{% trans %}Length in minutes{% endtrans %}</label>
+      <input id="sp-sf-duration" name="duration_minutes" type="number" min="1" max="1440" class="form-input" required value="{{ form.duration_minutes }}"{{ invalid("duration_minutes") }}>
+      {{ field_error("duration_minutes") }}
+    </div>
+    <div class="form-group sp-meeting-form-zone">
+      <label class="form-label" for="sp-sf-timezone">{% trans %}Time zone{% endtrans %}</label>
+      <input id="sp-sf-timezone" name="timezone" class="form-input" list="sp-sf-timezones" autocomplete="off" spellcheck="false" required value="{{ form.timezone }}" aria-describedby="sp-sf-timezone-hint{% if errors.get('timezone') %} sp-sf-timezone-error{% endif %}"{% if errors.get("timezone") %} aria-invalid="true"{% endif %}>
+      <datalist id="sp-sf-timezones">{% for zone in timezones %}<option value="{{ zone }}">{% endfor %}</datalist>
+      <p class="form-hint" id="sp-sf-timezone-hint">{% trans %}The meetings repeat at this time in this zone, also across daylight saving changes. Everyone sees them in their own zone.{% endtrans %}</p>
+      {{ field_error("timezone") }}
+    </div>
+  </div>
+
+  <div class="sp-section-label">{% trans %}Repeats{% endtrans %}</div>
+  <div class="sp-series-rule" data-testid="series-rule-controls">
+    {{ recurrence_controls("sp-sf", post=true, with_end=true, errors=errors) }}
+  </div>
+  <div class="form-group">
+    <label class="sp-label-check-row">
+      <input type="checkbox" name="enabled" value="1" class="sp-checkbox-accent" {{ 'checked' if form.enabled else '' }} data-testid="series-enabled">
+      <span>{% trans %}Active{% endtrans %}</span>
+    </label>
+    <p class="form-hint">{% trans %}A paused series lists no next meetings and none can be prepared.{% endtrans %}</p>
+  </div>
+
+  <div class="sp-section-label">{% trans %}Meetings{% endtrans %}</div>
+  <div class="form-group">
+    <label class="form-label" for="sp-sf-location">{% trans %}Location (optional){% endtrans %}</label>
+    <input id="sp-sf-location" name="location" class="form-input" maxlength="500" value="{{ form.location }}" placeholder="{{ _('A room, or a link to the call') }}"{{ invalid("location") }}>
+    {{ field_error("location") }}
+  </div>
+
+  <fieldset class="form-group sp-fieldset-plain sp-meeting-visibility">
+    <legend class="form-label">{% trans %}Who can open it{% endtrans %}</legend>
+    <label class="sp-meeting-choice">
+      <input type="radio" name="visibility" value="project" {{ 'checked' if form.visibility != 'participants' else '' }}>
+      <span><strong>{% trans %}Everyone in the project{% endtrans %}</strong>
+        <span class="form-hint">{% trans %}Members whose role lets them see meetings.{% endtrans %}</span></span>
+    </label>
+    <label class="sp-meeting-choice">
+      <input type="radio" name="visibility" value="participants" {{ 'checked' if form.visibility == 'participants' else '' }} data-testid="series-visibility-restricted">
+      <span><strong>{% trans %}Only its participants{% endtrans %}</strong>
+        <span class="form-hint">{% trans %}The series and its meetings: the participants with an account, the person who created it, and administrators. Add yourself to keep access.{% endtrans %}</span></span>
+    </label>
+    {{ field_error("visibility") }}
+  </fieldset>
+
+  {% set allow_new_guest = false %}
+  {% include "pages/meetings/_participants_field.html" %}
+
+  <fieldset class="form-group sp-fieldset-plain sp-series-topics"
+            x-data="meetingSeriesTopics"
+            @sp-series-topic-pick="add($event.detail)"
+            data-testid="series-topics"
+            data-label-removed="{{ _('Removed') }}">
+    <legend class="form-label">{% trans %}Standing topics (optional){% endtrans %}</legend>
+    <p class="form-hint">{% trans %}Issues discussed at every meeting. The agenda lists those still open.{% endtrans %}</p>
+    <ul class="sp-meeting-people-list" aria-label="{{ _('Standing topics') }}" data-testid="series-topic-list">
+      {% for topic in form.topics %}
+      <li class="sp-meeting-person" data-key="{{ topic.key }}">
+        <input type="hidden" name="topic" value="{{ topic.key }}">
+        <input type="hidden" name="topic_label" value="{{ topic.label }}">
+        <span class="sp-meeting-person-name sp-series-topic-label">{{ topic.label }}</span>
+        <button type="button" class="sp-meeting-person-remove" @click="removeServer($event)" aria-label="{% trans name=topic.key %}Remove %(name)s{% endtrans %}" title="{{ _('Remove') }}"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      </li>
+      {% endfor %}
+      <template x-for="topic in added" :key="topic.key">
+        <li class="sp-meeting-person" :data-key="topic.key">
+          <input type="hidden" name="topic" :value="topic.key">
+          <input type="hidden" name="topic_label" :value="topic.label">
+          <span class="sp-meeting-person-name sp-series-topic-label" x-text="topic.label"></span>
+          <button type="button" class="sp-meeting-person-remove" @click="removeAdded(topic)" :aria-label="removeLabel(topic.key)" title="{{ _('Remove') }}"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+        </li>
+      </template>
+    </ul>
+    <p class="sp-visually-hidden" role="status" aria-live="polite" x-text="announcement"></p>
+    <div class="sp-meeting-people-field">
+      <label class="form-hint" for="sp-sf-topic">{% trans %}Add an issue{% endtrans %}</label>
+      {{ pick_combobox("sp-sf-topic", _("Issues"), _("Search issues by key or subject"), base ~ "/projects/" ~ project.key ~ "/meeting-series/topics/", "issue", "sp-series-topic-pick", testid="series-add-topic") }}
+    </div>
+    {{ field_error("topics") }}
+  </fieldset>
+
+  <div class="sp-meeting-form-actions">
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="series-save">{% if editing %}{% trans %}Save changes{% endtrans %}{% else %}{% trans %}Create series{% endtrans %}{% endif %}</button>
+    <a class="sp-btn sp-btn-ghost" href="{{ base }}{% if editing %}/projects/{{ project.key }}/meeting-series/{{ series.id }}/{% else %}/projects/{{ project.key }}/meeting-series/{% endif %}">{% trans %}Cancel{% endtrans %}</a>
+  </div>
+</form>
+{% endblock %}

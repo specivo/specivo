@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import breadcrumbs, pagination %}
+{% from "components/filter_combobox.html" import filter_combobox %}
 {% from "pages/meetings/_macros.html" import status_badge, transcript_badge, restricted_badge, time_range %}
 
 {% block title %}{% trans %}Meetings{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
@@ -36,11 +37,10 @@
     <h1>{% trans %}Meetings{% endtrans %}</h1>
     <p class="sp-meeting-lead">{% trans zone=zone %}Times are shown in your time zone, %(zone)s.{% endtrans %}</p>
   </div>
-  {% if can_manage %}
   <div class="page-header-actions">
-    <a class="sp-btn sp-btn-primary" href="{{ base }}/projects/{{ project.key }}/meetings/new/" data-testid="meeting-new">{% trans %}New meeting{% endtrans %}</a>
+    <a class="sp-btn sp-btn-ghost" href="{{ base }}/projects/{{ project.key }}/meeting-series/" data-testid="meeting-series-list-link">{% trans %}Series{% endtrans %}</a>
+    {% if can_manage %}<a class="sp-btn sp-btn-primary" href="{{ base }}/projects/{{ project.key }}/meetings/new/" data-testid="meeting-new">{% trans %}New meeting{% endtrans %}</a>{% endif %}
   </div>
-  {% endif %}
 </div>
 
 {% if notice == "created" %}<div class="flash flash-success" role="status">{% trans %}Meeting created.{% endtrans %}</div>{% endif %}
@@ -62,6 +62,10 @@
       <option value="yes" {{ 'selected' if query.has_transcript == true else '' }}>{% trans %}With a transcript{% endtrans %}</option>
       <option value="no" {{ 'selected' if query.has_transcript == false else '' }}>{% trans %}Without a transcript{% endtrans %}</option>
     </select>
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-meeting-series">{% trans %}Series{% endtrans %}</label>
+    {{ filter_combobox("series", _("Series"), _("Any series"), base ~ "/api/v1/projects/" ~ project.key ~ "/meeting-series/", "series", chip=series_chip, input_id="sp-meeting-series") }}
   </div>
   <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Filter{% endtrans %}</button>
   {% if filtered %}<a class="sp-meeting-clear" href="{{ base }}/projects/{{ project.key }}/meetings/">{% trans %}Clear filters{% endtrans %}</a>{% endif %}

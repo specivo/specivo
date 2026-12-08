@@ -1,0 +1,109 @@
+{#
+  The recurrence controls: frequency, interval, weekdays, days of the month,
+  set position, and (with_end) when the repetition ends. Shared by the
+  recurring task form (recurringPatternForm) and the meeting series form
+  (meetingSeriesForm). Both components hold the rule in `form` (`freq`,
+  `rrule_interval`, `byday`, `bymonthday`, `bysetpos`; with_end also `ends`,
+  `count`, `until`) and give `toggleByday(day)`, `weekdayName(day)` and
+  `refreshFormPreview()` (frontend/js/components/recurrence-controls.js).
+
+  prefix  id prefix of the fields, e.g. "sp-rp"
+  post    the fields carry names, so a plain form posts them (`freq`,
+          `interval`, one `byday` per weekday, `bymonthday`, `bysetpos`,
+          `ends`, `count`, `until`)
+  errors  the form's errors by field name (post mode)
+#}
+{% macro _rc_err(prefix, errors, name) %}{% if errors.get(name) %}<p class="form-error" id="{{ prefix }}-{{ name }}-error" data-testid="recurrence-error-{{ name }}">{{ errors[name] }}</p>{% endif %}{% endmacro %}
+{% macro _rc_inv(prefix, errors, name) %}{% if errors.get(name) %} aria-invalid="true" aria-describedby="{{ prefix }}-{{ name }}-error"{% endif %}{% endmacro %}
+
+{% macro recurrence_controls(prefix, post=false, with_end=false, errors={}) %}
+<div class="form-row">
+  <div class="form-group">
+    <label class="form-label" for="{{ prefix }}-freq">{% trans %}Frequency{% endtrans %}</label>
+    <select id="{{ prefix }}-freq" class="form-input" x-model="form.freq" @change="refreshFormPreview()"{% if post %} name="freq"{% endif %}{{ _rc_inv(prefix, errors, "freq") }}>
+      <option value="daily">{% trans %}Daily{% endtrans %}</option>
+      <option value="weekly">{% trans %}Weekly{% endtrans %}</option>
+      <option value="monthly">{% trans %}Monthly{% endtrans %}</option>
+      <option value="yearly">{% trans %}Yearly{% endtrans %}</option>
+    </select>
+    {{ _rc_err(prefix, errors, "freq") }}
+  </div>
+  <div class="form-group">
+    <label class="form-label" for="{{ prefix }}-interval">{% trans %}Repeat every{% endtrans %}</label>
+    <input id="{{ prefix }}-interval" class="form-input" type="number" min="1" x-model.number="form.rrule_interval" @change="refreshFormPreview()"{% if post %} name="interval"{% endif %}{{ _rc_inv(prefix, errors, "interval") }}>
+    <div class="form-hint">
+      <span x-show="form.freq === 'daily'">{% trans %}Number of days between occurrences.{% endtrans %}</span>
+      <span x-show="form.freq === 'weekly'">{% trans %}Number of weeks between occurrences.{% endtrans %}</span>
+      <span x-show="form.freq === 'monthly'">{% trans %}Number of months between occurrences.{% endtrans %}</span>
+      <span x-show="form.freq === 'yearly'">{% trans %}Number of years between occurrences.{% endtrans %}</span>
+    </div>
+    {{ _rc_err(prefix, errors, "interval") }}
+  </div>
+</div>
+
+{# Weekday multi-select: weekly picks the days; monthly and yearly combine
+   with "set position" below for nth-weekday rules (e.g. 2nd Tuesday). #}
+<div class="form-group" x-show="form.freq === 'weekly' || form.freq === 'monthly' || form.freq === 'yearly'">
+  <label class="form-label" id="{{ prefix }}-weekday-label">{% trans %}On weekdays{% endtrans %}</label>
+  <div class="sp-weekday-row" role="group" aria-labelledby="{{ prefix }}-weekday-label" data-testid="recurrence-weekdays">
+    <template x-for="day in ['MO','TU','WE','TH','FR','SA','SU']" :key="day">
+      <button type="button" class="sp-weekday-btn"
+        :class="{ active: form.byday.includes(day) }"
+        :aria-pressed="form.byday.includes(day) ? 'true' : 'false'"
+        :aria-label="weekdayName(day)"
+        :data-day="day"
+        @click="toggleByday(day)" x-text="day"></button>
+    </template>
+  </div>
+  {% if post %}
+  <template x-for="day in (form.freq === 'daily' ? [] : form.byday)" :key="day">
+    <input type="hidden" name="byday" :value="day">
+  </template>
+  {% endif %}
+  <div class="form-hint" x-show="form.freq === 'weekly'">{% trans %}Leave empty to repeat on the start date's weekday.{% endtrans %}</div>
+  <div class="form-hint" x-show="form.freq === 'monthly' || form.freq === 'yearly'">{% trans %}Combine a weekday with a set position below to schedule e.g. "the 2nd Tuesday".{% endtrans %}</div>
+</div>
+
+<div class="form-group" x-show="form.freq === 'monthly'">
+  <label class="form-label" for="{{ prefix }}-bymonthday">{% trans %}On days of month{% endtrans %}</label>
+  <input id="{{ prefix }}-bymonthday" class="form-input" type="text" inputmode="numeric" x-model="form.bymonthday" @change="refreshFormPreview()" placeholder="{{ _('e.g. 1, 15, -1 (last day)') }}"{% if post %} name="bymonthday"{% endif %}{{ _rc_inv(prefix, errors, "bymonthday") }}>
+  <div class="form-hint">{% trans %}Comma-separated day numbers. Negative counts from the month end (-1 = last day). Leave empty if using weekday + set position.{% endtrans %}</div>
+  {{ _rc_err(prefix, errors, "bymonthday") }}
+</div>
+
+<div class="form-group" x-show="form.freq === 'monthly' || form.freq === 'yearly'">
+  <label class="form-label" for="{{ prefix }}-bysetpos">{% trans %}Set position (nth occurrence){% endtrans %}</label>
+  <input id="{{ prefix }}-bysetpos" class="form-input" type="text" inputmode="numeric" x-model="form.bysetpos" @change="refreshFormPreview()" placeholder="{{ _('e.g. 1 (first), 2 (second), -1 (last)') }}"{% if post %} name="bysetpos"{% endif %}{{ _rc_inv(prefix, errors, "bysetpos") }}>
+  <div class="form-hint">{% trans %}Pick the nth weekday within each period. Requires at least one weekday selected above (e.g. weekday Tuesday + position 2 = "2nd Tuesday").{% endtrans %}</div>
+  {{ _rc_err(prefix, errors, "bysetpos") }}
+</div>
+
+{% if with_end %}
+<fieldset class="form-group sp-fieldset-plain sp-recurrence-end">
+  <legend class="form-label">{% trans %}Ends{% endtrans %}</legend>
+  <label class="sp-recurrence-end-choice">
+    <input type="radio" value="never" x-model="form.ends"{% if post %} name="ends"{% endif %} data-testid="recurrence-ends-never">
+    <span>{% trans %}Never{% endtrans %}</span>
+  </label>
+  <label class="sp-recurrence-end-choice">
+    <input type="radio" value="count" x-model="form.ends"{% if post %} name="ends"{% endif %} data-testid="recurrence-ends-count">
+    <span>{% trans %}After a number of meetings{% endtrans %}</span>
+  </label>
+  <div class="sp-recurrence-end-value" x-show="form.ends === 'count'">
+    <label class="sp-visually-hidden" for="{{ prefix }}-count">{% trans %}Number of meetings{% endtrans %}</label>
+    <input id="{{ prefix }}-count" class="form-input" type="number" min="1" max="10000" x-model="form.count"{% if post %} name="count"{% endif %}{{ _rc_inv(prefix, errors, "count") }}>
+    {{ _rc_err(prefix, errors, "count") }}
+  </div>
+  <label class="sp-recurrence-end-choice">
+    <input type="radio" value="until" x-model="form.ends"{% if post %} name="ends"{% endif %} data-testid="recurrence-ends-until">
+    <span>{% trans %}On a date{% endtrans %}</span>
+  </label>
+  <div class="sp-recurrence-end-value" x-show="form.ends === 'until'">
+    <label class="sp-visually-hidden" for="{{ prefix }}-until">{% trans %}Last day{% endtrans %}</label>
+    <input id="{{ prefix }}-until" class="form-input" type="date" x-model="form.until"{% if post %} name="until"{% endif %}{{ _rc_inv(prefix, errors, "until") }}>
+    {{ _rc_err(prefix, errors, "until") }}
+  </div>
+</fieldset>
+{% endif %}
+{{ _rc_err(prefix, errors, "recurrence") }}
+{% endmacro %}

@@ -64,9 +64,15 @@ def _clock(value: datetime | None, zone: tzinfo) -> str:
 
 def when(meeting: Meeting, reader_zone: str | None, *, skeleton: str = "yMMMEd") -> When:
     """*meeting*'s day and times in *reader_zone*, with its own local times when it was planned elsewhere."""
+    return when_at(meeting.starts_at, meeting.ends_at, meeting.timezone, reader_zone, skeleton=skeleton)
+
+
+def when_at(
+    starts: datetime, ends: datetime | None, planned_zone: str, reader_zone: str | None, *, skeleton: str = "yMMMEd"
+) -> When:
+    """A start and an end (instants; naive is UTC) in *reader_zone*, with *planned_zone*'s times when it is another."""
     zone = recipient_timezone(reader_zone)
-    starts = meeting.starts_at if meeting.starts_at.tzinfo else meeting.starts_at.replace(tzinfo=UTC)
-    ends = meeting.ends_at
+    starts = starts if starts.tzinfo else starts.replace(tzinfo=UTC)
     if ends is not None and ends.tzinfo is None:
         ends = ends.replace(tzinfo=UTC)
     out = When(
@@ -76,7 +82,7 @@ def when(meeting: Meeting, reader_zone: str | None, *, skeleton: str = "yMMMEd")
         zone=zone_name(zone),
         iso=starts.astimezone(UTC).isoformat(),
     )
-    planned = recipient_timezone(meeting.timezone)
+    planned = recipient_timezone(planned_zone)
     if zone_name(planned) == out.zone:
         return out
     return When(
@@ -94,7 +100,12 @@ def when(meeting: Meeting, reader_zone: str | None, *, skeleton: str = "yMMMEd")
 
 def date_tile(meeting: Meeting, reader_zone: str | None) -> tuple[str, str]:
     """The day of the month and the short month of *meeting*'s start in *reader_zone*, for the list's date tile."""
-    local = meeting.starts_at.astimezone(recipient_timezone(reader_zone))
+    return date_tile_at(meeting.starts_at, reader_zone)
+
+
+def date_tile_at(starts: datetime, reader_zone: str | None) -> tuple[str, str]:
+    """The day of the month and the short month of the instant *starts* in *reader_zone*."""
+    local = starts.astimezone(recipient_timezone(reader_zone))
     return format_date(local, "d"), format_date(local, "MMM")
 
 

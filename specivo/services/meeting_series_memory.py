@@ -23,6 +23,11 @@ Two hooks of the conversations speaker service
   guest of the project they see), so the memory never names someone the
   importer could not have picked.
 
+The series page lists the memory (:func:`remembered`) and forgets one
+label (:func:`forget`), a write on the series: ``manage_meetings``, the
+"on behalf of" guard and the series' row lock with its sight checked again
+under it, audited as a change of the series (``speakers``).
+
 Only core tables are read here (``meetings``, ``meeting_series_speakers``),
 keyed by the conversation id the hooks are given: no statement joins the
 ``conv`` schema.
@@ -31,17 +36,24 @@ keyed by the conversation id the hooks are given: no statement joins the
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from specivo.conversations import api as conversations
-from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting
+from specivo.core.exceptions import NotFoundError
+from specivo.core.i18n import gettext as _
+from specivo.models.meeting import VISIBILITY_PARTICIPANTS, ExternalParticipant, Meeting
 from specivo.models.meeting_series import MeetingSeries, MeetingSeriesSpeaker
 from specivo.services.external_participant_service import ExternalParticipantService
-from specivo.services.meeting_series_access import is_visible, lock_if_opens
+from specivo.services.meeting_participants import people_out
+from specivo.services.meeting_series_access import guard, is_visible, lock_if_opens, recheck_under_lock
+from specivo.services.meeting_service import principal_details
+from specivo.services.permission_service import Permission
 from specivo.services.provenance import stamp
+from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -149,6 +161,70 @@ async def _keep(
         )
     if before is not None and series.visibility == VISIBILITY_PARTICIPANTS and key != ("external", before):
         await ExternalParticipantService().prune_orphans(session, series.project_id, [before])
+
+
+@dataclass(frozen=True, slots=True)
+class Remembered:
+    """One remembered speaker label and the person it maps to, as a reader sees them."""
+
+    id: int
+    label: str
+    person: str
+    guest: bool
+
+
+async def remembered(session: AsyncSession, series: MeetingSeries, reader: User) -> list[Remembered]:
+    """The labels *series* remembers, by label; the caller checked that *reader* may open the series.
+
+    A user the reader may not list is "Someone" (``meeting_participants.people_out``).
+    """
+    rows = (
+        await session.execute(
+            select(MeetingSeriesSpeaker, ExternalParticipant.name)
+            .outerjoin(ExternalParticipant, ExternalParticipant.id == MeetingSeriesSpeaker.external_participant_id)
+            .where(MeetingSeriesSpeaker.series_id == series.id)
+            .order_by(MeetingSeriesSpeaker.label_normalized, MeetingSeriesSpeaker.id)
+        )
+    ).all()
+    people = await people_out(session, reader, {row.user_id for row, _name in rows if row.user_id is not None})
+    out = []
+    for row, guest_name in rows:
+        if row.user_id is not None:
+            out.append(Remembered(row.id, row.label_normalized, people[row.user_id].name, guest=False))
+        else:
+            out.append(Remembered(row.id, row.label_normalized, guest_name or _("Someone"), guest=True))
+    return out
+
+
+async def forget(session: AsyncSession, series: MeetingSeries, memory_id: int, actor: User) -> None:
+    """Forget one remembered label of *series*: the next import no longer maps it by itself.
+
+    404 for a label the series does not remember (or no longer may be opened by the actor).
+    """
+    await guard(session, actor, Permission.MANAGE_MEETINGS, series.project_id, series=series)
+    await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, series)
+    label = await session.scalar(
+        select(MeetingSeriesSpeaker.label_normalized).where(
+            MeetingSeriesSpeaker.id == memory_id, MeetingSeriesSpeaker.series_id == series.id
+        )
+    )
+    if label is None:
+        raise NotFoundError(_("Remembered speaker not found"))
+    await _keep(session, series, label, None, actor)
+    await SecurityAuditService().log_event(
+        session,
+        AuditEvent.MEETING_SERIES_UPDATED,
+        user_id=actor.id,
+        resource_type="meeting_series",
+        resource_id=series.id,
+        project_id=series.project_id,
+        details={
+            "series_id": series.id,
+            "visibility": series.visibility,
+            "changed": ["speakers"],
+            **principal_details(actor),
+        },
+    )
 
 
 def install() -> None:

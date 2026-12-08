@@ -52,6 +52,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
 from specivo.models.meeting import (
     STATUS_CANCELLED,
+    STATUS_HELD,
     STATUS_SCHEDULED,
     VISIBILITY_PARTICIPANTS,
     ExternalParticipant,
@@ -164,12 +165,18 @@ class MeetingSeriesService:
     # ------------------------------------------------------------------
 
     async def list_for_reader(
-        self, session: AsyncSession, project: Project, reader: User, offset: int, limit: int
+        self, session: AsyncSession, project: Project, reader: User, offset: int, limit: int, query: str = ""
     ) -> tuple[list[MeetingSeries], int]:
-        """A page of the project's series *reader* may open, by name, and how many there are."""
+        """A page of the project's series *reader* may open, by name, and how many there are.
+
+        *query* keeps the series whose name contains it, ignoring case.
+        """
         stmt = select(MeetingSeries).where(
             MeetingSeries.project_id == project.id, await visible_series_clause(session, reader)
         )
+        if query.strip():
+            escaped = query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            stmt = stmt.where(MeetingSeries.name.ilike(f"%{escaped}%", escape="\\"))
         total = await session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         rows = await session.scalars(stmt.order_by(MeetingSeries.name, MeetingSeries.id).offset(offset).limit(limit))
         return list(rows.all()), int(total)
@@ -503,6 +510,13 @@ class MeetingSeriesService:
             if not await visible_ids(session, actor, [existing.id]):
                 await audit_hidden_write(session, actor, Permission.MANAGE_MEETINGS, project.id, existing.number)
                 raise meeting_not_found()
+            if cancel and existing.status == STATUS_HELD:
+                raise AppError(
+                    code="occurrence_held",
+                    message=_("The meeting was held; it cannot be cancelled."),
+                    status_code=422,
+                    field="occurrence_at",
+                )
             if cancel and existing.status != STATUS_CANCELLED:
                 await lock_meeting(session, existing)
                 update = MeetingUpdate(lock_version=existing.lock_version, status=STATUS_CANCELLED)
@@ -631,14 +645,20 @@ class MeetingSeriesService:
     async def _replace_topics(
         self, session: AsyncSession, series: MeetingSeries, issue_ids: Sequence[int], actor: User
     ) -> bool:
-        """Make *issue_ids* the series' standing topics; whether anything changed."""
+        """Make *issue_ids* the series' standing topics; whether anything changed.
+
+        Topics the actor (or an agent's person) may not see stay, as hidden participants do: a
+        writer cannot name them, so leaving them out of the list does not remove them.
+        """
         current = {
             row.issue_id: row
             for row in await session.scalars(
                 select(MeetingSeriesTopic).where(MeetingSeriesTopic.series_id == series.id)
             )
         }
-        gone = [row.id for issue_id, row in current.items() if issue_id not in set(issue_ids)]
+        # Only topics the actor sees can be dropped by leaving them out.
+        removable = {card.issue_id for card in await issue_cards(session, actor, list(current))} - set(issue_ids)
+        gone = [current[issue_id].id for issue_id in removable]
         if gone:
             await session.execute(delete(MeetingSeriesTopic).where(MeetingSeriesTopic.id.in_(gone)))
         new = [i for i in issue_ids if i not in current]

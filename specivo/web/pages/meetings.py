@@ -34,7 +34,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import urlencode
-from zoneinfo import available_timezones
 
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import HTMLResponse, Response
@@ -44,18 +43,18 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
-from specivo.models.meeting import STATUSES, TRANSCRIPT_NONE, VISIBILITIES, Meeting
+from specivo.models.meeting import STATUS_SCHEDULED, STATUSES, TRANSCRIPT_NONE, VISIBILITIES, Meeting
 from specivo.models.sprint import Sprint
 from specivo.services.meeting_access import require_access
 from specivo.services.meeting_history import history_rows
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_pages import PERIOD_DAYS, ListQuery, MeetingPageService
+from specivo.services.meeting_series_pages import MeetingSeriesPageService
 from specivo.services.meeting_service import MeetingService
-from specivo.services.permission_service import Permission, check_permission
-from specivo.services.settings_service import SettingsService
+from specivo.services.permission_service import Permission
 from specivo.services.version_service import VersionService
-from specivo.web.deps import ProjectForReader, WebUser, get_templates, redirect_to
+from specivo.web.deps import ProjectForReader, WebUser, redirect_to
 from specivo.web.meeting_form import (
     MAX_DB_INT,
     FormError,
@@ -68,10 +67,12 @@ from specivo.web.meeting_form import (
     to_create,
     to_update,
 )
+from specivo.web.meeting_pages_base import TIMEZONES, can_manage, default_zone, nav, render, save
 from specivo.web.meeting_view import date_tile, import_limits, passage_rows, plays, when
 from specivo.web.pagination import LIST_PAGING, Paging
 
 if TYPE_CHECKING:
+    from specivo.models.meeting_series import MeetingSeries
     from specivo.models.project import Project
     from specivo.models.user import User
     from specivo.schemas.meeting import MeetingOut
@@ -81,13 +82,11 @@ router = APIRouter(tags=["web-meetings"], include_in_schema=False)
 _meetings = MeetingService()
 _pages = MeetingPageService()
 _links = MeetingLinkService()
-_settings = SettingsService()
+_series_pages = MeetingSeriesPageService()
 
 #: The tabs of a meeting page, in order; the first is the default.
 TABS = ("transcript", "summary", "links", "history")
-_HEADERS = {"Cache-Control": "private, no-store"}
 _NOTICES = frozenset({"created", "saved", "linked", "unlinked", "imported"})
-_TIMEZONES = sorted(available_timezones())
 
 
 def list_path(key: str) -> str:
@@ -98,49 +97,37 @@ def meeting_path(key: str, number: int) -> str:
     return f"/projects/{key}/meetings/{number}/"
 
 
-async def can_manage(db: AsyncSession, user: User, project: Project, request: Request) -> bool:
-    """Whether *user* may create, edit and attach meetings in *project* (the pages hide the controls otherwise)."""
-    return await check_permission(user, project.id, Permission.MANAGE_MEETINGS, db, request)
-
-
-def _render(request: Request, template: str, context: dict[str, Any], status_code: int = 200) -> Response:
-    response = get_templates().TemplateResponse(request, template, context=context, status_code=status_code)
-    response.headers.update(_HEADERS)
-    return response
-
-
-def _nav(user: User, project: Project) -> dict[str, Any]:
-    return {
-        "user": user,
-        "project": project,
-        "active_project": project,
-        "active_page": "meetings",
-        "meetings_nav": True,
-    }
-
-
-async def _default_zone(db: AsyncSession, user: User) -> str:
-    """A new meeting's zone: the reader's own, else the instance default, else UTC."""
-    if user.timezone and user.timezone != "UTC":
-        return user.timezone
-    return str((await _settings.get_all(db)).get("default_timezone") or "UTC")
-
-
 # ---------------------------------------------------------------------------
 # The list
 # ---------------------------------------------------------------------------
 
 
-def _list_query(period: str, transcript: str) -> ListQuery:
+def _list_query(period: str, transcript: str, series: MeetingSeries | None, series_asked: bool) -> ListQuery:
+    """The list's filters; a series asked for that the reader may not open lists nothing (``series_id`` 0)."""
     has = {"yes": True, "no": False}.get(transcript)
-    return ListQuery(period=period if period in PERIOD_DAYS else "", has_transcript=has)
+    series_id = series.id if series is not None else 0 if series_asked else None
+    return ListQuery(period=period if period in PERIOD_DAYS else "", has_transcript=has, series_id=series_id)
 
 
-def _filter_query(query: ListQuery) -> str:
+def _filter_query(query: ListQuery, series_param: str) -> str:
     pairs = [("period", query.period)] if query.period else []
     if query.has_transcript is not None:
         pairs.append(("transcript", "yes" if query.has_transcript else "no"))
+    if series_param:
+        pairs.append(("series", series_param))
     return urlencode(pairs)
+
+
+def _series_chip(project: Project, query: ListQuery, series: MeetingSeries | None, series_param: str) -> dict | None:
+    """The Series filter's chip: the series' name, and the list without it; "Unknown series" for one hidden."""
+    if query.series_id is None:
+        return None
+    rest = _filter_query(ListQuery(period=query.period, has_transcript=query.has_transcript), "")
+    return {
+        "value": series_param,
+        "label": series.name if series is not None else _("Unknown series"),
+        "clear_url": list_path(project.key) + (f"?{rest}" if rest else ""),
+    }
 
 
 def _list_rows(meetings: list[Meeting], user: User) -> list[dict[str, Any]]:
@@ -156,27 +143,30 @@ async def meeting_list(
     paging: Paging = Depends(LIST_PAGING),
     period: str = Query("", max_length=8),
     transcript: str = Query("", max_length=8),
+    series: str = Query("", max_length=12),
     notice: str = Query("", max_length=20),
 ) -> Response:
-    """The project's meetings the reader may open: upcoming, then past (paged)."""
+    """The project's meetings the reader may open: upcoming, then past (paged); ``series`` keeps one series'."""
     await require_access(db, user, project, request=request)
-    query = _list_query(period, transcript)
+    chosen = await _series_pages.find(db, project, user, series)
+    query = _list_query(period, transcript, chosen, bool(series.strip()))
     lists = await _pages.lists(
         db, project, user, query, now=utcnow(), past_offset=paging.offset, past_limit=paging.limit
     )
-    return _render(
+    return render(
         request,
         "pages/meetings/list.html",
         {
-            **_nav(user, project),
+            **nav(user, project),
             "upcoming": _list_rows(lists.upcoming, user),
             "upcoming_total": lists.upcoming_total,
             "past": _list_rows(lists.past, user),
             "past_total": lists.past_total,
             "paging": paging,
             "query": query,
-            "filter_query": _filter_query(query),
-            "filtered": bool(query.period) or query.has_transcript is not None,
+            "filter_query": _filter_query(query, series.strip() if query.series_id is not None else ""),
+            "filtered": bool(query.period) or query.has_transcript is not None or query.series_id is not None,
+            "series_chip": _series_chip(project, query, chosen, series.strip()),
             "periods": list(PERIOD_DAYS),
             "can_manage": await can_manage(db, user, project, request),
             "notice": notice if notice in _NOTICES else "",
@@ -204,11 +194,11 @@ async def _render_form(
     action = (
         meeting_path(project.key, meeting.number) + "edit/" if meeting is not None else list_path(project.key) + "new/"
     )
-    return _render(
+    return render(
         request,
         "pages/meetings/form.html",
         {
-            **_nav(user, project),
+            **nav(user, project),
             "meeting": meeting,
             "form": form,
             "errors": errors or {},
@@ -217,7 +207,7 @@ async def _render_form(
             "sprints": sprints,
             "statuses": STATUSES,
             "visibilities": VISIBILITIES,
-            "timezones": _TIMEZONES,
+            "timezones": TIMEZONES,
         },
         status_code=422 if errors else 200,
     )
@@ -229,20 +219,11 @@ async def meeting_new(
 ) -> Response:
     """The form of a new meeting; its zone is the reader's."""
     await require_access(db, user, project, Permission.MANAGE_MEETINGS, request=request)
-    return await _render_form(request, db, user, project, blank_form(await _default_zone(db, user)))
+    return await _render_form(request, db, user, project, blank_form(await default_zone(db, user)))
 
 
 async def _save[T](db: AsyncSession, write: Callable[[], Awaitable[T]]) -> T:
-    """Run *write* in a savepoint, so a refusal leaves nothing of it behind; a refusal becomes a :class:`FormError`."""
-    try:
-        async with db.begin_nested():
-            return await write()
-    except FormError:
-        raise
-    except AppError as exc:
-        if exc.status_code in (403, 404):
-            raise
-        raise FormError(service_errors(exc)) from None
+    return await save(db, write, service_errors)
 
 
 @router.post("/projects/{project_key}/meetings/new/", response_model=None)
@@ -337,6 +318,17 @@ async def _tab_context(
     return {}
 
 
+async def _series_context(db: AsyncSession, project: Project, meeting: Meeting, user: User) -> dict[str, Any]:
+    """A meeting of a series the reader may open: its place in the series, and its agenda until it is held."""
+    place = await _series_pages.place(db, project, meeting, user)
+    if place is None:
+        return {"series_place": None, "series_agenda": None}
+    agenda = None
+    if meeting.status == STATUS_SCHEDULED:
+        agenda = await _series_pages.meeting_agenda(db, project, meeting, user)
+    return {"series_place": place, "series_agenda": agenda}
+
+
 async def _render_detail(
     request: Request,
     db: AsyncSession,
@@ -354,7 +346,8 @@ async def _render_detail(
     links = await _links.list_for_reader(db, meeting, user)
     manage = await can_manage(db, user, project, request)
     context = {
-        **_nav(user, project),
+        **nav(user, project),
+        **await _series_context(db, project, meeting, user),
         "meeting": meeting,
         "out": out,
         "when": when(meeting, user.timezone),
@@ -376,7 +369,7 @@ async def _render_detail(
         **import_limits(),
         **await _tab_context(db, meeting, out, user, ask, manage),
     }
-    return _render(request, "pages/meetings/detail.html", context, status_code)
+    return render(request, "pages/meetings/detail.html", context, status_code)
 
 
 @router.get("/projects/{project_key}/meetings/{number}/", response_class=HTMLResponse)

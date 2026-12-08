@@ -831,3 +831,54 @@ class TestResponsiveMeetings:
             # A card per label: the table header is gone and each row is a block.
             expect(responsive_page.locator(".sp-speakers thead")).to_be_hidden()
             assert rows.first.evaluate("el => getComputedStyle(el).display") == "block"
+
+
+class TestResponsiveMeetingSeries:
+    """The series page and the series form fit every viewport."""
+
+    LONG_NAME = "Fortnightly coordination with the regional distribution partners and warehouse operations"
+
+    @pytest.fixture(autouse=True)
+    def _series(self, api_client, responsive_project: str) -> None:
+        base = f"/api/v1/projects/{responsive_project}/meeting-series/"
+        listed = api_client.get(base, params={"q": "Fortnightly"}).json()
+        if listed["items"]:
+            self.series_id = listed["items"][0]["id"]
+            return
+        resp = api_client.post(
+            base,
+            json={
+                "name": self.LONG_NAME,
+                "dtstart": "2027-01-04T10:00:00",
+                "timezone": "Asia/Bangkok",
+                "location": "Building C, meeting room on the fourth floor next to the logistics office",
+                "recurrence": {"freq": "weekly", "interval": 2, "byday": ["MO", "TH"]},
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        self.series_id = resp.json()["id"]
+
+    def test_series_page_fits(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meeting-series/{self.series_id}/")
+        expect(responsive_page.get_by_test_id("series-occurrence").first).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Series page has horizontal overflow"
+        _buttons_within_viewport(
+            responsive_page,
+            ".page-header-actions .sp-btn, .sp-occurrence-actions .sp-btn, .sp-meeting-aside",
+            viewport_size["width"],
+        )
+
+    def test_series_list_and_form_fit(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meeting-series/")
+        expect(responsive_page.get_by_test_id("series-row").first).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Series list has horizontal overflow"
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meeting-series/{self.series_id}/edit/")
+        expect(responsive_page.get_by_test_id("series-form")).to_be_visible()
+        responsive_page.wait_for_load_state("networkidle")
+        expect(responsive_page.get_by_test_id("recurrence-weekdays")).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Series form has horizontal overflow"
+        _buttons_within_viewport(
+            responsive_page,
+            ".sp-meeting-form .form-input:visible, .sp-meeting-form .sp-btn, .sp-weekday-btn",
+            viewport_size["width"],
+        )

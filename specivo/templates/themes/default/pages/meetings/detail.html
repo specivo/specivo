@@ -20,6 +20,13 @@
       <span class="sp-meeting-day">{{ when.day }}</span>
       {{ time_range(when) }}
     </p>
+    {% if series_place %}
+    <nav class="sp-series-place" aria-label="{{ _('Meeting series') }}" data-testid="meeting-series-place">
+      <span>{% trans %}Part of{% endtrans %} <a href="{{ base }}/projects/{{ project.key }}/meeting-series/{{ series_place.series.id }}/" data-testid="meeting-series-link">{{ series_place.series.name }}</a></span>
+      {% if series_place.previous %}<a class="sp-series-place-step" href="{{ base }}/projects/{{ project.key }}/meetings/{{ series_place.previous.number }}/" rel="prev" data-testid="meeting-series-previous">{% trans day=series_place.previous.starts_at | localdt(user.timezone, 'yMMMd') %}Previous: %(day)s{% endtrans %}</a>{% endif %}
+      {% if series_place.next %}<a class="sp-series-place-step" href="{{ base }}/projects/{{ project.key }}/meetings/{{ series_place.next.number }}/" rel="next" data-testid="meeting-series-next">{% trans day=series_place.next.starts_at | localdt(user.timezone, 'yMMMd') %}Next: %(day)s{% endtrans %}</a>{% endif %}
+    </nav>
+    {% endif %}
     <div class="sp-meeting-head-badges">
       {{ status_badge(meeting.status) }}
       {{ restricted_badge(meeting.visibility) }}
@@ -88,6 +95,14 @@
 
 <div class="sp-meeting-layout">
   <div class="sp-meeting-main">
+    {% if series_agenda %}
+    <section class="sp-meeting-series-agenda" aria-labelledby="sp-meeting-agenda-title" data-testid="meeting-series-agenda">
+      <h2 id="sp-meeting-agenda-title" class="sp-meeting-panel-title">{% trans %}Agenda{% endtrans %}</h2>
+      {% with agenda = series_agenda, agenda_when = none, agenda_heading = false, agenda_notes = false %}
+      {% include "pages/meetings/_agenda.html" %}
+      {% endwith %}
+    </section>
+    {% endif %}
     <nav class="sp-meeting-tabs" aria-label="{{ _('Meeting sections') }}" data-testid="meeting-tabs">
       {% set labels = {"transcript": _("Transcript"), "summary": _("Summary and outcomes"), "links": _("Links"), "history": _("History")} %}
       {% for name in tabs %}

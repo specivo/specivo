@@ -1,3 +1,5 @@
+import { recurrenceControls } from './recurrence-controls';
+
 function _blankRecurringForm() {
         return {
             name: '',
@@ -167,7 +169,7 @@ export function recurringPatternForm(initial) {
             // profile / instance settings (server-provided), fallback UTC.
             form.timezone = initial.defaultTimezone || 'UTC';
         }
-        return {
+        return Object.assign({
             projectKey: initial.projectKey || '',
             canManage: initial.canManage !== false,
             members: initial.members || [],
@@ -297,22 +299,6 @@ export function recurringPatternForm(initial) {
                     && !!this.form.dtstart;
             },
 
-            /** Full weekday name for the weekday-button aria-label. */
-            weekdayName: function (code) {
-                var names = this.labels.weekdays || {};
-                return names[code] || code;
-            },
-
-            toggleByday: function (day) {
-                var idx = this.form.byday.indexOf(day);
-                if (idx === -1) {
-                    this.form.byday.push(day);
-                } else {
-                    this.form.byday.splice(idx, 1);
-                }
-                this.refreshFormPreview();
-            },
-
             /**
              * Live preview: the occurrences endpoint requires a persisted
              * pattern, so we query it only when editing. For a brand-new pattern
@@ -385,7 +371,7 @@ export function recurringPatternForm(initial) {
             },
 
             scheduleLabel: function (p) { return _scheduleLabel(p, this.labels); }
-        };
+        }, recurrenceControls());
     }
 
 export function recurringPatterns(initial) {
