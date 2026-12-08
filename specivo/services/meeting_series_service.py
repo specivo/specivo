@@ -52,6 +52,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
 from specivo.models.meeting import (
     STATUS_CANCELLED,
+    STATUS_HELD,
     STATUS_SCHEDULED,
     VISIBILITY_PARTICIPANTS,
     ExternalParticipant,
@@ -509,6 +510,13 @@ class MeetingSeriesService:
             if not await visible_ids(session, actor, [existing.id]):
                 await audit_hidden_write(session, actor, Permission.MANAGE_MEETINGS, project.id, existing.number)
                 raise meeting_not_found()
+            if cancel and existing.status == STATUS_HELD:
+                raise AppError(
+                    code="occurrence_held",
+                    message=_("The meeting was held; it cannot be cancelled."),
+                    status_code=422,
+                    field="occurrence_at",
+                )
             if cancel and existing.status != STATUS_CANCELLED:
                 await lock_meeting(session, existing)
                 update = MeetingUpdate(lock_version=existing.lock_version, status=STATUS_CANCELLED)

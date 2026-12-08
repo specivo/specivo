@@ -18,13 +18,13 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.constants import MAX_DB_INT
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import ValidationError
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_pages import REDRAW_LIMIT, MeetingPageService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.web.deps import ProjectForReader, WebUser, get_templates
-from specivo.web.meeting_form import MAX_DB_INT
 from specivo.web.meeting_view import passage_rows, plays
 
 router = APIRouter(tags=["web-meetings"], include_in_schema=False)

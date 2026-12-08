@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "components/macros.html" import breadcrumbs %}
+{% from "components/macros.html" import breadcrumbs, pagination %}
 {% from "pages/meetings/_macros.html" import restricted_badge, time_range %}
 
 {% block title %}{% trans %}Meeting series{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
@@ -54,6 +54,6 @@
   </li>
   {% endfor %}
 </ul>
-{% if total > rows | length %}<p class="sp-meeting-more">{% trans shown=rows | length, total=total %}The first %(shown)s of %(total)s series are shown.{% endtrans %}</p>{% endif %}
+{{ pagination(total, paging, list_url) }}
 {% endif %}
 {% endblock %}

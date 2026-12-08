@@ -62,7 +62,7 @@ _meetings = MeetingService()
 _transcripts = conversations.TranscriptService()
 _revisions = conversations.RevisionReader()
 _speakers = conversations.SpeakerService()
-_ONE_MICROSECOND = timedelta(microseconds=1)
+ONE_MICROSECOND = timedelta(microseconds=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +138,7 @@ class MeetingPageService:
         )
         past_filters = MeetingFilters(
             date_from=now - span if span is not None else None,
-            date_to=now - _ONE_MICROSECOND,
+            date_to=now - ONE_MICROSECOND,
             has_transcript=query.has_transcript,
             series_id=query.series_id,
         )

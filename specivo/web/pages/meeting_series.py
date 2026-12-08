@@ -29,10 +29,11 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated
 
-from fastapi import APIRouter, Path, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.constants import MAX_DB_INT
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
@@ -46,20 +47,28 @@ from specivo.services.meeting_series_pages import MeetingSeriesPageService
 from specivo.services.meeting_series_service import MeetingSeriesService
 from specivo.services.permission_service import Permission
 from specivo.web.deps import ProjectForReader, WebUser, redirect_to
-from specivo.web.meeting_form import MAX_DB_INT, FormError
+from specivo.web.meeting_form import FormError
 from specivo.web.meeting_pages_base import TIMEZONES, can_manage, default_zone, nav, render, save
 from specivo.web.meeting_series_form import (
     WEEKDAYS,
     SeriesForm,
     blank_form,
     form_from_series,
+    hidden_people,
     read_form,
     service_errors,
     to_create,
     to_update,
 )
-from specivo.web.meeting_series_view import occurrence_at_value, occurrence_rows, rule_text
+from specivo.web.meeting_series_view import (
+    agenda_when,
+    occurrence_at_value,
+    occurrence_param,
+    occurrence_rows,
+    rule_text,
+)
 from specivo.web.meeting_view import when, when_at
+from specivo.web.pagination import LIST_PAGING, Paging
 
 if TYPE_CHECKING:
     from specivo.models.meeting_series import MeetingSeries
@@ -78,6 +87,7 @@ _NOTICES = frozenset({"created", "saved", "cancelled", "forgotten"})
 _ERRORS = {
     "series_disabled": "disabled",
     "not_an_occurrence": "occurrence",
+    "occurrence_held": "held",
 }
 SeriesId = Annotated[int, Path(ge=1, le=MAX_DB_INT)]
 
@@ -125,10 +135,11 @@ async def series_list(
     user: WebUser,
     project: ProjectForReader,
     db: AsyncSession = DB_SESSION,
+    paging: Paging = Depends(LIST_PAGING),
 ) -> Response:
     """The project's series the reader may open, by name; a restricted series of others is left out."""
     await require_access(db, user, project, request=request)
-    items, total = await _pages.list_page(db, project, user, utcnow())
+    items, total = await _pages.list_page(db, project, user, utcnow(), paging.offset, paging.limit)
     rows = [{"out": out, "rule": rule_text(out), "next": _when_next(out, user)} for out in items]
     return render(
         request,
@@ -137,6 +148,8 @@ async def series_list(
             **nav(user, project),
             "rows": rows,
             "total": total,
+            "paging": paging,
+            "list_url": f"/projects/{project.key}/meeting-series/",
             "can_manage": await can_manage(db, user, project, request),
             "zone": user.timezone or "UTC",
         },
@@ -238,8 +251,7 @@ async def series_update(
     """Save the form; a stale ``lock_version`` or an invalid field brings the form back with the values typed."""
     series = await _find(db, user, project, series_id, request, Permission.MANAGE_MEETINGS)
     out = await _out(db, project, series, user)
-    hidden = sum(1 for p in out.participants if p.user is not None and p.user.id is None)
-    form = read_form(await request.form(), hidden_people=hidden)
+    form = read_form(await request.form(), hidden_people=hidden_people(out))
     try:
         data = to_update(form)
         await save(db, lambda: _series.update(db, project, series, data, user), service_errors)
@@ -255,14 +267,12 @@ async def series_update(
 # ---------------------------------------------------------------------------
 
 
-def _agenda_at(raw: str) -> datetime | None:
-    """The ``agenda`` occurrence of the URL; 422 for anything that is not an instant."""
-    if not raw:
-        return None
+def _agenda_at(raw: str) -> tuple[datetime | None, bool]:
+    """The ``agenda`` occurrence of the URL, and whether the value was unreadable (then the next one is shown)."""
     try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        raise ValidationError(_("Choose an occurrence from the list."), field="agenda") from None
+        return occurrence_param(raw), False
+    except ValueError, OverflowError:
+        return None, True
 
 
 @router.get("/projects/{project_key}/meeting-series/{series_id}/", response_class=HTMLResponse)
@@ -278,7 +288,10 @@ async def series_detail(
 ) -> Response:
     """One series; a series the reader may not open is 404, like one that does not exist."""
     series = await _find(db, user, project, series_id, request)
-    page = await _pages.page(db, project, series, user, utcnow(), _agenda_at(agenda))
+    agenda_at, unreadable = _agenda_at(agenda)
+    page = await _pages.page(db, project, series, user, utcnow(), agenda_at)
+    if unreadable or page.agenda_missed:
+        error = "occurrence"
     return render(
         request,
         "pages/meetings/series_detail.html",
@@ -293,9 +306,7 @@ async def series_detail(
             "agenda_at": occurrence_at_value(page.agenda.occurrence_at)
             if page.agenda is not None and page.agenda.occurrence_at is not None
             else "",
-            "agenda_when": when_at(page.agenda.occurrence_at, None, page.out.timezone, user.timezone)
-            if page.agenda is not None and page.agenda.occurrence_at is not None
-            else None,
+            "agenda_when": agenda_when(page.agenda, page.out.timezone, user.timezone),
             "past": [{"meeting": m, "when": when(m, user.timezone)} for m in page.past],
             "past_total": page.past_total,
             "speakers": page.speakers,
@@ -304,33 +315,6 @@ async def series_detail(
             "notice": notice if notice in _NOTICES else "",
             "error": error if error in _ERRORS.values() else "",
             "zone": user.timezone or "UTC",
-        },
-    )
-
-
-@router.get("/projects/{project_key}/meeting-series/{series_id}/agenda/", response_class=HTMLResponse)
-async def series_agenda_partial(
-    request: Request,
-    series_id: SeriesId,
-    user: WebUser,
-    project: ProjectForReader,
-    db: AsyncSession = DB_SESSION,
-    occurrence_at: str = Query("", max_length=40),
-) -> Response:
-    """The agenda block of one occurrence (the next one by default), as the series page shows it."""
-    series = await _find(db, user, project, series_id, request)
-    agenda = await _pages.agenda(db, project, series, user, utcnow(), _agenda_at(occurrence_at))
-    return render(
-        request,
-        "pages/meetings/_agenda.html",
-        {
-            "project": project,
-            "user": user,
-            "agenda": agenda,
-            "agenda_when": when_at(agenda.occurrence_at, None, series.timezone, user.timezone)
-            if agenda is not None and agenda.occurrence_at is not None
-            else None,
-            "agenda_heading": True,
         },
     )
 
@@ -344,7 +328,10 @@ async def series_occurrence(
     posted = await request.form()
     raw_at = posted.get("occurrence_at")
     action = posted.get("action")
-    at = _agenda_at(raw_at if isinstance(raw_at, str) else "")
+    try:
+        at = occurrence_param(raw_at if isinstance(raw_at, str) else "")
+    except ValueError, OverflowError:
+        at = None
     if at is None or action not in ("prepare", "cancel"):
         raise ValidationError(_("Choose an occurrence from the list."), field="occurrence_at")
     cancel = action == "cancel"

@@ -34,6 +34,7 @@
 {% elif notice == "cancelled" %}<div class="flash flash-success" role="status" data-testid="series-notice-cancelled">{% trans %}The meeting is cancelled.{% endtrans %}</div>
 {% elif notice == "forgotten" %}<div class="flash flash-success" role="status">{% trans %}The speaker is forgotten. The next import asks who it is.{% endtrans %}</div>{% endif %}
 {% if error == "disabled" %}<div class="flash flash-error" role="alert" data-testid="series-error">{% trans %}The series is paused. Make it active to prepare a meeting.{% endtrans %}</div>
+{% elif error == "held" %}<div class="flash flash-error" role="alert" data-testid="series-error">{% trans %}That meeting was held; it cannot be cancelled.{% endtrans %}</div>
 {% elif error == "occurrence" %}<div class="flash flash-error" role="alert" data-testid="series-error">{% trans %}The series has no meeting at that time any more. Choose one from the list.{% endtrans %}</div>{% endif %}
 
 <div class="sp-meeting-layout">

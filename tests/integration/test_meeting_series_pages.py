@@ -163,7 +163,6 @@ async def test_list_page_and_form_by_reader(client: AsyncClient, world: World) -
     page = await get(client, world, "member", f"{series_base(world)}{hidden['id']}/")
     assert page.status_code == 404
     assert RESTRICTED not in page.text
-    assert (await get(client, world, "member", f"{series_base(world)}{hidden['id']}/agenda/")).status_code == 404
     assert (await get(client, world, "participant", f"{series_base(world)}{hidden['id']}/")).status_code == 200
 
     # Viewers read the series page without write controls; the form is 403 for them.
@@ -303,6 +302,25 @@ async def test_form_errors_come_back_with_what_was_typed(client: AsyncClient, wo
     assert resp.status_code == 422
     assert 'data-testid="series-error-name"' in resp.text
 
+    # A doubled minus sign is a form error, not a server error.
+    resp = await post_form(
+        client,
+        world,
+        "author",
+        f"{series_base(world)}new/",
+        {
+            "name": "Monthly review",
+            "date": next_monday().isoformat(),
+            "start_time": "10:00",
+            "duration_minutes": "30",
+            "timezone": "Asia/Bangkok",
+            "freq": "monthly",
+            "interval": "--1",
+        },
+    )
+    assert resp.status_code == 422
+    assert 'data-testid="recurrence-error-interval"' in resp.text
+
 
 async def test_edit_keeps_a_standing_topic_the_editor_cannot_see(
     client: AsyncClient, world: World, db_session: AsyncSession
@@ -388,6 +406,39 @@ async def test_prepare_is_idempotent_and_cancel_removes_prepare(
     )
     assert off.status_code == 303 and off.headers["location"].endswith("?error=occurrence")
 
+    # A held meeting cannot be cancelled: the page says so, the meeting stays held.
+    await db_session.execute(update(Meeting).where(Meeting.number == number).values(status="held"))
+    await db_session.commit()
+    held = await post_form(
+        client, world, "author", f"{url}occurrences/", {"occurrence_at": occurrence_at(0), "action": "cancel"}
+    )
+    assert held.status_code == 303 and held.headers["location"].endswith("?error=held")
+    status = await db_session.scalar(
+        select(Meeting.status).where(Meeting.series_id == series["id"], Meeting.number == number)
+    )
+    assert status == "held"
+
+
+async def test_stale_or_junk_agenda_link_falls_back_to_the_next_meeting(client: AsyncClient, world: World) -> None:
+    series = await make_series(client, world)
+    url = f"{series_base(world)}{series['id']}/"
+    for value in (occurrence_at(1).replace("23:00", "22:00"), "not-a-time", "9999-12-31T23:59:59-23:59"):
+        page = await get(client, world, "member", f"{url}?agenda={value}")
+        assert page.status_code == 200, value
+        assert 'data-testid="series-error"' in page.text
+        assert 'data-testid="agenda"' in page.text
+
+
+async def test_list_pages(client: AsyncClient, world: World) -> None:
+    for n in range(3):
+        await make_series(client, world, name=f"Standup {n}")
+    first = await get(client, world, "member", f"{series_base(world)}?per_page=2")
+    assert first.status_code == 200
+    assert first.text.count('data-testid="series-row"') == 2
+    assert "sp-pagination" in first.text
+    second = await get(client, world, "member", f"{series_base(world)}?per_page=2&page=2")
+    assert second.text.count('data-testid="series-row"') == 1
+
 
 async def test_agenda_hides_issues_the_reader_may_not_see_and_closed_ones(
     client: AsyncClient, world: World, db_session: AsyncSession
@@ -418,11 +469,6 @@ async def test_agenda_hides_issues_the_reader_may_not_see_and_closed_ones(
 
     manager = await get(client, world, "manager", agenda_url)
     assert ref(world, private) in manager.text
-
-    # The partial says the same.
-    partial = await get(client, world, "member", f"{url}agenda/?occurrence_at={occurrence_at(1)}")
-    assert partial.status_code == 200
-    assert ref(world, topic) in partial.text and ref(world, private) not in partial.text
 
     # Closed: gone from the agenda.
     await close_issue(db_session, world, linked)

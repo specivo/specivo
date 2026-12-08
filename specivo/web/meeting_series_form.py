@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError as PydanticValidationError
 
+from specivo.core.constants import MAX_DB_INT
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import recipient_timezone
@@ -32,7 +33,8 @@ from specivo.schemas.meeting_series import (
     SeriesParticipantIn,
     SeriesRecurrence,
 )
-from specivo.web.meeting_form import MAX_DB_INT, FormError, Person, person_chip, posted_people
+from specivo.web.meeting_form import FormError, Person, person_chip, posted_people
+from specivo.web.meeting_series_view import WEEKDAYS
 
 if TYPE_CHECKING:
     from starlette.datastructures import FormData
@@ -40,7 +42,6 @@ if TYPE_CHECKING:
     from specivo.schemas.meeting_series import MeetingSeriesOut
 
 FREQS = ("daily", "weekly", "monthly", "yearly")
-WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 ENDS = ("never", "count", "until")
 _FIELD_OF = {"dtstart": "start_time", "recurrence": "recurrence", "occurrence_at": ""}
 
@@ -116,6 +117,11 @@ def _rule_fields(rule: SeriesRecurrence, zone: tzinfo) -> dict[str, Any]:
     }
 
 
+def hidden_people(out: MeetingSeriesOut) -> int:
+    """The series' participants the reader sees as "Someone": shown as a count, never posted; the service keeps them."""
+    return sum(1 for p in out.participants if p.user is not None and p.user.id is None)
+
+
 def form_from_series(out: MeetingSeriesOut) -> SeriesForm:
     """The form of an existing series: its start and ``until`` in its own zone."""
     zone = recipient_timezone(out.timezone)
@@ -133,7 +139,7 @@ def form_from_series(out: MeetingSeriesOut) -> SeriesForm:
         enabled=out.enabled,
         lock_version=str(out.lock_version),
         people=people,
-        hidden_people=len(out.participants) - len(people),
+        hidden_people=hidden_people(out),
         topics=[Topic(t.issue_ref, f"{t.issue_ref} {t.subject}") for t in out.topics],
         **_rule_fields(out.recurrence, zone),
     )
@@ -190,7 +196,7 @@ def read_form(data: FormData, hidden_people: int = 0) -> SeriesForm:
 
 
 def _int(value: str, name: str, message: str, *, low: int = 1, high: int = MAX_DB_INT) -> int:
-    if not value.lstrip("-").isdecimal() or len(value) > 10 or not low <= int(value) <= high:
+    if not value.removeprefix("-").isdecimal() or len(value) > 10 or not low <= int(value) <= high:
         raise FormError({name: message})
     return int(value)
 

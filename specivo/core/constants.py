@@ -336,3 +336,6 @@ MEETING_MEDIA_SUBDIR = "meeting-media"
 # Technical metadata of a meeting's recording, read with ffprobe (``services.media_probe``).
 MEDIA_PROBE_STATUSES: tuple[str, ...] = ("pending", "ok", "failed", "unavailable")
 MEDIA_PLAYABLE_VALUES: tuple[str, ...] = ("yes", "no", "unknown")
+
+#: The largest value an INTEGER column holds; a larger id in a form or URL names nothing.
+MAX_DB_INT = 2_147_483_647

@@ -27,8 +27,11 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
+from specivo.core.constants import MAX_DB_INT
+from specivo.core.exceptions import AppError
 from specivo.models.meeting_series import MeetingSeries
 from specivo.schemas.meeting_series import DEFAULT_WINDOW_DAYS, MAX_WINDOW_DAYS
+from specivo.services.meeting_pages import ONE_MICROSECOND
 from specivo.services.meeting_series_access import visible_series_clause
 from specivo.services.meeting_series_agenda import MeetingAgendaService
 from specivo.services.meeting_series_memory import Remembered, remembered
@@ -48,14 +51,9 @@ UPCOMING_OCCURRENCES = 8
 #: Past meetings the series page lists, the latest first.
 PAST_MEETINGS = 20
 #: Series the list page shows on one page.
-SERIES_PAGE = 50
-
 _series = MeetingSeriesService()
 _agenda = MeetingAgendaService()
 _meetings = MeetingService()
-_ONE_MICROSECOND = timedelta(microseconds=1)
-#: The largest id an integer column holds.
-MAX_DB_INT = 2_147_483_647
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +66,8 @@ class SeriesPage:
     past: list[Meeting]
     past_total: int
     speakers: list[Remembered]
+    #: The agenda asked for is not an occurrence (a stale link): the next occurrence's is shown instead.
+    agenda_missed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,10 +96,10 @@ class MeetingSeriesPageService:
         )
 
     async def list_page(
-        self, session: AsyncSession, project: Project, reader: User, now: datetime, offset: int = 0
+        self, session: AsyncSession, project: Project, reader: User, now: datetime, offset: int, limit: int
     ) -> tuple[list[MeetingSeriesOut], int]:
         """A page of the series *reader* may open, by name, with their next occurrence; and how many there are."""
-        rows, total = await _series.list_for_reader(session, project, reader, offset, SERIES_PAGE)
+        rows, total = await _series.list_for_reader(session, project, reader, offset, limit)
         return await _series.to_out(session, project, rows, reader, now), total
 
     async def upcoming(
@@ -127,15 +127,23 @@ class MeetingSeriesPageService:
     ) -> SeriesPage:
         """The series page of *series*, which *reader* may open; the agenda is of *agenda_at* or the next occurrence.
 
-        An *agenda_at* that is not an occurrence of the series is a 422 (``not_an_occurrence``).
+        An *agenda_at* that is not an occurrence of the series (an old link, a moved rule) falls back to
+        the next occurrence, with ``agenda_missed`` set so the page can say so.
         """
         out = (await _series.to_out(session, project, [series], reader, now))[0]
-        agenda = await self.agenda(session, project, series, reader, now, agenda_at)
+        missed = False
+        try:
+            agenda = await self.agenda(session, project, series, reader, now, agenda_at)
+        except AppError as exc:
+            if exc.code != "not_an_occurrence":
+                raise
+            missed = True
+            agenda = await self.agenda(session, project, series, reader, now)
         past, past_total = await _meetings.list_for_reader(
             session,
             project,
             reader,
-            MeetingFilters(series_id=series.id, date_to=now - _ONE_MICROSECOND),
+            MeetingFilters(series_id=series.id, date_to=now - ONE_MICROSECOND),
             0,
             PAST_MEETINGS,
         )
@@ -146,6 +154,7 @@ class MeetingSeriesPageService:
             past=past,
             past_total=past_total,
             speakers=await remembered(session, series, reader),
+            agenda_missed=missed,
         )
 
     async def agenda(
@@ -180,7 +189,7 @@ class MeetingSeriesPageService:
             session,
             project,
             reader,
-            MeetingFilters(series_id=series.id, date_to=meeting.starts_at - _ONE_MICROSECOND),
+            MeetingFilters(series_id=series.id, date_to=meeting.starts_at - ONE_MICROSECOND),
             0,
             1,
         )
@@ -188,7 +197,7 @@ class MeetingSeriesPageService:
             session,
             project,
             reader,
-            MeetingFilters(series_id=series.id, date_from=meeting.starts_at + _ONE_MICROSECOND, ascending=True),
+            MeetingFilters(series_id=series.id, date_from=meeting.starts_at + ONE_MICROSECOND, ascending=True),
             0,
             1,
         )

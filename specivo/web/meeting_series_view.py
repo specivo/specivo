@@ -23,21 +23,22 @@ from specivo.core.i18n import gettext as _
 from specivo.web.meeting_view import When, date_tile_at, when_at
 
 if TYPE_CHECKING:
-    from specivo.schemas.meeting_series import MeetingSeriesOut, OccurrenceOut
+    from specivo.schemas.meeting_series import AgendaOut, MeetingSeriesOut, OccurrenceOut
 
-_WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+#: The weekday codes of a rule, Monday first.
+WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 
 
 def _day_name(code: str) -> str:
     """The weekday of a ``byday`` token (``MO``, ``2TU``, ``-1FR``) in the reader's language."""
     day = code[-2:]
-    if day not in _WEEKDAYS:
+    if day not in WEEKDAYS:
         return code
     try:
         names = get_day_names("wide", locale=get_locale())
     except Exception:  # noqa: BLE001
         names = get_day_names("wide", locale="en")
-    return str(names[_WEEKDAYS.index(day)])
+    return str(names[WEEKDAYS.index(day)])
 
 
 def _ordinal(position: int) -> str:
@@ -170,3 +171,23 @@ def occurrence_rows(items: list[OccurrenceOut], series_zone: str, reader_zone: s
             )
         )
     return rows
+
+
+def agenda_when(agenda: AgendaOut | None, series_zone: str, reader_zone: str | None) -> When | None:
+    """The time of the occurrence an agenda is for, in the reader's zone with the series' own beside it."""
+    if agenda is None or agenda.occurrence_at is None:
+        return None
+    return when_at(agenda.occurrence_at, None, series_zone, reader_zone)
+
+
+def occurrence_param(raw: str) -> datetime | None:
+    """An occurrence as a link or form gives it (ISO 8601, ``Z`` allowed); None for "", ValueError for junk.
+
+    Only years 1970 to 2200 are read, so the zone arithmetic after it cannot overflow.
+    """
+    if not raw:
+        return None
+    value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    if not 1970 <= value.year <= 2200:
+        raise ValueError(raw)
+    return value

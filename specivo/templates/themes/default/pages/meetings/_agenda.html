@@ -6,6 +6,7 @@
   agenda          AgendaOut, or None (the series has no next meeting)
   agenda_when     the occurrence's time for the reader (meeting_view.When), or None
   agenda_heading  show the "Agenda for <day>" heading (the series page)
+  agenda_notes    show the meeting's own agenda text (default true; the meeting page shows it itself)
 #}
 {% from "pages/meetings/_macros.html" import time_range %}
 {% macro issue_item(item, testid) %}
@@ -22,7 +23,7 @@
   {% if agenda_heading and agenda_when %}
   <p class="sp-agenda-for" data-testid="agenda-for">{% trans %}For the meeting of{% endtrans %} <strong>{{ agenda_when.day }}</strong> {{ time_range(agenda_when, "agenda-when") }}</p>
   {% endif %}
-  {% set empty = not agenda.standing_topics and not agenda.action_items and not agenda.previous_meeting_issues and not agenda.agenda_text %}
+  {% set empty = not agenda.standing_topics and not agenda.action_items and not agenda.previous_meeting_issues and not (agenda.agenda_text and agenda_notes | default(true)) %}
   {% if empty %}
   <p class="sp-meeting-none" data-testid="agenda-empty">{% trans %}Nothing on the agenda yet. Standing topics, open action items and the open issues of the previous meeting appear here.{% endtrans %}</p>
   {% endif %}
@@ -55,7 +56,7 @@
   </ul>
   {% endif %}
 
-  {% if agenda.agenda_text %}
+  {% if agenda.agenda_text and agenda_notes | default(true) %}
   <h3 class="sp-agenda-title">{% trans %}Notes{% endtrans %}</h3>
   <div class="wiki-content sp-meeting-agenda-view" data-testid="agenda-text">{{ agenda.agenda_text | markdown }}</div>
   {% endif %}

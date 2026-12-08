@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError as PydanticValidationError
 
+from specivo.core.constants import MAX_DB_INT
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import recipient_timezone
@@ -43,8 +44,6 @@ _FIELD_OF = {
     "fixed_version_id": "fixed_version_id",
     "sprint_id": "sprint_id",
 }
-#: The largest id an integer column holds; a larger number in a form or URL names nothing.
-MAX_DB_INT = 2_147_483_647
 _KINDS = ("u", "x", "n")
 _ROLES = ("organizer", "attendee")
 

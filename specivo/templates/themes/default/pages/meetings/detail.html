@@ -98,7 +98,7 @@
     {% if series_agenda %}
     <section class="sp-meeting-series-agenda" aria-labelledby="sp-meeting-agenda-title" data-testid="meeting-series-agenda">
       <h2 id="sp-meeting-agenda-title" class="sp-meeting-panel-title">{% trans %}Agenda{% endtrans %}</h2>
-      {% with agenda = series_agenda, agenda_when = none, agenda_heading = false %}
+      {% with agenda = series_agenda, agenda_when = none, agenda_heading = false, agenda_notes = false %}
       {% include "pages/meetings/_agenda.html" %}
       {% endwith %}
     </section>
