@@ -31,9 +31,11 @@ transcript, and no ``ATTENDEE``: participants' addresses are not exported.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
-from zoneinfo import ZoneInfo
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from icalendar import Event
 
@@ -42,13 +44,14 @@ from specivo.models.meeting import Meeting
 from specivo.models.meeting_series import MeetingSeries
 from specivo.services import meeting_series_rule
 from specivo.services.calendar_meetings import (
+    Taken,
     occurrences,
     scope_meetings,
     scope_series,
     series_url,
     taken_occurrences,
 )
-from specivo.services.calendar_model import CalendarQuery
+from specivo.services.calendar_model import MAX_ITEMS, CalendarQuery
 from specivo.services.entity_link_types import meeting_url
 from specivo.services.ics_rrule import export_rule
 from specivo.services.ics_service import FeedContext, clean_text, describe, new_event
@@ -74,9 +77,14 @@ class _Feed:
 async def meeting_events(query: CalendarQuery, ctx: FeedContext) -> list[_Dated]:
     """The events of the meetings and series of *query*'s scope (see the module docstring)."""
     listed = await scope_meetings(query, ctx.since, ctx.until)
+    if len(listed) > MAX_ITEMS:
+        logger.warning(
+            "Calendar feed of user %s: more meetings than the feed holds; the latest are left out", ctx.owner.id
+        )
     feed = _Feed(ctx, query.window.zone, {meeting.id: (meeting, key) for meeting, key in listed})
     series_rows = await scope_series(query)
-    taken = await taken_occurrences(query, [series.id for series, _key in series_rows], ctx.since, ctx.until)
+    # Every taken occurrence from the window's start on: the rule's end is capped at the window's (below).
+    taken = await taken_occurrences(query, [series.id for series, _key in series_rows], ctx.since, None)
     out: list[_Dated] = []
     for series, key in series_rows:
         out += _series_events(feed, series, key, taken.get(series.id, {}))
@@ -123,7 +131,7 @@ def _differs(meeting: Meeting, series: MeetingSeries, at: datetime) -> bool:
 
 
 def _sort_taken(
-    feed: _Feed, series: MeetingSeries, taken: dict[datetime, int], on_rule: set[datetime]
+    feed: _Feed, series: MeetingSeries, taken: dict[datetime, Taken], on_rule: set[datetime]
 ) -> tuple[set[datetime], list[tuple[datetime, Meeting]]]:
     """The occurrences on the rule that have a meeting: those to exclude, and the meetings that override theirs.
 
@@ -132,9 +140,10 @@ def _sort_taken(
     """
     excluded: set[datetime] = set()
     overrides: list[tuple[datetime, Meeting]] = []
-    for at, meeting_id in taken.items():
+    for at, row in taken.items():
         if at not in on_rule:
             continue
+        meeting_id = row.meeting_id
         found = feed.meetings.get(meeting_id)
         if found is None:
             excluded.add(at)  # cancelled, hidden from the owner, out of scope, or moved out of the window
@@ -145,7 +154,7 @@ def _sort_taken(
     return excluded, overrides
 
 
-def _series_events(feed: _Feed, series: MeetingSeries, key: str, taken: dict[datetime, int]) -> list[_Dated]:
+def _series_events(feed: _Feed, series: MeetingSeries, key: str, taken: dict[datetime, Taken]) -> list[_Dated]:
     """The recurring event of *series* with its overrides; single events when RRULE cannot say the rule."""
     ctx = feed.ctx
     on_rule = set(occurrences(series, ctx.since, ctx.until))
@@ -153,35 +162,57 @@ def _series_events(feed: _Feed, series: MeetingSeries, key: str, taken: dict[dat
     try:
         spec = meeting_series_rule.build_spec(series)
         export = export_rule(spec, ctx.since, ctx.until, taken=excluded, all_day=False)
-    except ValueError:  # UnsupportedRuleError, or a stored rule the engine refuses
+        zone = ZoneInfo(series.timezone)
+    except ValueError, ZoneInfoNotFoundError:  # UnsupportedRuleError, or a stored rule or zone that fails
         logger.warning("Calendar feed: meeting series %s is written as single events", series.id)
         return _single_events(feed, series, key, sorted(on_rule - excluded - {at for at, _m in overrides}), overrides)
     if export is None:
-        return [(feed.day(m.starts_at), _override(ctx, series, key, at, m)) for at, m in overrides]
+        return [(feed.day(m.starts_at), _override(ctx, series, key, at, m, zone)) for at, m in overrides]
     first, exdates = export.local_times()
-    event = _series_event(series, key, ctx.uid("meeting-series", series.id))
+    event = _series_event(series, key, ctx.uid("meeting-series", series.id), taken.values())
     event.add("dtstart", first)
-    event.add("dtend", first + timedelta(minutes=series.duration_minutes))
-    event.add("rrule", export.rrule)
+    event.add("dtend", (export.first + timedelta(minutes=series.duration_minutes)).astimezone(zone))
+    event.add("rrule", _capped(export.rrule, max(on_rule, default=export.first)))
     if exdates:
         event.add("exdate", list(exdates))
     out: list[_Dated] = [(feed.day(export.first), event)]
-    out += [(feed.day(m.starts_at), _override(ctx, series, key, at, m)) for at, m in overrides]
+    out += [(feed.day(m.starts_at), _override(ctx, series, key, at, m, zone)) for at, m in overrides]
     return out
 
 
-def _series_event(series: MeetingSeries, key: str, uid: str) -> Event:
-    event = new_event(uid, f"{key} {series.title}", series.updated_at, series.lock_version)
+def _capped(rrule: dict[str, list[Any]], last: datetime) -> dict[str, list[Any]]:
+    """*rrule* ending at *last* (the last occurrence in the feed's window) at the latest.
+
+    Exceptions are only known inside the window; an open rule would show a cancelled or hidden occurrence
+    beyond it again. The window moves with every read, so the series goes on as time passes.
+    """
+    ends = rrule.get("UNTIL")
+    if ends and ends[0] <= last:
+        return rrule
+    return {**rrule, "UNTIL": [last.astimezone(UTC)]}
+
+
+def _series_event(series: MeetingSeries, key: str, uid: str, taken: Iterable[Taken] = ()) -> Event:
+    """An event of *series*; its sequence and stamp also follow the meetings that hold its occurrences.
+
+    So a cancelled or prepared occurrence (a new ``EXDATE`` or override) is a change a client takes.
+    """
+    rows = list(taken)
+    sequence = max([series.lock_version or 0, *(row.lock_version or 0 for row in rows)])
+    stamps = [stamp for stamp in (series.updated_at, *(row.updated_at for row in rows)) if stamp is not None]
+    event = new_event(uid, f"{key} {series.title}", max(stamps) if stamps else None, sequence)
     _location(event, series.location)
     _link(event, series_url(key, series.id))
     return event
 
 
-def _override(ctx: FeedContext, series: MeetingSeries, key: str, at: datetime, meeting: Meeting) -> Event:
+def _override(
+    ctx: FeedContext, series: MeetingSeries, key: str, at: datetime, meeting: Meeting, zone: ZoneInfo
+) -> Event:
     """The occurrence *at* of the series event, replaced by its meeting's own time, title and location."""
     sequence = max(series.lock_version or 0, meeting.lock_version or 0)
     event = new_event(ctx.uid("meeting-series", series.id), f"{key} {meeting.title}", meeting.updated_at, sequence)
-    event.add("recurrence-id", at.astimezone(ZoneInfo(series.timezone)))
+    event.add("recurrence-id", at.astimezone(zone))
     event.add("dtstart", meeting.starts_at.astimezone(UTC))
     if meeting.ends_at is not None:
         event.add("dtend", meeting.ends_at.astimezone(UTC))

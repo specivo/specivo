@@ -35,14 +35,17 @@ from __future__ import annotations
 import heapq
 import logging
 from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import ClassVar
+from typing import Any, ClassVar
+from zoneinfo import ZoneInfoNotFoundError
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.models.meeting import STATUS_CANCELLED, Meeting, MeetingParticipant
+from specivo.models.meeting import STATUS_CANCELLED, VISIBILITY_PARTICIPANTS, Meeting, MeetingParticipant
 from specivo.models.meeting_series import MeetingSeries, MeetingSeriesParticipant
 from specivo.models.project import Project
 from specivo.services import meeting_series_rule
@@ -67,6 +70,20 @@ def _person_id(query: CalendarQuery) -> int | None:
     if query.scope.project is None:
         return query.scope.subject_id
     return query.assignee_id
+
+
+def _own_restricted(
+    query: CalendarQuery, visibility: Any, author_id: Any, takes_part: Callable[[int], ColumnElement[bool]]
+) -> ColumnElement[bool] | None:
+    """For a read that leaves the instance (a feed): restricted rows only when the reader takes part or wrote them.
+
+    Administrators open every restricted meeting, but a feed URL is handed to another calendar service; there
+    an administrator's feed carries only the restricted meetings they are in, like anyone's.
+    """
+    if not query.own_restricted_only:
+        return None
+    reader = query.reader.id
+    return or_(visibility != VISIBILITY_PARTICIPANTS, author_id.is_not_distinct_from(reader), takes_part(reader))
 
 
 def _takes_part(user_id: int) -> ColumnElement[bool]:
@@ -100,6 +117,9 @@ async def scope_meetings(query: CalendarQuery, start: datetime, end: datetime) -
     person = _person_id(query)
     if person is not None:
         stmt = stmt.where(_takes_part(person))
+    own = _own_restricted(query, Meeting.visibility, Meeting.author_id, _takes_part)
+    if own is not None:
+        stmt = stmt.where(own)
     stmt = stmt.order_by(Meeting.starts_at, Meeting.id).limit(MAX_ITEMS + 1)
     return [(meeting, key) for meeting, key in (await query.session.execute(stmt)).all()]
 
@@ -116,28 +136,40 @@ async def scope_series(query: CalendarQuery) -> list[tuple[MeetingSeries, str]]:
     person = _person_id(query)
     if person is not None:
         stmt = stmt.where(_takes_part_in_series(person))
+    own = _own_restricted(query, MeetingSeries.visibility, MeetingSeries.author_id, _takes_part_in_series)
+    if own is not None:
+        stmt = stmt.where(own)
     return [(series, key) for series, key in (await query.session.execute(stmt.order_by(MeetingSeries.id))).all()]
 
 
+@dataclass(frozen=True, slots=True)
+class Taken:
+    """A meeting row that holds an occurrence: its id and its last change (for a feed's sequence), nothing more."""
+
+    meeting_id: int
+    lock_version: int
+    updated_at: datetime | None
+
+
 async def taken_occurrences(
-    query: CalendarQuery, series_ids: list[int], start: datetime, end: datetime
-) -> dict[int, dict[datetime, int]]:
-    """The occurrences in ``[start, end]`` that have a meeting row, by series: occurrence -> meeting id.
+    query: CalendarQuery, series_ids: list[int], start: datetime, end: datetime | None
+) -> dict[int, dict[datetime, Taken]]:
+    """The occurrences from *start* (to *end*, inclusive, when given) that have a meeting row, by series.
 
     Every row counts, also one the reader may not open or a cancelled one:
-    such an occurrence is no longer virtual. Only ids leave this function.
+    such an occurrence is no longer virtual. Only ids and versions leave
+    this function, never a meeting's content.
     """
     if not series_ids:
         return {}
-    rows = await query.session.execute(
-        select(Meeting.series_id, Meeting.occurrence_at, Meeting.id).where(
-            Meeting.series_id.in_(series_ids), Meeting.occurrence_at.between(start, end)
-        )
-    )
-    out: dict[int, dict[datetime, int]] = defaultdict(dict)
-    for series_id, at, meeting_id in rows.all():
+    stmt = select(Meeting.series_id, Meeting.occurrence_at, Meeting.id, Meeting.lock_version, Meeting.updated_at)
+    stmt = stmt.where(Meeting.series_id.in_(series_ids), Meeting.occurrence_at >= start)
+    if end is not None:
+        stmt = stmt.where(Meeting.occurrence_at <= end)
+    out: dict[int, dict[datetime, Taken]] = defaultdict(dict)
+    for series_id, at, meeting_id, lock_version, updated_at in (await query.session.execute(stmt)).all():
         if series_id is not None and at is not None:
-            out[series_id][at.astimezone(UTC)] = meeting_id
+            out[series_id][at.astimezone(UTC)] = Taken(meeting_id, lock_version, updated_at)
     return out
 
 
@@ -145,7 +177,7 @@ def occurrences(series: MeetingSeries, start: datetime, end: datetime) -> list[d
     """The rule's occurrences of *series* in ``[start, end]`` (UTC); none for a rule the engine refuses."""
     try:
         return meeting_series_rule.expand(series, start, end)
-    except ValueError:
+    except ValueError, ZoneInfoNotFoundError:
         # A stored rule that no longer expands shows nothing rather than breaking every calendar of the reader.
         logger.warning("Calendar: meeting series %s has a rule that cannot be expanded", series.id)
         return []

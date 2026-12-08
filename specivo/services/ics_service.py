@@ -388,7 +388,10 @@ async def _events(session: AsyncSession, scope: CalendarScope, ctx: FeedContext)
         items = result.items
         ctx.assignees.update(await _assignee_names(session, items))
         out += _item_events(items, ctx, frame.zone)
-    query = CalendarQuery(session=session, reader=ctx.owner, scope=resolved, window=frame, kinds=kinds)
+    # A feed leaves the instance: restricted meetings only when the owner is in them (administrators too).
+    query = CalendarQuery(
+        session=session, reader=ctx.owner, scope=resolved, window=frame, kinds=kinds, own_restricted_only=True
+    )
     for name in sorted(ctx.options.kinds):
         source = _FEED_KINDS[name].source
         if source is not None:

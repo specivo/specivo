@@ -274,6 +274,9 @@ class CalendarQuery:
     #: A project scope narrowed to one person's work: issues assigned to them and patterns whose
     #: template assigns them (versions and sprints stay: they are the project's dates). None: everyone.
     assignee_id: int | None = None
+    #: A read that leaves the instance (an ICS feed): restricted meetings only when the reader takes part
+    #: in them or wrote them, administrators included.
+    own_restricted_only: bool = False
 
 
 class CalendarProvider(Protocol):

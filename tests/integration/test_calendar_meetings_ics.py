@@ -268,3 +268,33 @@ async def test_a_meeting_of_the_series_off_its_rule_is_a_single_event(
     assert found[uid("meeting", held["id"])].decoded("dtstart") == datetime(2026, 12, 7, 3, 0, tzinfo=UTC)
     master = found[uid("meeting-series", planned["id"])]
     assert master.decoded("dtstart").astimezone(ZoneInfo("Asia/Bangkok")).weekday() == 1
+
+
+async def test_a_cancellation_beyond_the_feed_window_never_shows_the_occurrence(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    # The feed reads a year ahead; the rule ends at the window's last occurrence, so an occurrence the
+    # feed knows nothing about (here a cancelled one 400 days out) is not shown by an open-ended rule.
+    planned = await series(client, world)
+    far = datetime(2028, 1, 10, 3, 0, tzinfo=UTC)
+    await materialise(client, world, planned["id"], f"{far:%Y-%m-%dT%H:%M:%SZ}", cancel=True)
+
+    _text, cal = await _feed(db_session, client, world, "participant")
+    start = datetime(2026, 11, 30, 3, 0, tzinfo=UTC)
+    got = instants(cal, uid("meeting-series", planned["id"]), start, start + timedelta(days=800))
+    assert far not in got
+    assert got[-1] < datetime(2027, 12, 3, 0, 0, tzinfo=UTC) <= got[-1] + timedelta(weeks=1)
+    master = by_uid(cal)[uid("meeting-series", planned["id"])]
+    assert master.get("rrule")["UNTIL"][0] == got[-1]
+
+
+async def test_a_changed_occurrence_raises_the_series_sequence(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    planned = await series(client, world)
+    _text, cal = await _feed(db_session, client, world, "participant")
+    before = int(by_uid(cal)[uid("meeting-series", planned["id"])].get("sequence", 0))
+    made = await materialise(client, world, planned["id"], "2026-12-14T03:00:00Z")
+    await patch_meeting(client, world, made, location="Room 9")
+    _text, cal = await _feed(db_session, client, world, "participant")
+    assert int(by_uid(cal)[uid("meeting-series", planned["id"])].get("sequence", 0)) > before

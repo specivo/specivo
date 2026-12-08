@@ -131,3 +131,21 @@ async def test_switching_the_module_off_hides_the_projects_meetings_everywhere(
     for surface, text in (await _surfaces(client, db_session, world, "participant")).items():
         assert "Quarterly review" not in text, surface
         assert "Morning standup" not in text, surface
+
+
+async def test_an_administrators_feed_carries_only_the_restricted_meetings_they_are_in(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    # A feed URL is handed to another calendar service: the administrator reads restricted meetings in
+    # Specivo, but their feed holds only those they take part in or wrote, like anyone's.
+    await _restricted(client, world)
+    key = world.project.key
+    admin = await _surfaces(client, db_session, world, "admin")
+    assert MEETING_TITLE in admin[f"agenda project:{key}"] and SERIES_TITLE in admin[f"agenda project:{key}"]
+    for surface in ("my feed", "project feed"):
+        assert MEETING_TITLE not in admin[surface], surface
+        assert SERIES_TITLE not in admin[surface], surface
+    # The manager wrote both without taking part: the author's feed keeps them.
+    _feed, token = await make_feed(db_session, world.user("manager"), project=key, name="author feed")
+    text = (await fetch(client, token)).text
+    assert MEETING_TITLE in text and SERIES_TITLE in text

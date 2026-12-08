@@ -1,5 +1,8 @@
 """Migration 0129 adds ``meetings`` to the feeds that listed every kind, and its downgrade takes it away.
 
+A feed that lists only meetings keeps that list on downgrade: an empty list
+would read as every kind.
+
 The revision's own ``upgrade`` and ``downgrade`` run inside the test's
 transaction (an Alembic ``Operations`` context on its connection), over feeds
 stored with different kinds; the rollback undoes them.
@@ -46,7 +49,9 @@ async def _run(db: AsyncSession, step: str) -> None:
     db.expire_all()
 
 
-async def test_feeds_listing_every_old_kind_gain_meetings_and_lose_them_on_downgrade(db_session: AsyncSession) -> None:
+async def test_feeds_listing_every_old_kind_gain_meetings_and_a_meetings_only_feed_never_widens(
+    db_session: AsyncSession,
+) -> None:
     owner = UserFactory.build(login="mig0129_owner", status="active")
     db_session.add(owner)
     await db_session.flush()
@@ -67,7 +72,7 @@ async def test_feeds_listing_every_old_kind_gain_meetings_and_lose_them_on_downg
     await db_session.commit()
 
     async def kinds() -> dict[str, list[str]]:
-        rows = (await db_session.execute(select(CalendarFeed.id, CalendarFeed.options))).tuples()
+        rows = (await db_session.execute(select(CalendarFeed.id, CalendarFeed.options))).all()
         by_id = {feed_id: options["kinds"] for feed_id, options in rows}
         return {name: by_id[feed_id] for name, feed_id in ids.items()}
 
@@ -82,4 +87,6 @@ async def test_feeds_listing_every_old_kind_gain_meetings_and_lose_them_on_downg
 
     await _run(db_session, "downgrade")
     before = await kinds()
-    assert before["all"] == OLD_ALL and before["some"] == ["issues", "sprints"] and before["only_meetings"] == []
+    assert (
+        before["all"] == OLD_ALL and before["some"] == ["issues", "sprints"] and before["only_meetings"] == ["meetings"]
+    )

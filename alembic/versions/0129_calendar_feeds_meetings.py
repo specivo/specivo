@@ -10,8 +10,10 @@ offered then (``issues``, ``versions``, ``sprints``, ``recurring``) meant
 "everything", so the upgrade adds ``meetings`` to it. A feed that left a kind
 out keeps exactly its choice.
 
-The downgrade removes ``meetings`` from every feed's kinds; a feed that
-listed only meetings then lists none and stays empty until edited.
+The downgrade removes ``meetings`` from the feeds that list other kinds too.
+A feed that lists only meetings keeps its list: the older code drops a kind
+it does not know, and a stored list of unknown kinds gives an empty feed. An
+empty list would mean "every kind" and widen the feed instead.
 """
 
 from __future__ import annotations
@@ -47,6 +49,8 @@ def downgrade() -> None:
         """
         UPDATE calendar_feeds
         SET options = jsonb_set(options, '{kinds}', (options->'kinds') - 'meetings')
-        WHERE jsonb_typeof(options->'kinds') = 'array' AND options->'kinds' @> '["meetings"]'::jsonb
+        WHERE jsonb_typeof(options->'kinds') = 'array'
+          AND options->'kinds' @> '["meetings"]'::jsonb
+          AND jsonb_array_length(options->'kinds') > 1
         """
     )
