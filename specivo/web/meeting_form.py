@@ -92,7 +92,7 @@ def blank_form(zone: str) -> MeetingForm:
     return MeetingForm(timezone=zone)
 
 
-def _person(participant: ParticipantOut) -> Person | None:
+def person_chip(participant: ParticipantOut) -> Person | None:
     if participant.external is not None:
         return Person(
             f"x:{participant.role}:{participant.external.id}", participant.external.name, participant.role, "x"
@@ -107,7 +107,7 @@ def form_from_meeting(meeting: Meeting, participants: list[ParticipantOut]) -> M
     """The form of an existing meeting: its date and times in its own zone."""
     zone = recipient_timezone(meeting.timezone)
     starts = meeting.starts_at.astimezone(zone)
-    people = [p for p in (_person(x) for x in participants) if p is not None]
+    people = [p for p in (person_chip(x) for x in participants) if p is not None]
     return MeetingForm(
         title=meeting.title,
         date=starts.date().isoformat(),
@@ -139,7 +139,7 @@ def _person_of(token: str, label: str) -> Person | None:
     return Person(token, label.strip() or value, role, kind)
 
 
-def _people(data: FormData) -> list[Person]:
+def posted_people(data: FormData) -> list[Person]:
     tokens = [t for t in data.getlist("participant") if isinstance(t, str)]
     labels = [t for t in data.getlist("participant_label") if isinstance(t, str)]
     labels += [""] * (len(tokens) - len(labels))
@@ -163,7 +163,7 @@ def read_form(data: FormData, hidden_people: int = 0) -> MeetingForm:
         sprint_id=_text(data, "sprint_id"),
         agenda=agenda if isinstance(agenda, str) else "",
         lock_version=_text(data, "lock_version"),
-        people=_people(data),
+        people=posted_people(data),
         hidden_people=hidden_people,
     )
 

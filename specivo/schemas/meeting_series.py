@@ -195,6 +195,7 @@ class TopicOut(BaseModel):
     issue_ref: str
     subject: str
     url: str
+    status: str = Field(default="", description="The issue's status name")
     closed: bool
 
 
@@ -246,6 +247,7 @@ class AgendaIssueOut(BaseModel):
     issue_ref: str
     subject: str
     url: str
+    status: str = Field(default="", description="The issue's status name")
 
 
 class AgendaActionItemOut(BaseModel):

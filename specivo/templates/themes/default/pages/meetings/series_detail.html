@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+{% from "pages/meetings/_macros.html" import status_badge, transcript_badge, restricted_badge, time_range %}
+
+{% block title %}{{ out.name }} - {% trans %}Meeting series{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% set meetings_url = base ~ "/projects/" ~ project.key ~ "/meetings/" %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Meetings"), "url": meetings_url},
+  {"label": _("Series"), "url": base ~ "/projects/" ~ project.key ~ "/meeting-series/"},
+  {"label": out.name}
+]) }}
+
+<header class="page-header sp-meeting-head" data-testid="series-header">
+  <div class="sp-meeting-head-main">
+    <h1 class="sp-meeting-title">{{ out.name }}</h1>
+    <p class="sp-series-rule-line" data-testid="series-rule">{{ rule }}</p>
+    <div class="sp-meeting-head-badges">
+      {% if not out.enabled %}<span class="sp-meeting-badge sp-meeting-badge-held" data-testid="series-paused">{% trans %}Paused{% endtrans %}</span>{% endif %}
+      {{ restricted_badge(out.visibility) }}
+    </div>
+  </div>
+  <div class="page-header-actions">
+    <a class="sp-btn sp-btn-ghost" href="{{ meetings_url }}?series={{ out.id }}" data-testid="series-all-meetings">{% trans %}All its meetings{% endtrans %}</a>
+    {% if can_manage %}<a class="sp-btn sp-btn-ghost" href="{{ series_url | prefixed }}edit/" data-testid="series-edit">{% trans %}Edit{% endtrans %}</a>{% endif %}
+  </div>
+</header>
+
+{% if notice == "created" %}<div class="flash flash-success" role="status">{% trans %}Series created.{% endtrans %}</div>
+{% elif notice == "saved" %}<div class="flash flash-success" role="status">{% trans %}Changes saved.{% endtrans %}</div>
+{% elif notice == "cancelled" %}<div class="flash flash-success" role="status" data-testid="series-notice-cancelled">{% trans %}The meeting is cancelled.{% endtrans %}</div>
+{% elif notice == "forgotten" %}<div class="flash flash-success" role="status">{% trans %}The speaker is forgotten. The next import asks who it is.{% endtrans %}</div>{% endif %}
+{% if error == "disabled" %}<div class="flash flash-error" role="alert" data-testid="series-error">{% trans %}The series is paused. Make it active to prepare a meeting.{% endtrans %}</div>
+{% elif error == "occurrence" %}<div class="flash flash-error" role="alert" data-testid="series-error">{% trans %}The series has no meeting at that time any more. Choose one from the list.{% endtrans %}</div>{% endif %}
+
+<div class="sp-meeting-layout">
+  <div class="sp-meeting-main">
+    <section class="sp-meeting-section" aria-labelledby="sp-series-next">
+      <h2 id="sp-series-next" class="sp-meeting-section-title">{% trans %}Next meetings{% endtrans %}</h2>
+      <p class="sp-meeting-lead">{% trans zone=zone %}In your time zone, %(zone)s.{% endtrans %}{% if zone != out.timezone %} {% trans zone=out.timezone %}The series' own time is in brackets (%(zone)s).{% endtrans %}{% endif %}</p>
+      {% if occurrences %}
+      <ol class="sp-meeting-list" data-testid="series-occurrences">
+        {% for row in occurrences %}
+        <li class="sp-meeting-row sp-occurrence-row{% if row.cancelled %} sp-meeting-row-cancelled{% endif %}{% if row.at == agenda_at %} sp-occurrence-current{% endif %}" data-testid="series-occurrence" data-at="{{ row.at }}">
+          <span class="sp-meeting-tile" aria-hidden="true"><span class="sp-meeting-tile-day">{{ row.tile[0] }}</span><span class="sp-meeting-tile-month">{{ row.tile[1] }}</span></span>
+          <div class="sp-meeting-row-main">
+            {% if row.meeting_number %}
+            <a class="sp-meeting-row-title" href="{{ meetings_url }}{{ row.meeting_number }}/" data-testid="occurrence-meeting">{{ row.when.day }}</a>
+            {% else %}
+            <span class="sp-meeting-row-title">{{ row.when.day }}</span>
+            {% endif %}
+            <div class="sp-meeting-row-meta">{{ time_range(row.when, "occurrence-when") }}</div>
+          </div>
+          <div class="sp-occurrence-actions">
+            {% if row.cancelled %}{{ status_badge("cancelled") }}
+            {% elif row.status and not row.hidden %}{{ status_badge(row.status) }}{% endif %}
+            {% if row.hidden %}<span class="sp-meeting-none" data-testid="occurrence-hidden">{% trans %}Prepared{% endtrans %}</span>{% endif %}
+            {% if not row.cancelled and not row.hidden and row.at != agenda_at %}
+            <a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ series_url | prefixed }}?agenda={{ row.at | urlencode }}#sp-series-agenda" data-testid="occurrence-agenda">{% trans %}Agenda{% endtrans %}</a>
+            {% endif %}
+            {% if can_manage and row.can_prepare %}
+            <form method="post" action="{{ series_url | prefixed }}occurrences/" class="sp-occurrence-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="occurrence_at" value="{{ row.at }}">
+              <button type="submit" name="action" value="prepare" class="sp-btn sp-btn-sm sp-btn-primary" data-testid="occurrence-prepare">{% if row.meeting_number %}{% trans %}Open{% endtrans %}{% else %}{% trans %}Prepare{% endtrans %}{% endif %}<span class="sp-visually-hidden"> {{ row.when.day }}</span></button>
+              {% if row.can_cancel %}
+              <button type="submit" name="action" value="cancel" class="sp-btn sp-btn-sm sp-btn-ghost sp-occurrence-cancel" data-testid="occurrence-cancel" data-confirm="{% trans day=row.when.day %}Cancel the meeting of %(day)s?{% endtrans %}">{% trans %}Cancel this one{% endtrans %}<span class="sp-visually-hidden"> {{ row.when.day }}</span></button>
+              {% endif %}
+            </form>
+            {% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% elif not out.enabled %}
+      <p class="sp-meeting-none">{% trans %}The series is paused, so it has no next meetings.{% endtrans %}</p>
+      {% else %}
+      <p class="sp-meeting-none" data-testid="series-no-occurrences">{% trans %}No meetings within the next year.{% endtrans %}</p>
+      {% endif %}
+    </section>
+
+    <section class="sp-meeting-section sp-series-agenda" id="sp-series-agenda" aria-labelledby="sp-series-agenda-title">
+      <h2 id="sp-series-agenda-title" class="sp-meeting-section-title">{% trans %}Agenda{% endtrans %}</h2>
+      {% set agenda_heading = true %}
+      {% include "pages/meetings/_agenda.html" %}
+    </section>
+
+    <section class="sp-meeting-section" aria-labelledby="sp-series-past">
+      <h2 id="sp-series-past" class="sp-meeting-section-title">{% trans %}Past meetings{% endtrans %} <span class="sp-meeting-count">{{ past_total }}</span></h2>
+      {% if past %}
+      <ol class="sp-meeting-list" data-testid="series-past">
+        {% for row in past %}
+        {% set m = row.meeting %}
+        <li class="sp-meeting-row sp-series-past-row{% if m.status == 'cancelled' %} sp-meeting-row-cancelled{% endif %}" data-testid="series-past-meeting" data-number="{{ m.number }}">
+          <div class="sp-meeting-row-main">
+            <a class="sp-meeting-row-title" href="{{ meetings_url }}{{ m.number }}/">{{ m.title }}</a>
+            <div class="sp-meeting-row-meta"><span class="sp-meeting-day">{{ row.when.day }}</span> {{ time_range(row.when, "past-when") }}</div>
+          </div>
+          <div class="sp-meeting-row-badges">
+            {% if m.status != "scheduled" %}{{ status_badge(m.status) }}{% endif %}
+            {% if m.transcript_status == "none" %}<span class="sp-meeting-badge sp-meeting-badge-held" data-testid="meeting-transcript" data-status="none">{% trans %}No transcript{% endtrans %}</span>{% else %}{{ transcript_badge(m.transcript_status) }}{% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% if past_total > past | length %}<p class="sp-meeting-more"><a href="{{ meetings_url }}?series={{ out.id }}">{% trans total=past_total %}All %(total)s past meetings{% endtrans %}</a></p>{% endif %}
+      {% else %}
+      <p class="sp-meeting-none">{% trans %}No past meetings yet.{% endtrans %}</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <aside class="sp-meeting-aside" aria-label="{{ _('Series details') }}" data-testid="series-details">
+    <dl class="sp-meeting-facts">
+      <dt>{% trans %}Meeting title{% endtrans %}</dt><dd>{{ out.title }}</dd>
+      <dt>{% trans %}Length{% endtrans %}</dt><dd>{% trans count=out.duration_minutes %}%(count)s minute{% pluralize %}%(count)s minutes{% endtrans %}</dd>
+      {% if out.location %}<dt>{% trans %}Where{% endtrans %}</dt><dd class="sp-meeting-location">{{ out.location }}</dd>{% endif %}
+      <dt>{% trans %}Participants{% endtrans %}</dt>
+      <dd>
+        {% if out.participants %}
+        <ul class="sp-meeting-people-view" data-testid="series-participants">
+          {% for p in out.participants %}
+          <li>{% if p.external %}{{ p.external.name }} <span class="sp-meeting-person-tag">{% trans %}Guest{% endtrans %}</span>{% elif p.user %}{{ p.user.name }}{% endif %}{% if p.role == "organizer" %} <span class="sp-meeting-person-tag">{% trans %}Organizer{% endtrans %}</span>{% endif %}</li>
+          {% endfor %}
+        </ul>
+        {% else %}<span class="sp-meeting-none">{% trans %}None listed{% endtrans %}</span>{% endif %}
+      </dd>
+      <dt>{% trans %}Standing topics{% endtrans %}</dt>
+      <dd>
+        {% if out.topics %}
+        <ul class="sp-meeting-people-view" data-testid="series-topics-view">
+          {% for t in out.topics %}
+          <li><a href="{{ t.url | prefixed }}">{{ t.issue_ref }}</a> {{ t.subject }}{% if t.closed %} <span class="sp-meeting-person-tag">{{ t.status or _("Closed") }}</span>{% endif %}</li>
+          {% endfor %}
+        </ul>
+        {% else %}<span class="sp-meeting-none">{% trans %}None{% endtrans %}</span>{% endif %}
+      </dd>
+      {% if out.author %}<dt>{% trans %}Created by{% endtrans %}</dt><dd>{{ out.author.name }}</dd>{% endif %}
+    </dl>
+
+    <h2 class="sp-series-aside-title" id="speakers">{% trans %}Remembered speakers{% endtrans %}</h2>
+    <p class="form-hint">{% trans %}A speaker you map by hand in one meeting is mapped by itself at the next import.{% endtrans %}</p>
+    {% if speakers %}
+    <ul class="sp-series-speakers" data-testid="series-speakers">
+      {% for s in speakers %}
+      <li class="sp-series-speaker" data-testid="series-speaker" data-label="{{ s.label }}">
+        <span class="sp-series-speaker-label">{{ s.label }}</span>
+        <span class="sp-series-speaker-person">{{ s.person }}{% if s.guest %} <span class="sp-meeting-person-tag">{% trans %}Guest{% endtrans %}</span>{% endif %}</span>
+        {% if can_manage %}
+        <form method="post" action="{{ series_url | prefixed }}speakers/{{ s.id }}/delete/" class="sp-series-speaker-forget">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="series-speaker-forget" aria-label="{% trans label=s.label %}Forget %(label)s{% endtrans %}">{% trans %}Forget{% endtrans %}</button>
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="sp-meeting-none" data-testid="series-speakers-none">{% trans %}None yet.{% endtrans %}</p>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

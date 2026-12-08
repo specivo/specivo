@@ -1,0 +1,63 @@
+{#
+  The agenda of a meeting before it is held (MeetingAgendaService): the series' open standing
+  topics, open action items of earlier meetings, open issues attached to the previous meeting, and
+  the meeting's own agenda text. Every part holds only what the reader may see.
+
+  agenda          AgendaOut, or None (the series has no next meeting)
+  agenda_when     the occurrence's time for the reader (meeting_view.When), or None
+  agenda_heading  show the "Agenda for <day>" heading (the series page)
+#}
+{% from "pages/meetings/_macros.html" import time_range %}
+{% macro issue_item(item, testid) %}
+<li class="sp-agenda-item" data-testid="{{ testid }}" data-ref="{{ item.issue_ref }}">
+  <a class="sp-agenda-ref" href="{{ item.url | prefixed }}">{{ item.issue_ref }}</a>
+  <span class="sp-agenda-subject">{{ item.subject }}</span>
+  {% if item.status %}<span class="sp-agenda-status" data-testid="agenda-status">{{ item.status }}</span>{% endif %}
+</li>
+{% endmacro %}
+<div class="sp-agenda" id="sp-agenda" data-testid="agenda">
+  {% if agenda is none %}
+  <p class="sp-meeting-none" data-testid="agenda-none">{% trans %}No next meeting: the series has ended or is paused.{% endtrans %}</p>
+  {% else %}
+  {% if agenda_heading and agenda_when %}
+  <p class="sp-agenda-for" data-testid="agenda-for">{% trans %}For the meeting of{% endtrans %} <strong>{{ agenda_when.day }}</strong> {{ time_range(agenda_when, "agenda-when") }}</p>
+  {% endif %}
+  {% set empty = not agenda.standing_topics and not agenda.action_items and not agenda.previous_meeting_issues and not agenda.agenda_text %}
+  {% if empty %}
+  <p class="sp-meeting-none" data-testid="agenda-empty">{% trans %}Nothing on the agenda yet. Standing topics, open action items and the open issues of the previous meeting appear here.{% endtrans %}</p>
+  {% endif %}
+
+  {% if agenda.standing_topics %}
+  <h3 class="sp-agenda-title">{% trans %}Standing topics{% endtrans %}</h3>
+  <ul class="sp-agenda-list" data-testid="agenda-topics">
+    {% for item in agenda.standing_topics %}{{ issue_item(item, "agenda-topic") }}{% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if agenda.action_items %}
+  <h3 class="sp-agenda-title">{% trans %}Open action items{% endtrans %}</h3>
+  <ul class="sp-agenda-list" data-testid="agenda-actions">
+    {% for item in agenda.action_items %}
+    <li class="sp-agenda-item" data-testid="agenda-action">
+      <span class="sp-agenda-subject">{{ item.text }}</span>
+      {% if item.issue_ref %}<a class="sp-agenda-ref" href="{{ base }}/issue/{{ item.issue_ref }}/">{{ item.issue_ref }}</a>{% endif %}
+      {% set from_number = item.meeting_ref.split('/')[-1] %}
+      <a class="sp-agenda-status" href="{{ base }}/projects/{{ project.key }}/meetings/{{ from_number }}/">{% trans number=from_number %}from meeting %(number)s{% endtrans %}</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if agenda.previous_meeting_issues %}
+  <h3 class="sp-agenda-title">{% trans %}Open from the previous meeting{% endtrans %}{% if agenda.previous_meeting_ref %} {% set previous_number = agenda.previous_meeting_ref.split('/')[-1] %}<a class="sp-agenda-previous" href="{{ base }}/projects/{{ project.key }}/meetings/{{ previous_number }}/" data-testid="agenda-previous-meeting">{% trans number=previous_number %}meeting %(number)s{% endtrans %}</a>{% endif %}</h3>
+  <ul class="sp-agenda-list" data-testid="agenda-previous">
+    {% for item in agenda.previous_meeting_issues %}{{ issue_item(item, "agenda-previous-issue") }}{% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if agenda.agenda_text %}
+  <h3 class="sp-agenda-title">{% trans %}Notes{% endtrans %}</h3>
+  <div class="wiki-content sp-meeting-agenda-view" data-testid="agenda-text">{{ agenda.agenda_text | markdown }}</div>
+  {% endif %}
+  {% endif %}
+</div>

@@ -164,12 +164,18 @@ class MeetingSeriesService:
     # ------------------------------------------------------------------
 
     async def list_for_reader(
-        self, session: AsyncSession, project: Project, reader: User, offset: int, limit: int
+        self, session: AsyncSession, project: Project, reader: User, offset: int, limit: int, query: str = ""
     ) -> tuple[list[MeetingSeries], int]:
-        """A page of the project's series *reader* may open, by name, and how many there are."""
+        """A page of the project's series *reader* may open, by name, and how many there are.
+
+        *query* keeps the series whose name contains it, ignoring case.
+        """
         stmt = select(MeetingSeries).where(
             MeetingSeries.project_id == project.id, await visible_series_clause(session, reader)
         )
+        if query.strip():
+            escaped = query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            stmt = stmt.where(MeetingSeries.name.ilike(f"%{escaped}%", escape="\\"))
         total = await session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         rows = await session.scalars(stmt.order_by(MeetingSeries.name, MeetingSeries.id).offset(offset).limit(limit))
         return list(rows.all()), int(total)
@@ -631,14 +637,20 @@ class MeetingSeriesService:
     async def _replace_topics(
         self, session: AsyncSession, series: MeetingSeries, issue_ids: Sequence[int], actor: User
     ) -> bool:
-        """Make *issue_ids* the series' standing topics; whether anything changed."""
+        """Make *issue_ids* the series' standing topics; whether anything changed.
+
+        Topics the actor (or an agent's person) may not see stay, as hidden participants do: a
+        writer cannot name them, so leaving them out of the list does not remove them.
+        """
         current = {
             row.issue_id: row
             for row in await session.scalars(
                 select(MeetingSeriesTopic).where(MeetingSeriesTopic.series_id == series.id)
             )
         }
-        gone = [row.id for issue_id, row in current.items() if issue_id not in set(issue_ids)]
+        # Only topics the actor sees can be dropped by leaving them out.
+        removable = {card.issue_id for card in await issue_cards(session, actor, list(current))} - set(issue_ids)
+        gone = [current[issue_id].id for issue_id in removable]
         if gone:
             await session.execute(delete(MeetingSeriesTopic).where(MeetingSeriesTopic.id.in_(gone)))
         new = [i for i in issue_ids if i not in current]

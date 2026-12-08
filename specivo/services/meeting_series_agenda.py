@@ -81,23 +81,27 @@ async def issue_cards(session: AsyncSession, reader: User, issue_ids: Sequence[i
     visible = await _seen_by_all(session, reader, items) if items else set()
     if not visible:
         return []
-    closed = await _closed_flags(session, [item[1] for item in visible])
+    statuses = await _statuses(session, [item[1] for item in visible])
     nodes = await describe_items(session, visible)
     return [
-        IssueCard(item[1], AgendaIssueOut(issue_ref=node.ref, subject=node.title, url=node.url or ""), closed[item[1]])
+        IssueCard(
+            item[1],
+            AgendaIssueOut(issue_ref=node.ref, subject=node.title, url=node.url or "", status=statuses[item[1]][0]),
+            statuses[item[1]][1],
+        )
         for item in items
-        if item in visible and item[1] in closed and (node := nodes.get(item)) is not None
+        if item in visible and item[1] in statuses and (node := nodes.get(item)) is not None
     ]
 
 
-async def _closed_flags(session: AsyncSession, issue_ids: list[int]) -> dict[int, bool]:
-    """Whether each of *issue_ids* has a status of the ``closed`` category."""
+async def _statuses(session: AsyncSession, issue_ids: list[int]) -> dict[int, tuple[str, bool]]:
+    """The status name of each of *issue_ids*, and whether it is of the ``closed`` category."""
     rows = await session.execute(
-        select(Issue.id, IssueStatus.category == "closed")
+        select(Issue.id, IssueStatus.name, IssueStatus.category == "closed")
         .join(IssueStatus, IssueStatus.id == Issue.status_id)
         .where(Issue.id.in_(issue_ids))
     )
-    return {issue_id: bool(is_closed) for issue_id, is_closed in rows.all()}
+    return {issue_id: (name, bool(is_closed)) for issue_id, name, is_closed in rows.all()}
 
 
 async def _open_issues(session: AsyncSession, reader: User, issue_ids: Sequence[int]) -> list[AgendaIssueOut]:

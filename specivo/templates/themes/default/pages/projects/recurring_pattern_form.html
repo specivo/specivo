@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import breadcrumbs %}
+{% from "components/_recurrence_controls.html" import recurrence_controls %}
 
 {% block title %}{% if mode == 'edit' %}{% trans %}Edit recurring pattern{% endtrans %}{% else %}{% trans %}New recurring pattern{% endtrans %}{% endif %} - {{ project.name }} - {{ brand_name }}{% endblock %}
 
@@ -79,58 +80,7 @@
     {# ----- Schedule (RRULE builder) ----- #}
     <div class="sp-section-label">{% trans %}Schedule{% endtrans %}</div>
 
-    <div class="form-row">
-      <div class="form-group">
-        <label class="form-label" for="sp-rp-freq">{% trans %}Frequency{% endtrans %}</label>
-        <select id="sp-rp-freq" class="form-input" x-model="form.freq" @change="refreshFormPreview()">
-          <option value="daily">{% trans %}Daily{% endtrans %}</option>
-          <option value="weekly">{% trans %}Weekly{% endtrans %}</option>
-          <option value="monthly">{% trans %}Monthly{% endtrans %}</option>
-          <option value="yearly">{% trans %}Yearly{% endtrans %}</option>
-        </select>
-      </div>
-      <div class="form-group">
-        <label class="form-label" for="sp-rp-interval">{% trans %}Repeat every{% endtrans %}</label>
-        <input id="sp-rp-interval" class="form-input" type="number" min="1" x-model.number="form.rrule_interval" @change="refreshFormPreview()">
-        <div class="form-hint">
-          <span x-show="form.freq === 'daily'">{% trans %}Number of days between occurrences.{% endtrans %}</span>
-          <span x-show="form.freq === 'weekly'">{% trans %}Number of weeks between occurrences.{% endtrans %}</span>
-          <span x-show="form.freq === 'monthly'">{% trans %}Number of months between occurrences.{% endtrans %}</span>
-          <span x-show="form.freq === 'yearly'">{% trans %}Number of years between occurrences.{% endtrans %}</span>
-        </div>
-      </div>
-    </div>
-
-    {# Weekday multi-select — weekly picks the days; monthly/yearly combine
-       with "set position" below to express nth-weekday rules (e.g. 2nd Tuesday). #}
-    <div class="form-group" x-show="form.freq === 'weekly' || form.freq === 'monthly' || form.freq === 'yearly'">
-      <label class="form-label" id="sp-rp-weekday-label">{% trans %}On weekdays{% endtrans %}</label>
-      <div class="sp-weekday-row" role="group" aria-labelledby="sp-rp-weekday-label">
-        <template x-for="day in ['MO','TU','WE','TH','FR','SA','SU']" :key="day">
-          <button type="button" class="sp-weekday-btn"
-            :class="{ active: form.byday.includes(day) }"
-            :aria-pressed="form.byday.includes(day) ? 'true' : 'false'"
-            :aria-label="weekdayName(day)"
-            @click="toggleByday(day)" x-text="day"></button>
-        </template>
-      </div>
-      <div class="form-hint" x-show="form.freq === 'weekly'">{% trans %}Leave empty to repeat on the start date's weekday.{% endtrans %}</div>
-      <div class="form-hint" x-show="form.freq === 'monthly' || form.freq === 'yearly'">{% trans %}Combine a weekday with a set position below to schedule e.g. "the 2nd Tuesday".{% endtrans %}</div>
-    </div>
-
-    {# Month-day — only for monthly #}
-    <div class="form-group" x-show="form.freq === 'monthly'">
-      <label class="form-label" for="sp-rp-bymonthday">{% trans %}On days of month{% endtrans %}</label>
-      <input id="sp-rp-bymonthday" class="form-input" type="text" inputmode="numeric" x-model="form.bymonthday" @change="refreshFormPreview()" placeholder="{{ _('e.g. 1, 15, -1 (last day)') }}">
-      <div class="form-hint">{% trans %}Comma-separated day numbers. Negative counts from the month end (-1 = last day). Leave empty if using weekday + set position.{% endtrans %}</div>
-    </div>
-
-    {# Set position — for monthly / yearly nth-weekday patterns #}
-    <div class="form-group" x-show="form.freq === 'monthly' || form.freq === 'yearly'">
-      <label class="form-label" for="sp-rp-bysetpos">{% trans %}Set position (nth occurrence){% endtrans %}</label>
-      <input id="sp-rp-bysetpos" class="form-input" type="text" inputmode="numeric" x-model="form.bysetpos" @change="refreshFormPreview()" placeholder="{{ _('e.g. 1 (first), 2 (second), -1 (last)') }}">
-      <div class="form-hint">{% trans %}Pick the nth weekday within each period. Requires at least one weekday selected above (e.g. weekday Tuesday + position 2 = "2nd Tuesday").{% endtrans %}</div>
-    </div>
+    {{ recurrence_controls("sp-rp") }}
 
     <div class="form-row">
       <div class="form-group">

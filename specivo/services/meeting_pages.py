@@ -67,10 +67,14 @@ _ONE_MICROSECOND = timedelta(microseconds=1)
 
 @dataclass(frozen=True, slots=True)
 class ListQuery:
-    """The filters of the meeting list: a period around now (``PERIOD_DAYS`` key or "") and transcript or not."""
+    """The filters of the meeting list: a period around now (``PERIOD_DAYS`` key or ""), transcript or not, a series.
+
+    ``series_id`` 0 lists nothing: the series asked for is one the reader may not open.
+    """
 
     period: str = ""
     has_transcript: bool | None = None
+    series_id: int | None = None
 
     @property
     def days(self) -> int | None:
@@ -129,12 +133,14 @@ class MeetingPageService:
             date_from=now,
             date_to=now + span if span is not None else None,
             has_transcript=query.has_transcript,
+            series_id=query.series_id,
             ascending=True,
         )
         past_filters = MeetingFilters(
             date_from=now - span if span is not None else None,
             date_to=now - _ONE_MICROSECOND,
             has_transcript=query.has_transcript,
+            series_id=query.series_id,
         )
         upcoming, upcoming_total = await _meetings.list_for_reader(
             session, project, reader, upcoming_filters, 0, UPCOMING_LIMIT

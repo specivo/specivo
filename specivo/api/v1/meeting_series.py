@@ -104,12 +104,13 @@ async def list_series(
     request: Request,
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+    q: str = Query("", max_length=200, description="Only series whose name contains this, ignoring case"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[MeetingSeriesOut]:
     """The project's meeting series the caller may open, by name."""
     project = await _project(db, project_key, current_user, request)
-    rows, total = await _series.list_for_reader(db, project, current_user, offset, limit)
+    rows, total = await _series.list_for_reader(db, project, current_user, offset, limit, q)
     items = await _series.to_out(db, project, rows, current_user, datetime.now(UTC))
     return PaginatedResponse(total_count=total, offset=offset, limit=limit, items=items)
 

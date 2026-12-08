@@ -1,0 +1,63 @@
+{#
+  The participants field of the meeting form and the meeting series form (meetingParticipants).
+  Needs `form` (people, hidden_people), `errors`, `project`; `allow_new_guest`
+  offers a new guest by name (meetings only: a series names guests that exist); `series_form`
+  words the hidden-people hint for a series.
+#}
+{% from "components/filter_combobox.html" import pick_combobox %}
+  <fieldset class="form-group sp-fieldset-plain sp-meeting-people"
+            x-data="meetingParticipants"
+            @sp-meeting-member-pick="addMember($event.detail)"
+            @sp-meeting-guest-pick="addGuest($event.detail)"
+            data-testid="meeting-participants"
+            data-label-remove="{{ _('Remove') }}"
+            data-label-organizer="{{ _('Organizer') }}"
+            data-label-guest="{{ _('Guest') }}">
+    <legend class="form-label">{% trans %}Participants (optional){% endtrans %}</legend>
+    <ul class="sp-meeting-people-list" aria-label="{{ _('Participants') }}" data-testid="meeting-people">
+      {% for person in form.people %}
+      <li class="sp-meeting-person" data-token="{{ person.token }}">
+        <input type="hidden" name="participant" value="{{ person.token }}">
+        <input type="hidden" name="participant_label" value="{{ person.label }}">
+        <span class="sp-meeting-person-name">{{ person.label }}</span>
+        {% if person.kind != "u" %}<span class="sp-meeting-person-tag">{% trans %}Guest{% endtrans %}</span>{% endif %}
+        {% if person.role == "organizer" %}<span class="sp-meeting-person-tag">{% trans %}Organizer{% endtrans %}</span>{% endif %}
+        <button type="button" class="sp-meeting-person-remove" @click="removeServer($event)" aria-label="{% trans name=person.label %}Remove %(name)s{% endtrans %}" title="{{ _('Remove') }}"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      </li>
+      {% endfor %}
+      <template x-for="person in added" :key="person.token">
+        <li class="sp-meeting-person" :data-token="person.token">
+          <input type="hidden" name="participant" :value="person.token">
+          <input type="hidden" name="participant_label" :value="person.label">
+          <span class="sp-meeting-person-name" x-text="person.label"></span>
+          <span class="sp-meeting-person-tag" x-show="person.guest">{% trans %}Guest{% endtrans %}</span>
+          <button type="button" class="sp-meeting-person-remove" @click="removeAdded(person)" :aria-label="removeLabel(person)" title="{{ _('Remove') }}"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+        </li>
+      </template>
+    </ul>
+    {% if form.hidden_people %}
+    <p class="form-hint" data-testid="meeting-hidden-people">{% if series_form %}{% trans count=form.hidden_people %}%(count)s participant you cannot see stays on the series.{% pluralize %}%(count)s participants you cannot see stay on the series.{% endtrans %}{% else %}{% trans count=form.hidden_people %}%(count)s participant you cannot see stays on the meeting.{% pluralize %}%(count)s participants you cannot see stay on the meeting.{% endtrans %}{% endif %}</p>
+    {% endif %}
+    <p class="sp-visually-hidden" role="status" aria-live="polite" x-text="announcement"></p>
+    <div class="sp-meeting-people-add">
+      <div class="sp-meeting-people-field">
+        <label class="form-hint" for="sp-mf-member">{% trans %}Add a member{% endtrans %}</label>
+        {{ pick_combobox("sp-mf-member", _("Members"), _("Search members"), base ~ "/api/v1/projects/" ~ project.key ~ "/assignees/search/", "user", "sp-meeting-member-pick", testid="meeting-add-member") }}
+      </div>
+      <div class="sp-meeting-people-field">
+        <label class="form-hint" for="sp-mf-guest">{% trans %}Add a guest without an account{% endtrans %}</label>
+        {{ pick_combobox("sp-mf-guest", _("Guests"), _("Search guests"), base ~ "/api/v1/projects/" ~ project.key ~ "/external-participants/", "guest", "sp-meeting-guest-pick", testid="meeting-add-guest") }}
+      </div>
+      {% if allow_new_guest %}
+      <div class="sp-meeting-people-field sp-meeting-people-new">
+        <label class="form-hint" for="sp-mf-new-guest">{% trans %}Or add a new guest by name{% endtrans %}</label>
+        <div class="sp-meeting-people-new-row">
+          <input id="sp-mf-new-guest" class="form-input" maxlength="200" x-model="newName" @keydown.enter.prevent="addName()" data-testid="meeting-new-guest" autocomplete="off">
+          <button type="button" class="sp-btn sp-btn-ghost" @click="addName()" data-testid="meeting-new-guest-add">{% trans %}Add{% endtrans %}</button>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+    <p class="form-hint">{% trans %}Guests are listed by name only; they get no access to anything.{% endtrans %}{% if not allow_new_guest %} {% trans %}New guests are added on a meeting.{% endtrans %}{% endif %}</p>
+    {% if errors.get("participants") %}<p class="form-error" id="sp-mf-participants-error" data-testid="meeting-error-participants">{{ errors["participants"] }}</p>{% endif %}
+  </fieldset>
