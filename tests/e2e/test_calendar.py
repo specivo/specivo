@@ -112,7 +112,7 @@ def test_load_more_moves_focus_to_the_first_added_day(admin_page: Page, world: d
 def test_filter_by_kind_and_reload(admin_page: Page, world: dict) -> None:
     cal = CalendarPage(admin_page)
     cal.open_project(world["key"])
-    for label in ("Due dates", "Start dates", "Sprints", "Recurring tasks"):
+    for label in ("Meetings", "Due dates", "Start dates", "Sprints", "Recurring tasks"):
         cal.kind_box(label).uncheck()
     cal.apply.click()
     cal.wait_swapped()

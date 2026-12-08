@@ -3,13 +3,20 @@
 Text output groups the items by day, in the reader's time zone, and ends
 with the ``Overdue`` block (open issues due before the window)::
 
-    Agenda (me) 2026-12-03..2026-12-10, Asia/Bangkok, today 2026-12-03: 3 items
+    Agenda (me) 2026-12-03..2026-12-10, Asia/Bangkok, today 2026-12-03: 4 items
     2026-12-03 Thu
+      10:00-10:45 meeting:ACME/12 Weekly sync (Asia/Bangkok)
       due   ACME-41 Export invoices as CSV [In Progress] !due_after_version(1.4.0: 2026-12-01)
       start ACME-44 Payment retries [New]
     2026-12-07 Mon
       recur ACME Weekly report (pattern, Asia/Bangkok)
     Overdue (2): ACME-17 (due 2026-11-28), ACME-23 (due 2026-11-30)
+
+Meeting lines start with their start and end time in the reader's zone,
+and end with that zone; a meeting planned in another zone adds its own
+times there: ``03:00-03:45 meeting:ACME/12 Weekly sync (UTC; 10:00-10:45
+Asia/Bangkok)``. An occurrence of a meeting series that has no meeting yet
+has no ref and shows the project key instead.
 
 Titles, statuses, version and sprint names are text people wrote: one line
 each (``one_line``); the JSON form cleans every string the same way.
@@ -19,11 +26,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import date, datetime, tzinfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
+from specivo.core.i18n import recipient_timezone
 from specivo.core.time_window import parse_window
 from specivo.mcp.tools._common import _log_tool
 from specivo.mcp.untrusted import one_line, one_line_strings
@@ -33,6 +41,7 @@ from specivo.services.calendar_model import (
     ISSUE_SPAN,
     ISSUE_START,
     MAX_ITEMS,
+    MEETING,
     RECURRING,
     SPRINT,
     VERSION,
@@ -113,23 +122,46 @@ def day_heading(day: date) -> str:
 
 def item_line(item: CalendarItem, window: CalendarWindow) -> str:
     """One item: its label (or its times), ref or project, title, range, status and markers."""
-    parts = [_lead(item, window), item.ref or one_line(item.project_key), one_line(item.title)]
-    if item.kind == RECURRING:
-        parts.append(f"(pattern, {one_line(item.timezone or '')})")
-    elif item.all_day and item.end is not None:
-        parts.append(f"{_iso(item.start)}..{_iso(item.end)}")
+    parts = [_lead(item, window), item.ref or one_line(item.project_key), one_line(item.title), _detail(item, window)]
     if item.status:
         parts.append(f"[{one_line(item.status)}]")
     parts += [marker_text(marker) for marker in item.markers]
     return " ".join(part for part in parts if part)
 
 
+def _detail(item: CalendarItem, window: CalendarWindow) -> str:
+    """What follows the title: a pattern's zone, a meeting's zones, or a span's dates."""
+    if item.kind == RECURRING:
+        return f"(pattern, {one_line(item.timezone or '')})"
+    if item.kind == MEETING:
+        return _zone_note(item, window)
+    if item.all_day and item.end is not None:
+        return f"{_iso(item.start)}..{_iso(item.end)}"
+    return ""
+
+
 def _lead(item: CalendarItem, window: CalendarWindow) -> str:
     if not item.all_day and isinstance(item.start, datetime):
-        start = item.start.astimezone(window.zone).strftime("%H:%M")
-        end = item.end.astimezone(window.zone).strftime("%H:%M") if isinstance(item.end, datetime) else ""
-        return f"{start}-{end}" if end else start
+        return _times(item, window.zone)
     return f"{_LABELS.get(item.kind, item.kind):<5}"
+
+
+def _times(item: CalendarItem, zone: tzinfo) -> str:
+    """``10:00-10:45``: a timed item's start and end as wall-clock times in *zone* (the start alone without an end)."""
+    if not isinstance(item.start, datetime):
+        return ""
+    start = item.start.astimezone(zone).strftime("%H:%M")
+    end = item.end.astimezone(zone).strftime("%H:%M") if isinstance(item.end, datetime) else ""
+    return f"{start}-{end}" if end else start
+
+
+def _zone_note(item: CalendarItem, window: CalendarWindow) -> str:
+    """``(Asia/Bangkok)``: the zone of the times shown, plus the meeting's own times when it was planned elsewhere."""
+    own = item.timezone or window.zone_name
+    if own == window.zone_name:
+        return f"({one_line(window.zone_name)})"
+    local = _times(item, recipient_timezone(own))
+    return f"({one_line(window.zone_name)}; {local} {one_line(own)})"
 
 
 def marker_text(marker: Marker) -> str:

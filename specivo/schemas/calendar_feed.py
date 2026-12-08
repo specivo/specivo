@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from specivo.models.calendar_feed import NAME_MAX
 
-_KINDS_HELP = "What the feed includes: issues, versions, sprints, recurring (default: all)"
+_KINDS_HELP = "What the feed includes: issues, versions, sprints, recurring, meetings (default: all)"
 _SPAN_HELP = "Issues on their due date (due) or from start to due date (span)"
 
 

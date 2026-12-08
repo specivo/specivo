@@ -58,7 +58,7 @@ async def test_the_url_is_shown_once_and_the_list_has_only_the_prefix(
     assert created["url"].endswith(f"/calendar/feeds/{token}.ics")
     assert created["token_prefix"] == token[:8]
     assert created["scope"] == "me" and created["project"] is None
-    assert created["kinds"] == ["issues", "recurring", "sprints", "versions"]
+    assert created["kinds"] == ["issues", "meetings", "recurring", "sprints", "versions"]
     assert created["issue_span"] == "due"
     listed = await client.get(URL, headers=auth(cw.alex))
     assert listed.status_code == 200
@@ -93,7 +93,7 @@ async def test_a_project_the_owner_may_not_read_is_404(client: AsyncClient, cw: 
     [
         {"name": "x", "scope": "project"},
         {"name": "x", "scope": "me", "project": "ACME"},
-        {"name": "x", "kinds": ["meetings"]},
+        {"name": "x", "kinds": ["requests"]},
         {"name": ""},
         {"name": "x", "token": "chosen"},
     ],

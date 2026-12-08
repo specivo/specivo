@@ -22,12 +22,13 @@ the timeline. It takes:
   unknown login (``visible_users_clause``).
 
 Items come from **providers**, one per group of kinds (issues; versions and
-sprints; recurring patterns). Each filters for the reader in SQL before it
+sprints; recurring patterns; meetings and the occurrences of meeting series,
+:mod:`specivo.services.calendar_meetings`). Each filters for the reader in SQL before it
 limits, so hidden items are never counted. The answer holds at most 2,000
 items, earliest first, with ``truncated`` when there were more, and the open
 issues due before the window (``overdue``, at most 200).
 
-**Adding a kind** (meetings, requests): write a provider (an object with
+**Adding a kind** (requests, later): write a provider (an object with
 ``kinds`` and ``async items(query) -> list[CalendarItem]``, see
 :class:`~specivo.services.calendar_model.CalendarProvider`) and call
 :func:`register_provider` when its module is imported. Its items are sorted,
@@ -51,6 +52,7 @@ from specivo.core.time_window import SINCE, UNTIL, TimeWindow
 from specivo.models.user import User
 from specivo.services.calendar_access import listed_assignee, parse_scope, resolve_scope
 from specivo.services.calendar_issues import IssueItems, overdue_items
+from specivo.services.calendar_meetings import MeetingItems
 from specivo.services.calendar_model import (
     DEFAULT_DAYS_AHEAD,
     ISSUE_DUE,
@@ -58,6 +60,7 @@ from specivo.services.calendar_model import (
     ISSUE_START,
     MAX_ITEMS,
     MAX_WINDOW_DAYS,
+    MEETING,
     RECURRING,
     SCOPE_ME,
     SPRINT,
@@ -77,9 +80,9 @@ from specivo.services.calendar_recurring import RecurringItems
 OPT_IN_KINDS = frozenset({ISSUE_SPAN})
 
 #: The order of kinds within one day (timed items come first, by time).
-_KIND_ORDER = {ISSUE_DUE: 0, ISSUE_START: 1, ISSUE_SPAN: 2, VERSION: 3, SPRINT: 4, RECURRING: 5}
+_KIND_ORDER = {MEETING: 0, ISSUE_DUE: 1, ISSUE_START: 2, ISSUE_SPAN: 3, VERSION: 4, SPRINT: 5, RECURRING: 6}
 
-_PROVIDERS: list[CalendarProvider] = [IssueItems(), PlanItems(), RecurringItems()]
+_PROVIDERS: list[CalendarProvider] = [IssueItems(), PlanItems(), RecurringItems(), MeetingItems()]
 
 
 def utc_now() -> datetime:

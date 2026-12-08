@@ -78,6 +78,8 @@ PAIRS: list[tuple[str, str, float, str]] = [
     ("sp-cal-version", "sp-bg-surface", TEXT, "version item kind"),
     ("sp-cal-sprint", "sp-bg-surface", TEXT, "sprint item kind"),
     ("sp-cal-recurring", "sp-bg-surface", TEXT, "recurring item kind"),
+    ("sp-cal-meeting", "sp-bg-surface", TEXT, "meeting item kind"),
+    ("sp-text-primary", "sp-cal-meeting-tint", TEXT, "meeting block and ribbon title"),
     ("sp-text-primary", "sp-cal-due-tint", TEXT, "ribbon title"),
     ("sp-text-primary", "sp-cal-sprint-tint", TEXT, "ribbon title"),
     ("sp-cal-dot-text", "sp-text-secondary", TEXT, "month count dot"),

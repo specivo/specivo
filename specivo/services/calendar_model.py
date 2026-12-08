@@ -4,7 +4,7 @@ A :class:`CalendarItem` is one scheduled thing as every calendar surface
 shows it: the agenda (REST and MCP), the calendar pages, the ICS feeds and
 the timeline. Items of the built-in kinds are all-day (an issue's due or
 start date, a version's date, a sprint's range, a recurring pattern's next
-occurrences); kinds added later (meetings) are timed, with a time zone.
+occurrences); meetings are timed, with a time zone.
 
 The window is a :class:`CalendarWindow`: the reader's ``since`` / ``until``
 instants (:mod:`specivo.core.time_window`) with the days they cover in the
@@ -31,6 +31,7 @@ ISSUE_SPAN = "issue_span"
 VERSION = "version"
 SPRINT = "sprint"
 RECURRING = "recurring"
+MEETING = "meeting"
 
 # Markers: rules computed with the items (see :mod:`specivo.services.calendar_markers`).
 OVERDUE = "overdue"
@@ -127,8 +128,10 @@ class CalendarItem:
     source_id: int | None = None
     updated_at: datetime | None = None
     lock_version: int | None = None
-    #: The occurrence instant of a recurring item (UTC), else None.
+    #: The occurrence instant of a recurring item or of a meeting of a series (UTC), else None.
     occurrence_at: datetime | None = None
+    #: The meeting series of an occurrence that has no meeting yet, else None.
+    series_id: int | None = None
 
     @property
     def at_risk(self) -> bool:
@@ -162,6 +165,8 @@ class CalendarItem:
         }
         if self.timezone is not None:
             out["timezone"] = self.timezone
+        if self.series_id is not None:
+            out["series_id"] = self.series_id
         return out
 
 

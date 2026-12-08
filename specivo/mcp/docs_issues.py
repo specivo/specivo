@@ -34,7 +34,8 @@ has a `Schedule conflicts:` line. To move the issues that follow it as well:
 
 ### Agenda: what is due and what is at risk
 1. `specivo_agenda()` -- your next 7 days by day, in your time zone: issues due (`due`) or starting
-   (`start`), versions, sprints and recurring tasks not generated yet (`recur`), then `Overdue (N): ...`.
+   (`start`), versions, sprints and recurring tasks not generated yet (`recur`), meetings you take part in
+   (`10:00-10:45 meeting:ACME/12 Weekly sync (Asia/Bangkok)`, times in your zone), then `Overdue (N): ...`.
 2. `specivo_agenda(scope="project:ACME", since="2026-12-01", until="2026-12-31")` -- a project's month;
    `scope="user:<login>"` reads a colleague's (only what you may see). `kinds=["issue_due"]` narrows it,
    `format="json"` gives refs, URLs and markers to pass on (e.g. to `specivo_context_pack`).

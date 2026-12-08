@@ -56,6 +56,7 @@ async def test_shape_of_an_item(client: AsyncClient, cw: CalendarWorld) -> None:
         "end": None,
         "all_day": True,
         "timezone": None,
+        "series_id": None,
         "status": late["status"],
         "closed": False,
         "at_risk": True,

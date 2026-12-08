@@ -19,7 +19,11 @@ time zone), at most 2,000 events.
 - versions on their date, sprints from start to end, all-day;
 - recurring patterns (:mod:`specivo.services.ics_patterns`): one event with
   ``RRULE`` and ``EXDATE``, or single events for 180 days when RRULE cannot
-  say the pattern.
+  say the pattern;
+- meetings and meeting series (:mod:`specivo.services.ics_meetings`): a
+  meeting in UTC with its location; a series as one ``RRULE`` event in its
+  zone with ``EXDATE`` and ``RECURRENCE-ID`` overrides. Their description is
+  the link alone.
 
 ``UID`` is ``<kind>-<id>@<host>`` (host of ``APP_URL``), ``DTSTAMP`` the
 item's last change and ``SEQUENCE`` its ``lock_version``, so an unchanged
@@ -29,7 +33,7 @@ assignee and the link only, never an issue's text or comments. Text is
 stripped of control characters before the library escapes it, so no value
 can start a property or a component of its own.
 
-**Adding a kind** (meetings, requests):
+**Adding a kind** (requests, later):
 
 1. a calendar provider for its items
    (:func:`~specivo.services.calendar_service.register_provider`);
@@ -85,6 +89,7 @@ FEED_ISSUES = "issues"
 FEED_VERSIONS = "versions"
 FEED_SPRINTS = "sprints"
 FEED_RECURRING = "recurring"
+FEED_MEETINGS = "meetings"
 
 #: How an issue is shown: on its due date, or from its start to its due date.
 SPAN_DUE = "due"
@@ -424,4 +429,13 @@ async def _pattern_events(query: CalendarQuery, ctx: FeedContext) -> list[tuple[
 register_feed_kind(FeedKind(FEED_ISSUES, frozenset({ISSUE_DUE})))
 register_feed_kind(FeedKind(FEED_VERSIONS, frozenset({VERSION})))
 register_feed_kind(FeedKind(FEED_SPRINTS, frozenset({SPRINT})))
+
+
+async def _meeting_events(query: CalendarQuery, ctx: FeedContext) -> list[tuple[date, Event]]:
+    from specivo.services.ics_meetings import meeting_events
+
+    return await meeting_events(query, ctx)
+
+
 register_feed_kind(FeedKind(FEED_RECURRING, frozenset(), _pattern_events))
+register_feed_kind(FeedKind(FEED_MEETINGS, frozenset(), _meeting_events))

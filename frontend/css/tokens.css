@@ -115,6 +115,7 @@
   --sp-cal-today-bg: #f4e6c4; --sp-cal-today-text: #5c420c; --sp-cal-today-num: #8a6514;
   --sp-cal-off-text: #69697a;
   --sp-cal-due: #b42318; --sp-cal-start: #1d4ed8; --sp-cal-version: #6d28d9; --sp-cal-sprint: #8a6514; --sp-cal-recurring: #0e7490;
+  --sp-cal-meeting: #9a3412; --sp-cal-meeting-tint: #fbeee6;
   --sp-cal-due-tint: #fbeceb; --sp-cal-start-tint: #e9effc; --sp-cal-version-tint: #f1ebfc;
   --sp-cal-sprint-tint: #f6eedb; --sp-cal-recurring-tint: #e3f2f5; --sp-cal-span-tint: #edf0f5;
   --sp-cal-dot-bg: var(--sp-text-secondary); --sp-cal-dot-text: #ffffff;

@@ -192,7 +192,7 @@ def test_parse_kinds() -> None:
     assert "issue_span" not in default_kinds()
     assert parse_kinds(["issue_due, version", "SPRINT"]) == {"issue_due", "version", "sprint"}
     with pytest.raises(ValidationError) as caught:
-        parse_kinds(["meeting"])
+        parse_kinds(["request"])
     assert caught.value.field == "kinds"
 
 
@@ -262,7 +262,7 @@ def test_text_groups_by_day_and_ends_with_overdue() -> None:
         "  start ACME-44 Payment retries [New]",
         "  sprint ACME Sprint 12 2026-11-30..2026-12-04 [active]",
         "2026-12-07 Mon",
-        "  10:00-10:45 meeting:ACME/12 Weekly sync",
+        "  10:00-10:45 meeting:ACME/12 Weekly sync (Asia/Bangkok)",
         "Overdue (1): ACME-17 (due 2026-11-28)",
     ]
 

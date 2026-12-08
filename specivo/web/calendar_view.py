@@ -32,6 +32,7 @@ from specivo.services.calendar_model import (
     ISSUE_DUE,
     ISSUE_SPAN,
     ISSUE_START,
+    MEETING,
     RECURRING,
     SPRINT,
     VERSION,
@@ -63,7 +64,7 @@ STEP_DAYS = 14
 #: The most days one page shows.
 MAX_DAYS = 84
 #: The kinds offered in the filter, in its order (the span is for the grids and feeds).
-FILTER_KINDS = (ISSUE_DUE, ISSUE_START, VERSION, SPRINT, RECURRING)
+FILTER_KINDS = (MEETING, ISSUE_DUE, ISSUE_START, VERSION, SPRINT, RECURRING)
 #: The longest login or kinds text read from the URL.
 _MAX_TEXT = 200
 

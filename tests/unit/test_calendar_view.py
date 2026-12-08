@@ -38,7 +38,7 @@ def test_out_of_range_values_take_their_defaults() -> None:
 
 
 def test_every_default_kind_is_no_filter() -> None:
-    assert parse_state(kinds=["issue_due,issue_start", "version", "sprint", "recurring"]).kinds == ()
+    assert parse_state(kinds=["issue_due,issue_start", "version", "sprint", "recurring", "meeting"]).kinds == ()
     assert parse_state(kinds=["sprint,VERSION"]).kinds == ("version", "sprint")
     assert parse_state(kinds=["issue_span,version"]).kinds == ("version",)
 

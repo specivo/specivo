@@ -1,0 +1,133 @@
+"""Who sees a meeting on the agenda, the calendar pages and the ICS feeds: the same readers on all three.
+
+A restricted meeting and a restricted series (``visibility: participants``)
+are read by: ``participant`` (takes part: the positive control on every
+surface), ``member`` (a project member who does not take part), ``issues_only``
+(a member without ``view_meetings``) and ``neighbour`` (a member of another
+project). Each check searches the whole answer for the title string. With
+the meetings module switched off, the project's meetings leave all three
+surfaces, also for the participant.
+"""
+
+from __future__ import annotations
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.models.meeting import MODULE_MEETINGS
+from specivo.models.project import EnabledModule
+from tests.integration.feed_helpers import fetch, make_feed
+from tests.integration.meeting_calendar_world import (  # noqa: F401
+    build_calendar_meetings_world,
+    frozen_clock,
+    meeting,
+    page,
+    series,
+)
+from tests.integration.meeting_world import World, call
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+
+MEETING_TITLE = "Restricted board review"
+SERIES_TITLE = "Restricted salary sync"
+
+
+@pytest.fixture
+async def world(db_session: AsyncSession, frozen_clock) -> World:  # noqa: F811
+    return await build_calendar_meetings_world(db_session, "MCV")
+
+
+async def _restricted(client: AsyncClient, world: World) -> None:
+    await meeting(client, world, title=MEETING_TITLE, visibility="participants")
+    await series(client, world, name=SERIES_TITLE, title=SERIES_TITLE, visibility="participants")
+
+
+async def _surfaces(client: AsyncClient, db: AsyncSession, world: World, who: str) -> dict[str, str]:
+    """Every surface *who* can read, as text: the agenda (own and project), the pages and the feeds."""
+    reader = world.user(who)
+    key = world.project.key
+    out: dict[str, str] = {}
+    for scope in ("me", f"project:{key}"):
+        resp = await call(
+            client,
+            world,
+            who,
+            "GET",
+            "/api/v1/agenda/",
+            params={"since": "2026-11-30", "until": "2026-12-14", "scope": scope},
+        )
+        out[f"agenda {scope}"] = resp.text if resp.status_code == 200 else ""
+    for name, url in (
+        ("my agenda page", "/calendar/?date=2026-12-01"),
+        ("my month", "/calendar/?view=month&date=2026-12-01"),
+        ("my week", "/calendar/?view=week&date=2026-12-03"),
+        ("project month", f"/projects/{key}/calendar/?view=month&date=2026-12-01"),
+        ("project week", f"/projects/{key}/calendar/?view=week&date=2026-12-03"),
+    ):
+        resp = await page(client, reader, url)
+        assert resp.status_code in (200, 404), (name, resp.status_code)
+        out[name] = resp.text
+    for name, project in (("my feed", None), ("project feed", key)):
+        if project is not None and who == "neighbour":
+            continue  # a project the reader may not read has no feed
+        _feed, token = await make_feed(db, reader, project=project, name=name)
+        resp = await fetch(client, token)
+        assert resp.status_code == 200, resp.text
+        out[name] = resp.text
+    return out
+
+
+async def test_restricted_meetings_and_series_reach_only_their_participants_on_every_surface(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await _restricted(client, world)
+
+    seen = await _surfaces(client, db_session, world, "participant")
+    for surface in (
+        "agenda me",
+        f"agenda project:{world.project.key}",
+        "my month",
+        "my week",
+        "project month",
+        "my feed",
+        "project feed",
+    ):
+        assert MEETING_TITLE in seen[surface], surface
+        assert SERIES_TITLE in seen[surface], surface
+
+    for who in ("member", "issues_only", "neighbour"):
+        for surface, text in (await _surfaces(client, db_session, world, who)).items():
+            assert MEETING_TITLE not in text, (who, surface)
+            assert SERIES_TITLE not in text, (who, surface)
+
+
+async def test_an_open_meeting_reaches_members_with_view_meetings_only(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await meeting(client, world, title="Open retrospective")
+    member = await _surfaces(client, db_session, world, "member")
+    assert "Open retrospective" in member[f"agenda project:{world.project.key}"]
+    assert "Open retrospective" in member["project month"] and "Open retrospective" in member["project feed"]
+    for who in ("issues_only", "neighbour"):
+        for surface, text in (await _surfaces(client, db_session, world, who)).items():
+            assert "Open retrospective" not in text, (who, surface)
+
+
+async def test_switching_the_module_off_hides_the_projects_meetings_everywhere(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await meeting(client, world, title="Quarterly review")
+    await series(client, world, name="Standup", title="Morning standup")
+    before = await _surfaces(client, db_session, world, "participant")
+    assert "Quarterly review" in before["agenda me"] and "Morning standup" in before["my feed"]
+    assert "Quarterly review" in before["my month"]
+
+    await db_session.execute(
+        delete(EnabledModule).where(EnabledModule.project_id == world.project.id, EnabledModule.name == MODULE_MEETINGS)
+    )
+    await db_session.commit()
+    for surface, text in (await _surfaces(client, db_session, world, "participant")).items():
+        assert "Quarterly review" not in text, surface
+        assert "Morning standup" not in text, surface

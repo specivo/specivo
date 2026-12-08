@@ -81,6 +81,7 @@
 .sp-cal-kind-sprint.sp-cal-bar { --sp-cal-edge: var(--sp-cal-sprint); background: var(--sp-cal-sprint-tint); }
 .sp-cal-kind-sprint.sp-cal-bar:not(.sp-cal-bar-cont) { border-left-color: var(--sp-cal-sprint); }
 .sp-cal-kind-recurring.sp-cal-bar { --sp-cal-edge: var(--sp-cal-recurring); background: var(--sp-cal-recurring-tint); border-left-color: var(--sp-cal-recurring); }
+.sp-cal-kind-meeting.sp-cal-bar { --sp-cal-edge: var(--sp-cal-meeting); background: var(--sp-cal-meeting-tint); border-left-color: var(--sp-cal-meeting); }
 .sp-cal-bar-cont.sp-cal-bar { border-left-color: transparent; }
 .sp-cal-bar-late:not(.sp-cal-bar-cont) { border-left-color: var(--sp-cal-late-edge); }
 
@@ -205,6 +206,7 @@
   display: block; height: 100%; padding: 2px 6px; font-size: var(--sp-font-size-xs); line-height: 1.3;
   color: var(--sp-text-primary); text-decoration: none;
 }
+.sp-cal-block.sp-cal-kind-meeting { background: var(--sp-cal-meeting-tint); border-left-color: var(--sp-cal-meeting); }
 .sp-cal-block-link time { display: block; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sp-cal-block-link:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: -2px; }
 

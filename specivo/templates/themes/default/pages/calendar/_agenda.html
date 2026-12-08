@@ -4,7 +4,7 @@
     h2 of the toolbar, Overdue and each day are h3. Each day heading has an id
     (sp-cal-day-YYYY-MM-DD): "Load more" moves the focus to the first day it added.
 -#}
-{% from "pages/calendar/_item.html" import calendar_item %}
+{% from "pages/calendar/_item.html" import calendar_item with context %}
 {% set show_project = project is none %}
 
 {% include "pages/calendar/_overdue.html" %}
@@ -37,7 +37,7 @@
   {% elif state.kinds or state.assignee %}
   <p class="sp-cal-empty-hint">{% trans %}Nothing matches the filters in this period. Clear the filters or try the next weeks.{% endtrans %}</p>
   {% else %}
-  <p class="sp-cal-empty-hint">{% trans %}Issues show up here once they have a due date or a start date in this period, and so do version dates, sprints and recurring tasks.{% endtrans %}</p>
+  <p class="sp-cal-empty-hint">{% trans %}Issues show up here once they have a due date or a start date in this period, and so do meetings, version dates, sprints and recurring tasks.{% endtrans %}</p>
   {% endif %}
 </div>
 {% endif %}
