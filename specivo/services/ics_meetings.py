@@ -169,7 +169,8 @@ def _series_events(feed: _Feed, series: MeetingSeries, key: str, taken: dict[dat
     if export is None:
         return [(feed.day(m.starts_at), _override(ctx, series, key, at, m, zone)) for at, m in overrides]
     first, exdates = export.local_times()
-    event = _series_event(series, key, ctx.uid("meeting-series", series.id), taken.values())
+    seen = [row for at, row in taken.items() if at in on_rule and row.meeting_id in feed.meetings]
+    event = _series_event(series, key, ctx.uid("meeting-series", series.id), seen, len(excluded))
     event.add("dtstart", first)
     event.add("dtend", (export.first + timedelta(minutes=series.duration_minutes)).astimezone(zone))
     event.add("rrule", _capped(export.rrule, max(on_rule, default=export.first)))
@@ -192,13 +193,15 @@ def _capped(rrule: dict[str, list[Any]], last: datetime) -> dict[str, list[Any]]
     return {**rrule, "UNTIL": [last.astimezone(UTC)]}
 
 
-def _series_event(series: MeetingSeries, key: str, uid: str, taken: Iterable[Taken] = ()) -> Event:
-    """An event of *series*; its sequence and stamp also follow the meetings that hold its occurrences.
+def _series_event(series: MeetingSeries, key: str, uid: str, seen: Iterable[Taken] = (), excluded: int = 0) -> Event:
+    """An event of *series*; its sequence and stamp also follow its occurrences' changes, so a client takes them.
 
-    So a cancelled or prepared occurrence (a new ``EXDATE`` or override) is a change a client takes.
+    *seen* are the meetings of its occurrences the owner may open in this feed: their versions and stamps
+    count. Of the others only their number counts (*excluded*, the ``EXDATE``s the event shows anyway):
+    the edits of a meeting the owner may not open never reach the feed.
     """
-    rows = list(taken)
-    sequence = max([series.lock_version or 0, *(row.lock_version or 0 for row in rows)])
+    rows = list(seen)
+    sequence = max([series.lock_version or 0, *(row.lock_version or 0 for row in rows)]) + excluded
     stamps = [stamp for stamp in (series.updated_at, *(row.updated_at for row in rows)) if stamp is not None]
     event = new_event(uid, f"{key} {series.title}", max(stamps) if stamps else None, sequence)
     _location(event, series.location)

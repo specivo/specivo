@@ -18,12 +18,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.meeting import MODULE_MEETINGS
 from specivo.models.project import EnabledModule
-from tests.integration.feed_helpers import fetch, make_feed
+from tests.ics_helpers import events, parse
+from tests.integration.feed_helpers import fetch, fresh, make_feed
 from tests.integration.meeting_calendar_world import (  # noqa: F401
     build_calendar_meetings_world,
     frozen_clock,
+    materialise,
     meeting,
     page,
+    patch_meeting,
     series,
 )
 from tests.integration.meeting_world import World, call
@@ -149,3 +152,26 @@ async def test_an_administrators_feed_carries_only_the_restricted_meetings_they_
     _feed, token = await make_feed(db_session, world.user("manager"), project=key, name="author feed")
     text = (await fetch(client, token)).text
     assert MEETING_TITLE in text and SERIES_TITLE in text
+
+
+async def test_edits_to_a_hidden_occurrence_do_not_reach_the_series_event_of_a_feed(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    # An open series; one occurrence becomes a restricted meeting (its participants come from the series:
+    # the member is not one).
+    planned = await series(client, world, name="Open planning", title="Open planning")
+    hidden = await materialise(client, world, planned["id"], "2026-12-14T03:00:00Z")
+    await patch_meeting(client, world, hidden, visibility="participants")
+    feed, token = await make_feed(db_session, world.user("member"), project=world.project.key, name="m")
+
+    def series_event(text: str) -> tuple[str, str, str]:
+        uid = f"meeting-series-{planned['id']}@"
+        (event,) = [e for e in events(parse(text.encode())) if str(e.get("uid")).startswith(uid)]
+        assert str(event.get("summary")) == f"{world.project.key} Open planning"
+        return str(event.get("sequence")), event.get("dtstamp").to_ical().decode(), str(event.get("exdate"))
+
+    before = series_event((await fetch(client, token)).text)
+    for title in ("Board pay review", "Board pay review, second pass"):
+        await patch_meeting(client, world, hidden, title=title, location="Room 12")
+    after = series_event((await fresh(client, feed, token)).text)
+    assert after == before
