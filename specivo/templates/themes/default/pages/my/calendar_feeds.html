@@ -8,6 +8,7 @@
 {%- elif kind == 'versions' -%}{% trans %}Versions{% endtrans %}
 {%- elif kind == 'sprints' -%}{% trans %}Sprints{% endtrans %}
 {%- elif kind == 'recurring' -%}{% trans %}Recurring tasks{% endtrans %}
+{%- elif kind == 'meetings' -%}{% trans %}Meetings{% endtrans %}
 {%- else -%}{{ kind }}{%- endif -%}
 {%- endmacro %}
 
@@ -138,7 +139,7 @@
   {% else %}
   <div class="sp-calfeed-empty" data-testid="calfeed-empty">
     <p>{% trans %}You have no calendar feeds yet.{% endtrans %}</p>
-    <p>{% trans %}A feed lists the due dates of your issues, versions, sprints and recurring tasks, from 30 days back to a year ahead. Your calendar application shows them and refreshes them on its own; edits made there do not change anything in Specivo.{% endtrans %}</p>
+    <p>{% trans %}A feed lists your meetings and the due dates of your issues, versions, sprints and recurring tasks, from 30 days back to a year ahead. Your calendar application shows them and refreshes them on its own; edits made there do not change anything in Specivo.{% endtrans %}</p>
   </div>
   {% endif %}
 </section>
@@ -169,7 +170,7 @@
       <label class="sp-calfeed-choice">
         <input type="radio" name="scope" value="me" aria-describedby="calfeed-scope-me-hint" {{ 'checked' if form.scope != 'project' else '' }}>
         <span><span class="sp-calfeed-choice-title">{% trans %}My items{% endtrans %}</span>
-          <span class="sp-calfeed-choice-hint" id="calfeed-scope-me-hint" aria-hidden="true">{% trans %}Open issues and recurring tasks assigned to you, with the versions and sprints of their projects.{% endtrans %}</span></span>
+          <span class="sp-calfeed-choice-hint" id="calfeed-scope-me-hint" aria-hidden="true">{% trans %}Open issues and recurring tasks assigned to you, meetings you take part in, and the versions and sprints of their projects.{% endtrans %}</span></span>
       </label>
       <label class="sp-calfeed-choice">
         <input type="radio" name="scope" value="project" aria-describedby="calfeed-scope-project-hint" {{ 'checked' if form.scope == 'project' else '' }} data-testid="calfeed-scope-project">

@@ -159,7 +159,7 @@ async def test_a_project_feed_and_a_project_the_owner_may_not_read(
         ({"name": "x" * 101}, "Use at most 100 characters."),
         ({"scope": "project", "project": ""}, "Choose the project whose dates the feed shows."),
         ({"kinds": []}, "Tick at least one kind of item."),
-        ({"kinds": ["issues", "meetings"]}, "Tick only the kinds of items listed here."),
+        ({"kinds": ["issues", "requests"]}, "Tick only the kinds of items listed here."),
     ],
 )
 async def test_form_errors_keep_what_was_typed_and_create_nothing(

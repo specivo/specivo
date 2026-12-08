@@ -43,6 +43,7 @@ from specivo.services.calendar_feed_service import (
 from specivo.services.calendar_model import SCOPE_ME
 from specivo.services.ics_service import (
     FEED_ISSUES,
+    FEED_MEETINGS,
     FEED_RECURRING,
     FEED_SPRINTS,
     FEED_VERSIONS,
@@ -60,7 +61,7 @@ PAGE_PATH = "/my/calendar-feeds/"
 PAGE_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 _NOTICES = frozenset({"revoked"})
 #: The built-in kinds first, in this order; kinds added later follow by name.
-_KIND_ORDER = (FEED_ISSUES, FEED_VERSIONS, FEED_SPRINTS, FEED_RECURRING)
+_KIND_ORDER = (FEED_ISSUES, FEED_MEETINGS, FEED_VERSIONS, FEED_SPRINTS, FEED_RECURRING)
 
 
 @dataclass(slots=True)

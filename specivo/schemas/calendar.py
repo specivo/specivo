@@ -22,8 +22,11 @@ class MarkerOut(BaseModel):
 class CalendarItemOut(BaseModel):
     """One scheduled thing; dates for all-day items, instants with ``timezone`` for timed ones."""
 
-    kind: str = Field(description="issue_due, issue_start, issue_span, version, sprint or recurring")
-    ref: str | None = Field(description="The item's ref (ACME-12), or null for kinds without refs")
+    kind: str = Field(description="issue_due, issue_start, issue_span, version, sprint, recurring or meeting")
+    ref: str | None = Field(
+        description="The item's ref (ACME-12, meeting:ACME/12), or null for kinds without refs and for a meeting "
+        "series' occurrence that has no meeting yet"
+    )
     url: str
     title: str
     project: str
@@ -32,6 +35,7 @@ class CalendarItemOut(BaseModel):
     end: str | None = Field(description="Last day (inclusive) of a span, or the end of a timed item")
     all_day: bool
     timezone: str | None = Field(None, description="The time zone a timed or recurring item was planned in")
+    series_id: int | None = Field(None, description="The meeting series of an occurrence that has no meeting yet")
     status: str | None
     closed: bool
     at_risk: bool = Field(description="A marker other than overdue is set")

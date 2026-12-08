@@ -150,6 +150,7 @@ a.sp-cal-view:hover { color: var(--sp-text-primary); background: var(--sp-bg-pag
 .sp-cal-kind-version .sp-cal-kind-icon { color: var(--sp-cal-version); }
 .sp-cal-kind-sprint .sp-cal-kind-icon { color: var(--sp-cal-sprint); }
 .sp-cal-kind-recurring .sp-cal-kind-icon { color: var(--sp-cal-recurring); }
+.sp-cal-kind-meeting .sp-cal-kind-icon { color: var(--sp-cal-meeting); }
 .sp-cal-item-main { min-width: 0; }
 .sp-cal-item-link {
   color: var(--sp-text-primary); text-decoration: none; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere;

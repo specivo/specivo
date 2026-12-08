@@ -631,6 +631,67 @@ class TestResponsiveCalendar:
             expect(cell.get_by_test_id("cal-bar").filter(has_text=self.LONG_TITLE)).to_be_visible()
 
 
+class TestResponsiveCalendarMeetings:
+    """The week with two overlapping meetings: side by side in the hour grid on wide screens, both in the day's
+    list on phones and tablets; nothing scrolls sideways."""
+
+    FIRST = "Supplier onboarding call with the regional logistics partners"
+    SECOND = "Design review of the warehouse dashboard"
+
+    @staticmethod
+    def _day() -> str:
+        from datetime import UTC, datetime, timedelta
+
+        return (datetime.now(UTC).date() + timedelta(days=3)).isoformat()
+
+    @pytest.fixture(autouse=True)
+    def _meetings(self, api_client, responsive_project: str) -> None:
+        day = self._day()
+        base = f"/api/v1/projects/{responsive_project}/meetings/"
+        listed = api_client.get(base, params={"limit": 100}).json()
+        have = {(m["title"], m["starts_at"][:10]) for m in listed["items"]}
+        for title, start, end in ((self.FIRST, "10:00", "11:00"), (self.SECOND, "10:30", "11:30")):
+            if (title, day) in have:
+                continue
+            resp = api_client.post(
+                base,
+                json={
+                    "title": title,
+                    "starts_at": f"{day}T{start}:00",
+                    "ends_at": f"{day}T{end}:00",
+                    "timezone": "UTC",
+                },
+            )
+            assert resp.status_code == 201, resp.text
+
+    def test_week_with_overlapping_meetings_fits(self, responsive_page: Page, viewport_size: dict):
+        day = self._day()
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/calendar/?view=week&date={day}")
+        expect(responsive_page.get_by_test_id("cal-week")).to_be_attached()
+        assert _no_horizontal_overflow(responsive_page), "week with meetings has horizontal overflow"
+        width = viewport_size["width"]
+        if width <= 768:
+            daylist = responsive_page.get_by_test_id("cal-daylist")
+            expect(daylist).to_be_visible()
+            for title in (self.FIRST, self.SECOND):
+                expect(daylist.get_by_test_id("cal-item").filter(has_text=title)).to_be_visible()
+            expect(responsive_page.get_by_test_id("cal-hours")).to_be_hidden()
+            return
+        column = responsive_page.locator(f'.sp-cal-hours-day[data-date="{day}"]')
+        first = column.get_by_test_id("cal-block").filter(has_text=self.FIRST)
+        second = column.get_by_test_id("cal-block").filter(has_text=self.SECOND)
+        expect(first).to_be_visible()
+        expect(second).to_be_visible()
+        a, b, col = first.bounding_box(), second.bounding_box(), column.bounding_box()
+        assert a and b and col
+        # Side by side inside the day's column, never on top of each other.
+        assert a["x"] + a["width"] <= b["x"] + 1 or b["x"] + b["width"] <= a["x"] + 1, (a, b)
+        for box in (a, b):
+            assert col["x"] - 1 <= box["x"] and box["x"] + box["width"] <= col["x"] + col["width"] + 1, (box, col)
+        # The later meeting starts lower: half an hour below the first.
+        assert b["y"] > a["y"]
+
+
 class TestResponsiveTimeline:
     """The project timeline: nothing scrolls the page sideways; below 768px the table comes first and the
     chart scrolls inside its own box."""

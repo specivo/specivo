@@ -10,8 +10,11 @@
 - ``scope``: ``me`` (default), ``project:KEY`` or ``user:<login>``. A project
   or person that does not exist and one you may not see answer the same 404.
 - ``kinds``: repeated or comma-separated: ``issue_due``, ``issue_start``,
-  ``issue_span``, ``version``, ``sprint``, ``recurring`` (default: all but
-  ``issue_span``). 422 for another.
+  ``issue_span``, ``version``, ``sprint``, ``recurring``, ``meeting``
+  (default: all but ``issue_span``). 422 for another. Meetings are timed:
+  ``start`` and ``end`` are instants, ``timezone`` the zone they were planned
+  in; an occurrence of a meeting series that has no meeting yet has no
+  ``ref`` and carries ``series_id``.
 
 At most 2,000 items (``truncated``) and 200 overdue issues before the window
 (``overdue_truncated``). Read-only.
@@ -42,7 +45,9 @@ async def agenda(
     kinds: list[str] | None = Query(
         None,
         max_length=20,
-        description="issue_due, issue_start, issue_span, version, sprint, recurring (default: all but issue_span)",
+        description=(
+            "issue_due, issue_start, issue_span, version, sprint, recurring, meeting (default: all but issue_span)"
+        ),
     ),
     current_user: User = Depends(get_current_user),
 ) -> AgendaOut:

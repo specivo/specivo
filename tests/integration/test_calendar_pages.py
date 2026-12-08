@@ -241,7 +241,7 @@ async def test_kinds_filter_changes_the_list_and_stays_in_the_links(client: Asyn
 
 
 async def test_ticking_every_kind_is_no_filter(client: AsyncClient, cw: CalendarWorld) -> None:
-    every = "&".join(f"kinds={k}" for k in ("issue_due", "issue_start", "version", "sprint", "recurring"))
+    every = "&".join(f"kinds={k}" for k in ("meeting", "issue_due", "issue_start", "version", "sprint", "recurring"))
     resp = await get(client, cw.alex, f"{MY}?{every}", HX)
     assert resp.headers["HX-Push-Url"] == MY
     assert 'data-testid="cal-clear"' not in resp.text
@@ -377,7 +377,7 @@ async def test_subscribe_links_to_the_feeds_form(client: AsyncClient, cw: Calend
 
 
 async def test_a_plain_form_submit_lands_on_the_canonical_url(client: AsyncClient, cw: CalendarWorld) -> None:
-    every = "&".join(f"kinds={k}" for k in ("issue_due", "issue_start", "version", "sprint", "recurring"))
+    every = "&".join(f"kinds={k}" for k in ("meeting", "issue_due", "issue_start", "version", "sprint", "recurring"))
     resp = await get(client, cw.alex, f"{MY}?date=2026-12-17&{every}&assignee_text=")
     assert resp.status_code == 303
     assert resp.headers["location"] == MY + "?date=2026-12-17"

@@ -39,8 +39,8 @@ async def specivo_agenda(
         Field(
             description=(
                 "me (default: your assigned issues, versions and sprints of their projects, recurring tasks "
-                "assigned to you), project:KEY (everything of the project you may see) or user:<login> (as me "
-                "for another person, limited to what you may see)."
+                "assigned to you, meetings you take part in), project:KEY (everything of the project you may "
+                "see) or user:<login> (as me for another person, limited to what you may see)."
             ),
             max_length=MAX_SCOPE_CHARS,
         ),
@@ -50,7 +50,8 @@ async def specivo_agenda(
         Field(
             description=(
                 "Only these kinds (default: all but issue_span): issue_due, issue_start, issue_span (an issue "
-                "from start to due as one item), version, sprint, recurring (occurrences not generated yet)."
+                "from start to due as one item), version, sprint, recurring (occurrences not generated yet), "
+                "meeting (meetings and meeting series occurrences, with times)."
             ),
             max_length=10,
         ),
