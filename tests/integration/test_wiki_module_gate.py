@@ -221,8 +221,8 @@ async def test_link_stats_skip_links_into_a_wiki_that_is_off(db_session, world):
     await _wiki_off(db_session, world.hidden)
 
     assert (await project_stats(db_session, manager, world.home.id))["total"] == 0
-    # A global admin's counts are never narrowed, as before.
-    assert (await project_stats(db_session, world.admin, world.home.id))["total"] == 1
+    # A global admin's counts leave it out too: the graph hides a wiki that is off from admins as well.
+    assert (await project_stats(db_session, world.admin, world.home.id))["total"] == 0
 
 
 # ---------------------------------------------------------------------------

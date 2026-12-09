@@ -364,3 +364,32 @@ async def test_decision_version_and_user_roots_hide_a_meeting_the_reader_may_not
         person = await _links(client, world, who, roots[2], kinds="spoke_in")
         if person.status_code == 200:
             assert not person.json()["root"].get("degree"), (who, person.text)
+
+
+async def test_a_hidden_meetings_links_take_no_place_under_the_path_cap(
+    client: AsyncClient, world: World, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cap's worth of excerpts of a restricted meeting linked to the start leaves "no path" as it was."""
+    # Both ends discovered leave 3 nodes of 5: each read is capped at 4 rows, the excerpts linked below.
+    monkeypatch.setattr("specivo.services.entity_link_query.ENTITY_LINKS_PATH_NODE_BUDGET", 5)
+    start = await add_issue(db_session, world, "Cap start")
+    goal = await add_issue(db_session, world, "Cap goal")
+    ends = (("issue", start.id), ("issue", goal.id))
+
+    async def answers() -> dict[str, dict[str, Any]]:
+        out = {}
+        for who in ("member", "agent"):
+            reader = world.user(who)
+            with acting_principal.as_account(reader):
+                out[who] = (await find_path(db_session, reader, *ends)).as_dict()
+        return out
+
+    before = await answers()
+    assert [a["reason"] for a in before.values()] == ["no_path_within_4_hops"] * 2
+    number = await meeting(client, world, restricted=True)
+    for passage in (1, 2, 3, 4):
+        resp = await link(client, world, "author", number, passage, f"{world.project.key}-{start.sequence_number}")
+        assert resp.status_code == 201, resp.text
+    assert await answers() == before
+    seen = (await find_path(db_session, world.user("participant"), *ends)).as_dict()
+    assert seen["reason"] == "budget_exhausted", seen

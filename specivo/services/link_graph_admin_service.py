@@ -316,14 +316,14 @@ async def visible_targets_clause(session: AsyncSession, user: User, project_id: 
     An attachment named by id has no project and counts for global admins
     only. The own-wiki reading of a ``[[KEY:Page]]`` link counts only for a
     viewer who may not read ``KEY``'s wiki, as the page shows it
-    (``own_reading_clause``).
+    (``own_reading_clause``). A global admin sees every project's targets
+    but none in a wiki whose module is off: the graph hides those pages
+    from admins too.
     """
     from specivo.services.api_key_scope import is_global_admin
     from specivo.services.permission_service import Permission, projects_granting
 
     own_reading = await own_reading_clause(session, user, project_id)
-    if is_global_admin(user):
-        return own_reading
     if project_id is None:
         # Every link of the instance: ask about the projects (a small table), not every link's target.
         projects = list((await session.execute(select(Project))).scalars())
@@ -338,8 +338,13 @@ async def visible_targets_clause(session: AsyncSession, user: User, project_id: 
             ).scalars()
         )
         projects = list((await session.execute(select(Project).where(Project.id.in_(target_ids)))).scalars())
-    issue_ok = await projects_granting(session, user, projects, Permission.VIEW_ISSUES)
     wiki_ok = await projects_granting(session, user, projects, Permission.VIEW_WIKI, module=True)
+    if is_global_admin(user):
+        return and_(
+            own_reading,
+            or_(EntityLink.target_type != "wiki_page", EntityLink.target_project_id.in_(wiki_ok)),
+        )
+    issue_ok = await projects_granting(session, user, projects, Permission.VIEW_ISSUES)
     return and_(
         own_reading,
         or_(

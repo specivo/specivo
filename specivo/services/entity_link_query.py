@@ -17,7 +17,11 @@ number of batched queries over the whole frontier, each limited to the nodes
 still allowed, plus one member query for each of at most
 ``ENTITY_LINKS_PATH_MAX_HUBS`` hubs; discovery stops once the budget is spent.
 When a capped read may have left a path out, the answer is
-``budget_exhausted``, never "no path".
+``budget_exhausted``, never "no path". Every capped query keeps only what the
+reader may see before its limit (both ends of a link, relation or
+parent/child edge, a text link's comment: ``entity_link_path_edges``), so content the
+reader cannot see never spends the cap: the answer is the same as in a world
+without it.
 
 - It steps through issues, wiki pages, decisions and meetings over text
   links, relations, parent/child, the decision edges (``decision_link``,
@@ -59,8 +63,8 @@ Time window
 :func:`find_path` with a ``window`` (``entity_link_time``) follows only the
 edges inside it, and with ``as_of`` only items that existed then: the text
 link and relation reads bound their rows in SQL, next to the reader's
-``visible_targets_clause`` and before the row cap, and every edge goes
-through the same clock as a neighbourhood read.
+visibility checks and before the row cap, and every edge goes through the
+same clock as a neighbourhood read.
 
 The compact text of a graph or a path is ``entity_link_compact``.
 """
@@ -71,7 +75,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import or_, select, true
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import (
@@ -82,15 +86,12 @@ from specivo.core.constants import (
     SEARCH_EXPAND_NEIGHBOURS,
 )
 from specivo.core.time_window import TimeWindow
-from specivo.models.entity_link import TARGET_ISSUE, TARGET_WIKI_PAGE, EntityLink
 from specivo.models.issue import Issue
-from specivo.models.journal import Journal
 from specivo.models.lookups import IssueStatus, StatusCategory, Tracker
 from specivo.models.project import Project
-from specivo.models.relation import IssueRelation
+from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
 from specivo.models.version import Version
-from specivo.models.wiki import WikiPage
 from specivo.services.entity_link_decisions import DECISION_KINDS
 from specivo.services.entity_link_meetings import MEETING_ITEM_KINDS
 from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode, NodeKey, _RawEdge, ids_of
@@ -99,11 +100,13 @@ from specivo.services.entity_link_nodes import (
     HUB_KINDS,
     HUB_KINDS_OF,
     HUB_TYPES,
+    KIND_TAGGED,
     graph_metadata_keys,
     hub_edges_of,
     member_kinds,
     metadata_values,
 )
+from specivo.services.entity_link_path_edges import RowCap, item_edges
 from specivo.services.entity_link_people import PEOPLE_KINDS
 from specivo.services.entity_link_service import (
     AGENT_DEFAULT_KINDS,
@@ -115,11 +118,8 @@ from specivo.services.entity_link_service import (
     EntityLinkService,
     _clock,
     _finish,
-    _hierarchy_edge,
     _in_window,
     _Reader,
-    _target_node,
-    link_label,
 )
 from specivo.services.entity_link_types import EXPANDING_TYPES, ISSUE, MEETING, WIKI_PAGE, item_type_of_search_hit
 from specivo.services.link_provenance import check_origins, confirmed_filter_value, filter_edges
@@ -236,8 +236,8 @@ class _PathSearch:
         self.partial = False
         # The node budget is spent.
         self.exhausted = False
-        # Which stored links' targets the reader could see (``visible_targets_clause``), read once.
-        self._targets: Any = None
+        # The own-wiki readings of ``[[KEY:Page]]`` links the reader sees as links into KEY (``own_reading_clause``).
+        self._own_reading: Any = None
 
     @property
     def explored(self) -> int:
@@ -308,7 +308,9 @@ class _PathSearch:
 
     async def _edges(self, frontier: Sequence[NodeKey], budget: int) -> list[_RawEdge]:
         """The edges around *frontier*, in a fixed number of queries plus one per hub (at most a few hubs)."""
-        cap = _RowCap(budget + 1, targets=await self._target_clause(), window=self.window)
+        cap = RowCap(
+            budget + 1, self.reader.decisions, own_reading=await self._own_reading_clause(), window=self.window
+        )
         issues, pages = ids_of(frontier, ISSUE), ids_of(frontier, WIKI_PAGE)
         edges = await item_edges(self.session, issues, pages, self.kinds, cap)
         edges.extend(await self._batched_item_edges(frontier, cap))
@@ -318,18 +320,21 @@ class _PathSearch:
         # A path runs over links, never over suggestions (low-confidence concept mentions).
         return [e for e in edges if not e.suggested]
 
-    async def _batched_item_edges(self, frontier: Sequence[NodeKey], cap: _RowCap) -> list[_RawEdge]:
+    async def _batched_item_edges(self, frontier: Sequence[NodeKey], cap: RowCap) -> list[_RawEdge]:
         """Decision and meeting edges, either direction: their read rules and the window in SQL, before the cap."""
         edges, hit = await self.reader.decisions.edges(frontier, "both", self.kinds, cap.limit)
         meetings, meetings_hit = await self.reader.meetings.edges(frontier, "both", self.kinds, cap.limit)
         cap.hit = cap.hit or hit or meetings_hit
         return edges + meetings
 
-    async def _hub_edges(self, issues: set[int], pages: set[int], cap: _RowCap, meetings: set[int]) -> list[_RawEdge]:
+    async def _hub_edges(self, issues: set[int], pages: set[int], cap: RowCap, meetings: set[int]) -> list[_RawEdge]:
         """The edges from the frontier's items to the hubs the search reads: fields, tags, concepts, people."""
         if not self.read_hub_kinds:
             return []
-        edges, hit = await hub_edges_of(self.session, issues, pages, self.read_hub_kinds, cap.limit)
+        tag_projects = await self._visible_tag_projects(issues, pages)
+        edges, hit = await hub_edges_of(
+            self.session, issues, pages, self.read_hub_kinds, cap.limit, tag_projects=tag_projects
+        )
         if self.read_hub_kinds & PEOPLE_KINDS:
             people, people_hit = await self.reader.hubs.people.item_edges(
                 issues, pages, self.read_hub_kinds, cap.limit, meetings=meetings
@@ -339,13 +344,35 @@ class _PathSearch:
         cap.hit = cap.hit or hit
         return edges
 
-    async def _target_clause(self) -> Any:
-        """The reader's ``visible_targets_clause`` for text links, read once; None when no text link is read."""
-        if self._targets is None and self.kinds & STORED_LINK_KINDS:
-            from specivo.services.link_graph_admin_service import visible_targets_clause
+    async def _visible_tag_projects(self, issues: set[int], pages: set[int]) -> set[int] | None:
+        """The projects of the frontier's tags whose tags the reader may see (``HubReader.load``); one query.
 
-            self._targets = await visible_targets_clause(self.session, self.reader.user, None)
-        return self._targets
+        A tag the reader may not see (an item moved out of a hidden project
+        keeps its tags there) must take no place under the cap.
+        """
+        if KIND_TAGGED not in self.read_hub_kinds or not (issues or pages):
+            return None
+        ids = set(
+            (
+                await self.session.execute(
+                    select(Tag.project_id)
+                    .join(TagLink, TagLink.tag_id == Tag.id)
+                    .where(or_(TagLink.issue_id.in_(issues), TagLink.wiki_page_id.in_(pages)))
+                    .distinct()
+                )
+            ).scalars()
+        )
+        hubs = self.reader.hubs
+        wikis = await hubs.wikis_readable(ids)
+        return {project_id for project_id in ids if project_id in wikis or await hubs.issues_readable(project_id)}
+
+    async def _own_reading_clause(self) -> Any:
+        """The reader's ``own_reading_clause`` for text links, read once; None when no text link is read."""
+        if self._own_reading is None and self.kinds & STORED_LINK_KINDS:
+            from specivo.services.link_graph_admin_service import own_reading_clause
+
+            self._own_reading = await own_reading_clause(self.session, self.reader.user, None)
+        return self._own_reading
 
     async def _member_edges(self, hubs: list[NodeKey], budget: int) -> list[_RawEdge]:
         """The members of the hubs in the frontier, while the budget lasts; at most a few hubs per hop."""
@@ -364,159 +391,6 @@ class _PathSearch:
                 members = members[:left]
             edges.extend(members)
         return edges
-
-
-@dataclass(slots=True)
-class _RowCap:
-    """At most ``limit`` rows per query; ``hit`` records that a query reached it (something was left out)."""
-
-    limit: int
-    hit: bool = False
-    # For text links: the reader's ``visible_targets_clause``, applied before the limit.
-    targets: Any = None
-    # The read's time window: text links and relations made inside it, items that existed at its ``as_of``.
-    window: TimeWindow = field(default_factory=TimeWindow)
-
-    def check(self, rows: Sequence[Any]) -> Sequence[Any]:
-        self.hit = self.hit or len(rows) >= self.limit
-        return rows
-
-
-async def item_edges(
-    session: AsyncSession, issues: set[int], pages: set[int], kinds: frozenset[str], cap: _RowCap
-) -> list[_RawEdge]:
-    """Text links, relations and parent/child edges of many issues and pages at once, in either direction.
-
-    One query per edge family, each with at most ``cap.limit`` rows. Links to
-    missing targets and to attachments are left out: a path cannot run
-    through them (attachment rows are left out in the query, links to
-    missing issues and pages after it, as before: whether a target in a
-    readable project exists must not change what the cap holds).
-    ``cap.targets`` (``visible_targets_clause``) leaves out, before the row
-    cap, the text links into projects the reader could not see, so a
-    link into a hidden project uses up no more of the cap than one naming a
-    key no project has (which is never stored).
-    """
-    edges: list[_RawEdge] = []
-    if kinds & STORED_LINK_KINDS and (issues or pages):
-        edges.extend(await _text_edges(session, issues, pages, kinds & STORED_LINK_KINDS, cap))
-    if issues and KIND_RELATION in kinds:
-        edges.extend(await _relations_of(session, issues, cap))
-    if kinds & {KIND_PARENT, KIND_CHILD}:
-        from_child = KIND_PARENT in kinds
-        edges.extend(await _hierarchy_of(session, ISSUE, issues, cap, from_child=from_child))
-        edges.extend(await _hierarchy_of(session, WIKI_PAGE, pages, cap, from_child=from_child))
-    return edges
-
-
-async def _relations_of(session: AsyncSession, issues: set[int], cap: _RowCap) -> list[_RawEdge]:
-    stmt = (
-        select(IssueRelation)
-        .where(
-            or_(IssueRelation.issue_from_id.in_(issues), IssueRelation.issue_to_id.in_(issues)),
-            cap.window.clause(IssueRelation.created_at),
-        )
-        .order_by(IssueRelation.id)
-        .limit(cap.limit)
-    )
-    rows = cap.check((await session.execute(stmt)).scalars().all())
-    return [
-        _RawEdge(
-            (ISSUE, rel.issue_from_id),
-            (ISSUE, rel.issue_to_id),
-            KIND_RELATION,
-            relation_type=rel.relation_type,
-            identity=(KIND_RELATION, rel.id),
-        )
-        for rel in rows
-    ]
-
-
-async def _hierarchy_of(
-    session: AsyncSession, node_type: str, ids: set[int], cap: _RowCap, *, from_child: bool
-) -> list[_RawEdge]:
-    """The parent and the children of each issue (or each page) in *ids*."""
-    if not ids:
-        return []
-    model: type[Issue] | type[WikiPage] = Issue if node_type == ISSUE else WikiPage
-    stmt = (
-        select(model.id, model.parent_id)
-        .where(
-            or_(model.id.in_(ids) & model.parent_id.is_not(None), model.parent_id.in_(ids)),
-            cap.window.created_clause(model.created_at),
-        )
-        .order_by(model.id)
-        .limit(cap.limit)
-    )
-    rows = cap.check((await session.execute(stmt)).all())
-    return [
-        _hierarchy_edge(node_type, child_id, parent_id, from_child=from_child)
-        for child_id, parent_id in rows
-        if parent_id is not None
-    ]
-
-
-async def _text_edges(
-    session: AsyncSession, issues: set[int], pages: set[int], kinds: frozenset[str], cap: _RowCap
-) -> list[_RawEdge]:
-    conditions = []
-    if issues:
-        conditions += [
-            EntityLink.source_issue_id.in_(issues),
-            Journal.issue_id.in_(issues),
-            EntityLink.target_issue_id.in_(issues),
-        ]
-    if pages:
-        conditions += [
-            EntityLink.source_wiki_page_id.in_(pages),
-            Journal.wiki_page_id.in_(pages),
-            EntityLink.target_wiki_page_id.in_(pages),
-        ]
-    stmt = (
-        select(EntityLink, Journal.issue_id, Journal.wiki_page_id)
-        .outerjoin(Journal, Journal.id == EntityLink.source_journal_id)
-        .where(
-            EntityLink.kind.in_(kinds),
-            or_(*conditions),
-            EntityLink.target_type.in_((TARGET_ISSUE, TARGET_WIKI_PAGE)),
-            true() if cap.targets is None else cap.targets,
-            cap.window.clause(EntityLink.created_at),
-        )
-        .order_by(EntityLink.id)
-        .limit(cap.limit)
-    )
-    rows = cap.check((await session.execute(stmt)).all())
-    edges: list[_RawEdge] = []
-    for link, journal_issue_id, journal_page_id in rows:
-        source = _link_source(link, journal_issue_id, journal_page_id)
-        target = _target_node(link)
-        if source is None or target is None or target[0] not in (ISSUE, WIKI_PAGE) or source == target:
-            continue
-        edges.append(
-            _RawEdge(
-                source,
-                target,
-                link.kind,
-                label=link_label(link),
-                via_journal_id=link.source_journal_id,
-                identity=("text", link.id),
-                unless_wiki_of=link.prefix_project_id,
-            )
-        )
-    return edges
-
-
-def _link_source(link: EntityLink, journal_issue_id: int | None, journal_page_id: int | None) -> NodeKey | None:
-    """The issue or page whose text (or comment) holds *link*."""
-    if link.source_issue_id is not None:
-        return (ISSUE, link.source_issue_id)
-    if link.source_wiki_page_id is not None:
-        return (WIKI_PAGE, link.source_wiki_page_id)
-    if journal_issue_id is not None:
-        return (ISSUE, journal_issue_id)
-    if journal_page_id is not None:
-        return (WIKI_PAGE, journal_page_id)
-    return None
 
 
 async def find_path(
