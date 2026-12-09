@@ -66,7 +66,9 @@ PAGE_QUERY_BUDGET = 25
 TAB_QUERY_BUDGET = 12
 # The mentions tab with every section filled (text links, comments, typed links both ways, concept
 # mentions): each kind of row costs a fixed few queries (visibility, description, provenance), none per row.
-LINKED_MENTIONS_QUERY_BUDGET = 45
+# The sections share the session's memberships and module answers, so each is read once per request
+# (each module once), and no section reads the anonymous switch for a member.
+LINKED_MENTIONS_QUERY_BUDGET = 34
 
 NOW = datetime.now(UTC)
 REPO_URL = "https://forge.example.com/example-org/gadgets"

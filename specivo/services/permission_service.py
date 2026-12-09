@@ -63,17 +63,21 @@ concurrent requests:
 
 - every membership of the user (their own and their groups'), with its
   roles, read in one query for all projects (``_memberships``); it answers
-  ``check_permission``, ``require_project_access`` and ``sees_all_users``;
+  ``check_permission``, ``projects_granting``, ``require_project_access``
+  and ``sees_all_users``;
+- which projects have a module enabled (``enabled_module_cache``);
 - the Non member role;
 - the issue visibility filter built from those
   (``IssueService.visible_issues_clause``), which also read the anonymous
   access switch when it was built.
 
-``clear_role_cache`` forgets all of it; the services that add, change or
-remove memberships and group members call it, so a session that changes
-access and asks again sees the change. What stays live: the anonymous role
-of a project is resolved on every call from the project and the instance
-switch, so a change to either applies to the next ``check_permission``.
+``clear_role_cache`` forgets the roles and memberships; the services that
+add, change or remove memberships and group members call it, so a session
+that changes access and asks again sees the change. What stays live: the
+anonymous role of a project is resolved on every call from the project and
+the instance switch, so a change to either applies to the next
+``check_permission``. ``projects_granting`` reads the switch only when a
+project could grant through it (public, active, the permission opted in).
 """
 
 from __future__ import annotations
@@ -104,6 +108,7 @@ from specivo.models.role import (
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.services.api_key_scope import acts_as_admin, admin_reaches, is_limited_key, project_in_scope
+from specivo.services.enabled_module_cache import projects_with_module
 
 logger = logging.getLogger(__name__)
 
@@ -712,43 +717,44 @@ async def _projects_granting(
     if not reachable:
         return set()
 
-    from specivo.services.anonymous_access_service import is_anonymous_access_enabled
+    switch = _AnonymousSwitch(session)
+    if user.is_anonymous:
+        return {p.id for p in reachable if await switch.grants(p, permission)}
 
-    switch_on = await is_anonymous_access_enabled(session)
+    # The session's cached memberships, the rows ``check_permission`` reads too.
+    memberships = await _memberships(session, user)
+    granted = {p.id for p in reachable if any(role.grants(permission) for role in memberships.get(p.id, ()))}
+    non_member: ResolvedRole | None = None
+    for project in reachable:
+        if project.id in memberships or not project.is_public:
+            continue
+        if non_member is None:
+            non_member = await get_non_member_role(session)
+        if (non_member is not None and non_member.grants(permission)) or await switch.grants(project, permission):
+            granted.add(project.id)
+    return granted
 
-    def anonymous_grants(project: Project) -> bool:
-        return (
-            switch_on
-            and project.is_public
+
+class _AnonymousSwitch:
+    """The anonymous access switch, read at most once, and only for a public, active project opting in."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+        self._on: bool | None = None
+
+    async def grants(self, project: Project, permission: str | Permission) -> bool:
+        opted_in = (
+            project.is_public
             and project.status == PROJECT_STATUS_ACTIVE
             and str(permission) in (frozenset(project.anonymous_permissions or ()) & _CEILING_VALUES)
         )
+        if not opted_in:
+            return False
+        if self._on is None:
+            from specivo.services.anonymous_access_service import is_anonymous_access_enabled
 
-    if user.is_anonymous:
-        return {p.id for p in reachable if anonymous_grants(p)}
-
-    rows = await session.execute(
-        select(Member.project_id, Role.permissions)
-        .select_from(Member)
-        .outerjoin(MemberRole, MemberRole.member_id == Member.id)
-        .outerjoin(Role, Role.id == MemberRole.role_id)
-        .where(Member.project_id.in_([p.id for p in reachable]), member_principal_clause(user.id))
-    )
-    members: set[int] = set()
-    granted: set[int] = set()
-    for project_id, permissions in rows:
-        members.add(project_id)
-        if permissions is not None and role_grants(permissions, permission):
-            granted.add(project_id)
-
-    non_member = await get_non_member_role(session)
-    non_member_grants = non_member is not None and non_member.grants(permission)
-    for project in reachable:
-        if project.id in members or not project.is_public:
-            continue
-        if non_member_grants or anonymous_grants(project):
-            granted.add(project.id)
-    return granted
+            self._on = await is_anonymous_access_enabled(self._session)
+        return self._on
 
 
 # ---------------------------------------------------------------------------
@@ -777,17 +783,6 @@ def _wanted_module(permission: str | Permission, module: str | bool) -> str | No
     if not module:
         raise ValueError("A module name must not be empty")
     return str(module)
-
-
-async def projects_with_module(session: AsyncSession, project_ids: Iterable[int], module: str) -> set[int]:
-    """Return the ids among *project_ids* of the projects with *module* enabled, in one query."""
-    ids = set(project_ids)
-    if not ids:
-        return set()
-    rows = await session.execute(
-        select(EnabledModule.project_id).where(EnabledModule.project_id.in_(ids), EnabledModule.name == module)
-    )
-    return set(rows.scalars())
 
 
 async def is_module_enabled(session: AsyncSession, project_id: int, module: str) -> bool:

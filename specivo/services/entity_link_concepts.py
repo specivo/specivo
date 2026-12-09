@@ -37,7 +37,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, exists, false, or_, select
+from sqlalchemy import and_, exists, false, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.concept import ConceptMention, EntityConcept
@@ -284,10 +284,10 @@ async def concept_degrees(hubs: HubReader, ids: list[int], wiki_projects: set[in
             )
         )
     statements.append((await _passage_mentions(hubs, columns)).where(ConceptMention.concept_id.in_(ids)))
-    for stmt in statements:
-        for concept_id, confidence, settings in await hubs.session.execute(stmt):
-            if confidence >= _threshold(settings):
-                counts[concept_id] += 1
+    # One round trip: the three sources have the same columns, and UNION ALL keeps every row.
+    for concept_id, confidence, settings in await hubs.session.execute(union_all(*statements)):
+        if confidence >= _threshold(settings):
+            counts[concept_id] += 1
     return counts
 
 

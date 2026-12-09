@@ -33,6 +33,7 @@ from specivo.services.permission_service import (
     projects_granting,
     projects_with_module,
 )
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
 
@@ -270,3 +271,61 @@ async def test_module_true_for_a_permission_without_a_module_does_not_narrow(db_
     manager = await _user(db_session, "mp_nomod")
     await _grant(db_session, manager, bare, ["manage_project"])
     assert await projects_granting(db_session, manager, [bare], Permission.MANAGE_PROJECT, module=True) == {bare.id}
+
+
+# ---------------------------------------------------------------------------
+# Per-session caching
+# ---------------------------------------------------------------------------
+
+
+async def test_module_answers_are_read_once_and_follow_the_sessions_own_changes(db_session):
+    on = await _project(db_session, "MPCAON", modules=("wiki",))
+    off = await _project(db_session, "MPCAOFF", modules=("issue_tracking",))
+    ids = [on.id, off.id]
+    with recorded_statements(db_session) as statements:
+        assert await projects_with_module(db_session, ids, "wiki") == {on.id}
+        assert await projects_with_module(db_session, ids, "wiki") == {on.id}
+        assert await projects_with_module(db_session, [off.id], "wiki") == set()
+    assert len(statements) == 1, statements
+
+    # Added but not flushed: the cache is bypassed; flushed: it is dropped.
+    added = EnabledModule(project_id=off.id, name="wiki")
+    db_session.add(added)
+    assert await projects_with_module(db_session, ids, "wiki") == {on.id, off.id}
+    await db_session.flush()
+    assert await projects_with_module(db_session, ids, "wiki") == {on.id, off.id}
+
+    # Deleted through the session, before and after the flush.
+    await db_session.delete(added)
+    assert await projects_with_module(db_session, ids, "wiki") == {on.id}
+    await db_session.flush()
+    assert await projects_with_module(db_session, ids, "wiki") == {on.id}
+
+    # A DELETE statement, with no commit after it.
+    await db_session.execute(delete(EnabledModule).where(EnabledModule.project_id == on.id))
+    assert await projects_with_module(db_session, ids, "wiki") == set()
+
+    # A savepoint that turned the module on and was rolled back.
+    savepoint = await db_session.begin_nested()
+    db_session.add(EnabledModule(project_id=on.id, name="wiki"))
+    await db_session.flush()
+    assert await projects_with_module(db_session, ids, "wiki") == {on.id}
+    await savepoint.rollback()
+    assert await projects_with_module(db_session, ids, "wiki") == set()
+
+
+async def test_projects_granting_reuses_the_memberships_and_skips_the_anonymous_switch(db_session):
+    """A member of private projects: one membership read for every permission, no settings read."""
+    first = await _project(db_session, "MPCAPR1", modules=("wiki",))
+    second = await _project(db_session, "MPCAPR2", modules=("wiki",))
+    reader = await _user(db_session, "mp_cache_reader")
+    await _grant(db_session, reader, first, ["view_issues", "view_wiki"])
+    await _grant(db_session, reader, second, ["view_issues"])
+    projects = [first, second]
+    with recorded_statements(db_session) as statements:
+        assert await projects_granting(db_session, reader, projects, Permission.VIEW_WIKI, module=True) == {first.id}
+        assert await projects_granting(db_session, reader, projects, Permission.VIEW_ISSUES) == {first.id, second.id}
+        assert await projects_granting(db_session, reader, projects, Permission.VIEW_WIKI) == {first.id}
+        assert await check_permission(reader, second.id, Permission.VIEW_ISSUES, db_session)
+    assert sum("FROM members" in s for s in statements) == 1, statements
+    assert not any("FROM settings" in s for s in statements), statements
