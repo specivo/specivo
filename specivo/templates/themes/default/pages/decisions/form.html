@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+{% from "pages/decisions/_macros.html" import field_error, invalid %}
+
+{# The new-decision form and the edit form (``editing``: the decision row being edited). #}
+{% block title %}{% if editing is defined %}{% trans %}Edit decision{% endtrans %} #{{ editing.out.number }}{% else %}{% trans %}Record decision{% endtrans %}{% endif %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% set list_url = decisions_path %}
+{% set is_edit = editing is defined %}
+{% set p = "sp-df" %}
+{% if is_edit %}
+{% set action = list_url ~ editing.out.number ~ "/edit/" %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Decisions"), "url": base ~ list_url},
+  {"label": "#" ~ editing.out.number, "url": base ~ list_url ~ editing.out.number ~ "/"},
+  {"label": _("Edit")}
+]) }}
+{% else %}
+{% set action = list_url ~ "new/" %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Decisions"), "url": base ~ list_url},
+  {"label": _("Record decision")}
+]) }}
+{% endif %}
+
+<div class="page-header">
+  <h1>{% if is_edit %}{% trans number=editing.out.number %}Edit decision #%(number)s{% endtrans %}{% else %}{% trans %}Record decision{% endtrans %}{% endif %}</h1>
+</div>
+
+<form method="post" action="{{ base }}{{ action }}" class="card sp-decision-form" data-testid="decision-form" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if is_edit %}
+  <input type="hidden" name="lock_version" value="{{ form.get('lock_version', '') }}">
+  <input type="hidden" name="deciders_was" value="{{ form.get('deciders_was', '') }}">
+  <input type="hidden" name="source_was" value="{{ form.get('source_was', '') }}">
+  {% else %}
+  <input type="hidden" name="supersedes" value="{{ form.get('supersedes', '') }}">
+  <input type="hidden" name="relates" value="{{ form.get('relates', '') }}">
+  {% endif %}
+
+  {% if errors.get('_form') %}
+  <div class="flash flash-error" role="alert" data-testid="decision-error-form">{{ errors['_form'] }}</div>
+  {% elif errors %}
+  <div class="flash flash-error" role="alert">{% if is_edit %}{% trans %}The changes were not saved. Correct the fields marked below.{% endtrans %}{% else %}{% trans %}The decision was not recorded. Correct the fields marked below.{% endtrans %}{% endif %}</div>
+  {% endif %}
+
+  {% if supersedes_info %}
+  <p class="sp-decision-form-note" data-testid="decision-form-supersedes">{% trans number=supersedes_info.number, title=supersedes_info.title %}This decision replaces #%(number)s %(title)s, which becomes superseded.{% endtrans %}</p>
+  {% endif %}
+  {% if errors.get('supersedes') %}<p class="form-error" data-testid="decision-error-supersedes">{{ errors['supersedes'] }}</p>{% endif %}
+  {% if relates_info %}
+  <p class="sp-decision-form-note" data-testid="decision-form-relates">{% trans ref=relates_info.ref, title=relates_info.title %}It will be linked to %(ref)s %(title)s.{% endtrans %}</p>
+  {% endif %}
+  {% if errors.get('relates') %}<p class="form-error" data-testid="decision-error-relates">{{ errors['relates'] }}</p>{% endif %}
+
+  <div class="form-group">
+    <label class="form-label" for="{{ p }}-title">{% trans %}Title{% endtrans %}</label>
+    <input id="{{ p }}-title" name="title" class="form-input" maxlength="255" required value="{{ form.get('title', '') }}"{{ invalid('title', errors, p) }} data-testid="decision-title-input">
+    {{ field_error('title', errors, p) }}
+  </div>
+
+  <div class="form-group">
+    <label class="form-label" for="{{ p }}-statement">{% trans %}What was decided{% endtrans %}</label>
+    <textarea id="{{ p }}-statement" name="statement" class="form-input sp-decision-textarea" rows="6" required{{ invalid('statement', errors, p, hint=true) }} data-testid="decision-statement-input">{{ form.get('statement', '') }}</textarea>
+    <p class="form-hint" id="{{ p }}-statement-hint">{% trans %}One or two sentences everyone can act on. Markdown works here.{% endtrans %}</p>
+    {{ field_error('statement', errors, p) }}
+  </div>
+
+  <div class="form-group">
+    <label class="form-label" for="{{ p }}-rationale">{% trans %}Why (optional){% endtrans %}</label>
+    <textarea id="{{ p }}-rationale" name="rationale" class="form-input sp-decision-textarea" rows="4"{{ invalid('rationale', errors, p) }} data-testid="decision-rationale-input">{{ form.get('rationale', '') }}</textarea>
+    {{ field_error('rationale', errors, p) }}
+  </div>
+
+  <div class="sp-decision-form-pair">
+    <div class="form-group">
+      <label class="form-label" for="{{ p }}-status">{% trans %}Status{% endtrans %}</label>
+      <select id="{{ p }}-status" name="status" class="form-input"{{ invalid('status', errors, p) }} data-testid="decision-status-input">
+        {% if form.get('status') == 'superseded' %}<option value="superseded" selected>{{ status_labels['superseded'] }}</option>{% endif %}
+        {% for value in form_statuses %}<option value="{{ value }}" {{ 'selected' if form.get('status', 'accepted') == value else '' }}>{{ status_labels[value] }}</option>{% endfor %}
+      </select>
+      {{ field_error('status', errors, p) }}
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="{{ p }}-decided_on">{% trans %}Date decided (optional){% endtrans %}</label>
+      <input id="{{ p }}-decided_on" type="date" name="decided_on" class="form-input" value="{{ form.get('decided_on', '') }}"{{ invalid('decided_on', errors, p) }} data-testid="decision-date-input">
+      {{ field_error('decided_on', errors, p) }}
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label class="form-label" for="{{ p }}-deciders">{% trans %}Who decided (optional){% endtrans %}</label>
+    <input id="{{ p }}-deciders" name="deciders" class="form-input" maxlength="5000" value="{{ form.get('deciders', '') }}" autocomplete="off"{{ invalid('deciders', errors, p, hint=true) }} data-testid="decision-deciders-input">
+    <p class="form-hint" id="{{ p }}-deciders-hint">{% trans %}Logins or names, separated by commas. A login of someone you can see links to their account; anything else is kept as a name.{% endtrans %}{% if is_edit and editing.out.deciders | selectattr("hidden") | list %} {% trans %}The list also names people you cannot see; changing this field removes them.{% endtrans %}{% endif %}</p>
+    {{ field_error('deciders', errors, p) }}
+  </div>
+
+  <div class="form-group">
+    <label class="form-label" for="{{ p }}-source">{% trans %}Where it was decided (optional){% endtrans %}</label>
+    <input id="{{ p }}-source" name="source" class="form-input" maxlength="512" value="{{ form.get('source', '') }}" autocomplete="off"{{ invalid('source', errors, p, hint=true) }} data-testid="decision-source-input">
+    <p class="form-hint" id="{{ p }}-source-hint">
+      {% if source_info %}<span data-testid="decision-form-source">{% if source_info.type == "comment" %}{% trans title=source_info.title %}A comment on %(title)s.{% endtrans %}{% else %}{{ source_info.title }}.{% endif %}</span>
+      {% else %}{% trans %}An issue (ACME-12), one of its comments (ACME-12#3) or a wiki page (wiki:ACME/page-name).{% endtrans %}{% endif %}
+    </p>
+    {% if source_info and source_info.private %}
+    <p class="sp-decision-warning" role="note" data-testid="decision-private-warning">{% trans %}This source is private. The source stays hidden from people who cannot open it, but the title and the statement you write here are visible to everyone who reads the project's decisions.{% endtrans %}</p>
+    {% endif %}
+    {{ field_error('source', errors, p) }}
+  </div>
+
+  <div class="form-group">
+    <label class="sp-decision-check"><input type="checkbox" name="needs_implementation" value="1" class="sp-checkbox-accent"{% if form.get('needs_implementation') %} checked{% endif %} data-testid="decision-needs-implementation"> {% trans %}Needs an implementing issue{% endtrans %}</label>
+    <p class="form-hint">{% trans %}Untick it for a decision nothing has to be built for, such as a naming rule.{% endtrans %}</p>
+  </div>
+
+  <div class="sp-decision-form-actions">
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="decision-save">{% if is_edit %}{% trans %}Save changes{% endtrans %}{% else %}{% trans %}Record decision{% endtrans %}{% endif %}</button>
+    <a class="sp-btn sp-btn-ghost" href="{{ base }}{% if is_edit %}{{ list_url }}{{ editing.out.number }}/{% else %}{{ list_url }}{% endif %}">{% trans %}Cancel{% endtrans %}</a>
+  </div>
+</form>
+{% endblock %}

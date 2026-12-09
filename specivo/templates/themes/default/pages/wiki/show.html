@@ -43,6 +43,12 @@
           {% trans %}Edit{% endtrans %}
         </a>
         {% endif %}
+        {% if can_record_decision %}
+        <a href="{{ base }}/projects/{{ project.key }}/decisions/new/?source={{ ('wiki:' ~ project.key ~ '/' ~ wiki_page.slug) | urlencode }}" class="sp-btn sp-btn-ghost" data-testid="wiki-record-decision">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+          {% trans %}Record decision{% endtrans %}
+        </a>
+        {% endif %}
         {% if can_delete_page %}
         <button type="button" class="sp-btn sp-btn-danger" @click="deleteOpen = true" data-testid="wiki-delete-button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
@@ -341,6 +347,9 @@
       </div>
     </details>
     {% endif %}
+
+    {# Decisions tied to the page (hidden when there are none). #}
+    {% include "pages/decisions/_item_block.html" %}
 
     {# Pages button — opens slide-out panel #}
     {% if page_tree %}

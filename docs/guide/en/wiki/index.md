@@ -67,3 +67,4 @@ still open and link to a protected page; only its protected state controls wheth
 - [Creating & editing pages](editing.md) — write a page, edit it, attach files, and edit by section.
 - [History & linking](history-linking.md) — version history, revert, trash, and `[[cross-links]]`.
 - [Project glossary](glossary.md) — the project's concepts and their aliases, found in issues and pages.
+- [Decision log](decisions.md) — what the project decided, where, by whom, and what carries it out.

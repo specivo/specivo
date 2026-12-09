@@ -39,7 +39,10 @@ import { avatarIconClass, avatarInitials } from '../lib/avatar';
    group}] (the meeting speaker screen): the value is a token such as `u:12`.
 
    Kind 'issue' rows come from an issue search answering
-   [{key, subject, project_key, status}]: the key is the value. */
+   [{key, subject, project_key, status}]: the key is the value.
+
+   Kind 'decision' rows come from a project's decision list ({items: [{number,
+   title, status}]}): the number is the value. */
 export function filterCombobox(config) {
     var cfg = config || {};
     return {
@@ -163,6 +166,8 @@ export function filterCombobox(config) {
             case 'issue': return this._keyedRow(item.key, item.key, item.subject);
             case 'event': return this._keyedRow(item.value, item.value, item.category);
             case 'person': return this._keyedRow(item.value, item.label, this.groups[item.group] || '');
+            // GET /api/v1/projects/{key}/decisions/?q=: the number is the value, "#12 title" the label.
+            case 'decision': return this._keyedRow(item.number, '#' + item.number + ' ' + item.title, item.status);
             default: return null;
             }
         },

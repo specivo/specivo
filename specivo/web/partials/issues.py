@@ -15,6 +15,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
 from specivo.models.attachment import Attachment
 from specivo.models.project import Project
+from specivo.services import decision_detail
 from specivo.services.activity_lookups import activity_lookup_maps
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.issue_list_filters import parse_assignee, parse_id, parse_version
@@ -168,12 +169,14 @@ async def issue_activity_partial(
     comment_files = await comment_files_context(db, user, issue.project_id, journals)
     # Where [[KEY:Page]] links in the comments go for this reader, as on the issue page.
     wiki_link_keys = await resolve_wiki_link_keys(db, user, *[j.notes for j in journals])
+    can_record_decision = await decision_detail.can_record(db, user, project)
 
     templates = get_templates()
     return templates.TemplateResponse(
         request,
         "pages/issues/_activity.html",
         context={
+            "can_record_decision": can_record_decision,
             **comment_files,
             "wiki_link_keys": wiki_link_keys,
             "issue": issue,

@@ -1,0 +1,185 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+{% from "components/filter_combobox.html" import issue_combobox %}
+{% from "pages/decisions/_macros.html" import status_stamp, recorded_line, field_error %}
+
+{% block title %}#{{ decision.out.number }} {{ decision.out.title }} - {% trans %}Decisions{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% set d = decision.out %}
+{% set list_url = decisions_path %}
+{% set page_url = list_url ~ d.number ~ "/" %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Decisions"), "url": base ~ list_url},
+  {"label": "#" ~ d.number}
+]) }}
+
+{% if notice == "created" %}<div class="flash flash-success" role="status" data-testid="decision-notice">{% trans %}Decision recorded.{% endtrans %}</div>
+{% elif notice == "saved" %}<div class="flash flash-success" role="status" data-testid="decision-notice">{% trans %}Changes saved.{% endtrans %}</div>
+{% elif notice == "superseded" %}<div class="flash flash-success" role="status" data-testid="decision-notice">{% trans %}Decision marked as superseded.{% endtrans %}</div>
+{% elif notice == "linked" %}<div class="flash flash-success" role="status" data-testid="decision-notice">{% trans %}Link added.{% endtrans %}</div>
+{% elif notice == "unlinked" %}<div class="flash flash-success" role="status" data-testid="decision-notice">{% trans %}Link removed.{% endtrans %}</div>
+{% endif %}
+
+<article class="sp-decision-page sp-decision-page-{{ d.status }}" data-testid="decision-page" data-number="{{ d.number }}">
+  <header class="sp-decision-head">
+    <div class="sp-decision-head-main">
+      <p class="sp-decision-ref"><span class="sp-decision-ref-number">{% trans number=d.number %}Decision #%(number)s{% endtrans %}</span>{{ status_stamp(d.status, status_labels) }}</p>
+      <h1 class="sp-decision-title" data-testid="decision-title">{{ d.title }}</h1>
+      <p class="sp-decision-head-meta">
+        {% if d.decided_on %}<span data-testid="decision-date">{% trans day=d.decided_on | localdate %}Decided %(day)s{% endtrans %}</span>{% endif %}
+        {% if decision.deciders %}<span data-testid="decision-deciders">{% trans names=decision.deciders | join(", ") %}by %(names)s{% endtrans %}</span>{% endif %}
+      </p>
+      <p class="sp-decision-head-provenance">
+        {{ recorded_line(decision.recorded) }}
+        {{ recorded_line(decision.accepted, testid="decision-accepted") }}
+      </p>
+    </div>
+    {% if can_manage %}
+    <div class="sp-decision-head-actions">
+      <a class="sp-btn sp-btn-ghost" href="{{ base }}{{ page_url }}edit/" data-testid="decision-edit">{% trans %}Edit{% endtrans %}</a>
+    </div>
+    {% endif %}
+  </header>
+
+  {% if view.superseded_by %}
+  <p class="sp-decision-replaced" data-testid="decision-superseded-by">
+    {% trans %}Superseded by{% endtrans %}
+    <a href="{{ base }}{{ view.superseded_by.url }}">#{{ view.superseded_by.number }} {{ view.superseded_by.title }}</a>
+  </p>
+  {% elif d.status == "superseded" %}
+  <p class="sp-decision-replaced">{% trans %}Superseded. The decision that replaced it was deleted.{% endtrans %}</p>
+  {% endif %}
+
+  <div class="sp-decision-layout">
+    <div class="sp-decision-main">
+      <section class="sp-decision-statement" aria-labelledby="sp-decision-statement-heading">
+        <h2 class="sp-visually-hidden" id="sp-decision-statement-heading">{% trans %}What was decided{% endtrans %}</h2>
+        <div class="prose" data-testid="decision-statement">{{ d.statement | wiki_markdown(project.key) }}</div>
+      </section>
+
+      {% if d.rationale %}
+      <section class="sp-decision-section" aria-labelledby="sp-decision-rationale-heading">
+        <h2 class="sp-decision-section-title" id="sp-decision-rationale-heading">{% trans %}Why{% endtrans %}</h2>
+        <div class="prose" data-testid="decision-rationale">{{ d.rationale | wiki_markdown(project.key) }}</div>
+      </section>
+      {% endif %}
+
+      <section class="sp-decision-section" id="sp-decision-links" aria-labelledby="sp-decision-links-heading" data-testid="decision-links">
+        <h2 class="sp-decision-section-title" id="sp-decision-links-heading">{% trans %}Issues and pages{% endtrans %}</h2>
+        {% if not decision.link_count %}
+        <p class="sp-decision-section-hint" data-testid="decision-no-links">{% if d.needs_implementation %}{% trans %}No issue carries this decision out yet.{% endtrans %}{% else %}{% trans %}Nothing is linked. This decision needs no implementing issue.{% endtrans %}{% endif %}</p>
+        {% endif %}
+        {% for link_type, rows in decision.links.items() if rows %}
+        <h3 class="sp-decision-link-group">{{ link_type_labels[link_type] }}</h3>
+        <ul class="sp-decision-link-list">
+          {% for link in rows %}
+          <li class="sp-decision-link" data-testid="decision-link" data-link-type="{{ link_type }}" data-ref="{{ link.ref }}">
+            <div class="sp-decision-link-main">
+              <a href="{{ base }}{{ link.url }}" class="sp-decision-link-ref">{{ link.ref }}</a>
+              <span class="sp-decision-link-title">{{ link.title }}</span>
+              {% if link.status %}<span class="sp-decision-link-status" data-testid="decision-link-status">{{ link.status }}</span>{% endif %}
+              <span class="sp-decision-link-added">{{ recorded_line(link.added, testid="decision-link-added") }}</span>
+            </div>
+            {% if can_manage %}
+            <form method="post" action="{{ base }}{{ page_url }}links/{{ link.id }}/remove/">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="decision-link-remove" aria-label="{% trans ref=link.ref %}Remove the link to %(ref)s{% endtrans %}">{% trans %}Remove{% endtrans %}</button>
+            </form>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% endfor %}
+
+        {% if can_manage %}
+        <form method="post" action="{{ base }}{{ page_url }}links/" class="sp-form-row sp-decision-link-form" data-testid="decision-link-form" novalidate>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="sp-form-field">
+            <label class="filter-label" for="sp-decision-link-type">{% trans %}Link as{% endtrans %}</label>
+            <select id="sp-decision-link-type" name="link_type" class="filter-select" data-testid="decision-link-type">
+              {% for value, label in link_type_labels.items() %}<option value="{{ value }}" {{ 'selected' if form.get('link_type') == value else '' }}>{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="sp-form-field sp-decision-link-target">
+            <label class="filter-label" for="sp-decision-link-target">{% trans %}Issue or page{% endtrans %}</label>
+            {{ issue_combobox("target", "sp-decision-link-target", _("Issues"), _("ACME-12 or wiki:ACME/page-name"), base ~ "/api/v1/issues/autocomplete/", testid="decision-link-target", maxlength=300, value=form.get('target', ''), described_by="sp-decision-target-error" if errors.get('target') else "") }}
+          </div>
+          <button type="submit" class="sp-btn sp-btn-ghost" data-testid="decision-link-add">{% trans %}Add link{% endtrans %}</button>
+        </form>
+        {% if errors.get('target') %}<p class="form-error" id="sp-decision-target-error" role="alert" data-testid="decision-error-target">{{ errors['target'] }}</p>{% endif %}
+        {% endif %}
+      </section>
+
+      {% if can_manage %}
+      <details class="sp-decision-supersede" data-testid="decision-supersede"{% if supersede_open is defined and supersede_open %} open{% endif %}>
+        <summary class="sp-btn sp-btn-ghost" data-testid="decision-supersede-toggle">{% trans %}Supersede with...{% endtrans %}</summary>
+        <div class="sp-decision-supersede-body">
+          <p class="sp-decision-section-hint">{% trans %}Pick the decision that replaces this one. This one becomes superseded and both pages show the change.{% endtrans %}</p>
+          <form method="post" action="{{ base }}{{ page_url }}supersede/" class="sp-form-row" data-testid="decision-supersede-form" novalidate>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="lock_version" value="{{ d.lock_version }}">
+            <div class="sp-form-field sp-decision-link-target">
+              <label class="filter-label" for="sp-decision-by">{% trans %}Superseded by{% endtrans %}</label>
+              {{ issue_combobox("by", "sp-decision-by", _("Decisions"), _("A decision's number or title"), base ~ "/api/v1/projects/" ~ project.key ~ "/decisions/", testid="decision-supersede-by", maxlength=200, value=form.get('by', ''), kind="decision", described_by="sp-decision-by-error" if errors.get('by') else "") }}
+            </div>
+            <button type="submit" class="sp-btn sp-btn-primary" data-testid="decision-supersede-submit">{% trans %}Supersede{% endtrans %}</button>
+          </form>
+          {% if errors.get('by') %}<p class="form-error" id="sp-decision-by-error" role="alert" data-testid="decision-error-by">{{ errors['by'] }}</p>{% endif %}
+          {% if errors.get('_form') %}<p class="form-error" role="alert" data-testid="decision-error-form">{{ errors['_form'] }}</p>{% endif %}
+          <p class="sp-decision-supersede-new"><a href="{{ base }}{{ list_url }}new/?supersedes={{ d.number }}&amp;title={{ d.title | urlencode }}" data-testid="decision-supersede-new">{% trans %}Record a new decision that replaces this one{% endtrans %}</a></p>
+        </div>
+      </details>
+      {% endif %}
+    </div>
+
+    <aside class="sp-decision-aside" aria-label="{{ _('About this decision') }}">
+      <dl class="sp-decision-facts">
+        {% if d.source %}
+        <div data-testid="decision-source">
+          <dt>{% trans %}Decided in{% endtrans %}</dt>
+          <dd>
+            <a href="{{ base }}{{ d.source.url }}">{{ d.source.ref }}</a>
+            <span class="sp-decision-fact-detail">{% if d.source.type == "comment" %}{% trans title=d.source.title %}a comment on %(title)s{% endtrans %}{% else %}{{ d.source.title }}{% endif %}</span>
+          </dd>
+        </div>
+        {% endif %}
+        {% if view.supersedes %}
+        <div data-testid="decision-supersedes">
+          <dt>{% trans %}Supersedes{% endtrans %}</dt>
+          <dd>
+            {% for old in view.supersedes %}<a href="{{ base }}{{ old.url }}" class="sp-decision-fact-line">#{{ old.number }} {{ old.title }}</a>{% endfor %}
+          </dd>
+        </div>
+        {% endif %}
+        <div>
+          <dt>{% trans %}Implementation{% endtrans %}</dt>
+          <dd>{% if d.needs_implementation %}{% trans %}Needs an implementing issue{% endtrans %}{% else %}{% trans %}Needs no implementing issue{% endtrans %}{% endif %}</dd>
+        </div>
+        <div>
+          <dt>{% trans %}Recorded{% endtrans %}</dt>
+          <dd>{{ d.created_at | localdt(user.timezone) }}</dd>
+        </div>
+      </dl>
+
+      <section class="sp-decision-history" aria-labelledby="sp-decision-history-heading" data-testid="decision-history">
+        <h2 class="sp-decision-section-title" id="sp-decision-history-heading">{% trans %}History{% endtrans %}</h2>
+        {% if view.history %}
+        <ol class="sp-decision-history-list">
+          {% for h in view.history %}
+          <li data-testid="decision-history-row">
+            <span class="sp-decision-history-text">{{ h.text }}</span>
+            <span class="sp-decision-history-who">{{ h.who }}, <time datetime="{{ h.at.isoformat() }}" title="{{ h.at | localdt(user.timezone) }}">{{ h.at | timeago(user.timezone) }}</time></span>
+          </li>
+          {% endfor %}
+        </ol>
+        {% else %}
+        <p class="sp-decision-section-hint">{% trans %}No changes recorded.{% endtrans %}</p>
+        {% endif %}
+      </section>
+    </aside>
+  </div>
+</article>
+{% endblock %}

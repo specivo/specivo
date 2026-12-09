@@ -89,6 +89,7 @@
 @import "./pages/meetings.css";
 @import "./pages/meeting-import.css";
 @import "./pages/glossary.css";
+@import "./pages/decisions.css";
 @import "./pages/timeline.css";
 @import "./pages/rate-limited.css";
 @import "./pages/admin-roles.css";

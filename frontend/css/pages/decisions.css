@@ -1,0 +1,204 @@
+/* Decision log pages (/projects/KEY/decisions/...) and the Decisions block of issue and wiki pages.
+
+   The list reads as a minute book: each decision's number stands in a gutter of its own, in the
+   display face, beside its title, its status stamp and one quiet line of when, by whom and where.
+   A superseded or rejected decision stays in the book but recedes (muted number and title), so the
+   ones in force carry the page. A decision's page sets the statement as the ruling it is: larger
+   type behind a rule in the colour of its status; the facts and the history sit beside it. */
+
+/* ---- Status stamps ---- */
+.sp-decision-status {
+  display: inline-block; padding: 0 8px; border: 1px solid var(--sp-border-strong); border-radius: 4px;
+  font-size: var(--sp-font-size-xs); font-weight: 600; line-height: 1.7; letter-spacing: 0.01em;
+  white-space: nowrap; color: var(--sp-text-secondary); background: var(--sp-bg-surface);
+}
+.sp-decision-status-accepted { border-color: var(--sp-success-border); color: var(--sp-success-text); background: var(--sp-success-subtle); }
+.sp-decision-status-proposed { border-style: dashed; border-color: var(--sp-info-border); color: var(--sp-info-text); background: var(--sp-info-subtle); }
+.sp-decision-status-rejected { border-color: var(--sp-danger-border); color: var(--sp-danger-text); background: var(--sp-danger-subtle); }
+.sp-decision-status-superseded { color: var(--sp-text-muted); background: var(--sp-bg-page); }
+
+/* ---- Recorded by ---- */
+.sp-decision-recorded {
+  display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); overflow-wrap: anywhere;
+}
+.sp-decision-recorded-icon { width: 14px; height: 14px; flex: none; }
+.sp-decision-recorded-on_behalf .sp-decision-recorded-icon { color: var(--sp-info-text); }
+.sp-decision-recorded-autonomous .sp-decision-recorded-icon { color: var(--sp-warning-text); }
+.sp-decision-recorded-unknown { font-style: italic; }
+
+/* ---- The list ---- */
+.sp-decision-lead {
+  max-width: 62ch; margin: var(--sp-space-xs) 0 0;
+  font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary);
+}
+.sp-decision-filters { margin-bottom: var(--sp-space-xl); }
+.sp-decision-search .filter-input { width: 16rem; max-width: 100%; }
+.sp-decision-total { margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+
+.sp-decision-register { list-style: none; margin: 0 0 var(--sp-space-lg); padding: 0; border-top: 1px solid var(--sp-border); }
+.sp-decision-entry {
+  display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: 0 var(--sp-space-lg);
+  padding: var(--sp-space-md) 0; border-bottom: 1px solid var(--sp-border);
+}
+.sp-decision-number {
+  font-family: var(--sp-font-display); font-size: var(--sp-font-size-xl); font-weight: 700; line-height: 1.1;
+  color: var(--sp-accent-strong); font-variant-numeric: lining-nums tabular-nums; text-align: right;
+}
+.sp-decision-entry-main { min-width: 0; }
+.sp-decision-entry-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-space-xs) var(--sp-space-sm); margin: 0; }
+.sp-decision-entry-title {
+  font-size: var(--sp-font-size-md); font-weight: 600; color: var(--sp-text-primary);
+  text-decoration: none; overflow-wrap: anywhere;
+}
+.sp-decision-entry-title:hover { color: var(--sp-text-link); text-decoration: underline; }
+.sp-decision-entry-meta {
+  display: flex; flex-wrap: wrap; gap: 2px var(--sp-space-md); margin: 4px 0 0;
+  font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); overflow-wrap: anywhere;
+}
+.sp-decision-entry-recorded { margin: 4px 0 0; }
+.sp-decision-entry-superseded .sp-decision-number,
+.sp-decision-entry-rejected .sp-decision-number { color: var(--sp-text-muted); }
+.sp-decision-entry-superseded .sp-decision-entry-title,
+.sp-decision-entry-rejected .sp-decision-entry-title { color: var(--sp-text-secondary); font-weight: 500; }
+
+.sp-decision-none { color: var(--sp-text-secondary); font-size: var(--sp-font-size-sm); }
+.sp-decision-none p { margin: 0 0 var(--sp-space-xs); }
+.sp-decision-empty {
+  max-width: 44rem; padding: var(--sp-space-xl); border: 1px dashed var(--sp-border-strong);
+  border-radius: var(--sp-border-radius-lg); background: var(--sp-bg-surface);
+}
+.sp-decision-empty h2 { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-lg); }
+.sp-decision-empty p { margin: 0 0 var(--sp-space-md); line-height: 1.6; color: var(--sp-text-secondary); }
+
+/* "Not recorded yet" */
+.sp-decision-candidates { margin-top: var(--sp-space-2xl, 2.5rem); max-width: 56rem; }
+.sp-decision-candidates h2 { margin: 0 0 var(--sp-space-xs); font-size: var(--sp-font-size-lg); }
+.sp-decision-candidate-list { list-style: none; margin: var(--sp-space-md) 0 0; padding: 0; }
+.sp-decision-candidate {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-space-md);
+  padding: var(--sp-space-sm) var(--sp-space-md); border: 1px dashed var(--sp-border-strong);
+  border-radius: var(--sp-border-radius); background: var(--sp-bg-surface);
+}
+.sp-decision-candidate + .sp-decision-candidate { margin-top: var(--sp-space-sm); }
+.sp-decision-candidate-main { min-width: 0; overflow-wrap: anywhere; }
+.sp-decision-candidate-main p { margin: 0; font-size: var(--sp-font-size-sm); }
+.sp-decision-candidate-detail { color: var(--sp-text-secondary); }
+
+/* ---- A decision's page ---- */
+.sp-decision-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-space-md); margin-bottom: var(--sp-space-lg); }
+.sp-decision-head-main { min-width: 0; max-width: 72ch; }
+.sp-decision-ref { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-sm); margin: 0; }
+.sp-decision-ref-number {
+  font-family: var(--sp-font-display); font-size: var(--sp-font-size-md); font-weight: 700;
+  color: var(--sp-accent-strong); font-variant-numeric: lining-nums;
+}
+.sp-decision-title { margin: var(--sp-space-xs) 0; font-size: var(--sp-font-size-2xl); line-height: 1.2; overflow-wrap: anywhere; }
+.sp-decision-head-meta { display: flex; flex-wrap: wrap; gap: 2px var(--sp-space-md); margin: 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); overflow-wrap: anywhere; }
+.sp-decision-head-provenance { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs) var(--sp-space-lg); margin: var(--sp-space-xs) 0 0; }
+.sp-decision-head-actions { display: flex; align-items: flex-start; gap: var(--sp-space-sm); }
+
+.sp-decision-replaced {
+  margin: 0 0 var(--sp-space-lg); padding: var(--sp-space-sm) var(--sp-space-md);
+  border: 1px solid var(--sp-warning-border); border-radius: var(--sp-border-radius);
+  background: var(--sp-warning-subtle); color: var(--sp-warning-text); font-size: var(--sp-font-size-sm); overflow-wrap: anywhere;
+}
+.sp-decision-replaced a { font-weight: 600; color: inherit; }
+
+.sp-decision-layout { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; gap: var(--sp-space-xl); align-items: start; }
+.sp-decision-main { min-width: 0; }
+
+/* The statement: the ruling itself, behind a rule in its status's colour. */
+.sp-decision-statement {
+  padding: var(--sp-space-sm) 0 var(--sp-space-sm) var(--sp-space-lg);
+  border-left: 4px solid var(--sp-success-border);
+  font-size: var(--sp-font-size-md); line-height: 1.65; max-width: 70ch; overflow-wrap: anywhere;
+}
+.sp-decision-page-proposed .sp-decision-statement { border-left-style: dashed; border-left-color: var(--sp-info-border); }
+.sp-decision-page-rejected .sp-decision-statement { border-left-color: var(--sp-danger-border); }
+.sp-decision-page-superseded .sp-decision-statement { border-left-color: var(--sp-border-strong); color: var(--sp-text-secondary); }
+.sp-decision-statement .prose > :first-child { margin-top: 0; }
+.sp-decision-statement .prose > :last-child { margin-bottom: 0; }
+
+.sp-decision-section { margin-top: var(--sp-space-xl); max-width: 70ch; overflow-wrap: anywhere; }
+.sp-decision-section-title { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-lg); }
+.sp-decision-section-hint { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+
+.sp-decision-link-group { margin: var(--sp-space-md) 0 var(--sp-space-xs); font-size: var(--sp-font-size-sm); font-weight: 600; color: var(--sp-text-secondary); }
+.sp-decision-link-list { list-style: none; margin: 0; padding: 0; }
+.sp-decision-link {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-space-sm);
+  padding: var(--sp-space-xs) 0; border-bottom: 1px dashed var(--sp-border);
+}
+.sp-decision-link-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--sp-space-sm); min-width: 0; font-size: var(--sp-font-size-sm); }
+.sp-decision-link-ref { font-weight: 600; color: var(--sp-text-accent); white-space: nowrap; }
+.sp-decision-link-title { overflow-wrap: anywhere; }
+.sp-decision-link-status {
+  padding: 0 6px; border-radius: 999px; background: var(--sp-bg-page);
+  font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); white-space: nowrap;
+}
+.sp-decision-link-added { flex-basis: 100%; }
+.sp-decision-link-form { margin-top: var(--sp-space-md); }
+.sp-decision-link-target { flex: 1 1 16rem; min-width: 0; }
+.sp-decision-link-target .sp-filter-combo, .sp-decision-link-target input { width: 100%; }
+
+.sp-decision-supersede { margin-top: var(--sp-space-xl); }
+.sp-decision-supersede > summary { list-style: none; cursor: pointer; }
+.sp-decision-supersede > summary::-webkit-details-marker { display: none; }
+.sp-decision-supersede-body { margin-top: var(--sp-space-md); padding: var(--sp-space-md); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); }
+.sp-decision-supersede-new { margin: var(--sp-space-md) 0 0; font-size: var(--sp-font-size-sm); }
+
+/* Beside it: facts and history. */
+.sp-decision-aside { min-width: 0; }
+.sp-decision-facts { margin: 0 0 var(--sp-space-xl); padding: var(--sp-space-md); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); }
+.sp-decision-facts > div + div { margin-top: var(--sp-space-md); }
+.sp-decision-facts dt { font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-secondary); }
+.sp-decision-facts dd { margin: 2px 0 0; font-size: var(--sp-font-size-sm); overflow-wrap: anywhere; }
+.sp-decision-fact-detail { display: block; color: var(--sp-text-secondary); }
+.sp-decision-fact-line { display: block; }
+.sp-decision-history-list { list-style: none; margin: 0; padding: 0 0 0 var(--sp-space-md); border-left: 2px solid var(--sp-border); }
+.sp-decision-history-list li { position: relative; padding: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); overflow-wrap: anywhere; }
+.sp-decision-history-list li::before {
+  content: ""; position: absolute; left: calc(-1 * var(--sp-space-md) - 5px); top: 0.45em;
+  width: 8px; height: 8px; border-radius: 50%; background: var(--sp-bg-surface); border: 2px solid var(--sp-border-strong);
+}
+.sp-decision-history-text { display: block; }
+.sp-decision-history-who { display: block; font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
+
+/* ---- The form ---- */
+.sp-decision-form { max-width: 44rem; }
+.sp-decision-form.card { padding: var(--sp-space-xl); }
+.sp-decision-textarea { resize: vertical; }
+.sp-decision-form-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--sp-space-lg); }
+.sp-decision-form-note { margin: 0 0 var(--sp-space-lg); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); overflow-wrap: anywhere; }
+.sp-decision-warning {
+  margin: var(--sp-space-xs) 0 0; padding: var(--sp-space-xs) var(--sp-space-sm);
+  border-left: 3px solid var(--sp-warning-border); background: var(--sp-warning-subtle);
+  color: var(--sp-warning-text); font-size: var(--sp-font-size-sm);
+}
+.sp-decision-check { display: inline-flex; align-items: center; gap: var(--sp-space-sm); font-size: var(--sp-font-size-sm); cursor: pointer; }
+.sp-decision-form-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); }
+
+/* ---- The Decisions block of an issue or a wiki page ---- */
+.sp-decision-block { padding: var(--sp-space-lg); margin-bottom: var(--sp-space-md); }
+.sp-decision-block-title { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); font-weight: 600; color: var(--sp-text-secondary); }
+.sp-decision-block-list { list-style: none; margin: 0; padding: 0; }
+.sp-decision-block-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-space-sm); }
+.sp-decision-block-row + .sp-decision-block-row { margin-top: var(--sp-space-xs); }
+.sp-decision-block-link { min-width: 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); text-decoration: none; overflow-wrap: anywhere; }
+.sp-decision-block-link:hover .sp-decision-block-name { text-decoration: underline; }
+.sp-decision-block-number { margin-right: 4px; font-weight: 700; color: var(--sp-accent-strong); font-variant-numeric: tabular-nums; }
+.sp-decision-entry-superseded .sp-decision-block-name,
+.sp-decision-entry-rejected .sp-decision-block-name { color: var(--sp-text-secondary); }
+
+@media (max-width: 900px) {
+  .sp-decision-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .sp-decision-entry { grid-template-columns: minmax(0, 1fr); }
+  .sp-decision-number { text-align: left; font-size: var(--sp-font-size-lg); }
+  .sp-decision-form-pair { grid-template-columns: minmax(0, 1fr); }
+  .sp-decision-form.card { padding: var(--sp-space-md); }
+  .sp-decision-candidate { flex-direction: column; align-items: stretch; }
+  .sp-decision-statement { padding-left: var(--sp-space-md); }
+}

@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import ConflictError, NotFoundError
+from specivo.services import decision_detail
 from specivo.services.attachment_service import AttachmentService
+from specivo.services.entity_link_types import WIKI_PAGE
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, check_module_permission, check_permission
 from specivo.services.project_service import ProjectService
@@ -393,6 +395,7 @@ async def wiki_show(
     known_issue_refs = await _issue_svc.resolve_known_issue_refs(db, user, content.text)
     # And [[KEY:Page]] links to a wiki the reader may not read look like links to a missing page.
     wiki_link_keys = await resolve_wiki_link_keys(db, user, content.text)
+    decisions = await decision_detail.item_context(db, user, project, (WIKI_PAGE, page.id))
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -424,6 +427,7 @@ async def wiki_show(
             "wiki_tags": wiki_tags,
             "known_issue_refs": known_issue_refs,
             "wiki_link_keys": wiki_link_keys,
+            **decisions,
         },
     )
 

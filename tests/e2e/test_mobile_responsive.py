@@ -1010,3 +1010,63 @@ class TestResponsiveGlossary:
             " .sp-glossary-alias-add .filter-input, .sp-glossary-edit .form-input, .sp-glossary-mention .sp-btn",
             viewport_size["width"],
         )
+
+
+class TestResponsiveDecisions:
+    """The decision list, a decision's page (long title, a link, a supersede) and the form fit every viewport."""
+
+    LONG_TITLE = "Keep one shared PostgreSQL server for reporting and every partner portal's nightly exports"
+    STATEMENT = "Reports read from one server. " + "The nightly exports of the partner portals move there too. " * 3
+
+    @pytest.fixture(autouse=True)
+    def _decisions(self, api_client, responsive_project: str) -> None:
+        base = f"/api/v1/projects/{responsive_project}/decisions/"
+        listed = api_client.get(base, params={"q": "partner portal's nightly", "status": "current"}).json()
+        if listed["items"]:
+            self.number = listed["items"][0]["number"]
+            return
+        issue = api_client.get(f"/api/v1/projects/{responsive_project}/issues/").json()["items"][0]
+        old = api_client.post(base, json={"title": "Use MySQL for reporting", "statement": "One MySQL server."})
+        assert old.status_code == 201, old.text
+        body = {"title": self.LONG_TITLE, "statement": self.STATEMENT, "rationale": "Fewer servers to run."}
+        resp = api_client.post(base, json={**body, "source": issue["key"], "deciders": [{"name": "Board of advisers"}]})
+        assert resp.status_code == 201, resp.text
+        self.number = resp.json()["number"]
+        linked = api_client.post(
+            f"{base}{self.number}/links/", json={"link_type": "implemented_by", "target": issue["key"]}
+        )
+        assert linked.status_code == 201, linked.text
+        sup = api_client.post(f"{base}{old.json()['number']}/supersede/", json={"by": self.number})
+        assert sup.status_code == 200, sup.text
+
+    def test_list_fits(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/decisions/?status=all")
+        expect(responsive_page.get_by_test_id("decision-row").first).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Decision list has horizontal overflow"
+        _buttons_within_viewport(
+            responsive_page,
+            ".page-header-actions .sp-btn, .sp-decision-filters .filter-input, .sp-decision-filters .filter-select,"
+            " .sp-decision-filters .sp-btn, .sp-decision-entry",
+            viewport_size["width"],
+        )
+
+    def test_decision_page_fits(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/decisions/{self.number}/")
+        expect(responsive_page.get_by_test_id("decision-link").first).to_be_visible()
+        responsive_page.get_by_test_id("decision-supersede-toggle").click()
+        expect(responsive_page.get_by_test_id("decision-supersede-form")).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Decision page has horizontal overflow"
+        _buttons_within_viewport(
+            responsive_page,
+            ".sp-decision-head-actions .sp-btn, .sp-decision-link .sp-btn, .sp-decision-link-form .sp-btn,"
+            " .sp-decision-link-form .filter-input, .sp-decision-supersede-body .sp-btn, .sp-decision-facts",
+            viewport_size["width"],
+        )
+
+    def test_form_fits(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/decisions/{self.number}/edit/")
+        expect(responsive_page.get_by_test_id("decision-form")).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Decision form has horizontal overflow"
+        _buttons_within_viewport(
+            responsive_page, ".sp-decision-form .form-input, .sp-decision-form .sp-btn", viewport_size["width"]
+        )

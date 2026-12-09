@@ -124,6 +124,11 @@ async def project_for_reader(session: AsyncSession, reader: User, key: str) -> P
     return project
 
 
+async def can_manage(session: AsyncSession, actor: User, project_id: int) -> bool:
+    """Whether *actor* holds ``manage_decisions`` in project *project_id* (what the pages offer controls for)."""
+    return await check_module_permission(session, actor, project_id, Permission.MANAGE_DECISIONS)
+
+
 async def require_manage(
     session: AsyncSession, actor: User, project: Project, items: Iterable[acting_principal.Item] = ()
 ) -> None:
