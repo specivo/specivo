@@ -135,7 +135,7 @@ async def render_links_block(
         db, user, root, direction="out", kinds=[KIND_MENTIONS], limit=ENTITY_LINKS_MAX_LIMIT, reader=reader
     )
     project_id = await projects.project_id(root)
-    can_review = await can_review_mentions(db, user, root, project_id=project_id)
+    can_review = project_id is not None and await can_review_mentions(db, user, root, project_id=project_id)
     can_review_rules = can_review and await can_review_mentions(db, user, root, rule=True, project_id=project_id)
     concepts = concept_rows(mentions, can_review=can_review, can_review_rules=can_review_rules)
     if root[0] == "issue":

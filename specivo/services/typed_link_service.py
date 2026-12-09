@@ -61,6 +61,7 @@ from specivo.services.permission_service import Permission
 from specivo.services.provenance import ConfirmationStamp, Stamp, stamp
 
 if TYPE_CHECKING:
+    from sqlalchemy import Select
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from specivo.models.project import Project
@@ -226,7 +227,7 @@ async def may_link_from(session: AsyncSession, user: User, item: Item, project_i
     return await check_permission(user, project_id, edit_permission(item), session)
 
 
-def _project_query(kind: str, ids: set[int]) -> Any:
+def _project_query(kind: str, ids: set[int]) -> Select[int, Project]:
     """``(item id, Project)`` of the issues or wiki pages *ids*."""
     from specivo.models.issue import Issue
     from specivo.models.project import Project

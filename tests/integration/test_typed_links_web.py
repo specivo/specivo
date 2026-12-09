@@ -8,15 +8,18 @@ suggestions (``/partials/links/targets/``) list only what the reader may see.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.entity_link import KIND_TYPED_LINK, EntityLink
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.services.typed_link_service import add_typed_link
 from specivo.testing.conftest_base import only_own_audit_rows
-from tests.integration.link_graph_helpers import issue, page
-from tests.integration.link_review_helpers import Cast, build_cast, use_browser
+from tests.integration.link_graph_helpers import grant, issue, page
+from tests.integration.link_review_helpers import READING, Cast, build_cast, use_browser
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -134,3 +137,29 @@ async def test_target_suggestions_list_pages_and_issues_the_reader_may_see(clien
     assert root.display_key not in keys
     assert secret.display_key not in keys and elsewhere.display_key not in keys
     assert "Lantern private" not in resp.text and "Lantern elsewhere" not in resp.text
+
+
+async def test_remove_follows_each_source_project(client, db_session, cast):
+    """Remove is shown on an incoming link only where the reader may edit its source, project by project."""
+    db, world = db_session, cast.world
+    await grant(db, cast.alex, world.hidden, READING)
+    target = await issue(db, world, world.home, "Refund flow")
+    own = await page(db, world, world.home, "Refund spec")
+    foreign = await page(db, world, world.hidden, "Refund audit")
+    rows = {}
+    for source in (own, foreign):
+        found = await add_typed_link(db, world.admin, ("wiki_page", source.id), ("issue", target.id), "documents")
+        rows[source.id] = found.edge
+    await db.commit()
+
+    await use_browser(client, cast.alex)
+    html = await _issue_block(client, target.display_key)
+
+    def row(edge: str) -> str:
+        match = re.search(rf'<li[^>]*data-edge="{edge}".*?</li>', html, re.DOTALL)
+        assert match, edge
+        return match.group(0)
+
+    assert 'data-testid="typed-link-remove"' in row(rows[own.id])
+    assert 'data-testid="typed-link-remove"' not in row(rows[foreign.id])
+    assert 'data-testid="typed-link-form"' in html

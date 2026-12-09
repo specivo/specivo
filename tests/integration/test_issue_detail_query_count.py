@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.ai_usage_entry import AiUsageEntry
+from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule
@@ -392,7 +393,7 @@ async def test_tab_partial_count_does_not_grow_with_the_issue(
     assert many.count == few.count, f"few: {_explain(few)}\n\nmany: {_explain(many)}"
 
 
-async def _link(db: AsyncSession, w: World, issue, sources: list) -> None:
+async def _link(db: AsyncSession, w: World, issue: Issue, sources: list[Issue]) -> None:
     """Point every issue of *sources* at *issue* in its text and a comment, and pair each with two wiki pages.
 
     One page mentions *issue* in its text and holds a typed link to it, the
@@ -421,7 +422,7 @@ async def _link(db: AsyncSession, w: World, issue, sources: list) -> None:
         await add_typed_link(db, w.member, ("wiki_page", spec.id), ("issue", issue.id), "documents")
         await add_typed_link(db, w.member, ("issue", issue.id), ("wiki_page", notes.id), "see_also")
         await db.commit()
-        await mention(db, issue, f"Gadget part {n}")
+        await mention(db, issue, f"Gadget part {issue.id}-{n}")
     assert await EntityLinkService().rebuild_sources(db, keys) == []
     await db.commit()
 
@@ -445,7 +446,7 @@ async def test_mentions_partial_count_does_not_grow_with_links(client: AsyncClie
     for n in range(6):
         assert f"Spec {large.id} {n}" in many.text
         assert f"Notes {large.id} {n}" in many.text
-        assert f"Gadget part {n}" in many.text
+        assert f"Gadget part {large.id}-{n}" in many.text
         assert world.issues[12 + n].display_key in many.text
     assert many.count == few.count, f"few: {_explain(few)}\n\nmany: {_explain(many)}"
     assert many.count <= LINKED_MENTIONS_QUERY_BUDGET, _explain(many)

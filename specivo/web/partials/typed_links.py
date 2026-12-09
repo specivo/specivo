@@ -72,7 +72,7 @@ async def typed_rows(
         db, user, root, direction="both", kinds=[KIND_TYPED_LINK], limit=ENTITY_LINKS_MAX_LIMIT, reader=reader
     )
     nodes = {n.ref: n for n in graph.nodes}
-    may = projects or ItemProjects(db)
+    may = projects if projects is not None else ItemProjects(db)
     await may.load(_sources(graph, root))
     rows = []
     for edge in graph.edges:
