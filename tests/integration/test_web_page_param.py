@@ -44,6 +44,9 @@ SUGGESTION_ENDPOINTS = frozenset(
         "/my/ai-usage/issues/",
         "/projects/{project_key}/agent-sessions/{session_id}/issues/search/",
         "/admin/audit-log/event-types/",
+        "/projects/{project_key}/meetings/{number}/speakers/people/",
+        "/projects/{project_key}/meeting-series/topics/",
+        "/partials/links/targets/",
     }
 )
 

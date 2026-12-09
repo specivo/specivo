@@ -7,7 +7,7 @@
 {% endif %}
 {% for r in rows %}{% include "pages/meetings/_passage.html" %}{% endfor %}
 {% if transcript.next_offset is not none %}
-{% set more_url = transcript_url ~ "?" ~ ({"offset": transcript.next_offset, "q": transcript.query} | urlencode if transcript.query else "offset=" ~ transcript.next_offset) %}
+{% set more_url = transcript_url ~ "?" ~ ({"page": transcript.next_page, "q": transcript.query} | urlencode if transcript.query else "page=" ~ transcript.next_page) %}
 <li class="sp-transcript-more" data-sp-transcript-more data-url="{{ more_url | prefixed }}" data-testid="transcript-more">
   <button type="button" class="sp-btn sp-btn-ghost" hx-get="{{ more_url | prefixed }}" hx-target="closest li" hx-swap="outerHTML" hx-trigger="click, revealed">
     {% trans shown=transcript.next_offset, total=transcript.total %}Load more passages (%(shown)s of %(total)s shown){% endtrans %}

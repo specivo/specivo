@@ -107,6 +107,11 @@ class TranscriptPage:
     previous_speaker: int | str | None
     query: str = ""
 
+    @property
+    def next_page(self) -> int | None:
+        """The 1-based number of the page of ``TRANSCRIPT_PAGE_SIZE`` passages that starts at *next_offset*."""
+        return None if self.next_offset is None else self.next_offset // TRANSCRIPT_PAGE_SIZE + 1
+
 
 def speaker_key(passage: PassageOut) -> int | str | None:
     """What makes two passages one speaker's turn: the speaker row, else the label."""

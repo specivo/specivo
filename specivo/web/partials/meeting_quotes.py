@@ -8,8 +8,8 @@ the reader may open, the meeting's rule in the same SQL statement. When the
 reader has none, the answer is empty, so the placeholder is swapped for
 nothing and the page holds no Meetings block at all: no heading, no count,
 no "restricted" hint. An item the reader may not see, an anonymous visitor
-and a signed-out reader get the same empty answer. ``offset`` answers the
-next quotes only (the block's "Show more quotes").
+and a signed-out reader get the same empty answer. ``page`` past the first
+answers the next quotes only (the block's "Show more quotes").
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 from urllib.parse import quote
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, Response
 
 from specivo.core.database import DB_SESSION
@@ -27,6 +27,7 @@ from specivo.services.entity_link_types import wiki_ref
 from specivo.services.meeting_link_service import resolve_target
 from specivo.web.deps import get_current_user_optional, get_templates
 from specivo.web.meeting_citation_view import QUOTE_FULL_CHARS, quote_views
+from specivo.web.pagination import Paging, fixed_page_params
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,6 +38,7 @@ router = APIRouter(prefix="/partials", tags=["web-partials"], include_in_schema=
 
 #: Quotes in one answer; "Show more quotes" asks for the next ones.
 PAGE = 20
+_PAGING = fixed_page_params(PAGE)
 _HEADERS = {"Cache-Control": "private, no-store"}
 
 
@@ -44,7 +46,7 @@ def _nothing() -> Response:
     return Response(content="", media_type="text/html", headers=_HEADERS)
 
 
-async def _block(request: Request, db: AsyncSession, ref: str, offset: int, path: str) -> Response:
+async def _block(request: Request, db: AsyncSession, ref: str, paging: Paging, path: str) -> Response:
     user = await get_current_user_optional(request, db)
     if not user or getattr(user, "is_anonymous", False):
         return _nothing()
@@ -54,20 +56,20 @@ async def _block(request: Request, db: AsyncSession, ref: str, offset: int, path
     except NotFoundError, PermissionDeniedError, ValidationError:
         return _nothing()
     quotes, total = await passage_link_reads.quotes_for(
-        db, item, reader, offset=offset, limit=PAGE, max_chars=QUOTE_FULL_CHARS
+        db, item, reader, offset=paging.offset, limit=paging.limit, max_chars=QUOTE_FULL_CHARS
     )
     if not quotes:
         return _nothing()
     # quotes_for reads PAGE links and may drop one whose words are gone: the next page starts after all PAGE.
-    more = offset + PAGE < total
+    more = paging.offset + paging.limit < total
     response = get_templates().TemplateResponse(
         request,
         "pages/meetings/_quotes_block.html",
         context={
             "views": quote_views(quotes),
             "total": total,
-            "offset": offset,
-            "next_url": f"{path}?offset={offset + PAGE}" if more else "",
+            "offset": paging.offset,
+            "next_url": paging.href(path, page=paging.page + 1) if more else "",
             "block_id": "sp-meeting-quotes",
             "user": reader,
         },
@@ -78,10 +80,10 @@ async def _block(request: Request, db: AsyncSession, ref: str, offset: int, path
 
 @router.get("/issues/{issue_ref}/meeting-quotes/", response_class=HTMLResponse)
 async def issue_meeting_quotes(
-    issue_ref: str, request: Request, db: AsyncSession = DB_SESSION, offset: int = Query(0, ge=0, le=100_000)
+    issue_ref: str, request: Request, db: AsyncSession = DB_SESSION, paging: Paging = Depends(_PAGING)
 ) -> Response:
     """The Meetings block of an issue; empty when the reader has no quote to see."""
-    return await _block(request, db, issue_ref, offset, f"/partials/issues/{quote(issue_ref)}/meeting-quotes/")
+    return await _block(request, db, issue_ref, paging, f"/partials/issues/{quote(issue_ref)}/meeting-quotes/")
 
 
 @router.get("/projects/{project_key}/wiki/{slug}/meeting-quotes/", response_class=HTMLResponse)
@@ -90,8 +92,8 @@ async def page_meeting_quotes(
     slug: str,
     request: Request,
     db: AsyncSession = DB_SESSION,
-    offset: int = Query(0, ge=0, le=100_000),
+    paging: Paging = Depends(_PAGING),
 ) -> Response:
     """The Meetings block of a wiki page; empty when the reader has no quote to see."""
     path = f"/partials/projects/{quote(project_key)}/wiki/{quote(slug)}/meeting-quotes/"
-    return await _block(request, db, wiki_ref(project_key.upper(), slug), offset, path)
+    return await _block(request, db, wiki_ref(project_key.upper(), slug), paging, path)
