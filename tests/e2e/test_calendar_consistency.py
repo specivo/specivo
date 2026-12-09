@@ -264,19 +264,29 @@ def read_month_page(j: Journey, page: Page) -> tuple[dict[str, Dates], tuple[dat
             [...t.content.querySelectorAll('[data-testid="cal-item"]')].map(
               item => [item.dataset.ref || '', item.dataset.kind, t.dataset.spCalDaylist]))"""
     )
+    return _fold(month_rows([(ref, kind, date.fromisoformat(iso)) for ref, kind, iso in lists], grid), j.refs), grid
+
+
+def month_rows(lists: list[tuple[str, str, date]], grid: tuple[date, date]) -> list[tuple[str, str, date]]:
+    """The start and due days the month grid tells, from its day lists as ``(ref, kind, day)``.
+
+    The grid lists items on the dimmed days of the months around, so its first and last cell are the only days
+    it cannot tell: a bar that reaches one of them may go on past it. Those dates are left out, the same ones
+    ``mask`` drops from what is expected.
+    """
     spans: dict[str, list[date]] = {}
     rows: list[tuple[str, str, date]] = []
-    for ref, kind, iso in lists:
+    for ref, kind, day in lists:
         if kind == "issue_span":
-            spans.setdefault(ref, []).append(date.fromisoformat(iso))
-        elif kind == "issue_due" and date.fromisoformat(iso) not in grid:  # a grid's own edge days are unknown
-            rows.append((ref, "due", date.fromisoformat(iso)))
+            spans.setdefault(ref, []).append(day)
+        elif kind == "issue_due" and day not in grid:
+            rows.append((ref, "due", day))
     for ref, days in spans.items():
-        if min(days) != grid[0]:
+        if min(days) not in grid:
             rows.append((ref, "start", min(days)))
-        if max(days) != grid[1]:
+        if max(days) not in grid:
             rows.append((ref, "due", max(days)))
-    return _fold(rows, j.refs), grid
+    return rows
 
 
 def read_timeline_table(j: Journey, page: Page) -> dict[str, Dates]:
