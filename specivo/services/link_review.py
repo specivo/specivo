@@ -416,17 +416,21 @@ async def _audit(session: AsyncSession, actor: User, op: str, edge: str, project
     )
 
 
-async def can_review_mentions(session: AsyncSession, user: User, item: NodeKey, *, rule: bool = False) -> bool:
+async def can_review_mentions(
+    session: AsyncSession, user: User, item: NodeKey, *, rule: bool = False, project_id: int | None = None
+) -> bool:
     """Whether *user* may confirm or reject the concept mentions of the issue or page *item* (for the buttons).
 
     The permission :func:`review` asks for a mention: ``edit_issues`` on an
     issue, ``manage_wiki`` on a page, in the item's project; with *rule* (a
     glossary rule's mention) ``manage_glossary`` there too. Never for the
-    anonymous user.
+    anonymous user. A caller that knows the item's project passes
+    *project_id*; otherwise it is read.
     """
     if user.is_anonymous or item[0] not in ("issue", "wiki_page"):
         return False
-    project_id = await _project_of(session, item)
+    if project_id is None:
+        project_id = await _project_of(session, item)
     if project_id is None:
         return False
     if not await check_permission(user, project_id, _edit_permission(item), session):

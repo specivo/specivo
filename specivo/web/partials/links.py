@@ -113,24 +113,30 @@ async def render_links_block(
     """The Links block of the issue or page *ref*: text backlinks, typed links (with Add and Remove), concepts."""
     from specivo.core.i18n import gettext as _
     from specivo.services.entity_link_concepts import KIND_MENTIONS
-    from specivo.services.entity_link_service import TEXT_LINK_KINDS
+    from specivo.services.entity_link_service import TEXT_LINK_KINDS, _Reader  # the reader the three reads share
     from specivo.services.link_review import can_review_mentions
+    from specivo.services.typed_link_service import ItemProjects
     from specivo.web.partials.typed_links import typed_rows
 
     root = await _item_root(db, user, ref)
     if root is None:
         return HTMLResponse("<p>Not found</p>", status_code=404)
 
+    # One reader and one project cache for the whole block, so the root is described, and its
+    # project read, once (the block's cost must not grow with its sections or its rows).
+    reader = _Reader(db, user)
+    projects = ItemProjects(db)
     # Typed links have a section of their own (both ways, with Remove), so only text links are grouped here.
     graph = await _service.get_links(
-        db, user, root, direction="in", kinds=TEXT_LINK_KINDS, limit=ENTITY_LINKS_MAX_LIMIT
+        db, user, root, direction="in", kinds=TEXT_LINK_KINDS, limit=ENTITY_LINKS_MAX_LIMIT, reader=reader
     )
     groups = group_backlinks(graph)
     mentions = await _service.get_links(
-        db, user, root, direction="out", kinds=[KIND_MENTIONS], limit=ENTITY_LINKS_MAX_LIMIT
+        db, user, root, direction="out", kinds=[KIND_MENTIONS], limit=ENTITY_LINKS_MAX_LIMIT, reader=reader
     )
-    can_review = await can_review_mentions(db, user, root)
-    can_review_rules = can_review and await can_review_mentions(db, user, root, rule=True)
+    project_id = await projects.project_id(root)
+    can_review = project_id is not None and await can_review_mentions(db, user, root, project_id=project_id)
+    can_review_rules = can_review and await can_review_mentions(db, user, root, rule=True, project_id=project_id)
     concepts = concept_rows(mentions, can_review=can_review, can_review_rules=can_review_rules)
     if root[0] == "issue":
         empty_text = _("No wiki page, issue or comment mentions this issue yet.")
@@ -148,7 +154,7 @@ async def render_links_block(
             "empty_text": empty_text,
             "error": error,
             "done": done,
-            **await typed_rows(db, user, root),
+            **await typed_rows(db, user, root, reader=reader, projects=projects),
         },
     )
 

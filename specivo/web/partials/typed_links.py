@@ -26,6 +26,8 @@ from specivo.web.deps import get_current_user_optional, login_redirect
 
 if TYPE_CHECKING:
     from specivo.models.user import User
+    from specivo.services.entity_link_service import _Reader
+    from specivo.services.typed_link_service import ItemProjects
 
 router = APIRouter(prefix="/partials", tags=["web-partials"], include_in_schema=False)
 
@@ -47,17 +49,31 @@ def type_choices() -> list[dict[str, str]]:
     return [{"value": value, "label": explained[value]} for value in TYPED_LINK_TYPES]
 
 
-async def typed_rows(db: AsyncSession, user: User, root: NodeKey) -> dict[str, Any]:
-    """The typed links of *root* both ways, each with whether *user* may remove it, and whether they may add one."""
+async def typed_rows(
+    db: AsyncSession,
+    user: User,
+    root: NodeKey,
+    *,
+    reader: _Reader | None = None,
+    projects: ItemProjects | None = None,
+) -> dict[str, Any]:
+    """The typed links of *root* both ways, each with whether *user* may remove it, and whether they may add one.
+
+    *reader* and *projects* are shared with the other sections of the Links
+    block. The sources' projects are read in one batch, so Remove costs no
+    query per row.
+    """
     from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
     from specivo.services.entity_link_service import EntityLinkService
     from specivo.services.link_provenance import describe_label
+    from specivo.services.typed_link_service import ItemProjects
 
     graph = await EntityLinkService().get_links(
-        db, user, root, direction="both", kinds=[KIND_TYPED_LINK], limit=ENTITY_LINKS_MAX_LIMIT
+        db, user, root, direction="both", kinds=[KIND_TYPED_LINK], limit=ENTITY_LINKS_MAX_LIMIT, reader=reader
     )
     nodes = {n.ref: n for n in graph.nodes}
-    may = _Permissions(db, user)
+    may = projects if projects is not None else ItemProjects(db)
+    await may.load(_sources(graph, root))
     rows = []
     for edge in graph.edges:
         outgoing = edge.direction == "out"
@@ -75,44 +91,27 @@ async def typed_rows(db: AsyncSession, user: User, root: NodeKey) -> dict[str, A
                 "url": node.url,
                 "status": node.status,
                 "origin": describe_label(edge.provenance),
-                "can_remove": source_key is not None and await may.link_from(source_key),
+                "can_remove": source_key is not None and await may.may_link_from(user, source_key),
             }
         )
     return {
         "typed": rows,
         "typed_truncated": graph.truncated,
-        "can_add_link": await may.link_from(root),
+        "can_add_link": await may.may_link_from(user, root),
         "link_types": type_choices(),
         "targets_url": f"/partials/links/targets/?ref={_root_ref(graph, root)}",
     }
+
+
+def _sources(graph: LinkGraph, root: NodeKey) -> list[NodeKey]:
+    """The items Remove is judged on: the root, and the item each incoming link comes from."""
+    return [root, *(key for edge in graph.edges if (key := graph.keys.get(edge.source)) is not None)]
 
 
 def _root_ref(graph: LinkGraph, root: NodeKey) -> str:
     from urllib.parse import quote
 
     return quote(graph.root.ref if graph.root else f"{root[0]}:{root[1]}", safe="")
-
-
-class _Permissions:
-    """Whether the reader may add or remove a typed link from an item, read once per item."""
-
-    def __init__(self, db: AsyncSession, user: User) -> None:
-        self.db = db
-        self.user = user
-        self.known: dict[NodeKey, bool] = {}
-
-    async def link_from(self, item: NodeKey) -> bool:
-        from specivo.services.link_suggestion_service import _item_info
-        from specivo.services.typed_link_service import may_link_from
-
-        if item not in self.known:
-            try:
-                project_id, _ref = await _item_info(self.db, (str(item[0]), int(item[1])))
-            except NotFoundError:
-                self.known[item] = False
-            else:
-                self.known[item] = await may_link_from(self.db, self.user, (str(item[0]), int(item[1])), project_id)
-        return self.known[item]
 
 
 @router.get("/links/targets/", response_model=None)

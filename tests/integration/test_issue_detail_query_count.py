@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.ai_usage_entry import AiUsageEntry
+from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule
@@ -63,6 +64,9 @@ pytestmark = [
 PAGE_QUERY_BUDGET = 25
 # One lazily loaded tab partial.
 TAB_QUERY_BUDGET = 12
+# The mentions tab with every section filled (text links, comments, typed links both ways, concept
+# mentions): each kind of row costs a fixed few queries (visibility, description, provenance), none per row.
+LINKED_MENTIONS_QUERY_BUDGET = 45
 
 NOW = datetime.now(UTC)
 REPO_URL = "https://forge.example.com/example-org/gadgets"
@@ -387,6 +391,65 @@ async def test_tab_partial_count_does_not_grow_with_the_issue(
     many = await _counted_get(client, db_session, f"/partials/issues/{large.display_key}/{partial}", cookies, headers)
     assert few.status == many.status == 200
     assert many.count == few.count, f"few: {_explain(few)}\n\nmany: {_explain(many)}"
+
+
+async def _link(db: AsyncSession, w: World, issue: Issue, sources: list[Issue]) -> None:
+    """Point every issue of *sources* at *issue* in its text and a comment, and pair each with two wiki pages.
+
+    One page mentions *issue* in its text and holds a typed link to it, the
+    other is the target of a typed link from *issue*; *issue* also gets one
+    concept mention per source. Each kind has as many rows as *sources*.
+    """
+    from specivo.services.entity_link_service import EntityLinkService
+    from specivo.services.journal_service import JournalService
+    from specivo.services.typed_link_service import add_typed_link
+    from specivo.services.wiki_service import WikiService
+    from tests.integration.link_review_helpers import mention
+
+    keys: list[tuple[str, int]] = []
+    for n, source in enumerate(sources):
+        source.description = f"Depends on {issue.display_key}."
+        keys.append(("issue", source.id))
+        journal = await JournalService().add_comment(db, source, w.member, f"Blocked by {issue.display_key}.")
+        keys.append(("journal", journal.id))
+        spec, _content = await WikiService().create_page(
+            db, w.project.id, f"Spec {issue.id} {n}", f"Specifies {issue.display_key}.", w.member
+        )
+        notes, _content = await WikiService().create_page(
+            db, w.project.id, f"Notes {issue.id} {n}", "Background reading.", w.member
+        )
+        keys.append(("wiki_page", spec.id))
+        await add_typed_link(db, w.member, ("wiki_page", spec.id), ("issue", issue.id), "documents")
+        await add_typed_link(db, w.member, ("issue", issue.id), ("wiki_page", notes.id), "see_also")
+        await db.commit()
+        await mention(db, issue, f"Gadget part {issue.id}-{n}")
+    assert await EntityLinkService().rebuild_sources(db, keys) == []
+    await db.commit()
+
+
+async def test_mentions_partial_count_does_not_grow_with_links(client: AsyncClient, db_session: AsyncSession, world):
+    """Text links, comments, typed links both ways and concept mentions are read in batches, not one by one."""
+    from specivo.services.concept_extraction import ENABLED_SETTING
+
+    db_session.add(EnabledModule(project_id=world.project.id, name="wiki"))
+    world.project.settings = {**(world.project.settings or {}), ENABLED_SETTING: True}
+    await db_session.commit()
+    small, large = world.issues[0], world.issues[1]
+    await _link(db_session, world, small, world.issues[10:11])
+    await _link(db_session, world, large, world.issues[12:18])
+    cookies = await _cookies(client, MEMBER_LOGIN)
+    headers = {"HX-Request": "true"}
+    few = await _counted_get(client, db_session, f"/partials/issues/{small.display_key}/mentions/", cookies, headers)
+    many = await _counted_get(client, db_session, f"/partials/issues/{large.display_key}/mentions/", cookies, headers)
+    assert few.status == many.status == 200
+    # Every row is there: six of each, so a query per row would show.
+    for n in range(6):
+        assert f"Spec {large.id} {n}" in many.text
+        assert f"Notes {large.id} {n}" in many.text
+        assert f"Gadget part {large.id}-{n}" in many.text
+        assert world.issues[12 + n].display_key in many.text
+    assert many.count == few.count, f"few: {_explain(few)}\n\nmany: {_explain(many)}"
+    assert many.count <= LINKED_MENTIONS_QUERY_BUDGET, _explain(many)
 
 
 @pytest.mark.parametrize("partial", TAB_PARTIALS)
