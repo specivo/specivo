@@ -15,6 +15,9 @@ here blocks anything.
 - **Not playable**: when ``media_playable`` is ``no``, the reason (codec,
   stream type and container), e.g. "HEVC video in MP4 is not playable in most
   browsers".
+- **Download only**: a recording whose probe crashed ffprobe is never
+  played (``meeting_media_access.download_only``); its reason says so, and
+  it counts as not playable.
 - **Date hint**: the recording's creation time, when it has one and it
   differs from the meeting's start by a minute or more, as
   ``suggested_starts_at``. Never applied by itself.
@@ -35,6 +38,7 @@ from specivo.models.meeting import Meeting
 from specivo.schemas.media_probe import MediaProbeOut
 from specivo.schemas.meeting import MediaWarningOut
 from specivo.services.media_probe import unplayable_reason
+from specivo.services.meeting_media_access import download_only, download_only_reason
 
 LONGER = "transcript_longer_than_media"
 MUCH_SHORTER = "transcript_much_shorter_than_media"
@@ -54,6 +58,8 @@ class MediaChecks:
     warnings: list[MediaWarningOut] = field(default_factory=list)
     unplayable_reason: str | None = None
     suggested_starts_at: datetime | None = None
+    #: Never played, only downloaded (its probe crashed ffprobe).
+    download_only: bool = False
 
 
 async def transcript_ends(session: AsyncSession, meeting_ids: Iterable[int]) -> dict[int, int]:
@@ -134,8 +140,14 @@ def media_checks(meeting: Meeting, transcript_end_ms: int | None) -> MediaChecks
     """The warnings, the reason it is not playable and the date hint of *meeting*'s recording."""
     probe = stored_probe(meeting)
     end = transcript_end_ms + (meeting.media_offset_ms or 0) if transcript_end_ms is not None else None
+    blocked = download_only(meeting)
+    if blocked:
+        reason: str | None = download_only_reason()
+    else:
+        reason = _reason(probe) if meeting.media_playable == "no" else None
     return MediaChecks(
         warnings=length_warnings(end, meeting.media_duration_ms),
-        unplayable_reason=_reason(probe) if meeting.media_playable == "no" else None,
+        unplayable_reason=reason,
         suggested_starts_at=_date_hint(meeting, probe),
+        download_only=blocked,
     )

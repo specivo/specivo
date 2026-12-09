@@ -51,8 +51,14 @@ delay its row, and a worker killed mid-transfer must not lose it.
   the file leaves the download route without a row.
 
 A header answered 400 or 416 sends nothing; it writes a played row (any
-``GET`` of the stream) but no download row. Both events are besides the
+``GET`` of a stream that plays) but no download row. Both events are besides the
 generic ``api_request`` / ``api_key_used`` rows an API key's requests get.
+
+A recording that is download only (``meeting_media_access.download_only``:
+its probe crashed ffprobe) is never played: the stream route answers 409
+``media_download_only`` for every ``GET`` and ``HEAD``, a ``Range`` request
+included, and writes no played row; the download route sends it as
+``application/octet-stream``, ``attachment``, audited as any download.
 """
 
 from __future__ import annotations
@@ -66,6 +72,7 @@ import anyio
 from sqlalchemy import select
 
 from specivo.core.client_ip import rate_limit_subject
+from specivo.core.exceptions import AppError
 from specivo.core.http_ranges import Sent, bytes_sent
 from specivo.core.utils import utcnow
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
@@ -73,7 +80,7 @@ from specivo.services import acting_principal, audit_throttle
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.meeting_access import meeting_not_found
 from specivo.services.meeting_lookup import find_meeting
-from specivo.services.meeting_media_access import media_file
+from specivo.services.meeting_media_access import download_only_reason, media_file
 from specivo.services.meeting_media_types import served_as
 from specivo.services.meeting_service import principal_details
 from specivo.services.security_audit_service import AuditEvent, current_request_info
@@ -96,6 +103,19 @@ DOWNLOAD_POLICY = audit_throttle.Policy(window=60)
 PARTIAL_POLICY = audit_throttle.Policy(window=3600)
 
 Disposition = Literal["inline", "attachment"]
+
+#: The type a download-only recording is sent as, so nothing decodes it on the way.
+OPAQUE_TYPE = "application/octet-stream"
+DOWNLOAD_ONLY_CODE = "media_download_only"
+
+
+def download_only_refused() -> AppError:
+    """The stream route's answer for a recording that is only downloaded (its probe crashed ffprobe)."""
+    return AppError(
+        code=DOWNLOAD_ONLY_CODE,
+        message=download_only_reason(),
+        status_code=409,
+    )
 
 
 @dataclass(frozen=True)
@@ -123,6 +143,8 @@ class ServedFile:
     disposition: Disposition
     attachment_id: int
     size: int
+    #: Never inline: only the download route sends it, as :data:`OPAQUE_TYPE`.
+    download_only: bool = False
 
 
 async def stream(
@@ -131,6 +153,8 @@ async def stream(
     """The meeting's recording to play, for *user*; 404 when there is none they may play. Audited, throttled."""
     meeting = await _meeting(session, project_key, number, user, request)
     served = await _file(session, user, meeting, download=False)
+    if served.download_only:
+        raise download_only_refused()
     if not fetch.head:
         await _audit(session, AuditEvent.MEETING_MEDIA_PLAYED, meeting, user, served.attachment_id, PLAYED_POLICY)
     return served
@@ -184,9 +208,18 @@ async def _file(session: AsyncSession, user: User, meeting: Meeting, *, download
         found = None
     if found is None or not stat.S_ISREG(found.st_mode):
         raise meeting_not_found()
-    content_type, kind = served_as(MEETING_CONTAINER, attachment.content_type or "application/octet-stream")
-    disposition: Disposition = "inline" if kind == "inline" and not download else "attachment"
-    return ServedFile(path, content_type, attachment.filename, disposition, attachment.id, found.st_size)
+    content_type, disposition = _sent_as(attachment, chosen.download_only, download=download)
+    return ServedFile(
+        path, content_type, attachment.filename, disposition, attachment.id, found.st_size, chosen.download_only
+    )
+
+
+def _sent_as(attachment: Attachment, download_only: bool, *, download: bool) -> tuple[str, Disposition]:
+    """The ``Content-Type`` and disposition of the recording: opaque and ``attachment`` when download only."""
+    if download_only:
+        return OPAQUE_TYPE, "attachment"
+    content_type, kind = served_as(MEETING_CONTAINER, attachment.content_type or OPAQUE_TYPE)
+    return content_type, "inline" if kind == "inline" and not download else "attachment"
 
 
 def _details(meeting: Meeting, user: User, attachment_id: int) -> dict[str, Any]:

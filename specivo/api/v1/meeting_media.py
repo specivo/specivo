@@ -16,6 +16,9 @@ caller may not open. Audited: ``meeting_media_played`` once per caller,
 recording, address and hour; ``meeting_media_downloaded`` once per download
 (the request whose answer carries the file's first byte). The generic attachment routes
 never serve a recording. See ``specivo.services.meeting_media_files``.
+A recording whose probe crashed ffprobe (``media.download_only``) is never
+played: the stream answers 409 ``media_download_only`` (a ``Range`` request
+too), and the download sends it as ``application/octet-stream``.
 
 ``DELETE /projects/{key}/meetings/{n}/media/`` deletes the file and answers
 the meeting with ``media_deleted_at`` set; passages and their times stay.
@@ -152,7 +155,13 @@ def _send(served: meeting_media_files.ServedFile) -> FileResponse:
     )
 
 
-@router.get(_PATH + "stream/", response_class=FileResponse, responses=_FILE_RESPONSES)
+_STREAM_RESPONSES: dict[int | str, dict[str, object]] = {
+    **_FILE_RESPONSES,
+    409: {"description": "media_download_only: the recording is only downloaded (its probe crashed ffprobe)"},
+}
+
+
+@router.get(_PATH + "stream/", response_class=FileResponse, responses=_STREAM_RESPONSES)
 @router.head(_PATH + "stream/", include_in_schema=False)
 async def stream_media(
     project_key: str,

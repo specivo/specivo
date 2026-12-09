@@ -24,6 +24,7 @@ from specivo.core.constants import (
     TRANSCRIPT_MAX_SPEAKER_CHARS,
 )
 from specivo.core.i18n import format_date, recipient_timezone
+from specivo.services.meeting_media_access import download_only
 from specivo.services.meeting_pages import speaker_key
 
 if TYPE_CHECKING:
@@ -182,8 +183,11 @@ def passage_rows(page: TranscriptPage, offset_ms: int | None) -> list[PassageRow
 
 
 def plays(meeting: Meeting) -> bool:
-    """Whether the meeting page shows a player: an uploaded recording that browsers are not known to refuse."""
-    return meeting.media_attachment_id is not None and meeting.media_playable != "no"
+    """Whether the meeting page shows a player: an uploaded recording that browsers are not known to refuse.
+
+    Never for a download-only recording (its probe crashed ffprobe).
+    """
+    return meeting.media_attachment_id is not None and meeting.media_playable != "no" and not download_only(meeting)
 
 
 #: The guide page on meetings: importing a transcript, its formats and limits, speakers, recordings.

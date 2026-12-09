@@ -287,8 +287,10 @@ With a recording, a player sits at the top of the **Transcript** tab, with a bar
 
 Selecting a passage's time plays the recording from there. When passage times are shifted to match
 the recording, the player says so. A recording the browser cannot play gets a **Download it** link
-instead. A recording kept elsewhere can be linked as the meeting's recording URL (through the API);
-the details panel then shows **Open recording**.
+instead. A recording that made the file checker (ffprobe) crash is never played, for anyone: the page
+says "The recording could not be checked safely, so it can only be downloaded." and offers
+**Download it**. A recording kept elsewhere can be linked as the meeting's recording URL (through
+the API); the details panel then shows **Open recording**.
 
 Everyone who may open the meeting can play the recording, except while its transcript has
 [redacted text](meeting-review.md#redacted-text): then only administrators can.

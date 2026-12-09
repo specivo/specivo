@@ -29,6 +29,11 @@
   </div>
   {% if out.media_offset_ms %}<p class="sp-transcript-player-note">{% trans %}Passage times are shifted to match the recording.{% endtrans %}</p>{% endif %}
 </div>
+{% elif out_media and out_media.download_only %}
+<div class="sp-meeting-note" data-testid="meeting-media-download-only">
+  {{ out_media.unplayable_reason or _("The recording could not be checked safely, so it can only be downloaded.") }}
+  <a href="{{ out_media.download_url | prefixed }}">{% trans %}Download it{% endtrans %}</a>
+</div>
 {% elif out_media %}
 <div class="sp-meeting-note" data-testid="meeting-media-unplayable">
   {% trans %}Browsers cannot play this recording.{% endtrans %}{% if out_media.unplayable_reason %} {{ out_media.unplayable_reason }}{% endif %}

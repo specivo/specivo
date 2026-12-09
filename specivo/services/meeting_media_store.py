@@ -94,7 +94,7 @@ async def media_out(session: AsyncSession, project_key: str, meetings: Iterable[
         checks = media_checks(meeting, ends.get(meeting.id))
         out[meeting.id] = MeetingMediaOut(
             attachment_id=row.id,
-            url=stream_url(project_key, meeting.number),
+            url=None if checks.download_only else stream_url(project_key, meeting.number),
             download_url=download_url(project_key, meeting.number),
             filename=row.filename,
             content_type=row.content_type or "application/octet-stream",
@@ -103,8 +103,9 @@ async def media_out(session: AsyncSession, project_key: str, meetings: Iterable[
             probe_status=meeting.media_probe_status,
             probe_error=probe_error(meeting),
             duration_ms=meeting.media_duration_ms,
-            playable=meeting.media_playable or "unknown",
+            playable="no" if checks.download_only else meeting.media_playable or "unknown",
             unplayable_reason=checks.unplayable_reason,
+            download_only=checks.download_only,
             probe=stored_probe(meeting),
             warnings=checks.warnings,
             suggested_starts_at=checks.suggested_starts_at,
