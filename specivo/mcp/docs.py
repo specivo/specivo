@@ -277,7 +277,8 @@ Agents get no push: ask when you start or resume a session.
    concept only when you may see an issue or page that mentions it. People also keep a glossary of
    curated concepts with aliases (`specivo_glossary`, toolset `knowledge`): those are shown to every
    reader of the project, extraction on or off, and any alias names the concept
-   (`concept:ACME/sso`).
+   (`concept:ACME/sso`). An issue or page whose subject, title or text holds one of its terms (whole
+   words, outside code and URLs) mentions it by rule: `{{rule:glossary}}`, label `1.00`.
 12. Citing: refs are `ACME-12` (`ACME-12#3` is its comment 3), `wiki:ACME/<slug>` (`#2` a comment),
    `meeting:ACME/12` (`#p41` its passage 41), `decision:ACME/12`; a renamed project's old key still
    works. Before you answer with citations, `specivo_resolve_refs(refs, since=...)` says per ref whether you may still

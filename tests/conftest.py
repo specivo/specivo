@@ -25,6 +25,7 @@ from specivo.testing.conftest_base import (  # noqa: F401
     _create_test_app,
     _make_test_get_db,
     _no_agent_session_rebuild_queue,
+    _no_glossary_rematch_queue,
     _no_notification_mail_queue,
     _no_realtime_redis,
     _test_connection,

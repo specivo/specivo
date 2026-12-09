@@ -59,7 +59,7 @@ def normalize_query(q: str) -> str:
 # segmentation for them, so a whole title becomes one lexeme and an OR of
 # lexemes only matches an identical run of characters; ``similarity()`` still
 # scores them. Korean is written with spaces and is not listed.
-_UNSEGMENTED_SCRIPT_RE = re.compile(
+UNSEGMENTED_SCRIPT_RE = re.compile(
     "["
     "\u0e00-\u0e7f"  # Thai
     "\u0e80-\u0eff"  # Lao
@@ -79,4 +79,4 @@ def uses_recency_scan(q: str) -> bool:
     Such a title skips full-text search: the newest ``RECENCY_SCAN_LIMIT``
     issues of the project are scored by ``similarity()`` instead.
     """
-    return _UNSEGMENTED_SCRIPT_RE.search(q) is not None
+    return UNSEGMENTED_SCRIPT_RE.search(q) is not None

@@ -280,6 +280,7 @@ from specivo.tasks import (  # noqa: E402, F401
     embeddings,
     entity_links,
     exchange_rates,
+    glossary,
     link_suggestions,
     media,
     meetings,
