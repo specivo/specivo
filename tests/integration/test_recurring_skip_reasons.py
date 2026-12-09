@@ -9,8 +9,9 @@ refusal code (``on_behalf_of_not_permitted``):
 
 Each run skips the three due occurrences; the rows record the permission, and
 the REST occurrences endpoint, the web pattern page and the MCP occurrence
-listing show it to ``alex`` (who manages recurring tasks). ``reader``, who may
-only view issues, sees only that the generator skipped them. A skip a person
+listing show it to ``alex`` (who manages recurring tasks; the private series
+is assigned to him, so he may see it). ``reader``, who may only view issues,
+sees only that the generator skipped the public series. A skip a person
 saved is listed with no generator reason.
 """
 
@@ -72,7 +73,9 @@ async def world(db_session: AsyncSession) -> World:
 async def _refused_series(db: AsyncSession, w: World, cause: str) -> int:
     """A series of ``for_dana`` refused for *cause*, materialised once at :data:`NOW`; its id."""
     is_private, leaves, _text = CAUSES[cause]
-    pattern = await new_pattern(db, w, "for_dana", f"Series {cause}", is_private=is_private)
+    # A private series is seen only by those it belongs to: alex is its default assignee.
+    extra = {"template_assigned_to_id": w.user("alex").id} if is_private else {}
+    pattern = await new_pattern(db, w, "for_dana", f"Series {cause}", is_private=is_private, **extra)
     if leaves:
         await leave(db, w.user("dana"), w.home)
     created = await RecurringPatternService().materialize(db, await stored_pattern(db, pattern.id), NOW)
@@ -184,7 +187,8 @@ async def test_a_reader_who_may_not_manage_the_series_sees_no_refusal(
     from specivo.mcp.tools import _list_recurrence_occurrences
 
     w = world
-    pattern_id = await _refused_series(db_session, w, "set_issues_private")
+    # The public series: a private one is not shown to the reader at all.
+    pattern_id = await _refused_series(db_session, w, "add_issues")
 
     resp = await client.get(
         f"/api/v1/projects/{w.home.key}/recurring-patterns/{pattern_id}/occurrences/", headers=_bearer(w, "reader")
@@ -196,7 +200,7 @@ async def test_a_reader_who_may_not_manage_the_series_sees_no_refusal(
     page = await client.get(f"/projects/{w.home.key}/recurring-patterns/{pattern_id}/")
     assert page.status_code == 200, page.text
     assert page.text.count("Skipped by the generator") == 3
-    assert "may not make issues private" not in page.text
+    assert "may not add issues" not in page.text
 
     out = await _list_recurrence_occurrences(db_session, w.user("reader"), w.home.key, pattern_id)
     _upcoming, skipped = out.split("Skipped occurrences")

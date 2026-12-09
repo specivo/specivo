@@ -218,11 +218,17 @@ async def test_an_inactive_person_of_the_last_writer_skips_with_its_reason(
 async def test_the_last_writers_person_needs_set_issues_private_for_a_private_series(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
+    """The agent may see the private series (assigned to it), and so may its person (an administrator then)."""
     w = world
     for who in ("sam", "alex"):
         await _with_role(db_session, w, who, "Owner", ["*"])
-    pattern = await new_pattern(db_session, w, "sam", "Hidden", is_private=True)
+    agent_id = w.user("for_alex").id
+    pattern = await new_pattern(db_session, w, "sam", "Hidden", is_private=True, template_assigned_to_id=agent_id)
+    w.user("alex").is_admin = True
+    await db_session.commit()
     await _patch(client, db_session, w, "for_alex", pattern.id, name="Renamed")
+    w.user("alex").is_admin = False
+    await db_session.commit()
     # Alex may still add issues, not make them private.
     await _with_role(db_session, w, "alex", "Adder", ["view_issues", "add_issues"])
 

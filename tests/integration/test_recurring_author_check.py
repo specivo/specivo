@@ -429,9 +429,10 @@ async def _taken_over(db: AsyncSession, user_id: int) -> list[SecurityAuditLog]:
 
 
 async def _organizer(db: AsyncSession, w: World, who: str) -> None:
-    """Keep *who* in ``home`` with a role that manages recurring tasks but may not add issues."""
+    """Keep *who* in ``home`` with a role that sees issues and manages recurring tasks but may not add issues."""
     await leave(db, w.user(who), w.home)
-    await join(db, w.user(who), w.home, await _role(db, w, f"Organizer {who}", ["manage_recurring_tasks"]))
+    organizer = await _role(db, w, f"Organizer {who}", ["view_issues", "manage_recurring_tasks"])
+    await join(db, w.user(who), w.home, organizer)
     await db.commit()
     clear_role_cache(db)
 

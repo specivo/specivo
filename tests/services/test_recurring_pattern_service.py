@@ -176,10 +176,10 @@ async def test_create_happy_path(
     assert pattern.author_id == author.id
     assert pattern.freq == "daily"
 
-    fetched = await service.get_by_id(db_session, pattern.id)
+    fetched = await service.get_visible(db_session, project, pattern.id, author)
     assert fetched.id == pattern.id
 
-    listed = await service.list_for_project(db_session, project.id)
+    listed = await service.list_for_project(db_session, project, author)
     assert [p.id for p in listed] == [pattern.id]
 
 

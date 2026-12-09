@@ -10,9 +10,9 @@ hidden item is never counted, capped or marked:
   reader holds ``view_issues`` with the module on
   (:func:`readable_project_ids`).
 - **A recurring pattern** is seen like the issues it generates
-  (:func:`pattern_visible_at`): a private pattern only by readers who would see
-  its private issues (their own, or all at an ``all`` / ``default``
-  visibility when it is theirs).
+  (``pattern_visibility.visible_patterns_clause``, shared with the pattern
+  list and pages): a private pattern only by readers who would see its
+  private issues.
 - **Scopes** resolve to one answer for an unknown and a hidden project or
   person (:func:`resolve_scope`): the same 404, naming what the caller wrote.
 """
@@ -29,11 +29,8 @@ from sqlalchemy.sql.elements import ColumnElement
 from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, ValidationError
 from specivo.models.issue import Issue
 from specivo.models.project import EnabledModule, Project
-from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
-from specivo.services import issue_ownership
 from specivo.services.anonymous_user_service import real_users_clause
-from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.calendar_model import (
     MAX_SCOPE_CHARS,
     SCOPE_ME,
@@ -190,33 +187,3 @@ async def readable_project_ids(session: AsyncSession, reader: User, project_ids:
         return set()
     projects = list((await session.execute(select(Project).where(Project.id.in_(ids)))).scalars())
     return await projects_granting(session, reader, projects, Permission.VIEW_ISSUES, module=ISSUE_MODULE)
-
-
-async def project_visibility(session: AsyncSession, reader: User, project: Project) -> str | None:
-    """The reader's issue visibility in *project* (``all``, ``default``, ``own``); ``all`` for admins."""
-    if acts_as_admin(reader):
-        return "all"
-    # The per-project grant behind ``project_visible_issues_clause`` (realtime topics read it the same way).
-    return await IssueService()._get_best_visibility(session, reader, project)
-
-
-def pattern_visible_at(reader: User, pattern: RecurringPattern, visibility: str | None) -> bool:
-    """Whether *reader*, at issue *visibility* in the pattern's project, would see the issues *pattern* generates.
-
-    The issue rule (``IssueService``), applied to the pattern's template: a
-    private pattern only for a reader at ``all`` / ``default`` visibility who
-    owns it, or at ``own`` visibility a pattern they own, where owning is
-    ``issue_ownership.owns`` over the author, the template assignee and the
-    person the author worked for. Admins see every pattern.
-    """
-    if acts_as_admin(reader):
-        return True
-    own = issue_ownership.owns(
-        reader,
-        author_id=pattern.author_id,
-        assigned_to_id=pattern.template_assigned_to_id,
-        on_behalf_of_id=pattern.author_person_id,
-    )
-    if visibility in ("all", "default"):
-        return not pattern.is_private or own
-    return visibility == "own" and own

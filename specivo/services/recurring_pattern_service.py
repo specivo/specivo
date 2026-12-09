@@ -76,7 +76,13 @@ from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
 from specivo.schemas.issue import IssueUpdate
 from specivo.schemas.recurring_pattern import OccurrenceOverride, RecurringPatternCreate, RecurringPatternUpdate
-from specivo.services import acting_principal, agent_write_guard, issue_privacy, recurring_refusal
+from specivo.services import (
+    acting_principal,
+    agent_write_guard,
+    issue_privacy,
+    pattern_visibility,
+    recurring_refusal,
+)
 from specivo.services.issue_assignees import assignable_ids, check_assignee
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
@@ -224,22 +230,34 @@ class RecurringPatternService(RecurringGenerator):
         logger.info("Created recurring pattern %d (%s) for project %d", pattern.id, pattern.name, project.id)
         return pattern
 
-    async def get_by_id(self, session: AsyncSession, pattern_id: int) -> RecurringPattern:
-        """Return a pattern by PK; raises NotFoundError if missing."""
-        result = await session.execute(select(RecurringPattern).where(RecurringPattern.id == pattern_id))
-        pattern = result.scalar_one_or_none()
-        if pattern is None:
-            raise NotFoundError(f"Recurring pattern {pattern_id} not found")
-        return pattern
+    async def get_visible(
+        self, session: AsyncSession, project: Project, pattern_id: int, reader: User
+    ) -> RecurringPattern:
+        """Pattern *pattern_id* of *project* if *reader* may see it; else 404, the same as an unknown id.
 
-    async def list_for_project(self, session: AsyncSession, project_id: int) -> list[RecurringPattern]:
-        """List patterns for a project, newest first."""
-        result = await session.execute(
-            select(RecurringPattern)
-            .where(RecurringPattern.project_id == project_id)
-            .order_by(RecurringPattern.id.desc())
-        )
-        return list(result.scalars().all())
+        The read rule is ``pattern_visibility`` (a private pattern is seen like
+        its private issues; an agent acting for a person by the stricter of
+        both). Every path that loads a pattern for a caller goes through here,
+        writes included, so a hidden pattern's existence is never revealed.
+        """
+        return await pattern_visibility.get_visible(session, reader, project, pattern_id)
+
+    async def get_for_write(
+        self, session: AsyncSession, project: Project, pattern_id: int, actor: User
+    ) -> RecurringPattern:
+        """:meth:`get_visible` for a write (update, delete, an occurrence op, take-over) by *actor*.
+
+        The "on behalf of" guard runs first: it judges the project, not the
+        pattern, so an agent whose person may not manage the project's
+        recurring tasks gets the same audited 403 for any id, and only then
+        does a pattern hidden from either of them answer 404.
+        """
+        await agent_write_guard.recurring_pattern_write(session, actor, project.id)
+        return await self.get_visible(session, project, pattern_id, actor)
+
+    async def list_for_project(self, session: AsyncSession, project: Project, reader: User) -> list[RecurringPattern]:
+        """The patterns of *project* that *reader* may see (``pattern_visibility``), newest first."""
+        return await pattern_visibility.list_visible(session, reader, project)
 
     async def update(
         self,

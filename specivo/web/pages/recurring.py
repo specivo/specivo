@@ -4,6 +4,7 @@ These mirror the sprint/version web pages: the signed-in user and the project
 come from the shared ``WebUser`` / ``ProjectForReader`` dependencies, and
 permissions are gated through ``check_permission``. Viewing requires ``view_issues``;
 managing (create / edit / skip / delete) requires ``manage_recurring_tasks``.
+Only the patterns the reader may see are listed or opened (``pattern_visibility``).
 
 Server rendering provides the no-JS / SEO-friendly initial view (the pattern
 list, the schedule summary, and already-generated instances). Alpine.js + the
@@ -84,6 +85,14 @@ async def _can_view(user: User, project: Project, db: AsyncSession) -> bool:
     return user.is_admin or await check_permission(user, project.id, Permission.VIEW_ISSUES, db)
 
 
+async def _visible_pattern(db: AsyncSession, project: Project, pattern_id: int, user: User) -> RecurringPattern:
+    """The pattern of *project* that *user* may see; 404 alike for an unknown, foreign or hidden one."""
+    try:
+        return await _pattern_svc.get_visible(db, project, pattern_id, user)
+    except NotFoundError:
+        raise HTTPException(status_code=404, detail="Recurring pattern not found") from None
+
+
 async def _lookups_context(db: AsyncSession) -> dict[str, list[dict]]:
     """Load trackers / statuses / priorities for the create-edit form selects."""
     trackers = (await db.execute(select(Tracker).order_by(Tracker.position))).scalars().all()
@@ -140,7 +149,7 @@ async def recurring_list(
     if not await _can_view(user, project, db):
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    patterns = await _pattern_svc.list_for_project(db, project.id)
+    patterns = await _pattern_svc.list_for_project(db, project, user)
     can_manage = await _can_manage(user, project, db)
     members = await _project_svc.list_members(db, project)
     lookups = await _lookups_context(db)
@@ -217,12 +226,7 @@ async def recurring_edit_form(
     if not await _can_manage(user, project, db):
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    try:
-        pattern = await _pattern_svc.get_by_id(db, pattern_id)
-    except NotFoundError:
-        raise HTTPException(status_code=404, detail="Recurring pattern not found")  # noqa: B904
-    if pattern.project_id != project.id:
-        raise HTTPException(status_code=404, detail="Recurring pattern not found")
+    pattern = await _visible_pattern(db, project, pattern_id, user)
 
     rotation = (pattern.assignee_rotation or {}).get("user_ids") or []
     members = assignee_choices(
@@ -266,12 +270,7 @@ async def recurring_detail(
     if not await _can_view(user, project, db):
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    try:
-        pattern = await _pattern_svc.get_by_id(db, pattern_id)
-    except NotFoundError:
-        raise HTTPException(status_code=404, detail="Recurring pattern not found")  # noqa: B904
-    if pattern.project_id != project.id:
-        raise HTTPException(status_code=404, detail="Recurring pattern not found")
+    pattern = await _visible_pattern(db, project, pattern_id, user)
 
     can_manage = await _can_manage(user, project, db)
 
