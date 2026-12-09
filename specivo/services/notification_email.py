@@ -479,6 +479,7 @@ async def sweep(
     loaded for an earlier batch (an issue, a journal, a user, a role) is
     reused, so a change made meanwhile is respected.
     """
+    from specivo.services.enabled_module_cache import clear_module_cache
     from specivo.services.permission_service import clear_role_cache
 
     started = clock()
@@ -488,6 +489,7 @@ async def sweep(
         sent += result.sent
         session.expunge_all()
         clear_role_cache(session)
+        clear_module_cache(session)
         if result.stopped or result.selected < batch_size or clock() - started >= budget_seconds:
             break
     return sent
