@@ -445,6 +445,8 @@ async def renormalize(session: AsyncSession, conversation_id: int, ids: Iterable
             .outerjoin(end, and_(end.id == ExcerptPart.end_passage_id, end.conversation_id == conversation_id))
             .where(ExcerptPart.excerpt_id.in_(wanted), ExcerptPart.conversation_id == conversation_id)
             .order_by(ExcerptPart.excerpt_id, ExcerptPart.position)
+            # The hooks move parts with bulk statements: read the rows as stored, not as loaded before.
+            .execution_options(populate_existing=True)
         )
     ).all()
     grouped: dict[int, list[Any]] = {}

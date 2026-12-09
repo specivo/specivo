@@ -246,14 +246,15 @@ async def materialize(
     passage = source.passage
     if passage is None or source.meeting_id is None:
         return source
+    meeting = await session.get(Meeting, source.meeting_id)
+    if meeting is None:  # pragma: no cover - the meeting was found a moment ago
+        raise _missing(CODE_SOURCE_NOT_FOUND, "source", "")
+    # The lock comes first: a delete that removes the current excerpt queues before or after this read.
+    await conversations.lock(session, await conversations.get(session, meeting.conversation_id))
     if current_excerpt_id is not None:
         current = (await conversations.excerpts_by_ids(session, [current_excerpt_id])).get(current_excerpt_id)
         if _whole_passage(current, passage.id):
             return replace(source, excerpt_id=current_excerpt_id, passage=None)
-    meeting = await session.get(Meeting, source.meeting_id)
-    if meeting is None:  # pragma: no cover - the meeting was found a moment ago
-        raise _missing(CODE_SOURCE_NOT_FOUND, "source", "")
-    await conversations.lock(session, await conversations.get(session, meeting.conversation_id))
     again = await conversations.passage_by_number(
         session, meeting.conversation_id, conversations.KIND_MEETING, passage.number
     )

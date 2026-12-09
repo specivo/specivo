@@ -304,15 +304,21 @@ def _links_down() -> None:
         """  # noqa: S608 - fixed SQL fragments, no input
     )
     op.execute("DELETE FROM passage_links WHERE passage_id IS NULL")
-    # Several excerpts may start the same way: keep the oldest link per passage, type and target.
-    for _name, column in _TARGETS:
-        op.execute(
-            f"""
-            DELETE FROM passage_links l USING passage_links o
-            WHERE l.{column} IS NOT NULL AND o.{column} = l.{column} AND o.passage_id = l.passage_id
-              AND o.link_type = l.link_type AND o.id < l.id
-            """  # noqa: S608 - fixed SQL fragments, no input
+    # Several excerpts may start the same way: keep one link per passage, type and target, a held one
+    # before a rejected suggestion, then the oldest.
+    op.execute(
+        """
+        DELETE FROM passage_links WHERE id IN (
+            SELECT id FROM (
+                SELECT id, row_number() OVER (
+                    PARTITION BY passage_id, link_type, target_issue_id, target_wiki_page_id
+                    ORDER BY (rejected_at IS NOT NULL), id
+                ) AS rank
+                FROM passage_links
+            ) ranked WHERE rank > 1
         )
+        """
+    )
     op.alter_column(_LINKS, "passage_id", nullable=False)
     op.alter_column(_LINKS, "passage_number", nullable=False)
     for name, _column in _TARGETS:

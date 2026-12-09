@@ -158,10 +158,14 @@ def _first_part_position() -> Any:
 
 
 async def of_conversation(
-    session: AsyncSession, conversation_id: int, *, offset: int, limit: int
+    session: AsyncSession, conversation_id: int, *, offset: int, limit: int, exclude: Iterable[int] = ()
 ) -> tuple[list[ExcerptRef], int]:
-    """A page of the conversation's excerpts in reading order of their first passage, and how many there are."""
-    order = _first_part_position().where(ExcerptPart.conversation_id == conversation_id).subquery("order")
+    """A page of the conversation's excerpts but *exclude*, in reading order of their first passage, and how many."""
+    stmt = _first_part_position().where(ExcerptPart.conversation_id == conversation_id)
+    left_out = sorted(set(exclude))
+    if left_out:
+        stmt = stmt.where(ExcerptPart.excerpt_id.not_in(left_out))
+    order = stmt.subquery("order")
     total = int(await session.scalar(select(func.count()).select_from(order)) or 0)
     if total == 0:
         return [], 0

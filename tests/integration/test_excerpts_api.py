@@ -20,7 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations.models.excerpt import Excerpt, ExcerptPart
 from specivo.models.decision import Decision
 from specivo.models.meeting_action_item import MeetingActionItem
+from specivo.models.member import Member, MemberRole
 from specivo.models.passage_link import PassageLink
+from specivo.services.permission_service import clear_role_cache
 from specivo.services.wiki_service import WikiService
 from tests.integration.meeting_outcomes_world import (
     add_item,
@@ -28,7 +30,7 @@ from tests.integration.meeting_outcomes_world import (
     mark_decision,
     meeting,
 )
-from tests.integration.meeting_world import World, add_issue, call
+from tests.integration.meeting_world import World, _role, add_issue, call
 from tests.integration.passage_link_helpers import code, issue_quotes_path, link
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -373,3 +375,52 @@ async def test_an_agent_for_a_person_who_may_not_open_the_meeting_makes_no_excer
     assert made.status_code == 201, made.text
     assert made.json()["on_behalf_of"]["login"] == world.user("author").login
     assert await _excerpt_rows(db_session) == 1
+
+
+async def test_an_excerpt_cited_only_by_hidden_uses_is_not_shown_nor_citable(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    secret = await add_issue(db_session, world, "Acquisition", private_by="manager")
+    await db_session.commit()
+    number = await _meeting(client, world)
+    made = await link(client, world, "manager", number, None, secret.display_key, parts=[{"from": 2}])
+    assert made.status_code == 201, made.text
+    hidden = made.json()["excerpt_id"]
+    shown = await call(client, world, "author", "POST", _excerpts(world, number), json={"parts": [{"from": 5}]})
+    assert shown.status_code == 201, shown.text
+
+    # ``author`` may not see the private issue: its excerpt is neither listed, nor read, nor cited.
+    listed = (await call(client, world, "author", "GET", _excerpts(world, number))).json()
+    assert [e["id"] for e in listed["items"]] == [shown.json()["id"]] and listed["total_count"] == 1
+    assert (await call(client, world, "author", "GET", f"{_excerpts(world, number)}{hidden}/")).status_code == 404
+    issue = await add_issue(db_session, world, "Launch date")
+    await db_session.commit()
+    cited = await link(client, world, "author", number, None, issue.display_key, excerpt_id=hidden)
+    assert cited.status_code == 404
+    # Whoever sees the issue sees the excerpt.
+    own = (await call(client, world, "manager", "GET", _excerpts(world, number))).json()
+    assert {e["id"] for e in own["items"]} == {hidden, shown.json()["id"]}
+
+
+async def test_citing_an_existing_excerpt_takes_manage_meetings(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    decider = await _role(db_session, "EXC Decider", ["view_issues", "view_meetings", "manage_decisions"])
+    member = await db_session.scalar(
+        select(Member).where(Member.project_id == world.project.id, Member.user_id == world.user("participant").id)
+    )
+    assert member is not None
+    db_session.add(MemberRole(member_id=member.id, role_id=decider.id))
+    await db_session.commit()
+    clear_role_cache(db_session)
+    number = await _meeting(client, world)
+    made = await call(client, world, "author", "POST", _excerpts(world, number), json={"parts": [{"from": 2}]})
+    assert made.status_code == 201, made.text
+
+    # A decision of the excerpt would hold it against those who manage the meeting: refused.
+    held = await mark_decision(client, world, "participant", number, None, excerpt_id=made.json()["id"])
+    assert held.status_code == 403, held.text
+    # Parts given inline make the decider's own excerpt.
+    own = await mark_decision(client, world, "participant", number, None, parts=[{"from": 2}])
+    assert own.status_code == 201, own.text
+    assert own.json()["source"]["excerpt_id"] != made.json()["id"]

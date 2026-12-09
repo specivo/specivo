@@ -302,6 +302,25 @@ async def test_every_shape_becomes_an_excerpt_with_the_same_quote_and_comes_back
             e=excerpt_id,
             w=ids["page"],
         )
+        # A held link of p5 to the page the rejected rule suggestion of p5 points at: the held one stays.
+        [(of_p5,)] = await _execute(
+            "INSERT INTO conv.excerpts (conversation_id, origin) VALUES (:c, 'person') RETURNING id",
+            c=ids["conversation"],
+        )
+        await _execute(
+            "INSERT INTO conv.excerpt_parts (excerpt_id, conversation_id, position, passage_id, passage_number)"
+            " VALUES (:e, :c, 1, :a, 5)",
+            e=of_p5,
+            c=ids["conversation"],
+            a=PASSAGES[4],
+        )
+        [(held,)] = await _execute(
+            "INSERT INTO passage_links (conversation_id, excerpt_id, link_type, target_wiki_page_id, origin)"
+            " VALUES (:c, :e, 'discussed', :w, 'person') RETURNING id",
+            c=ids["conversation"],
+            e=of_p5,
+            w=ids["page"],
+        )
         await _execute(
             "UPDATE decisions SET source_excerpt_id = :e WHERE number = 3 AND project_id = :p",
             e=excerpt_id,
@@ -326,9 +345,12 @@ async def test_every_shape_becomes_an_excerpt_with_the_same_quote_and_comes_back
             link_ids["range_offsets"]: (3, 5, 5, 6),
             link_ids["dropped"]: (1, None, None, None),
             link_ids["rule"]: (4, None, None, None),
-            link_ids["rejected"]: (5, None, None, None),
+            held: (5, None, None, None),  # kept over the older rejected suggestion of the same passage
         }
-        assert await _old_quotes() == {link_id: before[link_id] for link_id in link_ids.values()}
+        kept = {name: link_id for name, link_id in link_ids.items() if name != "rejected"}
+        assert {k: v for k, v in (await _old_quotes()).items() if k != held} == {
+            link_id: before[link_id] for link_id in kept.values()
+        }
         sources = await _execute(
             "SELECT number, source_passage_id FROM decisions WHERE project_id = :p ORDER BY number", p=ids["project"]
         )

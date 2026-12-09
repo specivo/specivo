@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import CompoundSelect, select, union
 
 from specivo.conversations import api as conversations
-from specivo.core.exceptions import AppError, NotFoundError
+from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.models.decision import Decision
 from specivo.models.meeting_action_item import MeetingActionItem
@@ -46,6 +46,7 @@ from specivo.models.passage_link import PassageLink
 from specivo.models.provenance import ORIGIN_RULE
 from specivo.schemas.excerpt import ExcerptOut, parts_out
 from specivo.services import meeting_participants
+from specivo.services.acting_principal import OnBehalfOfError
 from specivo.services.meeting_access import guard, recheck_under_lock
 from specivo.services.permission_service import Permission, check_module_permission
 from specivo.services.provenance import stamp
@@ -80,12 +81,41 @@ async def excerpt_of(session: AsyncSession, meeting: Meeting, excerpt_id: int) -
     return found
 
 
+def _require_person_made(excerpt: conversations.ExcerptRef) -> conversations.ExcerptRef:
+    """409 ``excerpt_made_by_rule`` for an excerpt the issue-key rule made and keeps on its key's words.
+
+    The rule moves, rewrites and drops its excerpts as the text changes, so a
+    person's parts, title or citation on one would be lost: cite the passage
+    with parts instead.
+    """
+    if excerpt.origin == ORIGIN_RULE:
+        raise AppError(
+            code="excerpt_made_by_rule",
+            message=_("This excerpt follows an issue key the rule found; select the passages with parts instead."),
+            status_code=409,
+        )
+    return excerpt
+
+
 async def resolve_selection(
     session: AsyncSession, meeting: Meeting, selection: SelectionIn, actor: User
 ) -> conversations.ExcerptRef:
-    """The excerpt a citing write names; see the module docstring. The caller holds the transcript's lock."""
+    """The excerpt a citing write names; see the module docstring. The caller holds the transcript's lock.
+
+    Citing an existing excerpt holds it (a held link or a decision makes its
+    parts harder to change), so that takes ``manage_meetings``, as changing
+    it does; one whose every use is hidden from *actor* is 404.
+    """
     if selection.excerpt_id is not None:
-        return await excerpt_of(session, meeting, selection.excerpt_id)
+        from specivo.services.excerpt_visibility import hidden_excerpt_ids
+
+        if not await check_module_permission(session, actor, meeting.project_id, Permission.MANAGE_MEETINGS):
+            raise PermissionDeniedError(_("You do not have permission to cite an excerpt of this meeting"))
+        await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
+        excerpt = await excerpt_of(session, meeting, selection.excerpt_id)
+        if excerpt.id in await hidden_excerpt_ids(session, meeting, actor):
+            raise excerpt_not_found()
+        return _require_person_made(excerpt)
     parts = selection.part_list() or []
     return await conversations.create_excerpt(
         session, meeting.conversation_id, conversations.KIND_MEETING, parts, stamp(actor).columns()
@@ -149,7 +179,10 @@ async def require_quotes_changeable(session: AsyncSession, excerpt_id: int, acto
     for project_id in sorted(projects):
         if not await check_module_permission(session, actor, project_id, Permission.MANAGE_DECISIONS):
             raise _not_changeable()
-        await guard(session, actor, Permission.MANAGE_DECISIONS, project_id)
+        try:
+            await guard(session, actor, Permission.MANAGE_DECISIONS, project_id)
+        except OnBehalfOfError:  # the same answer as for the actor's own rights: no project of a hidden decision
+            raise _not_changeable() from None
 
 
 class ExcerptService:
@@ -159,13 +192,25 @@ class ExcerptService:
         self, session: AsyncSession, meeting: Meeting, reader: User, *, offset: int = 0, limit: int = 50
     ) -> tuple[list[ExcerptOut], int]:
         """A page of the meeting's excerpts in the reading order of their first passages, and how many."""
+        from specivo.services.excerpt_visibility import hidden_excerpt_ids
+
         refs, total = await conversations.excerpts_of_conversation(
-            session, meeting.conversation_id, offset=offset, limit=limit
+            session,
+            meeting.conversation_id,
+            offset=offset,
+            limit=limit,
+            exclude=await hidden_excerpt_ids(session, meeting, reader),
         )
         return await excerpts_out(session, reader, refs), total
 
     async def get(self, session: AsyncSession, meeting: Meeting, excerpt_id: int, reader: User) -> ExcerptOut:
-        return (await excerpts_out(session, reader, [await excerpt_of(session, meeting, excerpt_id)]))[0]
+        """One excerpt; 404 when its every use is hidden from *reader* (``excerpt_visibility``)."""
+        from specivo.services.excerpt_visibility import hidden_excerpt_ids
+
+        excerpt = await excerpt_of(session, meeting, excerpt_id)
+        if excerpt_id in await hidden_excerpt_ids(session, meeting, reader):
+            raise excerpt_not_found()
+        return (await excerpts_out(session, reader, [excerpt]))[0]
 
     async def _begin_write(self, session: AsyncSession, meeting: Meeting, actor: User) -> None:
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
@@ -191,7 +236,7 @@ class ExcerptService:
     ) -> conversations.ExcerptRef:
         """Change the title and/or replace the parts; see the module docstring."""
         await self._begin_write(session, meeting, actor)
-        await excerpt_of(session, meeting, excerpt_id)
+        _require_person_made(await excerpt_of(session, meeting, excerpt_id))
         parts = data.part_list()
         if parts is not None:
             await require_quotes_changeable(session, excerpt_id, actor)

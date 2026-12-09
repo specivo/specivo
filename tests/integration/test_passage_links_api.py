@@ -758,3 +758,22 @@ async def test_paging_and_the_total_count_only_targets_the_reader_may_see(
     # The author, who reads the wiki, gets all four.
     every = (await call(client, world, "author", "GET", url, params={"limit": 2})).json()
     assert every["total_count"] == 4 and len(every["items"]) == 2
+
+
+async def test_an_excerpt_the_rule_made_is_neither_changed_nor_cited(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    await add_issue(db_session, world, "Keyed")
+    await add_issue(db_session, world, "Other")
+    key = _key(world, "Keyed")
+    number = await _meeting(client, world, ("Alex Kim", f"About {key}."), ("Alex Kim", "Yes, that one."))
+    await rules.run(db_session)
+    [rule] = await links(client, world, "author", number)
+    excerpts = f"{world.base}{number}/excerpts/"
+    # The rule moves and drops its excerpts with the key's words: a person's change or citation would be lost.
+    changed = await call(client, world, "author", "PATCH", f"{excerpts}{rule['excerpt_id']}/", json={"title": "Mine"})
+    assert changed.status_code == 409 and code(changed) == "excerpt_made_by_rule"
+    cited = await link(client, world, "author", number, None, _key(world, "Other"), excerpt_id=rule["excerpt_id"])
+    assert cited.status_code == 409 and code(cited) == "excerpt_made_by_rule"
+    # The same passage given as parts is the person's own excerpt.
+    assert (await link(client, world, "author", number, 1, _key(world, "Other"))).status_code == 201

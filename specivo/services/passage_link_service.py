@@ -410,13 +410,10 @@ class PassageLinkService:
         quotes = await conversations.excerpt_quotes(
             session, [excerpt_id], conversations.KIND_MEETING, COPIED_QUOTE_MAX_CHARS
         )
-        quote = quotes[excerpt_id]
-        lines: list[str] = []
-        for index, part in enumerate(quote.parts):
-            if index:
-                lines += [">", "> …", ">"]
-            words = " ".join(p.text for p in part.passages if p.text)
-            lines += [f"> {escape_markdown(line)}" if line else ">" for line in words.splitlines()]
+        quote = quotes.get(excerpt_id)
+        if quote is None:  # its first passage drifted away: nothing to copy
+            return ""
+        lines = _quote_lines(quote)
         if quote.truncated:
             lines.append("> …")
         if project.id != meeting.project_id or not quote.parts:
@@ -424,6 +421,17 @@ class PassageLinkService:
             return "\n".join(lines)
         first = quote.parts[0].number
         return "\n".join([*lines, ">", f"> {meeting_ref(project.key, meeting.number, first)}"])
+
+
+def _quote_lines(quote: conversations.ExcerptQuote) -> list[str]:
+    """The quote's parts as escaped block-quote lines, ``…`` between parts."""
+    lines: list[str] = []
+    for index, part in enumerate(quote.parts):
+        if index:
+            lines += [">", "> …", ">"]
+        words = " ".join(p.text for p in part.passages if p.text)
+        lines += [f"> {escape_markdown(line)}" if line else ">" for line in words.splitlines()]
+    return lines
 
 
 def _copies_by_default(meeting: Meeting, project: Project) -> bool:
