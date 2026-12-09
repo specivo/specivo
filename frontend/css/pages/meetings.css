@@ -203,11 +203,13 @@
 .sp-review-message { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
 .sp-review-message:empty { margin: 0; }
 .sp-review-message-error { color: var(--sp-danger-text); }
-.sp-review-keys-wrap { position: relative; }
+/* The shortcut list opens in the flow, on its own line under the tools: it pushes the transcript down and
+   never covers it, so the reader can try the keys with the list in view. */
+.sp-review-keys-wrap { display: contents; }
 .sp-review-keys {
-  position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; width: min(24rem, calc(100vw - 2rem));
+  flex: 1 0 100%; max-width: 44rem; min-width: 0;
   padding: var(--sp-space-md); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg);
-  background: var(--sp-bg-surface); box-shadow: var(--sp-shadow-md, var(--sp-shadow-sm)); font-size: var(--sp-font-size-sm);
+  background: var(--sp-bg-surface); font-size: var(--sp-font-size-sm);
 }
 .sp-review-keys dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-space-xs) var(--sp-space-md); margin: 0; }
 .sp-review-keys dt { white-space: nowrap; }
@@ -317,7 +319,7 @@
 .sp-transcript-text::selection { background: rgb(37 99 235 / 0.22); }
 .sp-transcript-list:has(.sp-transcript-passage[data-passage]) .sp-transcript-text { cursor: text; }
 
-.sp-passage-tools { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 2px; }
+.sp-passage-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 2px; }
 .sp-passage-menu-toggle, .sp-cite-marker {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 2rem; min-height: 1.75rem;
   padding: 0 6px; border: 1px solid transparent; border-radius: var(--sp-border-radius);
@@ -329,18 +331,22 @@
 .sp-passage-menu-toggle[aria-expanded="true"], .sp-cite-marker[aria-expanded="true"] { background: var(--sp-bg-page); border-color: var(--sp-border-strong); color: var(--sp-text-primary); }
 .sp-cite-marker { color: var(--sp-accent-strong); border-color: var(--sp-accent-muted); background: var(--sp-accent-subtle); font-weight: 600; font-variant-numeric: tabular-nums; }
 
-.sp-passage-menu, .sp-cite-pop {
-  position: absolute; z-index: 20; top: calc(100% + 4px); left: 0;
+/* What a marker or a menu button opens sits in the flow under the passage's text (a row of the passage's
+   grid), so it pushes the next passages down and never covers their text, at any width or font size. */
+.sp-passage-panel, .sp-passage-menu {
+  grid-column: 2 / -1; justify-self: start; box-sizing: border-box;
+  width: fit-content; min-width: min(100%, 18rem); max-width: min(100%, 70ch);
+  margin: var(--sp-space-xs) 0 var(--sp-space-sm);
   padding: var(--sp-space-xs); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius);
-  background: var(--sp-bg-surface); box-shadow: var(--sp-shadow-sm);
+  background: var(--sp-bg-surface);
 }
-.sp-passage-menu { display: flex; flex-direction: column; min-width: 15rem; }
-.sp-passage-menu[hidden], .sp-cite-pop[hidden] { display: none; }
-.sp-passage-menu .sp-btn { justify-content: space-between; gap: var(--sp-space-md); width: 100%; white-space: nowrap; }
+.sp-passage-menu { display: flex; flex-wrap: wrap; gap: 2px; }
+.sp-passage-menu[hidden], .sp-passage-panel[hidden] { display: none; }
+.sp-passage-menu .sp-btn { justify-content: space-between; gap: var(--sp-space-md); white-space: nowrap; }
 .sp-passage-menu kbd, .sp-select-bar kbd {
   padding: 0 4px; border: 1px solid var(--sp-border); border-radius: 3px; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary);
 }
-.sp-cite-pop { width: min(26rem, calc(100vw - 2 * var(--sp-space-md))); padding: var(--sp-space-sm) var(--sp-space-md); }
+.sp-cite-panel { min-width: min(100%, 24rem); padding: var(--sp-space-xs) var(--sp-space-md); border-left: 3px solid var(--sp-accent); }
 .sp-cite-list { list-style: none; margin: 0; padding: 0; }
 .sp-cite-item { padding: var(--sp-space-xs) 0; border-bottom: 1px solid var(--sp-border); font-size: var(--sp-font-size-sm); }
 .sp-cite-item:last-child { border-bottom: 0; }
@@ -538,21 +544,25 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
 /* Tablet and mobile: each passage's review tools sit behind its menu button. */
 @media (max-width: 1100px) {
   .sp-transcript-reviewing .sp-transcript-passage { grid-template-columns: 9.5rem minmax(0, 1fr) auto; }
-  .sp-transcript-reviewing .sp-review-tools { grid-column: 3; grid-row: 1; align-self: start; margin: 0; }
-  .sp-review-menu-toggle { display: inline-flex; align-items: center; justify-content: center; min-width: 2.25rem; }
+  /* The tools' box steps aside: the button sits at the passage's right, the actions open as a row of the
+     passage under its text, in the flow (never over the next passage). */
+  .sp-transcript-reviewing .sp-review-tools { display: contents; }
+  .sp-review-menu-toggle {
+    display: inline-flex; align-items: center; justify-content: center; min-width: 2.25rem;
+    grid-column: 3; grid-row: 1; align-self: start;
+  }
   .sp-review-actions {
-    display: none; position: absolute; z-index: 10; top: calc(100% + 2px); right: 0; min-width: 12rem;
-    flex-direction: column; align-items: stretch; padding: var(--sp-space-xs); border: 1px solid var(--sp-border);
-    border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); box-shadow: var(--sp-shadow-sm);
+    display: none; grid-column: 2 / -1; justify-self: start; max-width: 100%; box-sizing: border-box;
+    margin: var(--sp-space-xs) 0 var(--sp-space-sm); padding: var(--sp-space-xs); border: 1px solid var(--sp-border);
+    border-radius: var(--sp-border-radius); background: var(--sp-bg-surface);
   }
   .sp-review-open .sp-review-actions { display: flex; }
-  .sp-review-actions .sp-btn { justify-content: flex-start; align-self: stretch; width: 100%; }
 }
 @media (max-width: 640px) {
   .sp-select-bar { left: var(--sp-space-sm); right: var(--sp-space-sm); bottom: var(--sp-space-sm); transform: none; width: auto; max-width: none; }
   .sp-select-actions .sp-btn { flex: 1 1 auto; }
   .sp-passage-tools { margin-top: 0; }
-  .sp-passage-menu, .sp-cite-pop { position: static; flex-basis: 100%; width: auto; min-width: 0; }
+  .sp-passage-panel, .sp-passage-menu { grid-column: 1 / -1; width: auto; min-width: 0; max-width: 100%; justify-self: stretch; }
   .sp-outcome { grid-template-columns: minmax(0, 1fr); }
   .sp-outcome-issue { grid-column: 1; grid-row: auto; text-align: left; }
   .sp-meeting-row { grid-template-columns: 3rem minmax(0, 1fr); }
@@ -574,10 +584,10 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
   .sp-meeting-history-head { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .sp-transcript-reviewing .sp-transcript-passage { grid-template-columns: minmax(0, 1fr) auto; }
   .sp-transcript-reviewing .sp-transcript-meta { grid-column: 1; grid-row: 1; }
-  .sp-transcript-reviewing .sp-review-tools { grid-column: 2; grid-row: 1; }
+  .sp-review-menu-toggle { grid-column: 2; }
+  .sp-review-actions { grid-column: 1 / -1; }
   .sp-transcript-reviewing .sp-transcript-text, .sp-transcript-reviewing .sp-review-editor,
   .sp-transcript-reviewing .sp-transcript-context { grid-column: 1 / -1; }
   .sp-player-follow { margin-left: 0; }
-  .sp-review-keys { right: auto; left: 0; }
   .sp-player-speed-label { margin-left: 0; }
 }

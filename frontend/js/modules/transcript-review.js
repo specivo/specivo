@@ -1,7 +1,8 @@
 /* Meeting page, Transcript tab: review mode, verification and the transcript's keyboard shortcuts.
 
    Review mode ([data-sp-review-toggle], people with manage_meetings only) shows each passage's tools
-   (rendered by pages/meetings/_passage.html; at mobile width behind a per-passage menu button):
+   (rendered by pages/meetings/_passage.html; at tablet and mobile width behind a per-passage menu button
+   that expands them under the text, in the flow):
    - Edit opens the editor (pages/meetings/_review_editor.html) in the passage: the text, the speaker
      (the meeting's speakers or a new label). Save sends PATCH .../passages/{n}/ with what changed and
      the passage's lock_version.
@@ -637,9 +638,21 @@ function inTranscript() {
     return Boolean(active && active.closest(SCOPE));
 }
 
+/** Controls that answer Esc themselves (transcript-select.js): a marker, its panel, the passage menu. */
+const OWN_ESCAPE = '[data-sp-cite-toggle], [data-sp-cite-panel], [data-sp-select-passage-menu]';
+
+/** The shortcut list sits in the flow and stays open: Esc closes it from inside it, or when no editor
+    or other control of the transcript is waiting for Esc. */
+function helpTakesEscape(panel) {
+    if (!panel || panel.hidden) return false;
+    const active = document.activeElement;
+    if (active && active.closest('.sp-review-keys-wrap')) return true;
+    return !state.editor && !(active && active.closest(OWN_ESCAPE));
+}
+
 function cancel() {
     const panel = document.querySelector('[data-sp-review-keys]');
-    if (panel && !panel.hidden) {
+    if (helpTakesEscape(panel)) {
         toggleHelp(false);
         const back = helpOpener && helpOpener.isConnected && helpOpener !== document.body
             ? helpOpener : document.querySelector('[data-sp-review-keys-toggle]');
@@ -752,18 +765,16 @@ export function initTranscriptReview() {
     if (!box && !state.player) return;
     const keys = document.querySelector('[data-sp-review-keys-toggle]');
     if (keys) keys.addEventListener('click', () => toggleHelp());
+    // The shortcut list opens in the flow above the transcript and stays open while the reader tries the
+    // keys: its button, ? or Esc close it, not a click elsewhere (that would move the transcript under the pointer).
     document.addEventListener('click', (event) => {
         if (!event.target.closest('[data-sp-review-tools]')) closeMenus();
-        const panel = document.querySelector('[data-sp-review-keys]');
-        if (panel && !panel.hidden && !event.target.closest('.sp-review-keys-wrap')) toggleHelp(false);
     });
     document.addEventListener('keydown', onKey);
-    // A passage menu closes when the focus leaves it, so it never covers the next control.
+    // A passage's review menu (tablet and mobile) closes when the focus leaves it.
     document.addEventListener('focusout', (event) => {
         const tools = event.target.closest && event.target.closest('[data-sp-review-tools]');
         if (tools && !tools.contains(event.relatedTarget)) closeMenus();
-        const wrap = event.target.closest && event.target.closest('.sp-review-keys-wrap');
-        if (wrap && event.relatedTarget && !wrap.contains(event.relatedTarget)) toggleHelp(false);
     });
     window.addEventListener('beforeunload', (event) => {
         if (state.editor && dirty(state.editor)) event.preventDefault();
