@@ -82,7 +82,8 @@ async def _assert_present() -> None:
 async def test_upgrade_creates_the_table_and_downgrade_drops_it() -> None:
     revision, down = _revisions()
     try:
-        _alembic("upgrade", revision)
+        # From head: later revisions change these indexes (0135), so step down to this one first.
+        _alembic("downgrade", revision)
         await _assert_present()
 
         _alembic("downgrade", down)
