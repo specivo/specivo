@@ -88,6 +88,9 @@ that ticks or unticks the whole group.
 | Wiki | **View wiki** | Read the project's wiki pages |
 | | **Create and edit wiki pages** | Create, edit, move and tag wiki pages and their attachments |
 | | **Delete wiki pages** | Delete wiki pages, and open the wiki trash to restore them |
+| Meetings | **View meetings** | Open the project's [meetings](../projects/meetings.md). A meeting restricted to its participants stays hidden from everyone but its participants, its author and administrators |
+| | **Create and edit meetings** | Create and edit meetings, their participants and what they are attached to; import and review transcripts, map speakers, upload recordings, link passages |
+| | **Delete meetings** | Delete meetings permanently |
 | Planning | **Manage versions** | Create, edit, close and delete versions |
 | | **Manage sprints** | Create, start, complete, edit and delete sprints |
 | | **Manage recurring tasks** | Create, edit, skip and delete [recurring tasks](../projects/recurring-tasks.md) |
@@ -105,7 +108,8 @@ Permissions marked **Not used yet** are kept for roles that carry them (for exam
 import) but nothing in Specivo checks them today.
 
 The Issues, Comments and Planning groups only matter in projects with the **Issue tracking** module
-on, the Wiki group with the **Wiki** module, and the Time group with **Time tracking**. A role can
+on, the Wiki group with the **Wiki** module, the Meetings group with **Meetings**, and the Time group
+with **Time tracking**. A role can
 hold these permissions anyway; they take effect in projects where the module is on.
 
 #### Permissions that need others
@@ -121,6 +125,8 @@ one, the permissions that need it are unticked. Saving through the API applies t
 | *Manage recurring tasks* | **Create issues** (recurring tasks open issues) |
 | *Create and edit wiki pages* | **View wiki** |
 | *Delete wiki pages* | **Create and edit wiki pages** |
+| *Create and edit meetings* | **View meetings** |
+| *Delete meetings* | **Create and edit meetings** |
 | *Log time*, *Edit any time entry* | **View time entries** |
 | *Edit any AI usage entry* | **View AI usage** |
 | *Log AI usage for others* | **Log AI usage** |

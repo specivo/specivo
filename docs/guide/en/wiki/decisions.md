@@ -66,6 +66,12 @@ Use **Record decision** where the decision was made:
 - on a wiki page, beside **Edit**;
 - or on the **Decisions** page, for a decision taken somewhere else.
 
+A decision taken in a meeting is recorded from its transcript: select the passages and choose
+**Decision** (see [Citing meeting passages](../projects/meeting-passages.md)). Its page then says
+where it was decided as "meeting “…” at 00:14:10", linked to the passages. Only people who may open
+the meeting see that source; everyone who may read decisions sees the title and the statement. When
+the meeting is deleted, the decision stays, without a source.
+
 The form opens with the issue, comment or page filled in as the source. Fill in:
 
 - **Title**: a short name for the decision.

@@ -4,16 +4,21 @@ description: The calendar in Specivo — My calendar and each project's calendar
 
 # Calendar
 
-The calendar shows dated work: issue due dates and start dates, version dates, sprints and the next
-dates of recurring tasks, as an agenda, a month or a week. There are two calendars:
+The calendar shows dated work: issue due dates and start dates, version dates, sprints, the next
+dates of recurring tasks and [meetings](../projects/meetings.md), as an agenda, a month or a week. There are two calendars:
 
 - **My calendar** (**Calendar** in the sidebar, or `/calendar/`): the issues assigned to you, with
-  the versions and sprints of the projects those issues are in and the recurring tasks assigned to
-  you.
+  the versions and sprints of the projects those issues are in, the recurring tasks assigned to
+  you and the meetings you take part in.
 - **A project's calendar** (**Calendar** in the project's sidebar): everything dated in that project
   that you can see.
 
-Both show only what you may see. A private issue appears only if you can read it.
+Both show only what you may see. A private issue appears only if you can read it, and a meeting
+only if you may open it.
+
+Meetings are the calendar's timed items: they show at their start and end time in your time zone,
+with their own colour and icon. A [meeting series](../projects/meeting-series.md) shows each of its
+next meetings; cancelled ones disappear, and a moved or renamed one shows its own time and title.
 
 <!-- screenshot: My calendar, agenda with an Overdue group and an at-risk marker (ACME data) -->
 
@@ -44,8 +49,8 @@ it or come back to it with the browser's Back button. The calendar works without
 
 ### Filters
 
-- **Show** picks the kinds of items: **Due dates**, **Start dates**, **Versions**, **Sprints** and
-  **Recurring tasks**. Tick the ones you want and select **Apply**.
+- **Show** picks the kinds of items: **Due dates**, **Start dates**, **Versions**, **Sprints**,
+  **Recurring tasks** and **Meetings**. Tick the ones you want and select **Apply**.
 - **Assignee** (project calendar only) narrows the issues and recurring tasks to one person. Start
   typing a name and pick it, or pick **Me**. Versions and sprints stay: they are the project's dates.
 

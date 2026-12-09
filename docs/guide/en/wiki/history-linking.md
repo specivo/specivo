@@ -180,6 +180,9 @@ the number of items they hold. **Concepts (AI)** is off at first too: it adds th
 project's AI provider found in its issues and pages (see
 [Concept extraction](../projects/index.md#concept-extraction-ai)), and is empty while that is off.
 **Accepted suggestions** are the typed links made from [suggestions](#possibly-related-suggested-links).
+**Meetings** shows the [meetings](../projects/meetings.md) an issue or page was discussed in, and the
+meetings held for a version or sprint (see
+[Meetings in the link graph](../projects/meeting-passages.md#meetings-in-the-link-graph)).
 
 On the project's **Graph** page, **From** and **To** keep only the links made between those days
 (both included), and **As of** shows the graph as it was at the start of that day: links made later

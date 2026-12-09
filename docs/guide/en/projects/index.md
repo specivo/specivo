@@ -42,7 +42,7 @@ would show. For the wiki that means its pages, their attachments, snippets and c
 [search](../issues/finding.md) (keyword, semantic and the `specivo_search` MCP tool), the
 dashboard, the project list, the link graph and the unresolved-links report, and the wiki pages
 answer *Permission denied*. Nothing is deleted: switch the module back on and the pages show again
-at once, with no reindexing.
+at once, with no reindexing. The **meetings** module works the same way for [meetings](meetings.md).
 
 ## Member roles
 
@@ -165,6 +165,11 @@ those who may view them, and signed-out visitors see no people at all.
 
 Only a person who can manage the project can switch a box on; an API key may only switch boxes
 off. Every change is recorded in the security audit log.
+
+A fifth kind, **meeting speakers** (`meeting_speaker`), connects the people who spoke in a meeting's
+transcript to the meeting. It has no box on this tab yet: set it through the REST API, in the
+project's `graph_people_edges` (see
+[Meetings in the link graph](meeting-passages.md#meetings-in-the-link-graph)).
 
 ### Concept extraction (AI)
 

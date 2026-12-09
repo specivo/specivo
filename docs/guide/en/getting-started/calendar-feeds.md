@@ -22,12 +22,12 @@ your items or for that project.
 
 When you create a feed you choose what it covers:
 
-- **My items**: the open issues and recurring tasks assigned to you, with the versions and sprints
-  of the projects those issues are in.
+- **My items**: the open issues and recurring tasks assigned to you and the meetings you take part
+  in, with the versions and sprints of their projects.
 - **One project**: everything in that project that you can see.
 
 You also choose which kinds of items to include (**Issues**, **Versions**, **Sprints**,
-**Recurring tasks**) and how issues are shown: as one all-day event **on the due date**, or
+**Recurring tasks**, **Meetings**) and how issues are shown: as one all-day event **on the due date**, or
 **from the start date to the due date**.
 
 Every feed covers the dates from 30 days ago to a year ahead. Specifically:
@@ -37,6 +37,11 @@ Every feed covers the dates from 30 days ago to a year ahead. Specifically:
   left out.
 - An event carries the item's title, its status, the assignee and a link back to Specivo. Issue
   descriptions and comments are never in a feed.
+- A [meeting](../projects/meetings.md) is one event at its own time, with its location and a link;
+  its agenda, notes and participants are never in a feed. A meeting series is one repeating event in
+  the series' time zone, without its cancelled meetings and with moved ones at their new time.
+- A meeting restricted to its participants is in a feed only when the feed's owner takes part in it
+  or created it, administrators included.
 
 A feed always shows what *you* may see right now. A private issue appears only if you can read it,
 and a project feed turns empty if you lose access to the project.
