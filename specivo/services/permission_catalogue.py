@@ -161,6 +161,14 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
                 _l("Create, edit, move and tag wiki pages and their attachments."),
             ),
             PermissionInfo(P.DELETE_WIKI_PAGES, _l("Delete wiki pages"), _l("Delete wiki pages.")),
+            PermissionInfo(
+                P.MANAGE_GLOSSARY,
+                _l("Manage the glossary"),
+                _l(
+                    "Create, edit, archive, promote and merge the project's glossary concepts and their aliases. "
+                    "Anyone who can view the project's issues or wiki reads the glossary."
+                ),
+            ),
         ),
     ),
     PermissionGroup(
@@ -314,6 +322,7 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
         P.MANAGE_RECURRING_TASKS: frozenset({P.ADD_ISSUES}),
         P.MANAGE_WIKI: frozenset({P.VIEW_WIKI}),
         P.DELETE_WIKI_PAGES: frozenset({P.MANAGE_WIKI}),
+        P.MANAGE_GLOSSARY: frozenset({P.VIEW_WIKI}),
         P.MANAGE_MEETINGS: frozenset({P.VIEW_MEETINGS}),
         P.DELETE_MEETINGS: frozenset({P.MANAGE_MEETINGS}),
         # Logging time one cannot read back is the trap migration 0036 fixed.

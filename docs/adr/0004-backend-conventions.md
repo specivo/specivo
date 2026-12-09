@@ -48,6 +48,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-05 — recorded how MCP tools mark text people wrote (content blocks, one-line names) and the `user_text` declaration every tool registers with, and the `read_only` toolset filter (§4).
 **Revised:** 2026-12-05 — recorded the decision log's per-project numbers, provenance and read rule (§4), and its audit events (§18).
 **Revised:** 2026-12-05 — recorded the scheduling surface (preview and apply over REST and MCP), `schedule_conflicts` on an issue update, and that an explicit null clears an issue date (§6).
+**Revised:** 2026-12-09 — recorded the curated glossary: concept terms, curation provenance, its read rule and how it coexists with extraction (§4), and its audit events (§18).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -646,6 +647,22 @@ target). Reading needs `view_issues` or `view_wiki` in the project (`specivo.ser
 the reader cannot read is the same 404 as a missing one, and a source or link target the reader may not open is
 left out of the answer (no ref, no title), the same as none. Refs are `decision:KEY/N` (`DecisionType` in the
 `entity_link_types` registry).
+
+**Curated glossary.** A concept (`entity_concepts`) is curated when `curated_at` is set; the `curated_*`
+columns record who curated it, through which key and agent session, and for whom (`provenance.stamp` of the
+acting principal), and a write needs `manage_glossary` (wiki module) plus `acting_principal.require`. Its names
+live in `concept_terms`: one primary term (the name, mirrored in `entity_concepts.normalized`) and aliases,
+normalised like an extracted name (`concept_extraction.normalize_name`); a normalised term belongs to one concept
+of the project (unique index), and writes take a per-project advisory lock, so a clash or a lost race is 422
+`glossary_term_taken`, never a 500. Only a curated holder refuses a term (named when the caller may see it, else
+the generic answer of a lost race); an extracted concept holding it is taken over: its mentions move to the curated
+concept and it is deleted, so a hidden extracted concept never blocks a name nor shows it exists. Every write reads
+its concepts again under the lock (404 for one a concurrent merge removed); only curated concepts are archived.
+Extraction resolves a found name through the terms first, gives each new
+extracted concept its primary term, never drops a curated or archived concept, and leaves rule mentions alone.
+Reading follows the decision log's rule; a curated concept is shown to every reader of the project whatever
+`settings["concept_extraction"]` says, an extracted one only with extraction on and only to a reader who may see
+a source that mentions it, and an archived one never in the graph. Mention counts are per reader.
 
 **Every FK leads an index.** PostgreSQL does not auto-index foreign key columns, so every FK column is the leading column of some index: its own, a composite or unique one it leads, or a partial `WHERE col IS NOT NULL` one when the column is mostly null. No index duplicates another or is led by a longer one with the same predicate. `tests/integration/test_schema_guards.py` enforces both on the migrated catalogue; its allow-list names the foreign keys of small lookup tables that need no index.
 
@@ -1292,6 +1309,13 @@ REST routes and the `specivo_decisions` MCP tool alike (deleting is REST only: t
 `web`), `on_behalf_of` (the person's id) or `autonomous` through a key, and per event `changed` (field names;
 `links` for a link added or removed, with `link_type`, `target` as `issue:<id>` / `wiki_page:<id>` and `removed`),
 or `by` (the superseding number). Never titles or text. An MCP call also writes its `resource_access` row.
+
+**Glossary events.** `GLOSSARY_CONCEPT_CREATED` / `_UPDATED` / `_ARCHIVED` (with `archived` true, or false
+for a restore) / `_MERGED` / `_PROMOTED` (category Issues and wiki, `resource_type` `glossary_concept`,
+`project_id` the concept's project) are written by `glossary_service.log`, for the REST routes and the
+`specivo_glossary` MCP tool alike. Details: `concept`, `source` (`api`, `mcp`, `web`), `changed` field names,
+`terms` / `mentions` counts and `into` for a merge, and through a key `agent_session` and `on_behalf_of` (the
+person's id, also for a person's own key) or `autonomous`. Never a name, alias or description.
 
 **Development link detach and move.** `DEVELOPMENT_LINK_DETACHED` and `DEVELOPMENT_LINK_MOVED`
 (category Issues and wiki) are written by `repository_activity.detach_item`, the one path for the

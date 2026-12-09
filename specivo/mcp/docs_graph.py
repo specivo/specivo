@@ -22,6 +22,9 @@ GRAPH_TOOL_SUMMARIES: dict[str, str] = {
     ),
     "specivo_who_knows": "Who knows about an issue, page or topic: people ranked by graph edges, with evidence",
     "specivo_decisions": "A project's decision log: list, get, create, update, supersede, link, unlink",
+    "specivo_glossary": (
+        "A project's glossary of concepts and aliases: list, get, create, update, archive, restore, promote, merge"
+    ),
     "specivo_resolve_refs": (
         "Check refs you cite (ACME-12, ACME-12#3, wiki:ACME/slug, meeting:ACME/12#p41, decision:ACME/12): "
         "still visible, url, updated_at, changed since; a hidden ref answers like a missing one"

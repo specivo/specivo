@@ -90,6 +90,8 @@ _DESTRUCTIVE = (
     # Ops add, remove, confirm, reject: a repeated add answers "already linked", a repeated remove finds
     # nothing, confirming or rejecting again changes nothing; remove deletes a link.
     "specivo_link",
+    # Ops list, get, create, update, archive, restore, promote, merge: merge removes the merged concept for good.
+    "specivo_glossary",
     "specivo_complete_sprint",
     # Removes an untouched issue already generated for the skipped occurrence.
     "specivo_skip_recurrence_occurrence",
