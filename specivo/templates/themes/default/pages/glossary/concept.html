@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+
+{% block title %}{{ concept.name }} - {% trans %}Glossary{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/glossary/_concept_body.html" %}
+{% endblock %}

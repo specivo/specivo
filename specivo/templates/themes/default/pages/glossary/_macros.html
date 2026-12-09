@@ -1,0 +1,37 @@
+{# Pieces the glossary pages share. #}
+
+{# The name, kind and description fields of a concept (the new form and the edit form).
+   prefix: id prefix of the fields; form: the values; errors: {field: message}. #}
+{% macro concept_fields(prefix, form, errors, kinds, kind_labels, with_match_case=false) %}
+<div class="form-group">
+  <label class="form-label" for="{{ prefix }}-name">{% trans %}Name{% endtrans %}</label>
+  <input id="{{ prefix }}-name" name="name" class="form-input" maxlength="200" required value="{{ form.get('name', '') }}"
+         aria-describedby="{{ prefix }}-name-hint{% if errors.get('name') %} {{ prefix }}-name-error{% endif %}"{% if errors.get('name') %} aria-invalid="true"{% endif %} data-testid="glossary-name">
+  <p class="form-hint" id="{{ prefix }}-name-hint">{% trans %}The name people should use. It is matched in texts like an alias.{% endtrans %}</p>
+  {% if errors.get('name') %}<p class="form-error" id="{{ prefix }}-name-error" data-testid="glossary-name-error">{{ errors['name'] }}</p>{% endif %}
+</div>
+{% if with_match_case %}
+<div class="form-group">
+  <label class="sp-glossary-check"><input type="checkbox" name="match_case" value="1" class="sp-checkbox-accent"{% if form.get('match_case') %} checked{% endif %}> {% trans %}Match case{% endtrans %}</label>
+  <p class="form-hint">{% trans %}For a short acronym such as "CI", so "ci" in a word list is not counted.{% endtrans %}</p>
+</div>
+{% endif %}
+<div class="form-group">
+  <label class="form-label" for="{{ prefix }}-kind">{% trans %}Kind{% endtrans %}</label>
+  <select id="{{ prefix }}-kind" name="kind" class="form-input">
+    {% for value in kinds %}<option value="{{ value }}" {{ 'selected' if (form.get('kind') or 'term') == value else '' }}>{{ kind_labels[value] }}</option>{% endfor %}
+  </select>
+  {% if errors.get('kind') %}<p class="form-error">{{ errors['kind'] }}</p>{% endif %}
+</div>
+<div class="form-group">
+  <label class="form-label" for="{{ prefix }}-description">{% trans %}Description (optional){% endtrans %}</label>
+  <textarea id="{{ prefix }}-description" name="description" class="form-input sp-glossary-description-input" rows="4" maxlength="10000"
+            {% if errors.get('description') %}aria-invalid="true" aria-describedby="{{ prefix }}-description-error"{% endif %}>{{ form.get('description') or '' }}</textarea>
+  {% if errors.get('description') %}<p class="form-error" id="{{ prefix }}-description-error">{{ errors['description'] }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{# A status line inside a block that htmx swapped: focus moves to it, so it is read out. #}
+{% macro swap_message(text, kind="done", testid="") %}
+{% if text %}<div class="sp-glossary-message sp-glossary-message-{{ kind }}" role="{{ 'alert' if kind == 'error' else 'status' }}" tabindex="-1" data-sp-swap-focus{% if testid %} data-testid="{{ testid }}"{% endif %}>{{ text }}</div>{% endif %}
+{% endmacro %}

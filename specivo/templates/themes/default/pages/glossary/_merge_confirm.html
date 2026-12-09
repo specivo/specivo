@@ -1,0 +1,17 @@
+{# The confirmation of a merge (or a refusal, or nothing after Cancel), shown under the merge picker. #}
+{% set page_url = glossary_path ~ concept.id ~ "/" %}
+{% if merge_error %}
+<p class="sp-glossary-message sp-glossary-message-error" role="alert" tabindex="-1" data-sp-swap-focus data-testid="glossary-merge-error">{{ merge_error }}</p>
+{% elif target %}
+<div class="sp-glossary-merge-confirm" data-testid="glossary-merge-confirm">
+  <p class="sp-glossary-merge-question" tabindex="-1" data-sp-swap-focus>
+    <strong>{% trans source=concept.name, target=target.name %}Merge “%(source)s” into “%(target)s”?{% endtrans %}</strong>
+    {% trans source=concept.name, target=target.name %}“%(source)s” and its other names become aliases of “%(target)s”, and its mentions move there. “%(source)s” then leaves the glossary; this cannot be undone.{% endtrans %}
+  </p>
+  <form class="sp-glossary-form-actions" hx-post="{{ base }}{{ page_url }}merge/" hx-target="#sp-glossary-concept" hx-swap="outerHTML">
+    <input type="hidden" name="into" value="{{ target.id }}">
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="glossary-merge-submit">{% trans target=target.name %}Merge into “%(target)s”{% endtrans %}</button>
+    <button type="button" class="sp-btn sp-btn-ghost" hx-get="{{ base }}{{ page_url }}merge/confirm/" hx-target="#sp-glossary-merge-confirm" hx-swap="innerHTML">{% trans %}Cancel{% endtrans %}</button>
+  </form>
+</div>
+{% endif %}

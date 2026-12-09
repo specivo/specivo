@@ -1,0 +1,51 @@
+{# The glossary list's results: concepts under their index letters, the pager, or the empty states.
+   Swapped in place by the filter form (htmx targets #sp-glossary-results). #}
+{% from "components/macros.html" import pagination %}
+{% set list_url = glossary_path %}
+<div id="sp-glossary-results" class="sp-glossary-results">
+{% if page.groups %}
+  <p class="sp-glossary-total" data-testid="glossary-total">{% trans count=page.total %}%(count)s concept{% pluralize %}%(count)s concepts{% endtrans %}</p>
+  {% for group in page.groups %}
+  <section class="sp-glossary-letter" aria-labelledby="sp-glossary-letter-{{ loop.index }}">
+    <h2 class="sp-glossary-letter-mark" id="sp-glossary-letter-{{ loop.index }}">{{ group.letter }}</h2>
+    <ul class="sp-glossary-entries">
+      {% for row in group.rows %}
+      {% set aliases = row.terms | rejectattr("primary") | list %}
+      <li class="sp-glossary-entry" data-testid="glossary-row" data-concept="{{ row.id }}">
+        <div class="sp-glossary-entry-main">
+          <a class="sp-glossary-entry-name" href="{{ base }}{{ list_url }}{{ row.id }}/">{{ row.name }}</a>
+          <span class="sp-glossary-kind">{{ kind_labels.get(row.kind, row.kind) }}</span>
+          {% if not row.curated %}<span class="sp-glossary-mark sp-glossary-mark-extracted" data-testid="glossary-extracted">{% trans %}Extracted{% endtrans %}</span>{% endif %}
+          {% if row.archived %}<span class="sp-glossary-mark sp-glossary-mark-archived">{% trans %}Archived{% endtrans %}</span>{% endif %}
+          {% if aliases %}
+          <p class="sp-glossary-entry-aliases"><span class="sp-glossary-aka">{% trans %}also{% endtrans %}</span>
+            {% for term in aliases[:4] %}<span class="sp-glossary-alias-inline">{{ term.term }}</span>{% if not loop.last %}, {% endif %}{% endfor %}
+            {% if aliases | length > 4 %}<span class="sp-glossary-more">{% trans count=aliases | length - 4 %}and %(count)s more{% pluralize %}and %(count)s more{% endtrans %}</span>{% endif %}
+          </p>
+          {% endif %}
+        </div>
+        <span class="sp-glossary-entry-count" data-testid="glossary-mention-count" data-count="{{ row.mention_count }}">
+          {% trans count=row.mention_count %}%(count)s mention{% pluralize %}%(count)s mentions{% endtrans %}
+        </span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+  {{ pagination(page.total, paging, base_url, query_string) }}
+{% elif paging.past_end(page.total) %}
+  {{ pagination(page.total, paging, base_url, query_string) }}
+{% elif page.any_concept %}
+  <div class="sp-glossary-none" data-testid="glossary-no-match">
+    <p>{% trans %}No concept matches these filters.{% endtrans %}</p>
+    <a href="{{ base }}{{ list_url }}">{% trans %}Clear filters{% endtrans %}</a>
+  </div>
+{% else %}
+  <div class="sp-glossary-empty" data-testid="glossary-empty">
+    <h2>{% trans %}No concepts yet{% endtrans %}</h2>
+    <p>{% trans %}A concept is a word your project uses, such as a feature, an outside system or a decision, with the other names people write for it: "SSO", "single sign-on", "OIDC login". Specivo then finds those names in issues and wiki pages and lists them on the concept's page.{% endtrans %}</p>
+    <p>{% trans %}Matching compares whole words, so no AI model is needed and nothing leaves this server.{% endtrans %}</p>
+    {% if can_manage %}<a class="sp-btn sp-btn-primary" href="{{ base }}{{ list_url }}new/">{% trans %}New concept{% endtrans %}</a>{% endif %}
+  </div>
+{% endif %}
+</div>

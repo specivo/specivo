@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+
+{% block title %}{% trans %}Glossary{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% set list_url = glossary_path %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Glossary")}
+]) }}
+
+<div class="page-header sp-glossary-header">
+  <div>
+    <h1>{% trans %}Glossary{% endtrans %}</h1>
+    <p class="sp-glossary-lead">{% trans %}The project's own words, with the other names people use for them, and where each one comes up.{% endtrans %}</p>
+  </div>
+  {% if can_manage %}
+  <div class="page-header-actions">
+    <a class="sp-btn sp-btn-primary" href="{{ base }}{{ list_url }}new/" data-testid="glossary-new">{% trans %}New concept{% endtrans %}</a>
+  </div>
+  {% endif %}
+</div>
+
+{% if notice == "archived" %}<div class="flash flash-success" role="status" data-testid="glossary-notice">{% trans %}Concept archived. It no longer matches; find it under Show archived.{% endtrans %}</div>{% endif %}
+
+<form method="get" action="{{ base }}{{ list_url }}" class="sp-form-row sp-glossary-filters" role="search" data-testid="glossary-filters"
+      hx-get="{{ base }}{{ list_url }}" hx-target="#sp-glossary-results" hx-swap="outerHTML"
+      hx-trigger="input changed delay:300ms from:#sp-glossary-q, change, submit">
+  <div class="sp-form-field sp-glossary-search">
+    <label class="filter-label" for="sp-glossary-q">{% trans %}Search{% endtrans %}</label>
+    <input id="sp-glossary-q" type="search" name="q" class="filter-input" value="{{ query.q }}" maxlength="200" autocomplete="off" placeholder="{{ _('A name or an alias') }}">
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-glossary-kind">{% trans %}Kind{% endtrans %}</label>
+    <select id="sp-glossary-kind" name="kind" class="filter-select">
+      <option value="">{% trans %}Any kind{% endtrans %}</option>
+      {% for value in kinds %}<option value="{{ value }}" {{ 'selected' if query.kind == value else '' }}>{{ kind_labels[value] }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="sp-glossary-checks">
+    {% if page.extraction_on %}
+    <label class="sp-glossary-check"><input type="checkbox" name="extracted" value="1" class="sp-checkbox-accent" data-testid="glossary-show-extracted"{% if query.extracted %} checked{% endif %}> {% trans %}Show extracted{% endtrans %}</label>
+    {% endif %}
+    <label class="sp-glossary-check"><input type="checkbox" name="archived" value="1" class="sp-checkbox-accent" data-testid="glossary-show-archived"{% if query.archived %} checked{% endif %}> {% trans %}Show archived{% endtrans %}</label>
+  </div>
+  <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Filter{% endtrans %}</button>
+</form>
+
+{% include "pages/glossary/_results.html" %}
+{% endblock %}
