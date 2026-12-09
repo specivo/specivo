@@ -893,10 +893,10 @@ class TestResponsiveMeetings:
         responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/{self.number}/")
         second = responsive_page.locator("#p2")
         expect(second).to_be_visible()
-        # The marker's popover stays inside the window.
+        # The marker's panel stays inside the window.
         second.get_by_test_id("passage-marker").click()
         expect(second.get_by_test_id("passage-citations")).to_be_visible()
-        assert _no_horizontal_overflow(responsive_page), "An open marker popover overflows"
+        assert _no_horizontal_overflow(responsive_page), "An open marker panel overflows"
         _buttons_within_viewport(responsive_page, ".sp-cite-panel:visible, .sp-cite-panel .sp-btn:visible", width)
         responsive_page.keyboard.press("Escape")
         # The passage menu, then the toolbar with a selection of two ranges.
@@ -970,7 +970,16 @@ class TestResponsiveMeetings:
         assert keys_box and first_box and keys_box["y"] + keys_box["height"] <= first_box["y"], (
             "The shortcut list covers the transcript"
         )
-        page.get_by_test_id("review-keys-toggle").click()
+        # With the list open, Esc on an open marker collapses its panel and leaves the list alone.
+        marker.click()
+        expect(second.get_by_test_id("passage-citations")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(second.get_by_test_id("passage-citations")).to_be_hidden()
+        expect(marker).to_be_focused()
+        expect(keys).to_be_visible()
+        # Esc from the list's own button closes it.
+        page.get_by_test_id("review-keys-toggle").focus()
+        page.keyboard.press("Escape")
         expect(keys).to_be_hidden()
 
         page.get_by_test_id("review-toggle").click()

@@ -207,10 +207,11 @@
    never covers it, so the reader can try the keys with the list in view. */
 .sp-review-keys-wrap { display: contents; }
 .sp-review-keys {
-  flex: 1 0 100%; max-width: 44rem; min-width: 0;
+  flex: 0 0 100%; min-width: 0; box-sizing: border-box;
   padding: var(--sp-space-md); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg);
   background: var(--sp-bg-surface); font-size: var(--sp-font-size-sm);
 }
+.sp-review-keys dl, .sp-review-keys-note { max-width: 44rem; }
 .sp-review-keys dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-space-xs) var(--sp-space-md); margin: 0; }
 .sp-review-keys dt { white-space: nowrap; }
 .sp-review-keys dd { margin: 0; }
@@ -221,7 +222,7 @@
 .sp-review-tools { display: none; }
 .sp-transcript-reviewing .sp-transcript-text, .sp-transcript-reviewing .sp-review-editor,
 .sp-transcript-reviewing .sp-review-tools { grid-column: 2; }
-.sp-transcript-reviewing .sp-review-tools { display: block; position: relative; margin-bottom: var(--sp-space-xs); }
+.sp-transcript-reviewing .sp-review-tools { display: block; margin-bottom: var(--sp-space-xs); }
 .sp-review-menu-toggle { display: none; }
 .sp-review-menu-toggle svg { width: 16px; height: 16px; }
 .sp-review-actions { display: flex; flex-wrap: wrap; gap: 2px; }
@@ -563,6 +564,7 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
   .sp-select-actions .sp-btn { flex: 1 1 auto; }
   .sp-passage-tools { margin-top: 0; }
   .sp-passage-panel, .sp-passage-menu { grid-column: 1 / -1; width: auto; min-width: 0; max-width: 100%; justify-self: stretch; }
+  .sp-passage-menu .sp-btn { white-space: normal; text-align: start; }
   .sp-outcome { grid-template-columns: minmax(0, 1fr); }
   .sp-outcome-issue { grid-column: 1; grid-row: auto; text-align: left; }
   .sp-meeting-row { grid-template-columns: 3rem minmax(0, 1fr); }

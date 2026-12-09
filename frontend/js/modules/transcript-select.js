@@ -662,15 +662,40 @@ async function citationOp(button) {
             return;
         }
         const own = item ? [numberOf(item)] : [];
+        const expanded = openPanelIds();
         await redrawNumbers(Array.from(new Set([...own, ...numbers])));
+        reopenPanels(expanded);
+        focusAfterCitationOp(item);
         say(t(op === 'confirm' ? 'confirmed' : op === 'reject' ? 'rejected' : 'removed'));
-        const again = item && document.getElementById(item.id);
-        const marker = again && again.querySelector('[data-sp-cite-toggle]');
-        if (marker) marker.focus();
-        else if (again) markCurrent(again, { scroll: null });
     } finally {
         state.busy = false;
     }
+}
+
+/** The ids of the open marker panels: a redraw brings the passages back collapsed. */
+function openPanelIds() {
+    return Array.from(document.querySelectorAll('[data-sp-cite-toggle][aria-expanded="true"]'))
+        .map((marker) => marker.getAttribute('aria-controls'));
+}
+
+function reopenPanels(ids) {
+    ids.forEach((id) => {
+        const marker = document.querySelector(`[data-sp-cite-toggle][aria-controls="${id}"]`);
+        if (marker) togglePanel(marker, true);
+    });
+}
+
+/** After Confirm, Reject or Remove: the panel's next action, else its marker, else the passage. */
+function focusAfterCitationOp(item) {
+    const again = item && document.getElementById(item.id);
+    if (!again) return;
+    const marker = again.querySelector('[data-sp-cite-toggle]');
+    const panel = marker && marker.getAttribute('aria-expanded') === 'true'
+        ? document.getElementById(marker.getAttribute('aria-controls')) : null;
+    const next = panel && panel.querySelector('[data-sp-cite-op]');
+    if (next) next.focus();
+    else if (marker) marker.focus();
+    else markCurrent(again, { scroll: null });
 }
 
 // ---------------------------------------------------------------------------

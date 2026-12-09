@@ -638,25 +638,27 @@ function inTranscript() {
     return Boolean(active && active.closest(SCOPE));
 }
 
-/** Controls that answer Esc themselves (transcript-select.js): a marker, its panel, the passage menu. */
-const OWN_ESCAPE = '[data-sp-cite-toggle], [data-sp-cite-panel], [data-sp-select-passage-menu]';
-
-/** The shortcut list sits in the flow and stays open: Esc closes it from inside it, or when no editor
-    or other control of the transcript is waiting for Esc. */
-function helpTakesEscape(panel) {
-    if (!panel || panel.hidden) return false;
-    const active = document.activeElement;
-    if (active && active.closest('.sp-review-keys-wrap')) return true;
-    return !state.editor && !(active && active.closest(OWN_ESCAPE));
+/** Where the focus goes when Esc closes the shortcut list from inside it: where ? was pressed, else its button. */
+function helpReturnTarget() {
+    const usable = helpOpener && helpOpener.isConnected && helpOpener !== document.body
+        && !helpOpener.closest('.sp-review-keys-wrap');
+    return usable ? helpOpener : document.querySelector('[data-sp-review-keys-toggle]');
 }
 
+/** Controls that answer Esc themselves (transcript-select.js): an open marker, its panel, the passage menu. */
+const OWN_ESCAPE = '[data-sp-cite-toggle][aria-expanded="true"], [data-sp-cite-panel], [data-sp-select-passage-menu]';
+
+/** Esc, nearest first: the shortcut list when the focus is in it, an open passage menu, what
+    transcript-select.js closes (a marker's panel, its menu), the editor; last, the shortcut list,
+    which sits in the flow and stays open, closed where the focus is. A modal dialog answers its own Esc. */
 function cancel() {
+    if (document.querySelector('dialog[open]')) return false;
+    const active = document.activeElement;
     const panel = document.querySelector('[data-sp-review-keys]');
-    if (helpTakesEscape(panel)) {
+    const helpOpen = Boolean(panel && !panel.hidden);
+    if (helpOpen && active && active.closest('.sp-review-keys-wrap')) {
         toggleHelp(false);
-        const back = helpOpener && helpOpener.isConnected && helpOpener !== document.body
-            ? helpOpener : document.querySelector('[data-sp-review-keys-toggle]');
-        back.focus();
+        helpReturnTarget().focus();
         return true;
     }
     const open = document.querySelector('[data-sp-review-menu][aria-expanded="true"]');
@@ -665,8 +667,13 @@ function cancel() {
         open.focus();
         return true;
     }
+    if (active && active.closest(OWN_ESCAPE)) return false;
     if (state.editor) {
         if (!dirty(state.editor) || askConfirm(t('discard'))) closeEditor();
+        return true;
+    }
+    if (helpOpen) {
+        toggleHelp(false);
         return true;
     }
     return false;
