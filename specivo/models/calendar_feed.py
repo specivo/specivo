@@ -13,7 +13,8 @@ Table ``calendar_feeds``
     ``me`` (the owner's items) or ``project`` (everything of ``project_id``
     the owner may see); ``project_id`` is set exactly when the scope is
     ``project`` (``ck_calendar_feeds_scope_project``). A deleted project or
-    owner deletes the feed.
+    owner deletes the feed; ``ix_calendar_feeds_user_id`` covers every row
+    (revoked ones too) so that cascade finds them by index.
 ``options``
     ``kinds`` (what the feed includes), ``issue_span`` (``due`` or
     ``span``) and ``alarms`` (always false for now).
@@ -51,7 +52,8 @@ class CalendarFeed(Base):
         UniqueConstraint("token_hash", name="uq_calendar_feeds_token_hash"),
         CheckConstraint(SCOPE_CHECK_SQL, name="ck_calendar_feeds_scope"),
         CheckConstraint(SCOPE_PROJECT_CHECK_SQL, name="ck_calendar_feeds_scope_project"),
-        Index("ix_calendar_feeds_user_id", "user_id", postgresql_where=text("revoked_at IS NULL")),
+        # Whole, not partial: deleting a user cascades to every feed, revoked ones included.
+        Index("ix_calendar_feeds_user_id", "user_id"),
         Index("ix_calendar_feeds_project_id", "project_id", postgresql_where=text("project_id IS NOT NULL")),
     )
 
