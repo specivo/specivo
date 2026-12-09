@@ -94,7 +94,7 @@ async def test_add_repeat_and_remove_read_back_from_the_other_end(db_session: As
     assert provenance["on_behalf_of"] == w.user("alex").login
 
     again = await _call(w, "alex", op="add", ref=w.seed_key, other_ref=_page(w), link_type="implements")
-    assert again == f"Already linked ({edge_id}); nothing changed."
+    assert again == f"Already linked as documents ({edge_id}); nothing changed."
     assert await _typed_count(db_session) == 1
 
     removed = await _call(w, "alex", op="remove", edge=edge_id)
@@ -126,6 +126,7 @@ async def test_an_agent_working_for_a_reader_is_refused(db_session: AsyncSession
     rows = await refusals(db_session, w.user("for_dana"))
     assert rows and {row.details["reason"] for row in rows} == {REFUSED}
     assert {row.permission for row in rows} == {"manage_wiki"}
+    assert await audit_rows(db_session, w.user("for_dana").id, "typed_link_added") == []
 
     # Dana's own agent may not remove a link Alex's agent made either.
     out = await _call(w, "for_alex", op="add", ref=_page(w), other_ref=w.seed_key, link_type="see_also")

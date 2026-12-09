@@ -7,7 +7,7 @@
   {% if error %}<div class="sp-suggestions-message sp-suggestions-error" role="alert" tabindex="-1" data-sp-swap-focus>{{ error }}</div>{% endif %}
   {% if done %}<div class="sp-suggestions-message sp-backlinks-message" role="status" tabindex="-1" data-sp-swap-focus>{{ done }}</div>{% endif %}
   {% include "pages/_typed_links.html" %}
-  {% if total == 0 and not concepts %}
+  {% if total == 0 and not concepts and not typed %}
   <div class="sp-backlinks-empty">{{ empty_text }}</div>
   {% else %}
   <div class="sp-backlinks">

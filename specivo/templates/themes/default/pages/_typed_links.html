@@ -19,9 +19,15 @@
     {% for row in typed %}
     {% set type_name = type_names.get(row.link_type, row.link_type) %}
     <li class="sp-backlinks-row sp-typed-link-row" data-edge="{{ row.edge }}" data-testid="typed-link-row">
-      <span class="sp-typed-link-type">{% if row.outgoing %}{{ type_name }}{% else %}<span class="sp-visually-hidden">{% trans %}linked from:{% endtrans %} </span>{{ type_name }} {% trans %}this{% endtrans %}{% endif %}</span>
+      {% if row.outgoing %}
+      <span class="sp-typed-link-type">{{ type_name }}</span>
       <a class="sp-backlinks-ref" href="{{ row.url | prefixed }}">{{ row.ref }}</a>
       <span class="sp-backlinks-title">{{ row.title }}</span>
+      {% else %}
+      <a class="sp-backlinks-ref" href="{{ row.url | prefixed }}">{{ row.ref }}</a>
+      <span class="sp-backlinks-title">{{ row.title }}</span>
+      <span class="sp-typed-link-type">{{ type_name }} {% trans %}this item{% endtrans %}</span>
+      {% endif %}
       {% if row.status %}<span class="badge-status sp-backlinks-status">{{ row.status }}</span>{% endif %}
       {% if row.origin %}<span class="sp-backlinks-origin" data-testid="link-origin">{{ row.origin }}</span>{% endif %}
       {% if row.can_remove %}

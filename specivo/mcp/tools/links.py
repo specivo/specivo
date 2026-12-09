@@ -361,7 +361,7 @@ async def _link_add(
         added = await add_typed_link(session, user, source, target, link_type)
     except LinkExistsError as exc:
         await savepoint.rollback()
-        return f"Already linked (link:{exc.link_id}); nothing changed."
+        return f"Already linked as {exc.link_type} (link:{exc.link_id}); nothing changed."
     await savepoint.commit()
     await _log_tool(
         session, user, AuditEvent.TYPED_LINK_ADDED, "link", audit_details(added), project_id=added.project_id

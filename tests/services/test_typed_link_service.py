@@ -230,9 +230,21 @@ async def test_a_service_account_is_refused_what_its_person_may_not_do(db_sessio
     await grant(db, bot, world.home, _EDITING)
     key, _raw = await ApiKeyService().create_key(db, user_id=bot.id, name="bot")
     await db.commit()
+    page_end, issue_end = ("wiki_page", spec.id), ("issue", target.id)
     with acting_principal.bound(acting_principal.resolve(bot, key)), pytest.raises(OnBehalfOfError) as exc:
-        await add_typed_link(db, bot, ("wiki_page", spec.id), ("issue", target.id), "documents")
+        await add_typed_link(db, bot, page_end, issue_end, "documents")
     assert exc.value.code == "on_behalf_of_not_permitted"
     await db.rollback()
     count = await db.scalar(select(func.count(EntityLink.id)).where(EntityLink.kind == KIND_TYPED_LINK))
     assert count == 0
+    # Nor may it remove a link Alex made.
+    for row in (cast.alex, bot, key):
+        await db.refresh(row)
+    with acting_principal.signed_in(cast.alex.id):
+        added = await add_typed_link(db, cast.alex, page_end, issue_end, "documents")
+    await db.commit()
+    link_id = added.link.id
+    with acting_principal.bound(acting_principal.resolve(bot, key)), pytest.raises(OnBehalfOfError):
+        await remove_typed_link(db, bot, link_id)
+    await db.rollback()
+    assert [row.id for row in await _typed_rows(db)] == [link_id]

@@ -139,8 +139,13 @@ async def decide(
     *source* is the item the decision is made from: an accepted typed link
     goes from it to *target*, an accepted relation reads ``source link_type
     target``, and the permission is checked in its project.
+
+    Accepting a typed link goes through ``typed_link_service.add_typed_link``:
+    a pair already linked answers 422 ``link_exists``, and open suggestions of
+    the pair from other embedding models are marked accepted too.
     """
     from specivo.core.exceptions import NotFoundError, ValidationError
+    from specivo.services.entity_link_service import _lock_projects
 
     if op not in OPS:
         raise ValidationError(f"op must be one of {', '.join(OPS)}", field="op")
@@ -155,6 +160,8 @@ async def decide(
     source_project_id, source_ref = await _item_info(session, source)
     target_project_id, target_ref = await _item_info(session, target)
     await _require_decide_permission(session, user, source, target, source_project_id, target_project_id)
+    # The link lock before the suggestion row, in the order a direct add takes them, so the two never deadlock.
+    await _lock_projects(session, [source_project_id, target_project_id])
 
     model_id = await default_model_id(session)
     first, second = pair_key(source, target)

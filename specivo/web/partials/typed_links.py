@@ -143,8 +143,8 @@ async def link_targets(
         return JSONResponse([], status_code=404)
     pages = await _matching_pages(db, user, root, q.strip())
     issue_offset = max(0, offset - len(pages))
-    rows: list[dict[str, Any]] = [] if offset else list(pages)
-    if len(q.strip()) >= 2:
+    rows: list[dict[str, Any]] = [] if offset else list(pages)[:limit]
+    if len(q.strip()) >= 2 and limit > len(rows):
         found = await IssueService().autocomplete(db, q, user, limit=limit - len(rows), offset=issue_offset)
         rows += [{"key": row["key"], "subject": row["subject"]} for row in found if row["key"] != ref.strip()]
     return JSONResponse(rows)

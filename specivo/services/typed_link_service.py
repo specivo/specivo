@@ -76,7 +76,7 @@ EDGE_PREFIX = "link:"
 class LinkExistsError(AppError):
     """422: the two items are already joined by a typed link."""
 
-    def __init__(self, link_id: int) -> None:
+    def __init__(self, link_id: int, link_type: str | None = None) -> None:
         super().__init__(
             code=CODE_LINK_EXISTS,
             message=_("A typed link between these items already exists"),
@@ -85,6 +85,7 @@ class LinkExistsError(AppError):
             details={"edge": f"{EDGE_PREFIX}{link_id}"},
         )
         self.link_id = link_id
+        self.link_type = link_type
 
 
 @dataclass(slots=True)
@@ -256,7 +257,7 @@ async def _insert(
     await _lock_projects(session, [source_project_id, target_project_id])
     existing = await find_between(session, source, target)
     if existing is not None:
-        raise LinkExistsError(existing.id)
+        raise LinkExistsError(existing.id, existing.link_type)
     stored_ref = target_ref.split("/", 1)[1] if target[0] == ITEM_WIKI_PAGE else target_ref
     link = EntityLink(
         source_type=source[0],
