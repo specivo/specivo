@@ -48,10 +48,21 @@ gap**, **Moves with its parent**). Each follower keeps its duration and its dela
 A change that moves no other issue saves straight away, without the dialog.
 
 The cascade is all or nothing. If it would have to move an issue you can't edit, the dialog lists that
-issue under **Blocked** with the reason, and **Apply** stays disabled. Issues you can't see are never
-named: the dialog only says how many there are ("1 issue you cannot see would stay in conflict"), and a
-follower that moves because of one reads **Follows a preceding issue**. If someone changes one of the
-dates while the dialog is open, applying shows **Dates changed meanwhile** and a fresh preview.
+issue under **Blocked** with the reason, and **Apply** stays disabled.
+
+Issues you can't see are never named or counted, and the dialog shows nothing that depends on their
+dates:
+
+- An issue you can see whose dates depend on issues you can't see is listed under **May move**,
+  without dates.
+- When issues you can't see follow your change, the dialog says so: "Issues you cannot see follow
+  this change. If one of them would have to move, nothing will be changed."
+- If one of them would really have to move, **Apply** is refused ("Some of these issues cannot be
+  moved, so nothing was changed.") and stays off until you open the dialog again. **Change only
+  this issue** and **Cancel** still work.
+
+If someone changes one of the dates while the dialog is open, hidden issues included, applying
+shows **Dates changed meanwhile** and a fresh preview.
 
 ### When an issue starts too early
 
