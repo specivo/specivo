@@ -37,6 +37,7 @@ from specivo.models.knowledge_health import KnowledgeFindingDismissal
 from specivo.models.link_suggestion import EntitySuggestion
 from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, MeetingParticipant
+from specivo.models.meeting_action_item import MeetingActionItem
 from specivo.models.meeting_series import (
     MeetingSeries,
     MeetingSeriesParticipant,
@@ -87,6 +88,7 @@ from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
 
 __all__ = [
     "KnowledgeFindingDismissal",
+    "MeetingActionItem",
     "AgentGroup",
     "AgentGroupMembership",
     "AgentSession",

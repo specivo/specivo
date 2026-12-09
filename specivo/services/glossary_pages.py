@@ -53,7 +53,7 @@ if TYPE_CHECKING:
 #: The kinds of concept a person picks from, in the order the form lists them.
 KINDS = ("term", "feature", "external_system", "decision")
 #: The kinds of source a concept's mentions are grouped by, in page order.
-SOURCE_TYPES = ("issue", "wiki_page")
+SOURCE_TYPES = ("issue", "wiki_page", "passage")
 #: Mentions shown per group before "Show more".
 MENTIONS_PER_PAGE = 20
 #: Aliases a list row shows before "+N more".
@@ -194,6 +194,8 @@ class Abilities:
             return False
         if shape.get("origin") == ORIGIN_RULE and not self.manage:
             return False
+        if mention.source.type == "passage":
+            return False  # a passage mention is not reviewed one by one yet
         return self.reject_issue if mention.source.type == "issue" else self.reject_page
 
 

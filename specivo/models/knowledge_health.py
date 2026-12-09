@@ -2,8 +2,8 @@
 
 Findings themselves are computed on request (``specivo.services.knowledge_health``)
 and never stored; only a dismissal is. A dismissal names the rule and the
-finding's **subject** in exactly one typed column (an issue, a wiki page or a
-decision), and keeps the fingerprint of the facts the finding had when it was
+finding's **subject** in exactly one typed column (an issue, a wiki page, a
+decision or a meeting action item), and keeps the fingerprint of the facts the finding had when it was
 dismissed: the report hides the finding while its fingerprint is the same and
 shows it again once the facts change.
 
@@ -30,7 +30,12 @@ FINGERPRINT_LENGTH = 64
 REASON_MAX = 255
 
 #: The subject columns of a dismissal; exactly one is set.
-SUBJECT_COLUMNS: tuple[str, ...] = ("subject_issue_id", "subject_wiki_page_id", "subject_decision_id")
+SUBJECT_COLUMNS: tuple[str, ...] = (
+    "subject_issue_id",
+    "subject_wiki_page_id",
+    "subject_decision_id",
+    "subject_action_item_id",
+)
 
 ONE_SUBJECT_CHECK_SQL = f"num_nonnulls({', '.join(SUBJECT_COLUMNS)}) = 1"
 
@@ -67,6 +72,9 @@ class KnowledgeFindingDismissal(Base):
     )
     subject_decision_id: Mapped[int | None] = mapped_column(
         ForeignKey("decisions.id", ondelete="CASCADE"), nullable=True
+    )
+    subject_action_item_id: Mapped[int | None] = mapped_column(
+        ForeignKey("meeting_action_items.id", ondelete="CASCADE"), nullable=True
     )
     fingerprint: Mapped[str] = mapped_column(String(FINGERPRINT_LENGTH), nullable=False)
     # Deleting the user keeps the dismissal (the finding stays dismissed); who did it is then unknown.

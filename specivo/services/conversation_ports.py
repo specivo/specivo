@@ -274,12 +274,17 @@ class CoreProjectFacts:
 
 
 def install() -> None:
-    """Register core's ports, the meeting policy, the passage link hooks and the series memory (idempotent)."""
+    """Register core's ports, the meeting policy, the passage link and outcome hooks, the series memory (idempotent)."""
     conversations.register_ports(
         access=CoreProjectAccess(), people=CorePeople(), targets=CoreTargets(), facts=CoreProjectFacts()
     )
     # Each registers itself on import.
-    from specivo.services import meeting_conversation, meeting_series_memory, passage_link_hooks  # noqa: F401
+    from specivo.services import (  # noqa: F401
+        meeting_conversation,
+        meeting_outcome_hooks,
+        meeting_series_memory,
+        passage_link_hooks,
+    )
 
     conversations.mark_core_loaded()
 

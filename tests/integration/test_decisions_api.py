@@ -107,6 +107,9 @@ async def test_comment_and_page_sources(client: AsyncClient, world: World) -> No
         "ref": world.page_ref,
         "title": "Design notes",
         "url": by_page["source"]["url"],
+        "passage_number": None,
+        "start_ms": None,
+        "at": None,
     }
 
 

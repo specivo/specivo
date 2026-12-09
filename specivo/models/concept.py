@@ -15,11 +15,16 @@ belongs to one concept of the project (``uq_concept_terms_project_normalized``),
 so extraction resolves a found name through this table first and "SSO" found
 by the model attaches to the curated "Single sign-on".
 
-``concept_mentions``: one row per concept and source (an issue or a wiki
-page), with the passage of the source that mentions it (a literal excerpt,
-checked against the text sent), its span in that text and the model's
-confidence. Typed foreign keys like ``entity_links``, so deleting the source
-deletes its mentions.
+``concept_mentions``: one row per concept and source (an issue, a wiki
+page, or a passage of a meeting's transcript), with the passage of the
+source that mentions it (a literal excerpt, checked against the text sent),
+its span in that text and the model's confidence. Typed foreign keys like
+``entity_links``, so deleting the source deletes its mentions. A transcript
+passage lives in schema ``conv`` and has no foreign key: its mention names
+the passage (``source_passage_id``) and its meeting (``source_meeting_id``,
+``ON DELETE CASCADE``), and the passage hooks delete the mentions of a
+passage that goes (``meeting_outcome_hooks``). Who may read such a mention is
+the meeting's read rule.
 
 ``concept_extraction_sources``: per source, the hash of what was last sent to
 the model, so only changed sources are extracted again.
@@ -27,6 +32,7 @@ the model, so only changed sources are extracted again.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 
 from sqlalchemy import (
@@ -43,6 +49,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
@@ -60,6 +67,13 @@ SOURCE_STATUS_FAILED = "failed"
 SOURCE_STATUSES: tuple[str, ...] = (SOURCE_STATUS_DONE, SOURCE_STATUS_REJECTED, SOURCE_STATUS_FAILED)
 
 _ONE_SOURCE = "(source_issue_id IS NOT NULL)::int + (source_wiki_page_id IS NOT NULL)::int = 1"
+#: A mention's source: an issue, a page or a passage, and a passage always with its meeting.
+MENTION_ONE_SOURCE_SQL = (
+    "num_nonnulls(source_issue_id, source_wiki_page_id, source_passage_id) = 1 AND "
+    "(source_passage_id IS NULL) = (source_meeting_id IS NULL)"
+)
+#: The source kind of a mention in a transcript passage.
+SOURCE_PASSAGE = "passage"
 
 
 #: How a curation was made (``provenance.stamp``): a signed-in person, an agent through a key, or unknown.
@@ -158,7 +172,7 @@ class ConceptMention(Base, ProvenanceMixin):
 
     __tablename__ = "concept_mentions"
     __table_args__ = (
-        CheckConstraint(_ONE_SOURCE, name="ck_concept_mentions_one_source"),
+        CheckConstraint(MENTION_ONE_SOURCE_SQL, name="ck_concept_mentions_one_source"),
         CheckConstraint("confidence >= 0 AND confidence <= 1", name="ck_concept_mentions_confidence"),
         CheckConstraint("span_start >= 0 AND span_end >= span_start", name="ck_concept_mentions_span"),
         Index(
@@ -166,11 +180,22 @@ class ConceptMention(Base, ProvenanceMixin):
             "concept_id",
             "source_issue_id",
             "source_wiki_page_id",
+            "source_passage_id",
             unique=True,
             postgresql_nulls_not_distinct=True,
         ),
         Index("ix_concept_mentions_source_issue_id", "source_issue_id"),
         Index("ix_concept_mentions_source_wiki_page_id", "source_wiki_page_id"),
+        Index(
+            "ix_concept_mentions_source_meeting_id",
+            "source_meeting_id",
+            postgresql_where=text("source_meeting_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_concept_mentions_source_passage_id",
+            "source_passage_id",
+            postgresql_where=text("source_passage_id IS NOT NULL"),
+        ),
         *provenance_table_args("concept_mentions"),
     )
 
@@ -180,6 +205,9 @@ class ConceptMention(Base, ProvenanceMixin):
     source_wiki_page_id: Mapped[int | None] = mapped_column(
         ForeignKey("wiki_pages.id", ondelete="CASCADE"), nullable=True
     )
+    # A transcript passage (schema ``conv``, no foreign key) and its meeting; both or neither.
+    source_meeting_id: Mapped[int | None] = mapped_column(ForeignKey("meetings.id", ondelete="CASCADE"), nullable=True)
+    source_passage_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     passage: Mapped[str] = mapped_column(Text, nullable=False)
     span_start: Mapped[int] = mapped_column(Integer, nullable=False)
     span_end: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -191,9 +219,19 @@ class ConceptMention(Base, ProvenanceMixin):
 
     @property
     def source(self) -> tuple[str, int]:
+        """The item the mention is in: the issue, the page, or for a transcript passage its meeting."""
         if self.source_issue_id is not None:
             return ("issue", self.source_issue_id)
+        if self.source_passage_id is not None:
+            return ("meeting", int(self.source_meeting_id or 0))
         return ("wiki_page", int(self.source_wiki_page_id or 0))
+
+    @property
+    def source_key(self) -> tuple[str, int | uuid.UUID]:
+        """What one row per concept is kept for: the issue, the page or the passage."""
+        if self.source_passage_id is not None:
+            return (SOURCE_PASSAGE, self.source_passage_id)
+        return self.source
 
     def __repr__(self) -> str:
         return f"<ConceptMention concept={self.concept_id} {self.source} {self.confidence:.2f}>"

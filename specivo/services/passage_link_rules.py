@@ -27,6 +27,9 @@ detail ``issue_key``, type ``discussed``) equal what its passage texts say now:
 - **Follows the text.** A rule link whose key is no longer in the passage
   goes, unless someone confirmed or rejected it.
 
+The same run matches the glossary's terms in the same passages
+(``glossary_passages``).
+
 Idempotent: a second run changes nothing. The rule runs as the task
 ``link_passages``, under the conversation's row lock (every edit holds it) so
 it never interleaves with an edit, autonomously (no person asked for it):
@@ -215,4 +218,9 @@ async def link_conversation(
         conversation = await conversations.lock(session, conversation)
     except NotFoundError:
         return None
-    return await link_issue_keys(session, conversation, passage_ids)
+    result = await link_issue_keys(session, conversation, passage_ids)
+    # Glossary terms said in the same passages (``glossary_passages``), under the same locks.
+    from specivo.services.glossary_passages import match_conversation
+
+    await match_conversation(session, conversation.id, passage_ids)
+    return result

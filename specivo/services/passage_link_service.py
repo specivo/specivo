@@ -55,6 +55,16 @@ Create an issue from a passage
     meeting's anchor is added only there. A later redaction does not reach a
     copy (wiki section 5, redaction).
 
+Mark a passage as a decision
+    :meth:`PassageLinkService.mark_decision` records a decision of the
+    meeting's project whose source is the passage (``decision_service``):
+    ``manage_decisions`` there (403), the "on behalf of" guard for it and for
+    the meeting (an agent's person must hold it and open the meeting), the
+    meeting's row lock with the visibility check again under it. Nothing of
+    the passage is copied into the decision: its title and statement are the
+    writer's, and its readers (everyone who reads the decision log) see the
+    source only when they may open the meeting (``decision_items``).
+
 Every write stamps provenance (``provenance.stamp``): a person signed in,
 an agent through its key (on behalf of its person, or autonomously).
 """
@@ -72,11 +82,13 @@ from specivo.conversations.api import PassageRef
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
+from specivo.models.decision import Decision
 from specivo.models.issue import Issue
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting
 from specivo.models.passage_link import LINK_CREATED_FROM, PassageLink
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.schemas.decision import DecisionCreate
 from specivo.schemas.issue import IssueCreate
 from specivo.schemas.passage_link import PassageIssueCreate, PassageLinkCreate
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, meeting_ref
@@ -313,6 +325,29 @@ class PassageLinkService:
             link.rejected_by_id = actor.id
             await session.flush()
         return link
+
+    # ------------------------------------------------------------------
+    # Mark a passage as a decision
+    # ------------------------------------------------------------------
+
+    async def mark_decision(
+        self, session: AsyncSession, meeting: Meeting, number: int, data: DecisionCreate, actor: User
+    ) -> Decision:
+        """Record a decision of the meeting's project decided in passage *number*; see the module docstring."""
+        from specivo.services import decision_access
+        from specivo.services.decision_items import meeting_passage_source
+        from specivo.services.decision_service import DecisionService
+
+        project = await session.get(Project, meeting.project_id)
+        if project is None:  # pragma: no cover - the meeting's project is there
+            raise _passage_not_found()
+        await decision_access.require_manage(session, actor, project)
+        await guard(session, actor, Permission.MANAGE_DECISIONS, meeting.project_id, meeting=meeting)
+        await recheck_under_lock(session, actor, Permission.MANAGE_DECISIONS, meeting)
+        await _lock_transcript(session, meeting)
+        passage = await self._passage(session, meeting, number)
+        source = await meeting_passage_source(session, meeting, passage.number)
+        return await DecisionService().create(session, project, data, actor, source=source)
 
     # ------------------------------------------------------------------
     # Create an issue from a passage

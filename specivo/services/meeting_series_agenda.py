@@ -4,10 +4,12 @@ For a meeting of a series, or for an occurrence of the series not
 materialised yet, the agenda is:
 
 - **standing topics**: the series' topics (issues) that are open;
-- **action items**: the open action items of earlier meetings of the series.
-  Meetings record no action items yet; whoever adds them registers a source
-  (:func:`register_action_item_source`), which gets the ids of the earlier
-  meetings of the series the reader may open, and the reader;
+- **action items**: the open action items of earlier meetings of the series,
+  from the registered sources (:func:`register_action_item_source`; the
+  meeting outcomes register theirs, ``meeting_action_item_reads``, imported
+  before the first agenda through :data:`ACTION_ITEM_SOURCE_MODULES`). A
+  source gets the ids of the earlier meetings of the series the reader may
+  open, and the reader;
 - **the previous meeting's issues**: the open issues attached to the latest
   earlier meeting of the series that is not cancelled and that the reader
   may open;
@@ -22,6 +24,7 @@ any series has its agenda text and nothing else.
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -44,6 +47,13 @@ from specivo.services.nameable_users import viewers
 #: A source of open action items: (session, ids of earlier meetings the reader may open, reader) -> items.
 ActionItemSource = Callable[[AsyncSession, Sequence[int], User], Awaitable[list[AgendaActionItemOut]]]
 _action_item_sources: list[ActionItemSource] = []
+#: Modules that register an action item source when imported.
+ACTION_ITEM_SOURCE_MODULES: tuple[str, ...] = ("specivo.services.meeting_action_item_reads",)
+
+
+def _load_sources() -> None:
+    for module in ACTION_ITEM_SOURCE_MODULES:
+        importlib.import_module(module)
 
 
 def register_action_item_source(source: ActionItemSource) -> None:
@@ -163,6 +173,7 @@ class MeetingAgendaService:
         )
         agenda.standing_topics = await _open_issues(session, reader, list(topics))
         earlier = await self._earlier_meetings(session, series, reader, before, meeting)
+        _load_sources()
         for source in _action_item_sources:
             agenda.action_items.extend(await source(session, [m.id for m in earlier], reader))
         previous = next((m for m in earlier if m.status != STATUS_CANCELLED), None)

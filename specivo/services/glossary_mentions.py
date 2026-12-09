@@ -7,7 +7,7 @@ unreviewed guess), then a rule's, then the surer one.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, select, update
 
@@ -30,9 +30,9 @@ def mention_rank(mention: ConceptMention) -> tuple[bool, bool, bool, float, int]
 async def move_mentions(session: AsyncSession, source: EntityConcept, target: EntityConcept) -> int:
     """Move *source*'s mentions to *target*, one row per source item; how many of *source*'s rows were kept."""
     rows = await session.execute(select(ConceptMention).where(ConceptMention.concept_id.in_([source.id, target.id])))
-    by_item: dict[tuple[str, int], list[ConceptMention]] = {}
+    by_item: dict[tuple[str, Any], list[ConceptMention]] = {}
     for mention in rows.scalars():
-        by_item.setdefault(mention.source, []).append(mention)
+        by_item.setdefault(mention.source_key, []).append(mention)
     losers: list[int] = []
     moved: list[int] = []
     for mentions in by_item.values():

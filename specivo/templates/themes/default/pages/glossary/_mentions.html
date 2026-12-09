@@ -18,7 +18,7 @@
   {% for group in groups if group.total %}
   <div class="sp-glossary-mention-group" data-testid="glossary-mention-group" data-source="{{ group.source_type }}">
     <h3 class="sp-glossary-group-title">
-      {% if group.source_type == "issue" %}{% trans %}Issues{% endtrans %}{% else %}{% trans %}Wiki pages{% endtrans %}{% endif %}
+      {% if group.source_type == "issue" %}{% trans %}Issues{% endtrans %}{% elif group.source_type == "passage" %}{% trans %}Meetings{% endtrans %}{% else %}{% trans %}Wiki pages{% endtrans %}{% endif %}
       <span class="sp-glossary-pill" data-testid="glossary-group-count">{{ group.total }}</span>
     </h3>
     <ul class="sp-glossary-mention-list">

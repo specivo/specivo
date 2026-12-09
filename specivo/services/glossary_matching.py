@@ -1,7 +1,8 @@
 """Stored glossary mentions: matching issues and wiki pages against a project's curated terms.
 
 The rule is ``glossary_matcher``; this module reads the sources and keeps
-``concept_mentions`` in step with it. A rule mention has origin ``rule``,
+``concept_mentions`` in step with it (transcript passages are matched by
+``glossary_passages`` with the same reconciliation, :func:`reconcile`). A rule mention has origin ``rule``,
 detail ``glossary``, confidence 1.0, ``match_count`` (how often the concept's
 terms occur in the source) and the first match as passage and span.
 
@@ -39,7 +40,7 @@ from sqlalchemy import and_, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from specivo.models.concept import ConceptMention, ConceptTerm, EntityConcept
+from specivo.models.concept import SOURCE_PASSAGE, ConceptMention, ConceptTerm, EntityConcept
 from specivo.models.issue import Issue
 from specivo.models.provenance import ORIGIN_RULE
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
@@ -57,6 +58,8 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 Item = tuple[str, int]
+#: A source of a mention: an issue or page by id, or a transcript passage (``("passage", uuid)``).
+SourceKey = tuple[str, Any]
 
 #: ``origin_detail`` of a glossary rule's mention.
 RULE_GLOSSARY = "glossary"
@@ -126,8 +129,8 @@ def _source_column(source_type: str) -> Any:
     return ConceptMention.source_issue_id if source_type == "issue" else ConceptMention.source_wiki_page_id
 
 
-def _item_of(mention: ConceptMention) -> Item:
-    return mention.source
+def _item_of(mention: ConceptMention) -> SourceKey:
+    return mention.source_key
 
 
 async def source_texts(session: AsyncSession, project_id: int, items: Iterable[Item]) -> dict[Item, str]:
@@ -221,14 +224,15 @@ def _hit_values(row: ConceptMention, hit: ConceptHit, rule: dict[str, Any]) -> d
     return {column: value for column, value in values.items() if getattr(row, column) != value}
 
 
-def _source_columns(item: Item) -> dict[str, int | None]:
+def _source_columns(item: SourceKey) -> dict[str, Any]:
     return {
         "source_issue_id": item[1] if item[0] == "issue" else None,
         "source_wiki_page_id": item[1] if item[0] == "wiki_page" else None,
+        "source_passage_id": item[1] if item[0] == SOURCE_PASSAGE else None,
     }
 
 
-Hits = dict[Item, dict[int, ConceptHit]]
+Hits = dict[SourceKey, dict[int, ConceptHit]]
 
 
 def _reconcile(
@@ -250,13 +254,16 @@ def _reconcile(
     return changes, stale
 
 
-def _new_rows(existing: list[ConceptMention], hits: Hits, rule: dict[str, Any]) -> list[dict[str, Any]]:
-    """Insert values of the hits no stored row holds yet."""
+def _new_rows(
+    existing: list[ConceptMention], hits: Hits, rule: dict[str, Any], extra: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Insert values of the hits no stored row holds yet (*extra*: columns every new row gets)."""
     held = {(_item_of(row), row.concept_id) for row in existing}
     return [
         {
             "concept_id": concept_id,
             **_source_columns(item),
+            **extra,
             "passage": hit.passage,
             "span_start": hit.span_start,
             "span_end": hit.span_end,
@@ -320,16 +327,30 @@ async def match_sources(session: AsyncSession, project_id: int, sources: Sequenc
     if compiled.empty and not any(row.origin == ORIGIN_RULE for row in existing):
         return MatchSummary()
     texts = await source_texts(session, project_id, items) if not compiled.empty else {}
-    hits = {item: hits_by_concept(text, compiled) for item, text in texts.items()}
+    hits: Hits = {item: hits_by_concept(text, compiled) for item, text in texts.items()}
+    summary = await reconcile(session, existing, hits)
+    summary.sources = len(items)
+    return summary
+
+
+async def reconcile(
+    session: AsyncSession, existing: list[ConceptMention], hits: Hits, extra: dict[str, Any] | None = None
+) -> MatchSummary:
+    """Make the stored mentions *existing* of some sources equal the rule's *hits* in them (see the module docstring).
+
+    A source with no entry in *hits* (gone, or matched against no terms) keeps
+    only its rejected and its model's rows. *extra*: columns every new row
+    gets (a passage's meeting).
+    """
     rule = _rule_columns()
     changes, stale = _reconcile(existing, hits, rule)
-    new = _new_rows(existing, hits, rule)
+    new = _new_rows(existing, hits, rule, extra or {})
     for row in existing:
         session.expunge(row)  # the statements below write by id; the loaded copies would go stale
     updated = await _update_rows(session, changes)
     deleted = await _delete_rows(session, stale)
     inserted = await _insert_rows(session, new)
-    return MatchSummary(sources=len(items), inserted=inserted, updated=updated, deleted=deleted)
+    return MatchSummary(inserted=inserted, updated=updated, deleted=deleted)
 
 
 async def forget_departed(session: AsyncSession, items: Sequence[Item]) -> int:

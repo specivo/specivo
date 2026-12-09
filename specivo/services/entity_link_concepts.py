@@ -21,6 +21,14 @@ mentions are shown; extracted concepts need it on. An archived concept is
 never shown. A concept's ``degree`` counts the mentions at or above the
 threshold in sources the reader may see.
 
+A mention in a meeting's transcript passage (``glossary_passages``) counts
+only for a reader who may open the meeting (``meeting_visibility``, which for
+an agent means its person too): for a concept's visibility, its ``degree``
+and its mention list. A concept mentioned only in a restricted meeting is
+hidden from everyone else in the graph; the glossary still lists it when it
+is curated, with no mention for them. Passages are not nodes of the graph
+yet: no ``mentions`` edge is read from them.
+
 The queries here are the concept half of ``entity_link_nodes.HubReader``.
 """
 
@@ -34,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.concept import ConceptMention, EntityConcept
 from specivo.models.issue import Issue
+from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.provenance import ORIGIN_RULE
 from specivo.models.wiki import Wiki, WikiPage
@@ -78,20 +87,24 @@ def _page_join() -> Any:
     return and_(WikiPage.id == ConceptMention.source_wiki_page_id, WikiPage.deleted_at.is_(None))
 
 
-def _mentions(columns: Iterable[Any], *, pages: bool, rejected: bool = False) -> Any:
-    """``select(columns)`` over the mentions of enabled projects, joined to their issue or page source.
-
-    A rejected mention is left out (it is kept only so the next run does not
-    bring it back), unless *rejected* asks for it.
-    """
+def _base(columns: Iterable[Any], rejected: bool) -> Any:
+    """``select(columns)`` over the mentions with their concept and its project; rejected ones only if asked."""
     stmt = (
         select(*columns)
         .select_from(ConceptMention)
         .join(EntityConcept, EntityConcept.id == ConceptMention.concept_id)
         .join(Project, Project.id == EntityConcept.project_id)
     )
-    if not rejected:
-        stmt = stmt.where(ConceptMention.rejected_at.is_(None))
+    return stmt if rejected else stmt.where(ConceptMention.rejected_at.is_(None))
+
+
+def _mentions(columns: Iterable[Any], *, pages: bool, rejected: bool = False) -> Any:
+    """``select(columns)`` over the mentions of enabled projects, joined to their issue or page source.
+
+    A rejected mention is left out (it is kept only so the next run does not
+    bring it back), unless *rejected* asks for it.
+    """
+    stmt = _base(columns, rejected)
     if pages:
         return (
             stmt.join(WikiPage, _page_join())
@@ -99,6 +112,19 @@ def _mentions(columns: Iterable[Any], *, pages: bool, rejected: bool = False) ->
             .where(Wiki.project_id == EntityConcept.project_id, _enabled())
         )
     return stmt.join(Issue, _issue_join()).where(_enabled())
+
+
+def _passage_join() -> Any:
+    """Transcript passage sources: the mention's meeting, in its concept's project."""
+    return and_(Meeting.id == ConceptMention.source_meeting_id, Meeting.project_id == EntityConcept.project_id)
+
+
+async def _passage_mentions(hubs: HubReader, columns: Iterable[Any]) -> Any:
+    """``select(columns)`` over the mentions in passages of meetings the reader may open (not rejected)."""
+    from specivo.services.meeting_visibility import visible_meetings_clause
+
+    clause = await visible_meetings_clause(hubs.session, hubs.user)
+    return _base(columns, False).join(Meeting, _passage_join()).where(_enabled(), clause)
 
 
 def _edge(item: NodeKey, concept_id: int, mention_id: int, confidence: float, passage: str, threshold: float) -> Any:
@@ -212,6 +238,12 @@ async def visible_concepts(hubs: HubReader, ids: Iterable[int], wiki_projects: s
             ConceptMention.concept_id.in_(rest), EntityConcept.project_id.in_(sorted(wiki_projects))
         )
         visible |= set((await hubs.session.execute(by_page.distinct())).scalars())
+    rest = [i for i in wanted if i not in visible]
+    if rest:
+        by_passage = (await _passage_mentions(hubs, [ConceptMention.concept_id])).where(
+            ConceptMention.concept_id.in_(rest)
+        )
+        visible |= set((await hubs.session.execute(by_passage.distinct())).scalars())
     return visible
 
 
@@ -251,6 +283,7 @@ async def concept_degrees(hubs: HubReader, ids: list[int], wiki_projects: set[in
                 ConceptMention.concept_id.in_(ids), EntityConcept.project_id.in_(sorted(wiki_projects))
             )
         )
+    statements.append((await _passage_mentions(hubs, columns)).where(ConceptMention.concept_id.in_(ids)))
     for stmt in statements:
         for concept_id, confidence, settings in await hubs.session.execute(stmt):
             if confidence >= _threshold(settings):
@@ -333,11 +366,23 @@ async def seen_through_mention_clause(hubs: HubReader, project_id: int) -> Colum
             )
         )
         parts.append(exists(by_page))
+    from specivo.services.meeting_visibility import visible_meetings_clause
+
+    by_passage = (
+        select(ConceptMention.id)
+        .join(Meeting, _passage_join())
+        .where(
+            ConceptMention.concept_id == EntityConcept.id,
+            ConceptMention.rejected_at.is_(None),
+            await visible_meetings_clause(hubs.session, hubs.user),
+        )
+    )
+    parts.append(exists(by_passage))
     return or_(false(), *parts)
 
 
 async def visible_mention_ids(hubs: HubReader, concept: EntityConcept) -> Any:
-    """A ``select`` of the ids of *concept*'s mentions the reader may see (as the graph reads them), or None."""
+    """A ``select`` of the ids of *concept*'s mentions the reader may see (issues, pages, passages)."""
     statements = []
     if await hubs.issues_readable(concept.project_id):
         by_issue = _mentions([ConceptMention.id], pages=False).where(ConceptMention.concept_id == concept.id)
@@ -345,6 +390,7 @@ async def visible_mention_ids(hubs: HubReader, concept: EntityConcept) -> Any:
         statements.append(by_issue.where(clause) if clause is not None else by_issue)
     if await hubs.wiki_readable(concept.project_id):
         statements.append(_mentions([ConceptMention.id], pages=True).where(ConceptMention.concept_id == concept.id))
-    if not statements:
-        return None
-    return statements[0] if len(statements) == 1 else statements[0].union_all(statements[1])
+    statements.append(
+        (await _passage_mentions(hubs, [ConceptMention.id])).where(ConceptMention.concept_id == concept.id)
+    )
+    return statements[0] if len(statements) == 1 else statements[0].union_all(*statements[1:])

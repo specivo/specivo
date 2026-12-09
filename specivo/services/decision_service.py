@@ -222,11 +222,23 @@ class DecisionService:
     # ------------------------------------------------------------------
 
     async def create(
-        self, session: AsyncSession, project: Project, data: DecisionCreate, actor: User, *, channel: str = CHANNEL_API
+        self,
+        session: AsyncSession,
+        project: Project,
+        data: DecisionCreate,
+        actor: User,
+        *,
+        channel: str = CHANNEL_API,
+        source: Source | None = None,
     ) -> Decision:
-        """Record a decision numbered next in *project*; see the module docstring."""
+        """Record a decision numbered next in *project*; see the module docstring.
+
+        *source*: a source the caller resolved and checked already (a passage marked as a decision), used
+        instead of ``data.source``.
+        """
         await decision_access.require_manage(session, actor, project)
-        source = await resolve_source(session, actor, data.source) if data.source else NO_SOURCE
+        if source is None:
+            source = await resolve_source(session, actor, data.source) if data.source else NO_SOURCE
         await decision_access.require_manage(session, actor, project, _items(source))
         users = await self._decider_users(session, actor, data.deciders)
         number = int(
@@ -472,9 +484,11 @@ def _items(source: Source) -> list[Any]:
     return [source.item] if source.item is not None else []
 
 
-def _source_columns(decision: Decision) -> dict[str, int | None]:
+def _source_columns(decision: Decision) -> dict[str, Any]:
     return {
         "source_issue_id": decision.source_issue_id,
         "source_journal_id": decision.source_journal_id,
         "source_wiki_page_id": decision.source_wiki_page_id,
+        "source_meeting_id": decision.source_meeting_id,
+        "source_passage_id": decision.source_passage_id,
     }

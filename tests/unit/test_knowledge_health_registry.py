@@ -46,8 +46,11 @@ def test_built_in_rules_in_report_order() -> None:
         "decision_without_issue",
         "orphan_page",
         "broken_link",
+        "action_item_without_issue",
     ]
     assert kh.subject_type("wiki_page").dismiss_permission is Permission.MANAGE_WIKI
+    assert kh.subject_type("action_item").dismiss_permission is Permission.MANAGE_MEETINGS
+    assert kh.subject_type("action_item").column == "subject_action_item_id"
     assert kh.subject_type("issue").dismiss_permission is Permission.EDIT_ISSUES
     assert kh.subject_type("decision").dismiss_permission is Permission.MANAGE_DECISIONS
     with pytest.raises(AppError) as exc:
@@ -67,8 +70,12 @@ def test_another_module_registers_a_rule(monkeypatch: pytest.MonkeyPatch) -> Non
     with pytest.raises(ValueError, match="registered already"):
         kh.register_rule(rule)
     with pytest.raises(ValueError, match="unknown subject types"):
-        kh.register_rule(kh.Rule("other", ("action_item",), _nothing, applies=lambda access: True))
+        kh.register_rule(kh.Rule("other", ("spare_item",), _nothing, applies=lambda access: True))
     with pytest.raises(ValueError, match="not a subject column"):
+        kh.register_subject_type(
+            kh.SubjectType("spare_item", "subject_spare_item_id", Permission.MANAGE_MEETINGS, _no_id, _never)
+        )
+    with pytest.raises(ValueError, match="registered already"):
         kh.register_subject_type(
             kh.SubjectType("action_item", "subject_action_item_id", Permission.MANAGE_MEETINGS, _no_id, _never)
         )
@@ -88,6 +95,7 @@ def test_settings_defaults_partial_and_unreadable_parts() -> None:
         "stale_page": {"grace_days": 1},
         "resolved_without_docs": {"trackers": ["Feature"], "closed_within_days": 90},
         "decision_without_issue": {"older_than_days": 14},
+        "action_item_without_issue": {"older_than_days": 3},
     }
     stored = {
         "knowledge_health": {

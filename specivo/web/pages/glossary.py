@@ -215,7 +215,7 @@ async def glossary_mentions_partial(
     user: WebUser,
     project: ProjectForReader,
     concept_id: ConceptId,
-    source: str = Query("issue", pattern="^(issue|wiki_page)$"),
+    source: str = Query("issue", pattern="^(issue|wiki_page|passage)$"),
     page: int = Query(2, ge=1, le=10_000),
     db: AsyncSession = DB_SESSION,
 ) -> Response:

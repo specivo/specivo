@@ -83,6 +83,16 @@ class DecisionWithoutIssueConfig(BaseModel):
     )
 
 
+class ActionItemWithoutIssueConfig(BaseModel):
+    """``action_item_without_issue``: an open meeting action item that no issue tracks."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    older_than_days: int = Field(
+        default=3, ge=0, le=MAX_DAYS, description="Days since the action item was recorded before it is reported."
+    )
+
+
 class KnowledgeHealthConfig(BaseModel):
     """The rule parameters of a project's knowledge health report; defaults for what is not given."""
 
@@ -91,6 +101,7 @@ class KnowledgeHealthConfig(BaseModel):
     stale_page: StalePageConfig = Field(default_factory=StalePageConfig)
     resolved_without_docs: ResolvedWithoutDocsConfig = Field(default_factory=ResolvedWithoutDocsConfig)
     decision_without_issue: DecisionWithoutIssueConfig = Field(default_factory=DecisionWithoutIssueConfig)
+    action_item_without_issue: ActionItemWithoutIssueConfig = Field(default_factory=ActionItemWithoutIssueConfig)
 
     @classmethod
     def from_project_settings(cls, project_settings: Mapping[str, Any] | None) -> KnowledgeHealthConfig:

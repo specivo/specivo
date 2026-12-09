@@ -4,9 +4,9 @@ Create a weekly series through the form, with a standing topic picked by the
 issue autocomplete; the series page names the rule and lists the next
 meetings in the admin's zone (UTC: 06:00 in Bangkok on Monday is 23:00 on
 Sunday); Prepare opens the meeting of the first occurrence, and doing it
-again opens the same one; an issue attached to that meeting through the API
-(meetings record no action items yet) is on the agenda of the following
-occurrence; cancelling an occurrence marks it and takes Prepare away.
+again opens the same one; an issue attached to that meeting and an action
+item recorded for it, both through the API, are on the agenda of the
+following occurrence; cancelling an occurrence marks it and takes Prepare away.
 """
 
 from __future__ import annotations
@@ -85,9 +85,14 @@ def test_weekly_series_prepare_agenda_and_cancel(admin_page: Page, api_client: h
     # An open issue of that meeting is on the agenda of the following occurrence.
     resp = api_client.post(f"/api/v1/projects/{project}/meetings/{number}/links/", json={"target": follow_up["key"]})
     assert resp.status_code == 201, resp.text
+    resp = api_client.post(
+        f"/api/v1/projects/{project}/meetings/{number}/action-items/", json={"text": "Book the venue for March"}
+    )
+    assert resp.status_code == 201, resp.text
     admin_page.get_by_test_id("meeting-series-link").click()
     series.show_agenda(1)
     expect(series.agenda.get_by_test_id("agenda-previous")).to_contain_text("Send the supplier contract")
+    expect(series.agenda.get_by_test_id("agenda-action")).to_contain_text("Book the venue for March")
     expect(series.agenda.get_by_test_id("agenda-for")).to_contain_text((first + timedelta(days=6)).strftime("%b %-d"))
 
     # Cancelling the third occurrence marks it and takes Prepare away.

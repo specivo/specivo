@@ -5,7 +5,7 @@
 <li class="sp-glossary-mention" data-testid="glossary-mention" data-edge="{{ row.edge }}">
   <div class="sp-glossary-mention-head">
     <a class="sp-glossary-mention-link" href="{{ m.source.url | prefixed }}" data-testid="glossary-mention-link"{% if group.page > 1 and loop.first %} autofocus{% endif %}>
-      {% if m.source.type == "issue" %}<span class="sp-glossary-mention-ref">{{ m.source.ref }}</span>{% endif %}
+      {% if m.source.type in ("issue", "passage") %}<span class="sp-glossary-mention-ref">{{ m.source.ref }}</span>{% endif %}
       <span class="sp-glossary-mention-title">{{ m.source.title }}</span>
     </a>
   </div>

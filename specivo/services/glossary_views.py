@@ -6,7 +6,8 @@
 - ``curation`` names who curated a concept as the link provenance does
   ("claude-code on behalf of alex", "build-bot (autonomous)"): the same
   names the reader may be shown of a link, from the same lookups.
-- Mentions list only sources the reader may see, best confidence first.
+- Mentions list only sources the reader may see, best confidence first: a
+  transcript passage only to a reader who may open its meeting.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 
-from specivo.models.concept import ConceptMention, ConceptTerm, EntityConcept
+from specivo.models.concept import SOURCE_PASSAGE, ConceptMention, ConceptTerm, EntityConcept
 from specivo.schemas.glossary import (
     CurationOut,
     GlossaryConceptOut,
@@ -139,7 +140,11 @@ async def concepts_out(
 
 
 #: The source column of each kind of mention source, for :func:`mentions_page`'s ``source_type``.
-_SOURCE_COLUMNS = {"issue": ConceptMention.source_issue_id, "wiki_page": ConceptMention.source_wiki_page_id}
+_SOURCE_COLUMNS = {
+    "issue": ConceptMention.source_issue_id,
+    "wiki_page": ConceptMention.source_wiki_page_id,
+    SOURCE_PASSAGE: ConceptMention.source_passage_id,
+}
 
 
 def _narrowed(ids: Any, source_type: str | None, min_confidence: float | None) -> Any:
@@ -153,16 +158,42 @@ def _narrowed(ids: Any, source_type: str | None, min_confidence: float | None) -
     return chosen.subquery()
 
 
-async def _sources(session: AsyncSession, rows: list[ConceptMention]) -> dict[Any, Any]:
-    """The issue and page nodes the mentions *rows* are found in, by their source key."""
+async def _sources(session: AsyncSession, rows: list[ConceptMention]) -> dict[Any, MentionSourceOut]:
+    """Where each of the mentions *rows* is found, by its source key (``ConceptMention.source_key``)."""
     from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, item_type
 
-    nodes: dict[Any, Any] = {}
+    out: dict[Any, MentionSourceOut] = {}
     for node_type, column in ((ISSUE, "source_issue_id"), (WIKI_PAGE, "source_wiki_page_id")):
         wanted = {getattr(m, column) for m in rows if getattr(m, column) is not None}
         if wanted:
-            nodes.update(await item_type(node_type).describe(session, wanted))
-    return nodes
+            for key, node in (await item_type(node_type).describe(session, wanted)).items():
+                out[key] = MentionSourceOut(type=key[0], ref=node.ref, title=node.title, url=node.url)
+    out.update(await _passage_sources(session, [m for m in rows if m.source_passage_id is not None]))
+    return out
+
+
+async def _passage_sources(session: AsyncSession, rows: list[ConceptMention]) -> dict[Any, MentionSourceOut]:
+    """The passages of *rows* that are still in their meeting, as ``meeting:ACME/4#p20`` sources."""
+    from specivo.services.entity_link_types import MEETING, item_type
+    from specivo.services.meeting_passages import passages_in_meetings
+
+    passages = await passages_in_meetings(session, ((m.source_meeting_id, m.source_passage_id) for m in rows))
+    if not passages:
+        return {}
+    meetings = await item_type(MEETING).describe(session, {int(m.source_meeting_id or 0) for m in rows})
+    out: dict[Any, MentionSourceOut] = {}
+    for mention in rows:
+        passage = passages.get(mention.source_passage_id) if mention.source_passage_id else None
+        node = meetings.get(("meeting", mention.source_meeting_id))
+        if passage is None or node is None:
+            continue
+        out[mention.source_key] = MentionSourceOut(
+            type=SOURCE_PASSAGE,
+            ref=f"{node.ref}#p{passage.number}",
+            title=node.title,
+            url=f"{node.url}#p{passage.number}" if node.url else None,
+        )
+    return out
 
 
 async def mentions_page(
@@ -177,7 +208,7 @@ async def mentions_page(
 ) -> tuple[list[GlossaryMentionOut], int]:
     """The mentions of *concept* in sources *reader* may see, best confidence first, and their total.
 
-    *source_type* (``issue`` or ``wiki_page``) keeps one kind of source;
+    *source_type* (``issue``, ``wiki_page`` or ``passage``) keeps one kind of source;
     *min_confidence* leaves out the suggestions below it (the glossary pages
     pass the project's threshold, so their rows add up to ``mention_count``).
     """
@@ -200,17 +231,17 @@ async def mentions_page(
             )
         ).scalars()
     )
-    nodes = await _sources(session, rows)
+    sources = await _sources(session, rows)
     shapes = await link_provenance.shapes_for(session, reader, rows)
     out: list[GlossaryMentionOut] = []
     for mention, shape in zip(rows, shapes, strict=True):
-        node = nodes.get(mention.source)
-        if node is None:  # pragma: no cover - the source was visible a moment ago
+        source = sources.get(mention.source_key)
+        if source is None:  # pragma: no cover - the source was visible a moment ago
             continue
         out.append(
             GlossaryMentionOut(
                 id=f"mention:{mention.id}",
-                source=MentionSourceOut(type=mention.source[0], ref=node.ref, title=node.title, url=node.url),
+                source=source,
                 passage=mention.passage,
                 confidence=mention.confidence,
                 match_count=mention.match_count,
