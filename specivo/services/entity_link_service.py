@@ -29,7 +29,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, false, func, or_, select, update
@@ -1420,6 +1420,8 @@ class _Reader:
         self._issue_projects: set[int] = set()
         self._wiki_projects: set[int] = set()
         self._scopes_loaded: set[int] = set()
+        # Item node -> its display data (None: gone), described once per reader.
+        self._described: dict[NodeKey, LinkNode | None] = {}
         self.hubs = HubReader(session, user)
         self.decisions = DecisionEdges(self.hubs)
 
@@ -1609,16 +1611,25 @@ class _Reader:
         graph.raw_edges = []
 
     async def _describe_nodes(self, nodes: set[NodeKey]) -> dict[NodeKey, LinkNode]:
-        """The display data of the item *nodes*, by type; hubs are described by ``self.hubs``."""
+        """The display data of the item *nodes*, by type; hubs are described by ``self.hubs``.
+
+        Cached like the visibility answers: reads sharing this reader describe
+        their common nodes (the root above all) once. Each read gets its own
+        copies, since a read fills in counts and statuses of its own.
+        """
         by_type: dict[str, set[Any]] = defaultdict(set)
         for node_type, node_id in nodes:
             by_type[node_type].add(node_id)
-        out: dict[NodeKey, LinkNode] = {}
         for name, handler in ITEM_TYPES.items():
-            ids = {i for i in by_type.get(name, ()) if not handler.needs_no_check(i)}
-            if ids:
-                out.update(await handler.describe(self.session, ids))
-        return out
+            ids = {
+                i for i in by_type.get(name, ()) if not handler.needs_no_check(i) and (name, i) not in self._described
+            }
+            if not ids:
+                continue
+            found = await handler.describe(self.session, ids)
+            for item_id in ids:
+                self._described[(name, item_id)] = found.get((name, item_id))
+        return {key: replace(node) for key in nodes if (node := self._described.get(key)) is not None}
 
     async def _journal_refs(self, ids: set[int | None]) -> dict[int, tuple[str, str]]:
         """``journal id -> (ref, url)``: ``ACME-12#3`` and the comment's anchor on the issue page."""

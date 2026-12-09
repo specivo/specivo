@@ -63,6 +63,7 @@ from specivo.services.provenance import ConfirmationStamp, Stamp, stamp
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from specivo.models.project import Project
     from specivo.models.user import User
 
 Item = tuple[str, int]
@@ -223,6 +224,63 @@ async def may_link_from(session: AsyncSession, user: User, item: Item, project_i
     if user.is_anonymous:
         return False
     return await check_permission(user, project_id, edit_permission(item), session)
+
+
+def _project_query(kind: str, ids: set[int]) -> Any:
+    """``(item id, Project)`` of the issues or wiki pages *ids*."""
+    from specivo.models.issue import Issue
+    from specivo.models.project import Project
+    from specivo.models.wiki import Wiki, WikiPage
+
+    if kind == ITEM_ISSUE:
+        return select(Issue.id, Project).join(Project, Project.id == Issue.project_id).where(Issue.id.in_(ids))
+    return (
+        select(WikiPage.id, Project)
+        .join(Wiki, Wiki.id == WikiPage.wiki_id)
+        .join(Project, Project.id == Wiki.project_id)
+        .where(WikiPage.id.in_(ids))
+    )
+
+
+class ItemProjects:
+    """The projects of issues and wiki pages, read in one query per item type and held for one request.
+
+    Holding the ``Project`` rows keeps them in the session's identity map
+    (which holds its objects weakly), so the permission checks that follow
+    (``check_permission`` gets the project by id) run no query of their own.
+    A missing item has no project.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+        self._projects: dict[Item, Project | None] = {}
+        self._may_link: dict[Item, bool] = {}
+
+    async def load(self, items: Iterable[Item]) -> None:
+        """Read the projects of those *items* not read yet."""
+        wanted = {(str(kind), int(item_id)) for kind, item_id in items} - self._projects.keys()
+        found: dict[Item, Project] = {}
+        for kind in (ITEM_ISSUE, ITEM_WIKI_PAGE):
+            ids = {item_id for item_kind, item_id in wanted if item_kind == kind}
+            if ids:
+                rows = await self.session.execute(_project_query(kind, ids))
+                found.update({(kind, item_id): project for item_id, project in rows.tuples()})
+        for item in wanted:
+            self._projects[item] = found.get(item)
+
+    async def project_id(self, item: Item) -> int | None:
+        """The id of *item*'s project, or None when the item does not exist."""
+        await self.load([item])
+        project = self._projects[(str(item[0]), int(item[1]))]
+        return None if project is None else project.id
+
+    async def may_link_from(self, user: User, item: Item) -> bool:
+        """:func:`may_link_from` for *item*, answered once per item."""
+        key = (str(item[0]), int(item[1]))
+        if key not in self._may_link:
+            project_id = await self.project_id(key)
+            self._may_link[key] = project_id is not None and await may_link_from(self.session, user, key, project_id)
+        return self._may_link[key]
 
 
 # -- 4. the row ---------------------------------------------------------------------
