@@ -107,8 +107,10 @@ async def visible_excerpt(
     """
     from specivo.services.excerpt_visibility import hidden_excerpt_ids
 
+    # The hidden set is read before the excerpt, so a hidden id and a missing one cost the same queries.
+    hidden = await hidden_excerpt_ids(session, meeting, user)
     excerpt = await excerpt_of(session, meeting, excerpt_id)
-    if excerpt.id in await hidden_excerpt_ids(session, meeting, user):
+    if excerpt.id in hidden:
         raise excerpt_not_found()
     return excerpt
 
