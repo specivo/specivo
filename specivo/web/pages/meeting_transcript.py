@@ -168,7 +168,7 @@ async def speakers_page(
     project, meeting = await find_meeting(db, project.key, number, user, request=request)
     rows, total = await _speaker_pages.rows(db, meeting, user)
     can_manage = await check_permission(user, project.id, Permission.MANAGE_MEETINGS, db, request)
-    out_media = meeting.media_attachment_id is not None
+    out_media = plays(meeting)  # no stream URL for a recording that is download only
     return _render(
         request,
         "pages/meetings/speakers.html",

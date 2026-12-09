@@ -302,11 +302,16 @@ class MeetingMediaOut(BaseModel):
     Its technical metadata is read with ffprobe after each upload, in the
     background: ``probe_status`` is ``pending`` until then, ``unavailable``
     where ffprobe is not installed, and ``failed`` (with ``probe_error``) for
-    a file it could not read.
+    a file it could not read. A file whose probe crashed ffprobe
+    (``probe_error`` ``ffprobe_crashed``) is ``download_only``: no ``url``,
+    ``playable`` ``no``, and ``unplayable_reason`` says why.
     """
 
     attachment_id: int
-    url: str = Field(description="Where it is played: ``.../meetings/{n}/media/stream/``, with range requests")
+    url: str | None = Field(
+        description="Where it is played: ``.../meetings/{n}/media/stream/``, with range requests; "
+        "null when it is download only"
+    )
     download_url: str = Field(description="Where it is downloaded: ``.../meetings/{n}/media/download/``")
     filename: str
     content_type: str
@@ -319,6 +324,10 @@ class MeetingMediaOut(BaseModel):
         default="unknown", description="Whether current browsers play it (a fixed list of containers and codecs)"
     )
     unplayable_reason: str | None = Field(default=None, description="Why it is not playable, when playable is no")
+    download_only: bool = Field(
+        default=False,
+        description="Only downloaded, never played: its probe crashed ffprobe, so no decoder is given it",
+    )
     probe: MediaProbeOut | None = Field(default=None, description="Container, streams and codecs, when probed")
     warnings: list[MediaWarningOut] = Field(default_factory=list)
     suggested_starts_at: datetime | None = Field(

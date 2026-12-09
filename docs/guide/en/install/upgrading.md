@@ -215,7 +215,9 @@ already stored when the worker probes them, so take a backup of the data directo
 in its own process (`--pool=solo`); take the new `docker-compose.yml`.
 
 Recordings are played from `GET /api/v1/projects/<key>/meetings/<n>/media/stream/` and downloaded
-from `.../media/download/` (`media.url` and `media.download_url` in the meeting). The general
+from `.../media/download/` (`media.url` and `media.download_url` in the meeting). A recording whose
+probe crashed ffprobe is download only: `media.download_only` is true, `media.url` is null and the
+stream route answers `409 media_download_only`. The general
 attachment routes answer `404` for a recording, to administrators too. Take the new
 `nginx/default.conf`: it adds a location for these routes. Behind a proxy of your own, make sure it
 forwards the `Range` header for them and does not cache the answers.
