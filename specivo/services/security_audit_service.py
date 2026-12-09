@@ -180,6 +180,10 @@ class AuditEvent(StrEnum):
     RELATION_REMOVED = "relation_removed"
     LINK_SUGGESTION_ACCEPTED = "link_suggestion_accepted"
     LINK_SUGGESTION_DISMISSED = "link_suggestion_dismissed"
+    # A typed link (documents, implements, ...) added or removed by hand (details: edge, ref, other_ref,
+    # link_type, source = web, api or mcp, the key and person).
+    TYPED_LINK_ADDED = "typed_link_added"
+    TYPED_LINK_REMOVED = "typed_link_removed"
     # A rule's or model's link confirmed or rejected (details: edge, the new confirmation, the key and person).
     LINK_CONFIRMED = "link_confirmed"
     LINK_REJECTED = "link_rejected"
@@ -692,6 +696,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.TAG_DELETED,
             AuditEvent.TAG_ADDED,
             AuditEvent.TAG_REMOVED,
+            AuditEvent.TYPED_LINK_ADDED,
+            AuditEvent.TYPED_LINK_REMOVED,
             AuditEvent.DEVELOPMENT_LINK_DETACHED,
             AuditEvent.DEVELOPMENT_LINK_MOVED,
             AuditEvent.RECURRING_PATTERN_TAKEN_OVER,

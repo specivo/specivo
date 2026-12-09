@@ -110,6 +110,7 @@ from specivo.services.project_keys import resolve_project_keys
 
 if TYPE_CHECKING:
     from specivo.services.entity_link_time import EdgeClock
+    from specivo.services.typed_link_service import TypedLink
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +200,20 @@ class EntityLinkService:
     """Build and read the entity link graph."""
 
     # -- writing ------------------------------------------------------------
+
+    async def add_typed_link(
+        self, session: AsyncSession, actor: User, source: NodeKey, target: NodeKey, link_type: str | None
+    ) -> TypedLink:
+        """Add a typed link from *source* to *target* as *actor*; see ``typed_link_service.add_typed_link``."""
+        from specivo.services.typed_link_service import add_typed_link
+
+        return await add_typed_link(session, actor, source, target, link_type)
+
+    async def remove_typed_link(self, session: AsyncSession, actor: User, link_id: int) -> TypedLink:
+        """Remove the typed link *link_id* as *actor*; see ``typed_link_service.remove_typed_link``."""
+        from specivo.services.typed_link_service import remove_typed_link
+
+        return await remove_typed_link(session, actor, link_id)
 
     async def rebuild_source(self, session: AsyncSession, source_type: str, source_id: int) -> int:
         """Make the stored links of one source the links its text holds now.

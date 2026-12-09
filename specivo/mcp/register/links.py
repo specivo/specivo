@@ -16,7 +16,7 @@ from specivo.core.time_window import AS_OF, SINCE, UNTIL, WINDOW_DOCS
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.context_pack import _context_pack
-from specivo.mcp.tools.links import _get_links, _link_suggestion, _resolve_refs
+from specivo.mcp.tools.links import _get_links, _link, _link_suggestion, _resolve_refs
 from specivo.mcp.untrusted import UserText
 from specivo.services.entity_link_refs import MAX_REF_CHARS
 
@@ -304,6 +304,77 @@ async def specivo_link_suggestion(
     """
     async with _get_session_and_user() as (session, user):
         return await _link_suggestion(session, user, op, ref, other_ref, link_type)
+
+
+@mcp.tool(
+    user_text=UserText.NAMES,
+    annotations=TOOL_ANNOTATIONS["specivo_link"],
+    summary="Add or remove a typed link between an issue and a page, or two pages; confirm or reject an edge.",
+    params={
+        "op": "",
+        "ref": "From: ACME-12 or wiki:ACME/slug.",
+        "other_ref": "To: an issue or page ref.",
+        "link_type": "For add.",
+        "edge": "e.g. link:12, mention:31.",
+    },
+)
+async def specivo_link(
+    op: Annotated[
+        Literal["add", "remove", "confirm", "reject"],
+        Field(
+            description=(
+                "add (a typed link from ref to other_ref), remove (by edge, or the link between ref and other_ref), "
+                "confirm or reject (a rule's or model's edge, by edge)."
+            )
+        ),
+    ],
+    ref: Annotated[
+        str | None,
+        Field(
+            description="The issue (ACME-12) or wiki page (wiki:ACME/<slug>) the link goes from.",
+            max_length=MAX_REF_CHARS,
+        ),
+    ] = None,
+    other_ref: Annotated[
+        str | None,
+        Field(description="The other end: an issue or wiki page ref.", max_length=MAX_REF_CHARS),
+    ] = None,
+    link_type: Annotated[
+        Literal["documents", "implements", "decided_in", "supersedes", "see_also"] | None,
+        Field(description="With add: read 'ref <link_type> other_ref', e.g. a page documents an issue."),
+    ] = None,
+    edge: Annotated[
+        str | None,
+        Field(
+            description="An edge id from specivo_get_links: link:12 to remove, mention:31 to confirm or reject.",
+            max_length=40,
+        ),
+    ] = None,
+) -> str:
+    """Add or remove a typed link between an issue and a wiki page, or two pages; confirm or reject an edge.
+
+    ``add`` stores a typed link from ``ref`` to ``other_ref`` with
+    ``link_type``: ``documents`` (a page describes an issue), ``implements``
+    (an issue builds what a page specifies), ``decided_in`` (a decision was
+    made there), ``supersedes`` (replaces an older page or issue) or
+    ``see_also``. ``specivo_get_links`` lists it from both ends as kind
+    ``typed_link`` with provenance ``agent``. Two issues are linked by a
+    relation instead (``specivo_add_relation``). A pair already linked, either
+    way round, answers "Already linked" and changes nothing.
+
+    ``remove`` deletes one: by ``edge`` (``link:12``), or the link between
+    ``ref`` and ``other_ref``; when there is none it says so. ``confirm`` and
+    ``reject`` take the ``edge`` of a link a rule or a model made (a reject
+    works on concept mentions only), as ``POST /api/v1/links/confirm/``.
+
+    Adding and removing need ``edit_issues`` on an issue ``ref`` or
+    ``manage_wiki`` on a page ``ref`` (the link's source); confirming also
+    needs the project setting ``ai_agent_confirm``. An item you may not see
+    answers like a missing one. A service account working for a person may
+    do only what that person may.
+    """
+    async with _get_session_and_user() as (session, user):
+        return await _link(session, user, op, ref, other_ref, link_type, edge)
 
 
 @mcp.tool(

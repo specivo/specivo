@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.time_window import TIME_WINDOW
 from specivo.core.constants import ENTITY_LINKS_DEFAULT_LIMIT, ENTITY_LINKS_MAX_LIMIT
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import NotFoundError, ValidationError
+from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.security import get_current_user
 from specivo.core.time_window import TimeWindow
 from specivo.models.user import User
-from specivo.schemas.links import LinkGraphOut, LinkProvenanceOut, LinkReviewIn, LinkReviewOut
+from specivo.schemas.links import (
+    LinkGraphOut,
+    LinkProvenanceOut,
+    LinkReviewIn,
+    LinkReviewOut,
+    TypedLinkIn,
+    TypedLinkOut,
+)
 from specivo.services.entity_link_model import NodeKey
 from specivo.services.entity_link_nodes import HubReader
 from specivo.services.entity_link_service import (
@@ -246,3 +253,74 @@ async def reject_link(
     other link.
     """
     return await _review(db, current_user, "reject", data)
+
+
+# -- typed links made by hand -------------------------------------------------------
+
+
+async def _typed_end(db: AsyncSession, user: User, ref: str) -> NodeKey:
+    """The issue or page *ref* names, if *user* may see it; 404 that never names it otherwise."""
+    from specivo.services.typed_link_service import not_found
+
+    try:
+        return await resolve_root(db, user, ref)
+    except NotFoundError, PermissionDeniedError, ValueError:
+        raise not_found() from None
+
+
+@router.post("/links/", response_model=TypedLinkOut, status_code=status.HTTP_201_CREATED)
+async def add_typed_link(
+    data: TypedLinkIn,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> TypedLinkOut:
+    """Add a typed link from an issue or wiki page (``source``) to another (``target``), without a suggestion.
+
+    ``link_type``: ``documents``, ``implements``, ``decided_in``, ``supersedes`` or ``see_also`` (any other
+    value is 422 with the allowed values). Two issues are 422: they are linked by a relation
+    (``POST /api/v1/issues/{key}/relations/``). Needs ``edit_issues`` on an issue source or ``manage_wiki``
+    on a page source (403); an end you may not see is 404, the same as a missing one, and is not named.
+    A pair already linked either way is 422 ``link_exists`` (``details.edge`` names the link). The link
+    shows from both ends (kind ``typed_link``) with provenance ``person`` or ``agent``.
+    """
+    from specivo.services.link_provenance import shape_for
+    from specivo.services.security_audit_service import AuditEvent
+    from specivo.services.typed_link_service import audit
+
+    source = await _typed_end(db, current_user, data.source)
+    target = await _typed_end(db, current_user, data.target)
+    added = await _service.add_typed_link(db, current_user, source, target, data.link_type)
+    await audit(db, current_user, AuditEvent.TYPED_LINK_ADDED, added, "api", request)
+    shape = await shape_for(db, current_user, added.link)
+    return TypedLinkOut(
+        id=added.edge,
+        source=added.source_ref,
+        target=added.target_ref,
+        link_type=added.link_type,
+        provenance=LinkProvenanceOut.model_validate(shape),
+    )
+
+
+@router.delete("/links/{link_id}/", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+async def remove_typed_link(
+    link_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """Remove a typed link (``link:12`` or ``12``, the ``id`` of the edge in a link graph read).
+
+    From either end: the permission is that of adding it (``edit_issues`` or ``manage_wiki`` on its source,
+    403). A link that does not exist, is no typed link, or has an end you may not see is 404. A suggestion
+    the link was accepted from stays accepted, so the pair is not suggested again.
+    """
+    from specivo.services.security_audit_service import AuditEvent
+    from specivo.services.typed_link_service import audit, parse_link_id
+
+    row_id = parse_link_id(link_id)
+    if row_id is None:
+        raise NotFoundError("Link not found")
+    removed = await _service.remove_typed_link(db, current_user, row_id)
+    await audit(db, current_user, AuditEvent.TYPED_LINK_REMOVED, removed, "api", request)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

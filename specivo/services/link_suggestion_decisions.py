@@ -16,15 +16,14 @@ refused what the person it works for could not decide
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.i18n import gettext as _
-from specivo.models.entity_link import KIND_TYPED_LINK, TYPED_LINK_TYPES, EntityLink
+from specivo.models.entity_link import KIND_TYPED_LINK
 from specivo.models.issue import Issue
 from specivo.models.link_suggestion import (
     ITEM_ISSUE,
@@ -50,6 +49,7 @@ from specivo.services.link_suggestion_service import (
 )
 from specivo.services.permission_service import Permission
 from specivo.services.provenance import ConfirmationStamp, Stamp, confirmation_stamp
+from specivo.services.typed_link_service import add_typed_link, check_link_type, require_visible
 
 
 @dataclass(slots=True)
@@ -125,43 +125,6 @@ async def _require_decide_permission(
         await acting_principal.require(session, user, permission, project_id, [source, target])
 
 
-async def _require_visible(session: AsyncSession, user: User, items: Iterable[Item]) -> None:
-    """Refuse (not found) an item *user* may not see, or that does not exist (or is in the trash), alike.
-
-    Callers resolve refs first; this is the backstop.
-    """
-    from specivo.core.exceptions import NotFoundError
-    from specivo.services.entity_link_service import _Reader
-
-    reader = _Reader(session, user)
-    wanted = list(items)
-    await reader.load(wanted)
-    if not all(reader.visible(item) for item in wanted):
-        raise NotFoundError("Item not found")
-
-
-def check_link_type(source: Item, target: Item, link_type: str | None) -> str:
-    """The link type an accept uses: a relation type for two issues, else a typed link type."""
-    from specivo.core.exceptions import ValidationError
-    from specivo.services.relation_service import RELATION_TYPES
-
-    if source[0] == ITEM_ISSUE and target[0] == ITEM_ISSUE:
-        value = link_type or "relates"
-        if value not in RELATION_TYPES:
-            raise ValidationError(
-                f"Two issues are linked by a relation: link_type must be one of {', '.join(RELATION_TYPES)}",
-                field="link_type",
-            )
-        return value
-    value = link_type or "see_also"
-    if value not in TYPED_LINK_TYPES:
-        raise ValidationError(
-            f"link_type must be one of {', '.join(TYPED_LINK_TYPES)}",
-            field="link_type",
-        )
-    return value
-
-
 async def decide(
     session: AsyncSession,
     user: User,
@@ -188,7 +151,7 @@ async def decide(
     value = check_link_type(source, target, link_type) if op == OP_ACCEPT else ""
 
     # Visibility first: a missing item and a hidden one are refused with the same error.
-    await _require_visible(session, user, [source, target])
+    await require_visible(session, user, [source, target])
     source_project_id, source_ref = await _item_info(session, source)
     target_project_id, target_ref = await _item_info(session, target)
     await _require_decide_permission(session, user, source, target, source_project_id, target_project_id)
@@ -225,7 +188,7 @@ async def decide(
     confirmed = confirmation_stamp(user)
     if op == OP_ACCEPT:
         decision.link_type = value
-        await _accept(session, user, decision, row, (source, target), source_project_id, confirmed)
+        await _accept(session, user, decision, row, (source, target), confirmed)
         row.status = STATUS_ACCEPTED
     else:
         row.status = STATUS_DISMISSED
@@ -244,7 +207,6 @@ async def _accept(
     decision: Decision,
     row: EntitySuggestion,
     pair: tuple[Item, Item],
-    source_project_id: int,
     confirmed: ConfirmationStamp,
 ) -> None:
     """Make the link an accepted suggestion stands for: origin ``similarity``, confirmed by *user*."""
@@ -267,52 +229,5 @@ async def _accept(
         decision.link_kind = "relation"
         decision.relation_id = relation.id
     else:
-        link = await _add_typed_link(session, source, target, source_project_id, link_type, decision.target_ref)
-        for name, value in {**provenance.columns(), **confirmed.columns()}.items():
-            setattr(link, name, value)
+        await add_typed_link(session, user, source, target, link_type, provenance=provenance, confirmed=confirmed)
         decision.link_kind = KIND_TYPED_LINK
-
-
-async def _add_typed_link(
-    session: AsyncSession, source: Item, target: Item, source_project_id: int, link_type: str, target_ref: str
-) -> EntityLink:
-    from specivo.core.exceptions import ValidationError
-    from specivo.services.entity_link_service import _lock_projects
-
-    target_project_id, _target_ref = await _item_info(session, target)
-    await _lock_projects(session, [source_project_id, target_project_id])
-    # One typed link per pair, whichever way it points.
-    ends = [
-        and_(_source_column(source) == source[1], _target_column(target) == target[1]),
-        and_(_source_column(target) == target[1], _target_column(source) == source[1]),
-    ]
-    existing = await session.scalar(
-        select(EntityLink.id).where(EntityLink.kind == KIND_TYPED_LINK, or_(*ends)).limit(1)
-    )
-    if existing is not None:
-        raise ValidationError(_("A typed link between these items already exists"), field="other_ref")
-    stored_ref = target_ref.split("/", 1)[1] if target[0] == ITEM_WIKI_PAGE else target_ref
-    link = EntityLink(
-        source_type=source[0],
-        source_issue_id=source[1] if source[0] == ITEM_ISSUE else None,
-        source_wiki_page_id=source[1] if source[0] == ITEM_WIKI_PAGE else None,
-        source_project_id=source_project_id,
-        kind=KIND_TYPED_LINK,
-        target_type=target[0],
-        target_issue_id=target[1] if target[0] == ITEM_ISSUE else None,
-        target_wiki_page_id=target[1] if target[0] == ITEM_WIKI_PAGE else None,
-        target_project_id=target_project_id,
-        target_ref=stored_ref[:255],
-        link_type=link_type,
-    )
-    session.add(link)
-    await session.flush()
-    return link
-
-
-def _source_column(item: Item) -> Any:
-    return EntityLink.source_issue_id if item[0] == ITEM_ISSUE else EntityLink.source_wiki_page_id
-
-
-def _target_column(item: Item) -> Any:
-    return EntityLink.target_issue_id if item[0] == ITEM_ISSUE else EntityLink.target_wiki_page_id
