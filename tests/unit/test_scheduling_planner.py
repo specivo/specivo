@@ -6,6 +6,7 @@ fixes is a due date that never moved.
 
 from __future__ import annotations
 
+import random
 from datetime import date, timedelta
 
 import pytest
@@ -22,7 +23,9 @@ from specivo.services.scheduling_planner import (
     Mode,
     Node,
     PlanningError,
+    depending_on,
     plan_cascade,
+    reached,
     violations,
 )
 
@@ -382,3 +385,106 @@ def test_violations_of_current_dates():
         (A, B, dec(6), dec(5)),
         (B, C, dec(7), dec(6)),
     ]
+
+
+# ---------------------------------------------------------------------------
+# Hidden issues: what a change reaches, and whose dates can depend on whom
+# ---------------------------------------------------------------------------
+
+
+def test_reached_follows_successors_children_and_parents_but_not_past_a_closed_issue():
+    nodes = [Node(A, dec(1), dec(5)), Node(B, dec(6), dec(9), closed=True), Node(C, dec(10), dec(12))]
+    nodes += [Node(P, dec(1), dec(9)), Node(D, dec(1), dec(9), parent_id=P)]
+    links = [Link(A, B), Link(B, C), Link(A, D)]
+    assert reached(nodes, links, [A]) == {A, B, D, P}
+    opened = [Node(n.id, n.start, n.due, n.parent_id) for n in nodes]
+    assert reached(opened, links, [A]) == {A, B, C, D, P}
+
+
+def test_depending_on_covers_successors_children_and_parents_but_not_requested_dates():
+    nodes = [Node(A, dec(1), dec(5)), Node(B, dec(6), dec(9)), Node(C, dec(10), dec(12))]
+    nodes += [Node(P, dec(1), dec(12)), Node(D, dec(1), dec(4), parent_id=P), Node(Q, dec(13), dec(14))]
+    links = [Link(A, C), Link(B, C), Link(P, Q)]
+    # B (say hidden) feeds C's start; D (hidden child) feeds its parent P, and P its successor Q.
+    assert depending_on(nodes, links, [B], [A]) == {B, C}
+    assert depending_on(nodes, links, [D], [A]) == {D, P, Q}
+    # A requested leaf takes its dates from the request, whatever precedes it.
+    assert depending_on(nodes, links, [B], [C]) == {B}
+
+
+def test_a_closed_parent_is_still_derived_and_feeds_its_open_parent_whatever_the_ids():
+    top, closed, leaf, follower = 2, 5, 3, 9  # the open parent's id is lower than its closed child's
+    nodes = [Node(top, dec(1), dec(5)), Node(closed, dec(1), dec(4), top, closed=True)]
+    nodes += [Node(leaf, dec(1), dec(4), closed), Node(follower, dec(6), dec(8))]
+    draft = plan_cascade(nodes, [Link(top, follower)], [Change(leaf, due=dec(10))])
+    assert dates(draft, follower) == (dec(11), dec(13))
+    # The closed issue's successors still get nothing from it (rule 6).
+    draft = plan_cascade([*nodes, Node(7, dec(5), dec(6))], [Link(closed, 7)], [Change(leaf, due=dec(10))])
+    assert dates(draft, 7) is None
+
+
+def test_depending_on_reads_through_a_closed_parent():
+    hidden_child, closed, top, follower = 1, 2, 3, 4
+    nodes = [Node(top, dec(1), dec(5)), Node(closed, dec(1), dec(5), top, closed=True)]
+    nodes += [Node(hidden_child, dec(1), dec(5), closed), Node(follower, dec(6), dec(8))]
+    opened = [Node(n.id, n.start, n.due, n.parent_id) for n in nodes]
+    assert depending_on(opened, [Link(top, follower)], [hidden_child], []) == {hidden_child, closed, top, follower}
+
+
+def _random_case(rng: random.Random) -> tuple[list[Node], list[Link], set[int]]:
+    ids = list(range(1, 9))
+    order = rng.sample(ids, len(ids))  # parents come earlier in a random order, so ids say nothing
+    nodes = []
+    for position, issue_id in enumerate(order):
+        parent = rng.choice([None, None, *order[:position]]) if position else None
+        start = dec(rng.randint(1, 15))
+        due = start + timedelta(days=rng.randint(0, 5))
+        nodes.append(
+            Node(
+                issue_id,
+                *rng.choice([(start, due), (start, due), (start, due), (None, due), (start, None)]),
+                parent,
+                rng.random() < 0.2,
+            )
+        )
+    links = [Link(a, b, rng.choice([None, 0, 1, 2])) for a in ids for b in ids if a < b and rng.random() < 0.25]
+    hidden = {issue_id for issue_id in ids if rng.random() < 0.3}
+    return nodes, links, hidden
+
+
+@pytest.mark.parametrize("mode", [Mode.PUSH, Mode.SHIFT])
+def test_an_issue_that_depends_on_no_hidden_one_plans_the_same_without_them(mode):
+    """The preview plans over the visible issues only: for every visible issue outside
+    ``depending_on(hidden)`` that must give the dates the real plan gives, whatever the hidden dates and status."""
+    rng = random.Random(20261209)
+    checked = 0
+    for _case in range(400):
+        nodes, links, hidden = _random_case(rng)
+        visible = {n.id for n in nodes} - hidden
+        if not visible:
+            continue
+        picks = rng.sample(sorted(visible), min(len(visible), rng.randint(1, 3)))
+        changes = []
+        for pick in picks:
+            node = next(n for n in nodes if n.id == pick)
+            shift = timedelta(days=rng.randint(-3, 6))
+            if node.due is not None and (node.start is None or node.start <= node.due + shift):
+                changes.append(Change(pick, due=node.due + shift))
+            else:
+                changes.append(Change(pick))
+        opened = [Node(n.id, n.start, n.due, n.parent_id) for n in nodes]
+        sure = visible - depending_on(opened, links, hidden, picks)
+        try:
+            full = plan_cascade(nodes, links, changes, mode)
+            seen = plan_cascade(
+                [n for n in nodes if n.id in visible],
+                [ln for ln in links if {ln.predecessor_id, ln.successor_id} <= visible],
+                changes,
+                mode,
+            )
+        except PlanningError:
+            continue
+        for issue_id in sure:
+            assert dates(full, issue_id) == dates(seen, issue_id), (nodes, links, hidden, changes, issue_id)
+            checked += 1
+    assert checked > 500

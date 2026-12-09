@@ -48,6 +48,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-05 — recorded how MCP tools mark text people wrote (content blocks, one-line names) and the `user_text` declaration every tool registers with, and the `read_only` toolset filter (§4).
 **Revised:** 2026-12-05 — recorded the decision log's per-project numbers, provenance and read rule (§4), and its audit events (§18).
 **Revised:** 2026-12-05 — recorded the scheduling surface (preview and apply over REST and MCP), `schedule_conflicts` on an issue update, and that an explicit null clears an issue date (§6).
+**Revised:** 2026-12-09 — recorded what a scheduling preview shows of hidden issues (`may_move`, `hidden_affected`, a plan token without them), its accepted leaks, and that relation changes lock both issues (§6).
 **Revised:** 2026-12-09 — recorded knowledge health: rules as bounded statements filtered for the reader, their registry and dismissals by fingerprint (§4).
 **Revised:** 2026-12-09 — recorded the curated glossary: concept terms, curation provenance, its read rule and how it coexists with extraction (§4), and its audit events (§18).
 **Status:** Accepted
@@ -808,8 +809,8 @@ planning rules in `scheduling_planner` (durations kept, `push` or `shift`, paren
 leaves, a cycle guard over `precedes` plus parent and child, at most 500 moves), `plan` to preview and
 `apply` to write. `apply` locks the issues involved in id order, re-plans and refuses with 409
 `plan_changed` when the `plan_token` differs, and is all or nothing: an issue the actor, or the person
-an agent acts for, may not edit refuses the whole cascade (403 `cascade_blocked`, invisible issues only
-counted). Each move goes through `IssueService.update_with_journal`; notifications for the cascade are
+an agent acts for, may not edit, or one they may not see that would have to move, refuses the whole
+cascade (403 `cascade_blocked`; a hidden issue is a flag, never named or counted). Each move goes through `IssueService.update_with_journal`; notifications for the cascade are
 written once per recipient (`notification_writer.batched`). A plain issue update still changes one
 issue; a new `precedes` relation runs the cascade in `push` mode. Callers reach it through
 `specivo.services.scheduling_requests` (issue keys in, the response shape out): REST
@@ -819,6 +820,46 @@ caller (403) and passes `acting_principal.require` for an agent's person; every 
 `update_with_journal`, so each one passes the guard too. `PATCH /issues/{ref}/` returns the
 `precedes` constraints the issue's dates now break (`schedule_conflicts`), and an explicit null
 clears `start_date` / `due_date` (omitted keeps them), as for the version, sprint and estimates.
+Relation create, delete and delay change lock the relation's two issues in id order first, as `apply`
+does, so they and an apply over the same issues run one after the other. A new relation's own cascade
+takes the rest of its graph without waiting, so a row another transaction holds is `plan_changed`, not
+a lock wait out of id order.
+
+**Scheduling and hidden issues.** A preview (REST, the web dialog, MCP `dry_run`) shows nothing that
+depends on the dates or the status of an issue the caller may not see (for an agent: that its person
+may not see). It plans over the visible issues only. A visible issue whose new dates could depend on a
+hidden one, through a hidden predecessor, parent or child anywhere up its chain, is listed as `may_move`
+without dates, whether it would move or not, and its conflicts are left out. That chain is followed
+through closed issues too: a closed issue moves nothing on, but its dates are still read (a closed parent
+is derived from its children, so a hidden grandchild can grow an open grandparent). `hidden_affected` is a flag
+that a hidden issue can be reached from the requested ones (successors, children, parents), computed
+with every hidden issue counted as open: it says nothing about whether one would move, how many there
+are, or whether they are closed. The `plan_token` covers only the visible issues the preview reads
+(reached through visible issues, with their parents, children and predecessors) and the relations
+between them; everything else loaded (hidden issues, visible ones loaded only through hidden ones, and
+the relations touching them, dates, parents and status only, no `lock_version`) goes into a second
+keyed digest that the preview keeps server-side (Valkey, one hour, per actor and token) and only `apply` compares, so repeated
+previews return the same token whatever happens to hidden issues, and an apply after a hidden edit is
+still `plan_changed`. `apply` plans the real graph and keeps the exact test: it is refused only when a
+hidden issue would really move, not because one is reachable. It checks in an order that leaves no free
+probe: the token and the hidden digest first, before any planning; then the visible-only plan, whose
+blockers (the ones the preview showed) refuse it with nothing about hidden issues; only then the real
+graph, where a hidden move, and a cycle, a cascade over the cap or a date past the calendar that only
+hidden issues cause, all read the same: `cascade_blocked` with `hidden_blocked`. A refusal for the person an agent acts
+for (an issue the agent sees and the person does not, or may not edit) is audited
+`on_behalf_of_refused` / `on_behalf_of_not_permitted`, throttled; a refused MCP `specivo_reschedule`
+apply rolls the call back and then writes and commits its tool row.
+
+Accepted leaks, kept small on purpose:
+- **The outcome of `apply`.** Refused (`cascade_blocked` with `hidden_blocked`, or `plan_changed`) or
+  written tells whether hidden issues would move or changed for those dates, and the dates written to visible followers follow from hidden
+  predecessors' due dates. Each try is a write attempt: rate-limited (30 a minute per user, one bucket
+  for REST and MCP; previews 60, shared with the web dialog), audited (the
+  API request audit for keys, the tool row for MCP, the on-behalf-of refusal row for agents), and a
+  successful one is journaled. A new `precedes` relation moves its followers the same way, all or
+  nothing, so whether they moved tells the same.
+- **Structure, not dates.** `hidden_affected` and `may_move` show that hidden issues are linked to the
+  requested ones, and a graph over `MAX_LOADED` issues counts them; neither depends on dates or status.
 
 **Writing to someone else.** Text addressed to another person (notifications, mail) is rendered for
 that person, never in the locale of the request that caused it. Wrap the rendering in

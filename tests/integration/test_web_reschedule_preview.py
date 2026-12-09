@@ -25,7 +25,7 @@ from specivo.models.lookups import Tracker
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
-from specivo.schemas.scheduling import BlockedIssueOut, ScheduledMoveOut, SchedulePlanOut
+from specivo.schemas.scheduling import BlockedIssueOut, MaybeMoveOut, ScheduledMoveOut, SchedulePlanOut
 from specivo.services.auth_service import _make_access_token
 from specivo.services.issue_service import IssueService
 from specivo.web.deps import get_templates
@@ -199,17 +199,23 @@ class TestPlanPartial:
         roof_text = text(rows(resp.text)[roof.display_key])
         assert format_date(dec(10), locale="en") in roof_text and format_date(dec(12), locale="en") in roof_text
 
-    async def test_a_hidden_successor_is_only_counted(self, client: AsyncClient, db_session, cast):
-        a = await dated(db_session, cast, "Design", dec(1), dec(5))
+    @pytest.mark.parametrize("due", ["2026-12-05", "2026-12-07"])
+    async def test_a_hidden_successor_is_only_flagged_whether_it_would_move_or_not(
+        self, client: AsyncClient, db_session, cast, due: str
+    ):
+        """A due date of the 5th moves nothing hidden, the 7th would: the dialog says the same either way."""
+        a = await dated(db_session, cast, "Design", dec(1), dec(4))
         secret = await dated(db_session, cast, _SECRET, dec(6), dec(9), is_private=True)
         await link(db_session, a, secret)
-        resp = await client.post(_PARTIAL, json=due_change(a, "2026-12-07"), headers=bearer(cast.alex))
+        resp = await client.post(_PARTIAL, json=due_change(a, due), headers=bearer(cast.alex))
         assert resp.status_code == 200
-        assert "1 issue you cannot see would stay in conflict." in text(resp.text)
-        assert attr(resp.text, "data-applicable") == "false"
+        assert "Issues you cannot see follow this change." in text(resp.text)
+        assert "No other issue you can see moves." in text(resp.text)
+        assert attr(resp.text, "data-applicable") == "true"
+        assert attr(resp.text, "data-simple") == "false"
         assert secret.display_key not in resp.text and _SECRET not in resp.text
 
-    async def test_a_move_caused_by_a_hidden_issue_names_no_key(self, client: AsyncClient, db_session, cast):
+    async def test_a_follower_behind_a_hidden_issue_may_move_without_dates(self, client: AsyncClient, db_session, cast):
         a = await dated(db_session, cast, "Design", dec(1), dec(5))
         secret = await dated(db_session, cast, _SECRET, dec(6), dec(9), is_private=True)
         after = await dated(db_session, cast, "Review", dec(10), dec(11))
@@ -217,9 +223,11 @@ class TestPlanPartial:
         await link(db_session, secret, after, 3)
         resp = await client.post(_PARTIAL, json=due_change(a, "2026-12-07"), headers=bearer(cast.alex))
         assert resp.status_code == 200
-        after_text = text(rows(resp.text)[after.display_key])
-        assert "Follows a preceding issue" in after_text
-        assert "gap" not in after_text
+        assert after.display_key not in rows(resp.text)
+        may_move = re.search(r'data-testid="reschedule-may-move">(.*?)</div>', resp.text, flags=re.S)
+        assert may_move and after.display_key in may_move.group(1) and "Review" in may_move.group(1)
+        assert format_date(dec(10), locale="en") not in may_move.group(1)
+        assert "Other issues may move" in text(resp.text)
         assert secret.display_key not in resp.text and _SECRET not in resp.text
 
     async def test_a_visible_successor_the_reader_may_not_edit_is_blocked(self, client: AsyncClient, db_session, cast):
@@ -328,7 +336,7 @@ class TestPlanTemplate:
             **kw,
         )
 
-    async def test_moves_blocked_and_hidden_counts(self):
+    async def test_moves_blocked_may_move_and_the_hidden_flag(self):
         plan = SchedulePlanOut(
             mode="push",
             applied=False,
@@ -342,7 +350,8 @@ class TestPlanTemplate:
                 BlockedIssueOut(issue="ACME-3", subject="Print flyers", reason="not_permitted"),
                 BlockedIssueOut(issue="ACME-4", subject="Book venue", reason="workflow_rule", message="Closed stage"),
             ],
-            hidden_blocked=2,
+            may_move=[MaybeMoveOut(issue="ACME-7", subject="Order banners")],
+            hidden_affected=True,
             conflicts_remaining=[],
             plan_token="t0ken",
         )
@@ -351,7 +360,8 @@ class TestPlanTemplate:
         assert "<script>alert(1)</script>" not in html
         assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
         assert "1 day gap" in text(rows(html)["ACME-2"])
-        assert "2 issues you cannot see would stay in conflict." in text(html)
+        assert "Issues you cannot see follow this change." in text(html)
+        assert "ACME-7" in html and "Order banners" in html and "ACME-7" not in rows(html)
         assert "You may not edit this issue." in text(html)
         assert "Closed stage" in text(html)
         assert "ACME-9" in html  # the parent whose dates follow
@@ -368,11 +378,14 @@ class TestPlanTemplate:
             moves=[self._move("ACME-1", "Plan", "requested"), self._move("ACME-5", "Other", "requested")],
             derived=[],
             blocked=[],
-            hidden_blocked=0,
+            may_move=[],
+            hidden_affected=False,
             conflicts_remaining=[],
             plan_token="t",
         )
         assert attr(self._render(plan, {"ACME-1", "ACME-5"}), "data-simple") == "true"
+        hidden = plan.model_copy(update={"hidden_affected": True})
+        assert attr(self._render(hidden, {"ACME-1", "ACME-5"}), "data-simple") == "false"
 
 
 # ---------------------------------------------------------------------------

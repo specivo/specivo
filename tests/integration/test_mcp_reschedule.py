@@ -236,6 +236,46 @@ class TestOnBehalfOf:
         assert f"blocked: {other_key} (on_behalf_of_not_permitted)" in str(caught.value)
         assert await reread(db_session, lead, other) == [(dec(1), dec(5)), (dec(6), dec(9))]
 
+    async def test_a_refused_apply_still_leaves_its_tool_row(self, db_session, cast):
+        """The refused call is rolled back, then its tool row is written and committed."""
+        lead = await dated(db_session, cast, "Design", dec(1), dec(5))
+        other = await dated(db_session, cast, "Manufacture", dec(6), dec(9), project=cast.world.hidden)
+        await precedes(db_session, lead, other)
+        lead_key, bot_id = lead.display_key, cast.bot.id
+        await as_user(db_session, cast.bot)
+        preview = await specivo_reschedule(issue_ref=lead_key, due_date="2026-12-07")
+        with pytest.raises(ToolError, match="cascade_blocked"):
+            await specivo_reschedule(
+                issue_ref=lead_key, due_date="2026-12-07", dry_run=False, plan_token=token_of(preview)
+            )
+        rows = (
+            (
+                await db_session.execute(
+                    only_own_audit_rows(select(SecurityAuditLog)).where(SecurityAuditLog.user_id == bot_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        tool_rows = sorted(
+            (r.event_type, r.details["dry_run"], r.details.get("refused"))
+            for r in rows
+            if (r.details or {}).get("tool") == "reschedule"
+        )
+        assert ("issue_updated", False, "cascade_blocked") in tool_rows
+        assert "Manufacture" not in str([r.details for r in rows])
+
+    async def test_the_tool_shares_the_per_user_apply_budget(self, db_session, cast, monkeypatch):
+        """A refused apply tells whether a hidden issue would move, so MCP is metered like REST."""
+        from specivo.services import scheduling_requests
+
+        monkeypatch.setattr(scheduling_requests, "APPLY_RATE_LIMIT", (f"schedule_apply_t{cast.bot.id}", 1, 60))
+        lead_key = (await dated(db_session, cast, "Design", dec(1), dec(5))).display_key
+        await as_user(db_session, cast.bot)
+        for expected in ("plan_changed", "Too many schedule requests"):
+            with pytest.raises(ToolError, match=expected):
+                await specivo_reschedule(issue_ref=lead_key, due_date="2026-12-07", dry_run=False, plan_token="stale")
+
     async def test_a_requested_issue_the_person_may_not_edit_is_refused(self, db_session, cast):
         other = await dated(db_session, cast, "Manufacture", dec(6), dec(9), project=cast.world.hidden)
         await as_user(db_session, cast.bot)

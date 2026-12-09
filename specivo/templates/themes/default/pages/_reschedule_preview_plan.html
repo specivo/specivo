@@ -1,10 +1,11 @@
 {# The plan of a date change, as the reschedule preview dialog shows it
    (pages/_reschedule_preview.html; rendered by /partials/scheduling/preview/).
 
-   Everything listed is an issue the reader may see: the service counts the
-   others in plan.hidden_blocked and leaves a hidden cause out of a move
-   (because_issue is null, and so is its delay), so no hidden key reaches
-   this HTML. Subjects are user text and are escaped like any other value.
+   Everything listed is an issue the reader may see, and nothing shown
+   depends on the dates or status of the others: a follower whose dates
+   depend on a hidden issue is listed under plan.may_move without dates,
+   and plan.hidden_affected (a flag, no count) says hidden issues follow.
+   Subjects are user text and are escaped like any other value.
 
    The root's data attributes drive the dialog's buttons: the plan token
    applies exactly this plan, "applicable" is false while anything blocks it,
@@ -50,6 +51,10 @@
       {{ _('Nothing will move: the change would have to move issues you cannot change.') }}
     {%- elif followers -%}
       {% set others = followers | length %}{% trans count=others %}This change also moves {{ count }} other issue.{% pluralize %}This change also moves {{ count }} other issues.{% endtrans %}
+    {%- elif plan.may_move -%}
+      {{ _('Other issues may move, depending on issues you cannot see.') }}
+    {%- elif plan.hidden_affected -%}
+      {{ _('No other issue you can see moves.') }}
     {%- else -%}
       {{ _('No other issue moves.') }}
     {%- endif -%}
@@ -98,21 +103,32 @@
   </div>
   {% endif %}
 
-  {% if plan.blocked or plan.hidden_blocked %}
+  {% if plan.may_move %}
+  <div class="sp-rsp-section" data-testid="reschedule-may-move">
+    <h3 class="sp-rsp-heading">{{ _('May move') }}</h3>
+    <p class="sp-rsp-note">{{ _('These issues depend on issues you cannot see, so their new dates are not shown.') }}</p>
+    <ul class="sp-rsp-list">
+      {% for m in plan.may_move %}
+      <li data-issue="{{ m.issue }}"><span class="sp-rsp-key">{{ m.issue }}</span> <span class="sp-rsp-subject">{{ m.subject }}</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if blocked %}
   <div class="sp-rsp-section sp-rsp-blocked" data-testid="reschedule-blocked">
     <h3 class="sp-rsp-heading">{{ _('Blocked') }}</h3>
-    {% if blocked %}
     <ul class="sp-rsp-list">
       {% for b in blocked %}
       <li data-issue="{{ b.issue }}"><span class="sp-rsp-key">{{ b.issue }}</span> <span class="sp-rsp-subject">{{ b.subject }}</span>
         <span class="sp-rsp-reason">{{ b.reason }}</span></li>
       {% endfor %}
     </ul>
-    {% endif %}
-    {% if plan.hidden_blocked %}
-    <p class="sp-rsp-hidden" data-testid="reschedule-hidden">{% set hidden = plan.hidden_blocked %}{% trans count=hidden %}{{ count }} issue you cannot see would stay in conflict.{% pluralize %}{{ count }} issues you cannot see would stay in conflict.{% endtrans %}</p>
-    {% endif %}
   </div>
+  {% endif %}
+
+  {% if plan.hidden_affected %}
+  <p class="sp-rsp-hidden" data-testid="reschedule-hidden">{{ _('Issues you cannot see follow this change. If one of them would have to move, nothing will be changed.') }}</p>
   {% endif %}
 
   {% if plan.conflicts_remaining %}

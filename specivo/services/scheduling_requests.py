@@ -18,13 +18,15 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import ConflictError, ValidationError
+from specivo.core.exceptions import AppError, ConflictError, ValidationError
 from specivo.core.i18n import gettext as _
+from specivo.core.rate_limit import RateLimiter
 from specivo.models.issue import Issue
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.schemas.scheduling import (
     BlockedIssueOut,
+    MaybeMoveOut,
     ScheduleChangeIn,
     ScheduleConflictOut,
     ScheduledMoveOut,
@@ -40,6 +42,29 @@ logger = logging.getLogger(__name__)
 def _out_of_calendar() -> ValidationError:
     """A plan that would move a date past the calendar (year 1 or 9999): refused, never a 500."""
     return ValidationError(_("The new dates would fall outside the calendar."), field="changes")
+
+
+# Per user, not per address: people behind one proxy must not share a budget. REST, the web
+# dialog and the MCP tool count against the same buckets, so switching surfaces buys nothing:
+# a refused apply tells whether a hidden issue would move (ADR 0004), so its pace is capped.
+PREVIEW_RATE_LIMIT = ("schedule_preview", 60, 60)
+APPLY_RATE_LIMIT = ("schedule_apply", 30, 60)
+
+
+async def spend(user: User, limit: tuple[str, int, int]) -> None:
+    """Count one call in *user*'s bucket of *limit* (key, calls, seconds); 429 ``rate_limit_exceeded`` when over.
+
+    For callers without a request (the MCP tool); the HTTP routes use ``enforce_rate_limit`` with the same
+    bucket so they also send the rate-limit headers.
+    """
+    allowed, _remaining, retry_after = await RateLimiter(*limit).check(str(user.id))
+    if not allowed:
+        raise AppError(
+            code="rate_limit_exceeded",
+            message=f"Too many schedule requests. Try again in {retry_after} second(s).",
+            status_code=429,
+            details={"retry_after": retry_after},
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,15 +153,17 @@ async def plan_out(session: AsyncSession, plan: Plan, *, applied: bool) -> Sched
             BlockedIssueOut(issue=b.issue_ref, subject=names.get(b.issue_id, ""), reason=b.reason, message=b.message)
             for b in plan.blocked
         ],
-        hidden_blocked=plan.hidden_blocked,
+        may_move=[MaybeMoveOut(issue=m.issue_ref, subject=names.get(m.issue_id, "")) for m in plan.may_move],
+        hidden_affected=plan.hidden_affected,
         conflicts_remaining=conflicts_out(plan.conflicts_remaining),
         plan_token=plan.plan_token,
     )
 
 
 def listed_ids(plan: Plan) -> set[int]:
-    """The ids of the issues *plan* lists by key: moves, derived parents and visible blocked issues."""
-    return {m.issue_id for m in (*plan.moves, *plan.derived)} | {b.issue_id for b in plan.blocked}
+    """The ids of the issues *plan* lists by key: moves, derived parents, may-move and visible blocked issues."""
+    moved = {m.issue_id for m in (*plan.moves, *plan.derived)}
+    return moved | {m.issue_id for m in plan.may_move} | {b.issue_id for b in plan.blocked}
 
 
 def conflicts_out(conflicts: Iterable[ScheduleConflict]) -> list[ScheduleConflictOut]:

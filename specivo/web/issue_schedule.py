@@ -5,8 +5,9 @@ The preview dialog (``pages/_reschedule_preview.html`` and
 ``/partials/scheduling/preview/`` for the plan of a date change and shows it
 as HTML rendered here. The plan comes from the same service as
 ``POST /api/v1/scheduling/preview/``, so it lists only issues the reader may
-see: a hidden issue is counted, never named, and a move whose cause is hidden
-shows no key and no delay.
+see and nothing that depends on the others: a follower whose dates depend on
+a hidden issue "may move" (no dates), and one line says hidden issues follow
+(no count).
 
 The conflict notice tells the reader of an issue page that the issue starts
 before a predecessor ends ("Starts before ACME-12 ends, 2 days short"); its
@@ -68,17 +69,18 @@ def plan_view(plan: SchedulePlanOut, requested: set[str]) -> dict[str, Any]:
     """What the dialog's plan template needs from *plan*, whose requested issues are *requested* (keys).
 
     ``followers`` are the moves of issues that were not requested (the
-    cascade). ``simple`` is true when the change moves nothing else and
-    nothing blocks it: the page then saves without showing the dialog.
+    cascade). ``simple`` is true when the change moves nothing else, nothing
+    blocks it and nothing hidden follows it: the page then saves without
+    showing the dialog.
     """
     followers = [m for m in plan.moves if m.issue not in requested]
-    blocked = bool(plan.blocked) or plan.hidden_blocked > 0
+    unsure = bool(plan.may_move) or plan.hidden_affected
     return {
         "plan": plan,
         "followers": followers,
         "blocked": [BlockedRow(b.issue, b.subject, _block_reason(b.reason, b.message)) for b in plan.blocked],
         "move_count": len(plan.moves),
-        "simple": not followers and not blocked,
+        "simple": not followers and not plan.blocked and not unsure,
     }
 
 

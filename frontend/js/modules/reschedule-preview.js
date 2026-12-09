@@ -37,7 +37,11 @@
    it names only issues the reader may see, escaped. Applying posts to
    /api/v1/scheduling/apply/ with the plan's token through spFetch (CSRF);
    "Dates changed meanwhile" (409 plan_changed) and a newly blocked cascade
-   (403 cascade_blocked) show a message and a fresh preview. */
+   (403 cascade_blocked) show a message and a fresh preview. A preview does
+   not tell whether an issue the reader cannot see would move (it only says
+   such issues follow), so an apply can be refused for one: Apply then stays
+   off for that same plan (its token) until the dialog is opened again or an
+   apply answers plan_changed, leaving "change only" and cancel. */
 import {apiErrorMessage} from '../lib/api-error';
 import {readI18n} from '../components/header-timer';
 import {REQUEST_EVENT, RESULT_EVENT} from '../lib/reschedule';
@@ -153,7 +157,8 @@ function createDialog(dialog) {
 
     function syncButtons() {
         var info = current && current.plan;
-        setOff(applyBtn, busy || !info || !info.applicable);
+        var refused = !!info && current.refusedToken === info.token;
+        setOff(applyBtn, busy || !info || !info.applicable || refused);
         applyBtn.textContent = info ? info.applyLabel : i18n.applyLabel;
         setOff(onlyBtn, busy);
         cancelBtns.forEach(function (b) { setOff(b, applying); });
@@ -274,8 +279,13 @@ function createDialog(dialog) {
         var err = res ? await readError(res, i18n.applyFailed) : {code: '', message: i18n.applyFailed};
         if (current !== req) return;
         if (err.code === STALE_ISSUE) { answer('changed'); return; }
-        if (err.code === 'plan_changed') { await preview(i18n.changed); return; }
-        if (err.code === 'cascade_blocked') { await preview(i18n.blocked); return; }
+        if (err.code === 'plan_changed') { req.refusedToken = null; await preview(i18n.changed); return; }
+        if (err.code === 'cascade_blocked') {
+            /* The same plan would be refused again: Apply stays off until the plan changes. */
+            req.refusedToken = req.plan ? req.plan.token : null;
+            await preview(i18n.blocked);
+            return;
+        }
         say(res && res.status === 429 ? i18n.rateLimited : err.message, 'alert');
         syncButtons();
         show();

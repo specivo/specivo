@@ -145,7 +145,7 @@ async def test_the_timeline_lists_no_dependency_with_a_hidden_end_and_no_hidden_
         assert all(m["ref"] != sc.key("c") for m in row["markers"]), row["ref"]
 
 
-async def test_a_plan_through_a_hidden_issue_counts_it_and_never_names_it(client: AsyncClient, sc: Scenario) -> None:
+async def test_a_plan_through_a_hidden_issue_flags_it_and_never_names_it(client: AsyncClient, sc: Scenario) -> None:
     payload = {"changes": [{"issue": sc.key("a"), "due_date": "2026-12-02"}], "mode": "push"}
     headers = surf.bearer(sc.priya)
 
@@ -153,17 +153,18 @@ async def test_a_plan_through_a_hidden_issue_counts_it_and_never_names_it(client
 
     assert preview.status_code == 200, preview.text
     plan = preview.json()
-    assert (plan["hidden_blocked"], plan["applicable"]) == (1, False)
+    # A flag that hidden issues follow; whether one moves shows only on apply.
+    assert (plan["hidden_affected"], plan["applicable"]) == (True, True)
     assert {m["issue"] for m in plan["moves"]} >= {sc.key("a"), sc.key("b")}
     assert sc.key("c") not in {m["issue"] for m in plan["moves"]}
     assert leaks(preview.text, sc) == []
-    # Applying is refused as a whole, with the same count and no name.
+    # Applying is refused as a whole, with a flag and no name.
     applied = await client.post(
         "/api/v1/scheduling/apply/", json={**payload, "plan_token": plan["plan_token"]}, headers=headers
     )
     assert applied.status_code == 403, applied.text
     (error,) = applied.json()["errors"]
-    assert (error["code"], error["details"]["hidden_blocked"]) == ("cascade_blocked", 1)
+    assert (error["code"], error["details"]["hidden_blocked"]) == ("cascade_blocked", True)
     assert leaks(applied.text, sc) == []
     # Nothing moved: a refused plan writes nothing, whoever reads next.
     assert (await surf.issue_api(client, sc.alex, sc))["a"] == BEFORE["a"]

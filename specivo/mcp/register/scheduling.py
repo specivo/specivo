@@ -53,14 +53,17 @@ async def specivo_reschedule(
 
     With dry_run=true nothing changes: the answer lists every move as
     ``ACME-14 2026-12-06..2026-12-10 -> 2026-12-09..2026-12-13 (follows ACME-12, delay 0): subject``,
-    the issues that block it (``blocked: ACME-15 (reason)``; issues you may
-    not see are only counted), the conflicts it leaves and a plan_token.
+    the issues that block it (``blocked: ACME-15 (reason)``), the conflicts
+    it leaves and a plan_token. Issues you may not see are never named: a
+    follower whose dates depend on one is a ``may move: ACME-16`` line
+    without dates, and a ``hidden:`` line says such issues follow.
     Call again with the same issue_ref, dates and mode, dry_run=false and
     that plan_token to apply exactly that plan. Each follower keeps its
     duration; closed issues do not move; parents follow their children.
 
-    All or nothing: while anything is blocked the apply is refused
-    (cascade_blocked) and nothing changes; use specivo_update_issue to change
+    All or nothing: while anything is blocked, or an issue you may not see
+    would have to move, the apply is refused (cascade_blocked) and nothing
+    changes; use specivo_update_issue to change
     only this issue. If the issues changed since the dry run the apply is
     refused (plan_changed): run the dry run again. Needs edit_issues on every
     issue that moves; an agent working for a person also needs that person
