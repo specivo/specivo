@@ -122,6 +122,7 @@ from specivo.conversations.services.passage_hooks import (
 )
 from specivo.conversations.services.passage_reads import (
     PassageRef,
+    conversations_spoken_in,
     last_passage_ms,
     mapped_external_ids,
     passage_by_number,
@@ -131,6 +132,7 @@ from specivo.conversations.services.passage_reads import (
     scan_texts,
     speakers_naming,
     texts_between,
+    user_speaker_counts,
 )
 from specivo.conversations.services.passage_revisions import RevisionReader
 from specivo.conversations.services.speaker_service import (
@@ -211,6 +213,7 @@ __all__ = [
     "TranscriptService",
     "TranscriptUpload",
     "can_see_redacted",
+    "conversations_spoken_in",
     "create",
     "delete_conversation",
     "drop_partition_month",
@@ -256,6 +259,7 @@ __all__ = [
     "sweep_orphans_batch",
     "texts_between",
     "transcript_has_links",
+    "user_speaker_counts",
     "EXCERPT_MAX_PARTS",
     "EXCERPT_TITLE_MAX",
     "EXCERPTS_GONE_BY_DELETE",

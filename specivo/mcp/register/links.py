@@ -22,10 +22,10 @@ from specivo.services.entity_link_refs import MAX_REF_CHARS
 
 
 @mcp.tool(
-    user_text=UserText.NAMES,
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_get_links"],
     summary=(
-        "Link graph around a ref: an issue (ACME-12), wiki page (wiki:ACME/slug), decision (decision:ACME/3), or hub"
+        "Link graph around a ref: issue (ACME-12), wiki:ACME/slug, decision:ACME/3, meeting:ACME/12, or hub"
         " (tag:ACME/x, version:ACME/1.2,"
         " sprint:, component:, user:login, concept:). Backlinks, links, relations, members; depth 1-2; to= finds a "
         "path; filter=; since/until/as_of; format='compact'."
@@ -50,8 +50,8 @@ async def specivo_get_links(  # noqa: PLR0913 - one parameter per tool argument
         str,
         Field(
             description=(
-                "An issue (ACME-12), a wiki page (wiki:ACME/<slug>), a decision (decision:ACME/<number>), or a "
-                "structured node: tag:ACME/<name>, "
+                "An issue (ACME-12), a wiki page (wiki:ACME/<slug>), a decision (decision:ACME/<number>), a "
+                "meeting (meeting:ACME/<number>), or a structured node: tag:ACME/<name>, "
                 "component:ACME/<value>, metadata:ACME/<key>/<value>, version:ACME/<name>, sprint:ACME/<name>, "
                 "user:<login>, or an extracted concept: concept:ACME/<name>."
             )
@@ -420,7 +420,8 @@ async def specivo_context_pack(
     """What to read before working on an issue, a wiki page or a decision, most useful first.
 
     Sections, in order: ``specs`` (wiki pages), ``decisions``, ``issues``,
-    ``passages`` (empty until meetings join the graph), ``glossary`` (concepts
+    ``passages`` (quotes of meetings that discussed it, for meetings you may
+    open: meeting, speaker, date, time and the excerpt), ``glossary`` (concepts
     the item mentions), ``people`` (assignee and the project's people edges)
     and, with an embedding model, ``suggested`` (similar items, not linked).
     Items come from the item's links (one hop; two over typed links,

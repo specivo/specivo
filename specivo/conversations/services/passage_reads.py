@@ -163,6 +163,62 @@ async def mapped_external_ids(session: AsyncSession, conversation_id: int) -> se
     return {eid for eid in rows if eid is not None}
 
 
+async def user_speaker_counts(
+    session: AsyncSession, kind: str, conversation_ids: Iterable[int]
+) -> list[tuple[int, int, int]]:
+    """``(conversation id, user id, live passages spoken)`` of the speakers mapped to a user; one query.
+
+    Only speakers mapped to a user (``speakers.user_id``) and only live
+    passages count; a speaker without a passage left is not listed.
+    """
+    ids = sorted(set(conversation_ids))
+    if not ids:
+        return []
+    rows = await session.execute(
+        select(Speaker.conversation_id, Speaker.user_id, func.count(Passage.id))
+        .join(
+            Passage,
+            (Passage.speaker_id == Speaker.id) & (Passage.conversation_id == Speaker.conversation_id),
+        )
+        .where(
+            Passage.kind == kind,
+            Passage.state == STATE_LIVE,
+            Speaker.conversation_id.in_(ids),
+            Speaker.user_id.is_not(None),
+        )
+        .group_by(Speaker.conversation_id, Speaker.user_id)
+        .order_by(Speaker.conversation_id, Speaker.user_id)
+    )
+    return [(int(cid), int(uid), int(n)) for cid, uid, n in rows.all() if uid is not None]
+
+
+async def conversations_spoken_in(session: AsyncSession, kind: str, user_ids: Iterable[int]) -> dict[int, set[int]]:
+    """The conversations of *kind* in which each of *user_ids* speaks at least one live passage; one query."""
+    ids = sorted(set(user_ids))
+    if not ids:
+        return {}
+    rows = await session.execute(
+        select(Speaker.user_id, Speaker.conversation_id)
+        .where(
+            Speaker.user_id.in_(ids),
+            exists(
+                select(Passage.id).where(
+                    Passage.kind == kind,
+                    Passage.state == STATE_LIVE,
+                    Passage.speaker_id == Speaker.id,
+                    Passage.conversation_id == Speaker.conversation_id,
+                )
+            ),
+        )
+        .distinct()
+    )
+    out: dict[int, set[int]] = {}
+    for user_id, conversation_id in rows.all():
+        if user_id is not None:
+            out.setdefault(int(user_id), set()).add(int(conversation_id))
+    return out
+
+
 def speakers_naming(external_participant_id: Any, conversation_ids: Select[Any]) -> ColumnElement[bool]:
     """True where a speaker of one of *conversation_ids* (a core select of ids) is mapped to that person.
 

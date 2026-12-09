@@ -33,12 +33,13 @@ async def get_context_pack(
 ) -> ContextPackOut:
     """What to read before working on an item, most useful first, cut to a token budget.
 
-    Sections ``specs`` (wiki pages), ``decisions``, ``issues``, ``passages`` (empty until meetings join the
-    graph), ``glossary`` (concepts the item mentions), ``people`` and, with a default embedding model,
-    ``suggested`` (similar items, not linked). Each item says why it is there (``why``), its provenance, an
-    excerpt and what it costs (``tokens``); ``omitted`` counts what the budget left out per section. Only
-    what you may see is used, in any section, excerpt or count. 404 for a ref you may not open, exactly like a
-    missing one; 422 for a budget outside 500 to 20,000, an unknown section or a malformed ref.
+    Sections ``specs`` (wiki pages), ``decisions``, ``issues``, ``passages`` (quotes of the meetings that
+    discussed the item, for meetings you may open), ``glossary`` (concepts the item mentions), ``people`` and,
+    with a default embedding model, ``suggested`` (similar items, not linked). Each item says why it is there
+    (``why``), its provenance, an excerpt and what it costs (``tokens``); ``omitted`` counts what the budget
+    left out per section. Only what you may see is used, in any section, excerpt or count. 404 for a ref you
+    may not open, exactly like a missing one; 422 for a budget outside 500 to 20,000, an unknown section or a
+    malformed ref.
     ``as_of`` reads the graph as it was then (no suggestions); ``since`` / ``until`` keep the links made
     in that period.
     """

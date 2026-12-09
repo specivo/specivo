@@ -1,11 +1,14 @@
 """The provenance of each edge a link graph read returns: its id, where it came from, and who confirmed it.
 
 Every edge with a row of its own (a stored link in ``entity_links``, a
-relation, a concept mention, a decision's link or its source) gets an ``id``
-(``link:12``, ``relation:7``, ``mention:31``, ``decision_link:4``,
-``decided_in:9``) and ``provenance``; edges read live without a row (parent and
-child, a decision superseding another, attachments, commits, hubs,
-suggestions) carry neither. Only links, relations and mentions can be
+relation, a concept mention, a decision's link or its source, a meeting's
+link or a passage link) gets an ``id`` (``link:12``, ``relation:7``,
+``mention:31``, ``decision_link:4``, ``decided_in:9``, ``meeting_link:3``,
+``passage_link:5``) and ``provenance``; edges read live without a row
+(parent and child, a decision superseding another, a meeting's version or
+sprint, attachments, commits, hubs, suggestions) carry neither. People on the
+edges of a read that holds a meeting's link are named only when the reader,
+and the person an agent acts for, may both list them (the meetings' rule). Only links, relations and mentions can be
 reviewed (``link_review``): a decision's links belong to the decision log. :func:`fill`
 does it for all the edges of a read in a few batched queries, after the reader
 has decided what may be seen.
@@ -52,6 +55,8 @@ from specivo.models.decision import Decision, DecisionLink
 from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
+from specivo.models.meeting import MeetingLink
+from specivo.models.passage_link import PassageLink
 from specivo.models.provenance import (
     ORIGIN_AGENT,
     ORIGIN_IMPORT,
@@ -80,12 +85,16 @@ EDGE_PREFIX_RELATION = "relation"
 EDGE_PREFIX_MENTION = "mention"
 EDGE_PREFIX_DECISION_LINK = "decision_link"
 EDGE_PREFIX_DECIDED_IN = "decided_in"
+EDGE_PREFIX_MEETING_LINK = "meeting_link"
+EDGE_PREFIX_PASSAGE_LINK = "passage_link"
 _PREFIX_OF_IDENTITY = {
     "text": EDGE_PREFIX_LINK,
     "relation": EDGE_PREFIX_RELATION,
     "mentions": EDGE_PREFIX_MENTION,
     "decision_link": EDGE_PREFIX_DECISION_LINK,
     "decided_in": EDGE_PREFIX_DECIDED_IN,
+    "meeting_link": EDGE_PREFIX_MEETING_LINK,
+    "passage_link": EDGE_PREFIX_PASSAGE_LINK,
 }
 #: The table of each edge prefix that can be reviewed (confirmed or rejected).
 MODEL_OF_PREFIX: dict[str, Any] = {
@@ -98,7 +107,11 @@ _PROVENANCE_MODEL_OF_PREFIX: dict[str, Any] = {
     **MODEL_OF_PREFIX,
     EDGE_PREFIX_DECISION_LINK: DecisionLink,
     EDGE_PREFIX_DECIDED_IN: Decision,
+    EDGE_PREFIX_MEETING_LINK: MeetingLink,
+    EDGE_PREFIX_PASSAGE_LINK: PassageLink,
 }
+#: The rows of a meeting: their people are named by the meetings' rule (``listable_by_viewers``).
+_MEETING_ROWS = (MeetingLink, PassageLink)
 
 #: Confirmation states that count as confirmed for ``filter={"confirmed": ...}`` (see :func:`matches_confirmed`).
 CONFIRMED_PERSON = "person"
@@ -112,7 +125,7 @@ UNKNOWN_PERSON = "unknown"
 
 
 def edge_id(identity: tuple[Any, ...] | None) -> str | None:
-    """``link:12``, ``relation:7``, ``mention:31``, ``decision_link:4`` or ``decided_in:9``; None without a row."""
+    """``link:12``, ``relation:7``, ``mention:31``, ``decision_link:4``, ``passage_link:5``...; None without a row."""
     if not identity or len(identity) != 2:
         return None
     prefix = _PREFIX_OF_IDENTITY.get(identity[0])
@@ -242,6 +255,14 @@ async def _visible_logins(session: AsyncSession, reader: User, ids: Iterable[int
     return {row_id: login for row_id, login in await session.execute(stmt) if login}
 
 
+async def _logins_for_meetings(session: AsyncSession, reader: User, ids: Iterable[int | None]) -> dict[int, str]:
+    """``{id: login}`` of the users among *ids* that *reader* and the person an agent acts for may both list."""
+    from specivo.services.meeting_participants import listable_by_viewers
+
+    listed = await listable_by_viewers(session, reader, {i for i in ids if i is not None})
+    return {user_id: user.login for user_id, user in listed.items() if user.login}
+
+
 async def _text_authors(session: AsyncSession, links: list[EntityLink]) -> dict[int, int]:
     """The author of each text link's text (by link id): the comment's, the issue's, or the page's latest version's."""
     sources = (
@@ -322,9 +343,12 @@ class _Names:
             session, [r for r in rows if isinstance(r, EntityLink) and r.origin == ORIGIN_TEXT]
         )
         user_ids = set(names.text_authors.values())
+        meeting_ids: set[int] = set()
         for row in rows:
-            user_ids.update(_people_of(row))
-        names.logins = await _visible_logins(session, reader, user_ids)
+            (meeting_ids if isinstance(row, _MEETING_ROWS) else user_ids).update(_people_of(row))
+        names.logins = await _visible_logins(session, reader, user_ids - meeting_ids)
+        # A person on a meeting's row is named by the meetings' rule, whatever else the read holds.
+        names.logins |= await _logins_for_meetings(session, reader, meeting_ids)
         names.keys = await _key_labels(session, reader, {r.created_via_api_key_id for r in rows})
         names.clients = await _lookup(
             session, AgentSession.id, AgentSession.client_name, {r.created_agent_session_id for r in rows}

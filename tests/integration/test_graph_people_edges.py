@@ -141,14 +141,15 @@ async def test_with_the_setting_empty_only_the_assignee_is_ever_named(db_session
     assert answer.kinds == ["assigned_to"]
 
 
-async def test_meeting_speaker_alone_switches_nothing_on(db_session, world):
+async def test_meeting_speaker_alone_names_no_author_of_an_issue(db_session, world):
+    """Speakers are named from meetings only: an issue no meeting discussed gets no people from it."""
     db = db_session
     alex = await _person(db, world, "gpe_alex")
     target = await _authored(db, world, alex, "Speaker only")
     await _enable(db, world.home, "meeting_speaker")
     assert _people(await _read(db, alex, target)) == {}
-    with pytest.raises(AppError):
-        await who_knows(db, alex, world.home, ref=target.display_key, include_assignee=False)
+    answer = await who_knows(db, alex, world.home, ref=target.display_key, include_assignee=False)
+    assert answer.people == [] and answer.kinds == ["spoke_in"]
 
 
 # -- edges from an item ---------------------------------------------------------------

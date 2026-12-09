@@ -10,16 +10,19 @@ title and status). Three edge kinds reach it, all drawn **from** the decision:
   ``relates``). Id ``decision_link:<row id>``, provenance from that row.
 - ``decided_in``: from the decision to where it was decided: its source issue
   or page, or, for a comment, the comment's issue or page with ``via`` naming
-  the comment. Id ``decided_in:<decision id>``, provenance from the decision
-  row (whoever recorded the decision also named its source).
+  the comment, or its source meeting (only for a reader who may open it;
+  with an excerpt source, the edge cites it like a passage link:
+  ``anchor``, ``excerpt`` and ``quote``, ``entity_link_meetings``). Id
+  ``decided_in:<decision id>``, provenance from the decision row (whoever
+  recorded the decision also named its source).
 - ``supersedes``: from the newer decision to the one it superseded. Read live
   from ``decisions.superseded_by_id``, like a parent link: no id, no
   provenance.
 
 Directions
 ----------
-An issue or a page reads its decision edges whatever the direction, as it
-reads its relations: they belong to both ends. A decision reads its links,
+An issue, a page or a meeting reads its decision edges whatever the
+direction, as an issue reads its relations: they belong to both ends. A decision reads its links,
 its source and the decisions it superseded going ``out``, and the decision
 that superseded it coming ``in``.
 
@@ -28,7 +31,8 @@ Visibility before every limit
 Each read is one query per kind for the whole frontier, and each query keeps
 in SQL, before its ``LIMIT``, only what the reader may see: decisions of
 projects whose decisions the reader may read (``decision_access``: view
-issues or read the wiki there), issues the reader may see
+issues or read the wiki there), meetings the reader may open
+(``meeting_visibility``), issues the reader may see
 (``IssueService.visible_issues_clause``), live pages of wikis the reader may
 read, and, for anyone but an administrator, no private comment. A hidden
 decision, source or target therefore takes no place under the cap, exactly
@@ -56,12 +60,13 @@ from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services.entity_link_model import NodeKey, _RawEdge
-from specivo.services.entity_link_types import DECISION, ISSUE, WIKI_PAGE
+from specivo.services.entity_link_types import DECISION, ISSUE, MEETING, WIKI_PAGE
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
 
     from specivo.core.time_window import TimeWindow
+    from specivo.services.entity_link_meetings import MeetingEdges
     from specivo.services.entity_link_nodes import HubReader
 
 KIND_DECISION_LINK = "decision_link"
@@ -77,16 +82,17 @@ IDENTITY_SUPERSEDES = "supersedes"
 
 @dataclass(frozen=True, slots=True)
 class _Frontier:
-    """What one read starts from: issues and pages (either direction), decisions read out of and into."""
+    """What one read starts from: issues, pages and meetings (either direction), decisions read out of and into."""
 
     issues: set[int] = field(default_factory=set)
     pages: set[int] = field(default_factory=set)
     out: set[int] = field(default_factory=set)
     into: set[int] = field(default_factory=set)
+    meetings: set[int] = field(default_factory=set)
 
     @classmethod
     def of(cls, nodes: Iterable[NodeKey], direction: str) -> _Frontier:
-        by_type: dict[str, set[int]] = {ISSUE: set(), WIKI_PAGE: set(), DECISION: set()}
+        by_type: dict[str, set[int]] = {ISSUE: set(), WIKI_PAGE: set(), DECISION: set(), MEETING: set()}
         for node_type, node_id in nodes:
             if node_type in by_type:
                 by_type[node_type].add(node_id)
@@ -96,12 +102,15 @@ class _Frontier:
             by_type[WIKI_PAGE],
             decisions if direction in ("out", "both") else set(),
             decisions if direction in ("in", "both") else set(),
+            by_type[MEETING],
         )
 
     def reads(self, kind: str) -> bool:
         """Whether a read of *kind* can find anything: ``supersedes`` joins decisions only."""
         if kind == KIND_SUPERSEDES:
             return bool(self.out or self.into)
+        if kind == KIND_DECIDED_IN:
+            return bool(self.issues or self.pages or self.out or self.meetings)
         return bool(self.issues or self.pages or self.out)
 
 
@@ -118,6 +127,7 @@ class DecisionEdges:
         self._loaded = False
         self._decision_projects: set[int] = set()
         self._wiki_projects: set[int] = set()
+        self.meeting_edges: MeetingEdges | None = None
 
     async def _load(self) -> None:
         if self._loaded:
@@ -153,6 +163,11 @@ class DecisionEdges:
         )
         clause: ColumnElement[bool] = page_id.in_(live)
         return clause
+
+    async def item_clause(self, issue_id: Any, page_id: Any) -> ColumnElement[bool]:
+        """An issue or live page end the reader may see, for another batched reader (the meetings')."""
+        await self._load()
+        return await self._item_ok(issue_id, page_id)
 
     async def _item_ok(self, issue_id: Any, page_id: Any) -> ColumnElement[bool]:
         """An issue or page end the reader may see (exactly one of the two columns is set)."""
@@ -247,8 +262,17 @@ class DecisionEdges:
         note = aliased(Journal)
         source_issue = func.coalesce(Decision.source_issue_id, note.issue_id)
         source_page = func.coalesce(Decision.source_wiki_page_id, note.wiki_page_id)
+        meeting = Decision.source_meeting_id
         stmt = (
-            select(Decision.id, source_issue, source_page, Decision.source_journal_id, Decision.created_at)
+            select(
+                Decision.id,
+                source_issue,
+                source_page,
+                meeting,
+                Decision.source_excerpt_id,
+                Decision.source_journal_id,
+                Decision.created_at,
+            )
             .outerjoin(note, note.id == Decision.source_journal_id)
             .where(
                 # Each column on its own, so the indexes serve the frontier; the coalesced ends are checked below.
@@ -257,10 +281,14 @@ class DecisionEdges:
                     note.issue_id.in_(ends.issues),
                     Decision.source_wiki_page_id.in_(ends.pages),
                     note.wiki_page_id.in_(ends.pages),
+                    meeting.in_(ends.meetings),
                     Decision.id.in_(ends.out),
                 ),
                 self._decision_ok(Decision.project_id),
-                await self._item_ok(source_issue, source_page),
+                or_(
+                    await self._item_ok(source_issue, source_page),
+                    meeting.is_not(None) & await self._meetings().visible_meeting(meeting),
+                ),
                 self._note_ok(note),
                 window.clause(Decision.created_at),
             )
@@ -271,15 +299,26 @@ class DecisionEdges:
         edges = [
             _RawEdge(
                 (DECISION, decision_id),
-                (ISSUE, item_issue) if item_issue is not None else (WIKI_PAGE, item_page),
+                _source_node(item_issue, item_page, meeting_id),
                 KIND_DECIDED_IN,
                 via_journal_id=journal_id,
                 identity=(IDENTITY_DECIDED_IN, decision_id),
                 at=created_at,
+                excerpt_id=excerpt_id if meeting_id is not None else None,
             )
-            for decision_id, item_issue, item_page, journal_id, created_at in rows
+            for decision_id, item_issue, item_page, meeting_id, excerpt_id, journal_id, created_at in rows
         ]
-        return edges, len(rows) >= limit
+        from specivo.services.entity_link_meetings import cite_excerpts
+
+        return await cite_excerpts(self.hubs.session, edges), len(rows) >= limit
+
+    def _meetings(self) -> MeetingEdges:
+        """The reader's meeting rule (``entity_link_meetings``), made on first use."""
+        if self.meeting_edges is None:
+            from specivo.services.entity_link_meetings import MeetingEdges
+
+            self.meeting_edges = MeetingEdges(self)
+        return self.meeting_edges
 
     async def _supersessions(self, ends: _Frontier, window: TimeWindow, limit: int) -> tuple[list[_RawEdge], bool]:
         newer = aliased(Decision)
@@ -307,6 +346,15 @@ class DecisionEdges:
             for old_id, newer_id, created_at in rows
         ]
         return edges, len(rows) >= limit
+
+
+def _source_node(issue_id: int | None, page_id: int | None, meeting_id: int | None) -> NodeKey:
+    """Where a decision was decided: its issue (or comment's issue), page (or comment's page), or meeting."""
+    if issue_id is not None:
+        return (ISSUE, issue_id)
+    if page_id is not None:
+        return (WIKI_PAGE, page_id)
+    return (MEETING, meeting_id)
 
 
 async def frontier_decision_edges(

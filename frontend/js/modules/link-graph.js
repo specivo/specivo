@@ -45,6 +45,8 @@ const LIMITS = { item: 100, project: 200 };
 const HUB_LIMIT = 50;
 const HUB_TYPES = new Set(['tag', 'component', 'metadata', 'version', 'sprint', 'user', 'concept']);
 const THEME_ATTRS = ['class', 'style', 'data-theme', 'data-bs-theme'];
+/** Node shapes other than the circle: hubs are diamonds, meetings rounded squares. */
+const SYMBOLS = { hub: 'diamond', meeting: 'roundRect' };
 /** Edge kinds drawn without an arrow: they say "these two belong together", not "this points at that". */
 const UNDIRECTED = new Set(['similar']);
 
@@ -58,7 +60,7 @@ let themeWatchers = false;
 
 /** The category of a node: its colour and legend entry. */
 export function nodeCategory(type) {
-    if (['issue', 'wiki_page', 'attachment', 'decision', 'broken'].includes(type)) return type;
+    if (['issue', 'wiki_page', 'attachment', 'decision', 'meeting', 'broken'].includes(type)) return type;
     if (type === 'commit' || type === 'pull_request') return 'development';
     if (HUB_TYPES.has(type)) return 'hub';
     return 'development';
@@ -295,6 +297,7 @@ export function readTheme(el) {
             development: cssVar(style, '--sp-graph-development', '#7C3AED'),
             attachment: cssVar(style, '--sp-graph-attachment', '#0891B2'),
             decision: cssVar(style, '--sp-graph-decision', '#DB2777'),
+            meeting: cssVar(style, '--sp-graph-meeting', '#0D9488'),
             hub: cssVar(style, '--sp-graph-hub', '#c49a3c'),
             broken: cssVar(style, '--sp-graph-broken', '#DC2626'),
         },
@@ -381,7 +384,7 @@ export function buildOption(state, theme, width) {
         nodes.push({
             id: node.ref,
             name: node.ref,
-            symbol: hub ? 'diamond' : 'circle',
+            symbol: SYMBOLS[category] || 'circle',
             symbolSize: narrow ? Math.max(6, size * 0.8) : size,
             itemStyle: {
                 color: theme.colors[category] || theme.colors.development,

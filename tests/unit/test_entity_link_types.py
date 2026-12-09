@@ -28,8 +28,8 @@ def test_registry_holds_every_item_type_once_and_no_hub():
     assert list(ITEM_TYPES) == [ISSUE, WIKI_PAGE, ATTACHMENT, COMMIT, PULL_REQUEST, MEETING, DECISION]
     assert all(handler.name == name for name, handler in ITEM_TYPES.items())
     assert not set(ITEM_TYPES) & HUB_TYPES
-    assert EXPANDING_TYPES == {ISSUE, WIKI_PAGE, DECISION}
-    assert [name for name, handler in ITEM_TYPES.items() if handler.rootable] == [ISSUE, WIKI_PAGE, DECISION]
+    assert EXPANDING_TYPES == {ISSUE, WIKI_PAGE, MEETING, DECISION}
+    assert [name for name, handler in ITEM_TYPES.items() if handler.rootable] == [ISSUE, WIKI_PAGE, MEETING, DECISION]
 
 
 def test_unknown_type_is_a_not_found_error():

@@ -13,11 +13,12 @@ Setting value       Edge kind        From       Read from
 ``commenter``       ``commented``    issue      ``journals`` with notes the reader may read
 ``wiki_editor``     ``edited``       wiki page  ``wiki_contents.author_id`` (every version)
 ``time_logger``     ``logged_time``  issue      ``time_entries`` the reader may read
-``meeting_speaker`` (none yet)       meeting    accepted and ignored until meetings join the graph
+``meeting_speaker`` ``spoke_in``     meeting    ``speakers.user_id`` of meetings the reader may open
 ==================  ===============  =========  =========================================
 
 Each edge points from the item at the ``user`` hub; its ``at`` is the newest
-contribution it counts. With a time window only the contributions inside it
+contribution it counts (for ``spoke_in``, the meeting's start;
+``entity_link_speakers``, which also says who may see it). With a time window only the contributions inside it
 count (with ``as_of``, those made by then), so the count, ``at`` and whether
 the edge exists at all follow the window.
 
@@ -53,6 +54,7 @@ from specivo.models.time_entry import TimeEntry
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.services.entity_link_model import LinkNode, NodeKey, _RawEdge
+from specivo.services.entity_link_speakers import KIND_SPOKE_IN, SpeakerReader
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
@@ -74,18 +76,22 @@ KIND_AUTHORED = "authored"
 KIND_COMMENTED = "commented"
 KIND_EDITED = "edited"
 KIND_LOGGED_TIME = "logged_time"
-#: Setting value -> the edge kind it switches on (``meeting_speaker`` has none yet).
+#: Setting value -> the edge kind it switches on.
 KIND_OF_VALUE: dict[str, str] = {
     AUTHOR: KIND_AUTHORED,
     COMMENTER: KIND_COMMENTED,
     WIKI_EDITOR: KIND_EDITED,
     TIME_LOGGER: KIND_LOGGED_TIME,
+    MEETING_SPEAKER: KIND_SPOKE_IN,
 }
 VALUE_OF_KIND = {kind: value for value, kind in KIND_OF_VALUE.items()}
 PEOPLE_KINDS = frozenset(KIND_OF_VALUE.values())
+#: The kinds read from core tables in one statement each (``spoke_in`` is ``entity_link_speakers``).
+_ROW_KINDS = PEOPLE_KINDS - {KIND_SPOKE_IN}
 
 _ISSUE = "issue"
 _WIKI_PAGE = "wiki_page"
+_MEETING = "meeting"
 _USER = "user"
 #: The item type each kind's edges start from.
 ITEM_TYPE_OF_KIND = {
@@ -93,6 +99,7 @@ ITEM_TYPE_OF_KIND = {
     KIND_COMMENTED: _ISSUE,
     KIND_EDITED: _WIKI_PAGE,
     KIND_LOGGED_TIME: _ISSUE,
+    KIND_SPOKE_IN: _MEETING,
 }
 
 
@@ -105,8 +112,8 @@ def people_edge_values(settings: dict[str, Any] | None) -> tuple[str, ...]:
 
 
 def people_edge_kinds(settings: dict[str, Any] | None) -> frozenset[str]:
-    """The edge kinds a project with these *settings* shows (``meeting_speaker`` adds none yet)."""
-    return frozenset(KIND_OF_VALUE[v] for v in people_edge_values(settings) if v in KIND_OF_VALUE)
+    """The edge kinds a project with these *settings* shows."""
+    return frozenset(KIND_OF_VALUE[v] for v in people_edge_values(settings))
 
 
 def shows_people(user: User) -> bool:
@@ -140,7 +147,7 @@ async def describe_people(session: AsyncSession, person_ids: Iterable[int]) -> d
 async def frontier_people_edges(
     hubs: HubReader, nodes: Iterable[NodeKey], direction: str, kinds: frozenset[str], cap: int
 ) -> list[_RawEdge]:
-    """The people edges of the issues and wiki pages among *nodes*, one query per kind for all of them.
+    """The people edges of the issues, wiki pages and meetings among *nodes*, one query per kind for all of them.
 
     People edges point out of an item, so a read of ``direction="in"`` has none.
     """
@@ -149,7 +156,8 @@ async def frontier_people_edges(
     nodes = list(nodes)
     issues = {node[1] for node in nodes if node[0] == _ISSUE}
     pages = {node[1] for node in nodes if node[0] == _WIKI_PAGE}
-    edges, hit = await hubs.people.item_edges(issues, pages, kinds, cap)
+    meetings = {node[1] for node in nodes if node[0] == _MEETING}
+    edges, hit = await hubs.people.item_edges(issues, pages, kinds, cap, meetings=meetings)
     hubs.capped = hubs.capped or hit
     return edges
 
@@ -236,10 +244,11 @@ class PeopleReader:
         self._private_notes: list[int] | None = None
         self._entries_loaded = False
         self._entries: ColumnElement[bool] | None = None
+        self.speakers = SpeakerReader(self)
 
     # -- what the reader may count ----------------------------------------------
 
-    async def _enabled_projects(self, kind: str) -> list[int]:
+    async def enabled_projects(self, kind: str) -> list[int]:
         """The projects that switched *kind* on, read once per reader.
 
         Logged time counts only where the time tracking module is on too.
@@ -262,7 +271,7 @@ class PeopleReader:
         if self._private_notes is None:
             from specivo.services.permission_service import Permission, projects_granting
 
-            ids = await self._enabled_projects(KIND_COMMENTED)
+            ids = await self.enabled_projects(KIND_COMMENTED)
             projects = list((await self.session.execute(select(Project).where(Project.id.in_(ids)))).scalars())
             granted = await projects_granting(self.session, self.user, projects, Permission.VIEW_PRIVATE_NOTES)
             self._private_notes = sorted(granted)
@@ -284,7 +293,7 @@ class PeopleReader:
     async def contributions(self, kind: str) -> _Rows:
         """The contributions of *kind* the reader may count, inside the read's window, in enabled projects."""
         stmt = _base(kind).where(
-            _PROJECT_COLUMN[kind].in_(await self._enabled_projects(kind)),
+            _PROJECT_COLUMN[kind].in_(await self.enabled_projects(kind)),
             self.hubs.window.clause(_AT_COLUMN[kind]),
             _PERSON_COLUMN[kind].not_in(select(User.id).where(User.is_anonymous.is_(True))),
         )
@@ -301,15 +310,21 @@ class PeopleReader:
         if ITEM_TYPE_OF_KIND[kind] == _ISSUE:
             clause = await self.hubs.issue_clause()
             return true() if clause is None else rows.c.item.in_(select(Issue.id).where(clause))
-        readable = await self.hubs.wikis_readable(set(await self._enabled_projects(kind)))
+        readable = await self.hubs.wikis_readable(set(await self.enabled_projects(kind)))
         return rows.c.project.in_(sorted(readable)) if readable else false()
 
     # -- reads ----------------------------------------------------------------------
 
     async def item_edges(
-        self, issues: set[int], pages: set[int], kinds: Iterable[str], limit: int
+        self,
+        issues: set[int],
+        pages: set[int],
+        kinds: Iterable[str],
+        limit: int,
+        *,
+        meetings: Iterable[int] = (),
     ) -> tuple[list[_RawEdge], bool]:
-        """The people edges of many issues and pages (the reader filters the items), one query per kind.
+        """The people edges of many issues, pages and meetings (the reader filters the items), one read per kind.
 
         At most *limit* people per item and kind, those with the most
         contributions first. Returns the edges and whether an item had more.
@@ -318,40 +333,45 @@ class PeopleReader:
             return [], False
         edges: list[_RawEdge] = []
         hit = False
-        for kind in sorted(set(kinds) & PEOPLE_KINDS):
-            item_type = ITEM_TYPE_OF_KIND[kind]
-            ids = issues if item_type == _ISSUE else pages
-            if not ids:
-                continue
-            rows = (await self.contributions(kind)).subquery()
-            count = func.count()
-            grouped = (
-                select(
-                    rows.c.item,
-                    rows.c.person,
-                    count.label("n"),
-                    func.max(rows.c.at).label("at"),
-                    func.row_number()
-                    .over(partition_by=rows.c.item, order_by=(count.desc(), rows.c.person))
-                    .label("rank"),
-                )
-                .where(rows.c.item.in_(ids), await self._items_visible(kind, rows))
-                .group_by(rows.c.item, rows.c.person)
-                .subquery()
+        meeting_ids = set(meetings)
+        if KIND_SPOKE_IN in kinds and meeting_ids:
+            edges, hit = await self.speakers.item_edges(meeting_ids, limit)
+        for kind in sorted(set(kinds) & _ROW_KINDS):
+            ids = issues if ITEM_TYPE_OF_KIND[kind] == _ISSUE else pages
+            if ids:
+                found, kind_hit = await self._kind_edges(kind, ids, limit)
+                edges.extend(found)
+                hit = hit or kind_hit
+        return edges, hit
+
+    async def _kind_edges(self, kind: str, ids: set[int], limit: int) -> tuple[list[_RawEdge], bool]:
+        """The people edges of one *kind* from the items *ids*: at most *limit* per item, most contributions first."""
+        item_type = ITEM_TYPE_OF_KIND[kind]
+        rows = (await self.contributions(kind)).subquery()
+        count = func.count()
+        grouped = (
+            select(
+                rows.c.item,
+                rows.c.person,
+                count.label("n"),
+                func.max(rows.c.at).label("at"),
+                func.row_number().over(partition_by=rows.c.item, order_by=(count.desc(), rows.c.person)).label("rank"),
             )
-            found = (
-                await self.session.execute(
-                    select(grouped.c.item, grouped.c.person, grouped.c.n, grouped.c.at, grouped.c.rank)
-                    .where(grouped.c.rank <= limit + 1)
-                    .order_by(grouped.c.item, grouped.c.rank)
-                )
-            ).all()
-            hit = hit or any(rank > limit for *_rest, rank in found)
-            edges.extend(
-                people_edge(kind, (item_type, item), person, n, at)
-                for item, person, n, at, rank in found
-                if rank <= limit
+            .where(rows.c.item.in_(ids), await self._items_visible(kind, rows))
+            .group_by(rows.c.item, rows.c.person)
+            .subquery()
+        )
+        found = (
+            await self.session.execute(
+                select(grouped.c.item, grouped.c.person, grouped.c.n, grouped.c.at, grouped.c.rank)
+                .where(grouped.c.rank <= limit + 1)
+                .order_by(grouped.c.item, grouped.c.rank)
             )
+        ).all()
+        hit = any(rank > limit for *_rest, rank in found)
+        edges = [
+            people_edge(kind, (item_type, item), person, n, at) for item, person, n, at, rank in found if rank <= limit
+        ]
         return edges, hit
 
     async def member_edges(self, person_id: int, kinds: Iterable[str], cap: int) -> list[_RawEdge]:
@@ -359,7 +379,9 @@ class PeopleReader:
         if not shows_people(self.user):
             return []
         edges: list[_RawEdge] = []
-        for kind in sorted(set(kinds) & PEOPLE_KINDS):
+        if KIND_SPOKE_IN in kinds:
+            edges.extend(await self.speakers.member_edges(person_id, cap))
+        for kind in sorted(set(kinds) & _ROW_KINDS):
             rows = (await self.contributions(kind)).subquery()
             found = (
                 await self.session.execute(
@@ -384,8 +406,11 @@ class PeopleReader:
         counts = dict.fromkeys(ids, 0)
         if not ids or not shows_people(self.user):
             return counts
+        if KIND_SPOKE_IN in kinds:
+            # Meetings are items of their own type: their count adds to the union's.
+            counts.update(await self.speakers.degrees(ids))
         parts: list[Any] = []
-        for kind in sorted(set(kinds) & PEOPLE_KINDS):
+        for kind in sorted(set(kinds) & _ROW_KINDS):
             rows = (await self.contributions(kind)).subquery()
             parts.append(
                 select(
@@ -407,5 +432,5 @@ class PeopleReader:
         for person, count in await self.session.execute(
             select(joined.c.person, func.count()).group_by(joined.c.person)
         ):
-            counts[person] = count
+            counts[person] += count
         return counts

@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import ValidationError
 from specivo.core.time_window import SINCE, TimeWindow, parse_time_bound, parse_window
 from specivo.mcp.tools._common import _link_svc, _log_tool
-from specivo.mcp.untrusted import one_line, one_line_strings
+from specivo.mcp.untrusted import content_block, one_line, one_line_strings
 from specivo.models.user import User
 from specivo.services.security_audit_service import AuditEvent
 
@@ -36,7 +36,8 @@ def _capped(label: str, items: list[str]) -> list[str]:
 
 
 async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) -> list[str]:
-    """``Links to:``, ``Linked from:``, ``Related:``, ``Broken links:``, ``Decisions:`` and ``Possibly related:``.
+    """``Links to:``, ``Linked from:``, ``Related:``, ``Broken links:``, ``Decisions:``, ``Meetings:`` (with
+    their quotes in a content block) and ``Possibly related:``.
 
     Text links, typed links and relations only (parent, children, commits and
     pull requests have lines of their own), filtered for *user* like
@@ -88,8 +89,43 @@ async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) 
     lines = _capped("Links to", links_to) + _capped("Linked from", linked_from)
     lines += _capped("Related", related) + _capped("Broken links", broken)
     lines += _decision_lines(graph)
+    lines += await meeting_lines(session, user, root)
     lines += await _suggestion_lines(session, user, root)
     return lines
+
+
+#: Quotes the ``Meetings:`` line of an issue or page shows at most (each cut like the graph's quotes).
+MEETING_QUOTES_SHOWN = 5
+
+
+async def meeting_lines(session: AsyncSession, user: User, root: tuple[str, int]) -> list[str]:
+    """``Meetings:`` the meetings whose excerpts are linked to the item, then their quotes in a content block.
+
+    Only meetings the caller (and the person an agent acts for) may open
+    (``passage_link_reads.quotes_for``): no line, count or hint of any other.
+    At most :data:`MEETING_QUOTES_SHOWN` quotes, newest meeting first, each
+    with its passages, speaker and time, parts in time order.
+    """
+    from specivo.mcp.tools.meeting_common import local, zone_of
+    from specivo.services.context_pack_passages import passage_excerpt
+    from specivo.services.entity_link_meetings import GRAPH_QUOTE_MAX_CHARS
+    from specivo.services.passage_link_reads import quotes_for
+
+    quotes, total = await quotes_for(session, root, user, limit=MEETING_QUOTES_SHOWN, max_chars=GRAPH_QUOTE_MAX_CHARS)
+    if not quotes:
+        return []
+    zone = zone_of(user.timezone)
+    meetings: dict[str, str] = {}
+    for quote in quotes:
+        meetings.setdefault(
+            quote.meeting_ref,
+            f"{one_line(quote.meeting_ref)} {one_line(quote.meeting_title)} {local(quote.meeting_starts_at, zone)}",
+        )
+    line = "Meetings: " + "; ".join(meetings.values())
+    if total > len(quotes):
+        line += f"; {total - len(quotes)} more quotes"
+    body = [f"{quote.anchor} {passage_excerpt(quote)}" for quote in quotes]
+    return [line, *content_block(body, "meeting quotes")]
 
 
 #: The decision edges an item's output lists on its ``Decisions:`` line.
@@ -170,15 +206,32 @@ def _one_line_in_place[G](graph: G) -> G:
 
 
 def _agent_json(data: dict[str, Any]) -> str:
-    """A link graph or path as JSON for an agent: names on one line, no mention passages.
+    """A link graph or path as JSON for an agent: names on one line, no mention passages, no meeting quotes.
 
-    A passage is a piece of the prose that mentions a concept; JSON answers carry
-    names and refs only, so the passage stays out (the web page shows it).
+    A passage is a piece of the prose that mentions a concept, a quote the words
+    of a meeting; JSON answers carry names and refs only, so both stay out (the
+    web page shows them; an edge citing a meeting keeps its ``anchor`` and
+    ``excerpt``, and the compact format adds the quotes in a content block).
     """
     path = data.get("path")
     for edge in [*data.get("edges", []), *((path or {}).get("edges", []))]:
         edge.pop("passage", None)
+        edge.pop("quote", None)
     return json.dumps(one_line_strings(data), ensure_ascii=False, indent=1)
+
+
+def quote_block(edges: Any) -> list[str]:
+    """The quotes of the edges citing a meeting, one line each (``anchor (passages): words``), in a content block."""
+    lines = [
+        f"{one_line(edge.anchor)} ({one_line(edge.excerpt)}): {one_line(edge.quote)}"
+        for edge in edges or []
+        if edge.quote and edge.anchor
+    ]
+    return content_block(lines, "meeting quotes")
+
+
+def _compact(text: str, edges: Any) -> str:
+    return "\n".join([text, *quote_block(edges)])
 
 
 def _checked_read(
@@ -231,7 +284,7 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
         path = await find_path(session, user, root, goal, types=path_types, window=window)
         await _log_tool(session, user, event, "get_links", {"ref": ref, "to": to})
         if format == "compact":
-            return compact_path(_one_line_in_place(path))
+            return _compact(compact_path(_one_line_in_place(path)), path.edges)
         return _agent_json(path.as_dict())
     # ``concept`` names the node type; its edges are ``mentions``.
     kinds: list[str] | None = [KIND_MENTIONS if t == NODE_CONCEPT else t for t in types] if types else None
@@ -255,7 +308,7 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
         cap_nodes(await apply_filter(session, user, graph, flt), limit)
     await _log_tool(session, user, event, "get_links", {"ref": ref, "direction": direction})
     if format == "compact":
-        return compact_graph(_one_line_in_place(graph))
+        return _compact(compact_graph(_one_line_in_place(graph)), graph.edges)
     return _agent_json(graph.as_dict())
 
 

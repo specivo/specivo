@@ -6,6 +6,10 @@ after its ref, so ``ACME-3 "Login fails" [Open] -relation:blocks-> ACME-1``
 reads the same as an outgoing edge. The first line names the root and says
 when the read was truncated.
 
+An edge citing an excerpt of a meeting names its passages after the meeting
+(``(p34-p36, p40)``); the quote itself is not written here (the MCP tool puts
+the quotes in a content block after the lines).
+
 An edge with a time (``entity_link_time``; every REST and MCP read) ends
 with it (`` @2026-11-10T08:15Z``), then with its provenance when that says
 more than "a person or a text made it" (``{rule:glossary}``,
@@ -64,23 +68,30 @@ class _Writer:
         return _label(self.nodes.get(ref), ref)
 
     def edge(self, edge: LinkEdge) -> str:
-        kind = f"{edge.kind}:{edge.relation_type}" if edge.relation_type else edge.kind
-        if edge.suggested or edge.kind in ("typed_link", "mentions", "decision_link"):
-            # The score of a suggestion, the type of a typed or decision link, the confidence of a mention.
-            kind = f"{edge.kind}:{edge.label}"
         source = self.node(edge.source)
         target = f"{edge.target} (broken)" if edge.broken else self.node(edge.target)
-        line = f"{source} -{kind}-> {target}"
-        if edge.via:
-            line += f" (in {edge.via})"
-        if edge.suggested:
-            line += " (suggested)"
-        if edge.at is not None:
-            line += f" @{short_time(edge.at)}"
+        line = f"{source} -{_kind(edge)}-> {target}{_notes(edge)}"
         marker = note(edge.provenance, edge.label)
-        if marker:
-            line += f" {marker}"
-        return line
+        return f"{line} {marker}" if marker else line
+
+
+def _kind(edge: LinkEdge) -> str:
+    """The edge's kind as a line names it: the score of a suggestion, the type of a typed, decision or passage
+    link, the confidence of a mention, a relation's type."""
+    if edge.suggested or edge.kind in ("typed_link", "mentions", "decision_link") or edge.excerpt:
+        return f"{edge.kind}:{edge.label}" if edge.label else edge.kind
+    return f"{edge.kind}:{edge.relation_type}" if edge.relation_type else edge.kind
+
+
+def _notes(edge: LinkEdge) -> str:
+    """`` (in ACME-1#3)``, `` (p2, p4)``, `` (suggested)`` and `` @time``, those that apply."""
+    notes = [
+        f" (in {edge.via})" if edge.via else "",
+        f" ({edge.excerpt})" if edge.excerpt else "",
+        " (suggested)" if edge.suggested else "",
+        f" @{short_time(edge.at)}" if edge.at is not None else "",
+    ]
+    return "".join(notes)
 
 
 def _window_note(window: TimeWindow | None) -> str:

@@ -8,9 +8,9 @@ other node is an *item*, and each item type has exactly one handler here:
 - ``attachment``, ``commit``, ``pull_request``: leaves, reached from an issue
   or a page and never read further.
 
-- ``meeting``: a leaf too; its refs (``meeting:ACME/12``, with a passage
-  anchor ``meeting:ACME/12#p41``) are part of the grammar, and its
-  visibility is the meetings' one rule (``meeting_visibility``).
+- ``meeting``: a meeting (``meeting:ACME/12``; the anchor ``#p41`` names no
+  node), read by the meetings' one rule (``meeting_visibility``); a root, and
+  a walk or path steps through it. Its edges are ``entity_link_meetings``.
 - ``decision``: a decision of the decision log (``decision:ACME/12``). Its
   visibility is the decision log's read rule (``decision_access``:
   ``view_issues`` or ``view_wiki`` in its project), it describes itself with
@@ -72,7 +72,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol, override
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import NotFoundError
+from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, PermissionDeniedError
 from specivo.models.attachment import Attachment
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
@@ -516,15 +516,12 @@ class PullRequestType(ItemType):
 
 
 class MeetingType(ItemType):
-    """A meeting (``meeting:ACME/12``); a passage of it is an anchor, ``meeting:ACME/12#p41``.
-
-    A leaf: no edge of the link graph reaches a meeting yet, and it is not a
-    root of ``get_links``. Its refs are parsed here like every other ref, and
-    :func:`load_visible` is the meetings' one read rule.
-    """
+    """A meeting (``meeting:ACME/12``); a passage of it is an anchor (``meeting:ACME/12#p41``); see the module doc."""
 
     name = MEETING
     scheme = "meeting"
+    expands = True
+    rootable = True
     anchor_kinds = frozenset({ANCHOR_PASSAGE})
 
     @override
@@ -542,6 +539,17 @@ class MeetingType(ItemType):
         return f"{(project_key or '').upper()}/{key}"
 
     @override
+    async def resolve(self, session: AsyncSession, user: User, ref: str, parsed: Any) -> NodeKey:
+        from specivo.services.meeting_lookup import find_meeting
+
+        project_key, number = parsed
+        try:
+            _project, meeting = await find_meeting(session, project_key, number, user)
+        except NotFoundError, PermissionDeniedError, AnonymousAccessDeniedError:
+            raise NotFoundError(f"Meeting {meeting_ref(project_key, number)!r} not found") from None
+        return (MEETING, meeting.id)
+
+    @override
     async def load_visible(self, reader: VisibilityReader, ids: set[Any]) -> set[Any]:
         from specivo.services.meeting_visibility import visible_ids
 
@@ -551,16 +559,23 @@ class MeetingType(ItemType):
     async def describe(self, session: AsyncSession, ids: set[Any]) -> dict[NodeKey, LinkNode]:
         from specivo.services.entity_link_model import LinkNode
 
-        out: dict[NodeKey, LinkNode] = {}
-        for meeting_id, number, title, status, project_key in await session.execute(
-            select(Meeting.id, Meeting.number, Meeting.title, Meeting.status, Project.key)
-            .join(Project, Project.id == Meeting.project_id)
-            .where(Meeting.id.in_(ids))
-        ):
-            out[(MEETING, meeting_id)] = LinkNode(
-                meeting_ref(project_key, number), MEETING, title, status, meeting_url(project_key, number), project_key
+        columns = (
+            Meeting.id,
+            Meeting.number,
+            Meeting.title,
+            Meeting.status,
+            Meeting.starts_at,
+            Meeting.transcript_status,
+        )
+        rows = await session.execute(
+            select(*columns, Project.key).join(Project, Project.id == Meeting.project_id).where(Meeting.id.in_(ids))
+        )
+        return {
+            (MEETING, mid): LinkNode(
+                meeting_ref(key, n), MEETING, title, status, meeting_url(key, n), key, date=start, transcript=transcript
             )
-        return out
+            for mid, n, title, status, start, transcript, key in rows.all()
+        }
 
 
 class DecisionType(ItemType):
@@ -771,7 +786,7 @@ def decision_url(project_key: str, number: int) -> str:
 
 
 async def resolve_item_ref(session: AsyncSession, user: User, ref: str) -> NodeKey:
-    """The issue or wiki page *ref* names, if *user* may see it; see ``entity_link_service.resolve_root``.
+    """The issue, page, decision or meeting *ref* names, if *user* may see it; see ``entity_link_service.resolve_root``.
 
     A ref of a type that cannot be a root (``attachment:7``) is not found, as
     is a ref no type claims.
