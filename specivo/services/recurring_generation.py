@@ -141,7 +141,9 @@ logger = logging.getLogger(__name__)
 #: For an agent's pattern the person's ``set_issues_private`` is asked before the
 #: run (``recurring_refusal``), and the "on behalf of" guard, which has no switch,
 #: asks it again in ``issue_privacy.resolve``.
-_GENERATED_CHECKS = CreateChecks(privacy_permission=False, metadata=False, assignee=False, date_order=False)
+_GENERATED_CHECKS = CreateChecks(
+    privacy_permission=False, metadata=False, assignee=False, date_order=False, priority_active=False
+)
 
 
 @dataclass
@@ -564,7 +566,7 @@ class RecurringGenerator(RecurringOccurrenceReader):
         """Extract a priority_id override from an exception payload, if any."""
         if override is not None and override.override_payload:
             value = override.override_payload.get("priority_id")
-            if isinstance(value, int):
+            if type(value) is int:  # not a bool, which is an int to isinstance
                 return value
         return None
 

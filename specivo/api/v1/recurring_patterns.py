@@ -94,12 +94,30 @@ async def _get_pattern_for_write(pattern_id: int, project: Project, user: User, 
     return await _pattern_service.get_for_write(db, project, pattern_id, user)
 
 
-def _pattern_out(pattern: RecurringPattern, project_key: str) -> RecurringPatternOut:
+def _pattern_out(pattern: RecurringPattern, project_key: str, latest_seen: bool) -> RecurringPatternOut:
     # project_key is derived (not an ORM column). Stash it on the instance so
     # the ``from_attributes`` validator can read it like any other field; the
     # attribute is transient and never persisted.
     pattern.project_key = project_key  # type: ignore[attr-defined]
-    return RecurringPatternOut.model_validate(pattern)
+    out = RecurringPatternOut.model_validate(pattern)
+    if not latest_seen:
+        # The latest generated issue is hidden from the caller: as if nothing was generated yet.
+        out = out.model_copy(update={"last_generated_occurrence_at": None})
+    return out
+
+
+async def _patterns_out(
+    db: AsyncSession, user: User, project: Project, patterns: list[RecurringPattern]
+) -> list[RecurringPatternOut]:
+    """*patterns* as *user* sees them: ``last_generated_occurrence_at`` only when they see that issue."""
+    seen = await _pattern_service.latest_generated_seen(db, user, patterns)
+    return [_pattern_out(pattern, project.key, pattern.id in seen) for pattern in patterns]
+
+
+async def _one_pattern_out(
+    db: AsyncSession, user: User, project: Project, pattern: RecurringPattern
+) -> RecurringPatternOut:
+    return (await _patterns_out(db, user, project, [pattern]))[0]
 
 
 # ---------------------------------------------------------------------------
@@ -119,7 +137,7 @@ async def list_recurring_patterns(
     project = await _get_project(project_key, current_user, db)
     await _require_view_issues(project, current_user, db)
     patterns = await _pattern_service.list_for_project(db, project, current_user)
-    return [_pattern_out(p, project.key) for p in patterns]
+    return await _patterns_out(db, current_user, project, patterns)
 
 
 @router.post(
@@ -136,7 +154,7 @@ async def create_recurring_pattern(
     project = await _get_project(project_key, current_user, db)
     await _require_manage_recurring_tasks(project, current_user, db)
     pattern = await _pattern_service.create(db, project, data, current_user)
-    return _pattern_out(pattern, project.key)
+    return await _one_pattern_out(db, current_user, project, pattern)
 
 
 @router.get(
@@ -152,7 +170,7 @@ async def get_recurring_pattern(
     project = await _get_project(project_key, current_user, db)
     await _require_view_issues(project, current_user, db)
     pattern = await _get_pattern_in_project(pattern_id, project, current_user, db)
-    return _pattern_out(pattern, project.key)
+    return await _one_pattern_out(db, current_user, project, pattern)
 
 
 @router.patch(
@@ -173,7 +191,7 @@ async def update_recurring_pattern(
     # ``updated_at`` is refreshed server-side (onupdate=now()); reload so the
     # response serialiser does not trigger lazy IO in the async sync boundary.
     await db.refresh(pattern)
-    return _pattern_out(pattern, project.key)
+    return await _one_pattern_out(db, current_user, project, pattern)
 
 
 @router.delete(
@@ -306,7 +324,7 @@ async def split_recurring_pattern(
     new_pattern = await _pattern_service.split_from(db, pattern, body.occurrence_at, body.new_pattern, current_user)
     # Reload so server-defaulted timestamps are populated before serialising.
     await db.refresh(new_pattern)
-    return _pattern_out(new_pattern, project.key)
+    return await _one_pattern_out(db, current_user, project, new_pattern)
 
 
 @router.post(
@@ -333,4 +351,4 @@ async def take_over_recurring_pattern(
     pattern = await _get_pattern_for_write(pattern_id, project, current_user, db)
     pattern = await _pattern_service.take_over(db, pattern, current_user, lock_version=body.lock_version)
     await db.refresh(pattern)
-    return _pattern_out(pattern, project.key)
+    return await _one_pattern_out(db, current_user, project, pattern)

@@ -17,6 +17,8 @@ from specivo.core.config import get_settings
 from specivo.models.issue import Issue
 from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
+from specivo.models.user import User
+from specivo.services.occurrence_issues import seen_generated_occurrences
 from specivo.services.recurrence import RecurrenceSpec, expand_occurrences
 
 #: How many skipped occurrences the occurrence listings show, newest first.
@@ -80,23 +82,26 @@ class RecurringOccurrenceReader:
         start: datetime,
         end: datetime,
         *,
-        exclude_generated: bool = False,
+        exclude_generated_for: User | None = None,
     ) -> list[datetime]:
         """Occurrences of *pattern* in ``[start, end]`` without creating issues.
 
         Returns sorted, tz-aware UTC instants. Skip exceptions are applied as
         EXDATEs, so the preview matches what generation would produce. *end* is
         capped at ``start + recurring_tasks_max_lead_time_days``; a window that
-        ends before it starts is empty. With *exclude_generated*, occurrences
-        that already have an issue are left out.
+        ends before it starts is empty. With *exclude_generated_for* (a
+        reader), occurrences whose generated issue that reader may see are
+        left out; one generated but hidden from them stays, as if not
+        generated yet (``occurrence_issues``), so the preview reveals no
+        hidden issue.
         """
         end = min(end, start + timedelta(days=get_settings().recurring_tasks_max_lead_time_days))
         if end < start:
             return []
         exdates, _overrides = await self._load_exceptions(session, pattern.id)
         occurrences = expand_occurrences(self.build_spec(pattern), start, end, exdates)
-        if exclude_generated and occurrences:
-            generated = await self._existing_occurrences(session, pattern.id)
+        if exclude_generated_for is not None and occurrences:
+            generated = await seen_generated_occurrences(session, exclude_generated_for, pattern)
             occurrences = [occ for occ in occurrences if occ not in generated]
         return occurrences
 

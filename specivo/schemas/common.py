@@ -1,6 +1,11 @@
 """Common Pydantic schemas used across the API."""
 
+from decimal import Decimal
+
 from pydantic import BaseModel
+
+#: The largest number of hours an hour column stores (``Numeric(10, 2)``): estimates of issues and templates.
+MAX_HOURS = Decimal("99999999.99")
 
 
 class IdName(BaseModel):

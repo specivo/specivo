@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, field_validator
 
-from specivo.schemas.common import IdName, PaginatedResponse
+from specivo.schemas.common import MAX_HOURS, IdName, PaginatedResponse
 from specivo.schemas.scheduling import ScheduleConflictOut
 from specivo.schemas.tag import MAX_TAG_NAMES, TagNameItem, normalize_tag_names
 
@@ -37,10 +37,11 @@ class IssueCreate(BaseModel):
     parent_id: int | None = None
     start_date: date | None = None
     due_date: date | None = None
-    estimated_hours: Decimal | None = Field(None, ge=0)
+    estimated_hours: Decimal | None = Field(None, ge=0, le=MAX_HOURS)
     # Hours first planned and hours of work left; set by hand, never derived from time entries.
-    original_estimate: Decimal | None = Field(default=None, ge=0)
-    remaining_estimate: Decimal | None = Field(default=None, ge=0)
+    # Every estimate is 0 to MAX_HOURS, what the column holds (a larger one is 422, not a database error).
+    original_estimate: Decimal | None = Field(default=None, ge=0, le=MAX_HOURS)
+    remaining_estimate: Decimal | None = Field(default=None, ge=0, le=MAX_HOURS)
     done_ratio: int = Field(default=0, ge=0, le=100)
     fixed_version_id: int | None = None
     sprint_id: int | None = None
@@ -105,10 +106,11 @@ class IssueUpdate(BaseModel):
     parent_id: int | None = None  # None = no change; 0 = move to root
     start_date: date | None = None
     due_date: date | None = None
-    estimated_hours: Decimal | None = Field(None, ge=0)
+    estimated_hours: Decimal | None = Field(None, ge=0, le=MAX_HOURS)
     # Hours first planned and hours of work left; set by hand, never derived from time entries.
-    original_estimate: Decimal | None = Field(default=None, ge=0)
-    remaining_estimate: Decimal | None = Field(default=None, ge=0)
+    # Every estimate is 0 to MAX_HOURS, what the column holds (a larger one is 422, not a database error).
+    original_estimate: Decimal | None = Field(default=None, ge=0, le=MAX_HOURS)
+    remaining_estimate: Decimal | None = Field(default=None, ge=0, le=MAX_HOURS)
     done_ratio: int | None = Field(None, ge=0, le=100)
     fixed_version_id: int | None = None
     sprint_id: int | None = None

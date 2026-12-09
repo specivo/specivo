@@ -441,6 +441,11 @@ class AuditEvent(StrEnum):
     # author, ``resource_id`` the pattern; ``details``: ``previous_author_id``, ``previous_author_person_id``.
     # Also written when an agent author updates its series for another person than the recorded one.
     RECURRING_PATTERN_TAKEN_OVER = "recurring_pattern_taken_over"
+    # An upgrade (migration 0136) dropped fields of a stored occurrence override that no longer pass
+    # the override checks: no ``user_id``; ``resource_type`` ``recurrence_exception``, ``resource_id``
+    # the exception; ``details``: ``pattern_id``, ``occurrence_at``, ``dropped`` (field names, and
+    # ``metadata.<key>`` for metadata keys; never values), ``reason``, ``migration``.
+    RECURRING_OVERRIDE_CLEANED = "recurring_override_cleaned"
     # A write (POST, PUT, PATCH, DELETE) made through the REST API with an API key or a
     # bearer token, refused ones included: ``method``, the route template (never the raw
     # path or query), ``status``, the key's id and name. Written by
@@ -715,6 +720,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.DEVELOPMENT_LINK_DETACHED,
             AuditEvent.DEVELOPMENT_LINK_MOVED,
             AuditEvent.RECURRING_PATTERN_TAKEN_OVER,
+            AuditEvent.RECURRING_OVERRIDE_CLEANED,
         ],
         AuditCategory.ISSUES_AND_WIKI,
     ),

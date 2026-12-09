@@ -58,7 +58,7 @@ async def pattern_events(query: CalendarQuery, ctx: FeedContext) -> list[tuple[d
     ids = [pattern.id for pattern, _project in patterns]
     horizon = max(ctx.until, ctx.now + timedelta(days=FALLBACK_DAYS))
     skips = await pattern_skips(query, ids)
-    taken = await generated_occurrences(query, ids, ctx.now, horizon)
+    taken = await generated_occurrences(query, patterns, ctx.now, horizon)
     out: list[tuple[date, Event]] = []
     for pattern, project in patterns:
         spec = _patterns.build_spec(pattern)

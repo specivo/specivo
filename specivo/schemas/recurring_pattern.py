@@ -17,6 +17,8 @@ from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from specivo.schemas.common import MAX_HOURS
+
 _FREQ = Literal["daily", "weekly", "monthly", "yearly"]
 _ANCHOR = Literal["fixed", "flexible"]
 _BASE_STRATEGY = Literal["scheduled", "completion"]
@@ -53,7 +55,7 @@ class RecurringPatternCreate(BaseModel):
     template_sprint_id: int | None = None
     template_subject: str = Field(min_length=1, max_length=1024)
     template_description: str | None = None
-    template_estimated_hours: Decimal | None = Field(default=None, ge=0)
+    template_estimated_hours: Decimal | None = Field(default=None, ge=0, le=MAX_HOURS)
     template_metadata: dict = Field(default_factory=dict)
     # None takes the template tracker's private_by_default.
     is_private: bool | None = None
@@ -120,7 +122,7 @@ class RecurringPatternUpdate(BaseModel):
     template_sprint_id: int | None = None
     template_subject: str | None = Field(default=None, min_length=1, max_length=1024)
     template_description: str | None = None
-    template_estimated_hours: Decimal | None = Field(default=None, ge=0)
+    template_estimated_hours: Decimal | None = Field(default=None, ge=0, le=MAX_HOURS)
     template_metadata: dict | None = None
     is_private: bool | None = None
 
@@ -222,6 +224,7 @@ class RecurringPatternOut(BaseModel):
 
     # --- Bookkeeping ---
     last_run_at: datetime | None
+    # The latest occurrence generated, only for a caller who may see its issue (else null, as before any run).
     last_generated_occurrence_at: datetime | None
     created_at: datetime
     updated_at: datetime
@@ -290,10 +293,6 @@ class SkipOccurrenceRequest(BaseModel):
     occurrence_at: datetime
 
 
-#: The largest estimate the issues table stores (``Numeric(10, 2)``).
-_MAX_ESTIMATED_HOURS = Decimal("99999999.99")
-
-
 class OccurrenceOverride(BaseModel):
     """The fields one occurrence may change; anything else is refused (422).
 
@@ -314,7 +313,7 @@ class OccurrenceOverride(BaseModel):
     description: str | None = None
     assigned_to_id: int | None = None
     priority_id: int | None = None
-    estimated_hours: Decimal | None = Field(None, ge=0, le=_MAX_ESTIMATED_HOURS)
+    estimated_hours: Decimal | None = Field(None, ge=0, le=MAX_HOURS)
     metadata: dict[str, Any] | None = None
 
     @field_validator("subject", "description", "assigned_to_id", "priority_id", "estimated_hours", "metadata")
