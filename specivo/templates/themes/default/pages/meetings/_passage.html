@@ -3,9 +3,10 @@
    The time links to the passage (#pN); with a player, transcript.js also seeks to `data-seek` seconds.
    For people who manage meetings the row carries its review tools (shown in review mode only,
    transcript-review.js) and what an edit sends back: the speaker, the times and the lock version.
-   A passage an excerpt takes in is marked cited; where a part of one starts, a marker lists what cites it
-   (links, decisions, action items; _citations.html). People offered a selection action get the passage's
-   menu button (transcript-select.js moves the one shared menu next to it). #}
+   A passage an excerpt takes in is marked cited; where a part of one starts, a marker expands a panel under
+   the text that lists what cites it (links, decisions, action items; _citations.html). People offered a
+   selection action get the passage's menu button (transcript-select.js moves the one shared menu under the
+   passage's text). Both open in the flow and push the next passages down, never over their text. #}
 {% set c = citations.at(r.position) if citations is defined else none %}
 {% set selectable = actions is defined and actions.any %}
 <li id="p{{ r.number }}" class="sp-transcript-passage sp-transcript-hue-{{ r.hue }}{% if r.turn_start %} sp-transcript-turn{% endif %}{% if c and c.cited %} sp-transcript-cited{% endif %}" data-passage="{{ r.number }}" data-speaker-key="{{ r.speaker_key }}"{% if r.seek %} data-seek="{{ r.seek }}"{% endif %}{% if r.end_ms is not none and r.start_ms is not none %} data-seek-end="{{ '%.3f' | format((r.end_ms + (meeting.media_offset_ms or 0)) / 1000) }}"{% endif %}{% if can_manage %} data-lock="{{ r.lock_version }}" data-speaker-id="{{ r.speaker_id if r.speaker_id is not none else '' }}"{% if r.start_ms is not none %} data-start-ms="{{ r.start_ms }}"{% endif %}{% if r.end_ms is not none %} data-end-ms="{{ r.end_ms }}"{% endif %}{% endif %} tabindex="-1" data-testid="transcript-passage">
@@ -25,11 +26,19 @@
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
       </button>
       {% endif %}
-      {% if c and c.markers %}{% include "pages/meetings/_citations.html" %}{% endif %}
+      {% if c and c.markers %}
+      <button type="button" class="sp-cite-marker" aria-expanded="false" aria-controls="p{{ r.number }}-cites"
+              data-sp-cite-toggle data-testid="passage-marker">
+        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        <span aria-hidden="true">{{ c.markers | length }}</span>
+        <span class="sp-visually-hidden">{% trans count=c.markers | length, number=r.number %}%(count)s item cites passage %(number)s{% pluralize %}%(count)s items cite passage %(number)s{% endtrans %}</span>
+      </button>
+      {% endif %}
     </div>
     {% endif %}
   </div>
   <p class="sp-transcript-text" data-testid="transcript-text">{{ r.text }}</p>
+  {% if c and c.markers %}{% include "pages/meetings/_citations.html" %}{% endif %}
   {% if transcript.query %}
   <a class="sp-transcript-context" href="{{ base }}{{ meeting_url }}#p{{ r.number }}" data-sp-transcript-context="{{ r.number }}">{% trans %}Show in the transcript{% endtrans %}</a>
   {% endif %}

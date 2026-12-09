@@ -1,17 +1,13 @@
-{# The marker of a passage where a cited excerpt starts, and its popover (transcript-select.js opens it).
-   `c` is the passage's PassageCitations, `r` its row. Only what the reader may see is here: links to items
-   they may not see, and decisions of projects whose decisions they may not read, were never read.
+{# What cites a passage where a cited excerpt starts: a panel in the flow of the transcript, under the
+   passage's text, that the passage's marker (_passage.html) expands and collapses (transcript-select.js).
+   It pushes the next passages down and never floats over their text. `c` is the passage's
+   PassageCitations, `r` its row. Only what the reader may see is here: links to items they may not see,
+   and decisions of projects whose decisions they may not read, were never read.
    With manage_meetings: Confirm and Reject on links the rule or a model made, Remove on deliberate ones
    (the routes check the target's rights again). Targets' titles and action item texts are plain text. #}
 {% set link_types = {"created_from": _("Issue created from it"), "action_for": _("Action for")} %}
 {% set item_states = {"open": _("Open"), "done": _("Done"), "dropped": _("Dropped")} %}
-<button type="button" class="sp-cite-marker" aria-expanded="false" aria-controls="p{{ r.number }}-cites"
-        data-sp-cite-toggle data-testid="passage-marker">
-  <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-  <span aria-hidden="true">{{ c.markers | length }}</span>
-  <span class="sp-visually-hidden">{% trans count=c.markers | length, number=r.number %}%(count)s item cites passage %(number)s{% pluralize %}%(count)s items cite passage %(number)s{% endtrans %}</span>
-</button>
-<div class="sp-cite-pop" id="p{{ r.number }}-cites" role="region" aria-label="{% trans number=r.number %}What cites passage %(number)s{% endtrans %}" hidden data-sp-cite-pop data-testid="passage-citations">
+<div class="sp-cite-panel sp-passage-panel" id="p{{ r.number }}-cites" role="region" aria-label="{% trans number=r.number %}What cites passage %(number)s{% endtrans %}" hidden data-sp-cite-panel data-testid="passage-citations">
   <ul class="sp-cite-list">
     {% for m in c.markers %}
     {% if m.kind == "link" %}

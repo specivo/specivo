@@ -893,11 +893,11 @@ class TestResponsiveMeetings:
         responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/{self.number}/")
         second = responsive_page.locator("#p2")
         expect(second).to_be_visible()
-        # The marker's popover stays inside the window.
+        # The marker's panel stays inside the window.
         second.get_by_test_id("passage-marker").click()
         expect(second.get_by_test_id("passage-citations")).to_be_visible()
-        assert _no_horizontal_overflow(responsive_page), "An open marker popover overflows"
-        _buttons_within_viewport(responsive_page, ".sp-cite-pop:visible, .sp-cite-pop .sp-btn:visible", width)
+        assert _no_horizontal_overflow(responsive_page), "An open marker panel overflows"
+        _buttons_within_viewport(responsive_page, ".sp-cite-panel:visible, .sp-cite-panel .sp-btn:visible", width)
         responsive_page.keyboard.press("Escape")
         # The passage menu, then the toolbar with a selection of two ranges.
         second.get_by_test_id("passage-menu").click()
@@ -917,6 +917,75 @@ class TestResponsiveMeetings:
         assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= width
         assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 2"), "The issue dialog scrolls sideways"
         _buttons_within_viewport(responsive_page, ".sp-select-dialog[open] .sp-btn", width)
+
+    @pytest.mark.parametrize("font", ["", "font-lg"], ids=["default-font", "large-font"])
+    def test_open_panels_never_cover_the_next_passage(
+        self, responsive_page: Page, api_client, responsive_project: str, viewport_size: dict, font: str
+    ):
+        """What a marker, a passage menu or a review menu opens sits in the flow under the passage."""
+        from specivo.testing.e2e_base import create_issue
+
+        base = f"/api/v1/projects/{responsive_project}/meetings/{self.number}/"
+        issue = create_issue(api_client, responsive_project, f"{self.LONG_TITLE} follow-up")
+        linked = api_client.post(base + "passage-links/", json={"target": issue["key"], "parts": [{"from": 2}]})
+        assert linked.status_code in (201, 409), linked.text
+        page = responsive_page
+        page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/{self.number}/")
+        if font:
+            page.evaluate("cls => document.documentElement.classList.add(cls)", font)
+        first, second, third = page.locator("#p1"), page.locator("#p2"), page.locator("#p3")
+        expect(second).to_be_visible()
+
+        def clear_of_the_next(opened) -> None:
+            expect(opened).to_be_visible()
+            box, own, nxt = opened.bounding_box(), second.bounding_box(), third.bounding_box()
+            assert box and own and nxt
+            assert own["y"] - 1 <= box["y"] and box["y"] + box["height"] <= own["y"] + own["height"] + 1, (
+                "The open panel leaves its passage"
+            )
+            assert box["y"] + box["height"] <= nxt["y"] + 1, "The open panel covers the next passage"
+            text = third.get_by_test_id("transcript-text").bounding_box()
+            assert text and box["y"] + box["height"] <= text["y"], "The open panel covers the next passage's text"
+            assert _no_horizontal_overflow(page), "An open panel overflows"
+
+        marker = second.get_by_test_id("passage-marker")
+        marker.click()
+        expect(marker).to_have_attribute("aria-expanded", "true")
+        clear_of_the_next(second.get_by_test_id("passage-citations"))
+        # A disclosure: the same marker collapses it.
+        marker.click()
+        expect(marker).to_have_attribute("aria-expanded", "false")
+        expect(second.get_by_test_id("passage-citations")).to_be_hidden()
+
+        second.get_by_test_id("passage-menu").click()
+        clear_of_the_next(page.get_by_test_id("passage-menu-items"))
+        page.keyboard.press("Escape")
+        expect(page.get_by_test_id("passage-menu-items")).to_be_hidden()
+
+        # The shortcut list opens above the transcript and pushes it down.
+        page.get_by_test_id("review-keys-toggle").click()
+        keys = page.get_by_test_id("review-keys")
+        expect(keys).to_be_visible()
+        keys_box, first_box = keys.bounding_box(), first.bounding_box()
+        assert keys_box and first_box and keys_box["y"] + keys_box["height"] <= first_box["y"], (
+            "The shortcut list covers the transcript"
+        )
+        # With the list open, Esc on an open marker collapses its panel and leaves the list alone.
+        marker.click()
+        expect(second.get_by_test_id("passage-citations")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(second.get_by_test_id("passage-citations")).to_be_hidden()
+        expect(marker).to_be_focused()
+        expect(keys).to_be_visible()
+        # Esc from the list's own button closes it.
+        page.get_by_test_id("review-keys-toggle").focus()
+        page.keyboard.press("Escape")
+        expect(keys).to_be_hidden()
+
+        page.get_by_test_id("review-toggle").click()
+        if viewport_size["width"] <= 1100:
+            second.get_by_test_id("review-menu").click()
+        clear_of_the_next(second.locator(".sp-review-actions"))
 
     def test_meetings_block_on_the_issue_fits(
         self, responsive_page: Page, api_client, responsive_project: str, viewport_size: dict

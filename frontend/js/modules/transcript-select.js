@@ -15,9 +15,11 @@
 
    The dialogs post the selection as `parts` to the meetings REST routes (passage-links/,
    excerpt-issue/, decisions/, action-items/), which check every right again; then the passages are
-   redrawn from the server with their new markers. Markers open a popover of what cites the passage;
-   on links the rule or a model made it offers Confirm and Reject, on deliberate ones Remove. Every
-   text from the page or the server is set with textContent. */
+   redrawn from the server with their new markers. A marker expands a panel under the passage's text
+   that lists what cites it (a disclosure: in the flow, it pushes the next passages down and stays
+   open until its marker or Esc closes it); on links the rule or a model made it offers Confirm and
+   Reject, on deliberate ones Remove. The passage menu opens in the flow under the text too: neither
+   ever covers the transcript. Every text from the page or the server is set with textContent. */
 
 import { apiErrorMessage } from '../lib/api-error';
 import { markCurrent } from './transcript';
@@ -31,7 +33,7 @@ const PASSAGE = '.sp-transcript-passage[data-passage]';
 const TEXT = '.sp-transcript-text';
 const SELECTED = 'sp-transcript-selected';
 const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [data-sp-passage-tools], .sp-review-editor, '
-    + '.sp-review-tools, [contenteditable="true"]';
+    + '.sp-review-tools, [data-sp-cite-panel], [data-sp-select-passage-menu], [contenteditable="true"]';
 /** Passages redrawn at once (the transcript partial's limit); more than a few batches reloads the page. */
 const REDRAW_BATCH = 20;
 const REDRAW_MAX = 100;
@@ -350,7 +352,7 @@ function onListClick(event) {
 }
 
 // ---------------------------------------------------------------------------
-// The shared passage menu and the markers' popovers
+// The shared passage menu and the markers' panels
 // ---------------------------------------------------------------------------
 
 function closeMenu(focusButton = false) {
@@ -372,8 +374,10 @@ function openMenu(button) {
         return;
     }
     closeMenu();
-    closePopovers();
-    button.after(state.menu);
+    // Under the passage's text, in the flow: an open menu never covers the next passages.
+    const item = button.closest(PASSAGE);
+    const text = item && item.querySelector(TEXT);
+    (text || button).after(state.menu);
     state.menu.hidden = false;
     state.menuButton = button;
     button.setAttribute('aria-expanded', 'true');
@@ -381,30 +385,21 @@ function openMenu(button) {
     if (first) first.focus();
 }
 
-function closePopovers(except = null) {
-    let closed = false;
-    document.querySelectorAll('[data-sp-cite-toggle][aria-expanded="true"]').forEach((button) => {
-        if (button === except) return;
-        button.setAttribute('aria-expanded', 'false');
-        const pop = document.getElementById(button.getAttribute('aria-controls'));
-        if (pop) pop.hidden = true;
-        closed = true;
-    });
-    return closed;
+/** Expand or collapse a marker's panel; the focus stays on the marker (a disclosure). */
+function togglePanel(button, open) {
+    const panel = document.getElementById(button.getAttribute('aria-controls'));
+    if (!panel) return;
+    button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    panel.hidden = !open;
 }
 
-function togglePopover(button) {
-    const pop = document.getElementById(button.getAttribute('aria-controls'));
-    if (!pop) return;
-    const open = button.getAttribute('aria-expanded') !== 'true';
-    closePopovers(button);
-    closeMenu();
-    button.setAttribute('aria-expanded', open ? 'true' : 'false');
-    pop.hidden = !open;
-    if (open) {
-        const first = pop.querySelector('a, button');
-        if (first) first.focus();
-    }
+/** The marker of the open panel the focus is in or on, if any. */
+function focusedOpenMarker(target) {
+    if (!target) return null;
+    const marker = target.closest('[data-sp-cite-toggle]');
+    if (marker) return marker.getAttribute('aria-expanded') === 'true' ? marker : null;
+    const panel = target.closest('[data-sp-cite-panel]');
+    return panel ? document.querySelector(`[data-sp-cite-toggle][aria-controls="${panel.id}"]`) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -523,7 +518,6 @@ function openDialog(kind) {
     const parts = currentParts();
     if (!parts.length) return false;
     closeMenu();
-    closePopovers();
     const words = selectionWords(parts);
     const form = dialog.querySelector('form');
     if (!dialog.open) form.reset();
@@ -668,15 +662,40 @@ async function citationOp(button) {
             return;
         }
         const own = item ? [numberOf(item)] : [];
+        const expanded = openPanelIds();
         await redrawNumbers(Array.from(new Set([...own, ...numbers])));
+        reopenPanels(expanded);
+        focusAfterCitationOp(item);
         say(t(op === 'confirm' ? 'confirmed' : op === 'reject' ? 'rejected' : 'removed'));
-        const again = item && document.getElementById(item.id);
-        const marker = again && again.querySelector('[data-sp-cite-toggle]');
-        if (marker) marker.focus();
-        else if (again) markCurrent(again, { scroll: null });
     } finally {
         state.busy = false;
     }
+}
+
+/** The ids of the open marker panels: a redraw brings the passages back collapsed. */
+function openPanelIds() {
+    return Array.from(document.querySelectorAll('[data-sp-cite-toggle][aria-expanded="true"]'))
+        .map((marker) => marker.getAttribute('aria-controls'));
+}
+
+function reopenPanels(ids) {
+    ids.forEach((id) => {
+        const marker = document.querySelector(`[data-sp-cite-toggle][aria-controls="${id}"]`);
+        if (marker) togglePanel(marker, true);
+    });
+}
+
+/** After Confirm, Reject or Remove: the panel's next action, else its marker, else the passage. */
+function focusAfterCitationOp(item) {
+    const again = item && document.getElementById(item.id);
+    if (!again) return;
+    const marker = again.querySelector('[data-sp-cite-toggle]');
+    const panel = marker && marker.getAttribute('aria-expanded') === 'true'
+        ? document.getElementById(marker.getAttribute('aria-controls')) : null;
+    const next = panel && panel.querySelector('[data-sp-cite-op]');
+    if (next) next.focus();
+    else if (marker) marker.focus();
+    else markCurrent(again, { scroll: null });
 }
 
 // ---------------------------------------------------------------------------
@@ -737,7 +756,8 @@ function onDocumentClick(event) {
     }
     const marker = event.target.closest('[data-sp-cite-toggle]');
     if (marker) {
-        togglePopover(marker);
+        closeMenu();
+        togglePanel(marker, marker.getAttribute('aria-expanded') !== 'true');
         return;
     }
     const op = event.target.closest('[data-sp-cite-op]');
@@ -754,16 +774,16 @@ function onDocumentClick(event) {
         return;
     }
     if (!event.target.closest('[data-sp-select-passage-menu]')) closeMenu();
-    if (!event.target.closest('[data-sp-cite-pop]')) closePopovers();
 }
 
 const KEY_ACTIONS = { link: 'link', issue: 'issue', decision: 'decision', action: 'action' };
 
-/** Esc: close a popover or the menu, else clear the selection; whether it did anything. */
-function onEscape() {
+/** Esc: collapse the panel the focus is in or on, or close the menu, else clear the selection; whether it did anything. */
+function onEscape(target) {
     if (document.querySelector('dialog[open]')) return false;
-    const marker = document.querySelector('[data-sp-cite-toggle][aria-expanded="true"]');
-    if (marker && closePopovers()) {
+    const marker = focusedOpenMarker(target);
+    if (marker) {
+        togglePanel(marker, false);
         marker.focus();
         return true;
     }
@@ -781,11 +801,11 @@ function runKey(key, target) {
 
 function onKey(event) {
     if (event.defaultPrevented) return;
+    const target = event.target instanceof Element ? event.target : null;
     if (event.key === 'Escape') {
-        if (onEscape()) event.preventDefault();
+        if (onEscape(target)) event.preventDefault();
         return;
     }
-    const target = event.target instanceof Element ? event.target : null;
     if (!target || !target.closest('[data-sp-transcript], [data-sp-select-bar]')) return;
     if (document.querySelector('dialog[open]')) return;
     const key = selectionKeyFor(event, targetKind(target));

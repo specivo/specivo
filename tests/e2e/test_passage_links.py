@@ -277,7 +277,7 @@ def test_keyboard_only_decision_and_issue_from_a_restricted_meeting(
     created = api_client.get(f"/api/v1/issues/{ref.group(0)}/").json()
     assert "Point 10 of the export review." not in (created.get("description") or ""), created
 
-    # The marker's popover: Escape closes it and gives the focus back to the marker.
+    # The marker's panel: Escape closes it and gives the focus back to the marker.
     marker = _passage(admin_page, 10).get_by_test_id("passage-marker")
     marker.focus()
     admin_page.keyboard.press("Enter")
