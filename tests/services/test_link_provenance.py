@@ -10,6 +10,7 @@ are the same, could never trip the guard.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -216,7 +217,8 @@ class TestOnBehalfOfGuard:
         assert row.details["reason"] == "on_behalf_of_not_permitted"
         assert row.details["on_behalf_of"] == alex_id
         text = repr(row.details) + repr(row.resource_id) + repr(row.resource_type)
-        assert secret_key not in text and secret_subject not in text and str(secret_id) not in text
+        assert secret_key not in text and secret_subject not in text
+        assert not re.search(rf"(?<!\d){secret_id}(?!\d)", text)
 
     async def test_the_same_change_through_the_bot_s_own_permissions_alone_would_pass(self, db_session, cast):
         """Control for the test above: the bot may see and link the private issue itself."""
@@ -409,7 +411,8 @@ async def _refusal_names_nothing(db: AsyncSession, names: dict) -> None:
     assert row.resource_id is None and row.resource_type is None
     text = repr(row.details)
     for item_id, key, subject in names["items"]:
-        assert item_id not in text and key not in text and subject not in text
+        # A whole-number match: id 68 must not trip over an unrelated id 168.
+        assert not re.search(rf"(?<!\d){item_id}(?!\d)", text) and key not in text and subject not in text
 
 
 async def _bot_for(db: AsyncSession, cross: CrossProject, person: str) -> tuple[ApiKey, int]:
