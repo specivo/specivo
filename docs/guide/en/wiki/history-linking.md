@@ -294,3 +294,4 @@ project up to date, or run that command to do it at once.
 
 - [Wiki overview](index.md) — pages, slugs, nesting, and protected pages.
 - [Creating & editing pages](editing.md) — write, edit, and attach files.
+- [Project glossary](glossary.md) — concepts, aliases, and where they are mentioned.
