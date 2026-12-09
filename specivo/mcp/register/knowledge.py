@@ -1,4 +1,4 @@
-"""The ``knowledge`` toolset: questions over the link graph, the decision log and the glossary."""
+"""The ``knowledge`` toolset: questions over the link graph, the decision log, the glossary and knowledge health."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from specivo.mcp.audit_hold import held_audit
 from specivo.mcp.tools.decisions import LIST_LIMIT_MAX, DecisionCall, _decisions_tool
 from specivo.mcp.tools.glossary import LIST_LIMIT_MAX as GLOSSARY_LIMIT_MAX
 from specivo.mcp.tools.glossary import GlossaryCall, _glossary_tool
+from specivo.mcp.tools.knowledge_health import LIMIT_MAX as KNOWLEDGE_LIMIT_MAX
+from specivo.mcp.tools.knowledge_health import dismiss_finding, knowledge_report
 from specivo.mcp.tools.who_knows import _who_knows
 from specivo.mcp.untrusted import UserText
 from specivo.models.user import User
@@ -364,3 +366,68 @@ async def specivo_glossary(  # noqa: PLR0913 - one parameter per tool argument
     )
     async with _call() as (session, user):
         return await _glossary_tool(session, user, project_key, op, call)
+
+
+@mcp.tool(
+    user_text=UserText.NAMES,
+    annotations=TOOL_ANNOTATIONS["specivo_knowledge_report"],
+    summary=(
+        "Knowledge health findings by rule: stale_page, resolved_without_docs, decision_without_issue, "
+        "orphan_page, broken_link."
+    ),
+    params={"project_key": "", "rules": "", "limit": "", "offset": ""},
+)
+async def specivo_knowledge_report(
+    project_key: Annotated[str, Field(description="Project key, e.g. ACME.")],
+    rules: Annotated[
+        list[str] | None,
+        Field(description="Rules to run; all of them when omitted.", max_length=20),
+    ] = None,
+    limit: Annotated[int, Field(description="Findings at most.", ge=1, le=KNOWLEDGE_LIMIT_MAX)] = 25,
+    offset: Annotated[int, Field(description="Findings to skip.", ge=0)] = 0,
+) -> str:
+    """Where a project's knowledge is stale or missing, found by fixed rules (no model involved).
+
+    - ``stale_page``: a page that documents or implements an issue (typed
+      link) that was closed, resolved, reopened or had its subject or
+      description changed after the page's last edit (plus a grace period).
+    - ``resolved_without_docs``: a finished issue of the configured trackers
+      (Feature by default) that no page links to or mentions.
+    - ``decision_without_issue``: an accepted decision that needs
+      implementation and has no ``implemented_by`` issue.
+    - ``orphan_page``: a top-level page (not the home page) nothing links to.
+    - ``broken_link``: an issue or page whose text links to something that
+      does not exist.
+
+    Only what you may see is listed or counted. Dismissed findings are left
+    out until their facts change (``specivo_dismiss_finding``). The rules'
+    parameters are the project setting ``knowledge_health``.
+    """
+    async with _get_session_and_user() as (session, user):
+        return await knowledge_report(session, user, project_key, rules, limit, offset)
+
+
+@mcp.tool(
+    user_text=UserText.NONE,
+    annotations=TOOL_ANNOTATIONS["specivo_dismiss_finding"],
+    summary="Dismiss a knowledge health finding until its facts change.",
+    params={"project_key": "", "rule": "", "subject_ref": "ACME-12, wiki:ACME/slug, decision:ACME/3.", "reason": ""},
+)
+async def specivo_dismiss_finding(
+    project_key: Annotated[str, Field(description="Project key, e.g. ACME.")],
+    rule: Annotated[str, Field(description="The finding's rule, e.g. stale_page.", max_length=40)],
+    subject_ref: Annotated[
+        str, Field(description="The finding's subject: ACME-12, wiki:ACME/<slug> or decision:ACME/<n>.", max_length=512)
+    ],
+    reason: Annotated[str | None, Field(description="Why it needs no action (shown with it).", max_length=255)] = None,
+) -> str:
+    """Hide a current finding of ``specivo_knowledge_report`` until its facts change.
+
+    A stale page dismissed now comes back when the issue changes again; a
+    broken link finding when the set of broken links changes. Needs
+    ``edit_issues`` for an issue finding, ``manage_wiki`` for a page finding,
+    ``manage_decisions`` for a decision finding. A finding you may not see, or
+    that does not exist (any more), is not found.
+    """
+    async with _call() as (session, user):
+        return await dismiss_finding(session, user, project_key, rule, subject_ref, reason)

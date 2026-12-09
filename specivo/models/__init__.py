@@ -33,6 +33,7 @@ from specivo.models.issue import Issue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.kill_switch import KillEvent, KillTriggerConfig
+from specivo.models.knowledge_health import KnowledgeFindingDismissal
 from specivo.models.link_suggestion import EntitySuggestion
 from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, MeetingParticipant
@@ -85,6 +86,7 @@ from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
 from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
 
 __all__ = [
+    "KnowledgeFindingDismissal",
     "AgentGroup",
     "AgentGroupMembership",
     "AgentSession",

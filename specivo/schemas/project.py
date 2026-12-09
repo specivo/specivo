@@ -19,6 +19,7 @@ from specivo.core.constants import (
     SIMILAR_LINKS_MAX_THRESHOLD,
     SIMILAR_LINKS_MIN_THRESHOLD,
 )
+from specivo.schemas.knowledge_health import KnowledgeHealthConfig
 from specivo.services.branch_name import (
     DEFAULT_BRANCH_FORMAT,
     DEFAULT_BRANCH_TYPE,
@@ -149,6 +150,15 @@ class ProjectUpdate(BaseModel):
     branch_name: BranchNameConfig | None = None
     # Suggest similar issues on the new issue form (on unless set to false).
     similar_issues: bool | None = None
+    # The knowledge health rule parameters; replaces the stored object (what it leaves out takes the defaults).
+    knowledge_health: KnowledgeHealthConfig | None = Field(
+        default=None,
+        description=(
+            "Parameters of the knowledge health rules: stale_page.grace_days (1), resolved_without_docs.trackers "
+            "(['Feature']) and .closed_within_days (90), decision_without_issue.older_than_days (14). Replaces the "
+            "stored object; what it leaves out takes the defaults."
+        ),
+    )
     # Issue metadata keys whose values become link graph nodes; replaces the stored list.
     graph_metadata_keys: list[str] | None = Field(
         default=None,
@@ -357,6 +367,8 @@ class ProjectOut(BaseModel):
     # Whether the project suggests similar issues on the new issue form (the
     # instance switch can still turn it off). ``None`` in list responses.
     similar_issues: bool | None = None
+    # Detail only: the knowledge health rule parameters in effect (defaults filled in).
+    knowledge_health: KnowledgeHealthConfig | None = None
     # The issue metadata keys that become link graph nodes (default ["component"]). ``None`` in list responses.
     graph_metadata_keys: list[str] | None = None
     # Detail only: the centred cosine similarity a suggested link needs in the project.

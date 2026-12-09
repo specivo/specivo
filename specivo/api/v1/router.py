@@ -48,6 +48,7 @@ from specivo.api.v1.glossary import router as glossary_router
 from specivo.api.v1.hermes_events import router as hermes_events_router
 from specivo.api.v1.hermes_receivers import router as hermes_receivers_router
 from specivo.api.v1.issues import router as issues_router
+from specivo.api.v1.knowledge_health import router as knowledge_health_router
 from specivo.api.v1.link_graph_admin import router as link_graph_admin_router
 from specivo.api.v1.link_suggestions import router as link_suggestions_router
 from specivo.api.v1.links import router as links_router
@@ -102,6 +103,7 @@ api_router.include_router(recurring_patterns_router)
 api_router.include_router(sprints_router)
 api_router.include_router(meetings_router)
 api_router.include_router(decisions_router)
+api_router.include_router(knowledge_health_router)
 api_router.include_router(glossary_router)
 api_router.include_router(passage_links_router)
 api_router.include_router(meeting_media_router)

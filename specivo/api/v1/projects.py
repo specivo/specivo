@@ -17,6 +17,7 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup
 from specivo.schemas.common import PaginatedResponse
+from specivo.schemas.knowledge_health import KnowledgeHealthConfig
 from specivo.schemas.project import (
     AssigneeSuggestionOut,
     BranchNameConfig,
@@ -142,6 +143,7 @@ def _detail_settings(project) -> dict[str, Any]:
     return {
         "branch_name": _branch_name(project),
         "similar_issues": project_setting_enabled(settings),
+        "knowledge_health": KnowledgeHealthConfig.from_project_settings(settings),
         "graph_metadata_keys": list(graph_metadata_keys(settings)),
         "similar_links_threshold": similarity_threshold(settings),
         "concept_extraction": extraction_enabled(settings),
