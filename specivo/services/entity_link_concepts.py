@@ -1,4 +1,4 @@
-"""Concept nodes of the link graph: the concepts extraction found, and the issues and pages that mention them.
+"""Concept nodes of the link graph: curated and extracted concepts, and the issues and pages that mention them.
 
 A concept (``concept_extraction``) is a hub node, ref ``concept:KEY/<normalized
 name>``, joined to each issue or wiki page that mentions it by an edge of kind
@@ -15,9 +15,11 @@ A concept is never shown because of its project alone: it is visible only to a
 reader who may see at least one source that mentions it, so a concept found
 only in a private issue or a page of an unreadable wiki stays hidden. Only
 sources that are still in the concept's project count (an issue moved away
-stops counting at once, before the next run forgets it), and nothing is shown
-while the project has the extraction switched off. A concept's ``degree``
-counts the mentions at or above the threshold in sources the reader may see.
+stops counting at once, before the next run forgets it). While the project
+has the extraction switched off, only curated concepts (glossary) and rule
+mentions are shown; extracted concepts need it on. An archived concept is
+never shown. A concept's ``degree`` counts the mentions at or above the
+threshold in sources the reader may see.
 
 The queries here are the concept half of ``entity_link_nodes.HubReader``.
 """
@@ -27,12 +29,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, exists, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.concept import ConceptMention, EntityConcept
 from specivo.models.issue import Issue
 from specivo.models.project import Project
+from specivo.models.provenance import ORIGIN_RULE
 from specivo.models.wiki import Wiki, WikiPage
 
 if TYPE_CHECKING:
@@ -45,11 +48,24 @@ KIND_MENTIONS = "mentions"
 NODE_CONCEPT = "concept"
 
 
-def _enabled() -> ColumnElement[bool]:
+def _extraction_on() -> ColumnElement[bool]:
     from specivo.services.concept_extraction import ENABLED_SETTING
 
     clause: ColumnElement[bool] = Project.settings[ENABLED_SETTING].as_boolean().is_(True)
     return clause
+
+
+def _concept_shown() -> ColumnElement[bool]:
+    """A concept the graph shows: not archived, and curated or of a project with the extraction on."""
+    return and_(EntityConcept.archived_at.is_(None), or_(EntityConcept.curated_at.is_not(None), _extraction_on()))
+
+
+def _enabled() -> ColumnElement[bool]:
+    """A mention the graph reads: of a shown concept, or a rule's mention of a concept that is not archived."""
+    return and_(
+        EntityConcept.archived_at.is_(None),
+        or_(EntityConcept.curated_at.is_not(None), ConceptMention.origin == ORIGIN_RULE, _extraction_on()),
+    )
 
 
 def _issue_join() -> Any:
@@ -172,7 +188,7 @@ async def concept_projects(session: AsyncSession, ids: Iterable[int]) -> dict[in
     rows = await session.execute(
         select(EntityConcept.id, EntityConcept.project_id)
         .join(Project, Project.id == EntityConcept.project_id)
-        .where(EntityConcept.id.in_(wanted), _enabled())
+        .where(EntityConcept.id.in_(wanted), _concept_shown())
     )
     return {concept_id: project_id for concept_id, project_id in rows}
 
@@ -262,12 +278,73 @@ async def describe_concepts(session: AsyncSession, ids: list[int], keys: dict[in
 
 
 async def resolve_concept(session: AsyncSession, project: Project, name: str) -> int | None:
-    """The id of the concept *name* (normalised the way extraction does) in *project*, if any."""
+    """The id of the concept *name* (normalised the way extraction does) in *project*, if any.
+
+    Any of the concept's terms resolves it: ``concept:ACME/sso`` finds the
+    curated "Single sign-on" that has the alias "SSO".
+    """
+    from specivo.models.concept import ConceptTerm
     from specivo.services.concept_extraction import normalize_name
 
     normalized = normalize_name(name)
     if normalized is None:
         return None
+    found = await session.scalar(
+        select(ConceptTerm.concept_id).where(ConceptTerm.project_id == project.id, ConceptTerm.normalized == normalized)
+    )
+    if found is not None:
+        return int(found)
     return await session.scalar(
         select(EntityConcept.id).where(EntityConcept.project_id == project.id, EntityConcept.normalized == normalized)
     )
+
+
+# ---------------------------------------------------------------------------
+# The glossary's reader rule
+# ---------------------------------------------------------------------------
+
+
+async def seen_through_mention_clause(hubs: HubReader, project_id: int) -> ColumnElement[bool]:
+    """Concepts of *project_id* with a mention (not rejected, any confidence) in a source the reader may see.
+
+    Correlated on ``EntityConcept``: the glossary list uses it to show an
+    extracted concept only to a reader who may see where it was found.
+    """
+    parts: list[ColumnElement[bool]] = []
+    if await hubs.issues_readable(project_id):
+        by_issue = (
+            select(ConceptMention.id)
+            .join(Issue, _issue_join())
+            .where(ConceptMention.concept_id == EntityConcept.id, ConceptMention.rejected_at.is_(None))
+        )
+        clause = await hubs.issue_clause()
+        if clause is not None:
+            by_issue = by_issue.where(clause)
+        parts.append(exists(by_issue))
+    if await hubs.wiki_readable(project_id):
+        by_page = (
+            select(ConceptMention.id)
+            .join(WikiPage, _page_join())
+            .join(Wiki, Wiki.id == WikiPage.wiki_id)
+            .where(
+                ConceptMention.concept_id == EntityConcept.id,
+                ConceptMention.rejected_at.is_(None),
+                Wiki.project_id == EntityConcept.project_id,
+            )
+        )
+        parts.append(exists(by_page))
+    return or_(false(), *parts)
+
+
+async def visible_mention_ids(hubs: HubReader, concept: EntityConcept) -> Any:
+    """A ``select`` of the ids of *concept*'s mentions the reader may see (as the graph reads them), or None."""
+    statements = []
+    if await hubs.issues_readable(concept.project_id):
+        by_issue = _mentions([ConceptMention.id], pages=False).where(ConceptMention.concept_id == concept.id)
+        clause = await hubs.issue_clause()
+        statements.append(by_issue.where(clause) if clause is not None else by_issue)
+    if await hubs.wiki_readable(concept.project_id):
+        statements.append(_mentions([ConceptMention.id], pages=True).where(ConceptMention.concept_id == concept.id))
+    if not statements:
+        return None
+    return statements[0] if len(statements) == 1 else statements[0].union_all(statements[1])

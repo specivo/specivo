@@ -70,7 +70,6 @@ from specivo.core.constants import (
     CONCEPT_EXTRACTION_MAX_CONSECUTIVE_FAILURES,
     CONCEPT_EXTRACTION_MAX_INPUT_CHARS,
     CONCEPT_EXTRACTION_MAX_OUTPUT_TOKENS,
-    CONCEPT_EXTRACTION_MAX_PER_PROJECT,
     CONCEPT_EXTRACTION_MAX_PER_SOURCE,
     CONCEPT_EXTRACTION_MAX_RUN_LIMIT,
     CONCEPT_EXTRACTION_MAX_RUN_SECONDS,
@@ -90,10 +89,11 @@ from specivo.models.concept import (
 )
 from specivo.models.issue import Issue
 from specivo.models.project import Project
-from specivo.models.provenance import ORIGIN_LLM
+from specivo.models.provenance import ORIGIN_LLM, ORIGIN_RULE
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.services import acting_principal
+from specivo.services.concept_store import concept_ids, surest_per_concept
 from specivo.services.llm_client import ChatClient, LLMError
 from specivo.services.provenance import Stamp, stamp
 
@@ -195,23 +195,27 @@ def run_limit(settings: dict[str, Any] | None) -> int:
 # ---------------------------------------------------------------------------
 
 
-def clean_name(value: str) -> str | None:
-    """The display name: no control or format characters, single spaces, at most ``NAME_MAX`` characters."""
+def clean_name(value: str, limit: int = NAME_MAX) -> str | None:
+    """The display name: no control or format characters, single spaces, at most *limit* characters."""
     text = "".join(ch for ch in value if unicodedata.category(ch)[0] != "C" or ch in " \t\n")
     text = _SPACE.sub(" ", text).strip().strip(_EDGE_PUNCT + " ")
-    return text[:NAME_MAX] or None
+    return text[:limit] or None
 
 
-def normalize_name(value: str) -> str | None:
-    """The key duplicates merge on: NFKC, case-folded, single spaces, no edge punctuation or leading article."""
-    cleaned = clean_name(value)
+def normalize_name(value: str, limit: int = NAME_MAX) -> str | None:
+    """The key duplicates merge on: NFKC, case-folded, single spaces, no edge punctuation or leading article.
+
+    The glossary normalises its terms the same way (with its own *limit*), so
+    a name the model finds and a term people wrote meet on this key.
+    """
+    cleaned = clean_name(value, limit)
     if cleaned is None:
         return None
     text = _SPACE.sub(" ", unicodedata.normalize("NFKC", cleaned).casefold()).strip(_EDGE_PUNCT + " ")
     text = _LEADING_ARTICLE.sub("", text).strip(_EDGE_PUNCT + " ")
     if not any(ch.isalnum() for ch in text):
         return None
-    return text[:NAME_MAX]
+    return text[:limit]
 
 
 # ---------------------------------------------------------------------------
@@ -461,10 +465,16 @@ async def _forget_departed_sources(session: AsyncSession, project_id: int) -> No
 
 
 async def _drop_orphan_concepts(session: AsyncSession, project_id: int) -> None:
+    """Drop the extracted concepts nothing mentions any more; a curated or archived concept always stays."""
     mentioned = exists(select(ConceptMention.id).where(ConceptMention.concept_id == EntityConcept.id))
     await session.execute(
         delete(EntityConcept)
-        .where(EntityConcept.project_id == project_id, ~mentioned)
+        .where(
+            EntityConcept.project_id == project_id,
+            EntityConcept.curated_at.is_(None),
+            EntityConcept.archived_at.is_(None),
+            ~mentioned,
+        )
         .execution_options(synchronize_session=False)
     )
 
@@ -474,53 +484,14 @@ async def _drop_orphan_concepts(session: AsyncSession, project_id: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _concept_ids(session: AsyncSession, project_id: int, found: list[ExtractedConcept]) -> dict[str, int]:
-    """The id of each found concept, adding the new ones while the project is under its concept cap."""
-    if not found:
-        return {}
-    names = [c.normalized for c in found]
-    ids = {
-        normalized: concept_id
-        for concept_id, normalized in await session.execute(
-            select(EntityConcept.id, EntityConcept.normalized).where(
-                EntityConcept.project_id == project_id, EntityConcept.normalized.in_(names)
-            )
-        )
-    }
-    new = [c for c in found if c.normalized not in ids]
-    if new:
-        total = await session.scalar(
-            select(func.count()).select_from(EntityConcept).where(EntityConcept.project_id == project_id)
-        )
-        room = max(0, CONCEPT_EXTRACTION_MAX_PER_PROJECT - int(total or 0))
-        if room < len(new):
-            logger.warning("Project %d reached its concept limit; %d new concept(s) left out", project_id, len(new))
-        rows = [
-            {"project_id": project_id, "name": c.name, "normalized": c.normalized, "kind": c.kind} for c in new[:room]
-        ]
-        if rows:
-            await session.execute(
-                pg_insert(EntityConcept)
-                .values(rows)
-                .on_conflict_do_nothing(index_elements=["project_id", "normalized"])
-            )
-            added = await session.execute(
-                select(EntityConcept.normalized, EntityConcept.id).where(
-                    EntityConcept.project_id == project_id,
-                    EntityConcept.normalized.in_([r["normalized"] for r in rows]),
-                )
-            )
-            ids.update({normalized: concept_id for normalized, concept_id in added})
-    return ids
-
-
 async def _store_source(
     session: AsyncSession, project_id: int, source: _Source, found: list[ExtractedConcept] | None, provenance: Stamp
 ) -> int:
     """Replace the mentions of *source* with *found* (None: the answer was rejected); record its hash.
 
     New mentions carry *provenance* (origin ``llm``). A mention a person
-    confirmed or rejected is kept as it is, so a run never undoes that.
+    confirmed or rejected is kept as it is, so a run never undoes that; so is
+    a glossary rule's mention (the row of a concept both found is the rule's).
     """
     await session.execute(
         delete(ConceptMention)
@@ -528,15 +499,16 @@ async def _store_source(
             _source_match(ConceptMention, source.item),
             ConceptMention.confirmed_at.is_(None),
             ConceptMention.rejected_at.is_(None),
+            ConceptMention.origin != ORIGIN_RULE,
         )
         .execution_options(synchronize_session=False)
     )
     stored = 0
     if found:
-        ids = await _concept_ids(session, project_id, found)
+        best = surest_per_concept(await concept_ids(session, project_id, found), found)
         rows = [
             {
-                "concept_id": ids[c.normalized],
+                "concept_id": concept_id,
                 **_source_columns(source.item),
                 "passage": c.passage,
                 "span_start": c.span_start,
@@ -544,8 +516,7 @@ async def _store_source(
                 "confidence": c.confidence,
                 **provenance.columns(),
             }
-            for c in found
-            if c.normalized in ids
+            for concept_id, c in best.items()
         ]
         if rows:
             await session.execute(pg_insert(ConceptMention).values(rows).on_conflict_do_nothing())

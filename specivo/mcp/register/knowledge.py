@@ -1,4 +1,4 @@
-"""The ``knowledge`` toolset: questions over the link graph, and the decision log."""
+"""The ``knowledge`` toolset: questions over the link graph, the decision log and the glossary."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.audit_hold import held_audit
 from specivo.mcp.tools.decisions import LIST_LIMIT_MAX, DecisionCall, _decisions_tool
+from specivo.mcp.tools.glossary import LIST_LIMIT_MAX as GLOSSARY_LIMIT_MAX
+from specivo.mcp.tools.glossary import GlossaryCall, _glossary_tool
 from specivo.mcp.tools.who_knows import _who_knows
 from specivo.mcp.untrusted import UserText
 from specivo.models.user import User
@@ -231,3 +233,134 @@ async def specivo_decisions(  # noqa: PLR0913
     )
     async with _call() as (session, user):
         return await _decisions_tool(session, user, project_key, op, call)
+
+
+GlossaryOp = Literal["list", "get", "create", "update", "archive", "restore", "promote", "merge"]
+ConceptKindArg = Literal["feature", "external_system", "decision", "term"]
+
+
+@mcp.tool(
+    user_text=UserText.CONTENT,
+    annotations=TOOL_ANNOTATIONS["specivo_glossary"],
+    summary=(
+        "A project's glossary: curated concepts with aliases, and concepts the model extracted. op: list, get, "
+        "create, update, archive, restore, promote (extracted to curated), merge (concept into `into`)."
+    ),
+    params={
+        "project_key": "",
+        "op": "",
+        "concept": "Id or a name or alias.",
+        "name": "",
+        "kind": "",
+        "description": "",
+        "match_case": "",
+        "aliases": "",
+        "add_aliases": "",
+        "remove_aliases": "",
+        "match_case_aliases": "",
+        "into": "",
+        "q": "",
+        "curated": "",
+        "archived": "",
+        "limit": "",
+        "offset": "",
+    },
+)
+async def specivo_glossary(  # noqa: PLR0913 - one parameter per tool argument
+    project_key: Annotated[str, Field(description="Project key, e.g. ACME.")],
+    op: Annotated[GlossaryOp, Field(description="What to do; see the tool's help.")],
+    concept: Annotated[
+        str | None,
+        Field(
+            description="The concept: its id (12) or any of its terms (a name or alias); all ops but list and create."
+        ),
+    ] = None,
+    name: Annotated[
+        str | None, Field(description="create (required) / update: the concept's name, 2-200 characters.")
+    ] = None,
+    kind: Annotated[
+        ConceptKindArg | None,
+        Field(description="create / update: feature, external_system, decision or term (default)."),
+    ] = None,
+    description: Annotated[
+        str | None,
+        Field(
+            description="create / update: what it means (Markdown); on update an empty string clears it.",
+            max_length=10_000,
+        ),
+    ] = None,
+    match_case: Annotated[
+        bool | None, Field(description="create / update: the name matches only as written (short acronyms).")
+    ] = None,
+    aliases: Annotated[
+        list[str] | None,
+        Field(
+            description="create: the aliases; update: replaces every alias (an empty list removes them).",
+            max_length=200,
+        ),
+    ] = None,
+    add_aliases: Annotated[list[str] | None, Field(description="update: aliases to add.", max_length=200)] = None,
+    remove_aliases: Annotated[list[str] | None, Field(description="update: aliases to remove.", max_length=200)] = None,
+    match_case_aliases: Annotated[
+        list[str] | None,
+        Field(description="Those of aliases / add_aliases that match only as written (such as CI).", max_length=200),
+    ] = None,
+    into: Annotated[
+        str | None, Field(description="merge: the curated concept that remains (id, name or alias).")
+    ] = None,
+    q: Annotated[str | None, Field(description="list: text in a name or alias.", max_length=200)] = None,
+    curated: Annotated[
+        bool | None, Field(description="list: true for glossary concepts, false for extracted ones.")
+    ] = None,
+    archived: Annotated[bool, Field(description="list: only archived concepts.")] = False,
+    limit: Annotated[int, Field(description="list: concepts at most.", ge=1, le=GLOSSARY_LIMIT_MAX)] = 25,
+    offset: Annotated[int, Field(description="list: concepts to skip.", ge=0)] = 0,
+) -> str:
+    """Read and keep a project's glossary.
+
+    A concept has a name and aliases ("Single sign-on": "SSO", "OIDC login");
+    a term belongs to one concept of the project (a clash names the concept
+    that holds it, ``glossary_term_taken``). Limits: 2 to 200 characters a
+    term, 50 terms a concept, 2,000 active terms a project
+    (``glossary_limit``). Curated concepts stay when concept extraction is off;
+    extracted ones (``curated: false``) are listed only to readers who may
+    see where they were found, and can be promoted or merged into a curated
+    one. Reading needs view access to the project's issues or wiki; the
+    writing ops need the ``manage_glossary`` permission (and, for an agent
+    acting for a person, the person's too).
+
+    - ``list``: by name, one line each (id, name, kind, curated or extracted,
+      mentions you may see, aliases). Filters ``q``, ``kind``, ``curated``,
+      ``archived``.
+    - ``get``: one concept: ref (``concept:ACME/<name>``, readable with
+      ``specivo_get_links``), aliases, who curated it and for whom, the first
+      mentions you may see, the description.
+    - ``create``: ``name`` required; ``kind``, ``description``,
+      ``aliases``, ``match_case``, ``match_case_aliases``.
+    - ``update`` (curated concepts): the fields given change; ``aliases``
+      replaces them, or ``add_aliases`` / ``remove_aliases``.
+    - ``archive`` / ``restore``: hide a concept (its terms stay taken) or
+      bring it back.
+    - ``promote``: an extracted concept becomes curated.
+    - ``merge``: ``concept`` goes into the curated ``into``: its terms become
+      aliases, its mentions move, and it is gone.
+    """
+    call = GlossaryCall(
+        concept=concept,
+        name=name,
+        kind=kind,
+        description=description,
+        match_case=match_case,
+        aliases=aliases,
+        add_aliases=add_aliases,
+        remove_aliases=remove_aliases,
+        match_case_aliases=match_case_aliases,
+        into=into,
+        q=q,
+        curated=curated,
+        archived=archived,
+        limit=limit,
+        offset=offset,
+    )
+    async with _call() as (session, user):
+        return await _glossary_tool(session, user, project_key, op, call)

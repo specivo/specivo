@@ -123,6 +123,15 @@ class AuditEvent(StrEnum):
     DECISION_UPDATED = "decision_updated"
     DECISION_SUPERSEDED = "decision_superseded"
     DECISION_DELETED = "decision_deleted"
+    # A glossary concept was created, changed (fields or aliases), archived or restored (``archived``
+    # true/false), merged into another (``into``, the concept that remains) or promoted from an extracted
+    # one. Details hold the concept id, the ``changed`` field names, ``source`` (``api``, ``mcp`` or ``web``)
+    # and, through a key, ``agent_session`` and ``on_behalf_of`` or ``autonomous``; never a name or alias.
+    GLOSSARY_CONCEPT_CREATED = "glossary_concept_created"
+    GLOSSARY_CONCEPT_UPDATED = "glossary_concept_updated"
+    GLOSSARY_CONCEPT_ARCHIVED = "glossary_concept_archived"
+    GLOSSARY_CONCEPT_MERGED = "glossary_concept_merged"
+    GLOSSARY_CONCEPT_PROMOTED = "glossary_concept_promoted"
     MEETING_CREATED = "meeting_created"
     MEETING_UPDATED = "meeting_updated"
     MEETING_DELETED = "meeting_deleted"
@@ -673,6 +682,11 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.DECISION_UPDATED,
             AuditEvent.DECISION_SUPERSEDED,
             AuditEvent.DECISION_DELETED,
+            AuditEvent.GLOSSARY_CONCEPT_CREATED,
+            AuditEvent.GLOSSARY_CONCEPT_UPDATED,
+            AuditEvent.GLOSSARY_CONCEPT_ARCHIVED,
+            AuditEvent.GLOSSARY_CONCEPT_MERGED,
+            AuditEvent.GLOSSARY_CONCEPT_PROMOTED,
             AuditEvent.MEETING_CREATED,
             AuditEvent.MEETING_UPDATED,
             AuditEvent.MEETING_DELETED,

@@ -171,7 +171,7 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_edit_passage",
         "specivo_link_passage",
     ),
-    KNOWLEDGE: ("specivo_who_knows", "specivo_decisions"),
+    KNOWLEDGE: ("specivo_who_knows", "specivo_decisions", "specivo_glossary"),
 }
 
 #: One line per toolset, for the setup guide and error messages.
@@ -185,7 +185,7 @@ TOOLSET_SUMMARIES: dict[str, str] = {
         "meetings: list, show, read transcripts, create, update, import transcripts, map speakers, "
         "correct and link passages"
     ),
-    KNOWLEDGE: "who knows about an issue, page or topic; the decision log",
+    KNOWLEDGE: "who knows about an issue, page or topic; the decision log; the glossary",
 }
 
 #: What a connection that names no toolsets gets.

@@ -267,6 +267,16 @@ def _seed_calls(s: Seed) -> list[tuple[str, dict[str, Any]]]:
             "specivo_decisions",
             {"project_key": KEY, "op": "link", "number": 1, "link_type": "relates", "target_ref": f"{KEY}-2"},
         ),
+        (
+            "specivo_glossary",
+            {
+                "project_key": KEY,
+                "op": "create",
+                "name": TITLE,
+                "description": BODY,
+                "aliases": ["Quartz alias TITLECANARY"],
+            },
+        ),
         ("specivo_edit_wiki", {"project_key": KEY, "slug": "_SLUG_", "search_text": "Intro", "replace_text": "Intro"}),
         ("specivo_update_wiki_metadata", {"project_key": KEY, "slug": "_SLUG_", "protected": False}),
     ]
@@ -312,6 +322,8 @@ def _read_calls() -> list[tuple[str, dict[str, Any], bool]]:
         ("specivo_decisions", {"project_key": KEY, "op": "list"}, False),
         ("specivo_decisions", {"project_key": KEY, "op": "get", "number": 1}, True),
         ("specivo_resolve_refs", {"refs": [f"decision:{KEY}/1"]}, False),
+        ("specivo_glossary", {"project_key": KEY, "op": "list"}, False),
+        ("specivo_glossary", {"project_key": KEY, "op": "get", "concept": "quartz alias titlecanary"}, True),
         ("specivo_get_links", {"ref": "user:untx_admin", "types": ["authored", "commented"]}, False),
         ("specivo_metadata", {"target_ref": f"{KEY}-1", "key": "note", "op": "get"}, True),
         ("specivo_list_metadata_schemas", {"project_key": KEY}, False),

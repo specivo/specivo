@@ -1,8 +1,19 @@
-"""Concepts an LLM extracted from a project's issues and wiki pages, and where they are mentioned.
+"""A project's concepts (curated in its glossary, or extracted by an LLM), their terms, and where they are mentioned.
 
 ``entity_concepts``: one row per project and normalised name (``normalized``,
 see ``concept_extraction.normalize_name``), so the same feature written two
-ways is one concept. ``kind`` is one of :data:`CONCEPT_KINDS`.
+ways is one concept. ``kind`` is one of :data:`CONCEPT_KINDS`. A concept is
+**curated** when ``curated_at`` is set: a person (or an agent) created it in
+the glossary or promoted an extracted one; the ``curated_*`` columns record
+who, through which key and agent session, and for whom
+(``acting_principal``). An archived concept (``archived_at``) is hidden from
+the link graph and the default glossary list; its terms stay reserved.
+
+``concept_terms``: the names a concept is known by: exactly one primary term
+(its name, ``uq_concept_terms_primary``) and any aliases. A normalised term
+belongs to one concept of the project (``uq_concept_terms_project_normalized``),
+so extraction resolves a found name through this table first and "SSO" found
+by the model attaches to the curated "Single sign-on".
 
 ``concept_mentions``: one row per concept and source (an issue or a wiki
 page), with the passage of the source that mentions it (a literal excerpt,
@@ -18,7 +29,20 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    false,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
@@ -38,13 +62,29 @@ SOURCE_STATUSES: tuple[str, ...] = (SOURCE_STATUS_DONE, SOURCE_STATUS_REJECTED, 
 _ONE_SOURCE = "(source_issue_id IS NOT NULL)::int + (source_wiki_page_id IS NOT NULL)::int = 1"
 
 
+#: How a curation was made (``provenance.stamp``): a signed-in person, an agent through a key, or unknown.
+CURATED_ORIGINS: tuple[str, ...] = ("person", "agent", "unknown")
+
+
+def _partial(column: str) -> Index:
+    return Index(f"ix_entity_concepts_{column}", column, postgresql_where=text(f"{column} IS NOT NULL"))
+
+
 class EntityConcept(Base):
-    """A concept of a project: a feature, an external system, a decision or a term."""
+    """A concept of a project: a feature, an external system, a decision or a term (see the module docstring)."""
 
     __tablename__ = "entity_concepts"
     __table_args__ = (
         CheckConstraint("kind IN ('feature', 'external_system', 'decision', 'term')", name="ck_entity_concepts_kind"),
+        CheckConstraint(
+            "curated_origin IS NULL OR curated_origin IN ('person', 'agent', 'unknown')",
+            name="ck_entity_concepts_curated_origin",
+        ),
         Index("uq_entity_concepts_project_normalized", "project_id", "normalized", unique=True),
+        _partial("curated_by_id"),
+        _partial("curated_on_behalf_of_id"),
+        _partial("curated_via_api_key_id"),
+        _partial("curated_agent_session_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -52,10 +92,59 @@ class EntityConcept(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     normalized: Mapped[str] = mapped_column(String(200), nullable=False)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    curated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    curated_origin: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    curated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    curated_via_api_key_id: Mapped[int | None] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="SET NULL"), nullable=True
+    )
+    curated_agent_session_id: Mapped[int | None] = mapped_column(
+        ForeignKey("agent_sessions.id", ondelete="SET NULL"), nullable=True
+    )
+    curated_on_behalf_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    curated_autonomous: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+    @property
+    def curated(self) -> bool:
+        return self.curated_at is not None
 
     def __repr__(self) -> str:
         return f"<EntityConcept {self.project_id}/{self.normalized!r} {self.kind}>"
+
+
+class ConceptTerm(Base):
+    """A name a concept is known by: its primary term (the name) or an alias such as "SSO"."""
+
+    __tablename__ = "concept_terms"
+    __table_args__ = (
+        Index("uq_concept_terms_project_normalized", "project_id", "normalized", unique=True),
+        Index("uq_concept_terms_primary", "concept_id", unique=True, postgresql_where=text("is_primary")),
+        Index("ix_concept_terms_concept_id", "concept_id"),
+        Index("ix_concept_terms_created_by_id", "created_by_id", postgresql_where=text("created_by_id IS NOT NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    concept_id: Mapped[int] = mapped_column(ForeignKey("entity_concepts.id", ondelete="CASCADE"), nullable=False)
+    # Denormalised from the concept, for the unique index.
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    term: Mapped[str] = mapped_column(String(200), nullable=False)
+    normalized: Mapped[str] = mapped_column(String(200), nullable=False)
+    is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    # For short acronyms such as "CI": matched only as written (the matcher reads it).
+    match_case: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    def __repr__(self) -> str:
+        return f"<ConceptTerm concept={self.concept_id} {self.normalized!r}{' primary' if self.is_primary else ''}>"
 
 
 class ConceptMention(Base, ProvenanceMixin):
@@ -95,6 +184,8 @@ class ConceptMention(Base, ProvenanceMixin):
     span_start: Mapped[int] = mapped_column(Integer, nullable=False)
     span_end: Mapped[int] = mapped_column(Integer, nullable=False)
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    # How often the concept's terms occur in the source (a rule match counts them; a model's mention is 1).
+    match_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
