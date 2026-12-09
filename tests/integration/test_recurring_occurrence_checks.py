@@ -358,22 +358,6 @@ async def test_a_skip_that_keeps_a_seen_issue_returns_its_id(
     assert (exc.kind, exc.materialized_issue_id) == ("skip", issue.id)
 
 
-async def test_an_agent_that_sees_an_issue_its_person_cannot_is_refused(
-    client: AsyncClient, db_session: AsyncSession, world: World
-) -> None:
-    """The agent's own roles see the issue (assigned to it); its person's do not: 403, nothing stored."""
-    w = world
-    issue = await _generated(db_session, w, private=True)
-    issue.assigned_to_id = w.user("for_sam").id
-    await db_session.commit()
-    resp = await _send(client, w, "for_sam", "override", _override(subject="Changed"))
-    assert resp.status_code == 403, resp.text
-    assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
-    kept = await _issue(db_session, w)
-    assert kept is not None and kept.subject == issue.subject
-    assert await exceptions_of(db_session, w.pattern_id) == []
-
-
 async def test_generation_drops_stored_fields_that_fail_the_checks(db_session: AsyncSession, world: World) -> None:
     """An override saved before its fields were checked cannot stop the series; its valid fields still apply."""
     w = world

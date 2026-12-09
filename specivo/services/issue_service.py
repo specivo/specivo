@@ -35,6 +35,7 @@ from specivo.services.api_key_scope import acts_as_admin, project_in_scope, scop
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
 from specivo.services.issue_assignees import assignable_or_none, check_assignee
 from specivo.services.issue_list_filters import NO_VALUE
+from specivo.services.issue_priorities import require_priority
 from specivo.services.journal_service import _JOURNALIZED_ATTRS, JournalService
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
@@ -99,6 +100,9 @@ class CreateChecks:
     - ``assignee``: ``issue_assignees.check_assignee`` (off: the import keeps
       the source's historical assignee, a user it imported who may have left
       since).
+    - ``priority_active``: a priority sent must be active (off: the import
+      keeps the source's priority, a recurring template's was checked when it
+      was saved). It must exist either way (``issue_priorities``).
 
     The "on behalf of" guard (``agent_write_guard``) has no switch: it acts
     only for an agent working for a person, which the import never is (it
@@ -112,6 +116,7 @@ class CreateChecks:
     metadata: bool = True
     assignee: bool = True
     date_order: bool = True
+    priority_active: bool = True
 
 
 ALL_CHECKS = CreateChecks()
@@ -828,6 +833,8 @@ class IssueService:
         priority_id = data.priority_id
         if priority_id is None:
             priority_id = await self._resolve_default_priority(session)
+        else:
+            await require_priority(session, priority_id, active=checks.priority_active)
 
         is_private = await issue_privacy.resolve(
             session,
@@ -1375,6 +1382,10 @@ class IssueService:
         await self.workflow_service.validate_field_rules(session, issue, data, user, target_status_id)
         await agent_write_guard.issue_workflow(session, user, issue, data, target_status_id)
         await issue_privacy.check_change(session, issue, data.is_private, user)
+        # Only a change is checked, for the priority as for the assignee: one
+        # switched off since stays on an issue that has it.
+        if data.priority_id is not None and data.priority_id != issue.priority_id:
+            await require_priority(session, data.priority_id)
         # Only a change is checked: an assignee sent back unchanged stays, even
         # one who has since become inactive or left the project.
         if data.assigned_to_id is not None and data.assigned_to_id != issue.assigned_to_id:

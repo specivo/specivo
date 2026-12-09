@@ -158,9 +158,9 @@ async def test_skipped_occurrence_is_left_out(db_session: AsyncSession, make_wee
     ids=["include-generated", "exclude-generated"],
 )
 async def test_exclude_generated(
-    db_session: AsyncSession, make_weekly, exclude_generated: bool, expected: list[datetime]
+    db_session: AsyncSession, make_weekly, author: User, exclude_generated: bool, expected: list[datetime]
 ) -> None:
-    """An occurrence that already has an issue is dropped only with ``exclude_generated``."""
+    """An occurrence whose issue the reader sees is dropped only with ``exclude_generated_for``."""
     pattern = await make_weekly(dtstart=datetime(2026, 3, 2, 9, 0, tzinfo=UTC), creation_lead_time_days=7)
     # Fixed mode up to now + 7 days generates the 2026-03-02 and 2026-03-09 issues.
     created = await _service.materialize(db_session, pattern, _START)
@@ -168,7 +168,11 @@ async def test_exclude_generated(
     assert [i.original_occurrence_at for i in created] == _mondays(datetime(2026, 3, 2, 9, 0, tzinfo=UTC), 2)
 
     result = await _service.upcoming_occurrences(
-        db_session, pattern, _START, _START + timedelta(days=21), exclude_generated=exclude_generated
+        db_session,
+        pattern,
+        _START,
+        _START + timedelta(days=21),
+        exclude_generated_for=author if exclude_generated else None,
     )
 
     assert result == expected

@@ -48,11 +48,11 @@ Who a write makes the author, and the last writer
 
 Skips and overrides of generated occurrences
     A skip or override of an occurrence already generated acts on its issue
-    only when the caller may see it (an agent by its own roles; its person
-    is checked by the issue write guards). Otherwise the skip or override is
-    recorded, the issue is left alone and its id is not returned. Every
-    field of an override is checked when it is saved (``recurring_override``,
-    422, nothing stored).
+    only when the caller may see it, and for an agent, its person too
+    (``occurrence_issues``). Otherwise the skip or override is recorded, the
+    issue is left alone and its id is not returned (an agent whose person
+    may not see it is audited as refused). Every field of an override is
+    checked when it is saved (``recurring_override``, 422, nothing stored).
 """
 
 from __future__ import annotations
@@ -84,8 +84,10 @@ from specivo.services import (
     recurring_refusal,
 )
 from specivo.services.issue_assignees import assignable_ids, check_assignee
+from specivo.services.issue_priorities import require_priority
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
+from specivo.services.occurrence_issues import occurrence_issue, seen_latest_generated
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.recurrence import RecurrenceSpec, expand_occurrences
 from specivo.services.recurring_generation import RecurringGenerator
@@ -153,6 +155,8 @@ class RecurringPatternService(RecurringGenerator):
         await agent_write_guard.recurring_pattern_write(session, author, project.id)
         await self._require_author_rights(session, project, author)
         check_markdown_length(data.template_description, "template_description")
+        if data.template_priority_id is not None:
+            await require_priority(session, data.template_priority_id, field="template_priority_id")
         await self._metadata_schema_service.validate_metadata(
             session, project.id, data.template_tracker_id, data.template_metadata
         )
@@ -259,6 +263,13 @@ class RecurringPatternService(RecurringGenerator):
         """The patterns of *project* that *reader* may see (``pattern_visibility``), newest first."""
         return await pattern_visibility.list_visible(session, reader, project)
 
+    @staticmethod
+    async def latest_generated_seen(
+        session: AsyncSession, reader: User, project: Project, patterns: list[RecurringPattern]
+    ) -> set[int]:
+        """Ids of *patterns* whose ``last_generated_occurrence_at`` *reader* may be shown (``occurrence_issues``)."""
+        return await seen_latest_generated(session, reader, project, patterns)
+
     async def update(
         self,
         session: AsyncSession,
@@ -350,7 +361,7 @@ class RecurringPatternService(RecurringGenerator):
 
         await self._resolve_update_privacy(session, pattern, updates, actor)
 
-        await self._check_updated_assignees(session, pattern, updates, actor)
+        await self._check_updated_template(session, pattern, updates, actor)
 
         for field, value in updates.items():
             setattr(pattern, field, value)
@@ -363,6 +374,15 @@ class RecurringPatternService(RecurringGenerator):
         session.add(pattern)
         await session.flush()
         return pattern
+
+    async def _check_updated_template(
+        self, session: AsyncSession, pattern: RecurringPattern, updates: dict[str, Any], actor: User
+    ) -> None:
+        """A changed priority must exist and be active (422); then the assignees (:meth:`_check_updated_assignees`)."""
+        priority_id = updates.get("template_priority_id")
+        if priority_id is not None and priority_id != pattern.template_priority_id:
+            await require_priority(session, priority_id, field="template_priority_id")
+        await self._check_updated_assignees(session, pattern, updates, actor)
 
     async def _check_updated_assignees(
         self, session: AsyncSession, pattern: RecurringPattern, updates: dict[str, Any], actor: User
@@ -524,10 +544,11 @@ class RecurringPatternService(RecurringGenerator):
         its default/open status with done_ratio 0), it is deleted; otherwise the
         existing issue is left alone and only the skip is recorded.
 
-        An issue *actor* may not see (the issue visibility rule, an agent by its
-        own roles) is left alone too, and its id is not returned
-        (:class:`OccurrenceChange`): the skip is still recorded. A kept issue
-        *actor* may see is linked to the skip and its id returned.
+        An issue *actor* may not see (the issue visibility rule; for an agent,
+        its person's too: ``occurrence_issues``) is left alone too, and its id
+        is not returned (:class:`OccurrenceChange`): the skip is still
+        recorded. A kept issue *actor* may see is linked to the skip and its
+        id returned.
 
         The deletion is *actor*'s (``IssueService.delete`` with the actor): the
         ``issue.deleted`` event names them, and for an agent working for a
@@ -539,7 +560,8 @@ class RecurringPatternService(RecurringGenerator):
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         exc = await self._upsert_exception(session, pattern, occurrence_at, kind="skip", payload=None)
 
-        existing = await self._visible_issue_for_occurrence(session, pattern.id, occurrence_at, actor)
+        project = await self._resolve_project(session, pattern.project_id)
+        existing = await occurrence_issue(session, pattern, project, occurrence_at, actor, Permission.DELETE_ISSUES)
         if existing is None:
             return OccurrenceChange(exc, None)
         if await self._is_untouched(session, existing):
@@ -569,8 +591,9 @@ class RecurringPatternService(RecurringGenerator):
         it at once via :meth:`IssueService.update`, as *actor*, so the issue
         rules (and for an agent, its person's) are judged for the caller, and
         the history names them; its metadata is merged over the issue's. An
-        issue *actor* may not see is left alone and its id is not returned
-        (:class:`OccurrenceChange`); the override is still recorded.
+        issue *actor* (or an agent's person) may not see is left alone and its
+        id is not returned (:class:`OccurrenceChange`); the override is still
+        recorded.
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         project = await self._resolve_project(session, pattern.project_id)
@@ -580,7 +603,7 @@ class RecurringPatternService(RecurringGenerator):
         record_writer(pattern, actor)
         session.add(pattern)
 
-        existing = await self._visible_issue_for_occurrence(session, pattern.id, occurrence_at, actor)
+        existing = await occurrence_issue(session, pattern, project, occurrence_at, actor, Permission.EDIT_ISSUES)
         if existing is None:
             await session.flush()
             return OccurrenceChange(exc, None)
@@ -693,34 +716,6 @@ class RecurringPatternService(RecurringGenerator):
             return rotation
         allowed = await assignable_ids(session, project, user_ids, actor)
         return {**rotation, "user_ids": [uid for uid in dict.fromkeys(user_ids) if uid in allowed]}
-
-    async def _issue_for_occurrence(
-        self, session: AsyncSession, pattern_id: int, occurrence_at: datetime
-    ) -> Issue | None:
-        """Return the issue materialised for a specific occurrence, if any."""
-        result = await session.execute(
-            select(Issue).where(
-                Issue.recurring_pattern_id == pattern_id,
-                Issue.original_occurrence_at == occurrence_at,
-            )
-        )
-        return result.scalar_one_or_none()
-
-    async def _visible_issue_for_occurrence(
-        self, session: AsyncSession, pattern_id: int, occurrence_at: datetime, actor: User
-    ) -> Issue | None:
-        """The occurrence's issue *actor* may act on: None when there is none or *actor* may not see it.
-
-        Seeing it follows the issue visibility rule for *actor* itself (an
-        agent by its own roles; under ``own`` visibility an issue made for a
-        person counts as theirs).
-        """
-        issue = await self._issue_for_occurrence(session, pattern_id, occurrence_at)
-        if issue is None:
-            return None
-        if not await self._issue_service.is_visible(session, issue, actor):
-            return None
-        return issue
 
     async def _is_untouched(self, session: AsyncSession, issue: Issue) -> bool:
         """Simple heuristic: the issue is still in a default/open state.

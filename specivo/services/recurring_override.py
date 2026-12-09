@@ -25,12 +25,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import ValidationError
-from specivo.core.i18n import gettext as _
-from specivo.models.lookups import IssuePriority
 from specivo.models.project import Project
 from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
@@ -38,6 +34,7 @@ from specivo.models.user import User
 from specivo.schemas.recurring_pattern import OccurrenceOverride
 from specivo.services.computed_metadata_service import strip_computed
 from specivo.services.issue_assignees import check_assignee
+from specivo.services.issue_priorities import require_priority
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
 
@@ -63,7 +60,7 @@ async def checked_override_payload(
     stored = payload.stored()
     check_markdown_length(stored.get("description"), "description")
     if stored.get("priority_id") is not None:
-        await _require_active_priority(session, stored["priority_id"])
+        await require_priority(session, stored["priority_id"])
     if stored.get("assigned_to_id") is not None:
         await check_assignee(session, project, stored["assigned_to_id"], actor, field="assigned_to_id")
     if stored.get("metadata") is not None:
@@ -86,15 +83,6 @@ def usable_override(payload: dict[str, Any] | None) -> dict[str, Any]:
             continue
         usable[key] = value
     return usable
-
-
-async def _require_active_priority(session: AsyncSession, priority_id: int) -> None:
-    """Refuse (422) a priority that does not exist or is not active."""
-    active = await session.scalar(
-        select(IssuePriority.id).where(IssuePriority.id == priority_id, IssuePriority.active.is_(True))
-    )
-    if active is None:
-        raise ValidationError(_("Unknown or inactive priority"), field="priority_id")
 
 
 async def _checked_metadata(
