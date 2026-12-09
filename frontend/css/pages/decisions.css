@@ -34,6 +34,8 @@
 }
 .sp-decision-filters { margin-bottom: var(--sp-space-xl); }
 .sp-decision-search .filter-input { width: 16rem; max-width: 100%; }
+/* The combobox is a row item elsewhere; in this column field its flex basis would become its height. */
+.sp-decision-filters .sp-filter-combo { flex: none; width: 14rem; max-width: 100%; }
 .sp-decision-total { margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
 
 .sp-decision-register { list-style: none; margin: 0 0 var(--sp-space-lg); padding: 0; border-top: 1px solid var(--sp-border); }
@@ -201,4 +203,5 @@
   .sp-decision-form.card { padding: var(--sp-space-md); }
   .sp-decision-candidate { flex-direction: column; align-items: stretch; }
   .sp-decision-statement { padding-left: var(--sp-space-md); }
+  .sp-decision-filters .sp-form-field, .sp-decision-search .filter-input, .sp-decision-filters .sp-filter-combo { width: 100%; }
 }

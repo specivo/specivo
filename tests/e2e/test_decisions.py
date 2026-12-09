@@ -56,6 +56,8 @@ def test_record_from_an_issue_and_link_an_implementing_issue(admin_page: Page, p
     expect(decision.notice).to_contain_text("Decision recorded")
     expect(decision.title).to_have_text("Use PostgreSQL for reporting")
     expect(decision.source).to_contain_text(issue_key)
+    expect(admin_page.get_by_test_id("decision-recorded").first).to_have_attribute("data-recorded-state", "person")
+    expect(admin_page.get_by_test_id("decision-recorded").first).not_to_contain_text("not known")
     expect(admin_page.get_by_test_id("decision-statement").locator("strong")).to_have_text("one")
 
     decision.wait_ready()

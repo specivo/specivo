@@ -190,6 +190,9 @@ async def test_record_from_an_issue_shows_the_source_and_the_issue_lists_it(clie
     page = (await get(client, world, "recorder", page_url(world, 1))).text
     source = re.search(r'data-testid="decision-source">(.*?)</div>', page, re.S)
     assert source is not None and world.ref("open") in source.group(1)
+    # Recorded through the browser: the person who signed in, not "someone not known".
+    assert f"Recorded by {world.user('recorder').login}<" in page
+    assert 'data-recorded-state="person"' in page
     issue = (await get(client, world, "reader", f"/issue/{world.ref('open')}/")).text
     block = re.search(r'data-testid="item-decisions".*?</section>', issue, re.S)
     assert block is not None and "Use PostgreSQL" in block.group(0)
