@@ -97,6 +97,22 @@ def _require_person_made(excerpt: conversations.ExcerptRef) -> conversations.Exc
     return excerpt
 
 
+async def visible_excerpt(
+    session: AsyncSession, meeting: Meeting, excerpt_id: int, user: User
+) -> conversations.ExcerptRef:
+    """The meeting's excerpt *excerpt_id*, or 404 when it is missing or its every use is hidden from *user*.
+
+    Every path that names an existing excerpt (read, cite, change, delete) goes
+    through here, so a hidden excerpt answers exactly like a missing one.
+    """
+    from specivo.services.excerpt_visibility import hidden_excerpt_ids
+
+    excerpt = await excerpt_of(session, meeting, excerpt_id)
+    if excerpt.id in await hidden_excerpt_ids(session, meeting, user):
+        raise excerpt_not_found()
+    return excerpt
+
+
 async def resolve_selection(
     session: AsyncSession, meeting: Meeting, selection: SelectionIn, actor: User
 ) -> conversations.ExcerptRef:
@@ -107,15 +123,10 @@ async def resolve_selection(
     it does; one whose every use is hidden from *actor* is 404.
     """
     if selection.excerpt_id is not None:
-        from specivo.services.excerpt_visibility import hidden_excerpt_ids
-
         if not await check_module_permission(session, actor, meeting.project_id, Permission.MANAGE_MEETINGS):
             raise PermissionDeniedError(_("You do not have permission to cite an excerpt of this meeting"))
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
-        excerpt = await excerpt_of(session, meeting, selection.excerpt_id)
-        if excerpt.id in await hidden_excerpt_ids(session, meeting, actor):
-            raise excerpt_not_found()
-        return _require_person_made(excerpt)
+        return _require_person_made(await visible_excerpt(session, meeting, selection.excerpt_id, actor))
     parts = selection.part_list() or []
     return await conversations.create_excerpt(
         session, meeting.conversation_id, conversations.KIND_MEETING, parts, stamp(actor).columns()
@@ -205,11 +216,7 @@ class ExcerptService:
 
     async def get(self, session: AsyncSession, meeting: Meeting, excerpt_id: int, reader: User) -> ExcerptOut:
         """One excerpt; 404 when its every use is hidden from *reader* (``excerpt_visibility``)."""
-        from specivo.services.excerpt_visibility import hidden_excerpt_ids
-
-        excerpt = await excerpt_of(session, meeting, excerpt_id)
-        if excerpt_id in await hidden_excerpt_ids(session, meeting, reader):
-            raise excerpt_not_found()
+        excerpt = await visible_excerpt(session, meeting, excerpt_id, reader)
         return (await excerpts_out(session, reader, [excerpt]))[0]
 
     async def _begin_write(self, session: AsyncSession, meeting: Meeting, actor: User) -> None:
@@ -236,7 +243,7 @@ class ExcerptService:
     ) -> conversations.ExcerptRef:
         """Change the title and/or replace the parts; see the module docstring."""
         await self._begin_write(session, meeting, actor)
-        _require_person_made(await excerpt_of(session, meeting, excerpt_id))
+        _require_person_made(await visible_excerpt(session, meeting, excerpt_id, actor))
         parts = data.part_list()
         if parts is not None:
             await require_quotes_changeable(session, excerpt_id, actor)
@@ -251,9 +258,9 @@ class ExcerptService:
         )
 
     async def delete(self, session: AsyncSession, meeting: Meeting, excerpt_id: int, actor: User) -> None:
-        """Delete an excerpt nothing points at; 409 ``excerpt_in_use`` otherwise."""
+        """Delete an excerpt nothing points at; 409 ``excerpt_in_use`` otherwise, 404 when hidden from *actor*."""
         await self._begin_write(session, meeting, actor)
-        await excerpt_of(session, meeting, excerpt_id)
+        await visible_excerpt(session, meeting, excerpt_id, actor)
         if await referenced(session, [excerpt_id]):
             raise AppError(
                 code=CODE_IN_USE,
