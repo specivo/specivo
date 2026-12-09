@@ -208,6 +208,8 @@ CONTEXT_PACK_CONFIDENCE: dict[str, float] = {
     "rejected": 0.0,
 }
 CONTEXT_PACK_UNCONFIRMED_LLM_DEFAULT = 0.5
+# confidence of a meeting passage, by its transcript: verified by a person, or as imported.
+CONTEXT_PACK_TRANSCRIPT_CONFIDENCE: dict[str, float] = {"verified": 1.0, "unverified": 0.9}
 # hop of the ranking: one hop, two hops.
 CONTEXT_PACK_HOP_FACTORS: tuple[float, float] = (1.0, 0.5)
 # similarity_bonus of the ranking (AI level 1): this times the centred cosine to the root.

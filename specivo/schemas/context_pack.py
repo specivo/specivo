@@ -19,7 +19,7 @@ class ContextPackSubjectOut(BaseModel):
 
 class ContextPackItemOut(BaseModel):
     ref: str = Field(description="The item's ref (the grammar specivo_resolve_refs checks), or user:<login>")
-    type: str = Field(description="issue, wiki_page, decision, concept or user")
+    type: str = Field(description="issue, wiki_page, decision, concept, passage (a meeting's quote) or user")
     title: str
     status: str | None
     url: str | None
@@ -36,6 +36,13 @@ class ContextPackItemOut(BaseModel):
     excerpt: str = Field(description="Plain text: a page's section naming the root, else the start of the item")
     tokens: int = Field(description="What the line costs: characters / 4, rounded up")
     suggested: bool = Field(False, description="A suggested link (similar content), not a link")
+    citation: dict[str, Any] | None = Field(
+        None,
+        description=(
+            "For a passage: the meeting (meeting:ACME/12), its start, the excerpt's passages (p34-p36, p40), "
+            "the first passage's speaker and time, and whether the transcript is verified"
+        ),
+    )
 
 
 class ContextPackSectionOut(BaseModel):

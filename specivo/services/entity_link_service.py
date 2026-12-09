@@ -66,6 +66,12 @@ from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
 from specivo.services.api_key_scope import admin_reaches, is_global_admin
 from specivo.services.entity_link_decisions import DECISION_KINDS, DecisionEdges, frontier_decision_edges
+from specivo.services.entity_link_meetings import (
+    MEETING_HUB_KINDS,
+    MEETING_ITEM_KINDS,
+    MeetingEdges,
+    frontier_meeting_edges,
+)
 from specivo.services.entity_link_model import (
     LinkEdge,
     LinkGraph,
@@ -94,6 +100,7 @@ from specivo.services.entity_link_types import (
     EXPANDING_TYPES,
     ISSUE,
     ITEM_TYPES,
+    MEETING,
     PULL_REQUEST,
     WIKI_PAGE,
     issue_ref,
@@ -135,12 +142,12 @@ TEXT_LINK_KINDS = frozenset({KIND_WIKI_LINK, KIND_MENTION, KIND_ATTACHMENT_LINK}
 STORED_LINK_KINDS = TEXT_LINK_KINDS | {KIND_TYPED_LINK}
 STRUCTURED_KINDS = frozenset({KIND_RELATION, KIND_PARENT, KIND_CHILD, KIND_ATTACHMENT, KIND_COMMIT, KIND_PULL_REQUEST})
 # What the REST API and the web pages read when no kinds are given: links between items (decisions
-# included, ``entity_link_decisions``), no hubs.
-ITEM_KINDS = STORED_LINK_KINDS | STRUCTURED_KINDS | DECISION_KINDS
+# and meetings included, ``entity_link_decisions``, ``entity_link_meetings``), no hubs.
+ITEM_KINDS = STORED_LINK_KINDS | STRUCTURED_KINDS | DECISION_KINDS | MEETING_ITEM_KINDS
 # Every kind a read may name: items, the edges from an issue or page to a tag, metadata value,
 # version, sprint, assignee or (opt-in per project) another person who worked on it
-# (``entity_link_nodes``, ``entity_link_people``), and suggested links.
-ALL_KINDS = ITEM_KINDS | HUB_KINDS | {KIND_SIMILAR}
+# (``entity_link_nodes``, ``entity_link_people``), a meeting's version or sprint, and suggested links.
+ALL_KINDS = ITEM_KINDS | HUB_KINDS | MEETING_HUB_KINDS | {KIND_SIMILAR}
 # What a read without kinds may return at most: suggestions only ever come when asked for.
 DEFAULT_KINDS = ALL_KINDS - {KIND_SIMILAR}
 # What ``specivo_get_links`` reads when no types are given: files are counted on the nodes instead.
@@ -671,8 +678,7 @@ class EntityLinkService:
                         session, node, direction, wanted, hubs=reader.hubs, cap=limit + 1, model_id=model_id
                     )
                 )
-            raw.extend(await frontier_people_edges(reader.hubs, frontier, direction, wanted, limit + 1))
-            raw.extend(await frontier_decision_edges(reader.decisions, frontier, direction, wanted, limit + 1))
+            raw.extend(await reader.batched_edges(frontier, direction, wanted, limit + 1))
             if not suggestions:
                 raw = [e for e in raw if not e.suggested or e.kind == KIND_SIMILAR]
             next_frontier = walk.take(await _in_window(clock, await reader.filter(raw)), hop, explicit)
@@ -742,8 +748,7 @@ class EntityLinkService:
             raw.extend(
                 await self._raw_edges(session, seed, "out", wanted, hubs=reader.hubs, cap=limit + 1, model_id=model_id)
             )
-        raw.extend(await frontier_people_edges(reader.hubs, seeds, "out", wanted, limit + 1))
-        raw.extend(await frontier_decision_edges(reader.decisions, seeds, "out", wanted, limit + 1))
+        raw.extend(await reader.batched_edges(seeds, "out", wanted, limit + 1))
         walk.take(await _in_window(clock, await reader.filter(raw)), 1, frozenset())
         # A batched read (people, decisions) that stopped at its cap: some seeds lost edges.
         walk.graph.truncated |= reader.hubs.capped
@@ -878,8 +883,8 @@ class EntityLinkService:
             if direction == "out" or hubs is None:
                 return []
             return await hubs.member_edges(node, kinds, cap)
-        if node[0] == DECISION:
-            # A decision's edges are all read in batches by ``reader.decisions`` (``entity_link_decisions``).
+        if node[0] in (DECISION, MEETING):
+            # Their edges are all read in batches (``entity_link_decisions``, ``entity_link_meetings``).
             return []
         edges: list[_RawEdge] = []
         if KIND_SIMILAR in kinds and model_id is not None:
@@ -1424,6 +1429,16 @@ class _Reader:
         self._described: dict[NodeKey, LinkNode | None] = {}
         self.hubs = HubReader(session, user)
         self.decisions = DecisionEdges(self.hubs)
+        self.meetings = MeetingEdges(self.decisions)
+
+    async def batched_edges(
+        self, frontier: Sequence[NodeKey], direction: str, kinds: frozenset[str], cap: int
+    ) -> list[_RawEdge]:
+        """The edges read in batches for a whole frontier: people, decisions and meetings."""
+        edges = await frontier_people_edges(self.hubs, frontier, direction, kinds, cap)
+        edges.extend(await frontier_decision_edges(self.decisions, frontier, direction, kinds, cap))
+        edges.extend(await frontier_meeting_edges(self.meetings, frontier, direction, kinds, cap))
+        return edges
 
     async def filter(self, edges: list[_RawEdge]) -> list[_RawEdge]:
         nodes: set[NodeKey] = set()
@@ -1603,6 +1618,9 @@ class _Reader:
                 broken=raw.target is None,
                 suggested=raw.suggested or raw.kind == KIND_SIMILAR,
                 passage=raw.passage,
+                anchor=raw.anchor,
+                excerpt=raw.excerpt,
+                quote=raw.quote,
                 at=raw.at,
             )
             graph.edges.append(edge)

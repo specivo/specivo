@@ -19,9 +19,11 @@ still allowed, plus one member query for each of at most
 When a capped read may have left a path out, the answer is
 ``budget_exhausted``, never "no path".
 
-- It steps through issues, wiki pages and decisions over text links,
-  relations, parent/child and the decision edges (``decision_link``,
-  ``decided_in``, ``supersedes``), or over the kinds ``types`` names.
+- It steps through issues, wiki pages, decisions and meetings over text
+  links, relations, parent/child, the decision edges (``decision_link``,
+  ``decided_in``, ``supersedes``) and ``discussed_in`` (an item discussed in
+  a meeting), or over the kinds ``types`` names. A meeting the reader may
+  not open is never stepped through: its edges are left out in SQL.
   Attachments, commits and pull requests are dead ends and are never followed.
 - Hubs (tag, component, metadata value, version, sprint, user) join so much
   that they would make most paths trivial: a hub is stepped through only when
@@ -90,7 +92,8 @@ from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.models.wiki import WikiPage
 from specivo.services.entity_link_decisions import DECISION_KINDS
-from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode, NodeKey, _RawEdge
+from specivo.services.entity_link_meetings import MEETING_ITEM_KINDS
+from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode, NodeKey, _RawEdge, ids_of
 from specivo.services.entity_link_nodes import (
     COMPONENT_KEY,
     HUB_KINDS,
@@ -118,11 +121,11 @@ from specivo.services.entity_link_service import (
     _target_node,
     link_label,
 )
-from specivo.services.entity_link_types import EXPANDING_TYPES, ISSUE, WIKI_PAGE, item_type_of_search_hit
+from specivo.services.entity_link_types import EXPANDING_TYPES, ISSUE, MEETING, WIKI_PAGE, item_type_of_search_hit
 from specivo.services.link_provenance import check_origins, confirmed_filter_value, filter_edges
 
-# What a path follows when ``types`` is not given: links between items (decisions included), no hubs.
-PATH_KINDS = STORED_LINK_KINDS | {KIND_RELATION, KIND_PARENT, KIND_CHILD} | DECISION_KINDS
+# What a path follows when ``types`` is not given: links between items (decisions and meetings included), no hubs.
+PATH_KINDS = STORED_LINK_KINDS | {KIND_RELATION, KIND_PARENT, KIND_CHILD} | DECISION_KINDS | MEETING_ITEM_KINDS
 NO_PATH = "no_path_within_4_hops"
 BUDGET_EXHAUSTED = "budget_exhausted"
 
@@ -174,7 +177,7 @@ def path_kinds(types: Iterable[str] | None) -> tuple[frozenset[str], frozenset[s
     walk = explicit & (PATH_KINDS | HUB_KINDS)
     if not walk:
         raise ValueError(
-            "A path follows only text links, relations, parent/child, decision edges and hub kinds; "
+            "A path follows only text links, relations, parent/child, decision and meeting edges and hub kinds; "
             f"types names none of them: {', '.join(sorted(explicit))}"
         )
     return walk, walk & HUB_KINDS
@@ -306,29 +309,31 @@ class _PathSearch:
     async def _edges(self, frontier: Sequence[NodeKey], budget: int) -> list[_RawEdge]:
         """The edges around *frontier*, in a fixed number of queries plus one per hub (at most a few hubs)."""
         cap = _RowCap(budget + 1, targets=await self._target_clause(), window=self.window)
-        issues = {n[1] for n in frontier if n[0] == ISSUE}
-        pages = {n[1] for n in frontier if n[0] == WIKI_PAGE}
+        issues, pages = ids_of(frontier, ISSUE), ids_of(frontier, WIKI_PAGE)
         edges = await item_edges(self.session, issues, pages, self.kinds, cap)
         edges.extend(await self._decision_edges(frontier, cap))
-        edges.extend(await self._hub_edges(issues, pages, cap))
+        edges.extend(await self._hub_edges(issues, pages, cap, ids_of(frontier, MEETING)))
         edges.extend(await self._member_edges([n for n in frontier if n[0] in HUB_TYPES], budget))
         self.partial = self.partial or cap.hit
         # A path runs over links, never over suggestions (low-confidence concept mentions).
         return [e for e in edges if not e.suggested]
 
     async def _decision_edges(self, frontier: Sequence[NodeKey], cap: _RowCap) -> list[_RawEdge]:
-        """Decision edges, either direction: visibility and the window in SQL, before the row cap."""
+        """Decision and meeting edges, either direction: their read rules and the window in SQL, before the cap."""
         edges, hit = await self.reader.decisions.edges(frontier, "both", self.kinds, cap.limit)
-        cap.hit = cap.hit or hit
-        return edges
+        meetings, meetings_hit = await self.reader.meetings.edges(frontier, "both", self.kinds, cap.limit)
+        cap.hit = cap.hit or hit or meetings_hit
+        return edges + meetings
 
-    async def _hub_edges(self, issues: set[int], pages: set[int], cap: _RowCap) -> list[_RawEdge]:
+    async def _hub_edges(self, issues: set[int], pages: set[int], cap: _RowCap, meetings: set[int]) -> list[_RawEdge]:
         """The edges from the frontier's items to the hubs the search reads: fields, tags, concepts, people."""
         if not self.read_hub_kinds:
             return []
         edges, hit = await hub_edges_of(self.session, issues, pages, self.read_hub_kinds, cap.limit)
         if self.read_hub_kinds & PEOPLE_KINDS:
-            people, people_hit = await self.reader.hubs.people.item_edges(issues, pages, self.read_hub_kinds, cap.limit)
+            people, people_hit = await self.reader.hubs.people.item_edges(
+                issues, pages, self.read_hub_kinds, cap.limit, meetings=meetings
+            )
             edges.extend(people)
             hit = hit or people_hit
         cap.hit = cap.hit or hit

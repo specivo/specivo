@@ -8,6 +8,7 @@ the REST routes and MCP tools answer with.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -46,6 +47,13 @@ class _RawEdge:
     suggested: bool = False
     # For a ``mentions`` edge: the passage of the source that mentions the concept.
     passage: str | None = None
+    # An edge that cites an excerpt of a meeting (``entity_link_meetings``): the excerpt read for its
+    # quote, then the first passage's ref (``meeting:ACME/12#p34``), its parts (``p34-p36, p40``) and
+    # the quote (all parts in time order, `` … `` between them, cut).
+    excerpt_id: int | None = None
+    anchor: str | None = None
+    excerpt: str | None = None
+    quote: str | None = None
     # When the edge came into being (``entity_link_time``). The REST routes and MCP tools always
     # pass a window (an empty one when none is asked for), so their edges carry it; internal reads
     # with ``window=None`` leave it None.
@@ -66,6 +74,9 @@ class LinkNode:
     attachments: int | None = None
     # An issue read ``as_of`` a time: ``status`` is its status then, and this is that time.
     status_as_of: datetime | None = None
+    # A meeting: when it starts, and its transcript's status (``none``, ``imported``, ``verified``).
+    date: datetime | None = None
+    transcript: str | None = None
 
 
 @dataclass(slots=True)
@@ -84,6 +95,10 @@ class LinkEdge:
     suggested: bool = False
     # For a ``mentions`` edge: the passage that mentions the concept.
     passage: str | None = None
+    # For an edge citing an excerpt of a meeting: see ``_RawEdge.anchor``, ``excerpt`` and ``quote``.
+    anchor: str | None = None
+    excerpt: str | None = None
+    quote: str | None = None
     # When the edge came into being; see ``_RawEdge.at``.
     at: datetime | None = None
     # ``link:12``, ``relation:7`` or ``mention:31`` for an edge with a row of its own (``link_provenance``).
@@ -117,6 +132,11 @@ class LinkGraph:
         return out
 
 
+def ids_of(nodes: Iterable[NodeKey], node_type: str) -> set[int]:
+    """The ids of the nodes of *node_type* among *nodes*."""
+    return {int(node[1]) for node in nodes if node[0] == node_type}
+
+
 def _node_dict(node: LinkNode) -> dict[str, Any]:
     out: dict[str, Any] = {
         "ref": node.ref,
@@ -132,6 +152,10 @@ def _node_dict(node: LinkNode) -> dict[str, Any]:
         out["attachments"] = node.attachments
     if node.status_as_of is not None:
         out["status_as_of"] = node.status_as_of.isoformat()
+    if node.date is not None:
+        out["date"] = node.date.isoformat()
+    if node.transcript is not None:
+        out["transcript"] = node.transcript
     return out
 
 
@@ -142,7 +166,7 @@ def _edge_dict(edge: LinkEdge) -> dict[str, Any]:
         "kind": edge.kind,
         "direction": edge.direction,
     }
-    for name in ("label", "relation_type", "via", "passage"):
+    for name in ("label", "relation_type", "via", "passage", "anchor", "excerpt", "quote"):
         value = getattr(edge, name)
         if value:
             out[name] = value

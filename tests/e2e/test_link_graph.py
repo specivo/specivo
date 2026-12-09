@@ -200,3 +200,43 @@ def test_issue_graph_shows_a_decision_with_its_legend_entry(admin_page: Page, de
     graph.locator("label", has_text="Decisions").locator("input").uncheck()
     expect(items).not_to_contain_text("Expire sessions after one hour")
     tracker.assert_no_errors()
+
+
+@pytest.fixture
+def discussed(api_client: httpx.Client) -> dict:
+    """An issue discussed in a meeting (a passage link): the meeting is its only neighbour."""
+    project = create_project(api_client)
+    key = project["key"]
+    issue = create_issue(api_client, key, "Move the export to the hosted service")
+    base = f"/api/v1/projects/{key}/meetings/"
+    resp = api_client.post(
+        base,
+        json={"title": "Export review", "starts_at": "2026-12-03T10:00:00", "timezone": "Asia/Bangkok"},
+    )
+    assert resp.status_code == 201, resp.text
+    number = int(resp.json()["number"])
+    content = "[00:00:00] Alex Kim: Good morning.\n[00:00:05] Nok Sriwan: We move the export to the hosted service."
+    resp = api_client.post(f"{base}{number}/transcript/", json={"content": content, "filename": "review.txt"})
+    assert resp.status_code == 201, resp.text
+    resp = api_client.post(f"{base}{number}/passage-links/", json={"target": issue["key"], "parts": [{"from": 2}]})
+    assert resp.status_code == 201, resp.text
+    return {"key": key, "issue": issue}
+
+
+def test_issue_graph_shows_the_meeting_that_discussed_it(admin_page: Page, discussed: dict) -> None:
+    """The meeting is drawn as a meeting node, listed with its type, in the legend, and leaves with its kind."""
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    admin_page.goto(f"/issue/{discussed['issue']['key']}/")
+    admin_page.get_by_test_id("graph-tab").click()
+    graph = admin_page.get_by_test_id("issue-graph")
+    expect(graph.locator("[data-graph-canvas] svg")).to_be_visible()
+    items = graph.get_by_test_id("issue-graph-items")
+    expect(items.locator("li")).to_have_count(2)
+    expect(items).to_contain_text("Export review")
+    expect(items.locator(".sp-graph-item-type--meeting")).to_have_count(1)
+    expect(graph.locator(".sp-graph-legend .sp-graph-swatch--meeting")).to_have_count(1)
+    expect(graph.locator(".sp-graph-legend")).to_contain_text("Meeting")
+
+    graph.locator("label", has_text="Meetings").locator("input").uncheck()
+    expect(items).not_to_contain_text("Export review")
+    tracker.assert_no_errors()

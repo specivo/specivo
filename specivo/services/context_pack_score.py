@@ -7,7 +7,8 @@
   a typed ``documents`` / ``implements`` link or a decision 1.0, parent and
   child 0.8, a ``blocks`` / ``precedes`` relation 0.8 (either direction),
   ``relates`` 0.6, other relations and typed links 0.5, a text link 0.6, a
-  concept 0.3; the weights are ``CONTEXT_PACK_KIND_WEIGHTS``.
+  meeting that discussed the item (and its passages) 0.7, a concept 0.3; the
+  weights are ``CONTEXT_PACK_KIND_WEIGHTS``.
 - ``confidence``: the link's confirmation (:func:`confidence`): explicit or
   confirmed 1.0, agent-confirmed 0.9, unconfirmed 0.8, an unconfirmed LLM
   link its own confidence, rejected 0 (a rejected link is never read, so
@@ -98,6 +99,8 @@ def kind_weight(step: Step, *, to_decision: bool = False) -> float:
         return weights["text_link"]
     if step.kind == "mentions":
         return weights["concept"]
+    if step.kind == "discussed_in":
+        return weights["passage"]
     return weights.get(step.kind, weights["relation"])
 
 

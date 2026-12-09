@@ -50,6 +50,8 @@ class PackItem:
     tokens: int = 0
     suggested: bool = False
     rank: int | None = None
+    # A meeting passage: the meeting, its date, the excerpt's parts, the first speaker and time.
+    citation: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -70,6 +72,8 @@ class PackItem:
         }
         if self.suggested:
             out["suggested"] = True
+        if self.citation is not None:
+            out["citation"] = self.citation
         return out
 
 

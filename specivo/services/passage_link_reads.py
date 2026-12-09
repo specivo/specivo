@@ -41,11 +41,12 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from typing import Any, cast
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import api as conversations
+from specivo.core.time_window import TimeWindow
 from specivo.models.issue import Issue
 from specivo.models.meeting import TRANSCRIPT_VERIFIED, Meeting
 from specivo.models.passage_link import PassageLink
@@ -249,13 +250,18 @@ async def quotes_for(
     offset: int = 0,
     limit: int = 50,
     max_chars: int = QUOTE_MAX_CHARS,
+    window: TimeWindow | None = None,
 ) -> tuple[list[MeetingQuoteOut], int]:
     """The quotes of *item* (``("issue", id)`` or ``("wiki_page", id)``) *reader* may see, newest meeting first.
 
     *max_chars* is the budget of each quote's words (the API's 600; the
     Meetings block reads more and folds the rest behind "Show more").
+    *window* keeps the meetings that started inside it (the context pack's).
     """
-    links = _visible_links(item, await visible_meetings_clause(session, reader)).subquery("links")
+    visible = await visible_meetings_clause(session, reader)
+    if window is not None:
+        visible = and_(visible, window.clause(Meeting.starts_at))
+    links = _visible_links(item, visible).subquery("links")
     quotes = conversations.excerpt_order(links).subquery("quotes")
     total = int(await session.scalar(select(func.count()).select_from(quotes)) or 0)
     if total == 0:

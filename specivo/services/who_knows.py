@@ -2,9 +2,12 @@
 
 The items are a *neighbourhood*: for a ``ref``, the item and its best-ranked
 neighbours from the context pack (``context_pack.ranked_neighbourhood``: links,
-relations, decisions and parent/child, two hops over the strongest kinds); for a ``query``, the top issue and wiki
-hits of the project's search (hybrid: keyword alone when no embedding model
-is configured). :func:`rank_people` takes the neighbourhood as an argument,
+relations, decisions, meetings that discussed it and parent/child, two hops
+over the strongest kinds); for a ``query``, the top issue and wiki hits of the
+project's search (hybrid: keyword alone when no embedding model is
+configured). A meeting is in the neighbourhood only for a reader who may open
+it, and its speakers (``spoke_in``) count only then, with the meeting as
+their evidence. :func:`rank_people` takes the neighbourhood as an argument,
 so any caller can supply its own.
 
 Each person scores the weights of their edges to those items
@@ -29,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import AppError, NotFoundError, ValidationError
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services.entity_link_model import LinkNode, NodeKey, _RawEdge
+from specivo.services.entity_link_model import LinkNode, NodeKey, _RawEdge, ids_of
 from specivo.services.entity_link_nodes import KIND_ASSIGNED_TO, NODE_USER, hub_edges_of
 from specivo.services.entity_link_people import (
     KIND_AUTHORED,
@@ -40,10 +43,9 @@ from specivo.services.entity_link_people import (
     people_edge_kinds,
     shows_people,
 )
-from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, item_type, item_type_of_search_hit
+from specivo.services.entity_link_speakers import KIND_SPOKE_IN
+from specivo.services.entity_link_types import ISSUE, MEETING, WIKI_PAGE, item_type, item_type_of_search_hit
 
-#: A meeting speaker's edge, once meetings join the graph.
-KIND_SPOKE_IN = "spoke_in"
 #: How much one edge from a person to an item counts.
 WEIGHTS: dict[str, int] = {
     KIND_ASSIGNED_TO: 3,
@@ -200,12 +202,11 @@ async def rank_people(
 
 async def _edges(reader: Any, items: Sequence[NodeKey], kinds: frozenset[str]) -> list[_RawEdge]:
     """The assignee and people edges of *items*, before the reader's filter."""
-    issues = {item[1] for item in items if item[0] == ISSUE}
-    pages = {item[1] for item in items if item[0] == WIKI_PAGE}
+    issues, pages, meetings = ids_of(items, ISSUE), ids_of(items, WIKI_PAGE), ids_of(items, MEETING)
     edges: list[_RawEdge] = []
     if KIND_ASSIGNED_TO in kinds and issues:
         edges.extend((await hub_edges_of(reader.session, issues, set(), frozenset({KIND_ASSIGNED_TO}), _ROW_CAP))[0])
-    edges.extend((await reader.hubs.people.item_edges(issues, pages, kinds, _ROW_CAP))[0])
+    edges.extend((await reader.hubs.people.item_edges(issues, pages, kinds, _ROW_CAP, meetings=meetings))[0])
     return [edge for edge in edges if edge.target is not None and edge.target[0] == NODE_USER]
 
 
@@ -224,7 +225,7 @@ def _tally(edges: Sequence[_RawEdge], people: dict[NodeKey, LinkNode]) -> list[E
 
 async def _item_refs(session: AsyncSession, nodes: set[NodeKey]) -> dict[NodeKey, str]:
     refs: dict[NodeKey, str] = {}
-    for node_type in (ISSUE, WIKI_PAGE):
+    for node_type in (ISSUE, WIKI_PAGE, MEETING):
         ids = {node[1] for node in nodes if node[0] == node_type}
         if ids:
             refs.update({key: node.ref for key, node in (await item_type(node_type).describe(session, ids)).items()})

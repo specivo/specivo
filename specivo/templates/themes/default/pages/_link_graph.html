@@ -22,6 +22,7 @@
   ("attachment_link", _("Links to files"), true),
   ("typed_link", _("Accepted suggestions"), true),
   ("decision_link,decided_in,supersedes", _("Decisions"), true),
+  ("discussed_in,held_for", _("Meetings"), true),
   ("attachment", _("Attachments"), true),
   ("commit", _("Commits"), true),
   ("pull_request", _("Pull requests"), true),
@@ -46,6 +47,7 @@
   "user": _("Assignee"),
   "concept": _("Concept"),
   "decision": _("Decision"),
+  "meeting": _("Meeting"),
   "broken": _("Missing target"),
 } %}
 {% set kind_labels = {
@@ -70,6 +72,9 @@
   "decision_link": _("decision link"),
   "decided_in": _("decided in"),
   "supersedes": _("supersedes"),
+  "discussed_in": _("discussed in"),
+  "held_for": _("meeting for"),
+  "spoke_in": _("spoke in"),
 } %}
 {% set origin_labels = {
   "person": _("added by a person"),
@@ -158,7 +163,7 @@
   </div>
 
   <ul class="sp-graph-legend" aria-label="{{ _('Legend') }}">
-    {% for type, label in [("issue", _("Issue")), ("wiki_page", _("Wiki page")), ("development", _("Commit or pull request")), ("attachment", _("Attachment")), ("decision", _("Decision")), ("hub", _("Tag, component, version, sprint or assignee")), ("broken", _("Missing target"))] %}
+    {% for type, label in [("issue", _("Issue")), ("wiki_page", _("Wiki page")), ("development", _("Commit or pull request")), ("attachment", _("Attachment")), ("decision", _("Decision")), ("meeting", _("Meeting")), ("hub", _("Tag, component, version, sprint or assignee")), ("broken", _("Missing target"))] %}
     <li><span class="sp-graph-swatch sp-graph-swatch--{{ type }}" aria-hidden="true"></span>{{ label }}</li>
     {% endfor %}
     <li><span class="sp-graph-swatch sp-graph-swatch--suggested" aria-hidden="true"></span>{% trans %}Suggested link{% endtrans %}</li>

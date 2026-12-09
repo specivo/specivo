@@ -10,6 +10,16 @@ from pydantic import BaseModel, Field
 from specivo.schemas.time_window import TimeWindowOut
 
 
+def _is_none(value: Any) -> bool:
+    return value is None
+
+
+#: An optional field that is left out when it has no value: a reader is never shown ``"by": null`` for a
+#: name it may not see.
+def _omitted(description: str) -> Any:
+    return Field(default=None, description=description, exclude_if=_is_none)
+
+
 class LinkNodeOut(BaseModel):
     """An issue, wiki page, attachment, commit or pull request, or a tag, component, metadata value, version,
     sprint or user, in a link graph."""
@@ -48,16 +58,8 @@ class LinkNodeOut(BaseModel):
     status_as_of: datetime | None = Field(
         default=None, description="With as_of, on issues: status is the status the issue had at this time"
     )
-
-
-def _is_none(value: Any) -> bool:
-    return value is None
-
-
-#: An optional field that is left out when it has no value: a reader is never shown ``"by": null`` for a
-#: name it may not see.
-def _omitted(description: str) -> Any:
-    return Field(default=None, description=description, exclude_if=_is_none)
+    date: datetime | None = _omitted("For a meeting: when it starts")
+    transcript: str | None = _omitted("For a meeting: its transcript's state (none, imported, verified)")
 
 
 class LinkAgentOut(BaseModel):
@@ -117,6 +119,8 @@ class LinkEdgeOut(BaseModel):
             "Structured: relation, parent, child, attachment, commit, pull_request. "
             "Structured nodes: tagged, in_component, in_metadata, targets_version, in_sprint, assigned_to. "
             "Concepts (extracted by the project's AI provider): mentions. "
+            "Meetings: discussed_in (an item discussed in a meeting), held_for (a meeting's version or sprint), "
+            "spoke_in (a meeting's speakers, when the project shows them). "
             "Suggested links: similar (only when asked for)."
         )
     )
@@ -144,6 +148,12 @@ class LinkEdgeOut(BaseModel):
     passage: str | None = Field(
         default=None, description="For mentions: the passage of the issue or page that mentions the concept"
     )
+    anchor: str | None = _omitted(
+        "For an edge citing a meeting's excerpt (discussed_in from a passage link, decided_in): its first passage, "
+        "meeting:ACME/12#p34"
+    )
+    excerpt: str | None = _omitted("The excerpt's passages, in time order, e.g. p34-p36, p40")
+    quote: str | None = _omitted("The excerpt's words: every part, with ' … ' between parts, cut to 300 characters")
     at: datetime | None = Field(
         default=None,
         description=(
