@@ -27,6 +27,7 @@ from specivo.core.utils import utcnow
 from specivo.models.concept import ConceptTerm, EntityConcept
 from specivo.services import glossary_access
 from specivo.services.glossary_mentions import move_mentions
+from specivo.services.glossary_rematch import queue_rematch
 from specivo.services.glossary_service import (
     CHANNEL_API,
     active_term_count,
@@ -98,4 +99,5 @@ async def merge(
     await session.delete(source)
     into.updated_at = utcnow()
     await session.flush()
+    queue_rematch(session, project.id)
     return into

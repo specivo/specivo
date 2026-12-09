@@ -55,8 +55,27 @@ async def _rebuild_async(keys: list[tuple[str, int]]) -> list[tuple[str, int]]:
         async with task_session() as session:
             sources = await service.expand_keys(session, keys)
             failures = await service.rebuild_sources(session, sources, commit_each=True)
+            failed = [key for key, _reason in failures]
+            failed += await _match_glossary(session, [key for key in sources if key not in failed])
     logger.info("Rebuilt links of %d source(s), %d failed", len(sources), len(failures))
-    return [key for key, _reason in failures]
+    return failed
+
+
+async def _match_glossary(session, sources: list[tuple[str, int]]) -> list[tuple[str, int]]:
+    """Match the issues and pages among *sources* against their projects' glossaries; the ones that failed."""
+    from specivo.services.glossary_matching import match_items
+
+    items = [key for key in sources if key[0] in ("issue", "wiki_page")]
+    if not items:
+        return []
+    try:
+        await match_items(session, items)
+        await session.commit()
+    except Exception as exc:  # the links are rebuilt; the task retries the matching  # noqa: BLE001
+        await session.rollback()
+        logger.warning("Could not match the glossary terms of %d source(s): %s", len(items), exc)
+        return items
+    return []
 
 
 @celery_app.task(bind=True)

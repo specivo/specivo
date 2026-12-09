@@ -373,6 +373,21 @@ def _no_agent_session_rebuild_queue():
             wait_for_hand_offs()
 
 
+@pytest.fixture(autouse=True)
+def _no_glossary_rematch_queue():
+    """Keep glossary rematches off the Celery broker (autouse where imported).
+
+    A glossary write queues ``rematch_glossary`` after commit. The task's
+    ``apply_async`` is a ``MagicMock`` for the test (yielded, so a test can
+    read the projects it was queued for).
+    """
+    from unittest.mock import MagicMock, patch
+
+    mock = MagicMock()
+    with patch("specivo.tasks.glossary.rematch_glossary.apply_async", mock):
+        yield mock
+
+
 @pytest.fixture
 def realtime_recorder():
     """Record live events instead of publishing them to Redis.

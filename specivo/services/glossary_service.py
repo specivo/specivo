@@ -30,6 +30,10 @@ heading "3. Curated glossary"):
   channel and, through a key, the agent session and the person acted for;
   never a name, alias or description.
 
+- **Matching**: every write that changes the active terms queues a
+  rematch of the project once it commits (``glossary_rematch``), which
+  links issues and pages to the concepts by rule (``glossary_matching``).
+
 Merging is ``glossary_merge``; reading shapes are ``glossary_views``.
 """
 
@@ -46,6 +50,7 @@ from specivo.core.exceptions import AppError
 from specivo.core.utils import utcnow
 from specivo.models.concept import ConceptTerm, EntityConcept
 from specivo.services import acting_principal, glossary_access, provenance
+from specivo.services.glossary_rematch import queue_rematch
 from specivo.services.glossary_terms import (
     CODE_ARCHIVED,
     CODE_NOT_CURATED,
@@ -524,6 +529,7 @@ class GlossaryService:
             terms=len(desired),
             absorbed=len(holders),
         )
+        queue_rematch(session, project.id)
         return concept
 
     async def update(
@@ -553,6 +559,8 @@ class GlossaryService:
         concept.updated_at = utcnow()
         await session.flush()
         await log(session, AuditEvent.GLOSSARY_CONCEPT_UPDATED, concept, actor, channel, changed=changed)
+        if {"name", "aliases", "mentions"} & set(changed):  # a kind or description edit matches nothing new
+            queue_rematch(session, project.id)
         return concept
 
     @staticmethod
@@ -597,6 +605,7 @@ class GlossaryService:
             concept.archived_at = concept.updated_at = utcnow()
             await session.flush()
             await log(session, AuditEvent.GLOSSARY_CONCEPT_ARCHIVED, concept, actor, channel, archived=True)
+            queue_rematch(session, project.id)
         return concept
 
     async def restore(
@@ -621,6 +630,7 @@ class GlossaryService:
         concept.updated_at = utcnow()
         await session.flush()
         await log(session, AuditEvent.GLOSSARY_CONCEPT_ARCHIVED, concept, actor, channel, archived=False)
+        queue_rematch(session, project.id)
         return concept
 
     async def promote(
@@ -647,4 +657,5 @@ class GlossaryService:
         concept.updated_at = utcnow()
         await session.flush()
         await log(session, AuditEvent.GLOSSARY_CONCEPT_PROMOTED, concept, actor, channel)
+        queue_rematch(session, project.id)
         return concept

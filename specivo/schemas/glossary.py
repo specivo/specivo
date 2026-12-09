@@ -146,3 +146,14 @@ class GlossaryMentionOut(BaseModel):
     confidence: float
     match_count: int
     provenance: dict[str, Any] | None = None
+
+
+class GlossaryMatchCountOut(BaseModel):
+    """How many issues and wiki pages you may see a term would match (``GET .../glossary/match-count/``)."""
+
+    term: str
+    match_case: bool
+    count: int
+    issues: int
+    wiki_pages: int
+    capped: bool = Field(False, description="True when the scan stopped at its row limit: the counts are a floor")

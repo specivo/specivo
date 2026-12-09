@@ -16,7 +16,8 @@ An edge is named by its id (``link:12``, ``relation:7``, ``mention:31``, see
    issue or a comment on it) or ``manage_wiki`` (source wiki page) in the
    source's project and, when the link points into another project, the
    same for its target there (``edit_issues`` for an issue, ``manage_wiki``
-   for a page). Holding it on one end only is not enough. A service account
+   for a page). Holding it on one end only is not enough. A glossary rule's
+   mention also needs ``manage_glossary`` in its project. A service account
    working for a person is refused what that person could not do in any of
    those projects (``acting_principal.require``: 403
    ``on_behalf_of_not_permitted``, audited without naming an item); an
@@ -57,6 +58,7 @@ from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.project import Project
+from specivo.models.provenance import ORIGIN_RULE
 from specivo.models.relation import IssueRelation
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services import acting_principal
@@ -260,6 +262,9 @@ async def _find_mention(session: AsyncSession, mention: ConceptMention) -> _Foun
         return None
     # The concept belongs to the source's project: one project.
     grants = await _item_grants(session, [source])
+    if grants and mention.origin == ORIGIN_RULE:
+        # A glossary rule's mention: rejecting it overrides the glossary, so it also needs ``manage_glossary``.
+        grants.append((Permission.MANAGE_GLOSSARY, grants[0][1]))
     return _Found(mention, raw, source, grants) if grants else None
 
 
@@ -411,11 +416,12 @@ async def _audit(session: AsyncSession, actor: User, op: str, edge: str, project
     )
 
 
-async def can_review_mentions(session: AsyncSession, user: User, item: NodeKey) -> bool:
+async def can_review_mentions(session: AsyncSession, user: User, item: NodeKey, *, rule: bool = False) -> bool:
     """Whether *user* may confirm or reject the concept mentions of the issue or page *item* (for the buttons).
 
     The permission :func:`review` asks for a mention: ``edit_issues`` on an
-    issue, ``manage_wiki`` on a page, in the item's project. Never for the
+    issue, ``manage_wiki`` on a page, in the item's project; with *rule* (a
+    glossary rule's mention) ``manage_glossary`` there too. Never for the
     anonymous user.
     """
     if user.is_anonymous or item[0] not in ("issue", "wiki_page"):
@@ -423,7 +429,9 @@ async def can_review_mentions(session: AsyncSession, user: User, item: NodeKey) 
     project_id = await _project_of(session, item)
     if project_id is None:
         return False
-    return await check_permission(user, project_id, _edit_permission(item), session)
+    if not await check_permission(user, project_id, _edit_permission(item), session):
+        return False
+    return not rule or await check_permission(user, project_id, Permission.MANAGE_GLOSSARY, session)
 
 
 async def audit_agent_confirm_setting(

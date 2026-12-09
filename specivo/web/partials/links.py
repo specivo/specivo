@@ -74,8 +74,12 @@ def group_backlinks(graph: LinkGraph) -> dict[str, list[dict[str, Any]]]:
     return groups
 
 
-def concept_rows(graph: LinkGraph, *, can_review: bool) -> list[dict[str, Any]]:
-    """The concepts the root mentions, with the provenance label, and Confirm and Reject where they apply."""
+def concept_rows(graph: LinkGraph, *, can_review: bool, can_review_rules: bool = False) -> list[dict[str, Any]]:
+    """The concepts the root mentions, with the provenance label, and Confirm and Reject where they apply.
+
+    A glossary rule's mention is reviewed only with *can_review_rules* (``manage_glossary`` as well).
+    """
+    from specivo.models.provenance import ORIGIN_RULE
     from specivo.services.link_provenance import describe_label
     from specivo.services.provenance import CONFIRMATION_CONFIRMED, CONFIRMATION_EXPLICIT
 
@@ -86,6 +90,7 @@ def concept_rows(graph: LinkGraph, *, can_review: bool) -> list[dict[str, Any]]:
         if node is None or edge.id is None:
             continue
         state = (edge.provenance or {}).get("confirmation", CONFIRMATION_EXPLICIT)
+        reviewable = can_review_rules if (edge.provenance or {}).get("origin") == ORIGIN_RULE else can_review
         rows.append(
             {
                 "edge": edge.id,
@@ -95,8 +100,8 @@ def concept_rows(graph: LinkGraph, *, can_review: bool) -> list[dict[str, Any]]:
                 "passage": edge.passage,
                 "origin": describe_label(edge.provenance),
                 "confirmation": state,
-                "can_confirm": can_review and state not in (CONFIRMATION_EXPLICIT, CONFIRMATION_CONFIRMED),
-                "can_reject": can_review and state != CONFIRMATION_EXPLICIT,
+                "can_confirm": reviewable and state not in (CONFIRMATION_EXPLICIT, CONFIRMATION_CONFIRMED),
+                "can_reject": reviewable and state != CONFIRMATION_EXPLICIT,
             }
         )
     return rows
@@ -124,7 +129,9 @@ async def render_links_block(
     mentions = await _service.get_links(
         db, user, root, direction="out", kinds=[KIND_MENTIONS], limit=ENTITY_LINKS_MAX_LIMIT
     )
-    concepts = concept_rows(mentions, can_review=await can_review_mentions(db, user, root))
+    can_review = await can_review_mentions(db, user, root)
+    can_review_rules = can_review and await can_review_mentions(db, user, root, rule=True)
+    concepts = concept_rows(mentions, can_review=can_review, can_review_rules=can_review_rules)
     if root[0] == "issue":
         empty_text = _("No wiki page, issue or comment mentions this issue yet.")
     else:
