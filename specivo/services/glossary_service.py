@@ -175,39 +175,63 @@ async def active_term_count(session: AsyncSession, project_id: int, *, exclude: 
     return int(await session.scalar(stmt) or 0)
 
 
-async def refuse_taken(session: AsyncSession, project_id: int, terms: Sequence[TermInput], own: int | None) -> None:
-    """422 ``glossary_term_taken`` when another concept of the project holds one of *terms*."""
+async def refuse_taken(
+    session: AsyncSession, project_id: int, terms: Sequence[TermInput], own: int | None, actor: User
+) -> None:
+    """422 ``glossary_term_taken`` when another concept of the project holds one of *terms*.
+
+    The answer names the holding concept only when *actor* may see it
+    (``glossary_access.visible_clause``); a hidden extracted concept gives the
+    generic answer.
+    """
     if not terms:
         return
     stmt = (
-        select(ConceptTerm.normalized, EntityConcept.name)
+        select(ConceptTerm.normalized, EntityConcept.id, EntityConcept.name)
         .join(EntityConcept, EntityConcept.id == ConceptTerm.concept_id)
         .where(ConceptTerm.project_id == project_id, ConceptTerm.normalized.in_([t.normalized for t in terms]))
     )
     if own is not None:
         stmt = stmt.where(ConceptTerm.concept_id != own)
-    held = {normalized: name for normalized, name in (await session.execute(stmt)).all()}
+    held = {normalized: (concept_id, name) for normalized, concept_id, name in (await session.execute(stmt)).all()}
     for term in terms:
         if term.normalized in held:
-            raise taken_error(term.term, held[term.normalized])
+            concept_id, name = held[term.normalized]
+            visible = await _visible_to(session, project_id, concept_id, actor)
+            raise taken_error(term.term, name if visible else None)
 
 
-async def _after_race(session: AsyncSession, project_id: int, terms: Sequence[TermInput], own: int | None) -> AppError:
+async def _visible_to(session: AsyncSession, project_id: int, concept_id: int, actor: User) -> bool:
+    """Whether *actor* may see concept *concept_id* (as ``get`` would show it)."""
+    from specivo.models.project import Project
+    from specivo.services.entity_link_nodes import HubReader
+
+    project = await session.get(Project, project_id)
+    if project is None:
+        return False
+    clause = await glossary_access.visible_clause(HubReader(session, actor), project)
+    found = await session.scalar(select(EntityConcept.id).where(EntityConcept.id == concept_id, clause))
+    return found is not None
+
+
+async def _after_race(
+    session: AsyncSession, project_id: int, terms: Sequence[TermInput], own: int | None, actor: User
+) -> AppError:
     """The error of a write that lost a race for a term (the unique index refused it)."""
     try:
-        await refuse_taken(session, project_id, terms, own)
+        await refuse_taken(session, project_id, terms, own, actor)
     except AppError as exc:
         return exc
-    return taken_error(terms[0].term if terms else "", "another concept")
+    return taken_error(terms[0].term if terms else "", None)
 
 
 async def _check_terms(
-    session: AsyncSession, concept: EntityConcept, rows: list[ConceptTerm], desired: list[TermInput]
+    session: AsyncSession, concept: EntityConcept, rows: list[ConceptTerm], desired: list[TermInput], actor: User
 ) -> list[TermInput]:
     """Refuse *desired* when another concept holds a new term or a limit would pass; the new terms."""
     held = {row.normalized for row in rows}
     new = [t for t in desired if t.normalized not in held]
-    await refuse_taken(session, concept.project_id, new, concept.id)
+    await refuse_taken(session, concept.project_id, new, concept.id, actor)
     check_concept_limit(desired)
     if is_active(concept):
         others = await active_term_count(session, concept.project_id, exclude=concept.id)
@@ -242,7 +266,7 @@ async def sync_terms(session: AsyncSession, concept: EntityConcept, desired: lis
     primary term.
     """
     rows = await terms_of(session, concept.id)
-    new = await _check_terms(session, concept, rows, desired)
+    new = await _check_terms(session, concept, rows, desired, actor)
     before = _snapshot(rows)
     wanted = {t.normalized for t in desired}
     for row in rows:
@@ -256,7 +280,7 @@ async def sync_terms(session: AsyncSession, concept: EntityConcept, desired: lis
             _place_terms(session, concept, {row.normalized: row for row in rows}, desired, actor)
             await session.flush()
     except IntegrityError:
-        raise await _after_race(session, concept.project_id, new, concept.id) from None
+        raise await _after_race(session, concept.project_id, new, concept.id, actor) from None
     after = _snapshot(await terms_of(session, concept.id))
     return [part for part, old, now in zip(("name", "aliases"), before, after, strict=True) if old != now]
 
@@ -375,7 +399,7 @@ class GlossaryService:
         name = prepare_term(data.name, match_case=data.match_case, field="name")
         desired = desired_terms(name, _aliases_in(data.alias_list()))
         await lock_project(session, project.id)
-        await refuse_taken(session, project.id, desired, None)
+        await refuse_taken(session, project.id, desired, None, actor)
         check_concept_limit(desired)
         check_project_limit(await active_term_count(session, project.id), len(desired))
         concept = EntityConcept(
@@ -404,7 +428,7 @@ class GlossaryService:
                 )
                 await session.flush()
         except IntegrityError:
-            raise await _after_race(session, project.id, desired, None) from None
+            raise await _after_race(session, project.id, desired, None, actor) from None
         await log(session, AuditEvent.GLOSSARY_CONCEPT_CREATED, concept, actor, channel, terms=len(desired))
         return concept
 

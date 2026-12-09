@@ -361,3 +361,29 @@ async def test_an_agent_curates_for_its_person_and_is_refused_for_one_without_th
     assert agent_row.details["source"] == "api"
     assert "Release train" not in str(agent_row.details)
     assert rows[world.user("loner").id].details["autonomous"] is True
+
+
+async def test_a_clash_with_a_hidden_extracted_concept_does_not_name_it(
+    client: AsyncClient, world: World, db_session: AsyncSession
+):
+    """The holder of a term is named only to who may see it: a concept found only in a private issue stays unnamed."""
+    await extracted(db_session, world, "Vendor terms", "vendor terms", {"secret": 0.9})
+    await _extraction_on(db_session, world)
+    body = {"name": "Supplier contract", "aliases": ["VENDOR TERMS"]}
+
+    # The recorder may not see the private issue, so not the concept found in it.
+    assert (await call(client, world, "recorder", "GET", base(world), params={"q": "vendor"})).json()[
+        "total_count"
+    ] == 0
+    hidden = await call(client, world, "recorder", "POST", base(world), json=body)
+    assert hidden.status_code == 422, hidden.text
+    error = _error(hidden)
+    assert error["code"] == "glossary_term_taken"
+    assert "Vendor terms" not in hidden.text
+    assert "concept" not in error.get("details", {})
+    assert "already in use in this project's glossary" in error["message"]
+
+    # A clash with a concept the caller may see still names it.
+    await create(client, world, name="Audit log", aliases=[])
+    seen = await call(client, world, "recorder", "POST", base(world), json={"name": "audit LOG"})
+    assert _error(seen)["details"]["concept"] == "Audit log"

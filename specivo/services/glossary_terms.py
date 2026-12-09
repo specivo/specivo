@@ -48,8 +48,20 @@ def limit_error(message: str, **details: int) -> AppError:
     return AppError(code=CODE_LIMIT, message=message, status_code=422, field="aliases", details=details or None)
 
 
-def taken_error(term: str, holder: str) -> AppError:
-    """The 422 of a term another concept of the project holds, naming that concept."""
+def taken_error(term: str, holder: str | None) -> AppError:
+    """The 422 of a term another concept of the project holds, naming that concept when the caller may see it.
+
+    *holder* None (a concept hidden from the caller, or a lost race) gives the
+    same answer whoever holds the term, so it never tells that a hidden concept exists.
+    """
+    if holder is None:
+        return AppError(
+            code=CODE_TERM_TAKEN,
+            message=f"'{term}' is already in use in this project's glossary",
+            status_code=422,
+            field="aliases",
+            details={"term": term},
+        )
     return AppError(
         code=CODE_TERM_TAKEN,
         message=f"'{term}' is already a term of the concept '{holder}'",
