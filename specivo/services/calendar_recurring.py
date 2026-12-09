@@ -1,10 +1,11 @@
 """Calendar items of recurring patterns: ``recurring``, the occurrences not generated yet.
 
 An enabled pattern's future occurrences are expanded with its skips applied;
-occurrences that already have an issue are left out (that issue is listed as
-an issue instead). Each is an all-day item on the occurrence's date in the
-pattern's time zone, titled like the issue it will become (macros expanded),
-and is listed when that date is one of the window's days and the occurrence
+occurrences that already have an issue the reader may see are left out (that
+issue is listed as an issue instead); one whose issue is hidden from them is
+listed as not generated yet, so the calendar shows no hint of it. Each is an
+all-day item on the occurrence's date in the pattern's time zone, titled like
+the issue it will become (macros expanded), and is listed when that date is one of the window's days and the occurrence
 is not past.
 
 Which patterns: ``project:KEY`` every enabled pattern of the project;
@@ -43,6 +44,7 @@ from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
 from specivo.services.calendar_access import ISSUE_MODULE
 from specivo.services.calendar_model import MAX_ITEMS, RECURRING, CalendarItem, CalendarQuery, CalendarWindow
+from specivo.services.occurrence_issues import everywhere_clause
 from specivo.services.pattern_visibility import visible_in_projects_clause
 from specivo.services.permission_service import Permission, projects_granting
 from specivo.services.recurrence import expand_macros, expand_occurrences
@@ -104,13 +106,20 @@ async def pattern_skips(query: CalendarQuery, pattern_ids: list[int]) -> dict[in
 
 
 async def generated_occurrences(
-    query: CalendarQuery, pattern_ids: list[int], start: datetime, end: datetime
+    query: CalendarQuery, patterns: list[tuple[RecurringPattern, Project]], start: datetime, end: datetime
 ) -> dict[int, set[datetime]]:
-    """The occurrences in ``[start, end]`` that already have an issue, by pattern id."""
+    """The occurrences in ``[start, end]`` whose issue the reader may see, by pattern id.
+
+    An occurrence whose issue is hidden from the reader (or from an agent's
+    person) counts as not generated yet (``occurrence_issues``): it leaves no
+    gap and no ``EXDATE`` that would tell a hidden issue is there. A moved
+    issue is judged where it is now.
+    """
     rows = await query.session.execute(
         select(Issue.recurring_pattern_id, Issue.original_occurrence_at).where(
-            Issue.recurring_pattern_id.in_(pattern_ids),
+            Issue.recurring_pattern_id.in_([pattern.id for pattern, _project in patterns]),
             Issue.original_occurrence_at.between(start, end),
+            await everywhere_clause(query.session, query.reader),
         )
     )
     out: dict[int, set[datetime]] = defaultdict(set)
@@ -140,7 +149,7 @@ class RecurringItems:
         end = window.until + _ZONE_SLACK
         ids = [pattern.id for pattern, _project in patterns]
         skips = await pattern_skips(query, ids)
-        generated = await generated_occurrences(query, ids, start, end)
+        generated = await generated_occurrences(query, patterns, start, end)
         found = [
             (day, occurrence, pattern.id, pattern, project)
             for pattern, project in patterns

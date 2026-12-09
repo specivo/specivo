@@ -14,9 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
-from specivo.core.exceptions import NotFoundError
 from specivo.models.issue import Issue
-from specivo.models.project import Project
 from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
@@ -103,10 +101,7 @@ class RecurringOccurrenceReader:
         exdates, _overrides = await self._load_exceptions(session, pattern.id)
         occurrences = expand_occurrences(self.build_spec(pattern), start, end, exdates)
         if exclude_generated_for is not None and occurrences:
-            project = await session.get(Project, pattern.project_id)
-            if project is None:
-                raise NotFoundError(f"Project {pattern.project_id} not found")
-            generated = await seen_generated_occurrences(session, exclude_generated_for, pattern, project)
+            generated = await seen_generated_occurrences(session, exclude_generated_for, pattern)
             occurrences = [occ for occ in occurrences if occ not in generated]
         return occurrences
 

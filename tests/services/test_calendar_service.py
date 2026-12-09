@@ -261,6 +261,19 @@ async def test_occurrences_skip_the_skipped_and_the_generated(db_session: AsyncS
     assert [(item.kind, item.ref) for item in generated] == [(ISSUE_DUE, cw.key("generated"))]
 
 
+async def test_an_occurrence_whose_issue_is_hidden_shows_as_not_generated(
+    db_session: AsyncSession, cw: CalendarWorld
+) -> None:
+    """Priya may not see the private generated issue: its occurrence stays a recurring item, no gap betrays it."""
+    cw.issues["generated"].is_private = True
+    await db_session.commit()
+    scope = f"project:{cw.home.key}"
+    hidden = await read(db_session, cw.priya, scope=scope, kinds=["recurring"])
+    assert dec(21) in [item.start for item in find(hidden, RECURRING)]
+    seen = await read(db_session, cw.alex, scope=scope, kinds=["recurring"])
+    assert dec(21) not in [item.start for item in find(seen, RECURRING)]
+
+
 async def test_occurrences_before_now_are_not_listed(db_session: AsyncSession, cw: CalendarWorld) -> None:
     result = await read(db_session, cw.alex, since="2026-11-01", until="2026-12-06")
     assert find(result, RECURRING) == []  # 30 Nov is past; 7 Dec is outside

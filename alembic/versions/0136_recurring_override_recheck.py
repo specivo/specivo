@@ -18,13 +18,15 @@ drops a field that fails:
   checked against the project's issue metadata schemas for the template
   tracker (project-wide ones included), as an issue update judges the keys it
   changes; a failing key is dropped, the others stay. When the metadata still
-  breaks a schema after that (a rule over the whole object), the metadata
-  field goes as a whole.
+  breaks a schema after that (a rule over the whole object, or one tying
+  keys together), the metadata field goes as a whole, as a save would refuse
+  it. Computed keys are judged like any other (the save strips them first).
 
 The valid fields stay. A payload that is not an object becomes ``{}``. Each
 changed row is audited (``recurring_override_cleaned``, no actor, the field
 names in ``details.dropped``, never their values). Running it again changes
-nothing (the cleaned payloads pass).
+nothing (the cleaned payloads pass). A row whose check fails (a broken
+schema, say) is left as it is and logged, rather than stopping the upgrade.
 
 The downgrade changes nothing: the dropped values are not kept anywhere, so
 they cannot be put back.
@@ -33,6 +35,7 @@ they cannot be put back.
 from __future__ import annotations
 
 import json
+import logging
 from collections import defaultdict
 from typing import Any
 
@@ -45,6 +48,8 @@ revision = "0136"
 down_revision = "0135"
 branch_labels = None
 depends_on = None
+
+logger = logging.getLogger("alembic.runtime.migration")
 
 _EVENT = "recurring_override_cleaned"
 _REASON = "the stored override no longer passed the override checks"
@@ -160,7 +165,12 @@ def upgrade() -> None:
                 for schema_tracker, name, definition in schemas.get(project_id, [])
                 if schema_tracker is None or schema_tracker == tracker_id
             ]
-            kept, dropped = clean_payload(payload, template or {}, applicable, active_priorities)
+            try:
+                kept, dropped = clean_payload(payload, template or {}, applicable, active_priorities)
+            except Exception:  # noqa: BLE001 - one odd row (a broken schema, say) must not stop the upgrade
+                # Left as it is: the generator still drops what fails the override schema when it reads it.
+                logger.warning("Migration %s: left recurrence exception %s unchecked", revision, exc_id, exc_info=True)
+                continue
             if not dropped:
                 continue
             conn.execute(_UPDATE, {"id": exc_id, "payload": json.dumps(kept)})

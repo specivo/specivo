@@ -8,8 +8,9 @@ pattern itself (``pattern_visibility``): the stricter of both decides.
 Every lookup resolves the reader's visibility first, whether an issue exists
 or not, and filters in the same statement, so an occurrence without an issue
 and one whose issue is hidden cost the same queries: neither a result nor a
-timing tells them apart. An issue moved to another project since it was
-generated is not the pattern's to act on any more and counts as none.
+timing tells them apart. A skip or override does not act on an issue moved to
+another project since it was generated (it is not the pattern's to change any
+more: counted as none); the reads judge a moved issue where it is now.
 
 Uses:
 
@@ -21,7 +22,10 @@ Uses:
 - ``last_generated_occurrence_at`` is shown only to a reader who may see the
   issue generated for it (:func:`seen_latest_generated`);
 - an occurrence preview that leaves generated occurrences out leaves out
-  only those whose issue the reader may see (:func:`seen_generated_occurrences`).
+  only those whose issue the reader may see (:func:`seen_generated_occurrences`),
+  and so do the calendar and the calendar feeds (``calendar_recurring``,
+  over :func:`everywhere_clause`): an occurrence whose issue is hidden shows
+  as not generated yet, with no gap and no ``EXDATE`` in its place.
 """
 
 from __future__ import annotations
@@ -77,6 +81,24 @@ async def reader_clauses(session: AsyncSession, reader: User, project: Project) 
     return ReaderClauses(actor, await _visible_in(session, person, project))
 
 
+async def everywhere_clause(session: AsyncSession, reader: User) -> ColumnElement[bool]:
+    """A cross-project predicate over ``issues``: what *reader* (and its person, when it is an agent) sees.
+
+    ``IssueService.visible_issues_clause`` for each, cached per session, so a
+    lookup over many projects costs the same as over one.
+    """
+    actor = await _issues.visible_issues_clause(session, reader)
+    clause = true() if actor is None else actor
+    principal = acting_principal.principal_for(reader.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return clause
+    person = await session.get(User, principal.on_behalf_of_id, populate_existing=True)
+    if person is None or person.status != "active" or person.is_system_principal:
+        return false()
+    seen = await _issues.visible_issues_clause(session, person)
+    return clause if seen is None else and_(clause, seen)
+
+
 async def _visible_in(session: AsyncSession, user: User, project: Project) -> ColumnElement[bool]:
     clause = await _issues.project_visible_issues_clause(session, user, project)
     return true() if clause is None else clause
@@ -120,12 +142,11 @@ async def occurrence_issue(
     return None
 
 
-async def seen_latest_generated(
-    session: AsyncSession, reader: User, project: Project, patterns: Iterable[RecurringPattern]
-) -> set[int]:
-    """Ids of *patterns* (of *project*) whose latest generated issue *reader* may see.
+async def seen_latest_generated(session: AsyncSession, reader: User, patterns: Iterable[RecurringPattern]) -> set[int]:
+    """Ids of *patterns* whose latest generated issue *reader* may see.
 
-    That is the issue generated for ``last_generated_occurrence_at``; one
+    That is the issue generated for ``last_generated_occurrence_at``, wherever
+    it is now (an issue moved to another project counts where it is); one
     query for any number of patterns, run even when none has generated
     anything.
     """
@@ -134,18 +155,17 @@ async def seen_latest_generated(
         for pattern in patterns
         if pattern.last_generated_occurrence_at is not None
     ]
-    clauses = await reader_clauses(session, reader, project)
+    seen = await everywhere_clause(session, reader)
     matches = tuple_(Issue.recurring_pattern_id, Issue.original_occurrence_at).in_(pairs) if pairs else false()
-    stmt = select(Issue.recurring_pattern_id).where(Issue.project_id == project.id, matches, clauses.both)
+    stmt = select(Issue.recurring_pattern_id).where(matches, seen)
     return {pattern_id for pattern_id in (await session.execute(stmt)).scalars() if pattern_id is not None}
 
 
-async def seen_generated_occurrences(
-    session: AsyncSession, reader: User, pattern: RecurringPattern, project: Project
-) -> set[datetime]:
-    """The occurrences of *pattern* whose generated issue *reader* may see."""
-    clauses = await reader_clauses(session, reader, project)
+async def seen_generated_occurrences(session: AsyncSession, reader: User, pattern: RecurringPattern) -> set[datetime]:
+    """The occurrences of *pattern* whose generated issue *reader* may see, wherever the issue is now."""
     stmt = select(Issue.original_occurrence_at).where(
-        _generated_in(pattern.id, project), Issue.original_occurrence_at.is_not(None), clauses.both
+        Issue.recurring_pattern_id == pattern.id,
+        Issue.original_occurrence_at.is_not(None),
+        await everywhere_clause(session, reader),
     )
     return {occ for occ in (await session.execute(stmt)).scalars() if occ is not None}

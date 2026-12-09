@@ -264,11 +264,9 @@ class RecurringPatternService(RecurringGenerator):
         return await pattern_visibility.list_visible(session, reader, project)
 
     @staticmethod
-    async def latest_generated_seen(
-        session: AsyncSession, reader: User, project: Project, patterns: list[RecurringPattern]
-    ) -> set[int]:
+    async def latest_generated_seen(session: AsyncSession, reader: User, patterns: list[RecurringPattern]) -> set[int]:
         """Ids of *patterns* whose ``last_generated_occurrence_at`` *reader* may be shown (``occurrence_issues``)."""
-        return await seen_latest_generated(session, reader, project, patterns)
+        return await seen_latest_generated(session, reader, patterns)
 
     async def update(
         self,

@@ -172,6 +172,17 @@ async def test_weekly_pattern_is_one_rrule_event_with_the_engines_dates(
     assert SECRET_PATTERN not in resp.text
 
 
+async def test_a_hidden_generated_occurrence_is_no_exdate(
+    client: AsyncClient, db_session: AsyncSession, cw: CalendarWorld
+) -> None:
+    """An issue Priya may not see leaves no EXDATE in her feed: the occurrence looks not generated yet."""
+    cw.issues["generated"].is_private = True
+    await db_session.commit()
+    _feed, token = await make_feed(db_session, cw.priya, project=cw.home.key, kinds=["recurring"])
+    event = by_uid(parse((await fetch(client, token)).content))[uid("pattern", cw.pattern.id)]
+    assert exdates(event) == {dec(14)}
+
+
 def _occurrences(pattern: RecurringPattern, end: datetime) -> list[datetime]:
     return expand_occurrences(_patterns.build_spec(pattern), NOW, end)
 

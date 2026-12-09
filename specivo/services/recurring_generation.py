@@ -566,7 +566,7 @@ class RecurringGenerator(RecurringOccurrenceReader):
         """Extract a priority_id override from an exception payload, if any."""
         if override is not None and override.override_payload:
             value = override.override_payload.get("priority_id")
-            if isinstance(value, int):
+            if type(value) is int:  # not a bool, which is an int to isinstance
                 return value
         return None
 

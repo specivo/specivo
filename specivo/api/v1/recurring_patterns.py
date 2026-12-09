@@ -110,7 +110,7 @@ async def _patterns_out(
     db: AsyncSession, user: User, project: Project, patterns: list[RecurringPattern]
 ) -> list[RecurringPatternOut]:
     """*patterns* as *user* sees them: ``last_generated_occurrence_at`` only when they see that issue."""
-    seen = await _pattern_service.latest_generated_seen(db, user, project, patterns)
+    seen = await _pattern_service.latest_generated_seen(db, user, patterns)
     return [_pattern_out(pattern, project.key, pattern.id in seen) for pattern in patterns]
 
 
