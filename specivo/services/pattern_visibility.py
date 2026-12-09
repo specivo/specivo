@@ -15,11 +15,13 @@ project when:
 3. **an agent acting for a person** (``acting_principal``): the person sees
    the pattern too, by rules 1 and 2, and is active. The stricter of both
    decides, so an agent never reads a pattern its person could not.
+   (Stricter than the issue rule today, which judges an agent by its own
+   roles alone; the meeting read rule intersects the same way.)
 
 For anyone else the pattern does not exist: a read, an update, a delete and
 an occurrence operation answer the same 404 as an unknown id
 (:func:`pattern_not_found`), and lists and counts leave it out. The rule is one
-SQL predicate (:func:`visible_patterns_clause`): the pattern list and pages,
+SQL predicate (:func:`visible_in_projects_clause`): the pattern list and pages,
 the REST and MCP tools, and the calendar's agenda and ICS feeds
 (``calendar_recurring.visible_patterns``) all filter by it, so they cannot
 drift apart.
@@ -27,7 +29,10 @@ drift apart.
 
 from __future__ import annotations
 
-from sqlalchemy import and_, false, or_, select, true
+from collections import defaultdict
+from collections.abc import Iterable
+
+from sqlalchemy import and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -67,13 +72,23 @@ def patterns_at_visibility(user: User, visibility: str | None) -> ColumnElement[
 
 
 async def visible_patterns_clause(session: AsyncSession, reader: User, project: Project) -> ColumnElement[bool]:
-    """A predicate over ``recurring_patterns`` of *project* that *reader* may see (module docstring).
+    """A predicate over ``recurring_patterns`` selecting the patterns of *project* that *reader* may see."""
+    return await visible_in_projects_clause(session, reader, [project])
 
-    It does not restrict ``RecurringPattern.project_id`` itself; callers add
-    that. For an agent acting for a person it is the stricter of both; a
-    missing or inactive person sees nothing.
+
+async def visible_in_projects_clause(
+    session: AsyncSession, reader: User, projects: Iterable[Project]
+) -> ColumnElement[bool]:
+    """A predicate over ``recurring_patterns`` selecting the patterns of *projects* that *reader* may see.
+
+    The module docstring's rule, restricted to *projects*. For an agent acting
+    for a person it is the stricter of both, the person read once whatever the
+    number of projects; a missing or inactive person sees nothing. The
+    projects are grouped by visibility level, so the predicate has one branch
+    per level, not per project.
     """
-    clause = await _reader_clause(session, reader, project)
+    wanted = list(projects)
+    clause = await _reader_clause(session, reader, wanted)
     principal = acting_principal.principal_for(reader.id)
     if principal is None or not principal.acts_for_someone_else:
         return clause
@@ -81,17 +96,24 @@ async def visible_patterns_clause(session: AsyncSession, reader: User, project: 
     person = await session.get(User, principal.on_behalf_of_id, populate_existing=True)
     if person is None or person.status != "active" or person.is_system_principal:
         return false()
-    return and_(clause, await _reader_clause(session, person, project))
+    return and_(clause, await _reader_clause(session, person, wanted))
 
 
-async def _reader_clause(session: AsyncSession, user: User, project: Project) -> ColumnElement[bool]:
-    """Rules 1 and 2 for *user* alone."""
-    if not project_in_scope(project.id):
-        return false()
+async def _reader_clause(session: AsyncSession, user: User, projects: list[Project]) -> ColumnElement[bool]:
+    """Rules 1 and 2 for *user* alone over *projects*."""
+    in_scope = [project for project in projects if project_in_scope(project.id)]
     if acts_as_admin(user):
-        return true()
-    visibility = await _issues._get_best_visibility(session, user, project)
-    return patterns_at_visibility(user, visibility)
+        return RecurringPattern.project_id.in_([project.id for project in in_scope])
+    by_level: dict[str, list[int]] = defaultdict(list)
+    for project in in_scope:
+        level = await _issues._get_best_visibility(session, user, project)
+        if level is not None:
+            by_level[level].append(project.id)
+    branches = [
+        and_(RecurringPattern.project_id.in_(ids), patterns_at_visibility(user, level))
+        for level, ids in sorted(by_level.items())
+    ]
+    return or_(*branches) if branches else false()
 
 
 async def list_visible(session: AsyncSession, reader: User, project: Project) -> list[RecurringPattern]:

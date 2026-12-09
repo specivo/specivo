@@ -12,8 +12,13 @@ Everyone has an API key (REST and MCP calls use it). Agents, each ``Wide``: ``fo
 ``member``, ``for_narrow`` for ``narrow`` (by its own roles it would see the
 shared pattern; its person sees nothing), ``for_owner`` for ``owner``.
 
-Patterns of the project, both daily from yesterday and authored by ``owner``:
-``secret`` (private) and ``shared`` (not private).
+Patterns of the project, all daily from yesterday:
+
+- ``secret``: private, authored by ``owner``;
+- ``shared``: not private, authored by ``owner``;
+- ``mine``: private, authored by ``admin``, assigned to ``narrow`` (hers under ``own``);
+- ``agents``: private, saved by ``for_member`` for ``member`` (``author_person_id``),
+  so both the agent and its person own it.
 """
 
 from __future__ import annotations
@@ -34,7 +39,7 @@ from specivo.services.api_key_service import ApiKeyService
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
 from specivo.testing.factories.recurring_pattern import RecurringPatternFactory
-from tests.factories.lookups import StatusFactory, TrackerFactory
+from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import ServiceAccountFactory, UserFactory
 
@@ -47,6 +52,7 @@ _AGENTS = {"for_member": "member", "for_narrow": "narrow", "for_owner": "owner"}
 class World:
     project: Project
     tracker: Tracker
+    priority_id: int = 0
     users: dict[str, User] = field(default_factory=dict)
     keys: dict[str, str] = field(default_factory=dict)
     patterns: dict[str, RecurringPattern] = field(default_factory=dict)
@@ -81,6 +87,8 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
     db.add(status)
     await db.flush()
     tracker: Tracker = TrackerFactory.build(name=f"{prefix} Task", default_status_id=status.id)
+    priority = PriorityFactory.build(name=f"{prefix} Normal", position=1, is_default=True)
+    db.add(priority)
     project: Project = ProjectFactory.build(key=prefix, identifier=f"{prefix.lower()}-home", is_public=False)
     db.add_all([tracker, project])
     await db.flush()
@@ -91,7 +99,7 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
     }
     db.add_all(roles.values())
     await db.flush()
-    w = World(project=project, tracker=tracker)
+    w = World(project=project, tracker=tracker, priority_id=priority.id)
     for name, role in _PEOPLE.items():
         person = UserFactory.build(login=f"{prefix.lower()}_{name}", status="active")
         db.add(person)
@@ -115,17 +123,27 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
         w.keys[name] = raw
     start = datetime.now(UTC).replace(hour=9, minute=0, second=0, microsecond=0) - timedelta(days=1)
     w.occurrence = start.isoformat()
-    for name, private in (("secret", True), ("shared", False)):
+    specs = {
+        "secret": {"is_private": True},
+        "shared": {"is_private": False},
+        "mine": {"is_private": True, "author_id": admin.id, "template_assigned_to_id": w.users["narrow"].id},
+        "agents": {
+            "is_private": True,
+            "author_id": w.users["for_member"].id,
+            "author_person_id": w.users["member"].id,
+        },
+    }
+    for name, spec in specs.items():
+        fields = {"author_id": w.users["owner"].id, **spec}
         pattern = RecurringPatternFactory.build(
             project_id=project.id,
-            author_id=w.users["owner"].id,
             template_tracker_id=tracker.id,
             template_status_id=status.id,
             name=f"{prefix} {name} pattern",
             template_subject=f"{prefix} {name} subject",
-            is_private=private,
             dtstart=start,
             creation_lead_time_days=3,
+            **fields,
         )
         db.add(pattern)
         w.patterns[name] = pattern

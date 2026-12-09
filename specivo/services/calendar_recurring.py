@@ -11,7 +11,7 @@ Which patterns: ``project:KEY`` every enabled pattern of the project;
 ``me`` and ``user:<login>`` the patterns whose template assigns the person.
 Only patterns of projects where the reader holds ``view_issues`` with the
 issue tracking module on, and only those the reader would see the issues of
-(:func:`~specivo.services.pattern_visibility.visible_patterns_clause`, the
+(:func:`~specivo.services.pattern_visibility.visible_in_projects_clause`, the
 rule of the pattern list and pages): a private pattern stays hidden from a
 reader who would not see its private issues, and an agent acting for a
 person sees only what both may see.
@@ -33,7 +33,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import ClassVar
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import select
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.i18n import recipient_timezone
@@ -43,7 +43,7 @@ from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
 from specivo.services.calendar_access import ISSUE_MODULE
 from specivo.services.calendar_model import MAX_ITEMS, RECURRING, CalendarItem, CalendarQuery, CalendarWindow
-from specivo.services.pattern_visibility import visible_patterns_clause
+from specivo.services.pattern_visibility import visible_in_projects_clause
 from specivo.services.permission_service import Permission, projects_granting
 from specivo.services.recurrence import expand_macros, expand_occurrences
 from specivo.services.recurring_pattern_service import RecurringPatternService
@@ -62,7 +62,7 @@ async def visible_patterns(query: CalendarQuery) -> list[tuple[RecurringPattern,
 
     The projects come first (those holding a pattern of the scope where the
     reader reads issues), then the patterns filtered in SQL by each project's
-    read rule (``pattern_visibility.visible_patterns_clause``), the same rule
+    read rule (``pattern_visibility.visible_in_projects_clause``), the same rule
     as the pattern list and pages.
     """
     scope: list[ColumnElement[bool]] = [RecurringPattern.enabled.is_(True)]
@@ -80,17 +80,11 @@ async def visible_patterns(query: CalendarQuery) -> list[tuple[RecurringPattern,
     projects = [project for project in candidates if project.id in readable]
     if not projects:
         return []
-    per_project = [
-        and_(
-            RecurringPattern.project_id == project.id,
-            await visible_patterns_clause(query.session, query.reader, project),
-        )
-        for project in projects
-    ]
+    visible = await visible_in_projects_clause(query.session, query.reader, projects)
     stmt = (
         select(RecurringPattern, Project)
         .join(Project, Project.id == RecurringPattern.project_id)
-        .where(*scope, or_(*per_project))
+        .where(*scope, visible)
         .order_by(RecurringPattern.id)
     )
     return list((await query.session.execute(stmt)).tuples().all())

@@ -152,7 +152,8 @@ async def _create_recurring_pattern(  # noqa: PLR0913
         user,
         AuditEvent.RECURRING_PATTERN_CREATED,
         "create_recurring_pattern",
-        {"project_key": project_key, "name": name},
+        # The pattern's id only: a private pattern's name must not reach whoever reads the audit trail.
+        {"project_key": project_key, "pattern_id": pattern.id},
         project_id=project.id,
     )
     return f"Created recurring pattern '{one_line(pattern.name)}' (ID: {pattern.id}) in {project.key}."
@@ -252,7 +253,7 @@ async def _delete_recurring_pattern(
         user,
         AuditEvent.RECURRING_PATTERN_DELETED,
         "delete_recurring_pattern",
-        {"project_key": project_key, "pattern_id": pattern_id, "name": name},
+        {"project_key": project_key, "pattern_id": pattern_id},
         project_id=project.id,
     )
     return f"Deleted recurring pattern '{one_line(name)}' (ID: {pattern_id}) from {project_key}."

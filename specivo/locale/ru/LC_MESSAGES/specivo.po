@@ -12924,6 +12924,9 @@ msgstr "изменено %(when)s"
 msgid "Created from recurring pattern"
 msgstr "Создано из повторяющегося шаблона"
 
+msgid "Created from a recurring pattern"
+msgstr "Создано из повторяющегося шаблона"
+
 #: specivo/templates/themes/default/pages/issues/_activity.html:62
 #, python-format
 msgid "Sprint %(sprint)s completed"

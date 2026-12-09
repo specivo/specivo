@@ -12016,6 +12016,9 @@ msgstr "编辑于 %(when)s"
 msgid "Created from recurring pattern"
 msgstr "从重复模板创建"
 
+msgid "Created from a recurring pattern"
+msgstr "从重复模板创建"
+
 #: specivo/templates/themes/default/pages/issues/_activity.html:62
 #, python-format
 msgid "Sprint %(sprint)s completed"

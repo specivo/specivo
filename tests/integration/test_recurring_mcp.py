@@ -358,7 +358,11 @@ class TestRecurringPatternAudit:
         row = result.scalars().first()
         assert row is not None
         assert row.details.get("source") == "mcp"
-        assert row.details.get("name") == "Weekly standup notes"
+        # The id, never the name: a private pattern's name must not reach whoever reads the audit trail.
+        created = (
+            await db_session.execute(select(RecurringPattern.id).where(RecurringPattern.project_id == project.id))
+        ).scalar_one()
+        assert row.details.get("pattern_id") == created and "name" not in row.details
         assert row.project_id == project.id
 
     async def test_list_emits_audit_event(self, db_session, admin, project):

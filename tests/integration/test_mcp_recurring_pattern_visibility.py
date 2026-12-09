@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.auth import mcp_raw_key_var
+from specivo.mcp.register.comments import specivo_list_comments
 from specivo.mcp.register.recurring import (
     specivo_delete_recurring_pattern,
     specivo_list_recurrence_occurrences,
@@ -29,7 +30,7 @@ from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 from tests.integration.pattern_visibility_world import World, build_world
-from tests.integration.test_recurring_pattern_visibility import SEES, UNKNOWN_ID
+from tests.integration.test_recurring_pattern_visibility import NAMES, SEES, UNKNOWN_ID, generated_issue
 
 pytestmark = [
     pytest.mark.integration,
@@ -75,7 +76,7 @@ def _per_pattern_tools(w: World) -> list[tuple[Tool, dict[str, Any]]]:
 async def test_list_shows_only_visible_patterns(world: World, who: str) -> None:
     w = world
     text = await _call(w, who, specivo_list_recurring_patterns, project_key=w.project.key)
-    for name in ("secret", "shared"):
+    for name in NAMES:
         assert (f"[{w.pid(name)}]" in text) is (name in SEES[who]), text
         if name not in SEES[who]:
             assert f"RPM {name} pattern" not in text
@@ -98,7 +99,7 @@ async def test_pattern_tools_answer_a_hidden_pattern_like_an_unknown_one(
             got = await _error(w, who, tool, pattern_id=pattern_id, **args)
             assert got == unknown.replace(str(UNKNOWN_ID), str(pattern_id))
     names = (await db_session.execute(select(RecurringPattern.name).order_by(RecurringPattern.id))).scalars().all()
-    assert names == ["RPM secret pattern", "RPM shared pattern"]
+    assert names == [f"RPM {name} pattern" for name in NAMES]
     assert await db_session.scalar(select(func.count(RecurrenceException.id))) == 0
 
 
@@ -109,3 +110,15 @@ async def test_owner_and_admin_read_the_private_pattern(world: World, who: str) 
         w, who, specivo_list_recurrence_occurrences, project_key=w.project.key, pattern_id=w.pid("secret")
     )
     assert "RPM secret pattern" in text
+
+
+@pytest.mark.parametrize("who", ["owner", "member", "for_member"])
+async def test_history_names_the_pattern_only_for_its_readers(db_session: AsyncSession, world: World, who: str) -> None:
+    w = world
+    project_key = w.project.key
+    key = await generated_issue(db_session, w, "secret")
+    text = await _call(w, who, specivo_list_comments, issue_ref=key, include_changes=True)
+    if "secret" in SEES[who]:
+        assert f"created from recurring pattern {project_key} secret pattern" in text
+    else:
+        assert "created from a recurring pattern" in text and "secret pattern" not in text

@@ -18,6 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
+from specivo.services.journal_service import JournalService
+from tests.factories.issue import IssueFactory
 from tests.integration.pattern_visibility_world import World, build_world
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -25,13 +27,14 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 #: Who sees which pattern (the module docstring of the world).
 SEES: dict[str, set[str]] = {
     "owner": {"secret", "shared"},
-    "admin": {"secret", "shared"},
-    "member": {"shared"},
-    "narrow": set(),
-    "for_member": {"shared"},
+    "admin": {"secret", "shared", "mine", "agents"},
+    "member": {"shared", "agents"},
+    "narrow": {"mine"},
+    "for_member": {"shared", "agents"},
     "for_narrow": set(),
     "for_owner": {"shared"},
 }
+NAMES = ("secret", "shared", "mine", "agents")
 UNKNOWN_ID = 2_000_000_000
 
 
@@ -41,7 +44,7 @@ async def world(db_session: AsyncSession) -> World:
 
 
 def _hidden(w: World) -> list[tuple[str, str]]:
-    return [(who, name) for who, seen in SEES.items() for name in ("secret", "shared") if name not in seen]
+    return [(who, name) for who, seen in SEES.items() for name in NAMES if name not in seen]
 
 
 def _assert_not_found(resp: Response, pattern_id: int, unknown: Response) -> None:
@@ -73,7 +76,7 @@ async def test_get_and_preview_follow_the_rule(client: AsyncClient, world: World
     w = world
     unknown = await client.get(f"{w.base}/{UNKNOWN_ID}/", headers=w.auth(who))
     unknown_preview = await client.get(f"{w.base}/{UNKNOWN_ID}/occurrences/", headers=w.auth(who))
-    for name in ("secret", "shared"):
+    for name in NAMES:
         resp = await client.get(f"{w.base}/{w.pid(name)}/", headers=w.auth(who))
         preview = await client.get(f"{w.base}/{w.pid(name)}/occurrences/", headers=w.auth(who))
         if name in SEES[who]:
@@ -86,7 +89,7 @@ async def test_get_and_preview_follow_the_rule(client: AsyncClient, world: World
 
 async def _writes(client: AsyncClient, w: World, who: str, pattern_id: int, lock: int) -> list[Response]:
     base, headers = f"{w.base}/{pattern_id}", w.auth(who)
-    occurrence = {"occurrence_at": w.patterns["shared"].dtstart.isoformat()}
+    occurrence = {"occurrence_at": w.occurrence}
     split_body = {
         **occurrence,
         "new_pattern": {
@@ -120,7 +123,7 @@ async def test_writes_to_a_hidden_pattern_answer_like_an_unknown_one(
             assert expected.status_code == 404, (who, expected.text)
             _assert_not_found(got, pattern.id, expected)
     stored = (await db_session.execute(select(RecurringPattern.name).order_by(RecurringPattern.id))).scalars().all()
-    assert stored == ["RPV secret pattern", "RPV shared pattern"]
+    assert stored == [f"RPV {name} pattern" for name in NAMES]
     assert await db_session.scalar(select(func.count(RecurrenceException.id))) == 0
 
 
@@ -158,7 +161,7 @@ async def test_web_pages_follow_the_rule(client: AsyncClient, world: World, who:
     listing = await client.get(f"{base}/")
     settings = await client.get(f"/projects/{w.project.key}/settings/")
     assert listing.status_code == 200 and settings.status_code == 200, (listing.text[:300], settings.text[:300])
-    for name in ("secret", "shared"):
+    for name in NAMES:
         detail = await client.get(f"{base}/{w.pid(name)}/")
         edit = await client.get(f"{base}/{w.pid(name)}/edit/")
         label = f"RPV {name} pattern"
@@ -169,3 +172,73 @@ async def test_web_pages_follow_the_rule(client: AsyncClient, world: World, who:
             assert detail.status_code == 404 and edit.status_code == 404
             assert label not in listing.text and label not in settings.text
             assert f"RPV {name} subject" not in listing.text and f"RPV {name} subject" not in settings.text
+
+
+#: Reader -> scope -> the patterns its agenda lists (the patterns assigned to ``narrow``: only ``mine``).
+PERSON_SCOPES: list[tuple[str, str, set[str]]] = [
+    ("narrow", "me", {"mine"}),
+    ("admin", "user:{narrow}", {"mine"}),
+    ("member", "user:{narrow}", set()),
+    ("owner", "user:{narrow}", set()),
+    ("for_narrow", "user:{narrow}", set()),
+]
+
+
+@pytest.mark.parametrize(("who", "scope", "expected"), PERSON_SCOPES)
+async def test_person_scoped_agenda_follows_the_rule(
+    client: AsyncClient, world: World, who: str, scope: str, expected: set[str]
+) -> None:
+    w = world
+    resp = await client.get(
+        "/api/v1/agenda/",
+        params={"scope": scope.format(narrow=w.users["narrow"].login), "kinds": "recurring"},
+        headers=w.auth(who),
+    )
+    assert resp.status_code == 200, resp.text
+    urls = {item["url"] for item in resp.json()["items"]}
+    assert urls == {f"/projects/{w.project.key}/recurring-patterns/{w.pid(name)}/" for name in expected}
+
+
+async def generated_issue(db: AsyncSession, w: World, name: str) -> str:
+    """A public issue of the project recorded as generated from pattern *name*; its display key."""
+    owner = w.users["owner"]
+    issue = IssueFactory.build(
+        project_id=w.project.id,
+        project_key=w.project.key,
+        tracker_id=w.tracker.id,
+        status_id=w.tracker.default_status_id,
+        priority_id=w.priority_id,
+        author_id=owner.id,
+        is_private=False,
+    )
+    db.add(issue)
+    await db.flush()
+    key = issue.display_key
+    await JournalService().record_recurring_source(db, issue, owner, w.pid(name), f"{w.project.key} {name} pattern")
+    await db.commit()
+    return key
+
+
+@pytest.mark.parametrize("who", ["owner", "member", "narrow", "admin"])
+async def test_issue_history_names_the_pattern_only_for_its_readers(
+    client: AsyncClient, db_session: AsyncSession, world: World, who: str
+) -> None:
+    """The name stored when the issue was generated is never shown; the pattern is named as the rule allows."""
+    w = world
+    key = await generated_issue(db_session, w, "secret")
+    resp = await client.get(f"/api/v1/issues/{key}/", params={"include": "journals"}, headers=w.auth(who))
+    client.cookies.update(w.cookie(who))
+    page = await client.get(f"/issue/{key}/")
+    if who == "narrow":  # sees no issue of others under ``own``
+        assert resp.status_code == 404 and "RPV secret pattern" not in page.text
+        return
+    assert resp.status_code == 200 and page.status_code == 200, (resp.text, page.text[:300])
+    [detail] = [d for j in resp.json()["journals"] for d in j["details"] if d["property"] == "recurring"]
+    if "secret" in SEES[who]:
+        assert (detail["old_name"], detail["new_value"]) == ("RPV secret pattern", "RPV secret pattern")
+        assert "RPV secret pattern" in page.text
+    else:
+        assert detail["old_value"] == str(w.pid("secret"))
+        assert detail["new_value"] is None and detail["old_name"] is None and detail["new_name"] is None
+        assert "RPV secret pattern" not in page.text
+        assert "Created from a recurring pattern" in page.text

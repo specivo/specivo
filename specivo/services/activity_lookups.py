@@ -24,6 +24,12 @@ attachment's file name when the reader may open that file, and otherwise by
 the name the detail stored (the file may be gone). A visitor without an
 account, who is shown no files, is shown no such change.
 
+An issue generated from a recurring pattern (a ``recurring`` detail) names
+the pattern by its current name, only when the reader may see the pattern
+(``pattern_visibility``: a private pattern only for its owners). The name
+stored at generation is never shown, so a hidden pattern's name cannot leak;
+the change itself stays, without a name.
+
 A sprint started or completed (a ``sprint`` detail) is named by the sprint's
 current name, by the rule sprint changes follow: only when the reader may
 open the sprint's project. The detail also stores the name the sprint had,
@@ -47,6 +53,7 @@ from specivo.models.journal import (
     ATTACHMENT_DETAIL,
     CF_USER,
     CF_VERSION,
+    RECURRING_DETAIL,
     RELATION_DELAY_DETAIL,
     SCHEDULE_DETAIL,
     SPRINT_DETAIL,
@@ -55,6 +62,7 @@ from specivo.models.journal import (
 )
 from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
 from specivo.models.project import Project, ProjectKeyAlias
+from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
 from specivo.models.version import Version
@@ -91,6 +99,8 @@ ATTACHMENTS = "attachment"
 FIELD_LABELS = "custom_field_labels"
 # The lookup map giving the project key of each sprint named, ``{sprint id: project key}``, for links.
 SPRINT_PROJECTS = "sprint_project_key"
+# The lookup map naming the recurring patterns the reader may see, ``{pattern id: current name}``.
+PATTERNS = "recurring_pattern"
 # Custom field changes, whose ``prop_key`` is the field's metadata key.
 _CUSTOM_FIELD_PROPERTIES = frozenset({"cf", CF_USER, CF_VERSION})
 
@@ -142,10 +152,11 @@ class ActivityLookups(dict[str, dict[str, str]]):
             if value is None:
                 return None
             return self.get(ATTACHMENTS, {}).get(detail.prop_key) or value
-        if detail.property == SPRINT_DETAIL:
-            # Only the sprint id (the old value) is named; the new value is
+        by_id = _NAMED_BY_ID.get(detail.property)
+        if by_id is not None:
+            # Only the record's id (the old value) is named; the new value is
             # the stored name, never shown in place of the current one.
-            return self.sprint_name(detail) if value is not None and value == detail.old_value else None
+            return by_id(self, detail) if value is not None and value == detail.old_value else None
         key = lookup_key(detail.property, detail.prop_key)
         if key is None or value is None:
             return None
@@ -164,6 +175,10 @@ class ActivityLookups(dict[str, dict[str, str]]):
     def sprint_name(self, detail: JournalDetail) -> str | None:
         """The current name of the sprint a sprint started/completed change is about, or ``None``."""
         return self.get("sprint_id", {}).get(str(detail.old_value))
+
+    def pattern_name(self, detail: JournalDetail) -> str | None:
+        """The current name of the recurring pattern an issue was generated from, when the reader may see it."""
+        return self.get(PATTERNS, {}).get(str(detail.old_value))
 
     def sprint_project_key(self, detail: JournalDetail) -> str | None:
         """The key of the project the sprint of a sprint started/completed change belongs to."""
@@ -186,6 +201,9 @@ class ActivityLookups(dict[str, dict[str, str]]):
         """*value* of *detail* as a reader may be given it raw: a cascade move's key only when it is visible."""
         if detail.property == SCHEDULE_DETAIL and value is not None and value == detail.new_value:
             return self.schedule_ref(detail, anonymous=anonymous)
+        if detail.property == RECURRING_DETAIL and value is not None and value == detail.new_value:
+            # The name stored at generation: given as the pattern is named now, or not at all.
+            return self.pattern_name(detail)
         return value
 
     def attachment_name(self, detail: JournalDetail) -> str | None:
@@ -214,6 +232,10 @@ class ActivityLookups(dict[str, dict[str, str]]):
             return True
         hidden = self.get(HIDDEN_PARENTS)
         return hidden is None or any(value in hidden for value in _issue_keys_of(detail))
+
+
+#: Changes that keep a record's id as the old value and its name then as the new value, and how each is named now.
+_NAMED_BY_ID = {SPRINT_DETAIL: ActivityLookups.sprint_name, RECURRING_DETAIL: ActivityLookups.pattern_name}
 
 
 def referenced_ids(journals: Iterable[Journal]) -> dict[str, set[int]]:
@@ -283,6 +305,7 @@ async def activity_lookup_maps(
             "category_id": await _names(db, readable, IssueCategory, referenced["category_id"]),
             "project_id": await _projects(db, readable, referenced["project_id"]),
             HIDDEN_PARENTS: await _hidden_parents(db, user, journals),
+            PATTERNS: await _patterns(db, user, journals),
             ATTACHMENTS: await _attachments(db, user, journals),
             FIELD_LABELS: field_labels(await _journal_schemas(db, journals, schemas_by_project or {})),
         }
@@ -490,6 +513,26 @@ async def _attachments(db: AsyncSession, user: User, journals: Iterable[Journal]
         ),
     )
     return {str(row.id): row.filename for row in (await db.execute(stmt)).all()}
+
+
+async def _patterns(db: AsyncSession, user: User, journals: Iterable[Journal]) -> dict[str, str]:
+    """Name the recurring patterns the journals' ``recurring`` changes name, those *user* may see."""
+    ids = {
+        int(detail.old_value)
+        for journal in journals
+        for detail in journal.details
+        if detail.property == RECURRING_DETAIL and detail.old_value is not None and detail.old_value.isdigit()
+    }
+    if not ids:
+        return {}
+    from specivo.services.pattern_visibility import visible_in_projects_clause
+
+    project_ids = select(RecurringPattern.project_id).where(RecurringPattern.id.in_(ids))
+    projects = list((await db.scalars(select(Project).where(Project.id.in_(project_ids)))).all())
+    stmt = select(RecurringPattern.id, RecurringPattern.name).where(
+        RecurringPattern.id.in_(ids), await visible_in_projects_clause(db, user, projects)
+    )
+    return {str(row.id): row.name for row in (await db.execute(stmt)).all()}
 
 
 async def _projects(db: AsyncSession, readable: ColumnElement[bool] | None, ids: set[int]) -> dict[str, str]:
