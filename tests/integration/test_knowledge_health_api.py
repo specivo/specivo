@@ -5,6 +5,8 @@ Every request goes through a non-admin member's own API key. The service clock i
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -65,6 +67,8 @@ async def test_pages_and_totals(client: AsyncClient, db_session: AsyncSession, w
 
     unknown = await call(client, world, "viewer", "GET", world.base, params={"rules": "nope"})
     assert unknown.status_code == 422 and unknown.json()["errors"][0]["code"] == "unknown_rule"
+    too_many = await call(client, world, "viewer", "GET", world.base, params={"rules": ["orphan_page"] * 21})
+    assert too_many.status_code == 422
 
 
 async def test_a_project_you_may_not_read_is_not_found(client: AsyncClient, world: World) -> None:
@@ -163,11 +167,12 @@ async def test_a_dismissed_finding_returns_when_the_facts_change(
     assert made.status_code == 201
     assert (await _get(client, world, "viewer", rules="stale_page"))["totals"] == {"stale_page": 0}
 
-    await change_issue(db_session, world, issue, when=at("2026-11-26"), status_id=world.statuses["new"].id)
+    # Reopened after the dismissal (the service clock stands at NOW): newer evidence undoes it.
+    await change_issue(db_session, world, issue, when=NOW + timedelta(hours=1), status_id=world.statuses["new"].id)
     await db_session.commit()
     back = await _get(client, world, "viewer", rules="stale_page")
     [item] = back["items"]
-    assert item["dismissal"]["current"] is False and item["fingerprint"] != made.json()["fingerprint"]
+    assert item["dismissal"]["current"] is False and item["fingerprint"] == made.json()["fingerprint"]
     assert back["totals"] == {"stale_page": 1} and back["dismissed"] == {"stale_page": 0}
 
 

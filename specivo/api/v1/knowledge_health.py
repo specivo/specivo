@@ -63,10 +63,16 @@ def finding_out(reported: ReportedFinding) -> FindingOut:
     )
 
 
+#: The most ``rules`` one request names (there are fewer rules; a longer list is a mistake or abuse).
+MAX_RULES = 20
+
+
 @router.get(f"{_BASE}/", response_model=KnowledgeReportOut)
 async def knowledge_report(
     project_key: str,
-    rules: list[str] | None = Query(None, description="Rules to run (repeatable); all of them when omitted"),
+    rules: list[str] | None = Query(
+        None, max_length=MAX_RULES, description="Rules to run (repeatable); all of them when omitted"
+    ),
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     include_dismissed: bool = Query(False, description="List dismissed findings too"),

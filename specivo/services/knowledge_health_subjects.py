@@ -111,5 +111,6 @@ register_subject_type(
         Permission.MANAGE_DECISIONS,
         find=_find_decision,
         visible=_decision_visible,
+        item_scoped=False,  # decisions have no visibility of their own: the project's is theirs
     )
 )

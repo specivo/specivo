@@ -106,3 +106,20 @@ def test_settings_defaults_partial_and_unreadable_parts() -> None:
     assert cleaned.resolved_without_docs.trackers == ["Feature", "Story"]
     with pytest.raises(ValueError, match="greater than or equal"):
         KnowledgeHealthConfig.model_validate({"stale_page": {"grace_days": -1}})
+
+
+def test_a_rule_name_longer_than_its_column_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    kh.all_rules()
+    registry = kh._Registry(dict(kh._registry.rules), dict(kh._registry.subject_types), loaded=True)
+    monkeypatch.setattr(kh, "_registry", registry)
+    with pytest.raises(ValueError, match="1 to 40 characters"):
+        kh.register_rule(kh.Rule("r" * 41, ("issue",), _nothing, applies=lambda access: True))
+
+
+def test_fingerprint_hashes_the_basis_when_the_facts_depend_on_the_reader() -> None:
+    def seen(*refs: str) -> kh.Finding:
+        found = _finding(page_version_id=3, issues=[{"ref": ref} for ref in refs])
+        return kh.Finding(**{**{f: getattr(found, f) for f in found.__slots__}, "basis": {"page_version_id": 3}})
+
+    assert kh.fingerprint(seen("ACME-12")) == kh.fingerprint(seen("ACME-12", "ACME-13"))
+    assert kh.find_rule("nope") is None and kh.find_rule("stale_page") is kh.get_rule("stale_page")

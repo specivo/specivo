@@ -8,14 +8,23 @@
     ``documented_in`` it.
 ``broken_link``
     An issue or a page of the project whose text (description, page, or a
-    comment on it) holds a link whose target does not exist
-    (``entity_links`` with no target, the rows ``ix_entity_links_unresolved``
-    holds). One finding per issue or page, listing the targets as written. A
-    link only counts when the reader may read the project it points into
-    (``view_issues`` for an issue, ``view_wiki`` for a page): otherwise the
-    report would tell an existing hidden item (a resolved link, no finding)
-    from a missing one. A private comment counts only for a reader who may
-    read it.
+    comment on it) holds a link whose target the reader cannot open: it does
+    not exist (``entity_links`` with no target) or the reader may not see it.
+    One finding per issue or page, listing the targets as written. A missing
+    target and a hidden one look the same, so the report never tells whether
+    a hidden item exists:
+
+    - a link into a project the reader may not read (``view_issues`` for an
+      issue, ``view_wiki`` for a page) does not count at all;
+    - a link to an issue the reader may not see (private, or someone else's)
+      counts as broken, as does a file link that resolved to a file of such
+      an issue;
+    - ``attachment:<id>`` mentions do not count: they resolve against every
+      file of the instance.
+
+    A private comment counts only for a reader who may read it. The finding
+    depends on the reader, so a dismissal holds until a newer broken link
+    turns up (``Finding.evidence_at``).
 """
 
 from __future__ import annotations
@@ -26,8 +35,10 @@ from sqlalchemy import and_, exists, func, literal, or_, select, union_all
 
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import ngettext
+from specivo.models.attachment import Attachment
 from specivo.models.decision import DecisionLink
 from specivo.models.entity_link import (
+    KIND_ATTACHMENT_LINK,
     TARGET_ATTACHMENT,
     TARGET_ISSUE,
     TARGET_WIKI_PAGE,
@@ -57,15 +68,20 @@ MAX_LISTED_LINKS = 50
 async def orphan_page(ctx: RuleContext) -> list[Finding]:
     """See the module docstring."""
     source = WikiPage.__table__.alias("source_page")
+    comment_page = WikiPage.__table__.alias("comment_page")
     linked = exists(
         select(literal(1))
         .select_from(EntityLink)
         .outerjoin(source, source.c.id == EntityLink.source_wiki_page_id)
+        .outerjoin(Journal, Journal.id == EntityLink.source_journal_id)
+        .outerjoin(comment_page, comment_page.c.id == Journal.wiki_page_id)
         .where(
             EntityLink.target_wiki_page_id == WikiPage.id,
+            # From a page (or a comment on one): not the page itself, nor one in the trash.
+            or_(source.c.id.is_(None), and_(source.c.id != WikiPage.id, source.c.deleted_at.is_(None))),
             or_(
-                EntityLink.source_wiki_page_id.is_(None),
-                and_(source.c.id != WikiPage.id, source.c.deleted_at.is_(None)),
+                comment_page.c.id.is_(None),
+                and_(comment_page.c.id != WikiPage.id, comment_page.c.deleted_at.is_(None)),
             ),
         )
     )
@@ -105,27 +121,54 @@ async def orphan_page(ctx: RuleContext) -> list[Finding]:
 # -- broken_link ------------------------------------------------------------------------------
 
 
+def _visible_issue_exists(ctx: RuleContext, issue_id: Any) -> ColumnElement[bool]:
+    """Issue *issue_id* exists and the reader may see it (a subquery of its own, whatever the outer query joins)."""
+    return exists(
+        select(literal(1))
+        .select_from(Issue)
+        .where(Issue.id == issue_id, ctx.access.visible_issue())
+        .correlate_except(Issue)
+    )
+
+
+def _hidden_file(ctx: RuleContext) -> ColumnElement[bool]:
+    """The link resolved to a file of an issue the reader may not see."""
+    return exists(
+        select(literal(1))
+        .select_from(Attachment)
+        .where(
+            Attachment.id == EntityLink.target_attachment_id,
+            Attachment.container_type == "Issue",
+            ~_visible_issue_exists(ctx, Attachment.container_id),
+        )
+        .correlate_except(Attachment)
+    )
+
+
 def _broken(ctx: RuleContext) -> ColumnElement[bool]:
-    """Text links of the project's sources with no target, into projects the reader may read."""
+    """Text links of the project's sources whose target the reader cannot open (see the module docstring)."""
     access = ctx.access
     return and_(
         EntityLink.source_project_id == ctx.project.id,
         EntityLink.kind.in_(TEXT_KINDS),
-        EntityLink.target_issue_id.is_(None),
-        EntityLink.target_wiki_page_id.is_(None),
-        EntityLink.target_attachment_id.is_(None),
         or_(
             and_(
                 EntityLink.target_type == TARGET_ISSUE,
                 EntityLink.target_project_id.in_(sorted(access.issue_projects)),
+                or_(
+                    EntityLink.target_issue_id.is_(None),
+                    ~_visible_issue_exists(ctx, EntityLink.target_issue_id),
+                ),
             ),
             and_(
                 EntityLink.target_type == TARGET_WIKI_PAGE,
                 EntityLink.target_project_id.in_(sorted(access.wiki_projects)),
+                EntityLink.target_wiki_page_id.is_(None),
             ),
             and_(
                 EntityLink.target_type == TARGET_ATTACHMENT,
-                or_(EntityLink.target_project_id.is_(None), EntityLink.target_project_id == ctx.project.id),
+                EntityLink.kind == KIND_ATTACHMENT_LINK,
+                or_(EntityLink.target_attachment_id.is_(None), _hidden_file(ctx)),
             ),
         ),
     )
@@ -197,6 +240,7 @@ async def broken_link(ctx: RuleContext) -> list[Finding]:
             links.c.title,
             func.array_agg(func.distinct(links.c.target_ref)).label("targets"),
             first_seen.label("first_seen"),
+            func.max(links.c.created_at).label("last_seen"),
         )
         .group_by(links.c.subject_type, links.c.subject_id, links.c.subject_key, links.c.title)
         .order_by(first_seen.desc(), links.c.subject_type, links.c.subject_id)
@@ -215,11 +259,14 @@ def _broken_finding(ctx: RuleContext, row: Any) -> Finding:
         subject_ref=subject_ref,
         title=row.title,
         reason=ngettext(
-            "%(count)d link points at an item that does not exist",
-            "%(count)d links point at items that do not exist",
+            "%(count)d link points at an item that does not exist or that you may not see",
+            "%(count)d links point at items that do not exist or that you may not see",
             len(targets),
         )
         % {"count": len(targets)},
         facts={"targets": targets[:MAX_LISTED_LINKS], "count": len(targets)},
         detected_at=row.first_seen,
+        # The links are the ones the reader may see: a dismissal holds until a newer broken link.
+        basis={},
+        evidence_at=row.last_seen,
     )

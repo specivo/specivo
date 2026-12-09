@@ -3,9 +3,10 @@
 :func:`report` runs the chosen rules (every one by default) for the reader,
 matches their findings with the project's dismissals and returns one page of
 them with the counts per rule. A finding is **dismissed** while a dismissal of
-its rule and subject holds the same fingerprint; once its facts change the
-fingerprints differ and it is shown again (the dismissal stays, marked not
-``current``, until someone dismisses it again or removes it).
+its rule and subject holds the same fingerprint and no evidence the reader
+sees is newer than the dismissal (``Finding.evidence_at``); once its facts
+change it is shown again (the dismissal stays, marked not ``current``, until
+someone dismisses it again or removes it).
 ``include_dismissed`` lists the dismissed ones too. Rows and counts hold only
 what the reader may see (``knowledge_health_access``).
 
@@ -25,7 +26,7 @@ unique index of the subject column and the rule).
 
 :func:`remove_dismissal` deletes one by id: 404 unless it belongs to the
 project and the actor may see its subject, then 403 without the permission
-that dismisses it.
+that dismisses it (the subject type's, when the rule is no longer registered).
 """
 
 from __future__ import annotations
@@ -43,12 +44,12 @@ from specivo.core.utils import utcnow
 from specivo.models.knowledge_health import SUBJECT_COLUMNS, KnowledgeFindingDismissal
 from specivo.models.user import User
 from specivo.services import acting_principal
-from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 from specivo.services.knowledge_health import (
     MAX_FINDINGS_PER_RULE,
     Finding,
     Rule,
     RuleContext,
+    find_rule,
     fingerprint,
     get_rule,
     run_rule,
@@ -91,8 +92,11 @@ class ReportedFinding:
 
     @property
     def dismissed(self) -> bool:
-        """Whether the dismissal still holds: the facts are the ones that were dismissed."""
-        return self.dismissal is not None and self.dismissal.fingerprint == self.fingerprint
+        """Whether the dismissal still holds: the same facts, and no evidence newer than the dismissal."""
+        if self.dismissal is None or self.dismissal.fingerprint != self.fingerprint:
+            return False
+        evidence_at = self.finding.evidence_at
+        return evidence_at is None or evidence_at <= self.dismissal.created_at
 
 
 @dataclass
@@ -201,13 +205,14 @@ async def _current_finding(
 
 
 async def _require_dismiss(
-    session: AsyncSession, actor: User, project: Project, rule: Rule, kind: str, subject_id: int
+    session: AsyncSession, actor: User, project: Project, rule: Rule | None, kind: str, subject_id: int
 ) -> None:
     """403 unless *actor* may dismiss *rule*'s findings about a *kind*; then the "on behalf of" guard."""
-    permission: Permission = rule.dismiss_permission or subject_type(kind).dismiss_permission
+    subject = subject_type(kind)
+    permission: Permission = (rule.dismiss_permission if rule else None) or subject.dismiss_permission
     if not await check_module_permission(session, actor, project.id, permission):
         raise PermissionDeniedError(_("You do not have permission to dismiss this finding"))
-    items = [(kind, subject_id)] if kind in (ISSUE, WIKI_PAGE) else []
+    items = [(kind, subject_id)] if subject.item_scoped else []
     await acting_principal.require(session, actor, permission, project.id, items)
 
 
@@ -226,7 +231,8 @@ async def dismiss(
     access = await reader_access(session, actor, project)
     if not rule.applies(access):
         raise NotFoundError(_("No such finding"))
-    finding = await _current_finding(session, access, project, rule, subject_ref, now or utcnow())
+    at = now or utcnow()
+    finding = await _current_finding(session, access, project, rule, subject_ref, at)
     await _require_dismiss(session, actor, project, rule, finding.subject_type, finding.subject_id)
     column = subject_type(finding.subject_type).column
     values = {
@@ -236,6 +242,7 @@ async def dismiss(
         "fingerprint": fingerprint(finding),
         "dismissed_by_id": actor.id,
         "reason": reason,
+        "created_at": at,  # the clock the findings' evidence_at is compared with
     }
     upsert = insert(KnowledgeFindingDismissal).values(**values)
     stmt = upsert.on_conflict_do_update(
@@ -246,7 +253,7 @@ async def dismiss(
             "fingerprint": upsert.excluded.fingerprint,
             "dismissed_by_id": upsert.excluded.dismissed_by_id,
             "reason": upsert.excluded.reason,
-            "created_at": text("now()"),
+            "created_at": upsert.excluded.created_at,
         },
     ).returning(KnowledgeFindingDismissal.id)
     dismissal_id = await session.scalar(stmt)
@@ -266,7 +273,6 @@ async def remove_dismissal(session: AsyncSession, actor: User, project: Project,
     access = await reader_access(session, actor, project)
     if kind is None or not await kind.visible(session, access, subject_id):
         raise NotFoundError(_("Dismissal not found"))
-    rule = get_rule(row.rule)
-    await _require_dismiss(session, actor, project, rule, kind.name, subject_id)
+    await _require_dismiss(session, actor, project, find_rule(row.rule), kind.name, subject_id)
     await session.delete(row)
     await session.flush()

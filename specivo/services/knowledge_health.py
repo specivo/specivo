@@ -6,7 +6,8 @@ reader (``knowledge_health_access``), run under a statement timeout
 (:data:`STATEMENT_TIMEOUT_MS`) and cut at :data:`MAX_FINDINGS_PER_RULE`.
 Findings are computed on every request and never stored; a **dismissal**
 (``knowledge_finding_dismissals``) hides a finding until its facts change,
-because it keeps the :func:`fingerprint` of the facts it dismissed.
+because it keeps the :func:`fingerprint` of the facts it dismissed, or until
+newer evidence turns up (:attr:`Finding.evidence_at`).
 
 The built-in rules (``knowledge_health_rules``): ``stale_page``,
 ``resolved_without_docs``, ``decision_without_issue``, ``orphan_page``,
@@ -39,6 +40,15 @@ dismissal) and :attr:`RuleContext.cap` (its ``LIMIT``), and puts into
 ``facts`` exactly what the finding depends on: changing a fact brings a
 dismissed finding back, and anything else in ``facts`` (a title, an age)
 would bring it back for nothing.
+
+Dismissals belong to the project, not to the reader, so what is hashed must
+be the same for every reader of the finding. When the evidence a rule shows
+is filtered by what the reader may see (the issues that changed after a page
+edit, the broken links in comments), the rule hashes only the part every
+reader shares (``basis``) and gives the time of the newest evidence the
+reader sees as ``evidence_at``: a dismissal then holds until its basis
+changes or evidence newer than the dismissal turns up. Hashing the hidden
+evidence instead would tell a reader that something hidden changed.
 """
 
 from __future__ import annotations
@@ -56,7 +66,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from specivo.core.exceptions import AppError
-from specivo.models.knowledge_health import SUBJECT_COLUMNS
+from specivo.models.knowledge_health import RULE_MAX, SUBJECT_COLUMNS
 from specivo.schemas.knowledge_health import KnowledgeHealthConfig
 
 if TYPE_CHECKING:
@@ -91,12 +101,17 @@ class Finding:
     reason: str
     facts: dict[str, Any]
     detected_at: datetime
+    #: What the fingerprint hashes when ``facts`` depend on the reader: the part every reader shares.
+    basis: dict[str, Any] | None = None
+    #: The newest evidence the reader sees, when it depends on the reader: newer than a dismissal, it undoes it.
+    evidence_at: datetime | None = None
 
 
 def fingerprint(finding: Finding) -> str:
-    """The SHA-256 of the rule, the subject and the facts: equal while the facts stay the same."""
+    """The SHA-256 of the rule, the subject and the facts (or ``basis``): equal while they stay the same."""
+    facts = finding.facts if finding.basis is None else finding.basis
     payload = json.dumps(
-        {"rule": finding.rule, "subject": [finding.subject_type, finding.subject_id], "facts": finding.facts},
+        {"rule": finding.rule, "subject": [finding.subject_type, finding.subject_id], "facts": facts},
         sort_keys=True,
         default=str,
         separators=(",", ":"),
@@ -184,6 +199,9 @@ class SubjectType:
     find: SubjectFinder
     #: Whether the reader may see the subject (for removing a dismissal whose finding is gone).
     visible: SubjectVisible
+    #: Whether ``acting_principal.require`` checks the person against the subject itself (an issue or a page),
+    #: not only against the project.
+    item_scoped: bool = True
 
 
 @dataclass
@@ -212,14 +230,16 @@ def register_rule(rule: Rule) -> None:
         raise ValueError(f"Rule {rule.name!r} names unknown subject types: {unknown}")
     if rule.name in _registry.rules:
         raise ValueError(f"Rule {rule.name!r} is registered already")
+    if not rule.name or len(rule.name) > RULE_MAX:
+        raise ValueError(f"Rule name {rule.name!r} must have 1 to {RULE_MAX} characters")
     _registry.rules[rule.name] = rule
 
 
 def _load() -> None:
     if not _registry.loaded:
-        _registry.loaded = True
         for module in RULE_MODULES:
             importlib.import_module(module)
+        _registry.loaded = True  # after the imports: a failed one is tried again next time
 
 
 def all_rules() -> list[Rule]:
@@ -237,6 +257,12 @@ def subject_type_of_column(column: str) -> SubjectType | None:
     """The registered subject type stored in *column*, if any."""
     _load()
     return next((t for t in _registry.subject_types.values() if t.column == column), None)
+
+
+def find_rule(name: str) -> Rule | None:
+    """The rule called *name*, or None when no module registers it (any more)."""
+    _load()
+    return _registry.rules.get(name)
 
 
 def get_rule(name: str) -> Rule:

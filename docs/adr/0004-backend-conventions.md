@@ -671,10 +671,13 @@ rolled back afterwards; a rule that runs over is reported as timed out) and cut 
 rule filters for the reader in its SQL (`knowledge_health_access`: issues by `visible_issues_clause` and the
 projects granting `view_issues` with the module on, pages by `view_wiki`, private notes by `view_private_notes`), so
 a finding whose subject or evidence is hidden is missing from the rows and the counts alike; a link counts as
-broken only into a project the reader may read. "Last edited" is a page's newest `wiki_contents` row. Rules and
+broken only into a project the reader may read, and a link to an item the reader may not see counts as broken
+(a hidden target looks like a missing one). Changes in private journals count for nobody. "Last edited" is a page's newest `wiki_contents` row. Rules and
 the subject types findings are about are registered (`register_rule`, `register_subject_type`; modules in
 `RULE_MODULES`); a subject type is one typed column of `knowledge_finding_dismissals`, which keeps the
 SHA-256 fingerprint of the facts it dismissed, one row per subject and rule (an upsert on a partial unique index).
+Dismissals belong to the project, so the fingerprint hashes only what every reader shares (`Finding.basis`); evidence
+filtered by the reader gives `Finding.evidence_at` instead, and evidence newer than the dismissal brings it back.
 Dismissing needs the subject type's permission (`edit_issues`, `manage_wiki`, `manage_decisions`) plus
 `acting_principal.require`.
 

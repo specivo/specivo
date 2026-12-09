@@ -23,7 +23,9 @@
 
 Every rule is one statement through :meth:`RuleContext.fetch`. A typed link,
 a mention or an implementing issue the reader may not see still counts: it
-makes a finding go away, and an absent finding shows nothing.
+makes a finding go away, and an absent finding shows nothing. A change
+recorded in a private journal (an import can put attribute changes on a
+private note) counts for nobody, so it shows no reader a hidden change.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.orm import aliased
 
 from specivo.core.i18n import gettext as _
+from specivo.core.i18n import ngettext
 from specivo.models.decision import LINK_IMPLEMENTED_BY, STATUS_ACCEPTED, Decision, DecisionLink
 from specivo.models.entity_link import KIND_TYPED_LINK, EntityLink
 from specivo.models.issue import Issue
@@ -108,7 +111,12 @@ def _status_change(issue_id: Any, after: Any, *, finishing_only: bool) -> Latera
         .join(JournalDetail, JournalDetail.journal_id == Journal.id)
         .outerjoin(old, old.id == _status_of(JournalDetail.old_value))
         .outerjoin(new, new.id == _status_of(JournalDetail.new_value))
-        .where(Journal.issue_id == issue_id, JournalDetail.property == "attr", wanted)
+        .where(
+            Journal.issue_id == issue_id,
+            Journal.is_private.is_(False),
+            JournalDetail.property == "attr",
+            wanted,
+        )
         .order_by(Journal.created_at.desc(), JournalDetail.id.desc())
         .limit(1)
     )
@@ -220,7 +228,10 @@ def _stale_finding(ctx: RuleContext, row: Any) -> Finding:
         "edited": day(row.edited_at),
     }
     if len(issues) > 1:
-        reason += " " + _("(%(count)d more issues changed)") % {"count": len(issues) - 1}
+        more = len(issues) - 1
+        reason += " " + ngettext("(%(count)d more issue changed)", "(%(count)d more issues changed)", more) % {
+            "count": more
+        }
     return Finding(
         rule=STALE_PAGE,
         subject_type=WIKI_PAGE,
@@ -230,6 +241,9 @@ def _stale_finding(ctx: RuleContext, row: Any) -> Finding:
         reason=reason,
         facts={"page_version_id": row.version_id, "edited_at": iso(row.edited_at), "issues": issues},
         detected_at=row.last_change,
+        # The issues are the ones the reader sees: a dismissal holds for the page version until a newer change.
+        basis={"page_version_id": row.version_id},
+        evidence_at=row.last_change,
     )
 
 
@@ -241,8 +255,11 @@ def _from_json(value: str) -> str:
 # -- resolved_without_docs --------------------------------------------------------------------
 
 
-def _documented(issue_id: Any) -> ColumnElement[bool]:
-    """A page (not in the trash) links or mentions the issue, or the issue has a typed link to a page."""
+def _undocumented(issue_id: Any) -> ColumnElement[bool]:
+    """No page (out of the trash) links or mentions the issue, and the issue has no typed link to a page.
+
+    Two ``NOT EXISTS`` rather than ``NOT (EXISTS OR EXISTS)``, which PostgreSQL cannot plan as anti-joins.
+    """
     from_page = (
         select(literal(1))
         .select_from(EntityLink)
@@ -259,7 +276,7 @@ def _documented(issue_id: Any) -> ColumnElement[bool]:
             WikiPage.deleted_at.is_(None),
         )
     )
-    return or_(exists(from_page), exists(to_page))
+    return and_(~exists(from_page), ~exists(to_page))
 
 
 async def resolved_without_docs(ctx: RuleContext) -> list[Finding]:
@@ -270,6 +287,7 @@ async def resolved_without_docs(ctx: RuleContext) -> list[Finding]:
         return []
     finished = _status_change(Issue.id, None, finishing_only=True)
     finished_at = func.coalesce(finished.c.changed_at, Issue.closed_on, Issue.created_at)
+    cutoff = ctx.now - timedelta(days=config.closed_within_days)
     stmt = (
         select(
             Issue.id,
@@ -285,8 +303,12 @@ async def resolved_without_docs(ctx: RuleContext) -> list[Finding]:
             Issue.project_id == ctx.project.id,
             IssueStatus.category.in_(FINISHED),
             func.lower(Tracker.name).in_(trackers),
-            finished_at >= ctx.now - timedelta(days=config.closed_within_days),
-            ~_documented(Issue.id),
+            # Narrows the issues before the journal lateral runs: each of finished_at's sources is at or
+            # before updated_at (a journal moves it in the same transaction; imports backdate it to the
+            # source's last update), and closed_on is there for an import that left updated_at older.
+            or_(Issue.updated_at >= cutoff, Issue.closed_on >= cutoff),
+            finished_at >= cutoff,
+            _undocumented(Issue.id),
             ctx.access.visible_issue(),
         )
         .order_by(finished_at.desc(), Issue.id)

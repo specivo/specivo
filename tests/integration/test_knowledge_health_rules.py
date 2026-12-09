@@ -171,7 +171,7 @@ async def test_one_finding_per_page_naming_every_changed_issue(db_session: Async
     await finish(db_session, world, second, when=at("2026-11-25"))
     [found] = (await _report(db_session, world, "editor", "stale_page")).items
     assert [i["ref"] for i in found.finding.facts["issues"]] == [world.ref(second), world.ref(first)]
-    assert found.finding.reason.endswith("(1 more issues changed)")
+    assert found.finding.reason.endswith("(1 more issue changed)")
 
 
 async def test_a_page_in_the_trash_is_never_stale(db_session: AsyncSession, world: World) -> None:
@@ -342,7 +342,7 @@ async def test_broken_links_per_issue_and_page_never_into_a_hidden_project(
     assert set(by_ref) == {world.page_ref(page), world.ref(issue)}
     assert by_ref[world.page_ref(page)].facts == {"targets": [f"{world.prefix}-999", "missing-page"], "count": 2}
     assert by_ref[world.ref(issue)].facts == {"targets": [f"{world.prefix}B-55"], "count": 1}
-    assert by_ref[world.page_ref(page)].reason == "2 links point at items that do not exist"
+    assert by_ref[world.page_ref(page)].reason == "2 links point at items that do not exist or that you may not see"
 
     # The manager may read the hidden project, so its missing issue is a broken link to them.
     result = await _report(db_session, world, "manager", "broken_link")
@@ -351,6 +351,18 @@ async def test_broken_links_per_issue_and_page_never_into_a_hidden_project(
     assert "Refs" not in [
         r.finding.title for r in (await _report(db_session, world, "wiki_reader", "broken_link")).items
     ]
+
+
+async def test_a_link_to_a_hidden_issue_looks_like_a_missing_one(db_session: AsyncSession, world: World) -> None:
+    secret = await add_issue(db_session, world, "Secret vendor terms", is_private=True)
+    issue = await add_issue(db_session, world, "Refs", description=f"Follows {world.ref(secret)}.")
+    await EntityLinkService().rebuild_source(db_session, "issue", issue.id)
+    await db_session.flush()
+    viewer = await _report(db_session, world, "viewer", "broken_link")
+    assert [(r.finding.subject_ref, r.finding.facts["targets"]) for r in viewer.items] == [
+        (world.ref(issue), [world.ref(secret)])
+    ]
+    assert _refs(await _report(db_session, world, "manager", "broken_link"), "broken_link") == []
 
 
 async def test_a_private_comment_counts_only_for_who_may_read_it(db_session: AsyncSession, world: World) -> None:
@@ -397,6 +409,15 @@ async def test_a_private_issue_as_subject_or_evidence_is_absent_and_not_counted(
     assert viewer.totals == {"stale_page": 0, "resolved_without_docs": 1}
 
 
+async def test_a_change_in_a_private_journal_counts_for_nobody(db_session: AsyncSession, world: World) -> None:
+    page, issue = await _documented_page(db_session, world)
+    await finish(db_session, world, issue, when=at("2026-11-20"))
+    await db_session.execute(update(Journal).where(Journal.issue_id == issue.id).values(is_private=True))
+    await db_session.flush()
+    for who in ("viewer", "manager"):
+        assert _refs(await _report(db_session, world, who, "stale_page"), "stale_page") == []
+
+
 async def test_wiki_rules_need_the_wiki_and_issue_rules_need_the_tracker(
     db_session: AsyncSession, world: World
 ) -> None:
@@ -411,18 +432,49 @@ async def test_wiki_rules_need_the_wiki_and_issue_rules_need_the_tracker(
 # -- dismissals ----------------------------------------------------------------------------------
 
 
-async def test_fingerprint_is_stable_for_the_same_facts_and_moves_with_them(
+async def test_fingerprint_is_the_same_for_every_reader_and_newer_evidence_moves_the_clock(
     db_session: AsyncSession, world: World
 ) -> None:
     page, issue = await _documented_page(db_session, world)
+    secret = await add_issue(db_session, world, "Secret vendor terms", created=at("2026-11-01"), is_private=True)
+    await link(db_session, world, page, secret, "documents")
     await finish(db_session, world, issue, when=at("2026-11-20"))
+    await finish(db_session, world, secret, when=at("2026-11-22"))
     [first] = (await _report(db_session, world, "editor", "stale_page")).items
     [again] = (await _report(db_session, world, "editor", "stale_page")).items
-    assert first.fingerprint == again.fingerprint == knowledge_health.fingerprint(first.finding)
+    [managers] = (await _report(db_session, world, "manager", "stale_page")).items
+    assert first.fingerprint == again.fingerprint == managers.fingerprint == knowledge_health.fingerprint(first.finding)
+    assert first.finding.evidence_at == at("2026-11-20") and managers.finding.evidence_at == at("2026-11-22")
     await change_issue(db_session, world, issue, when=at("2026-11-26"), subject="Payment retries, final")
     [changed] = (await _report(db_session, world, "editor", "stale_page")).items
-    assert changed.fingerprint != first.fingerprint
+    assert changed.fingerprint == first.fingerprint and changed.finding.evidence_at == at("2026-11-26")
     assert page.id == changed.finding.subject_id
+
+
+async def test_a_dismissal_holds_for_every_reader_and_hidden_changes_do_not_show(
+    db_session: AsyncSession, world: World
+) -> None:
+    page, issue = await _documented_page(db_session, world)
+    secret = await add_issue(db_session, world, "Secret vendor terms", created=at("2026-11-01"), is_private=True)
+    await link(db_session, world, page, secret, "documents")
+    await finish(db_session, world, issue, when=at("2026-11-20"))
+    await finish(db_session, world, secret, when=at("2026-11-22"))
+    ref = world.page_ref(page)
+    await dismiss(db_session, world.user("manager"), world.project, "stale_page", ref, now=at("2026-11-23"))
+    for who in ("viewer", "manager"):
+        assert (await _report(db_session, world, who, "stale_page")).dismissed == {"stale_page": 1}
+
+    # A change the viewer may not see brings it back for the manager only, and tells the viewer nothing.
+    await change_issue(db_session, world, secret, when=at("2026-11-25"), subject="Secret vendor terms, v2")
+    assert (await _report(db_session, world, "manager", "stale_page")).totals == {"stale_page": 1}
+    viewer = await _report(db_session, world, "viewer", "stale_page", include_dismissed=True)
+    assert viewer.totals == {"stale_page": 0} and [r.dismissed for r in viewer.items] == [True]
+
+    # Dismissed again after the hidden change, by someone else: it holds for everyone.
+    ref = world.page_ref(page)
+    await dismiss(db_session, world.user("editor"), world.project, "stale_page", ref, now=at("2026-11-26"))
+    for who in ("viewer", "manager", "editor"):
+        assert (await _report(db_session, world, who, "stale_page")).totals == {"stale_page": 0}
 
 
 async def test_a_dismissed_stale_page_comes_back_when_the_issue_changes_again(
@@ -431,7 +483,13 @@ async def test_a_dismissed_stale_page_comes_back_when_the_issue_changes_again(
     page, issue = await _documented_page(db_session, world)
     await finish(db_session, world, issue, when=at("2026-11-20"))
     row, finding = await dismiss(
-        db_session, world.user("editor"), world.project, "stale_page", world.page_ref(page), "Still right", now=NOW
+        db_session,
+        world.user("editor"),
+        world.project,
+        "stale_page",
+        world.page_ref(page),
+        "Still right",
+        now=at("2026-11-21"),
     )
     assert row.subject_wiki_page_id == page.id and row.reason == "Still right"
     hidden = await _report(db_session, world, "editor", "stale_page")
@@ -465,3 +523,27 @@ async def test_dismissing_twice_keeps_one_row(db_session: AsyncSession, world: W
         .where(KnowledgeFindingDismissal.subject_wiki_page_id == page.id)
     )
     assert count == 1
+
+
+# -- bounds --------------------------------------------------------------------------------------
+
+
+async def test_a_rule_past_the_statement_timeout_is_reported_as_timed_out(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy import func, select
+
+    from specivo.services.knowledge_health_access import reader_access
+
+    async def slow(ctx: knowledge_health.RuleContext) -> list[knowledge_health.Finding]:
+        await ctx.fetch(select(func.pg_sleep(1)))
+        return []
+
+    monkeypatch.setattr(knowledge_health, "STATEMENT_TIMEOUT_MS", 50)
+    rule = knowledge_health.Rule("slow_rule", ("issue",), slow, applies=lambda access: True)
+    access = await reader_access(db_session, world.user("editor"), world.project)
+    ctx = knowledge_health.RuleContext(db_session, access, knowledge_health.settings_of(world.project), NOW)
+    assert await knowledge_health.run_rule(rule, ctx) is None
+    # The session is usable afterwards: the savepoint took the cancelled statement and the timeout with it.
+    assert await db_session.scalar(select(func.current_setting("statement_timeout"))) != "50ms"
+    assert _refs(await _report(db_session, world, "editor", "orphan_page"), "orphan_page") == []
