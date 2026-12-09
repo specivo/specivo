@@ -10,7 +10,8 @@ answer of the set form must equal the single-project form.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.member import Member, MemberRole
@@ -33,6 +34,7 @@ from specivo.services.permission_service import (
     projects_granting,
     projects_with_module,
 )
+from specivo.services.project_service import ProjectService
 from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -312,6 +314,108 @@ async def test_module_answers_are_read_once_and_follow_the_sessions_own_changes(
     assert await projects_with_module(db_session, ids, "wiki") == {on.id}
     await savepoint.rollback()
     assert await projects_with_module(db_session, ids, "wiki") == set()
+
+
+async def test_a_module_switched_off_and_committed_is_off_at_the_next_read(db_session):
+    project = await _project(db_session, "MPCAOFFC", modules=("issue_tracking", "wiki"))
+    assert await projects_with_module(db_session, [project.id], "wiki") == {project.id}
+
+    await ProjectService().toggle_module(db_session, project, "wiki", enabled=False)
+    await db_session.commit()
+    assert await projects_with_module(db_session, [project.id], "wiki") == set()
+
+    await ProjectService().toggle_module(db_session, project, "wiki", enabled=True)
+    await db_session.commit()
+    assert await projects_with_module(db_session, [project.id], "wiki") == {project.id}
+
+
+async def test_a_commit_that_wrote_no_module_keeps_the_answers(db_session):
+    project = await _project(db_session, "MPCAKEEP", modules=("wiki",))
+    assert await projects_with_module(db_session, [project.id], "wiki") == {project.id}
+    await _user(db_session, "mp_cache_keep")  # an unrelated write, committed
+    with recorded_statements(db_session) as statements:
+        assert await projects_with_module(db_session, [project.id], "wiki") == {project.id}
+    assert statements == []
+
+
+async def test_a_commit_after_a_module_write_starts_over_even_past_a_rolled_back_savepoint(db_session):
+    project = await _project(db_session, "MPCASAVE", modules=("issue_tracking", "wiki"))
+    await ProjectService().toggle_module(db_session, project, "wiki", enabled=False)
+    assert await projects_with_module(db_session, [project.id], "wiki") == set()
+    savepoint = await db_session.begin_nested()
+    await savepoint.rollback()
+    assert await projects_with_module(db_session, [project.id], "wiki") == set()
+    await db_session.commit()
+    with recorded_statements(db_session) as statements:
+        assert await projects_with_module(db_session, [project.id], "wiki") == set()
+    assert len(statements) == 1, statements
+
+
+async def test_a_delete_statement_then_a_commit_is_read_afresh(db_session):
+    project = await _project(db_session, "MPCADELC", modules=("wiki",))
+    assert await projects_with_module(db_session, [project.id], "wiki") == {project.id}
+    await db_session.execute(delete(EnabledModule).where(EnabledModule.project_id == project.id))
+    assert await projects_with_module(db_session, [project.id], "wiki") == set()  # cached again
+    await db_session.commit()
+    with recorded_statements(db_session) as statements:
+        assert await projects_with_module(db_session, [project.id], "wiki") == set()
+    assert len(statements) == 1, statements
+
+
+async def test_a_write_statement_on_another_table_keeps_the_answers_past_the_commit(db_session):
+    project = await _project(db_session, "MPCAOTHER", modules=("wiki",))
+    assert await projects_with_module(db_session, [project.id], "wiki") == {project.id}
+    await db_session.execute(update(Project).where(Project.id == project.id).values(description="Renamed"))
+    await db_session.commit()
+    with recorded_statements(db_session) as statements:
+        assert await projects_with_module(db_session, [project.id], "wiki") == {project.id}
+    assert statements == []
+
+
+async def test_a_raw_sql_write_or_a_project_delete_statement_drops_the_answers(db_session):
+    project = await _project(db_session, "MPCARAW", modules=("wiki",))
+    assert await projects_with_module(db_session, [project.id], "wiki") == {project.id}
+    await db_session.execute(text("DELETE FROM enabled_modules WHERE project_id = :id"), {"id": project.id})
+    assert await projects_with_module(db_session, [project.id], "wiki") == set()
+
+    gone = await _project(db_session, "MPCAGONE", modules=("wiki",))
+    assert await projects_with_module(db_session, [gone.id], "wiki") == {gone.id}
+    await db_session.execute(delete(Project).where(Project.id == gone.id))  # its modules go by cascade
+    assert await projects_with_module(db_session, [gone.id], "wiki") == set()
+
+    aliased = await _project(db_session, "MPCAALIAS", modules=("wiki",))
+    assert await projects_with_module(db_session, [aliased.id], "wiki") == {aliased.id}
+    modules = EnabledModule.__table__.alias("em")
+    await db_session.execute(delete(modules).where(modules.c.project_id == aliased.id))
+    assert await projects_with_module(db_session, [aliased.id], "wiki") == set()
+
+
+async def test_a_project_deleted_through_the_session_takes_its_answers_with_it(db_session):
+    project = await _project(db_session, "MPCAORMDEL", modules=("wiki",))
+    assert await projects_with_module(db_session, [project.id], "wiki") == {project.id}
+    await db_session.delete(project)
+    await db_session.flush()
+    assert await projects_with_module(db_session, [project.id], "wiki") == set()
+    await db_session.commit()
+    with recorded_statements(db_session) as statements:
+        assert await projects_with_module(db_session, [project.id], "wiki") == set()
+    assert len(statements) == 1, statements
+
+
+async def test_a_failed_flush_in_a_savepoint_keeps_the_outer_module_write(db_session):
+    project = await _project(db_session, "MPCAFAIL", modules=("issue_tracking", "wiki"))
+    await ProjectService().toggle_module(db_session, project, "wiki", enabled=False)
+    assert await projects_with_module(db_session, [project.id], "wiki") == set()
+    savepoint = await db_session.begin_nested()
+    db_session.add(EnabledModule(project_id=project.id, name="issue_tracking"))  # a duplicate
+    with pytest.raises(IntegrityError):
+        await db_session.flush()
+    await savepoint.rollback()
+    assert await projects_with_module(db_session, [project.id], "wiki") == set()
+    await db_session.commit()
+    with recorded_statements(db_session) as statements:
+        assert await projects_with_module(db_session, [project.id], "wiki") == set()
+    assert len(statements) == 1, statements
 
 
 async def test_projects_granting_reuses_the_memberships_and_skips_the_anonymous_switch(db_session):
