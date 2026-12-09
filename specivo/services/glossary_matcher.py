@@ -89,7 +89,10 @@ def _spaceless(ch: str) -> bool:
 
 
 #: A space of a term: white space within one paragraph (at most one line break, never a blank line).
-_SPACE = r"(?:[^\S\n]+\n?[^\S\n]*|\n[^\S\n]*)"
+#: Atomic, so a long run of white space is consumed once and never re-split on failure (which made
+#: terms with several spaces backtrack polynomially). Folded keys never hold two spaces in a row or
+#: end on one, so the next item is never white space and taking the whole run loses no match.
+_SPACE = r"(?>[^\S\n]+(?:\n[^\S\n]*)?|\n[^\S\n]*)"
 
 
 def _literal(ch: str) -> str:
