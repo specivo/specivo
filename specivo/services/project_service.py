@@ -32,6 +32,7 @@ from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.realtime.control import access_changed
+from specivo.schemas.knowledge_health import KNOWLEDGE_HEALTH_SETTING
 from specivo.schemas.project import KNOWN_MODULES, ProjectCreate, ProjectUpdate
 from specivo.services import agent_write_guard
 from specivo.services.anonymous_user_service import real_users_clause, refuse_anonymous_user
@@ -178,6 +179,8 @@ def _settings_changes(data: ProjectUpdate) -> dict[str, Any]:
     changes = {key: getattr(data, field) for field, key in _plain_settings() if getattr(data, field) is not None}
     if data.branch_name is not None:
         changes[BRANCH_NAME_SETTINGS_KEY] = data.branch_name.model_dump()
+    if data.knowledge_health is not None:
+        changes[KNOWLEDGE_HEALTH_SETTING] = data.knowledge_health.model_dump()
     return changes
 
 

@@ -48,6 +48,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-05 — recorded how MCP tools mark text people wrote (content blocks, one-line names) and the `user_text` declaration every tool registers with, and the `read_only` toolset filter (§4).
 **Revised:** 2026-12-05 — recorded the decision log's per-project numbers, provenance and read rule (§4), and its audit events (§18).
 **Revised:** 2026-12-05 — recorded the scheduling surface (preview and apply over REST and MCP), `schedule_conflicts` on an issue update, and that an explicit null clears an issue date (§6).
+**Revised:** 2026-12-09 — recorded knowledge health: rules as bounded statements filtered for the reader, their registry and dismissals by fingerprint (§4).
 **Revised:** 2026-12-09 — recorded the curated glossary: concept terms, curation provenance, its read rule and how it coexists with extraction (§4), and its audit events (§18).
 **Status:** Accepted
 **Deciders:** Boris
@@ -663,6 +664,19 @@ extracted concept its primary term, never drops a curated or archived concept, a
 Reading follows the decision log's rule; a curated concept is shown to every reader of the project whatever
 `settings["concept_extraction"]` says, an extracted one only with extraction on and only to a reader who may see
 a source that mentions it, and an archived one never in the graph. Mention counts are per reader.
+
+**Knowledge health.** Findings (`specivo.services.knowledge_health`) are computed on request and never stored.
+Each rule is one SQL statement run through `RuleContext.fetch` (a savepoint with `SET LOCAL statement_timeout`,
+rolled back afterwards; a rule that runs over is reported as timed out) and cut at a fixed number of findings. A
+rule filters for the reader in its SQL (`knowledge_health_access`: issues by `visible_issues_clause` and the
+projects granting `view_issues` with the module on, pages by `view_wiki`, private notes by `view_private_notes`), so
+a finding whose subject or evidence is hidden is missing from the rows and the counts alike; a link counts as
+broken only into a project the reader may read. "Last edited" is a page's newest `wiki_contents` row. Rules and
+the subject types findings are about are registered (`register_rule`, `register_subject_type`; modules in
+`RULE_MODULES`); a subject type is one typed column of `knowledge_finding_dismissals`, which keeps the
+SHA-256 fingerprint of the facts it dismissed, one row per subject and rule (an upsert on a partial unique index).
+Dismissing needs the subject type's permission (`edit_issues`, `manage_wiki`, `manage_decisions`) plus
+`acting_principal.require`.
 
 **Every FK leads an index.** PostgreSQL does not auto-index foreign key columns, so every FK column is the leading column of some index: its own, a composite or unique one it leads, or a partial `WHERE col IS NOT NULL` one when the column is mostly null. No index duplicates another or is led by a longer one with the same predicate. `tests/integration/test_schema_guards.py` enforces both on the migrated catalogue; its allow-list names the foreign keys of small lookup tables that need no index.
 

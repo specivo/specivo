@@ -70,6 +70,7 @@ _READ_ONLY = (
     "specivo_context_pack",
     "specivo_resolve_refs",
     "specivo_who_knows",
+    "specivo_knowledge_report",
     "specivo_read_wiki",
     "specivo_read_wiki_section",
     "specivo_ai_usage_report",
@@ -125,6 +126,8 @@ _IDEMPOTENT = (
     "specivo_update_meeting",
     # Ops list, map: mapping a label to the same person again changes nothing.
     "specivo_meeting_speakers",
+    # Dismissing the same finding again stores the same fingerprint (only the time moves).
+    "specivo_dismiss_finding",
 )
 
 # Writes that add something or apply a relative change each time they run.

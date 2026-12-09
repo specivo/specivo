@@ -25,6 +25,11 @@ GRAPH_TOOL_SUMMARIES: dict[str, str] = {
     "specivo_glossary": (
         "A project's glossary of concepts and aliases: list, get, create, update, archive, restore, promote, merge"
     ),
+    "specivo_knowledge_report": (
+        "Knowledge health of a project by rule: stale pages, finished issues without docs, decisions without an "
+        "issue, orphan pages, broken links; read-only, no AI"
+    ),
+    "specivo_dismiss_finding": "Dismiss a knowledge health finding until its facts change",
     "specivo_resolve_refs": (
         "Check refs you cite (ACME-12, ACME-12#3, wiki:ACME/slug, meeting:ACME/12#p41, decision:ACME/12): "
         "still visible, url, updated_at, changed since; a hidden ref answers like a missing one"
