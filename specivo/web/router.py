@@ -47,6 +47,7 @@ from specivo.web.partials.context import router as context_partials
 from specivo.web.partials.dashboard import router as dashboard_partials
 from specivo.web.partials.issues import router as issue_partials
 from specivo.web.partials.links import router as link_partials
+from specivo.web.partials.meeting_quotes import router as meeting_quote_partials
 from specivo.web.partials.meetings import router as meeting_partials
 from specivo.web.partials.notifications import router as notification_partials
 from specivo.web.partials.scheduling import router as scheduling_partials
@@ -69,6 +70,7 @@ web_router.include_router(timeline_pages)
 web_router.include_router(meeting_pages)
 web_router.include_router(meeting_transcript_pages)
 web_router.include_router(meeting_partials)
+web_router.include_router(meeting_quote_partials)
 web_router.include_router(meeting_series_pages)
 # Before the project and admin pages, whose paths could otherwise match first.
 web_router.include_router(ai_spend_report_pages)

@@ -1,0 +1,59 @@
+{# The marker of a passage where a cited excerpt starts, and its popover (transcript-select.js opens it).
+   `c` is the passage's PassageCitations, `r` its row. Only what the reader may see is here: links to items
+   they may not see, and decisions of projects whose decisions they may not read, were never read.
+   With manage_meetings: Confirm and Reject on links the rule or a model made, Remove on deliberate ones
+   (the routes check the target's rights again). Targets' titles and action item texts are plain text. #}
+{% set link_types = {"created_from": _("Issue created from it"), "action_for": _("Action for")} %}
+{% set item_states = {"open": _("Open"), "done": _("Done"), "dropped": _("Dropped")} %}
+<button type="button" class="sp-cite-marker" aria-expanded="false" aria-controls="p{{ r.number }}-cites"
+        data-sp-cite-toggle data-testid="passage-marker">
+  <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+  <span aria-hidden="true">{{ c.markers | length }}</span>
+  <span class="sp-visually-hidden">{% trans count=c.markers | length, number=r.number %}%(count)s item cites passage %(number)s{% pluralize %}%(count)s items cite passage %(number)s{% endtrans %}</span>
+</button>
+<div class="sp-cite-pop" id="p{{ r.number }}-cites" role="region" aria-label="{% trans number=r.number %}What cites passage %(number)s{% endtrans %}" hidden data-sp-cite-pop data-testid="passage-citations">
+  <ul class="sp-cite-list">
+    {% for m in c.markers %}
+    {% if m.kind == "link" %}
+    {% set link = m.link %}
+    <li class="sp-cite-item" data-testid="citation-link" data-ref="{{ link.target_ref }}" data-parts="{{ m.parts }}">
+      <div class="sp-cite-line">
+        <span class="sp-cite-kind">{% if link.target_type == "issue" %}{% trans %}Issue{% endtrans %}{% else %}{% trans %}Page{% endtrans %}{% endif %}</span>
+        <a class="sp-cite-ref" href="{{ link.url | prefixed }}">{{ link.target_ref }}</a>
+        <span class="sp-cite-title">{{ link.target_title }}</span>
+      </div>
+      <p class="sp-cite-meta">
+        {% if link.link_type in link_types %}<span>{{ link_types[link.link_type] }}</span> · {% endif %}
+        <span data-testid="citation-provenance">{{ provenance_label(link.provenance) }}</span>
+        {% if m.parts and ("," in m.parts or "-" in m.parts) %} · <span class="sp-cite-parts">{{ m.parts }}</span>{% endif %}
+      </p>
+      {% if can_manage and link.provenance.confirmation != "rejected" %}
+      <div class="sp-cite-actions">
+        {% if link.provenance.origin in ("rule", "llm", "similarity") %}
+        {% if is_pending(link.provenance) %}<button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-cite-op="confirm" data-link-id="{{ link.id }}" data-testid="citation-confirm">{% trans %}Confirm{% endtrans %}<span class="sp-visually-hidden">, {{ link.target_ref }}</span></button>{% endif %}
+        <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-cite-op="reject" data-link-id="{{ link.id }}" data-testid="citation-reject">{% trans %}Reject{% endtrans %}<span class="sp-visually-hidden">, {{ link.target_ref }}</span></button>
+        {% else %}
+        <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-cite-op="remove" data-link-id="{{ link.id }}" data-testid="citation-remove">{% trans %}Remove link{% endtrans %}<span class="sp-visually-hidden">, {{ link.target_ref }}</span></button>
+        {% endif %}
+      </div>
+      {% endif %}
+    </li>
+    {% elif m.kind == "decision" %}
+    <li class="sp-cite-item" data-testid="citation-decision">
+      <div class="sp-cite-line">
+        <span class="sp-cite-kind">{% trans %}Decision{% endtrans %}</span>
+        <a class="sp-cite-ref" href="{{ m.decision.url | prefixed }}">{{ m.decision.title }}</a>
+      </div>
+    </li>
+    {% else %}
+    <li class="sp-cite-item" data-testid="citation-action-item">
+      <div class="sp-cite-line">
+        <span class="sp-cite-kind">{% trans %}Action item{% endtrans %}</span>
+        <span class="sp-cite-title">{{ m.item.text }}</span>
+      </div>
+      <p class="sp-cite-meta">{{ item_states.get(m.item.state, m.item.state) }}{% if m.item.issue %} · <a href="{{ m.item.issue.url | prefixed }}">{{ m.item.issue.ref }}</a>{% endif %}</p>
+    </li>
+    {% endif %}
+    {% endfor %}
+  </ul>
+</div>

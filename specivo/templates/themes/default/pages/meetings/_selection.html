@@ -1,0 +1,203 @@
+{# The selection toolbar of the Transcript tab and its dialogs (frontend/js/modules/transcript-select.js).
+
+   A reader offered any action (`actions`, meeting_selection.selection_context) selects passages, ranges
+   or words inside them; the toolbar then links the selection, creates an issue, records a decision or an
+   action item. Each dialog sends the selection as `parts` to the meetings REST routes, which check the
+   rights again. Only the dialogs of the offered actions are here. The quote previews are filled with
+   textContent from the passages on the page. #}
+{% from "components/filter_combobox.html" import issue_combobox, pick_combobox %}
+{% macro dialog_head(id, title) %}
+<header class="sp-import-header">
+  <h2 class="sp-import-title" id="{{ id }}-title" tabindex="-1">{{ title }}</h2>
+  <button type="button" class="sp-import-close" data-close-modal="{{ id }}" aria-label="{{ _('Close') }}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
+  </button>
+</header>
+{% endmacro %}
+{% macro quote_preview(id) %}
+<div class="sp-select-source">
+  <p class="form-label" id="{{ id }}-source-label">{% trans %}Selected passages{% endtrans %} <span class="sp-select-parts" data-sp-select-parts></span></p>
+  <blockquote class="sp-select-quote" aria-labelledby="{{ id }}-source-label" data-sp-select-quote data-testid="selection-quote"></blockquote>
+</div>
+{% endmacro %}
+{% macro dialog_foot(id, submit) %}
+<p class="form-error sp-select-error" id="{{ id }}-error" role="alert" hidden data-sp-select-error data-testid="selection-error"></p>
+<footer class="sp-import-footer">
+  <button type="button" class="sp-btn sp-btn-ghost" data-close-modal="{{ id }}">{% trans %}Cancel{% endtrans %}</button>
+  <button type="submit" class="sp-btn sp-btn-primary" data-testid="{{ id }}-submit">{{ submit }}</button>
+</footer>
+{% endmacro %}
+
+<div hidden data-sp-select-config data-api="{{ meeting_api_url }}" data-meeting-url="{{ meeting_url | prefixed }}"
+     data-i18n='{{ {
+       "one": _("Passage %(list)s selected."),
+       "many": _("Passages %(list)s selected."),
+       "none": _("Nothing selected."),
+       "adding": _("Select the next passages to add: click, Shift+click or drag; with the keyboard, move with the arrow keys and press Shift+arrow."),
+       "cleared": _("Selection cleared."),
+       "linked": _("Linked to %(ref)s."),
+       "issueCreated": _("Issue %(ref)s created."),
+       "decided": _("Decision recorded."),
+       "itemAdded": _("Action item added."),
+       "confirmed": _("Link confirmed."),
+       "rejected": _("Link rejected. The rule will not make it again."),
+       "removed": _("Link removed."),
+       "failed": _("That did not work. Try again."),
+       "signedOut": _("You are signed out. Sign in in another tab, then try again."),
+       "needTarget": _("Enter an issue key such as ACME-12, or a page as wiki:ACME/page-name."),
+       "needText": _("This field is required."),
+       "tooMany": _("Select at most 50 ranges."),
+       "open": _("Open %(ref)s"),
+       "selected": _("Selected."),
+       "gap": _("Words left out")
+     } | tojson }}'></div>
+
+{# One menu for every passage: transcript-select.js puts it next to the passage's menu button. #}
+<div class="sp-passage-menu" id="sp-select-menu" role="group" aria-label="{{ _('Passage actions') }}" hidden data-sp-select-passage-menu data-testid="passage-menu-items">
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-select-do="select" data-testid="passage-menu-select">{% trans %}Select this passage{% endtrans %}</button>
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-select-do="add-passage" data-testid="passage-menu-add">{% trans %}Add to selection{% endtrans %}</button>
+  {% if actions.link %}<button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-select-do="link" data-testid="passage-menu-link">{% trans %}Link to an issue or page…{% endtrans %} <kbd aria-hidden="true">L</kbd></button>{% endif %}
+  {% if actions.issue %}<button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-select-do="issue" data-testid="passage-menu-issue">{% trans %}Create issue…{% endtrans %} <kbd aria-hidden="true">I</kbd></button>{% endif %}
+  {% if actions.decision %}<button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-select-do="decision" data-testid="passage-menu-decision">{% trans %}Record a decision…{% endtrans %} <kbd aria-hidden="true">D</kbd></button>{% endif %}
+  {% if actions.action_item %}<button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-select-do="action" data-testid="passage-menu-action">{% trans %}Add an action item…{% endtrans %} <kbd aria-hidden="true">A</kbd></button>{% endif %}
+</div>
+
+<div class="sp-select-bar" role="region" aria-label="{{ _('Selection') }}" hidden data-sp-select-bar data-testid="selection-toolbar">
+  <p class="sp-select-summary" data-sp-select-summary data-testid="selection-summary"></p>
+  <div class="sp-select-actions">
+    {% if actions.link %}<button type="button" class="sp-btn sp-btn-sm sp-btn-primary" data-sp-select-do="link" aria-keyshortcuts="L" data-testid="selection-link">{% trans %}Link{% endtrans %}</button>{% endif %}
+    {% if actions.issue %}<button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-select-do="issue" aria-keyshortcuts="I" data-testid="selection-issue">{% trans %}Create issue{% endtrans %}</button>{% endif %}
+    {% if actions.decision %}<button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-select-do="decision" aria-keyshortcuts="D" data-testid="selection-decision">{% trans %}Decision{% endtrans %}</button>{% endif %}
+    {% if actions.action_item %}<button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-select-do="action" aria-keyshortcuts="A" data-testid="selection-action">{% trans %}Action item{% endtrans %}</button>{% endif %}
+    <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-select-do="add" aria-pressed="false" data-testid="selection-add">{% trans %}Add to selection{% endtrans %}</button>
+    <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-select-do="clear" aria-keyshortcuts="Escape" data-testid="selection-clear">{% trans %}Clear{% endtrans %}</button>
+  </div>
+</div>
+
+{% if actions.link %}
+<dialog class="sp-import-dialog sp-select-dialog" id="sp-select-link" aria-labelledby="sp-select-link-title" data-sp-select-dialog="link" data-testid="link-dialog">
+  <form class="sp-import-form" novalidate data-sp-select-form>
+    {{ dialog_head("sp-select-link", _("Link to an issue or page")) }}
+    <div class="sp-import-body">
+      {{ quote_preview("sp-select-link") }}
+      <div class="form-group">
+        <label class="form-label" for="sp-select-link-target">{% trans %}Issue or page{% endtrans %}</label>
+        {{ issue_combobox("target", "sp-select-link-target", _("Issues"), _("ACME-12 or wiki:ACME/page-name"), base ~ "/api/v1/issues/autocomplete/", testid="link-target", maxlength=300, input_class="form-input", required=true, min_chars=2) }}
+        <p class="form-hint">{% trans %}Type an issue key or a few words of its subject; a page as wiki:KEY/page-name.{% endtrans %}</p>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="sp-select-link-type">{% trans %}The passages{% endtrans %}</label>
+        <select id="sp-select-link-type" name="link_type" class="form-input" data-testid="link-type">
+          <option value="discussed">{% trans %}discuss it{% endtrans %}</option>
+          <option value="action_for">{% trans %}ask for work on it{% endtrans %}</option>
+        </select>
+      </div>
+    </div>
+    {{ dialog_foot("sp-select-link", _("Link")) }}
+  </form>
+</dialog>
+{% endif %}
+
+{% if actions.issue %}
+<dialog class="sp-import-dialog sp-select-dialog" id="sp-select-issue" aria-labelledby="sp-select-issue-title" data-sp-select-dialog="issue" data-testid="issue-dialog">
+  <form class="sp-import-form" novalidate data-sp-select-form>
+    {{ dialog_head("sp-select-issue", _("Create an issue from the passages")) }}
+    <div class="sp-import-body">
+      {{ quote_preview("sp-select-issue") }}
+      <div class="form-group">
+        <label class="form-label" for="sp-select-issue-tracker">{% trans %}Tracker{% endtrans %}</label>
+        <select id="sp-select-issue-tracker" name="tracker_id" class="form-input" data-testid="issue-tracker">
+          {% for t in trackers %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="sp-select-issue-subject">{% trans %}Subject{% endtrans %}</label>
+        <input type="text" id="sp-select-issue-subject" name="subject" class="form-input" maxlength="255" required data-sp-select-prefill="subject" data-testid="issue-subject">
+      </div>
+      <div class="form-group" data-sp-select-assignee>
+        <label class="form-label" for="sp-select-issue-assignee">{% trans %}Assignee (optional){% endtrans %}</label>
+        <input type="hidden" name="assigned_to_id" value="" data-sp-select-assignee-value>
+        <p class="sp-select-chosen" hidden data-sp-select-assignee-chosen>
+          <span data-sp-select-assignee-name data-testid="issue-assignee-chosen"></span>
+          <button type="button" class="sp-btn sp-btn-ghost" data-sp-select-assignee-clear>{% trans %}Clear{% endtrans %}<span class="sp-visually-hidden"> {% trans %}the assignee{% endtrans %}</span></button>
+        </p>
+        {{ pick_combobox("sp-select-issue-assignee", _("Members"), _("Search members"), base ~ "/api/v1/projects/" ~ project.key ~ "/assignees/search/", "user", "sp-select-assignee-pick", testid="issue-assignee") }}
+      </div>
+      <div class="form-group">
+        <label class="sp-select-check"><input type="checkbox" name="copy_quote" value="1"{% if copy_quote_default %} checked{% endif %}{% if not copy_quote_default %} aria-describedby="sp-select-issue-copy-note"{% endif %} data-testid="issue-copy-quote"> {% trans %}Copy the quote into the issue{% endtrans %}</label>
+        {% if not copy_quote_default %}
+        <p class="form-hint sp-select-warning" id="sp-select-issue-copy-note" data-testid="issue-copy-note">
+          {% if meeting_restricted %}{% trans %}This meeting is open to its participants only. Everyone who can see the new issue would read the copied words, so the quote is not copied unless you tick the box.{% endtrans %}
+          {% else %}{% trans %}This project is public. Everyone who can see the new issue would read the copied words, so the quote is not copied unless you tick the box.{% endtrans %}{% endif %}
+        </p>
+        {% else %}
+        <p class="form-hint">{% trans %}The issue links back to the passages either way; only people who may open the meeting see them there.{% endtrans %}</p>
+        {% endif %}
+      </div>
+    </div>
+    {{ dialog_foot("sp-select-issue", _("Create issue")) }}
+  </form>
+</dialog>
+{% endif %}
+
+{% if actions.decision %}
+<dialog class="sp-import-dialog sp-select-dialog" id="sp-select-decision" aria-labelledby="sp-select-decision-title" data-sp-select-dialog="decision" data-testid="decision-dialog">
+  <form class="sp-import-form" novalidate data-sp-select-form>
+    {{ dialog_head("sp-select-decision", _("Record a decision")) }}
+    <div class="sp-import-body">
+      {{ quote_preview("sp-select-decision") }}
+      <p class="form-hint">{% trans %}The selected passages become the decision's source.{% endtrans %}</p>
+      <div class="form-group">
+        <label class="form-label" for="sp-select-decision-name">{% trans %}Title{% endtrans %}</label>
+        <input type="text" id="sp-select-decision-name" name="title" class="form-input" maxlength="200" required data-sp-select-prefill="subject" data-testid="decision-title">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="sp-select-decision-statement">{% trans %}What was decided{% endtrans %}</label>
+        <textarea id="sp-select-decision-statement" name="statement" class="form-input" rows="4" required data-sp-select-prefill="text" data-testid="decision-statement"></textarea>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="sp-select-decision-rationale">{% trans %}Why (optional){% endtrans %}</label>
+        <textarea id="sp-select-decision-rationale" name="rationale" class="form-input" rows="2" data-testid="decision-rationale"></textarea>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="sp-select-decision-status">{% trans %}Status{% endtrans %}</label>
+        <select id="sp-select-decision-status" name="status" class="form-input" data-testid="decision-status">
+          <option value="accepted">{% trans %}Accepted{% endtrans %}</option>
+          <option value="proposed">{% trans %}Proposed{% endtrans %}</option>
+        </select>
+      </div>
+    </div>
+    {{ dialog_foot("sp-select-decision", _("Record decision")) }}
+  </form>
+</dialog>
+{% endif %}
+
+{% if actions.action_item %}
+<dialog class="sp-import-dialog sp-select-dialog" id="sp-select-action" aria-labelledby="sp-select-action-title" data-sp-select-dialog="action" data-testid="action-dialog">
+  <form class="sp-import-form" novalidate data-sp-select-form>
+    {{ dialog_head("sp-select-action", _("Add an action item")) }}
+    <div class="sp-import-body">
+      {{ quote_preview("sp-select-action") }}
+      <div class="form-group">
+        <label class="form-label" for="sp-select-action-text">{% trans %}What needs doing{% endtrans %}</label>
+        <textarea id="sp-select-action-text" name="text" class="form-input" rows="3" maxlength="2000" required data-sp-select-prefill="subject" data-testid="action-text"></textarea>
+      </div>
+      <div class="sp-select-row">
+        <div class="form-group">
+          <label class="form-label" for="sp-select-action-assignee">{% trans %}Assignee (optional){% endtrans %}</label>
+          <select id="sp-select-action-assignee" name="assignee" class="form-input" data-testid="action-assignee">
+            <option value="">{% trans %}Nobody yet{% endtrans %}</option>
+            {% for a in assignees %}<option value="{{ a.value }}">{{ a.name }}</option>{% endfor %}
+          </select>
+          {% if not assignees %}<p class="form-hint">{% trans %}Add participants to the meeting to assign its action items.{% endtrans %}</p>{% endif %}
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="sp-select-action-due">{% trans %}Due date (optional){% endtrans %}</label>
+          <input type="date" id="sp-select-action-due" name="due_date" class="form-input" data-testid="action-due">
+        </div>
+      </div>
+    </div>
+    {{ dialog_foot("sp-select-action", _("Add action item")) }}
+  </form>
+</dialog>
+{% endif %}

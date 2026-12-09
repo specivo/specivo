@@ -68,6 +68,7 @@ from specivo.web.meeting_form import (
     to_update,
 )
 from specivo.web.meeting_pages_base import TIMEZONES, can_manage, default_zone, nav, render, save
+from specivo.web.meeting_selection import markers_context, selection_context
 from specivo.web.meeting_view import date_tile, import_limits, passage_rows, plays, when
 from specivo.web.pagination import LIST_PAGING, Paging
 
@@ -307,7 +308,14 @@ async def _tab_context(
     if ask.tab == "transcript" and meeting.transcript_status != TRANSCRIPT_NONE:
         page = await _pages.transcript_page(db, meeting, user, query=ask.q)
         speakers = await _pages.speaker_choices(db, meeting, user) if manage else []
-        return {"transcript": page, "rows": passage_rows(page, out.media_offset_ms), "speakers": speakers}
+        return {
+            "transcript": page,
+            "rows": passage_rows(page, out.media_offset_ms),
+            "speakers": speakers,
+            **await markers_context(db, meeting, user),
+        }
+    if ask.tab == "summary":
+        return await markers_context(db, meeting, user)
     if ask.tab == "history":
         revisions, total = await _pages.history(db, meeting, user, ask.passage)
         return {
@@ -368,6 +376,7 @@ async def _render_detail(
         "meeting_api_url": f"/api/v1/projects/{project.key}/meetings/{meeting.number}/",
         **import_limits(),
         **await _tab_context(db, meeting, out, user, ask, manage),
+        **await selection_context(db, request, user, project, meeting, out, manage=manage),
     }
     return render(request, "pages/meetings/detail.html", context, status_code)
 

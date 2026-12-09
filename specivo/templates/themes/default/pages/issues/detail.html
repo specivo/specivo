@@ -314,6 +314,13 @@
     </div>
     {% endif %}
 
+    {# Meetings: quotes of the meeting passages linked to this issue, loaded after the page
+       (web/partials/meeting_quotes.py). The answer is empty when the reader may open none of those
+       meetings, and the placeholder is then swapped for nothing: no Meetings block at all. #}
+    {% if not anonymous %}
+    <div class="sp-quotes-slot" hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/meeting-quotes/" hx-trigger="load" hx-swap="outerHTML" data-testid="meeting-quotes-slot"></div>
+    {% endif %}
+
     {# Activity tabs. Development is there only for a signed-in reader and
        only when pull requests or commits are linked (``dev_count``): a
        branch alone is not work to show. The page renders the tabs' counts

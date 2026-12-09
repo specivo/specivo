@@ -242,9 +242,19 @@ def _visible_links(item: tuple[str, int], visible: ColumnElement[bool]) -> Selec
 
 
 async def quotes_for(
-    session: AsyncSession, item: tuple[str, int], reader: User, *, offset: int = 0, limit: int = 50
+    session: AsyncSession,
+    item: tuple[str, int],
+    reader: User,
+    *,
+    offset: int = 0,
+    limit: int = 50,
+    max_chars: int = QUOTE_MAX_CHARS,
 ) -> tuple[list[MeetingQuoteOut], int]:
-    """The quotes of *item* (``("issue", id)`` or ``("wiki_page", id)``) *reader* may see, newest meeting first."""
+    """The quotes of *item* (``("issue", id)`` or ``("wiki_page", id)``) *reader* may see, newest meeting first.
+
+    *max_chars* is the budget of each quote's words (the API's 600; the
+    Meetings block reads more and folds the rest behind "Show more").
+    """
     links = _visible_links(item, await visible_meetings_clause(session, reader)).subquery("links")
     quotes = conversations.excerpt_order(links).subquery("quotes")
     total = int(await session.scalar(select(func.count()).select_from(quotes)) or 0)
@@ -254,7 +264,7 @@ async def quotes_for(
     page = select(quotes).order_by(q.meeting_starts_at.desc(), q.meeting_id, q.excerpt_position, q.link_id)
     rows = (await session.execute(page.offset(offset).limit(limit))).all()
     by_id = {link.id: link for link in await _links(session, [row.link_id for row in rows])}
-    words = await conversations.excerpt_quotes(session, {row.excerpt_id for row in rows}, _KIND, QUOTE_MAX_CHARS)
+    words = await conversations.excerpt_quotes(session, {row.excerpt_id for row in rows}, _KIND, max_chars)
     rows = _with_words(rows, by_id, words)
     names = await conversations.names_of_speakers(session, reader, _speaker_ids(words[row.excerpt_id] for row in rows))
     proven = await provenance_out(session, reader, list(by_id.values()))

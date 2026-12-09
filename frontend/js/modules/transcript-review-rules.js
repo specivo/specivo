@@ -94,7 +94,8 @@ const PLAIN = { ' ': 'play', Spacebar: 'play', ArrowUp: 'prev', ArrowDown: 'next
  * The shortcut a keydown means, or null.
  * Ctrl+Enter save, Ctrl+Shift+S split, Ctrl+Shift+M merge and Esc cancel work everywhere, typing
  * included. Space play or pause, Up and Down previous or next passage, Enter edit and ? help work only
- * outside fields; Space and Enter also leave buttons and links alone.
+ * outside fields; Space and Enter also leave buttons and links alone. Shift+Up and Shift+Down are the
+ * selection's (transcript-select-rules.js).
  * @param {{key: string, code?: string, ctrlKey?: boolean, shiftKey?: boolean, altKey?: boolean,
  *          metaKey?: boolean, isComposing?: boolean}} event
  * @param {'typing'|'control'|'other'} kind targetKind of the event's target
@@ -106,6 +107,8 @@ export function shortcutFor(event, kind) {
     if (combined) return combined;
     if (event.key === 'Escape') return 'cancel';
     if (kind === 'typing' || event.ctrlKey || event.metaKey || event.altKey) return null;
+    // Shift+Up and Shift+Down extend the passage selection (transcript-select-rules.selectionKeyFor).
+    if (event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) return null;
     const action = PLAIN[event.key] || null;
     if (kind === 'control' && (action === 'play' || action === 'edit')) return null;
     return action;

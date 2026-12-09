@@ -139,6 +139,12 @@
       {{ content.text | wiki_markdown(project.key, attachment_map) }}
     </div>
 
+    {# Meetings: quotes of the meeting passages linked to this page, loaded after the page; nothing at all
+       when the reader may open none of those meetings (web/partials/meeting_quotes.py). #}
+    {% if not anonymous %}
+    <div class="sp-quotes-slot" hx-get="{{ base }}/partials/projects/{{ project.key }}/wiki/{{ wiki_page.slug | urlencode }}/meeting-quotes/" hx-trigger="load" hx-swap="outerHTML" data-testid="meeting-quotes-slot"></div>
+    {% endif %}
+
     {# Attachments section. Outside the anonymous scope altogether: the endpoint
        that serves a file is on neither allowlist, so the list could only offer
        names and links that refuse. #}
