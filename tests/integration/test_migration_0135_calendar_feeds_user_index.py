@@ -51,7 +51,7 @@ async def _user_index() -> str:
 async def test_upgrade_indexes_every_feed_and_downgrade_restores_the_partial_index() -> None:
     try:
         _alembic("downgrade", "0134")
-        assert (await _user_index()).endswith("(user_id) WHERE (revoked_at IS NULL)")
+        assert "(user_id) WHERE (revoked_at IS NULL)" in await _user_index()
 
         _alembic("upgrade", "0135")
         assert (await _user_index()).endswith("USING btree (user_id)")

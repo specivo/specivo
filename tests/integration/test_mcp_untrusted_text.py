@@ -441,7 +441,7 @@ async def test_every_answer_marks_written_text(seed: Seed, db_session: AsyncSess
         async with Client(mcp, client_info=_client_info()) as client:
             slug, tag_id = "", 0
             for tool, arguments in _seed_calls(seed):
-                arguments = {k: (v.replace("_SLUG_", slug) if isinstance(v, str) else v) for k, v in arguments.items()}
+                arguments = {k: _fill(v, {"_SLUG_": slug}) for k, v in arguments.items()}
                 is_error, text = await _call(client, tool, arguments)
                 assert not is_error, f"{tool}: {text}"
                 if tool == "specivo_create_wiki":
