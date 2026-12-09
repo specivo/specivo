@@ -39,6 +39,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import api as conversations
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
@@ -318,10 +319,13 @@ async def _tab_context(
         return await markers_context(db, meeting, user)
     if ask.tab == "history":
         revisions, total = await _pages.history(db, meeting, user, ask.passage)
+        rows = history_rows(revisions, _("Someone"))
+        purgeable = any(row.redaction_id and not row.purged for row in rows)
         return {
-            "revisions": history_rows(revisions, _("Someone")),
+            "revisions": rows,
             "revisions_total": total,
             "history_passage": ask.passage,
+            "can_purge": purgeable and manage and await conversations.can_see_redacted(db, user, meeting.project_id),
         }
     return {}
 

@@ -121,6 +121,41 @@ transcript; API keys cannot redact. Importing the transcript again into a meetin
 brings the file's text back, so the import dialog asks first (see
 [A meeting that already has a transcript](meetings.md#a-meeting-that-already-has-a-transcript)).
 
+### Purging redacted text permanently
+
+A redaction hides the words from everyone but administrators: they can still read them. When the
+words must be gone for everyone, for example for an erasure request, an administrator can
+**purge** the redaction:
+
+1. Open the meeting's **History** tab, signed in as a global administrator or as someone who
+   manages the project.
+2. On the redaction's row (**Hid part of a passage**), select **Purge text permanently**.
+3. Read the warning and select **Purge text permanently** again. **Cancel** or <kbd>Esc</kbd> closes the
+   dialog without changing anything.
+
+What a purge does:
+
+- The hidden words are deleted from Specivo's database, together with the earlier versions of that
+  passage kept in its history (also those another redaction of the same passage kept, since they
+  may hold the same words). Nobody can read them afterwards, administrators included.
+- The passage keeps `[redacted]`, and the history keeps the redaction's row, now marked
+  **Text purged**. Rows whose text was hidden stay marked **Text hidden**.
+- The security audit log records who purged which redaction (`meeting_transcript_redaction_purged`),
+  never the text.
+- Purging an already purged redaction changes nothing.
+
+!!! warning "A purge cannot be undone"
+    There is no way to get purged text back from Specivo. Copies outside the transcript are not
+    changed: the meeting's **recording** still holds the spoken words (delete it on the meeting's
+    page if it must go too), an issue created with **Copy the quote** keeps its copy, and
+    **database backups** keep the text until they expire. Your administrator can clear the
+    database's old row versions and age out backups as described in
+    [Erasing purged text from the database and backups](../install/backup-restore.md#erasing-purged-text).
+
+API keys and AI agents cannot purge. Through the REST API, from a signed-in session:
+`POST /api/v1/projects/ACME/meetings/12/redactions/<redaction id>/purge/` with the body
+`{"confirm": true}`; `GET /api/v1/projects/ACME/meetings/12/redactions/` lists the redaction ids.
+
 ## What's next
 
 - [Citing meeting passages](meeting-passages.md) — link passages to issues and pages, and record

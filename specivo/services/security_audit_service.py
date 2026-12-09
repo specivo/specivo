@@ -149,6 +149,10 @@ class AuditEvent(StrEnum):
     # Transcript text was redacted: ``number``, ``passage_number``, ``revision_id`` (the ``redact`` row),
     # ``redaction_id``, ``whole`` / ``history_only`` and ``hidden_revisions`` (a count); never the text.
     MEETING_TRANSCRIPT_REDACTED = "meeting_transcript_redacted"
+    # A redaction's hidden text was deleted for good by a signed-in administrator: ``number``,
+    # ``passage_number``, ``redaction_id``, ``revision_id`` (the ``redact`` row) and ``purged_revisions``
+    # (a count of history rows whose kept originals were emptied); never the text, an offset or a length.
+    MEETING_TRANSCRIPT_REDACTION_PURGED = "meeting_transcript_redaction_purged"
     # A passage delete or a transcript replace removed held passage links whose target is dead (a wiki
     # page in the trash, an item of a project whose module is off), which nobody could unlink: the
     # meeting's ``number`` and ``conversation_id``, ``trigger`` (``delete`` or ``replace``), ``links``
@@ -703,6 +707,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_TRANSCRIPT_VERIFIED,
             AuditEvent.MEETING_TRANSCRIPT_UNVERIFIED,
             AuditEvent.MEETING_TRANSCRIPT_REDACTED,
+            AuditEvent.MEETING_TRANSCRIPT_REDACTION_PURGED,
             AuditEvent.MEETING_PASSAGE_LINKS_DROPPED,
             AuditEvent.MEETING_MEDIA_UPLOADED,
             AuditEvent.MEETING_MEDIA_DELETED,

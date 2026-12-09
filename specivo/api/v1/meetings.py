@@ -30,9 +30,15 @@ Redaction: ``POST /{n}/passages/{number}/redact/`` needs ``manage_meetings`` and
 a signed-in session (403 ``api_key_not_allowed`` for any API key);
 ``GET /{n}/redactions/`` needs only to open the meeting and shows what was
 hidden only to a signed-in administrator (``specivo.conversations.services.transcript_redaction``).
+``POST /{n}/redactions/{id}/purge/`` (body ``{"confirm": true}``) deletes the
+hidden text for good: a signed-in global or project administrator only (403
+``api_key_not_allowed`` for any API key, 403 ``permission_denied`` for
+anyone else, 422 ``confirmation_required`` without ``confirm``).
 """
 
 from __future__ import annotations
+
+import uuid
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -52,6 +58,7 @@ from specivo.conversations.schemas.transcript_review import (
     PassageMergeIn,
     PassageRedactIn,
     PassageRedactionOut,
+    PassageRedactionPurgeIn,
     PassageRevisionOut,
     PassageSplitIn,
     TranscriptChangeOut,
@@ -576,3 +583,25 @@ async def list_redactions(
         db, await _conversation(db, meeting), current_user, offset=offset, limit=limit
     )
     return PaginatedResponse[PassageRedactionOut](total_count=total, offset=offset, limit=limit, items=items)
+
+
+@router.post(f"{_BASE}/{{number}}/redactions/{{redaction_id}}/purge/", response_model=PassageRedactionOut)
+async def purge_redaction(
+    project_key: str,
+    number: int,
+    redaction_id: uuid.UUID,
+    request: Request,
+    data: PassageRedactionPurgeIn | None = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> PassageRedactionOut:
+    """Delete what a redaction hid, for good: nobody, administrators included, can read it afterwards.
+
+    A signed-in global or project administrator's act: any API key gets 403 ``api_key_not_allowed``.
+    Needs ``{"confirm": true}``. A second purge changes nothing.
+    """
+    # As for redact, the service refuses any API key after this check, so a probe of a hidden meeting is audited.
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    return await _review.purge_redaction(
+        db, await _conversation(db, meeting), redaction_id, data or PassageRedactionPurgeIn(), current_user
+    )

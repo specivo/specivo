@@ -1,0 +1,82 @@
+"""E2E: purging a redaction's hidden text from the meeting's History tab.
+
+An administrator signed in opens the History tab of a meeting whose
+passage 2 was redacted, opens the danger confirm dialog from the redaction's
+row, cancels it with Escape (the focus goes back to the button), opens it
+again and confirms. The page reloads with the row marked "Text purged" and
+no purge button; the REST answers no longer hold the words for anyone.
+"""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+from playwright.sync_api import Page, expect
+
+from specivo.testing.e2e_base import create_project
+from tests.e2e.e2e_helpers import ConsoleErrorTracker
+
+pytestmark = [pytest.mark.e2e]
+
+SECRET = "Juniper 4481"
+VTT = (
+    "WEBVTT\n\n"
+    "00:00:00.000 --> 00:00:04.000\n<v Alex Kim>Good morning.</v>\n\n"
+    f"00:00:04.000 --> 00:00:08.000\n<v Priya Nair>The vault code is {SECRET}. Keep it safe.</v>\n\n"
+)
+
+
+@pytest.fixture
+def redacted(api_client: httpx.Client) -> tuple[str, int, str]:
+    project = create_project(api_client, "RPG")["key"]
+    resp = api_client.post(
+        f"/api/v1/projects/{project}/meetings/",
+        json={"title": "Vault sync", "starts_at": "2026-12-03T10:00:00", "timezone": "Asia/Bangkok", "status": "held"},
+    )
+    assert resp.status_code == 201, resp.text
+    number = int(resp.json()["number"])
+    base = f"/api/v1/projects/{project}/meetings/{number}/"
+    assert api_client.post(base + "transcript/", json={"content": VTT, "filename": "v.vtt"}).status_code == 201
+    two = next(p for p in api_client.get(base + "passages/").json()["items"] if p["number"] == 2)
+    start = len("The vault code is ")
+    body = {"start": start, "end": start + len(SECRET), "lock_version": two["lock_version"]}
+    resp = api_client.post(base + "passages/2/redact/", json=body)
+    assert resp.status_code == 200, resp.text
+    redaction_id = api_client.get(base + "redactions/").json()["items"][0]["id"]
+    return project, number, redaction_id
+
+
+def test_an_administrator_purges_the_hidden_text_from_the_history(
+    admin_page: Page, api_client: httpx.Client, redacted: tuple[str, int, str]
+) -> None:
+    project, number, redaction_id = redacted
+    errors = ConsoleErrorTracker().attach(admin_page)
+    admin_page.goto(f"/projects/{project}/meetings/{number}/?tab=history")
+    button = admin_page.get_by_test_id("history-purge")
+    expect(button).to_have_count(1)
+    expect(button).to_have_attribute("data-sp-purge", redaction_id)
+
+    dialog = admin_page.get_by_role("alertdialog", name="Purge the hidden text permanently?")
+    button.click()
+    expect(dialog).to_be_visible()
+    expect(dialog).to_contain_text("This cannot be undone.")
+    # Cancel is focused first, so Enter right away does not purge.
+    expect(dialog.get_by_role("button", name="Cancel")).to_be_focused()
+    admin_page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(button).to_be_focused()
+
+    base = f"/api/v1/projects/{project}/meetings/{number}/"
+    assert api_client.get(base + "redactions/").json()["items"][0]["text"] == SECRET
+
+    button.click()
+    with admin_page.expect_navigation():
+        dialog.get_by_test_id("purge-confirm").click()
+    expect(admin_page.get_by_test_id("history-purged")).to_have_count(1)
+    expect(admin_page.get_by_test_id("history-purge")).to_have_count(0)
+    assert SECRET not in admin_page.content()
+
+    listed = api_client.get(base + "redactions/").json()["items"][0]
+    assert listed["text"] is None and listed["purged_at"]
+    assert SECRET not in api_client.get(base + "revisions/").text
+    errors.assert_no_errors()

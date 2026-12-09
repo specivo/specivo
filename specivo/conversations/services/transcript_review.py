@@ -50,6 +50,12 @@ Operations
     passage any more hides its history only. A signed-in person's act, like
     verify (403 ``api_key_not_allowed`` for any key). It does not unverify
     the transcript. The rules are in :mod:`specivo.conversations.services.transcript_redaction`.
+``purge_redaction``
+    Deletes what a redaction hid, for good, administrators included. Only a
+    signed-in global or project administrator (403 ``api_key_not_allowed``
+    for any key, 403 ``permission_denied`` for anyone else), with
+    ``confirm`` (422 ``confirmation_required``). A second purge writes
+    nothing. The rules are in :mod:`specivo.conversations.services.transcript_redaction`.
 
 Split, merge and delete take an optional ``lock_version`` of the passage
 (409 when stale), so two reviewers working on one passage cannot both win.
@@ -98,6 +104,8 @@ from specivo.conversations.schemas.transcript_review import (
     PassageEditIn,
     PassageMergeIn,
     PassageRedactIn,
+    PassageRedactionOut,
+    PassageRedactionPurgeIn,
     PassageSplitIn,
     TranscriptChangeOut,
     TranscriptVerificationOut,
@@ -118,7 +126,7 @@ from specivo.conversations.services.transcript_text import (
     split_times,
 )
 from specivo.core.constants import TRANSCRIPT_MAX_PASSAGE_CHARS
-from specivo.core.exceptions import AppError, ConflictError, NotFoundError, ValidationError
+from specivo.core.exceptions import AppError, ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 
 if TYPE_CHECKING:
@@ -133,6 +141,7 @@ CODE_NO_TRANSCRIPT = "no_transcript"
 CODE_API_KEY_NOT_ALLOWED = "api_key_not_allowed"
 CODE_BAD_SPAN = "bad_redaction_span"
 CODE_PASSAGE_MERGED = "passage_merged"
+CODE_CONFIRMATION_REQUIRED = "confirmation_required"
 
 _transcripts = TranscriptService()
 
@@ -574,6 +583,34 @@ class TranscriptReviewService:
             await passage_hooks.reindex(session, conversation.id, [passage.id], [])
         await write.policy.announce(session, write.owner, actor, ["transcript"])
         return await self._out(session, write, actor, [number] if passage is not None else [])
+
+    async def purge_redaction(
+        self,
+        session: AsyncSession,
+        conversation: Conversation,
+        redaction_id: uuid.UUID,
+        data: PassageRedactionPurgeIn,
+        actor: User,
+    ) -> PassageRedactionOut:
+        """Delete what redaction *redaction_id* hid, for good; see the module docstring."""
+        if not ports.access().is_signed_in(actor):
+            raise _api_key_not_allowed(_("Only a person signed in can purge redacted text; API keys cannot."))
+        write = await self._begin(session, conversation, actor)
+        if not await transcript_redaction.can_see_redacted(session, actor, conversation.project_id):
+            raise PermissionDeniedError(_("Only a global or project administrator can purge redacted text."))
+        redaction = await transcript_redaction.find(session, conversation, redaction_id)
+        if not data.confirm:
+            raise AppError(
+                code=CODE_CONFIRMATION_REQUIRED,
+                message=_("Purging deletes the hidden text for good. Confirm to go on."),
+                status_code=422,
+                details={"field": "confirm"},
+            )
+        await transcript_redaction.purge(session, conversation, write.owner, actor, redaction)
+        items, _total = await transcript_redaction.list_for_reader(
+            session, conversation, actor, redaction_id=redaction.id
+        )
+        return items[0]
 
     async def _redaction_target(
         self, session: AsyncSession, conversation: Conversation, number: int, data: PassageRedactIn

@@ -162,6 +162,9 @@
   margin: var(--sp-space-xs) 0 0; max-width: 70ch; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .sp-history-label { color: var(--sp-text-secondary); }
+.sp-history-purge { margin: var(--sp-space-xs) 0 0; }
+.sp-history-purge-btn { color: var(--sp-danger-text); }
+.sp-purge-warning { padding: var(--sp-space-xs) var(--sp-space-sm); border-left: 3px solid var(--sp-danger); background: var(--sp-danger-subtle); color: var(--sp-danger-text); }
 .sp-history-del { background: var(--sp-danger-subtle); color: var(--sp-danger-text); text-decoration: line-through; }
 .sp-history-ins {
   background: var(--sp-success-subtle); color: var(--sp-success-text);

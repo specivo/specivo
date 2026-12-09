@@ -10,6 +10,8 @@ redactions applied): no reads, no writes.
   the change itself: a word diff of the old and new text for an edit, the
   speaker labels for a speaker change, the text a split cut off, the text a
   merge made (the joined passage), the text a delete removed.
+- **Redaction**: a ``redact`` row names its redaction (``redaction_id``) and
+  whether its hidden text was purged (``purged``), for the purge action.
 - **Diff**: words and the spaces between them are compared
   (``difflib.SequenceMatcher``), so a corrected word shows as one word
   removed and one added, not as a changed line. The segments are plain
@@ -66,6 +68,8 @@ class HistoryRow:
     extra_text: str = ""
     new_number: int | None = None
     merged_number: int | None = None
+    redaction_id: str = ""
+    purged: bool = False
 
 
 def word_diff(old: str, new: str) -> tuple[DiffPart, ...]:
@@ -143,6 +147,8 @@ def history_row(rev: PassageRevisionOut, someone: str) -> HistoryRow:
         extra_text=extra,
         new_number=_number(details, "new_number"),
         merged_number=_number(details, "merged_number"),
+        redaction_id=_text(details, "redaction_id") if rev.action == "redact" else "",
+        purged=rev.action == "redact" and details.get("purged") is True,
     )
 
 
