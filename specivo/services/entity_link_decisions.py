@@ -169,6 +169,19 @@ class DecisionEdges:
         await self._load()
         return await self._item_ok(issue_id, page_id)
 
+    async def issue_clause(self, issue_id: Any) -> ColumnElement[bool]:
+        """*issue_id* (a column) names an issue the reader may see, for another batched reader (paths')."""
+        return await self._issue_ok(issue_id)
+
+    async def page_clause(self, page_id: Any) -> ColumnElement[bool]:
+        """*page_id* (a column) names a live page of a wiki the reader may read (module on)."""
+        await self._load()
+        return self._page_ok(page_id)
+
+    def note_clause(self, journal: Any) -> ColumnElement[bool]:
+        """No comment (*journal*'s id is NULL in an outer join), or one the reader may read."""
+        return self._note_ok(journal)
+
     async def _item_ok(self, issue_id: Any, page_id: Any) -> ColumnElement[bool]:
         """An issue or page end the reader may see (exactly one of the two columns is set)."""
         return or_(
