@@ -138,3 +138,62 @@ def test_an_edge_filter_keeps_only_what_stays_joined_to_the_root():
     filter_edges(graph, origins=None, confirmed="any")
     assert [n.ref for n in graph.nodes] == ["A-2"]
     assert [(e.source, e.target) for e in graph.edges] == [("A-1", "A-2")]
+
+
+@pytest.mark.parametrize(
+    ("shape", "expected"),
+    [
+        ({"origin": "person", "by": "a person", "confirmation": "explicit"}, "added by a person"),
+        (
+            {"origin": "agent", "by": "a person", "on_behalf_of": "a person", "confirmation": "explicit"},
+            "added by an agent on behalf of a person",
+        ),
+        (
+            {"origin": "llm", "on_behalf_of": "a person", "confirmed_by": "a person", "confirmation": "confirmed"},
+            "LLM, started by a person, accepted by a person",
+        ),
+        (
+            {
+                "origin": "rule",
+                "confirmed_by": "a person",
+                "confirmed_on_behalf_of": "a person",
+                "confirmation": "agent_confirmed",
+            },
+            "by a rule, accepted by an agent on behalf of a person",
+        ),
+    ],
+)
+def test_a_person_hidden_by_the_directory_reads_naturally(shape, expected):
+    assert describe_label(shape) == expected
+
+
+def test_recorded_label_of_a_hidden_person():
+    from specivo.services.link_provenance import HIDDEN_PERSON, recorded_label
+
+    assert recorded_label({"origin": "person", "by": HIDDEN_PERSON, "confirmation": "explicit"}) == "a person"
+    shape = {"origin": "agent", "by": HIDDEN_PERSON, "on_behalf_of": HIDDEN_PERSON, "confirmation": "explicit"}
+    assert recorded_label(shape) == "an agent on behalf of a person"
+    assert note(shape) == "{agent for a person}"
+
+
+@pytest.mark.parametrize(
+    ("confirmed_by", "for_person", "expected"),
+    [
+        ("priya", None, "Accepted by priya"),
+        ("a person", None, "Accepted by a person"),
+        ("claude-code", "a person", "Accepted by claude-code on behalf of a person"),
+        # The agent's account hidden: "an agent", never "a person" for the one who accepted.
+        ("a person", "priya", "Accepted by an agent on behalf of priya"),
+        # Both hidden: still told as an agent's accept, not as a person's own.
+        ("a person", "a person", "Accepted by an agent on behalf of a person"),
+        ("priya", "priya", "Accepted by priya"),  # a person's own key
+    ],
+)
+def test_the_decision_pages_accepted_line(confirmed_by, for_person, expected):
+    from specivo.services.decision_pages import accepted
+
+    shape = {"origin": "rule", "confirmation": "agent_confirmed", "confirmed_by": confirmed_by}
+    if for_person:
+        shape["confirmed_on_behalf_of"] = for_person
+    line = accepted(shape)
+    assert line is not None and line.text == expected

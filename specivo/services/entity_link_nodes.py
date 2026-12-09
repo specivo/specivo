@@ -42,10 +42,9 @@ Visibility
 - A tag is visible to a reader who may view the issues or read the wiki of
   its project; a version, sprint or metadata value to one who may view the
   issues of its project.
-- A user is visible to any signed-in reader: the edge to them comes from an
-  issue the reader may see, which is what the project's member list asks for
-  too (``view_issues``). The anonymous user is never shown people
-  (``entity_link_people.shows_people``). A user who can no longer sign in has
+- A user is visible to a signed-in reader whose user directory lists them,
+  and, for an agent, whose person's does (``entity_link_people.listable_people``);
+  the anonymous user is never shown people. A user who can no longer sign in has
   ``status: "inactive"``: their history stays in the graph.
 - A concept is visible to a reader who may see a source that mentions it
   (``entity_link_concepts``), never because of its project alone.
@@ -86,7 +85,13 @@ from specivo.services.entity_link_concepts import (
     resolve_concept,
     visible_concepts,
 )
-from specivo.services.entity_link_people import PEOPLE_KINDS, PeopleReader, describe_people, shows_people
+from specivo.services.entity_link_people import (
+    PEOPLE_KINDS,
+    PeopleReader,
+    decide_people,
+    describe_people,
+    listable_people,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
@@ -432,10 +437,7 @@ class HubReader:
             return
         await self._load_hub_projects(wanted)
         await self._load_projects(set(self._hub_project.values()))
-        for node in wanted:
-            if node[0] == NODE_USER:
-                self._visible[node] = shows_people(self.user)
-                continue
+        for node in wanted - await decide_people(self.session, self.user, wanted, self._visible):
             project_id = self._hub_project.get(node)
             if project_id is None:
                 self._visible[node] = False
@@ -777,6 +779,8 @@ async def _resolve_user(session: AsyncSession, user: User, login: str) -> NodeKe
         select(User.id).where(func.lower(User.login) == login.lower(), User.is_anonymous.is_(False))
     )
     if target_id is None:
+        raise not_found
+    if target_id not in await listable_people(session, user, {target_id}):  # the user directory hides them
         raise not_found
     if target_id == user.id or is_global_admin(user):
         return (NODE_USER, target_id)

@@ -6,9 +6,7 @@ link or a passage link) gets an ``id`` (``link:12``, ``relation:7``,
 ``mention:31``, ``decision_link:4``, ``decided_in:9``, ``meeting_link:3``,
 ``passage_link:5``) and ``provenance``; edges read live without a row
 (parent and child, a decision superseding another, a meeting's version or
-sprint, attachments, commits, hubs, suggestions) carry neither. People on the
-edges of a read that holds a meeting's link are named only when the reader,
-and the person an agent acts for, may both list them (the meetings' rule). Only links, relations and mentions can be
+sprint, attachments, commits, hubs, suggestions) carry neither. Only links, relations and mentions can be
 reviewed (``link_review``): a decision's links belong to the decision log. :func:`fill`
 does it for all the edges of a read in a few batched queries, after the reader
 has decided what may be seen.
@@ -31,6 +29,13 @@ always; for a reader who may be shown people (anyone but the anonymous user,
   accepted it, and of the person an agent accepted it for.
 
 The anonymous reader gets none of those, so no read names a person to it.
+Every other reader is shown a login only when the user directory lets them
+list that user (``visible_users_clause``), and for an agent acting for a
+person, only when that person may list the user too (the stricter of the two,
+``nameable_users.listable_by_viewers``). A user hidden from the reader
+is :data:`HIDDEN_PERSON` (``"a person"``) in ``by``, ``on_behalf_of``,
+``confirmed_by`` and ``confirmed_on_behalf_of``: the reader learns that
+someone did it, never who.
 
 Text for agents and people
 --------------------------
@@ -110,9 +115,6 @@ _PROVENANCE_MODEL_OF_PREFIX: dict[str, Any] = {
     EDGE_PREFIX_MEETING_LINK: MeetingLink,
     EDGE_PREFIX_PASSAGE_LINK: PassageLink,
 }
-#: The rows of a meeting: their people are named by the meetings' rule (``listable_by_viewers``).
-_MEETING_ROWS = (MeetingLink, PassageLink)
-
 #: Confirmation states that count as confirmed for ``filter={"confirmed": ...}`` (see :func:`matches_confirmed`).
 CONFIRMED_PERSON = "person"
 CONFIRMED_AGENT_FOR_USER = "agent_for_user"
@@ -122,6 +124,8 @@ _NOT_CONFIRMED = frozenset({provenance.CONFIRMATION_UNCONFIRMED, provenance.CONF
 _CONFIRMED_BY_A_PERSON = frozenset({provenance.CONFIRMATION_EXPLICIT, provenance.CONFIRMATION_CONFIRMED})
 
 UNKNOWN_PERSON = "unknown"
+#: The person of a provenance field that the reader may not list (user directory): named nowhere.
+HIDDEN_PERSON = "a person"
 
 
 def edge_id(identity: tuple[Any, ...] | None) -> str | None:
@@ -241,23 +245,12 @@ async def _lookup(
     return {row_id: value for row_id, value in rows if value}
 
 
-async def _visible_logins(session: AsyncSession, reader: User, ids: Iterable[int | None]) -> dict[int, str]:
-    """``{id: login}`` of the users among *ids* that *reader* may be shown (``visible_users_clause``)."""
-    from specivo.services.permission_service import visible_users_clause
+async def _listable_logins(session: AsyncSession, reader: User, ids: Iterable[int | None]) -> dict[int, str]:
+    """``{id: login}`` of the users among *ids* that *reader*, and the person an agent acts for, may both list.
 
-    wanted = sorted({i for i in ids if i is not None})
-    if not wanted:
-        return {}
-    stmt = select(User.id, User.login).where(User.id.in_(wanted))
-    clause = await visible_users_clause(session, reader)
-    if clause is not None:
-        stmt = stmt.where(clause)
-    return {row_id: login for row_id, login in await session.execute(stmt) if login}
-
-
-async def _logins_for_meetings(session: AsyncSession, reader: User, ids: Iterable[int | None]) -> dict[int, str]:
-    """``{id: login}`` of the users among *ids* that *reader* and the person an agent acts for may both list."""
-    from specivo.services.meeting_participants import listable_by_viewers
+    One statement with the directory clause (``visible_users_clause``) of each viewer.
+    """
+    from specivo.services.nameable_users import listable_by_viewers
 
     listed = await listable_by_viewers(session, reader, {i for i in ids if i is not None})
     return {user_id: user.login for user_id, user in listed.items() if user.login}
@@ -328,6 +321,7 @@ class _Names:
 
     def __init__(self) -> None:
         self.logins: dict[int, str] = {}
+        self.hidden: set[int] = set()  # users the reader asked about but may not list
         self.keys: dict[int, str] = {}
         self.clients: dict[int, str] = {}
         self.text_authors: dict[int, int] = {}  # entity_links.id -> author user id
@@ -343,12 +337,10 @@ class _Names:
             session, [r for r in rows if isinstance(r, EntityLink) and r.origin == ORIGIN_TEXT]
         )
         user_ids = set(names.text_authors.values())
-        meeting_ids: set[int] = set()
         for row in rows:
-            (meeting_ids if isinstance(row, _MEETING_ROWS) else user_ids).update(_people_of(row))
-        names.logins = await _visible_logins(session, reader, user_ids - meeting_ids)
-        # A person on a meeting's row is named by the meetings' rule, whatever else the read holds.
-        names.logins |= await _logins_for_meetings(session, reader, meeting_ids)
+            user_ids.update(_people_of(row))
+        names.logins = await _listable_logins(session, reader, user_ids)
+        names.hidden = user_ids - names.logins.keys()
         names.keys = await _key_labels(session, reader, {r.created_via_api_key_id for r in rows})
         names.clients = await _lookup(
             session, AgentSession.id, AgentSession.client_name, {r.created_agent_session_id for r in rows}
@@ -356,7 +348,10 @@ class _Names:
         return names
 
     def login(self, user_id: int | None) -> str | None:
-        return None if user_id is None else self.logins.get(user_id)
+        """The login of *user_id*, :data:`HIDDEN_PERSON` for one the reader may not list, None for nobody."""
+        if user_id is None:
+            return None
+        return HIDDEN_PERSON if user_id in self.hidden else self.logins.get(user_id)
 
     def text_author(self, row: Any) -> str | None:
         if not isinstance(row, EntityLink):
@@ -527,16 +522,16 @@ def describe_label(shape: dict[str, Any] | None) -> str | None:
 def recorded_label(shape: dict[str, Any] | None) -> str | None:
     """Who made a record, for "Recorded by ...": "alex", "claude-code on behalf of alex", "build-bot (autonomous)".
 
-    None when nothing may be said: no shape, a person the reader may not be
-    shown (the anonymous reader), or an origin that names nobody. For an agent
-    whose person is hidden from the reader only the agent is named.
+    None when nothing may be said: no shape, the anonymous reader (shown no
+    people), or an origin that names nobody. A user the reader's directory
+    hides is "a person" ("claude-code on behalf of a person").
     """
     if shape is None:
         return None
     if shape["origin"] == ORIGIN_AGENT:
         return _agent_name(shape) + _acting_suffix(shape)
     if shape["origin"] == ORIGIN_PERSON:
-        return shape.get("by")
+        return person_name(shape.get("by"))
     return None
 
 
@@ -562,7 +557,7 @@ def _person_label(shape: dict[str, Any]) -> str:
     from specivo.core.i18n import gettext as _
 
     by = shape.get("by")
-    return _("added by %(name)s") % {"name": by} if by else _("added by a person")
+    return _("added by %(name)s") % {"name": by} if by and by != HIDDEN_PERSON else _("added by a person")
 
 
 def _agent_label(shape: dict[str, Any]) -> str:
@@ -602,11 +597,20 @@ _LABELS = {
 }
 
 
+def person_name(login: str | None) -> str | None:
+    """*login* for text: :data:`HIDDEN_PERSON` in the reader's language, anything else unchanged."""
+    from specivo.core.i18n import gettext as _
+
+    return _("a person") if login == HIDDEN_PERSON else login
+
+
 def _agent_name(shape: dict[str, Any]) -> str:
     from specivo.core.i18n import gettext as _
 
     agent = shape.get("agent") or {}
-    return agent.get("client") or agent.get("key") or shape.get("by") or _("an agent")
+    by = shape.get("by")
+    # The agent's own account hidden from the reader is "an agent", not "a person".
+    return agent.get("client") or agent.get("key") or (by if by != HIDDEN_PERSON else None) or _("an agent")
 
 
 def _acting_suffix(shape: dict[str, Any]) -> str:
@@ -617,7 +621,7 @@ def _acting_suffix(shape: dict[str, Any]) -> str:
     person = shape.get("on_behalf_of")
     if person == UNKNOWN_PERSON:
         return ", " + _("on behalf of: unknown")
-    return " " + _("on behalf of %(name)s") % {"name": person} if person else ""
+    return " " + _("on behalf of %(name)s") % {"name": person_name(person)} if person else ""
 
 
 def _started_by(shape: dict[str, Any]) -> str:
@@ -627,7 +631,7 @@ def _started_by(shape: dict[str, Any]) -> str:
         return " " + _("(autonomous)")
     person = shape.get("on_behalf_of")
     if person and person != UNKNOWN_PERSON:
-        return ", " + _("started by %(name)s") % {"name": person}
+        return ", " + _("started by %(name)s") % {"name": person_name(person)}
     return ""
 
 
@@ -643,9 +647,9 @@ def _confirmation_suffix(shape: dict[str, Any]) -> str:
     if state == provenance.CONFIRMATION_AGENT_CONFIRMED:
         person = shape.get("confirmed_on_behalf_of")
         # Through a person's own key the agent is the person's: name the agent, not the person twice.
-        agent = who if who and who != person else _("an agent")
+        agent = who if who and who != person and who != HIDDEN_PERSON else _("an agent")
         text = ", " + _("accepted by %(name)s") % {"name": agent}
-        return text + (" " + _("on behalf of %(name)s") % {"name": person} if person else "")
+        return text + (" " + _("on behalf of %(name)s") % {"name": person_name(person)} if person else "")
     if who:
-        return ", " + _("accepted by %(name)s") % {"name": who}
+        return ", " + _("accepted by %(name)s") % {"name": person_name(who)}
     return ", " + _("accepted")

@@ -236,6 +236,7 @@ Agents get no push: ask when you start or resume a session.
    (client, key label), `on_behalf_of` (login or `unknown`) or `autonomous`, and `confirmation`
    (`explicit`, `confirmed` by a person, `agent_confirmed` through a key, `unconfirmed`) with
    `confirmed_by` / `confirmed_on_behalf_of`; edges read live (parent, files, tags) have neither.
+   A user you may not see in the user list is `a person` in `by`, `on_behalf_of` and `confirmed_*`.
    `filter` also takes `origin` (a list) and `confirmed`: `true` drops what nobody confirmed, `"person"`,
    `"agent_for_user"`, or `false` for what waits. People confirm or reject a model's concept in the
    Links block; a key (`POST /api/v1/links/confirm/`) only where every project allows agents to.

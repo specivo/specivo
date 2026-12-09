@@ -210,7 +210,8 @@ class DecisionOut(BaseModel):
     ``recorded_by`` is the login of whoever recorded it, ``agent`` the agent's
     client and key, ``on_behalf_of`` the person an agent acted for (or
     ``unknown``) and ``autonomous`` true for an agent that works for nobody;
-    ``recorded`` says it in words. People are not named to an anonymous reader.
+    ``recorded`` says it in words. People are not named to an anonymous reader,
+    and a user the reader's user directory hides is ``a person``.
     """
 
     ref: str

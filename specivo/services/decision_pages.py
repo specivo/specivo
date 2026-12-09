@@ -177,7 +177,7 @@ def _state(shape: dict[str, Any]) -> str:
 def _explain(state: str) -> str:
     return {
         STATE_PERSON: _("A person did this themselves."),
-        STATE_ON_BEHALF: _("An agent did this for the person named."),
+        STATE_ON_BEHALF: _("An agent did this for a person."),
         STATE_AUTONOMOUS: _("An agent did this on its own, for no person."),
         STATE_UNKNOWN: _("It is not known for whom this was done."),
     }[state]
@@ -190,7 +190,7 @@ def recorded(shape: dict[str, Any] | None, verb: str = "recorded") -> Recorded |
     state = _state(shape)
     who = link_provenance.recorded_label(shape)
     if who is None and shape.get("origin") == link_provenance.ORIGIN_PERSON:
-        # A person the reader may not be shown (visible_users_clause): named nowhere, as in the history.
+        # Only the anonymous reader gets here: a user hidden by the directory is "a person" in the shape.
         text = _("Recorded by someone") if verb == "recorded" else _("Added by someone")
     elif who is None:
         text = _("Recorded by someone not known") if verb == "recorded" else _("Added by someone not known")
@@ -205,14 +205,19 @@ def accepted(shape: dict[str, Any] | None) -> Recorded | None:
     """ "Accepted by priya", or by an agent for a person; None when nobody accepted it (a person's own record)."""
     if shape is None or not shape.get("confirmed_by"):
         return None
-    who = shape["confirmed_by"]
-    person = shape.get("confirmed_on_behalf_of")
-    if person and person != who:
+    raw_who = shape["confirmed_by"]
+    raw_person = shape.get("confirmed_on_behalf_of")
+    hidden = link_provenance.HIDDEN_PERSON
+    # Two people hidden from the reader both read "a person": an agent's accept is still told as one.
+    if raw_person and (raw_person != raw_who or raw_who == hidden):
+        agent = _("an agent") if raw_who == hidden else raw_who
+        person = link_provenance.person_name(raw_person)
         return Recorded(
             STATE_ON_BEHALF,
-            _("Accepted by %(who)s on behalf of %(name)s") % {"who": who, "name": person},
+            _("Accepted by %(who)s on behalf of %(name)s") % {"who": agent, "name": person},
             _explain(STATE_ON_BEHALF),
         )
+    who = link_provenance.person_name(raw_who)
     return Recorded(STATE_PERSON, _("Accepted by %(who)s") % {"who": who}, _explain(STATE_PERSON))
 
 
@@ -222,11 +227,11 @@ def accepted(shape: dict[str, Any] | None) -> Recorded | None:
 
 
 def decider_names(deciders: list[DeciderOut]) -> list[str]:
-    """Each decider as a reader may see them: a user's name, a free-text name, or "someone"."""
+    """Each decider as a reader may see them: a user's name, a free-text name, or "a person" when hidden."""
     out: list[str] = []
     for decider in deciders:
         if decider.hidden:
-            out.append(_("someone"))
+            out.append(_("a person"))
         else:
             out.append(decider.display_name or decider.login or decider.name or _("someone"))
     return out

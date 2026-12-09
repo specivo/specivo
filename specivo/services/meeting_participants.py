@@ -48,7 +48,7 @@ from specivo.schemas.meeting import (
 )
 from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.external_participant_service import ExternalParticipantService, lock_guest_changes
-from specivo.services.nameable_users import usable_by_viewers, usable_users, viewers
+from specivo.services.nameable_users import listable_by_viewers, usable_by_viewers, usable_users, viewers
 from specivo.services.permission_service import visible_users_clause
 from specivo.services.provenance import stamp
 
@@ -355,23 +355,6 @@ async def user_ids_of(session: AsyncSession, meeting_id: int) -> list[int]:
         )
     )
     return [uid for uid in rows.scalars() if uid is not None]
-
-
-async def listable_by_viewers(session: AsyncSession, reader: User, user_ids: set[int]) -> dict[int, User]:
-    """The users among *user_ids* that *reader*, and the person an agent acts for, may both list.
-
-    A meeting read of an agent is bound by its person (``meeting_visibility``,
-    rule 5), and so is every name it shows: one statement with the visibility
-    clause of each viewer.
-    """
-    if not user_ids:
-        return {}
-    stmt = select(User).where(User.id.in_(user_ids))
-    for viewer in await viewers(session, reader):
-        clause = await visible_users_clause(session, viewer)
-        if clause is not None:
-            stmt = stmt.where(clause)
-    return {u.id: u for u in (await session.execute(stmt)).scalars()}
 
 
 async def people_out(session: AsyncSession, reader: User, user_ids: set[int]) -> dict[int, ParticipantUserOut]:

@@ -111,6 +111,10 @@ The page shows:
   its **History**: who recorded it, changed which fields, added or removed links, or marked it
   superseded.
 
+Someone your roles do not let you see in the user list is shown as *a person*, never by name: as
+the recorder, among who decided, under a link and in the history. An AI agent working for you sees
+only the names you could see.
+
 ### Link issues and pages
 
 Under **Issues and pages**, pick **Link as** (*Implemented by*, *Documented in* or *Related*), type an

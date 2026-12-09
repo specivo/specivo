@@ -53,7 +53,8 @@ from specivo.services.decision_items import NO_SOURCE, Source, materialize, reso
 from specivo.services.entity_link_people import shows_people
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 from specivo.services.meeting_service import principal_details
-from specivo.services.permission_service import Permission, check_permission, visible_users_clause
+from specivo.services.nameable_users import viewers_users_clause
+from specivo.services.permission_service import Permission, check_permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -330,10 +331,9 @@ class DecisionService:
         stmt = select(func.lower(User.login), User.id).where(
             func.lower(User.login).in_(logins), User.is_service_account.is_(False)
         )
-        for viewer in await _directory_viewers(session, actor):
-            clause = await visible_users_clause(session, viewer)
-            if clause is not None:
-                stmt = stmt.where(clause)
+        clause = await viewers_users_clause(session, actor)
+        if clause is not None:
+            stmt = stmt.where(clause)
         found: dict[str, int] = {login: user_id for login, user_id in await session.execute(stmt)}
         missing = sorted(logins - found.keys())
         if missing:
@@ -373,16 +373,16 @@ class DecisionService:
 async def _decider_clause(session: AsyncSession, reader: User, decider: str) -> Any:
     """Decisions with a decider of that login or that name (any case).
 
-    A user decider counts only when *reader* may see that user
-    (``visible_users_clause``), so a hidden user's login matches what an
-    unknown login does: nothing. A reader shown no names (anonymous) matches
-    nothing at all.
+    A user decider counts only when *reader*, and the person an agent acts
+    for, may see that user (``viewers_users_clause``), so a hidden user's
+    login matches what an unknown login does: nothing. A reader shown no
+    names (anonymous) matches nothing at all.
     """
     if not shows_people(reader):
         return Decision.id.is_(None)
     wanted = decider.strip().lower()
     by_user = select(DecisionDecider.id).join(User, User.id == DecisionDecider.user_id)
-    visible = await visible_users_clause(session, reader)
+    visible = await viewers_users_clause(session, reader)
     if visible is not None:
         by_user = by_user.where(visible)
     return or_(
@@ -393,17 +393,6 @@ async def _decider_clause(session: AsyncSession, reader: User, decider: str) -> 
             )
         ),
     )
-
-
-async def _directory_viewers(session: AsyncSession, actor: User) -> list[User]:
-    """*actor*, and the person it acts for when it is an agent working for someone else."""
-    from specivo.services import acting_principal
-
-    principal = acting_principal.principal_for(actor.id)
-    if principal is None or not principal.acts_for_someone_else:
-        return [actor]
-    person = await session.get(User, principal.on_behalf_of_id)
-    return [actor, person] if person is not None else [actor]
 
 
 async def tied_clause(session: AsyncSession, reader: User, item: NodeKey) -> Any:
