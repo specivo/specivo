@@ -8,21 +8,19 @@ together. Event ``conversation_access_repaired`` for a repaired access,
 the conversation's id and kind, and ids, never text.
 
 Passage links get the same treatment (:func:`sweep_passage_links`). No
-foreign key ties a link to its passages, which live in schema ``conv`` (the
-boundary allows none; a composite key into the partitioned passages would
-also need their partition keys). Every write path keeps a link's
-``conversation_id`` and its passages in step, and every read joins a link to
-its passages on the id *and* the conversation, so a link that drifted shows
+foreign key ties a link to its excerpt, which lives in schema ``conv`` (the
+boundary allows none). Every write path keeps a link's ``conversation_id``
+and its excerpt in step, and every read joins an excerpt's parts to its
+passages on the id *and* the conversation, so a link that drifted shows
 nothing of another meeting. The sweep makes such drift visible: a link whose
-start or end passage is gone (``passage_link_passage_gone``) or belongs to
-another conversation (``passage_link_conversation_mismatch``) is reported as
+excerpt is gone (``passage_link_excerpt_gone``) or belongs to another
+conversation (``passage_link_conversation_mismatch``) is reported as
 ``conversation_orphan_found`` with ``resource_type`` ``passage_link``.
 Reported, not removed, like the other orphans.
 """
 
 from __future__ import annotations
 
-import uuid
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -40,7 +38,7 @@ BATCH = 100
 #: Passage links checked per pair of statements (the links, then their passages' conversations).
 LINK_BATCH = 500
 
-PASSAGE_GONE = "passage_link_passage_gone"
+EXCERPT_GONE = "passage_link_excerpt_gone"
 CONVERSATION_MISMATCH = "passage_link_conversation_mismatch"
 
 
@@ -48,8 +46,7 @@ CONVERSATION_MISMATCH = "passage_link_conversation_mismatch"
 class _Link:
     id: int
     conversation_id: int
-    passage_id: uuid.UUID
-    end_passage_id: uuid.UUID | None
+    excerpt_id: int
 
 
 async def sweep_and_audit(session: AsyncSession, *, commit: bool = False, batch: int = BATCH) -> int:
@@ -74,10 +71,10 @@ async def sweep_and_audit(session: AsyncSession, *, commit: bool = False, batch:
 
 
 async def sweep_passage_links(session: AsyncSession, *, commit: bool = False, batch: int = LINK_BATCH) -> int:
-    """Report the passage links whose passages are gone or in another conversation; how many were found.
+    """Report the passage links whose excerpts are gone or in another conversation; how many were found.
 
     Two statements a batch, never a join across the schemas: the links by id,
-    then the conversations of their passages (``conversations.passage_homes``).
+    then the conversations of their excerpts (``conversations.excerpt_homes``).
     """
     total, after = 0, 0
     while links := await _links_after(session, after, batch):
@@ -89,9 +86,9 @@ async def sweep_passage_links(session: AsyncSession, *, commit: bool = False, ba
 
 
 async def _links_after(session: AsyncSession, after: int, limit: int) -> list[_Link]:
-    """The next *limit* links by id after *after*: ids and passage ids only."""
+    """The next *limit* links by id after *after*: ids and excerpt ids only."""
     rows = await session.execute(
-        select(PassageLink.id, PassageLink.conversation_id, PassageLink.passage_id, PassageLink.end_passage_id)
+        select(PassageLink.id, PassageLink.conversation_id, PassageLink.excerpt_id)
         .where(PassageLink.id > after)
         .order_by(PassageLink.id)
         .limit(limit)
@@ -100,30 +97,24 @@ async def _links_after(session: AsyncSession, after: int, limit: int) -> list[_L
 
 
 async def _report_links(session: AsyncSession, links: list[_Link]) -> int:
-    """Audit each drifted end of *links*; how many were found."""
-    homes = await conversations.passage_homes(
-        session, {pid for link in links for pid in (link.passage_id, link.end_passage_id) if pid is not None}
-    )
-    found = [(link, finding, end) for link in links for finding, end in _link_findings(link, homes)]
+    """Audit each drifted link of *links*; how many were found."""
+    homes = await conversations.excerpt_homes(session, {link.excerpt_id for link in links})
+    found = [(link, finding) for link in links if (finding := _link_finding(link, homes)) is not None]
     if found:
-        projects = await _meeting_projects(session, {link.conversation_id for link, _f, _e in found})
-        for link, finding, end in found:
-            await _log_link(session, link, finding, end, projects.get(link.conversation_id))
+        projects = await _meeting_projects(session, {link.conversation_id for link, _f in found})
+        for link, finding in found:
+            await _log_link(session, link, finding, projects.get(link.conversation_id))
     return len(found)
 
 
-def _link_findings(link: _Link, homes: dict[uuid.UUID, int]) -> list[tuple[str, bool]]:
-    """``(finding, on the end passage)`` for each end of *link* whose passage is gone or elsewhere."""
-    out: list[tuple[str, bool]] = []
-    for passage_id, end in ((link.passage_id, False), (link.end_passage_id, True)):
-        if passage_id is None:
-            continue
-        home = homes.get(passage_id)
-        if home is None:
-            out.append((PASSAGE_GONE, end))
-        elif home != link.conversation_id:
-            out.append((CONVERSATION_MISMATCH, end))
-    return out
+def _link_finding(link: _Link, homes: dict[int, int]) -> str | None:
+    """The finding of *link* whose excerpt is gone or elsewhere; None when it is in place."""
+    home = homes.get(link.excerpt_id)
+    if home is None:
+        return EXCERPT_GONE
+    if home != link.conversation_id:
+        return CONVERSATION_MISMATCH
+    return None
 
 
 async def _meeting_projects(session: AsyncSession, conversation_ids: set[int]) -> dict[int, int]:
@@ -134,14 +125,14 @@ async def _meeting_projects(session: AsyncSession, conversation_ids: set[int]) -
     return {int(cid): int(pid) for cid, pid in rows.all() if cid is not None}
 
 
-async def _log_link(session: AsyncSession, link: _Link, finding: str, end: bool, project_id: int | None) -> None:
+async def _log_link(session: AsyncSession, link: _Link, finding: str, project_id: int | None) -> None:
     await _audit.log_event(
         session,
         AuditEvent.CONVERSATION_ORPHAN_FOUND,
         resource_type="passage_link",
         resource_id=link.id,
         project_id=project_id,
-        details={"finding": finding, "conversation_id": link.conversation_id, "end_passage": end},
+        details={"finding": finding, "conversation_id": link.conversation_id, "excerpt_id": link.excerpt_id},
     )
 
 

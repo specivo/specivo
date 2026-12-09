@@ -16,7 +16,7 @@ from specivo.models.meeting import Meeting
 from specivo.models.passage_link import PassageLink
 from specivo.services.passage_link_service import PassageLinkService
 from tests.integration.meeting_world import World, add_issue, build_world, create_meeting
-from tests.integration.passage_link_helpers import RuleRuns, import_transcript, link
+from tests.integration.passage_link_helpers import RuleRuns, import_transcript, link, stored_part
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -38,12 +38,15 @@ async def _meeting(client: AsyncClient, db: AsyncSession, w: World) -> Meeting:
 
 
 async def _stored(db: AsyncSession, meeting: Meeting) -> list[tuple[int, str, bool]]:
-    rows = await db.scalars(
-        select(PassageLink)
-        .where(PassageLink.conversation_id == meeting.conversation_id)
-        .execution_options(populate_existing=True)
+    rows = list(
+        await db.scalars(
+            select(PassageLink)
+            .where(PassageLink.conversation_id == meeting.conversation_id)
+            .execution_options(populate_existing=True)
+        )
     )
-    return sorted((r.passage_number, r.link_type, r.rejected_at is not None) for r in rows)
+    out = [((await stored_part(db, r.id)).passage_number, r.link_type, r.rejected_at is not None) for r in rows]
+    return sorted(out)
 
 
 async def test_it_removes_every_type_or_one_and_a_repeat_removes_nothing(

@@ -8,6 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from specivo.models.decision import DECIDER_NAME_MAX, TITLE_MAX
+from specivo.schemas.excerpt import ExcerptPartOut, SelectionIn
 
 #: The longest statement or rationale (Markdown), as for other long texts.
 TEXT_MAX = 100_000
@@ -89,16 +90,17 @@ class DecisionCreate(_Fields):
     source: str | None = Field(default=None, max_length=REF_MAX)
 
 
-class PassageDecisionCreate(DecisionCreate):
-    """``POST /projects/{key}/meetings/{n}/passages/{number}/decision/``: the source is the passage.
+class PassageDecisionCreate(DecisionCreate, SelectionIn):
+    """``POST /projects/{key}/meetings/{n}/decisions/``: the source is a selection of the meeting's passages.
 
-    ``source`` must be left out.
+    The selection is an ``excerpt_id`` of the meeting or ``parts``
+    (``specivo.schemas.excerpt``); ``source`` must be left out.
     """
 
     @model_validator(mode="after")
     def _no_source(self) -> PassageDecisionCreate:
         if self.source is not None:
-            raise ValueError("The source is the passage; leave source out")
+            raise ValueError("The source is the selection; leave source out")
         return self
 
 
@@ -169,8 +171,9 @@ class DeciderOut(BaseModel):
 class SourceOut(BaseModel):
     """Where a decision was taken, shown only to a reader who may open it.
 
-    A ``passage`` is one of a meeting's transcript: ``ref`` is ``meeting:ACME/4#p20``, ``title`` the meeting's,
-    ``at`` the passage's time in the recording (``00:14:10``) when it has one.
+    A ``passage`` source is an excerpt of a meeting's transcript (one or more parts): ``ref`` is
+    ``meeting:ACME/4#p20`` (its first passage), ``title`` the meeting's, ``at`` that passage's time in the
+    recording (``00:14:10``) when it has one; ``parts`` lists all of it.
     """
 
     type: Literal["issue", "comment", "wiki_page", "meeting", "passage"]
@@ -180,6 +183,9 @@ class SourceOut(BaseModel):
     passage_number: int | None = None
     start_ms: int | None = None
     at: str | None = None
+    #: Of a ``passage`` source: the excerpt and its parts (``ref``, ``passage_number`` and ``at`` are its first).
+    excerpt_id: int | None = None
+    parts: list[ExcerptPartOut] | None = None
 
 
 class DecisionLinkOut(BaseModel):

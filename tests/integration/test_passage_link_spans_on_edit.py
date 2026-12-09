@@ -22,6 +22,7 @@ from tests.integration.passage_link_helpers import (
     links,
     passages,
     session_headers,
+    stored_part,
 )
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -158,8 +159,11 @@ async def test_spans_near_a_redaction_never_quote_hidden_text(
     assert await _quote(client, world, "Code") == f"code is {REDACTED_PLACEHOLDER}"
     assert await _quote(client, world, "Close") == edited  # "Close line." is no longer said: the whole passage
     # A stored span whose edge sits inside the placeholder is widened over it by the next edit.
-    row = await db_session.scalar(select(PassageLink).where(PassageLink.target_issue_id == world.issues["Code"].id))
-    assert row is not None
+    link_id = await db_session.scalar(
+        select(PassageLink.id).where(PassageLink.target_issue_id == world.issues["Code"].id)
+    )
+    assert link_id is not None
+    row = await stored_part(db_session, link_id)
     inside = edited.index(REDACTED_PLACEHOLDER) + 3
     row.span_start, row.span_end = inside, inside + 4
     await db_session.commit()

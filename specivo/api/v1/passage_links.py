@@ -1,22 +1,23 @@
-"""Passage links API: link passages to issues and pages, create issues from passages, and read meeting quotes.
+"""Passage links API: link excerpts to issues and pages, create issues from them, and read meeting quotes.
 
 Under ``/projects/{key}/meetings/{n}/`` (a meeting is found as on every
 meetings route, ``meeting_lookup.find_meeting``: 404 for a meeting the caller
-may not open, for an agent also one its person may not open):
+may not open, for an agent also one its person may not open). A write names a
+selection of the meeting's passages: ``excerpt_id`` or ``parts``
+(``specivo.schemas.excerpt``).
 
-- ``GET passage-links/`` (``?passage=``): the meeting's links whose targets
-  the caller may see; needs only to open the meeting.
-- ``POST passages/{number}/links/``: link (``target``, ``link_type``,
-  ``end_number``, ``span_start`` and ``span_end``: a span of the passage,
-  or with ``end_number`` a range's start offset in this passage and end
-  offset in the last, each optional); ``manage_meetings``,
-  and ``edit_issues`` / ``manage_wiki`` on the target (403); a target the
-  caller may not see is 404; 422 ``link_exists``, ``bad_passage_range``,
-  ``bad_link_span``.
+- ``GET passage-links/`` (``?passage=``: only links whose excerpt takes in
+  that passage): the meeting's links whose targets the caller may see;
+  needs only to open the meeting.
+- ``POST passage-links/``: link (``target``, ``link_type`` and the
+  selection); ``manage_meetings``, and ``edit_issues`` / ``manage_wiki`` on
+  the target (403); a target the caller may not see is 404; 422
+  ``link_exists``, ``bad_passage_range``, ``bad_link_span``,
+  ``excerpt_too_many_parts``.
 - ``DELETE passage-links/{id}/``, ``POST passage-links/{id}/confirm/``,
   ``POST passage-links/{id}/reject/``: the same checks; confirm and reject
   only for a link nobody made on purpose (422 ``link_not_pending``).
-- ``POST passages/{number}/issue/``: create an issue from the passage;
+- ``POST excerpt-issue/``: create an issue from the selection;
   ``add_issues`` in the issue's project (403); ``copy_quote`` defaults to
   false for a meeting of its participants only.
 
@@ -84,7 +85,7 @@ async def list_passage_links(
     project_key: str,
     number: int,
     request: Request,
-    passage: int | None = Query(None, gt=0, description="Only the links of this passage number"),
+    passage: int | None = Query(None, gt=0, description="Only the links whose excerpt takes in this passage"),
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
@@ -98,21 +99,18 @@ async def list_passage_links(
     return PaginatedResponse[PassageLinkOut](total_count=total, offset=offset, limit=limit, items=items)
 
 
-@router.post(
-    f"{_BASE}/passages/{{passage_number}}/links/", response_model=PassageLinkOut, status_code=status.HTTP_201_CREATED
-)
-async def link_passage(
+@router.post(f"{_BASE}/passage-links/", response_model=PassageLinkOut, status_code=status.HTTP_201_CREATED)
+async def link_passages(
     project_key: str,
     number: int,
-    passage_number: int,
     data: PassageLinkCreate,
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> PassageLinkOut:
-    """Link a passage, a range from it, or a span inside it to an issue or a wiki page."""
+    """Link a selection of the meeting's passages (an excerpt, or parts) to an issue or a wiki page."""
     meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
-    link = await _links.link(db, meeting, passage_number, data, current_user)
+    link = await _links.link(db, meeting, data, current_user)
     return await _out(db, link, current_user)
 
 
@@ -161,23 +159,20 @@ async def reject_passage_link(
     return await _out(db, link, current_user)
 
 
-@router.post(
-    f"{_BASE}/passages/{{passage_number}}/issue/", response_model=PassageIssueOut, status_code=status.HTTP_201_CREATED
-)
-async def create_issue_from_passage(
+@router.post(f"{_BASE}/excerpt-issue/", response_model=PassageIssueOut, status_code=status.HTTP_201_CREATED)
+async def create_issue_from_passages(
     project_key: str,
     number: int,
-    passage_number: int,
     data: PassageIssueCreate,
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> PassageIssueOut:
-    """Create an issue from a passage (or a range from it), linked ``created_from``; 403 without ``add_issues``."""
+    """Create an issue from a selection of passages, linked ``created_from``; 403 without ``add_issues``."""
     _project, meeting = await find_meeting(
         db, project_key, number, current_user, Permission.VIEW_MEETINGS, request=request, audit_reads=True
     )
-    issue, link, copied = await _links.create_issue(db, meeting, passage_number, data, current_user)
+    issue, link, copied = await _links.create_issue(db, meeting, data, current_user)
     out = await _out(db, link, current_user)
     return PassageIssueOut(issue_id=issue.id, issue_ref=issue.display_key, url=out.url, quote_copied=copied, link=out)
 

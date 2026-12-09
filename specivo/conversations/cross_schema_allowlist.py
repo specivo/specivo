@@ -40,26 +40,17 @@ class CrossSchemaJoin:
 
 
 ALLOWED: dict[str, CrossSchemaJoin] = {
-    "passage_link_quotes": CrossSchemaJoin(
-        conv_tables=frozenset({"passages"}),
+    "passage_link_order": CrossSchemaJoin(
+        conv_tables=frozenset({"excerpt_parts", "passages"}),
         core_tables=frozenset({"passage_links"}),
         reason=(
-            "The quotes of an issue or a page: the links the reader may see (meetings' read rule), with the "
-            "quoted passages' text, paged and ordered by the meeting and the passage's reading order in one "
-            "statement."
+            "Links paged in the reading order of their excerpts' first passages (a meeting's links, the quotes "
+            "of an issue or a page): passage positions change with every split, merge and delete."
         ),
         later=(
-            "Core selects the visible links (ids, conversation, passage ids) page by page; the conversations "
-            "service returns the passages' text and positions by id, and the page is ordered after the merge."
-        ),
-    ),
-    "passage_link_order": CrossSchemaJoin(
-        conv_tables=frozenset({"passages"}),
-        core_tables=frozenset({"passage_links"}),
-        reason="A meeting's links, paged in the reading order of their passages (passage positions change).",
-        later=(
-            "The links carry the position of their passage, kept by the link hooks that already follow a "
-            "split, merge or delete (an outbox event from conv), so the list is ordered in core alone."
+            "The links carry the position of their excerpt's first passage, kept by the excerpt hooks that "
+            "already follow a split, merge or delete (an outbox event from conv), so the list is ordered in "
+            "core alone."
         ),
     ),
     "external_participant_use": CrossSchemaJoin(

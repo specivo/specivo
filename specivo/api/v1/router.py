@@ -42,6 +42,7 @@ from specivo.api.v1.concepts import router as concepts_router
 from specivo.api.v1.context_pack import router as context_pack_router
 from specivo.api.v1.currencies import router as currencies_router
 from specivo.api.v1.decisions import router as decisions_router
+from specivo.api.v1.excerpts import router as excerpts_router
 from specivo.api.v1.exchange_rates import router as exchange_rates_router
 from specivo.api.v1.external_participants import router as external_participants_router
 from specivo.api.v1.glossary import router as glossary_router
@@ -107,6 +108,7 @@ api_router.include_router(decisions_router)
 api_router.include_router(knowledge_health_router)
 api_router.include_router(glossary_router)
 api_router.include_router(passage_links_router)
+api_router.include_router(excerpts_router)
 api_router.include_router(meeting_outcomes_router)
 api_router.include_router(meeting_media_router)
 api_router.include_router(meeting_series_router)

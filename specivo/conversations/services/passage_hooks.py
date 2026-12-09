@@ -1,11 +1,21 @@
-"""Hooks other features fill in when a transcript is edited: passage links and the search index.
+"""Hooks other features fill in when a transcript is edited: excerpts, passage links and the search index.
 
 Transcript review (:mod:`specivo.conversations.services.transcript_review`) calls these at
 fixed points, inside the edit's transaction and under the owner's and the
 conversation's row locks; until a feature registers its hooks they do
 nothing. Passage ids are UUIDs.
 
-Passage links (:class:`PassageLinkHooks`)
+**Excerpts** of the conversation follow first, always
+(:mod:`~specivo.conversations.services.excerpt_hooks`): their parts move,
+shrink or go with the passages, an excerpt left without parts is removed
+(core is told, ``register_excerpts_removed``), and the excerpts a change
+touched are normalised again before the re-index hooks run. Core's passage
+links, decisions and action items point at excerpts, so most of what they
+need follows from there; the hooks below see the change after the parts did.
+
+Passage links (:class:`PassageLinkHooks`), as the protocol was written for
+links on passages before excerpts (core's implementation now keeps only
+what excerpts cannot: the delete refusal, and the issue-key rule's links)
     - **split**: the links of the passage stay on the part that holds the
       linked span, the first part for a link without a span
       (:meth:`PassageLinkHooks.on_split`, given the cut offset so a span on
@@ -63,6 +73,7 @@ from typing import TYPE_CHECKING, Protocol
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import ports
+from specivo.conversations.services import excerpt_hooks
 
 if TYPE_CHECKING:
     from specivo.models.user import User
@@ -171,31 +182,43 @@ async def has_links(session: AsyncSession, passage_id: uuid.UUID) -> bool:
 async def on_split(
     session: AsyncSession, passage_id: uuid.UUID, new_passage_id: uuid.UUID, cut: int, second_offset: int
 ) -> None:
+    ports.ensure_core()
+    await excerpt_hooks.on_split(session, passage_id, new_passage_id, second_offset)
     for hooks in _registered(_link_hooks):
         await hooks.on_split(session, passage_id, new_passage_id, cut, second_offset)
 
 
 async def on_merge(session: AsyncSession, first_id: uuid.UUID, second_id: uuid.UUID, shift: int) -> None:
+    ports.ensure_core()
+    await excerpt_hooks.on_merge(session, first_id, second_id, shift)
     for hooks in _registered(_link_hooks):
         await hooks.on_merge(session, first_id, second_id, shift)
 
 
 async def on_redact(session: AsyncSession, passage_id: uuid.UUID, start: int, end: int, length: int) -> None:
+    ports.ensure_core()
+    await excerpt_hooks.on_redact(session, passage_id, start, end, length)
     for hooks in _registered(_link_hooks):
         await hooks.on_redact(session, passage_id, start, end, length)
 
 
 async def on_edit(session: AsyncSession, passage_id: uuid.UUID, old_text: str, new_text: str) -> None:
+    ports.ensure_core()
+    await excerpt_hooks.on_edit(session, passage_id, old_text, new_text)
     for hooks in _registered(_link_hooks):
         await hooks.on_edit(session, passage_id, old_text, new_text)
 
 
 async def on_delete(session: AsyncSession, passage_ids: Sequence[uuid.UUID], actor: User) -> None:
+    ports.ensure_core()
+    await excerpt_hooks.on_delete(session, passage_ids, actor)
     for hooks in _registered(_link_hooks):
         await hooks.on_delete(session, passage_ids, actor)
 
 
 async def on_clear(session: AsyncSession, conversation_id: int, actor: User) -> None:
+    ports.ensure_core()
+    await excerpt_hooks.on_clear(session, conversation_id, actor)
     for hooks in _registered(_link_hooks):
         await hooks.on_clear(session, conversation_id, actor)
 
@@ -203,6 +226,7 @@ async def on_clear(session: AsyncSession, conversation_id: int, actor: User) -> 
 async def reindex(
     session: AsyncSession, conversation_id: int, changed: Sequence[uuid.UUID], removed: Sequence[uuid.UUID]
 ) -> None:
+    await excerpt_hooks.settle(session, conversation_id)
     for hook in _registered(_reindex):
         await hook(session, conversation_id, changed, removed)
 

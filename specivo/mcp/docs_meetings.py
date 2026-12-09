@@ -10,7 +10,7 @@ MEETING_TOOL_SUMMARIES: dict[str, str] = {
     ),
     "specivo_show_meeting": (
         "Show a meeting: times, status, transcript size, recording, agenda and notes; include= participants, "
-        "speakers, links, action_items, agenda"
+        "speakers, links, excerpts, action_items, agenda"
     ),
     "specivo_read_transcript": (
         "Read a transcript in pages: 'p34 [00:12:05 Alex Kim] text' lines in a marked content block, next_from; "
@@ -27,8 +27,8 @@ MEETING_TOOL_SUMMARIES: dict[str, str] = {
         "the next passage, 'delete'; any change unverifies it"
     ),
     "specivo_link_passage": (
-        "Connect a passage: op='link' / 'unlink' an issue or page, 'create_issue' from it (copy_quote); "
-        "'decision' and 'action_item' are not recorded yet"
+        "Connect passages (number, parts=[{from, to, start_offset, end_offset}] or excerpt_id): op='link' / "
+        "'unlink' an issue or page, 'create_issue' (copy_quote), 'decision', 'action_item'"
     ),
 }
 
@@ -46,9 +46,12 @@ is `meeting:ACME/12#p34` (numbers never change, so cite them).
    `specivo_meeting_speakers(ref, op="map", label="SPEAKER_01", user="alex")`.
 5. Correct and link: `specivo_edit_passage(ref, number=34, op="edit", text="...")` (or
    `op="split", at=18`, `op="merge"`, `op="delete"`); `at` counts characters of the stored text.
-   Then `specivo_link_passage(ref, number=34, op="link", target_ref="ACME-41")`, or
-   `op="create_issue", subject="...", tracker="Task"` (the quote is copied only with
-   `copy_quote=true` unless the meeting is open and the issue in its project). Each answer prints
+   Then `specivo_link_passage(ref, op="link", number=34, target_ref="ACME-41")`, or cite several
+   ranges as one quote: `parts=[{"from": 12, "to": 15}, {"from": 31, "to": 33, "end_offset": 40}]`
+   (sorted by time, overlapping or touching parts merged; reuse the printed `excerpt_id` to cite
+   the same passages again). Also `op="create_issue", subject="...", tracker="Task"` (the quote is
+   copied only with `copy_quote=true` unless the meeting is open and the issue in its project),
+   `op="decision", title="...", statement="..."` and `op="action_item", text="..."`. Each edit answer prints
    the passages as they are now with their `lock_version`; pass it back to refuse a change if someone
    else edited the passage meanwhile. Any change to a verified transcript unverifies it: only a
    person marks it verified again.
@@ -61,6 +64,7 @@ MEETINGS_PERMISSIONS = """- The `meetings` tools see only meetings you may open:
   `manage_meetings`, and the person acted for must hold it as well; each tool call writes a
   `resource_access` row (`source=mcp`, the agent session, the person acted for) besides the
   meeting's own events. A write to a meeting hidden only by the person writes an
-  `on_behalf_of_refused` row after the answer. A passage linked to an issue or page cannot be
-  deleted until its links are removed; creating an issue from a passage needs `add_issues` where it
-  goes. Redacted words show as `[redacted]` in every answer."""
+  `on_behalf_of_refused` row after the answer. A passage at the start or end of a linked
+  excerpt cannot be deleted until its links are removed (one inside a range can); creating an
+  issue from passages needs `add_issues` where it goes, a decision `manage_decisions`.
+  Redacted words show as `[redacted]` in every answer."""

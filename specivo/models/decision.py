@@ -17,11 +17,12 @@ Tables
     wiki page (``ck_decisions_one_source``; the meetings add their own
     source columns to the same check). A deleted source leaves the decision
     without one. A meeting is a source too: the meeting alone
-    (``source_meeting_id``), or one passage of it (``source_passage_id``
-    with ``source_meeting_id``; the passage lives in schema ``conv``, so it
-    has no foreign key and the passage hooks clear it when the passage goes,
-    ``meeting_outcome_hooks``). A deleted meeting leaves the decision
-    without a source. ``ProvenanceMixin`` records who recorded it, through
+    (``source_meeting_id``), or an excerpt of it (``source_excerpt_id``
+    with ``source_meeting_id``: one or more runs of its passages; the
+    excerpt lives in schema ``conv``, so it has no foreign key and core
+    clears it when the excerpt goes with its passages,
+    ``passage_link_hooks``). A deleted meeting leaves the decision without a
+    source. ``ProvenanceMixin`` records who recorded it, through
     which key, and for whom.
 ``decision_deciders``
     Who decided: a user, or a free-text name for someone without an
@@ -37,7 +38,6 @@ Tables
 
 from __future__ import annotations
 
-import uuid
 from datetime import date
 
 from sqlalchemy import (
@@ -54,7 +54,6 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base, LockVersionMixin, TimestampMixin
@@ -76,7 +75,7 @@ DECIDER_NAME_MAX = 200
 
 #: The source columns of a decision with a foreign key; at most one is set.
 SOURCE_COLUMNS: tuple[str, ...] = ("source_issue_id", "source_journal_id", "source_wiki_page_id", "source_meeting_id")
-#: The sources that are not a meeting: a passage source goes with none of them (its meeting is its home).
+#: The sources that are not a meeting: an excerpt source goes with none of them (its meeting is its home).
 _ITEM_SOURCES = "source_issue_id, source_journal_id, source_wiki_page_id"
 
 
@@ -86,12 +85,12 @@ def _in(column: str, values: tuple[str, ...]) -> str:
 
 STATUS_CHECK_SQL = _in("status", STATUSES)
 LINK_TYPE_CHECK_SQL = _in("link_type", LINK_TYPES)
-# A passage needs no meeting in the check: deleting the meeting sets only ``source_meeting_id`` to NULL
-# (the meeting delete clears the passage too, ``meeting_outcome_hooks``), and a passage without its meeting
+# An excerpt needs no meeting in the check: deleting the meeting sets only ``source_meeting_id`` to NULL
+# (the meeting delete clears the excerpt too, ``meeting_outcome_hooks``), and an excerpt without its meeting
 # is never shown.
 ONE_SOURCE_CHECK_SQL = (
     f"num_nonnulls({', '.join(SOURCE_COLUMNS)}) <= 1 AND "
-    f"(source_passage_id IS NULL OR num_nonnulls({_ITEM_SOURCES}) = 0)"
+    f"(source_excerpt_id IS NULL OR num_nonnulls({_ITEM_SOURCES}) = 0)"
 )
 ONE_DECIDER_CHECK_SQL = "num_nonnulls(user_id, name) = 1"
 ONE_TARGET_CHECK_SQL = "num_nonnulls(target_issue_id, target_wiki_page_id) = 1"
@@ -111,7 +110,7 @@ class Decision(Base, TimestampMixin, LockVersionMixin, ProvenanceMixin):
         Index("ix_decisions_author_id", "author_id"),
         *(
             Index(f"ix_decisions_{column}", column, postgresql_where=text(f"{column} IS NOT NULL"))
-            for column in ("superseded_by_id", *SOURCE_COLUMNS, "source_passage_id")
+            for column in ("superseded_by_id", *SOURCE_COLUMNS, "source_excerpt_id")
         ),
         *provenance_table_args("decisions"),
     )
@@ -139,8 +138,8 @@ class Decision(Base, TimestampMixin, LockVersionMixin, ProvenanceMixin):
         ForeignKey("wiki_pages.id", ondelete="SET NULL"), nullable=True
     )
     source_meeting_id: Mapped[int | None] = mapped_column(ForeignKey("meetings.id", ondelete="SET NULL"), nullable=True)
-    # A passage of the source meeting (schema ``conv``, no foreign key).
-    source_passage_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    # An excerpt of the source meeting (schema ``conv``, no foreign key).
+    source_excerpt_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     author_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
 
     def __repr__(self) -> str:

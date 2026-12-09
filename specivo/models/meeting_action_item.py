@@ -4,9 +4,9 @@
     ``meeting_id`` (``ON DELETE CASCADE``: the items go with the meeting) and
     ``project_id`` (the meeting's), the ``text`` of the item, an assignee (a
     user or an external participant of the meeting, at most one), a due day,
-    the passage it was taken from (``source_passage_id``: schema ``conv``, no
-    foreign key; the passage hooks clear it when the passage goes,
-    ``meeting_outcome_hooks``), the issue made from it (``issue_id``,
+    the excerpt it was taken from (``excerpt_id``: one or more runs of the
+    meeting's passages, schema ``conv``, no foreign key; core clears it when
+    the excerpt goes with its passages, ``passage_link_hooks``), the issue made from it (``issue_id``,
     ``ON DELETE SET NULL``: deleting the meeting keeps the issue, deleting the
     issue leaves the item without one) and its stored ``status``:
 
@@ -24,12 +24,10 @@
 
 from __future__ import annotations
 
-import uuid
 from datetime import date
 
-from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, Integer, String
+from sqlalchemy import BigInteger, CheckConstraint, Date, ForeignKey, Index, Integer, String
 from sqlalchemy import text as sql_text
-from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base, TimestampMixin
@@ -47,7 +45,7 @@ ONE_ASSIGNEE_CHECK_SQL = "num_nonnulls(assignee_user_id, assignee_external_id) <
 TEXT_CHECK_SQL = "length(btrim(text)) > 0"
 
 #: Nullable foreign keys and soft references of the table, each with a partial index (most rows hold none).
-OPTIONAL_COLUMNS: tuple[str, ...] = ("assignee_user_id", "assignee_external_id", "issue_id", "source_passage_id")
+OPTIONAL_COLUMNS: tuple[str, ...] = ("assignee_user_id", "assignee_external_id", "issue_id", "excerpt_id")
 
 
 class MeetingActionItem(Base, TimestampMixin, ProvenanceMixin):
@@ -80,7 +78,7 @@ class MeetingActionItem(Base, TimestampMixin, ProvenanceMixin):
         ForeignKey("external_participants.id", ondelete="SET NULL"), nullable=True
     )
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    source_passage_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    excerpt_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     issue_id: Mapped[int | None] = mapped_column(ForeignKey("issues.id", ondelete="SET NULL"), nullable=True)
     status: Mapped[str] = mapped_column(
         String(8), nullable=False, default=STATUS_OPEN, server_default=sql_text(f"'{STATUS_OPEN}'")

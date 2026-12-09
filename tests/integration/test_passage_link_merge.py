@@ -17,9 +17,9 @@ from httpx import AsyncClient, Response
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.excerpt import ExcerptPart
 from specivo.conversations.models.passage import Passage
 from specivo.models.meeting import Meeting
-from specivo.models.passage_link import PassageLink
 from specivo.services.wiki_service import WikiService
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
 from tests.integration.passage_link_helpers import (
@@ -29,6 +29,7 @@ from tests.integration.passage_link_helpers import (
     link,
     links,
     rule_link_without_detail,
+    stored_part,
 )
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -72,12 +73,8 @@ async def _merge(client: AsyncClient, w: World, number: int, passage: int = 1) -
     return resp
 
 
-async def _stored(db: AsyncSession, link_id: int) -> PassageLink:
-    found = await db.scalar(
-        select(PassageLink).where(PassageLink.id == link_id).execution_options(populate_existing=True)
-    )
-    assert found is not None
-    return found
+async def _stored(db: AsyncSession, link_id: int) -> ExcerptPart:
+    return await stored_part(db, link_id)
 
 
 async def _quote(client: AsyncClient, w: World, path: str) -> str:
@@ -116,30 +113,20 @@ async def test_whole_passage_links_become_the_span_of_their_own_words(
     assert await _quote(client, world, wiki_quotes) == SECOND
 
 
-async def test_folded_whole_links_cover_the_words_of_both_passages(
+async def test_links_of_one_target_on_both_passages_stay_two_after_a_merge(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
-    for name in ("Both", "Partly"):
-        await add_issue(db_session, world, name)
+    await add_issue(db_session, world, "Both")
     number = await _meeting(client, world, ("Alex Kim", FIRST), ("Nok Sriwan", SECOND))
     await _link(client, world, number, 1, _key(world, "Both"))
     await _link(client, world, number, 2, _key(world, "Both"))
-    await _link(client, world, number, 1, _key(world, "Partly"))
-    review = SECOND.index("review")
-    await _link(client, world, number, 2, _key(world, "Partly"), span_start=review, span_end=review + 6)
 
     await _merge(client, world, number)
 
-    by_target = {item["target_ref"]: item for item in await links(client, world, "author", number)}
-    assert len(by_target) == 2
-    both = by_target[_key(world, "Both")]
-    # Both passages' words are the whole merged text: no span.
-    assert (both["passage_number"], both["span_start"], both["span_end"]) == (1, None, None)
-    assert await _quote(client, world, issue_quotes_path(_key(world, "Both"))) == MERGED
-    # The first passage's words up to the end of the second's span.
-    partly = by_target[_key(world, "Partly")]
-    assert (partly["span_start"], partly["span_end"]) == (0, MERGED.index("review") + 6)
-    assert await _quote(client, world, issue_quotes_path(_key(world, "Partly"))) == MERGED[: partly["span_end"]]
+    found = await links(client, world, "author", number)
+    shapes = sorted((item["passage_number"], item["span_start"], item["span_end"]) for item in found)
+    # Two excerpts, each still quoting its own passage's words inside the merged one.
+    assert shapes == [(1, 0, len(FIRST)), (1, len(FIRST) + 1, len(MERGED))]
 
 
 async def test_ranges_that_touch_the_merged_passages_stay_valid(

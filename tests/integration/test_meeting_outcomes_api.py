@@ -281,7 +281,7 @@ async def test_deleting_the_meeting_keeps_the_decision_and_the_issue(
     stored = await db_session.scalar(select(Decision).where(Decision.project_id == world.project.id))
     assert stored is not None
     await db_session.refresh(stored)
-    assert stored.source_meeting_id is None and stored.source_passage_id is None
+    assert stored.source_meeting_id is None and stored.source_excerpt_id is None
     assert await db_session.get(Issue, made.json()["issue_id"]) is not None
     assert int(await db_session.scalar(select(func.count()).select_from(MeetingActionItem)) or 0) == 0
 

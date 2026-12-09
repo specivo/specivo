@@ -162,7 +162,12 @@ async def describe_source(session: AsyncSession, writer: User, ref: str) -> Sour
     shown = (await load_view(session, writer, [probe])).source(probe)
     if shown is None:
         return None
-    return SourceInfo(shown["type"], shown["ref"], shown["title"], shown["url"], await _private(session, source))
+    kind, shown_ref, url = shown["type"], shown["ref"], shown["url"]
+    if source.passage is not None:
+        # Not stored yet (the write makes its excerpt): the passage as the ref names it.
+        kind, shown_ref = "passage", f"{shown_ref}#p{source.passage.number}"
+        url = f"{url}#p{source.passage.number}" if url else url
+    return SourceInfo(kind, shown_ref, shown["title"], url, await _private(session, source))
 
 
 async def _private(session: AsyncSession, source: Any) -> bool:

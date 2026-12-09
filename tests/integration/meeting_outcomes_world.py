@@ -93,21 +93,33 @@ def items_path(world: World, number: int) -> str:
     return f"{world.base}{number}/action-items/"
 
 
-def decision_path(world: World, number: int, passage: int) -> str:
-    return f"{world.base}{number}/passages/{passage}/decision/"
+def decision_path(world: World, number: int) -> str:
+    return f"{world.base}{number}/decisions/"
+
+
+def _selection(passage: int | None, body: dict[str, Any]) -> dict[str, Any]:
+    """*body* with passage *passage* as a one-part selection, unless it names parts or an excerpt itself."""
+    if passage is None or "parts" in body or "excerpt_id" in body:
+        return body
+    return {"parts": [{"from": passage}], **body}
 
 
 async def mark_decision(
-    client: AsyncClient, world: World, who: str, number: int, passage: int, **body: Any
+    client: AsyncClient, world: World, who: str, number: int, passage: int | None, **body: Any
 ) -> Response:
-    payload = {"title": "Hosted export first", "statement": "The first release uses the hosted export.", **body}
-    return await call(client, world, who, "POST", decision_path(world, number, passage), json=payload)
+    payload = {
+        "title": "Hosted export first",
+        "statement": "The first release uses the hosted export.",
+        **_selection(passage, body),
+    }
+    return await call(client, world, who, "POST", decision_path(world, number), json=payload)
 
 
-async def add_item(client: AsyncClient, world: World, who: str, number: int, **body: Any) -> Response:
-    return await call(
-        client, world, who, "POST", items_path(world, number), json={"text": "Send the export sample", **body}
-    )
+async def add_item(
+    client: AsyncClient, world: World, who: str, number: int, passage_number: int | None = None, **body: Any
+) -> Response:
+    payload = {"text": "Send the export sample", **_selection(passage_number, body)}
+    return await call(client, world, who, "POST", items_path(world, number), json=payload)
 
 
 async def curated_concept(client: AsyncClient, world: World, name: str, *aliases: str) -> dict:

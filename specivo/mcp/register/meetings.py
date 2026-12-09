@@ -119,19 +119,20 @@ async def specivo_list_meetings(
     annotations=TOOL_ANNOTATIONS["specivo_show_meeting"],
     summary=(
         "Show a meeting (ref meeting:ACME/12): times in your zone, status, transcript size, recording, agenda, "
-        "notes. include= adds participants, speakers, links, action_items, agenda (from its series)."
+        "notes. include= adds participants, speakers, links, excerpts, action_items, agenda (from its series)."
     ),
-    params={"ref": "", "include": "Any of: participants, speakers, links, action_items, agenda."},
+    params={"ref": "", "include": "Any of: participants, speakers, links, excerpts, action_items, agenda."},
 )
 async def specivo_show_meeting(
     ref: Ref,
     include: Annotated[
-        list[Literal["participants", "speakers", "links", "action_items", "agenda"]] | None,
+        list[Literal["participants", "speakers", "links", "excerpts", "action_items", "agenda"]] | None,
         Field(
             description=(
                 "Extra parts: participants, speakers (transcript labels and who they are), links (attached issues "
-                "and pages you may see), action_items, agenda (the series' standing topics, open action items of "
-                "earlier meetings, the previous meeting's open issues)."
+                "and pages you may see, and the passage links with their excerpts' parts), excerpts (the cited "
+                "selections of passages, with their parts), action_items, agenda (the series' standing topics, "
+                "open action items of earlier meetings, the previous meeting's open issues)."
             )
         ),
     ] = None,

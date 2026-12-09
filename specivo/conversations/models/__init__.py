@@ -7,6 +7,7 @@ from specivo.conversations.models.conversation import (
     ProjectCounter,
     Thread,
 )
+from specivo.conversations.models.excerpt import Excerpt, ExcerptPart
 from specivo.conversations.models.passage import (
     Passage,
     PassageRedaction,
@@ -18,6 +19,8 @@ from specivo.conversations.models.passage import (
 __all__ = [
     "Conversation",
     "ConversationMember",
+    "Excerpt",
+    "ExcerptPart",
     "MessageKey",
     "Passage",
     "PassageRedaction",

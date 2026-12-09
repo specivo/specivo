@@ -1,12 +1,11 @@
-"""Passages as core reads them: by number, by id, the text of a range, and the parts of a statement over links.
+"""Passages as core reads them: by number, by id, the text of a range, and part of a statement over people.
 
 Core keeps passage links (``passage_links``) and meetings; it never names a
 ``conv`` table itself. It asks here, by conversation or passage ids it
-already holds, and gets plain values back (:class:`PassageRef`). Three
-functions build part of a core statement instead
-(:func:`quote_columns`, :func:`reading_order`, :func:`speakers_naming`):
-each is an allowed cross-schema join
-(:mod:`specivo.conversations.cross_schema_allowlist`) and tags its SQL.
+already holds, and gets plain values back (:class:`PassageRef`).
+:func:`speakers_naming` builds part of a core statement instead: an allowed
+cross-schema join (:mod:`specivo.conversations.cross_schema_allowlist`) that
+tags its SQL. Excerpts have their own reads (``excerpts``).
 """
 
 from __future__ import annotations
@@ -17,11 +16,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, and_, case, exists, func, literal, select, tuple_
-from sqlalchemy.dialects.postgresql import aggregate_order_by
+from sqlalchemy import ColumnElement, Select, exists, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
-from sqlalchemy.sql.selectable import Subquery
 
 from specivo.conversations.cross_schema_allowlist import comment
 from specivo.conversations.models.passage import STATE_LIVE, Passage, Speaker
@@ -178,90 +174,5 @@ def speakers_naming(external_participant_id: Any, conversation_ids: Select[Any])
         .where(
             Speaker.external_participant_id == external_participant_id,
             Speaker.conversation_id.in_(conversation_ids),
-        )
-    )
-
-
-def quote_columns(links: Subquery, kind: str, max_chars: int) -> Select[Any]:
-    """*links* with their passages' quote parts.
-
-    *links* has the columns ``conversation_id``, ``passage_id``,
-    ``end_passage_id``, ``span_start`` and ``span_end`` (of a range: where
-    its words begin in the first passage and stop in the last, in code
-    points; NULL for the whole passage at that end). Adds the start
-    passage's ``number``, ``text``, ``start_ms``, ``speaker_id`` and
-    ``position``, and ``range_text``: the passages of a range in reading
-    order, the first from its start offset and the last up to its end offset,
-    each cut to *max_chars* + 1 code points, joined with a space and cut again
-    (enough for any quote; at most *max_chars* passages). A link whose start
-    passage is gone is left out. The allowed join ``passage_link_quotes``; the
-    caller orders, pages and counts.
-    """
-    start, end, rng = aliased(Passage), aliased(Passage), aliased(Passage)
-    # PostgreSQL's substr and left count characters, which are code points in UTF-8, as the offsets are.
-    piece = case(
-        (
-            and_(rng.id == links.c.passage_id, links.c.span_start.is_not(None)),
-            func.substr(rng.text, links.c.span_start + 1),
-        ),
-        (and_(rng.id == links.c.end_passage_id, links.c.span_end.is_not(None)), func.left(rng.text, links.c.span_end)),
-        else_=rng.text,
-    )
-    # Positions run 1..n without gaps, so the first passages of a range are a range of positions.
-    range_text = (
-        select(
-            func.left(
-                func.string_agg(func.left(piece, max_chars + 1), aggregate_order_by(literal(" "), rng.position)),
-                max_chars + 1,
-            )
-        )
-        .where(
-            rng.kind == kind,
-            rng.conversation_id == links.c.conversation_id,
-            rng.position >= start.position,
-            rng.position <= func.least(end.position, start.position + max_chars - 1),
-        )
-        .correlate(links, start, end)
-        .scalar_subquery()
-    )
-    return (
-        select(
-            links,
-            start.number.label("passage_number_now"),
-            start.text.label("passage_text"),
-            start.start_ms.label("passage_start_ms"),
-            start.speaker_id.label("passage_speaker_id"),
-            start.position.label("passage_position"),
-            range_text.label("range_text"),
-        )
-        .prefix_with(comment("passage_link_quotes"))
-        .join(
-            start,
-            (start.kind == kind)
-            & (start.id == links.c.passage_id)
-            & (start.conversation_id == links.c.conversation_id),
-        )
-        .outerjoin(
-            end,
-            (end.kind == kind) & (end.id == links.c.end_passage_id) & (end.conversation_id == links.c.conversation_id),
-        )
-    )
-
-
-def reading_order(links: Subquery, kind: str) -> Select[Any]:
-    """*links* (columns ``conversation_id``, ``passage_id``) with their start passage's ``passage_position``.
-
-    A link whose start passage is gone is left out. The allowed join
-    ``passage_link_order``; the caller orders, pages and counts.
-    """
-    start = aliased(Passage)
-    return (
-        select(links, start.position.label("passage_position"))
-        .prefix_with(comment("passage_link_order"))
-        .join(
-            start,
-            (start.kind == kind)
-            & (start.id == links.c.passage_id)
-            & (start.conversation_id == links.c.conversation_id),
         )
     )

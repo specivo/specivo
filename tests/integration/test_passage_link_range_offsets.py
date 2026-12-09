@@ -13,19 +13,20 @@ from __future__ import annotations
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.excerpt import ExcerptPart
 from specivo.conversations.models.passage import REDACTED_PLACEHOLDER
-from specivo.models.passage_link import PassageLink
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
 from tests.integration.passage_link_helpers import (
     code,
     import_transcript,
     issue_quotes_path,
     link,
+    links,
     passages,
     session_headers,
+    stored_part,
 )
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -59,15 +60,11 @@ async def _link(client: AsyncClient, w: World, number: int, passage: int, name: 
     return int(resp.json()["id"])
 
 
-async def _stored(db: AsyncSession, link_id: int) -> PassageLink:
-    found = await db.scalar(
-        select(PassageLink).where(PassageLink.id == link_id).execution_options(populate_existing=True)
-    )
-    assert found is not None
-    return found
+async def _stored(db: AsyncSession, link_id: int) -> ExcerptPart:
+    return await stored_part(db, link_id)
 
 
-def _shape(link_row: PassageLink) -> tuple[int, int | None, int | None, int | None]:
+def _shape(link_row: ExcerptPart) -> tuple[int, int | None, int | None, int | None]:
     return (link_row.passage_number, link_row.end_passage_number, link_row.span_start, link_row.span_end)
 
 
@@ -118,7 +115,7 @@ async def test_a_range_with_offsets_quotes_from_its_start_to_its_end(
     assert await _quote(client, world, "Start") == f"{FIRST[rollout:]} {SECOND}"
     assert await _quote(client, world, "End") == f"{FIRST} {SECOND[:review]}"
     assert await _quote(client, world, "Edges") == f"{FIRST} {SECOND}"
-    listed = (await call(client, world, "author", "GET", f"{world.base}{number}/passage-links/")).json()["items"]
+    listed = await links(client, world, "author", number)
     assert {(item["passage_number"], item["end_number"], item["span_start"], item["span_end"]) for item in listed} == {
         (1, 3, rollout, 6),
         (1, 2, rollout, None),
@@ -134,9 +131,9 @@ async def test_range_offsets_outside_their_passages_are_refused(
     target = _key(world, "Refused")
     number = await _meeting(client, world, FIRST, SECOND)
     for body, field in (
-        ({"span_start": len(FIRST)}, "span_start"),  # at the end of the first passage: no words of it
-        ({"span_start": 500}, "span_start"),
-        ({"span_end": len(SECOND) + 1}, "span_end"),
+        ({"span_start": len(FIRST)}, "start_offset"),  # at the end of the first passage: no words of it
+        ({"span_start": 500}, "start_offset"),
+        ({"span_end": len(SECOND) + 1}, "end_offset"),
     ):
         resp = await link(client, world, "author", number, 1, target, end_number=2, **body)
         assert resp.status_code == 422 and code(resp) == "bad_link_span", (body, resp.text)
@@ -144,9 +141,10 @@ async def test_range_offsets_outside_their_passages_are_refused(
     for body in ({"span_start": -1}, {"span_end": 0}):
         resp = await link(client, world, "author", number, 1, target, end_number=2, **body)
         assert resp.status_code == 422, (body, resp.text)
-    # An end number on the passage itself is no range: one offset alone is half a span.
+    # An end number on the passage itself is no range: one offset alone runs to the passage's other edge.
     resp = await link(client, world, "author", number, 1, target, end_number=1, span_start=3)
-    assert resp.status_code == 422 and code(resp) == "bad_link_span", resp.text
+    assert resp.status_code == 201, resp.text
+    assert (resp.json()["end_number"], resp.json()["span_start"], resp.json()["span_end"]) == (None, 3, len(FIRST))
     # Without a range the end still comes after the start; with one each offset is in its own passage.
     resp = await link(client, world, "author", number, 1, target, span_start=9, span_end=4)
     assert resp.status_code == 422, resp.text
@@ -198,22 +196,23 @@ async def test_merge_keeps_ranges_to_the_words_they_quoted(
         assert await _quote(client, world, name) == quote, name
 
 
-async def test_merge_folds_a_range_and_a_span_into_the_words_of_both(
+async def test_merge_keeps_a_range_and_a_span_of_one_target_as_two_quotes(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     await add_issue(db_session, world, "Folded")
     number = await _meeting(client, world, FIRST, SECOND, CLOSING)
     ship = (FIRST.index("ship"), FIRST.index("ship") + len("ship"))
     review = SECOND.index("review")
-    # Both made on purpose: the first passage's link is kept, and covers the range's words too.
+    # Two excerpts linked to one target: a merge moves each, and each keeps quoting its own words.
     kept = await _link(client, world, number, 1, "Folded", span_start=ship[0], span_end=ship[1])
-    await _link(client, world, number, 2, "Folded", end_number=3, span_start=review, span_end=6)
+    moved = await _link(client, world, number, 2, "Folded", end_number=3, span_start=review, span_end=6)
 
     await _review(client, world, number, 1, "merge", force=True)
 
-    stored = await _stored(db_session, kept)
-    assert _shape(stored) == (1, 3, ship[0], 6)
-    assert await _quote(client, world, "Folded") == f"{MERGED[ship[0] :]} Agreed"
+    assert _shape(await _stored(db_session, kept)) == (1, None, ship[0], ship[1])
+    assert _shape(await _stored(db_session, moved)) == (1, 3, len(FIRST) + 1 + review, 6)
+    quotes = (await call(client, world, "author", "GET", issue_quotes_path(_key(world, "Folded")))).json()["items"]
+    assert sorted(q["text"] for q in quotes) == sorted(["ship", f"{MERGED[len(FIRST) + 1 + review :]} Agreed"])
 
 
 # ---------------------------------------------------------------------------
@@ -405,15 +404,15 @@ async def test_a_range_over_thai_text_quotes_by_code_points(
     assert await _quote(client, world, "Thai") == "ทุกคน แผนงาน"
 
 
-async def test_merge_folds_two_ranges_to_the_further_end(
+async def test_merge_keeps_two_ranges_of_one_target_each_to_its_own_end(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     await add_issue(db_session, world, "Far")
     number = await _meeting(client, world, FIRST, SECOND, OPENING, CLOSING)
-    kept = await _link(client, world, number, 1, "Far", end_number=3, span_start=3, span_end=4)
-    await _link(client, world, number, 2, "Far", end_number=4, span_start=5, span_end=6)
+    first = await _link(client, world, number, 1, "Far", end_number=3, span_start=3, span_end=4)
+    second = await _link(client, world, number, 2, "Far", end_number=4, span_start=5, span_end=6)
 
     await _review(client, world, number, 1, "merge", force=True)
 
-    assert _shape(await _stored(db_session, kept)) == (1, 4, 3, 6)
-    assert await _quote(client, world, "Far") == f"{MERGED[3:]} {OPENING} Agreed"
+    assert _shape(await _stored(db_session, first)) == (1, 3, 3, 4)
+    assert _shape(await _stored(db_session, second)) == (1, 4, len(FIRST) + 1 + 5, 6)

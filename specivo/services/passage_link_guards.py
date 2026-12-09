@@ -2,7 +2,9 @@
 
 Held links (``passage_link_hooks.held_clause``: not rejected, not an
 unconfirmed rule link) to live targets block a passage delete and a replace
-import. Two
+import. A passage counts as linked when a part of a linked excerpt starts or
+ends on it (a passage inside a range may go: the range closes up around it).
+Two
 rules keep those refusals from saying or doing more than the actor's own
 rights allow, and a third keeps a link nobody can reach from blocking
 anyone:
@@ -47,10 +49,12 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Select, and_, exists, or_, select
+from sqlalchemy import BigInteger, Select, and_, any_, bindparam, exists, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -84,24 +88,29 @@ class Blockers:
     hidden: bool
 
 
+async def _ending_on(session: AsyncSession, passage_id: uuid.UUID) -> list[int]:
+    """The excerpts with a part starting or ending on the passage."""
+    return sorted(await conversations.excerpts_ending_on(session, [passage_id]))
+
+
 async def _held_targets(
-    session: AsyncSession, conversation_id: int | None = None, passage_id: uuid.UUID | None = None
+    session: AsyncSession, conversation_id: int | None = None, excerpt_ids: Sequence[int] | None = None
 ) -> list[tuple[str, int]]:
-    """The distinct targets of the held links of the conversation and/or of one passage (either end), as given."""
+    """The distinct targets of the held links of the conversation and/or of the excerpts, as given."""
     stmt = select(PassageLink.target_issue_id, PassageLink.target_wiki_page_id).where(held_clause())
     if conversation_id is not None:
         stmt = stmt.where(PassageLink.conversation_id == conversation_id)
-    if passage_id is not None:
-        stmt = stmt.where(or_(PassageLink.passage_id == passage_id, PassageLink.end_passage_id == passage_id))
+    if excerpt_ids is not None:
+        stmt = stmt.where(PassageLink.excerpt_id.in_(list(excerpt_ids)))
     rows = (await session.execute(stmt.distinct())).all()
     return sorted({target_of(row) for row in rows})
 
 
 async def live_held_targets(
-    session: AsyncSession, conversation_id: int | None = None, passage_id: uuid.UUID | None = None
+    session: AsyncSession, conversation_id: int | None = None, excerpt_ids: Sequence[int] | None = None
 ) -> dict[tuple[str, int], int]:
     """The live targets of the held links (as :func:`_held_targets` selects them) and their projects; see the module."""
-    held = await _held_targets(session, conversation_id, passage_id)
+    held = await _held_targets(session, conversation_id, excerpt_ids)
     return await _live_projects(session, held) if held else {}
 
 
@@ -141,18 +150,21 @@ def dead_held() -> ColumnElement[bool]:
     )
 
 
-def _live_held_of_passage(passage_id: uuid.UUID) -> ColumnElement[bool]:
-    """Held links starting or ending on the passage whose target is live."""
-    return and_(or_(PassageLink.passage_id == passage_id, PassageLink.end_passage_id == passage_id), _live_held())
+def _live_held_of(excerpt_ids: Sequence[int]) -> ColumnElement[bool]:
+    """Held links of the excerpts whose target is live (an array parameter: one shape for any number of ids)."""
+    ids = bindparam("excerpt_ids", list(excerpt_ids), type_=ARRAY(BigInteger), unique=True)
+    return and_(PassageLink.excerpt_id == any_(ids), _live_held())
 
 
 async def passage_has_live_links(session: AsyncSession, passage_id: uuid.UUID) -> bool:
-    """Whether the passage starts or ends a held link to a live target: a delete is then refused.
+    """Whether a part of an excerpt with a held link to a live target starts or ends on the passage.
 
-    One statement whatever the passage's links point at, so the check's shape
-    tells nothing of hidden or dead targets.
+    A delete is then refused. The same two statements whatever the links
+    point at (the excerpts, then one over their links, run even for none), so
+    the check's shape tells nothing of hidden or dead targets.
     """
-    return bool(await session.scalar(select(exists().where(_live_held_of_passage(passage_id)))))
+    ids = await _ending_on(session, passage_id)
+    return bool(await session.scalar(select(exists().where(_live_held_of(ids)))))
 
 
 async def conversation_has_live_links(session: AsyncSession, conversation_id: int) -> bool:
@@ -165,13 +177,16 @@ async def conversation_has_live_links(session: AsyncSession, conversation_id: in
 
 
 async def live_held_link_ids(session: AsyncSession, passage_id: uuid.UUID) -> set[int]:
-    """The ids of the held links starting or ending on the passage whose target is live (those block its delete)."""
-    return set(await session.scalars(select(PassageLink.id).where(_live_held_of_passage(passage_id))))
+    """The ids of the held links to live targets whose excerpts start or end a part on the passage."""
+    ids = await _ending_on(session, passage_id)
+    if not ids:
+        return set()
+    return set(await session.scalars(select(PassageLink.id).where(_live_held_of(ids))))
 
 
 async def blockers_for(session: AsyncSession, reader: User, conversation_id: int, passage_id: uuid.UUID) -> Blockers:
-    """Whether the passage's held links (either end) point at live items *reader* may see, and ones they may not."""
-    items = list(await live_held_targets(session, conversation_id, passage_id))
+    """Whether the passage's held links (a part's either end) point at live items *reader* may see, and others."""
+    items = list(await live_held_targets(session, conversation_id, await _ending_on(session, passage_id)))
     seen = await visible_items(session, reader, items) if items else set()
     return Blockers(visible=bool(seen), hidden=len(seen) < len(items))
 
@@ -250,27 +265,39 @@ async def _live_projects(session: AsyncSession, items: list[tuple[str, int]]) ->
 
 
 async def refuse_forced_clear(session: AsyncSession, conversation_id: int, actor: User) -> None:
-    """403 unless *actor* could remove every held link to a live item of the conversation by hand; see the module.
+    """403 unless *actor* could remove every held link to a live item of the conversation by hand; see the module."""
+    await refuse_unless_removable(session, actor, _not_removable, conversation_id=conversation_id)
+
+
+async def refuse_unless_removable(
+    session: AsyncSession,
+    actor: User,
+    refusal: Callable[[], AppError],
+    *,
+    conversation_id: int | None = None,
+    excerpt_ids: Sequence[int] | None = None,
+) -> None:
+    """Raise *refusal* unless *actor* could remove every held link to a live item (of the conversation, the excerpts).
 
     The targets' projects are read in two statements, and the permission and
     an agent's person are checked once per project and permission.
     """
-    projects = await live_held_targets(session, conversation_id)
+    projects = await live_held_targets(session, conversation_id, excerpt_ids)
     if not projects:
         return
     if len(await visible_items(session, actor, list(projects))) < len(projects):
-        raise _not_removable()
+        raise refusal()
     by_project: dict[tuple[int, Permission], list[tuple[str, int]]] = defaultdict(list)
     for item, project_id in projects.items():
         permission = Permission.EDIT_ISSUES if item[0] == ISSUE else Permission.MANAGE_WIKI
         by_project[(project_id, permission)].append(item)
     for (project_id, permission), items in sorted(by_project.items()):
         if not await check_module_permission(session, actor, project_id, permission):
-            raise _not_removable()
+            raise refusal()
         try:
             # An agent's person must be allowed to change the targets too, as for an unlink by hand (audited).
             await guard(session, actor, permission, project_id, items=items)
         except OnBehalfOfError as exc:
             if exc.code != CODE_NOT_PERMITTED:
                 raise
-            raise _not_removable() from None
+            raise refusal() from None

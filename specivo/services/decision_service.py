@@ -49,7 +49,7 @@ from specivo.models.journal import Journal
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services import decision_access, provenance
-from specivo.services.decision_items import NO_SOURCE, Source, resolve_source
+from specivo.services.decision_items import NO_SOURCE, Source, materialize, resolve_source
 from specivo.services.entity_link_people import shows_people
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 from specivo.services.meeting_service import principal_details
@@ -240,6 +240,8 @@ class DecisionService:
         if source is None:
             source = await resolve_source(session, actor, data.source) if data.source else NO_SOURCE
         await decision_access.require_manage(session, actor, project, _items(source))
+        # A passage named by ref becomes an excerpt now, under the transcript's lock.
+        source = await materialize(session, source, actor)
         users = await self._decider_users(session, actor, data.deciders)
         number = int(
             await session.scalar(
@@ -283,6 +285,9 @@ class DecisionService:
         await decision_access.require_manage(session, actor, project)
         source = await _update_source(session, actor, data)
         await decision_access.require_manage(session, actor, project, _items(source) if source else ())
+        if source is not None:
+            # Before the decision's row lock: the transcript's lock comes first (excerpt hooks update decisions).
+            source = await materialize(session, source, actor, decision.source_excerpt_id)
         await session.refresh(decision, with_for_update=True)
         if data.lock_version != decision.lock_version:
             raise ConflictError(_("The decision was changed by someone else; reload it and try again"))
@@ -490,5 +495,5 @@ def _source_columns(decision: Decision) -> dict[str, Any]:
         "source_journal_id": decision.source_journal_id,
         "source_wiki_page_id": decision.source_wiki_page_id,
         "source_meeting_id": decision.source_meeting_id,
-        "source_passage_id": decision.source_passage_id,
+        "source_excerpt_id": decision.source_excerpt_id,
     }

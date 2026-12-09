@@ -14,7 +14,12 @@ here (:func:`register_ports`).
   by number or id, the text of a range, the latest time, the people mapped,
   and the parts of the allowed cross-schema statements
   (:mod:`~specivo.conversations.cross_schema_allowlist`).
-- **Hooks** core fills in: passage links follow edits, the link check of a
+- **Excerpts** (:mod:`~specivo.conversations.services.excerpts`): the
+  citable selections of a conversation (one or more parts in time order):
+  make, change, read, remove, their quotes, and the reading order of the
+  core rows that name them (the allowed join ``passage_link_order``).
+- **Hooks** core fills in: what core keeps on excerpts goes with them
+  (``register_excerpts_removed``), passage links follow edits, the link check of a
   replace import, the series memory of speakers (read before matching,
   written on every hand mapping).
 - **Policies** of the kinds register here.
@@ -36,6 +41,8 @@ from specivo.conversations.models.conversation import (
     ROLE_OWNER,
     Conversation,
 )
+from specivo.conversations.models.excerpt import MAX_PARTS as EXCERPT_MAX_PARTS
+from specivo.conversations.models.excerpt import TITLE_MAX as EXCERPT_TITLE_MAX
 from specivo.conversations.models.passage import REDACTED_PLACEHOLDER
 from specivo.conversations.policy import (
     EVENT_SPEAKER_MAPPED,
@@ -75,6 +82,25 @@ from specivo.conversations.services.conversation_service import (
     purge_project,
     replace_members,
 )
+from specivo.conversations.services.excerpt_hooks import TRIGGER_DELETE as EXCERPTS_GONE_BY_DELETE
+from specivo.conversations.services.excerpt_hooks import TRIGGER_REPLACE as EXCERPTS_GONE_BY_REPLACE
+from specivo.conversations.services.excerpt_hooks import ExcerptsRemoved, register_excerpts_removed
+from specivo.conversations.services.excerpt_reads import ExcerptRef, QuotePart, QuotePassage, cut_quote
+from specivo.conversations.services.excerpt_reads import PartRef as ExcerptPartRef
+from specivo.conversations.services.excerpt_reads import Quote as ExcerptQuote
+from specivo.conversations.services.excerpt_reads import by_ids as excerpts_by_ids
+from specivo.conversations.services.excerpt_reads import homes as excerpt_homes
+from specivo.conversations.services.excerpt_reads import ids_covering as excerpts_covering
+from specivo.conversations.services.excerpt_reads import ids_ending_on as excerpts_ending_on
+from specivo.conversations.services.excerpt_reads import of_conversation as excerpts_of_conversation
+from specivo.conversations.services.excerpt_reads import order_columns as excerpt_order
+from specivo.conversations.services.excerpt_reads import quotes as excerpt_quotes
+from specivo.conversations.services.excerpts import PartIn as ExcerptPartIn
+from specivo.conversations.services.excerpts import create as create_excerpt
+from specivo.conversations.services.excerpts import create_whole_passages as create_passage_excerpts
+from specivo.conversations.services.excerpts import delete_excerpts
+from specivo.conversations.services.excerpts import move_to_passage as move_excerpt_to_passage
+from specivo.conversations.services.excerpts import update as update_excerpt
 from specivo.conversations.services.orphan_sweep import ACCESS_REPAIRED as FINDING_ACCESS_REPAIRED
 from specivo.conversations.services.orphan_sweep import PROJECT_GONE as FINDING_PROJECT_GONE
 from specivo.conversations.services.orphan_sweep import Finding
@@ -101,8 +127,6 @@ from specivo.conversations.services.passage_reads import (
     passage_homes,
     passage_times_by_number,
     passages_by_ids,
-    quote_columns,
-    reading_order,
     scan_texts,
     speakers_naming,
     texts_between,
@@ -210,8 +234,6 @@ __all__ = [
     "passages_by_ids",
     "policy_for",
     "purge_project",
-    "quote_columns",
-    "reading_order",
     "redaction_span",
     "redactions_for_reader",
     "register_forced_clear_check",
@@ -233,4 +255,29 @@ __all__ = [
     "sweep_orphans_batch",
     "texts_between",
     "transcript_has_links",
+    "EXCERPT_MAX_PARTS",
+    "EXCERPT_TITLE_MAX",
+    "EXCERPTS_GONE_BY_DELETE",
+    "EXCERPTS_GONE_BY_REPLACE",
+    "ExcerptPartIn",
+    "ExcerptPartRef",
+    "ExcerptQuote",
+    "ExcerptRef",
+    "ExcerptsRemoved",
+    "QuotePart",
+    "QuotePassage",
+    "create_excerpt",
+    "create_passage_excerpts",
+    "cut_quote",
+    "delete_excerpts",
+    "excerpt_homes",
+    "excerpt_order",
+    "excerpt_quotes",
+    "excerpts_by_ids",
+    "excerpts_covering",
+    "excerpts_ending_on",
+    "excerpts_of_conversation",
+    "move_excerpt_to_passage",
+    "register_excerpts_removed",
+    "update_excerpt",
 ]

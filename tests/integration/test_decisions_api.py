@@ -110,6 +110,8 @@ async def test_comment_and_page_sources(client: AsyncClient, world: World) -> No
         "passage_number": None,
         "start_ms": None,
         "at": None,
+        "excerpt_id": None,
+        "parts": None,
     }
 
 
