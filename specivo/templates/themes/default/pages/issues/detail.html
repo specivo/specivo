@@ -109,6 +109,7 @@
           {% if desc_edits %}
           <a href="{{ base }}/issue/{{ issue.display_key }}/versions/{{ desc_edits[-1].id }}/" class="sp-btn sp-btn-sm sp-btn-ghost" style="font-size:var(--sp-font-size-xs);">{% trans count=desc_edits | length %}History (%(count)s){% endtrans %}</a>
           {% endif %}
+          {% if can_record_decision %}<a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ base }}/projects/{{ project.key }}/decisions/new/?source={{ issue.display_key | urlencode }}" data-testid="issue-record-decision">{% trans %}Record decision{% endtrans %}</a>{% endif %}
           <button class="sp-btn sp-btn-sm sp-btn-primary" @click="startEdit()">{% trans %}Edit{% endtrans %}</button>
         </div>
         <div class="description-body">

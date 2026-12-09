@@ -15,9 +15,11 @@ from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.core.lookup_cache import get_lookups as _get_cached_lookups
 from specivo.models.version import Version
+from specivo.services import decision_detail
 from specivo.services.activity_lookups import activity_lookup_maps, metadata_value_names
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.computed_metadata_service import merge_computed
+from specivo.services.entity_link_types import ISSUE
 from specivo.services.issue_list_filters import (
     ISSUE_LIST_VIEW_PREFERENCE,
     ISSUE_LIST_VIEWS,
@@ -740,6 +742,7 @@ async def issue_detail(
         else await metadata_value_names(db, user, sidebar["issue_schemas"], issue.issue_metadata, members=members)
     )
     development = await _issue_development(db, user, project, issue)
+    decisions = await decision_detail.item_context(db, user, project, (ISSUE, issue.id))
     schedule = await schedule_notice_context(db, user, issue, can_edit=flags["can_edit_issue"])
 
     templates = get_templates()
@@ -768,6 +771,7 @@ async def issue_detail(
             "relations": relations,
             **flags,
             **schedule,
+            **decisions,
             "ai_usage_count": counts.ai_usage,
             "agent_session_count": counts.agent_blocks,
             "issue_tags": sidebar["issue_tags"],

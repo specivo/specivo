@@ -74,6 +74,12 @@
     </a>
     {% endif %}
     {% if not anonymous %}
+    <a class="sidebar-item{% if active_page == 'decisions' %} active{% endif %}"{% if active_page == 'decisions' %} aria-current="page"{% endif %} href="{{ base }}/projects/{{ active_project.key }}/decisions/" data-testid="sidebar-decisions">
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M5 7h14"/><path d="M5 7l-3 6a3 3 0 006 0zM19 7l-3 6a3 3 0 006 0z"/><path d="M8 21h8"/></svg>
+      {% trans %}Decisions{% endtrans %}
+    </a>
+    {% endif %}
+    {% if not anonymous %}
     <a class="sidebar-item{% if active_page == 'graph' %} active{% endif %}"{% if active_page == 'graph' %} aria-current="page"{% endif %} href="{{ base }}/projects/{{ active_project.key }}/graph/">
       <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.5 6h9M6.3 8.2l4.4 7.6M17.7 8.2l-4.4 7.6"/></svg>
       {% trans %}Graph{% endtrans %}

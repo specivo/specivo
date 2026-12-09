@@ -380,6 +380,9 @@
   </div>
 </div>
 
+{# Decisions tied to the issue (hidden when there are none). #}
+{% include "pages/decisions/_item_block.html" %}
+
 {# Card: Copy branch name. The server builds the name from the project's
    format; the button copies it, and selects it where the clipboard is not
    available. #}

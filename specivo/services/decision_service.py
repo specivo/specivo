@@ -206,6 +206,8 @@ class DecisionService:
         if project_id is not None:
             stmt = stmt.where(Decision.project_id == project_id)
         project_ids = set((await session.execute(stmt.with_only_columns(Decision.project_id).distinct())).scalars())
+        if not project_ids:
+            return []
         projects = (await session.execute(select(Project).where(Project.id.in_(project_ids)))).scalars()
         readable = await decision_access.readable_project_ids(session, reader, list(projects))
         rows = await session.execute(

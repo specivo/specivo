@@ -179,6 +179,9 @@
       <div x-data='replyForm({ displayKey: "{{ issue.display_key }}", journalId: {{ j.id }} })'>
         <div class="sp-journal-actions">
           <a @click="showReply = !showReply" style="cursor:pointer;">{% trans %}↩ Reply{% endtrans %}</a>
+          {% if can_record_decision and j.notes and j.notes.strip() %}
+          <a href="{{ base }}/projects/{{ issue.project_key }}/decisions/new/?source={{ (issue.display_key ~ '#' ~ j.sequence) | urlencode }}" data-testid="comment-record-decision">{% trans %}Record decision{% endtrans %}</a>
+          {% endif %}
           {% if depth == 0 %}
           {% if j.is_resolved %}
           <a hx-post="{{ base }}/api/v1/issues/{{ issue.display_key }}/journals/{{ j.id }}/unresolve/"

@@ -1,0 +1,20 @@
+{# The "Decisions" block of an issue or a wiki page: the decisions tied to it (decided there, in one of
+   its comments, or linked to it) that the reader may read. Not rendered when there are none.
+   item_decisions: DecisionRow list; decision_status_labels: the status words. #}
+{% from "pages/decisions/_macros.html" import status_stamp %}
+{% if item_decisions %}
+<section class="card sp-decision-block" aria-labelledby="sp-decision-block-heading" data-testid="item-decisions">
+  <h2 class="sp-decision-block-title" id="sp-decision-block-heading">{% trans %}Decisions{% endtrans %}</h2>
+  <ul class="sp-decision-block-list">
+    {% for row in item_decisions %}
+    <li class="sp-decision-block-row sp-decision-entry-{{ row.out.status }}" data-testid="item-decision" data-number="{{ row.out.number }}">
+      <a href="{{ base }}{{ row.url }}" class="sp-decision-block-link">
+        <span class="sp-decision-block-number">{% if row.out.project_key != project.key %}{{ row.out.project_key }} {% endif %}#{{ row.out.number }}</span>
+        <span class="sp-decision-block-name">{{ row.out.title }}</span>
+      </a>
+      {{ status_stamp(row.out.status, decision_status_labels) }}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
