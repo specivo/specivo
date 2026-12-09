@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+{% from "pages/glossary/_macros.html" import concept_fields %}
+
+{% block title %}{% trans %}New concept{% endtrans %} - {% trans %}Glossary{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% set list_url = glossary_path %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Glossary"), "url": base ~ list_url},
+  {"label": _("New concept")}
+]) }}
+
+<div class="page-header">
+  <h1>{% trans %}New concept{% endtrans %}</h1>
+</div>
+
+<form method="post" action="{{ base }}{{ list_url }}new/" class="card sp-glossary-form" data-testid="glossary-new-form" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if errors %}
+  <div class="flash flash-error" role="alert">{% trans %}The concept was not created. Correct the fields marked below.{% endtrans %}</div>
+  {% endif %}
+  {{ concept_fields("sp-gn", form, errors, kinds, kind_labels, with_match_case=true) }}
+  <p class="form-hint sp-glossary-next">{% trans %}You add its other names (aliases) on the next page, with a count of what each one would match.{% endtrans %}</p>
+  <div class="sp-glossary-form-actions">
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="glossary-create">{% trans %}Create concept{% endtrans %}</button>
+    <a class="sp-btn sp-btn-ghost" href="{{ base }}{{ list_url }}">{% trans %}Cancel{% endtrans %}</a>
+  </div>
+</form>
+{% endblock %}

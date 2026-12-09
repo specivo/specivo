@@ -138,35 +138,69 @@ async def concepts_out(
     ]
 
 
+#: The source column of each kind of mention source, for :func:`mentions_page`'s ``source_type``.
+_SOURCE_COLUMNS = {"issue": ConceptMention.source_issue_id, "wiki_page": ConceptMention.source_wiki_page_id}
+
+
+def _narrowed(ids: Any, source_type: str | None, min_confidence: float | None) -> Any:
+    """The ids of the ``select`` *ids*, of one kind of source and at or above *min_confidence* when given."""
+    visible = ids.subquery()
+    chosen = select(ConceptMention.id).where(ConceptMention.id.in_(select(visible.c.id)))
+    if source_type is not None:
+        chosen = chosen.where(_SOURCE_COLUMNS[source_type].is_not(None))
+    if min_confidence is not None:
+        chosen = chosen.where(ConceptMention.confidence >= min_confidence)
+    return chosen.subquery()
+
+
+async def _sources(session: AsyncSession, rows: list[ConceptMention]) -> dict[Any, Any]:
+    """The issue and page nodes the mentions *rows* are found in, by their source key."""
+    from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, item_type
+
+    nodes: dict[Any, Any] = {}
+    for node_type, column in ((ISSUE, "source_issue_id"), (WIKI_PAGE, "source_wiki_page_id")):
+        wanted = {getattr(m, column) for m in rows if getattr(m, column) is not None}
+        if wanted:
+            nodes.update(await item_type(node_type).describe(session, wanted))
+    return nodes
+
+
 async def mentions_page(
-    session: AsyncSession, reader: User, concept: EntityConcept, *, offset: int = 0, limit: int = 25
+    session: AsyncSession,
+    reader: User,
+    concept: EntityConcept,
+    *,
+    offset: int = 0,
+    limit: int = 25,
+    source_type: str | None = None,
+    min_confidence: float | None = None,
 ) -> tuple[list[GlossaryMentionOut], int]:
-    """The mentions of *concept* in sources *reader* may see, best confidence first, and their total."""
+    """The mentions of *concept* in sources *reader* may see, best confidence first, and their total.
+
+    *source_type* (``issue`` or ``wiki_page``) keeps one kind of source;
+    *min_confidence* leaves out the suggestions below it (the glossary pages
+    pass the project's threshold, so their rows add up to ``mention_count``).
+    """
     from specivo.services.entity_link_concepts import visible_mention_ids
     from specivo.services.entity_link_nodes import HubReader
-    from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, item_type
 
     ids = await visible_mention_ids(HubReader(session, reader), concept)
     if ids is None:
         return [], 0
-    visible = ids.subquery()
-    total = int(await session.scalar(select(func.count()).select_from(visible)) or 0)
+    picked = _narrowed(ids, source_type, min_confidence)
+    total = int(await session.scalar(select(func.count()).select_from(picked)) or 0)
     rows = list(
         (
             await session.execute(
                 select(ConceptMention)
-                .where(ConceptMention.id.in_(select(visible.c.id)))
+                .where(ConceptMention.id.in_(select(picked.c.id)))
                 .order_by(ConceptMention.confidence.desc(), ConceptMention.id)
                 .offset(offset)
                 .limit(limit)
             )
         ).scalars()
     )
-    nodes: dict[Any, Any] = {}
-    for node_type, column in ((ISSUE, "source_issue_id"), (WIKI_PAGE, "source_wiki_page_id")):
-        wanted = {getattr(m, column) for m in rows if getattr(m, column) is not None}
-        if wanted:
-            nodes.update(await item_type(node_type).describe(session, wanted))
+    nodes = await _sources(session, rows)
     shapes = await link_provenance.shapes_for(session, reader, rows)
     out: list[GlossaryMentionOut] = []
     for mention, shape in zip(rows, shapes, strict=True):

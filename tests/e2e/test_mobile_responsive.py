@@ -943,3 +943,70 @@ class TestResponsiveMeetingSeries:
             ".sp-meeting-form .form-input:visible, .sp-meeting-form .sp-btn, .sp-weekday-btn",
             viewport_size["width"],
         )
+
+
+class TestResponsiveGlossary:
+    """The glossary list and a concept's page (long names, many aliases, a long excerpt) fit every viewport."""
+
+    LONG_NAME = "Single sign-on through the regional identity provider for every partner portal"
+    ALIASES = ["SSO", "single sign-on", "OIDC login", "federated login through the partner identity gateway"]
+    PASSAGE = "…" + "the partner portal asks for the identity provider again after every redirect " * 2 + "…"
+
+    @pytest.fixture(autouse=True)
+    def _concept(self, api_client, responsive_project: str) -> None:
+        import asyncio
+        import os
+        from concurrent.futures import ThreadPoolExecutor
+
+        import asyncpg
+
+        base = f"/api/v1/projects/{responsive_project}/glossary/"
+        listed = api_client.get(base, params={"q": "regional identity"}).json()
+        if listed["items"]:
+            self.concept_id = listed["items"][0]["id"]
+            return
+        resp = api_client.post(base, json={"name": self.LONG_NAME, "kind": "feature", "aliases": self.ALIASES})
+        assert resp.status_code == 201, resp.text
+        self.concept_id = resp.json()["id"]
+        issue_id = api_client.get(f"/api/v1/projects/{responsive_project}/issues/").json()["items"][0]["id"]
+        url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
+
+        async def _mention() -> None:
+            conn = await asyncpg.connect(url)
+            try:
+                await conn.execute(
+                    "INSERT INTO concept_mentions (concept_id, source_issue_id, passage, span_start, span_end,"
+                    " confidence, origin) VALUES ($1, $2, $3, 0, 3, 1.0, 'rule')",
+                    self.concept_id,
+                    issue_id,
+                    self.PASSAGE,
+                )
+            finally:
+                await conn.close()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(asyncio.run, _mention()).result()
+
+    def test_list_fits(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/glossary/")
+        expect(responsive_page.get_by_test_id("glossary-row").first).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Glossary list has horizontal overflow"
+        _buttons_within_viewport(
+            responsive_page,
+            ".page-header-actions .sp-btn, .sp-glossary-filters .filter-input, .sp-glossary-filters .filter-select,"
+            " .sp-glossary-filters .sp-btn, .sp-glossary-entry",
+            viewport_size["width"],
+        )
+
+    def test_concept_page_fits(self, responsive_page: Page, viewport_size: dict):
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/glossary/{self.concept_id}/")
+        expect(responsive_page.get_by_test_id("glossary-mention").first).to_be_visible()
+        responsive_page.get_by_test_id("glossary-edit-toggle").click()
+        expect(responsive_page.get_by_test_id("glossary-edit-form")).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "Glossary concept page has horizontal overflow"
+        _buttons_within_viewport(
+            responsive_page,
+            ".sp-glossary-head-actions .sp-btn, .sp-glossary-chip, .sp-glossary-alias-add .sp-btn,"
+            " .sp-glossary-alias-add .filter-input, .sp-glossary-edit .form-input, .sp-glossary-mention .sp-btn",
+            viewport_size["width"],
+        )

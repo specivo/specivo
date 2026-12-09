@@ -6,10 +6,13 @@
  * button with them. Focus would fall back to the
  * page. Instead it moves to the block's message ("Confirmed.", a refusal), marked
  * data-sp-swap-focus with tabindex="-1", which a screen reader then reads (the Context panel marks
- * the heading of the section "Show more" grew); without one, to the block itself.
+ * the heading of the section "Show more" grew); without one, to the block itself. The glossary's
+ * concept page does the same for its aliases (focus back on the alias field), its mentions
+ * (Reject), its merge panel and the concept itself (Promote, Merge).
  */
 
-const BLOCKS = '.sp-backlinks-block, .sp-suggestions, .sp-context-panel';
+const BLOCKS = '.sp-backlinks-block, .sp-suggestions, .sp-context-panel, '
+    + '.sp-glossary-aliases, .sp-glossary-mentions, .sp-glossary-merge, .sp-glossary-concept';
 
 export function initSwapFocus() {
     let scope = null;

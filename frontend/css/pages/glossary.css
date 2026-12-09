@@ -1,0 +1,203 @@
+/* Glossary pages (/projects/KEY/glossary/...): the list and a concept's page.
+
+   The list reads as the index of a printed dictionary: each letter stands in a gutter of its own,
+   in the accent colour, beside the entries that start with it; an entry is its name, its kind in
+   quiet type, the other names in a lighter run ("also SSO, single sign-on") and the mentions
+   counted at the right. A concept's page is one dictionary entry: kind, the name large, the
+   description at a reading measure, then the names it is found by as chips (the name itself
+   tinted), and the excerpts where it is mentioned, each set off by a rule. */
+
+.sp-glossary-lead {
+  max-width: 60ch; margin: var(--sp-space-xs) 0 0;
+  font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary);
+}
+.sp-glossary-filters { margin-bottom: var(--sp-space-xl); }
+.sp-glossary-search .filter-input { width: 16rem; max-width: 100%; }
+.sp-glossary-checks {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs) var(--sp-space-lg);
+  min-height: var(--sp-control-height);
+}
+.sp-glossary-check {
+  display: inline-flex; align-items: center; gap: var(--sp-space-sm);
+  font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); cursor: pointer;
+}
+
+/* ---- The index ---- */
+.sp-glossary-total { margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-glossary-letter {
+  display: grid; grid-template-columns: 3rem minmax(0, 1fr); gap: 0 var(--sp-space-lg);
+  padding-top: var(--sp-space-md); border-top: 1px solid var(--sp-border);
+}
+.sp-glossary-letter + .sp-glossary-letter { margin-top: var(--sp-space-lg); }
+.sp-glossary-letter-mark {
+  margin: 0; font-family: var(--sp-font-display); font-size: var(--sp-font-size-2xl); font-weight: 700;
+  line-height: 1; color: var(--sp-accent-strong); font-variant-numeric: lining-nums;
+}
+.sp-glossary-entries { list-style: none; margin: 0; padding: 0; }
+.sp-glossary-entry {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-space-xs) var(--sp-space-lg);
+  align-items: baseline; padding: 0 0 var(--sp-space-md);
+}
+.sp-glossary-entry + .sp-glossary-entry { padding-top: var(--sp-space-md); border-top: 1px dashed var(--sp-border); }
+.sp-glossary-entry-main { min-width: 0; }
+.sp-glossary-entry-name {
+  margin-right: var(--sp-space-sm); font-size: var(--sp-font-size-md); font-weight: 600;
+  color: var(--sp-text-primary); text-decoration: none; overflow-wrap: anywhere;
+}
+.sp-glossary-entry-name:hover { color: var(--sp-text-link); text-decoration: underline; }
+.sp-glossary-entry-aliases {
+  margin: 2px 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); overflow-wrap: anywhere;
+}
+.sp-glossary-aka { margin-right: 4px; font-style: italic; color: var(--sp-text-muted); }
+.sp-glossary-more { margin-left: 4px; color: var(--sp-text-muted); }
+.sp-glossary-entry-count {
+  font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sp-glossary-entry-count[data-count="0"] { color: var(--sp-text-muted); }
+
+/* Kind, and the extracted and archived marks. */
+.sp-glossary-kind { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); font-style: italic; }
+.sp-glossary-mark {
+  display: inline-block; margin-left: var(--sp-space-xs); padding: 0 6px; border-radius: 999px;
+  border: 1px solid var(--sp-border-strong); font-size: var(--sp-font-size-xs); line-height: 1.6;
+  color: var(--sp-text-secondary); white-space: nowrap;
+}
+.sp-glossary-mark-extracted { border-style: dashed; border-color: var(--sp-info-border); color: var(--sp-info-text); background: var(--sp-info-subtle); }
+.sp-glossary-mark-archived { background: var(--sp-bg-page); }
+
+.sp-glossary-none { color: var(--sp-text-secondary); font-size: var(--sp-font-size-sm); }
+.sp-glossary-none p { margin: 0 0 var(--sp-space-xs); }
+.sp-glossary-empty {
+  max-width: 44rem; padding: var(--sp-space-xl); border: 1px dashed var(--sp-border-strong);
+  border-radius: var(--sp-border-radius-lg); background: var(--sp-bg-surface);
+}
+.sp-glossary-empty h2 { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-lg); }
+.sp-glossary-empty p { margin: 0 0 var(--sp-space-md); line-height: 1.6; color: var(--sp-text-secondary); }
+
+/* ---- Forms ---- */
+.sp-glossary-form { max-width: 40rem; }
+.sp-glossary-form.card { padding: var(--sp-space-xl); }
+.sp-glossary-form-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); align-items: center; }
+.sp-glossary-next { margin: 0 0 var(--sp-space-lg); }
+.sp-glossary-description-input { min-height: 6rem; resize: vertical; }
+
+/* ---- A concept ---- */
+.sp-glossary-flash:focus { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
+.sp-glossary-head {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
+  gap: var(--sp-space-md) var(--sp-space-xl); margin-bottom: var(--sp-space-lg);
+}
+.sp-glossary-head-main { min-width: 0; flex: 1 1 20rem; }
+.sp-glossary-head-meta { margin: 0 0 var(--sp-space-xs); }
+.sp-glossary-head-meta .sp-glossary-kind { font-size: var(--sp-font-size-sm); }
+.sp-glossary-title {
+  margin: 0; font-family: var(--sp-font-display); font-size: var(--sp-font-size-2xl);
+  font-weight: var(--sp-title-weight); line-height: 1.15; overflow-wrap: anywhere;
+}
+.sp-glossary-provenance { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); max-width: 60ch; }
+.sp-glossary-head-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); }
+.sp-glossary-head-actions form { margin: 0; }
+
+.sp-glossary-description {
+  max-width: 65ch; margin: 0 0 var(--sp-space-lg); white-space: pre-line; line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.sp-glossary-description-none { color: var(--sp-text-muted); font-style: italic; white-space: normal; }
+
+.sp-glossary-edit { margin-bottom: var(--sp-space-xl); }
+.sp-glossary-edit > summary { list-style: none; display: inline-flex; cursor: pointer; }
+.sp-glossary-edit > summary::-webkit-details-marker { display: none; }
+.sp-glossary-edit[open] > summary { margin-bottom: var(--sp-space-lg); }
+
+.sp-glossary-block { margin-top: var(--sp-space-2xl); }
+.sp-glossary-section-title {
+  display: flex; align-items: center; gap: var(--sp-space-sm); margin: 0 0 var(--sp-space-xs);
+  font-family: var(--sp-font-display); font-size: var(--sp-font-size-lg); font-weight: 600;
+}
+.sp-glossary-section-hint { max-width: 65ch; margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-glossary-pill {
+  display: inline-block; min-width: 1.6em; padding: 0 6px; border-radius: 999px;
+  background: var(--sp-bg-page); border: 1px solid var(--sp-border); color: var(--sp-text-secondary);
+  font-family: var(--sp-font-body); font-size: var(--sp-font-size-xs); font-weight: 500; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.sp-glossary-message { margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); }
+.sp-glossary-message-done { color: var(--sp-success-text); }
+.sp-glossary-message-error { color: var(--sp-danger-text); }
+.sp-glossary-message:focus { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
+
+/* The names it is found by. */
+.sp-glossary-chips { display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); margin: 0 0 var(--sp-space-lg); padding: 0; list-style: none; }
+.sp-glossary-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 2rem;
+  padding: 2px 4px 2px 12px; border: 1px solid var(--sp-border-strong); border-radius: 999px;
+  background: var(--sp-bg-surface); font-size: var(--sp-font-size-sm);
+}
+.sp-glossary-chip-name { padding-right: 12px; border-color: var(--sp-accent); background: var(--sp-accent-muted); font-weight: 600; }
+.sp-glossary-chip-text { min-width: 0; overflow-wrap: anywhere; }
+.sp-glossary-chip-case {
+  padding: 0 4px; border-radius: 4px; background: var(--sp-bg-page); color: var(--sp-text-secondary);
+  font-size: var(--sp-font-size-xs); font-weight: 600;
+}
+.sp-glossary-chip-role { font-size: var(--sp-font-size-xs); font-weight: 400; font-style: italic; color: var(--sp-text-secondary); }
+.sp-glossary-chip:not(:has(form)) { padding-right: 12px; }
+.sp-glossary-chip-form { display: inline-flex; margin: 0; }
+.sp-glossary-chip-remove {
+  display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem;
+  padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--sp-text-secondary); cursor: pointer;
+}
+.sp-glossary-chip-remove svg { width: 14px; height: 14px; }
+.sp-glossary-chip-remove:hover { background: var(--sp-danger-subtle); color: var(--sp-danger-text); }
+.sp-glossary-chip-remove:focus-visible { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
+
+.sp-glossary-alias-add { max-width: 48rem; }
+.sp-glossary-alias-field { flex: 1 1 16rem; }
+.sp-glossary-alias-field .filter-input { width: 100%; }
+.sp-glossary-alias-case { min-height: var(--sp-control-height); }
+.sp-glossary-count { min-height: 1.5em; margin: var(--sp-space-sm) 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-glossary-count-error { color: var(--sp-danger-text); }
+
+/* Merging an extracted concept. */
+.sp-glossary-merge-field { flex: 1 1 18rem; max-width: 28rem; }
+.sp-glossary-merge-field .sp-filter-combo, .sp-glossary-merge-field .sp-filter-combo-input { width: 100%; }
+.sp-glossary-merge-slot:empty { display: none; }
+.sp-glossary-merge-slot { margin-top: var(--sp-space-md); }
+.sp-glossary-merge-confirm {
+  max-width: 48rem; padding: var(--sp-space-lg); border: 1px solid var(--sp-warning-border);
+  border-radius: var(--sp-border-radius-lg); background: var(--sp-warning-subtle);
+}
+.sp-glossary-merge-question { margin: 0 0 var(--sp-space-md); line-height: 1.6; overflow-wrap: anywhere; }
+.sp-glossary-merge-question strong { display: block; }
+
+/* Where it is mentioned. */
+.sp-glossary-mention-group + .sp-glossary-mention-group { margin-top: var(--sp-space-xl); }
+.sp-glossary-group-title {
+  display: flex; align-items: center; gap: var(--sp-space-sm); margin: 0 0 var(--sp-space-sm);
+  font-size: var(--sp-font-size-md); font-weight: 600;
+}
+.sp-glossary-mention-list { list-style: none; margin: 0; padding: 0; max-width: 56rem; }
+.sp-glossary-mention { padding: var(--sp-space-md) 0; border-top: 1px solid var(--sp-border); }
+.sp-glossary-mention-link { display: inline-flex; flex-wrap: wrap; gap: 0 var(--sp-space-sm); align-items: baseline; text-decoration: none; overflow-wrap: anywhere; }
+.sp-glossary-mention-link:hover .sp-glossary-mention-title { text-decoration: underline; }
+.sp-glossary-mention-ref { font-size: var(--sp-font-size-sm); color: var(--sp-text-link); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sp-glossary-mention-title { color: var(--sp-text-primary); font-weight: 500; }
+.sp-glossary-excerpt {
+  margin: var(--sp-space-xs) 0 0; padding-left: var(--sp-space-md); border-left: 3px solid var(--sp-accent-muted);
+  font-size: var(--sp-font-size-sm); line-height: 1.55; color: var(--sp-text-secondary); overflow-wrap: anywhere;
+}
+.sp-glossary-mention-foot {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs) var(--sp-space-md);
+  margin-top: var(--sp-space-sm); font-size: var(--sp-font-size-xs); color: var(--sp-text-muted);
+}
+.sp-glossary-reject { margin: 0 0 0 auto; }
+.sp-glossary-more-row { padding: var(--sp-space-md) 0; border-top: 1px solid var(--sp-border); }
+
+@media (max-width: 640px) {
+  .sp-glossary-letter { grid-template-columns: minmax(0, 1fr); }
+  .sp-glossary-letter-mark { margin-bottom: var(--sp-space-sm); font-size: var(--sp-font-size-xl); }
+  .sp-glossary-search .filter-input { width: 100%; }
+  .sp-glossary-title { font-size: var(--sp-font-size-xl); }
+  .sp-glossary-reject { margin-left: 0; }
+  .sp-glossary-head-actions, .sp-glossary-head-actions form, .sp-glossary-head-actions .sp-btn { width: 100%; }
+}

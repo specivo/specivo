@@ -22,6 +22,8 @@ from specivo.web.pages.calendar_feeds import router as calendar_feed_pages
 from specivo.web.pages.connected_accounts import router as connected_account_pages
 from specivo.web.pages.dashboard import router as dashboard_pages
 from specivo.web.pages.email_change import router as email_change_pages
+from specivo.web.pages.glossary import router as glossary_pages
+from specivo.web.pages.glossary_actions import router as glossary_action_pages
 from specivo.web.pages.hermes_receivers import router as hermes_receiver_pages
 from specivo.web.pages.issue_agents import router as issue_agent_pages
 from specivo.web.pages.issues import router as issue_pages
@@ -73,6 +75,8 @@ web_router.include_router(issue_agent_pages)
 web_router.include_router(agent_session_pages)
 web_router.include_router(project_pages)
 web_router.include_router(wiki_pages)
+web_router.include_router(glossary_pages)
+web_router.include_router(glossary_action_pages)
 web_router.include_router(issue_pages)
 web_router.include_router(issue_short_pages)
 web_router.include_router(issue_partials)
