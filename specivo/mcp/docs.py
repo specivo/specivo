@@ -284,6 +284,13 @@ Agents get no push: ask when you start or resume a session.
 ### Connecting issues and pages (the link graph)
 - Issue to issue: add a relation with `specivo_add_relation` (`blocks`, `relates`, `duplicates`, ...)
   or a parent with `parent_ref`. These are typed, so prefer them to mentioning the other issue in text.
+- Issue to page, or page to page: add a typed link with
+  `specivo_link(op="add", ref, other_ref, link_type)`, read `ref <link_type> other_ref`:
+  `documents` (the page describes the issue: `ref="wiki:ACME/<slug>", other_ref="ACME-12"`),
+  `implements` (the issue builds what the page specifies), `decided_in`, `supersedes` or `see_also`.
+  It shows from both ends as kind `typed_link`. A pair already linked answers "Already linked";
+  `op="remove"` with `edge="link:12"` (or `ref` and `other_ref`) takes it away. Needs `edit_issues`
+  on an issue `ref`, `manage_wiki` on a page `ref`.
 - In prose, write `ACME-42` or `[[Page title]]` only where the text naturally refers to that issue or
   page. Another project's wiki page is `[[KEY:Page title]]` (or `[[KEY:Page title|label]]`; `KEY` is
   a project key, an old key of a renamed project works too); a bare `wiki:KEY/slug` in text links the

@@ -228,3 +228,30 @@ class LinkReviewOut(BaseModel):
     edge: str
     changed: bool = Field(description="False when the link was already in that state")
     provenance: LinkProvenanceOut
+
+
+class TypedLinkIn(BaseModel):
+    """A typed link to add between an issue and a wiki page, or two pages."""
+
+    source: str = Field(
+        min_length=1,
+        max_length=300,
+        description="The issue (ACME-12) or wiki page (wiki:ACME/slug) the link goes from; permission is checked here",
+    )
+    target: str = Field(min_length=1, max_length=300, description="The other end: an issue or wiki page ref")
+    link_type: str = Field(
+        min_length=1,
+        max_length=20,
+        description="documents, implements, decided_in, supersedes or see_also, read 'source <type> target'",
+    )
+
+
+class TypedLinkOut(BaseModel):
+    """A typed link as stored, with its provenance."""
+
+    id: str = Field(description="The edge id, e.g. link:12 (DELETE /api/v1/links/{id}/ takes it)")
+    source: str
+    target: str
+    kind: str = Field(default="typed_link")
+    link_type: str
+    provenance: LinkProvenanceOut

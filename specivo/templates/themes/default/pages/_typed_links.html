@@ -1,0 +1,77 @@
+{# Typed links of an item, part of the Links block (_backlinks.html): documents, implements,
+   decided in, supersedes, see also, both ways. Each row reads "this item <type> other" or
+   "other <type> this item"; Remove shows where the reader may edit the link's source. The
+   "Add link" form posts to specivo.web.partials.typed_links and the whole block comes back.
+   The target field is a free-text combobox: a ref typed by hand (ACME-12, wiki:ACME/slug) works. #}
+{% from "components/filter_combobox.html" import issue_combobox %}
+{% set type_names = {
+  "documents": _("documents"),
+  "implements": _("implements"),
+  "decided_in": _("decided in"),
+  "supersedes": _("supersedes"),
+  "see_also": _("see also"),
+} %}
+{% if typed or can_add_link %}
+<section class="sp-backlinks-group sp-typed-links" data-testid="typed-links" aria-labelledby="sp-typed-links-heading-{{ root_ref | replace(':', '-') | replace('/', '-') }}">
+  <h4 class="sp-backlinks-heading" id="sp-typed-links-heading-{{ root_ref | replace(':', '-') | replace('/', '-') }}">{% trans %}Typed links{% endtrans %} <span class="sp-backlinks-count">{{ typed | length }}</span></h4>
+  {% if typed %}
+  <ul class="sp-backlinks-list">
+    {% for row in typed %}
+    {% set type_name = type_names.get(row.link_type, row.link_type) %}
+    <li class="sp-backlinks-row sp-typed-link-row" data-edge="{{ row.edge }}" data-testid="typed-link-row">
+      {% if row.outgoing %}
+      <span class="sp-typed-link-type">{{ type_name }}</span>
+      <a class="sp-backlinks-ref" href="{{ row.url | prefixed }}">{{ row.ref }}</a>
+      <span class="sp-backlinks-title">{{ row.title }}</span>
+      {% else %}
+      <a class="sp-backlinks-ref" href="{{ row.url | prefixed }}">{{ row.ref }}</a>
+      <span class="sp-backlinks-title">{{ row.title }}</span>
+      <span class="sp-typed-link-type">{{ type_name }} {% trans %}this item{% endtrans %}</span>
+      {% endif %}
+      {% if row.status %}<span class="badge-status sp-backlinks-status">{{ row.status }}</span>{% endif %}
+      {% if row.origin %}<span class="sp-backlinks-origin" data-testid="link-origin">{{ row.origin }}</span>{% endif %}
+      {% if row.can_remove %}
+      <form class="sp-backlinks-review"
+            hx-post="{{ base }}/partials/links/typed/"
+            hx-target="closest .sp-backlinks-block"
+            hx-swap="outerHTML">
+        <input type="hidden" name="ref" value="{{ root_ref }}">
+        <input type="hidden" name="op" value="remove">
+        <input type="hidden" name="edge" value="{{ row.edge }}">
+        <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="typed-link-remove"
+                aria-label="{{ _('Remove the link %(type)s %(ref)s') | format(type=type_name, ref=row.ref) }}">{% trans %}Remove{% endtrans %}</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if can_add_link %}
+  {% set field_id = "sp-typed-link-target-" ~ (root_ref | replace(':', '-') | replace('/', '-')) %}
+  {% set type_id = "sp-typed-link-type-" ~ (root_ref | replace(':', '-') | replace('/', '-')) %}
+  <form class="sp-form-row sp-typed-link-form" data-testid="typed-link-form"
+        hx-post="{{ base }}/partials/links/typed/"
+        hx-target="closest .sp-backlinks-block"
+        hx-swap="outerHTML">
+    <input type="hidden" name="ref" value="{{ root_ref }}">
+    <input type="hidden" name="op" value="add">
+    <div class="sp-form-field sp-typed-link-target">
+      <label class="filter-label" for="{{ field_id }}">{% trans %}Link to{% endtrans %}</label>
+      {{ issue_combobox("other_ref", field_id, _("Issues and wiki pages"), _("Issue key, page title or wiki:KEY/slug"), base ~ targets_url, testid="typed-link-target", maxlength=300, required=true) }}
+    </div>
+    <div class="sp-form-field">
+      <label class="filter-label" for="{{ type_id }}">{% trans %}Type{% endtrans %}</label>
+      <select id="{{ type_id }}" name="link_type" class="filter-select" data-testid="typed-link-type">
+        {% for choice in link_types %}
+        <option value="{{ choice.value }}"{% if choice.value == "documents" %} selected{% endif %}>{{ choice.label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="typed-link-add">{% trans %}Add link{% endtrans %}</button>
+  </form>
+  {% endif %}
+  {% if typed_truncated %}
+  <div class="sp-backlinks-more">{% trans %}More links exist than are shown here.{% endtrans %}</div>
+  {% endif %}
+</section>
+{% endif %}

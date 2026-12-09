@@ -46,6 +46,7 @@ from specivo.web.partials.links import router as link_partials
 from specivo.web.partials.meetings import router as meeting_partials
 from specivo.web.partials.notifications import router as notification_partials
 from specivo.web.partials.scheduling import router as scheduling_partials
+from specivo.web.partials.typed_links import router as typed_link_partials
 
 web_router = APIRouter(include_in_schema=False)
 
@@ -76,6 +77,7 @@ web_router.include_router(issue_pages)
 web_router.include_router(issue_short_pages)
 web_router.include_router(issue_partials)
 web_router.include_router(link_partials)
+web_router.include_router(typed_link_partials)
 web_router.include_router(context_partials)
 web_router.include_router(dashboard_partials)
 web_router.include_router(notification_partials)

@@ -106,6 +106,7 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_get_links",
         "specivo_context_pack",
         "specivo_link_suggestion",
+        "specivo_link",
         "specivo_resolve_refs",
         # Metadata and tags on issues and pages, and the lists their arguments name
         "specivo_metadata",

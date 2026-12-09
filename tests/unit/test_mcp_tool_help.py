@@ -32,6 +32,7 @@ from specivo.mcp.tool_help import (
     tool_listing_var,
 )
 from specivo.mcp.tools.agent_sessions import AGENT_SESSION_OPS
+from specivo.mcp.tools.links import LINK_OPS
 from specivo.mcp.tools.meeting_transcripts import SPEAKER_OPS
 from specivo.mcp.tools.notifications import NOTIFICATION_OPS
 from specivo.mcp.tools.time_tracking import _TIMER_OPS
@@ -202,6 +203,7 @@ def _literal(tool: str, param: str) -> set[str]:
         ("specivo_notifications", "op", NOTIFICATION_OPS),
         ("specivo_notifications", "state", STATES),
         ("specivo_link_suggestion", "op", LINK_SUGGESTION_OPS),
+        ("specivo_link", "op", LINK_OPS),
         ("specivo_add_relation", "relation_type", VALID_RELATION_TYPES),
         ("specivo_ai_usage", "op", AI_USAGE_OPS),
         ("specivo_ai_subscriptions", "op", AI_SUBSCRIPTION_OPS),

@@ -271,6 +271,31 @@ async def _suggest(db: AsyncSession, cast: Cast, first: Issue | WikiPage, second
 
 
 class TestAcceptedSuggestions:
+    async def test_a_hand_link_closes_the_suggestion_and_a_later_one_is_link_exists(self, db_session, cast):
+        from specivo.core.exceptions import ValidationError
+        from specivo.services.typed_link_service import LinkExistsError, add_typed_link
+
+        handbook = await page(db_session, cast.world, cast.world.home, "Pairing handbook")
+        suggestion = await _suggest(db_session, cast, cast.a, handbook)
+        page_end, issue_end = ("wiki_page", handbook.id), ("issue", cast.a.id)
+        with acting_principal.signed_in(cast.alex.id):
+            await add_typed_link(db_session, cast.alex, page_end, issue_end, "documents")
+            await db_session.commit()
+            await db_session.refresh(suggestion)
+            assert suggestion.status == "accepted"
+            with pytest.raises(ValidationError, match="already accepted"):
+                await decide(db_session, cast.alex, "accept", page_end, issue_end, link_type="see_also")
+            await db_session.rollback()
+            # An open suggestion for a pair already linked by hand is refused as link_exists.
+            for row in (cast.alex, suggestion):
+                await db_session.refresh(row)
+            suggestion.status = "suggested"
+            await db_session.commit()
+            with pytest.raises(LinkExistsError) as exc:
+                await decide(db_session, cast.alex, "accept", page_end, issue_end, link_type="see_also")
+        assert exc.value.code == "link_exists"
+        assert exc.value.link_type == "documents"
+
     async def test_a_relation_accepted_in_the_browser_is_confirmed_by_the_person(self, db_session, cast):
         await _suggest(db_session, cast, cast.a, cast.b)
         with acting_principal.signed_in(cast.alex.id):

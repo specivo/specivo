@@ -19,7 +19,7 @@ from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.services.entity_link_model import LinkGraph
-from specivo.services.entity_link_service import STORED_LINK_KINDS, EntityLinkService, resolve_root
+from specivo.services.entity_link_service import EntityLinkService, resolve_root
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, wiki_ref
 from specivo.web.deps import get_current_user_optional, get_templates, login_redirect
 
@@ -102,19 +102,23 @@ def concept_rows(graph: LinkGraph, *, can_review: bool) -> list[dict[str, Any]]:
     return rows
 
 
-async def _render(
+async def render_links_block(
     request: Request, db: AsyncSession, user: User, ref: str, *, error: str | None = None, done: str | None = None
 ) -> Response:
+    """The Links block of the issue or page *ref*: text backlinks, typed links (with Add and Remove), concepts."""
     from specivo.core.i18n import gettext as _
     from specivo.services.entity_link_concepts import KIND_MENTIONS
+    from specivo.services.entity_link_service import TEXT_LINK_KINDS
     from specivo.services.link_review import can_review_mentions
+    from specivo.web.partials.typed_links import typed_rows
 
     root = await _item_root(db, user, ref)
     if root is None:
         return HTMLResponse("<p>Not found</p>", status_code=404)
 
+    # Typed links have a section of their own (both ways, with Remove), so only text links are grouped here.
     graph = await _service.get_links(
-        db, user, root, direction="in", kinds=STORED_LINK_KINDS, limit=ENTITY_LINKS_MAX_LIMIT
+        db, user, root, direction="in", kinds=TEXT_LINK_KINDS, limit=ENTITY_LINKS_MAX_LIMIT
     )
     groups = group_backlinks(graph)
     mentions = await _service.get_links(
@@ -137,6 +141,7 @@ async def _render(
             "empty_text": empty_text,
             "error": error,
             "done": done,
+            **await typed_rows(db, user, root),
         },
     )
 
@@ -145,7 +150,7 @@ async def _signed_in_render(request: Request, db: AsyncSession, ref: str) -> Res
     user_obj = await get_current_user_optional(request, db)
     if not user_obj:
         return login_redirect(request)
-    return await _render(request, db, cast("User", user_obj), ref)
+    return await render_links_block(request, db, cast("User", user_obj), ref)
 
 
 @router.get("/issues/{issue_ref}/mentions/", response_class=HTMLResponse)
@@ -185,9 +190,9 @@ async def review_link_partial(request: Request, db: AsyncSession = DB_SESSION) -
         return HTMLResponse("<p>Bad request</p>", status_code=400)
     error = await _try_review(db, user, op, edge)
     if error is not None:
-        return await _render(request, db, user, ref, error=error)
+        return await render_links_block(request, db, user, ref, error=error)
     done = _("Confirmed.") if op == OP_CONFIRM else _("Rejected. It will not be suggested again.")
-    return await _render(request, db, user, ref, done=done)
+    return await render_links_block(request, db, user, ref, done=done)
 
 
 async def _try_review(db: AsyncSession, user: User, op: str, edge: str) -> str | None:

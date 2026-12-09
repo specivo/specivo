@@ -12,6 +12,10 @@ GRAPH_TOOL_SUMMARIES: dict[str, str] = {
     "specivo_link_suggestion": (
         "Accept (as a relation or a typed link) or dismiss a suggested link between two issues or wiki pages"
     ),
+    "specivo_link": (
+        "Add or remove a typed link (documents, implements, decided_in, supersedes, see_also) between an issue "
+        "and a wiki page or two pages, without a suggestion; confirm or reject a rule's or model's edge"
+    ),
     "specivo_context_pack": (
         "Call before coding: what to read for an issue, page or decision (specs, decisions, issues, glossary, "
         "people), ranked, with why and excerpts, cut to a token budget"

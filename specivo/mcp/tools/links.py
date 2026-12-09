@@ -306,3 +306,101 @@ async def _resolve_refs(session: AsyncSession, user: User, refs: list[str], sinc
     if when is not None:
         out["since"] = when.isoformat()
     return json.dumps(one_line_strings(out), ensure_ascii=False, indent=1)
+
+
+#: The ops of ``specivo_link``.
+LINK_OPS = ("add", "remove", "confirm", "reject")
+
+
+async def _link_end(session: AsyncSession, user: User, ref: str | None, name: str) -> tuple[str, int]:
+    """The issue or page *ref* names if *user* may see it; else an error that never names it."""
+    from specivo.core.exceptions import NotFoundError, PermissionDeniedError
+    from specivo.services.entity_link_service import resolve_root
+    from specivo.services.typed_link_service import not_found
+
+    if not ref:
+        raise ValidationError(f"{name} is required", field=name)
+    try:
+        return await resolve_root(session, user, ref)
+    except NotFoundError, PermissionDeniedError, ValueError:
+        raise not_found() from None
+
+
+async def _link(
+    session: AsyncSession,
+    user: User,
+    op: str,
+    ref: str | None = None,
+    other_ref: str | None = None,
+    link_type: str | None = None,
+    edge: str | None = None,
+) -> str:
+    """Add, remove, confirm or reject a typed link (``specivo_link``); one line saying what happened."""
+    if op == "add":
+        return await _link_add(session, user, ref, other_ref, link_type)
+    if op == "remove":
+        return await _link_remove(session, user, ref, other_ref, edge)
+    if op in ("confirm", "reject"):
+        return await _link_review(session, user, op, edge)
+    raise ValidationError(f"op must be one of: {', '.join(LINK_OPS)}", field="op")
+
+
+async def _link_add(
+    session: AsyncSession, user: User, ref: str | None, other_ref: str | None, link_type: str | None
+) -> str:
+    from specivo.services.typed_link_service import LinkExistsError, add_typed_link, audit_details
+
+    if not link_type:
+        from specivo.models.entity_link import TYPED_LINK_TYPES
+
+        raise ValidationError(f"link_type is required: one of {', '.join(TYPED_LINK_TYPES)}", field="link_type")
+    source = await _link_end(session, user, ref, "ref")
+    target = await _link_end(session, user, other_ref, "other_ref")
+    savepoint = await session.begin_nested()
+    try:
+        added = await add_typed_link(session, user, source, target, link_type)
+    except LinkExistsError as exc:
+        await savepoint.rollback()
+        return f"Already linked as {exc.link_type} (link:{exc.link_id}); nothing changed."
+    await savepoint.commit()
+    await _log_tool(
+        session, user, AuditEvent.TYPED_LINK_ADDED, "link", audit_details(added), project_id=added.project_id
+    )
+    return one_line(f"Linked: {added.source_ref} {added.link_type} {added.target_ref} ({added.edge})")
+
+
+async def _link_remove(
+    session: AsyncSession, user: User, ref: str | None, other_ref: str | None, edge: str | None
+) -> str:
+    from specivo.core.exceptions import NotFoundError
+    from specivo.services.typed_link_service import audit_details, find_between, parse_link_id, remove_typed_link
+
+    if edge:
+        link_id = parse_link_id(edge)
+        if link_id is None:
+            raise NotFoundError("Link not found: edge is a typed link id such as link:12")
+    else:
+        source = await _link_end(session, user, ref, "ref")
+        target = await _link_end(session, user, other_ref, "other_ref")
+        link = await find_between(session, source, target)
+        if link is None:
+            return "No typed link between these items; nothing removed."
+        link_id = link.id
+    removed = await remove_typed_link(session, user, link_id)
+    await _log_tool(
+        session, user, AuditEvent.TYPED_LINK_REMOVED, "link", audit_details(removed), project_id=removed.project_id
+    )
+    return one_line(f"Removed: {removed.source_ref} {removed.link_type} {removed.target_ref} ({removed.edge})")
+
+
+async def _link_review(session: AsyncSession, user: User, op: str, edge: str | None) -> str:
+    from specivo.services.link_review import review
+
+    if not edge:
+        raise ValidationError(
+            "edge is required: the id of an edge from specivo_get_links, e.g. mention:31", field="edge"
+        )
+    done = await review(session, user, op, edge)
+    if not done.changed:
+        return f"{done.edge} was already {'confirmed' if op == 'confirm' else 'rejected'}; nothing changed."
+    return f"{'Confirmed' if op == 'confirm' else 'Rejected'} {done.edge}."

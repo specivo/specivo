@@ -87,6 +87,9 @@ _DESTRUCTIVE = (
     "specivo_delete_tag",
     "specivo_delete_recurring_pattern",
     "specivo_remove_relation",
+    # Ops add, remove, confirm, reject: a repeated add answers "already linked", a repeated remove finds
+    # nothing, confirming or rejecting again changes nothing; remove deletes a link.
+    "specivo_link",
     "specivo_complete_sprint",
     # Removes an untouched issue already generated for the skipped occurrence.
     "specivo_skip_recurrence_occurrence",

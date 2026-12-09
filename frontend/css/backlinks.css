@@ -43,6 +43,13 @@
 .sp-backlinks-review { display: flex; gap: var(--sp-space-xs); margin: 0; }
 .sp-backlinks-score { color: var(--sp-text-secondary); }
 [data-sp-swap-focus]:focus { outline: var(--sp-focus-ring); outline-offset: 2px; }
+/* Typed links (documents, implements, ...) both ways, and the "Add link" form under them. */
+.sp-typed-links { margin-bottom: var(--sp-space-md); }
+.sp-typed-link-type { font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-muted); white-space: nowrap; }
+.sp-typed-link-form { margin-top: var(--sp-space-sm); }
+.sp-typed-link-target { flex: 1 1 16rem; min-width: 0; }
+.sp-typed-link-target .sp-filter-combo,
+.sp-typed-link-target .sp-filter-combo-input { width: 100%; }
 .sp-backlinks-empty,
 .sp-backlinks-more { padding: var(--sp-space-md); color: var(--sp-text-muted); font-size: var(--sp-font-size-sm); text-align: center; }
 
