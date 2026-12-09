@@ -319,8 +319,8 @@ async def specivo_glossary(  # noqa: PLR0913 - one parameter per tool argument
     """Read and keep a project's glossary.
 
     A concept has a name and aliases ("Single sign-on": "SSO", "OIDC login");
-    a term belongs to one concept of the project (a clash names the concept
-    that holds it if you may see it, ``glossary_term_taken``). Limits: 2 to 200 characters a
+    a term belongs to one curated concept of the project (a clash is
+    ``glossary_term_taken``; an extracted concept holding it is taken over). Limits: 2 to 200 characters a
     term, 50 terms a concept, 2,000 active terms a project
     (``glossary_limit``). Curated concepts stay when concept extraction is off;
     extracted ones (``curated: false``) are listed only to readers who may

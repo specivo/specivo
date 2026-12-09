@@ -8,7 +8,10 @@
   most 2,000 active terms (422 ``glossary_limit``); nothing changes then.
 - Mentions move to the target. Where both had a mention of the same source,
   one row stays (one row per concept and source): a mention a person
-  reviewed (confirmed or rejected) first, then a rule's, then the surer one.
+  confirmed first, then one a person rejected, then a rule's, then the surer
+  one (``glossary_mentions``).
+- Both concepts are read again under the project's glossary lock, so a
+  concurrent merge or archive is seen (404 for a concept merged away).
 - Audited once, ``GLOSSARY_CONCEPT_MERGED`` on the merged concept, with
   ``into`` and how many terms and mentions moved.
 """
@@ -17,19 +20,20 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import update
 
 from specivo.core.exceptions import AppError
 from specivo.core.utils import utcnow
-from specivo.models.concept import ConceptMention, ConceptTerm, EntityConcept
-from specivo.models.provenance import ORIGIN_RULE
+from specivo.models.concept import ConceptTerm, EntityConcept
 from specivo.services import glossary_access
+from specivo.services.glossary_mentions import move_mentions
 from specivo.services.glossary_service import (
     CHANNEL_API,
     active_term_count,
     is_active,
     lock_project,
     log,
+    reload,
     terms_of,
 )
 from specivo.services.glossary_terms import (
@@ -52,32 +56,6 @@ def _refused(code: str, message: str) -> AppError:
     return AppError(code=code, message=message, status_code=422, field="into")
 
 
-def mention_rank(mention: ConceptMention) -> tuple[bool, bool, float, int]:
-    """Which of two mentions of one source a merge keeps: the higher rank."""
-    reviewed = mention.confirmed_at is not None or mention.rejected_at is not None
-    return reviewed, mention.origin == ORIGIN_RULE, mention.confidence, -mention.id
-
-
-async def _move_mentions(session: AsyncSession, source: EntityConcept, target: EntityConcept) -> int:
-    """Move *source*'s mentions to *target*, one row per source item; how many of *source*'s rows were kept."""
-    rows = await session.execute(select(ConceptMention).where(ConceptMention.concept_id.in_([source.id, target.id])))
-    by_item: dict[tuple[str, int], list[ConceptMention]] = {}
-    for mention in rows.scalars():
-        by_item.setdefault(mention.source, []).append(mention)
-    losers: list[int] = []
-    moved: list[int] = []
-    for mentions in by_item.values():
-        keep = max(mentions, key=mention_rank)
-        losers += [m.id for m in mentions if m is not keep]
-        if keep.concept_id == source.id:
-            moved.append(keep.id)
-    if losers:
-        await session.execute(delete(ConceptMention).where(ConceptMention.id.in_(losers)))
-    if moved:
-        await session.execute(update(ConceptMention).where(ConceptMention.id.in_(moved)).values(concept_id=target.id))
-    return len(moved)
-
-
 async def merge(
     session: AsyncSession,
     project: Project,
@@ -91,17 +69,19 @@ async def merge(
     await glossary_access.require_manage(session, actor, project)
     if source.id == into.id:
         raise _refused(CODE_MERGE_SELF, "A concept cannot be merged into itself")
+    await lock_project(session, project.id)
+    await reload(session, source)
+    await reload(session, into)
     if into.curated_at is None:
         raise _refused(CODE_NOT_CURATED, "Merge into a curated concept; promote it first")
     if into.archived_at is not None:
         raise _refused(CODE_ARCHIVED, "Restore the concept before you merge into it")
-    await lock_project(session, project.id)
     source_terms = await terms_of(session, source.id)
     target_count = len(await terms_of(session, into.id))
     check_concept_limit(target_count + len(source_terms))
     if not is_active(source):
         check_project_limit(await active_term_count(session, project.id), len(source_terms))
-    moved = await _move_mentions(session, source, into)
+    moved = await move_mentions(session, source, into)
     await session.execute(
         update(ConceptTerm).where(ConceptTerm.concept_id == source.id).values(concept_id=into.id, is_primary=False)
     )

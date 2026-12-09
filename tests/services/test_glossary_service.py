@@ -164,3 +164,26 @@ async def test_a_merge_keeps_the_reviewed_mention_over_a_surer_one(db_session, w
         )
     ).all()
     assert sorted(terms) == [("Login portal", False), ("SSO", False), ("Single sign-on", True)]
+
+
+async def test_a_confirmed_mention_outranks_a_rejected_one_and_a_rejection_outranks_a_guess():
+    from types import SimpleNamespace
+
+    from specivo.services.glossary_mentions import mention_rank
+
+    def mention(mid: int, *, confirmed: bool = False, rejected: bool = False, confidence: float = 0.5):
+        return SimpleNamespace(
+            id=mid,
+            confirmed_at=utcnow() if confirmed else None,
+            rejected_at=utcnow() if rejected else None,
+            origin="llm",
+            confidence=confidence,
+        )
+
+    confirmed, rejected, guess = (
+        mention(1, confirmed=True, confidence=0.1),
+        mention(2, rejected=True),
+        mention(3, confidence=0.99),
+    )
+    assert max([rejected, confirmed, guess], key=mention_rank) is confirmed
+    assert max([guess, rejected], key=mention_rank) is rejected

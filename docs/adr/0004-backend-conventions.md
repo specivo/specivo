@@ -654,8 +654,11 @@ acting principal), and a write needs `manage_glossary` (wiki module) plus `actin
 live in `concept_terms`: one primary term (the name, mirrored in `entity_concepts.normalized`) and aliases,
 normalised like an extracted name (`concept_extraction.normalize_name`); a normalised term belongs to one concept
 of the project (unique index), and writes take a per-project advisory lock, so a clash or a lost race is 422
-`glossary_term_taken`, never a 500; it names the holding concept only when the caller may see it (a hidden
-extracted concept gets the same generic answer as a lost race). Extraction resolves a found name through the terms first, gives each new
+`glossary_term_taken`, never a 500. Only a curated holder refuses a term (named when the caller may see it, else
+the generic answer of a lost race); an extracted concept holding it is taken over: its mentions move to the curated
+concept and it is deleted, so a hidden extracted concept never blocks a name nor shows it exists. Every write reads
+its concepts again under the lock (404 for one a concurrent merge removed); only curated concepts are archived.
+Extraction resolves a found name through the terms first, gives each new
 extracted concept its primary term, never drops a curated or archived concept, and leaves rule mentions alone.
 Reading follows the decision log's rule; a curated concept is shown to every reader of the project whatever
 `settings["concept_extraction"]` says, an extracted one only with extraction on and only to a reader who may see

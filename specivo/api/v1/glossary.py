@@ -15,7 +15,9 @@ only archived concepts; default: only the others).
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
@@ -41,6 +43,8 @@ router = APIRouter(tags=["glossary"])
 _glossary = GlossaryService()
 
 _BASE = "/projects/{project_key}/glossary"
+# A concept id fits int4; a larger number is a 422, not a database error.
+ConceptId = Annotated[int, Path(ge=1, le=2_147_483_647)]
 
 
 async def _found(db: AsyncSession, project_key: str, concept_id: int, user: User) -> tuple[Project, EntityConcept]:
@@ -88,7 +92,7 @@ async def create_glossary_concept(
 @router.get(f"{_BASE}/{{concept_id}}/", response_model=GlossaryConceptOut)
 async def get_glossary_concept(
     project_key: str,
-    concept_id: int,
+    concept_id: ConceptId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> GlossaryConceptOut:
@@ -100,7 +104,7 @@ async def get_glossary_concept(
 @router.patch(f"{_BASE}/{{concept_id}}/", response_model=GlossaryConceptOut)
 async def update_glossary_concept(
     project_key: str,
-    concept_id: int,
+    concept_id: ConceptId,
     data: GlossaryConceptUpdate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
@@ -114,7 +118,7 @@ async def update_glossary_concept(
 @router.delete(f"{_BASE}/{{concept_id}}/", status_code=status.HTTP_204_NO_CONTENT)
 async def archive_glossary_concept(
     project_key: str,
-    concept_id: int,
+    concept_id: ConceptId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> Response:
@@ -127,7 +131,7 @@ async def archive_glossary_concept(
 @router.post(f"{_BASE}/{{concept_id}}/restore/", response_model=GlossaryConceptOut)
 async def restore_glossary_concept(
     project_key: str,
-    concept_id: int,
+    concept_id: ConceptId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> GlossaryConceptOut:
@@ -140,7 +144,7 @@ async def restore_glossary_concept(
 @router.post(f"{_BASE}/{{concept_id}}/promote/", response_model=GlossaryConceptOut)
 async def promote_glossary_concept(
     project_key: str,
-    concept_id: int,
+    concept_id: ConceptId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> GlossaryConceptOut:
@@ -153,13 +157,14 @@ async def promote_glossary_concept(
 @router.post(f"{_BASE}/{{concept_id}}/merge/", response_model=GlossaryConceptOut)
 async def merge_glossary_concept(
     project_key: str,
-    concept_id: int,
+    concept_id: ConceptId,
     data: GlossaryMerge,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> GlossaryConceptOut:
     """Merge this concept into the curated concept ``into``; answers the concept that remains."""
     project, concept = await _found(db, project_key, concept_id, current_user)
+    await glossary_access.require_manage(db, current_user, project)
     into = await _glossary.get(db, current_user, project, data.into)
     into = await glossary_merge.merge(db, project, concept, into, current_user)
     return await _one(db, current_user, project, into)
@@ -168,7 +173,7 @@ async def merge_glossary_concept(
 @router.get(f"{_BASE}/{{concept_id}}/mentions/", response_model=PaginatedResponse[GlossaryMentionOut])
 async def list_glossary_mentions(
     project_key: str,
-    concept_id: int,
+    concept_id: ConceptId,
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),

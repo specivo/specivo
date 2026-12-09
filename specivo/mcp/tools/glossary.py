@@ -132,7 +132,8 @@ def format_concept(out: GlossaryConceptOut, zone: str, mentions: list[str]) -> s
 async def _resolve(ctx: _Ctx, value: str | None, name: str, op: str) -> EntityConcept:
     """The concept *value* names (an id, or a name or alias) that the caller may see; 404 otherwise."""
     text = str(_require(value, name, op)).strip().removeprefix("#")
-    concept_id = int(text) if text.isdigit() else await resolve_concept(ctx.session, ctx.project, text)
+    as_id = text.isascii() and text.isdecimal() and len(text) <= 9  # an id; a longer number is a term
+    concept_id = int(text) if as_id else await resolve_concept(ctx.session, ctx.project, text)
     if concept_id is None:
         raise glossary_access.concept_not_found()
     return await _glossary.get(ctx.session, ctx.user, ctx.project, concept_id)
@@ -216,6 +217,7 @@ async def _promote(ctx: _Ctx) -> str:
 
 async def _merge(ctx: _Ctx) -> str:
     source = await _resolve(ctx, ctx.call.concept, "concept", "merge")
+    await glossary_access.require_manage(ctx.session, ctx.user, ctx.project)
     into = await _resolve(ctx, ctx.call.into, "into", "merge")
     merged_id = source.id
     into = await glossary_merge.merge(ctx.session, ctx.project, source, into, ctx.user, channel=CHANNEL_MCP)

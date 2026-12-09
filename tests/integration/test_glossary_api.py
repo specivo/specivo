@@ -36,6 +36,11 @@ def _error(resp) -> dict:
     return resp.json()["errors"][0]
 
 
+async def _exists(db: AsyncSession, concept_id: int) -> bool:
+    """Whether the concept row is still there (read from the database, not the session's identity map)."""
+    return bool(await db.scalar(select(func.count()).where(EntityConcept.id == concept_id)))
+
+
 def _terms(body: dict) -> list[tuple[str, bool]]:
     return [(t["term"], t["primary"]) for t in body["terms"]]
 
@@ -363,27 +368,119 @@ async def test_an_agent_curates_for_its_person_and_is_refused_for_one_without_th
     assert rows[world.user("loner").id].details["autonomous"] is True
 
 
-async def test_a_clash_with_a_hidden_extracted_concept_does_not_name_it(
+async def test_a_curated_concept_takes_over_a_hidden_extracted_one_without_showing_it(
     client: AsyncClient, world: World, db_session: AsyncSession
 ):
-    """The holder of a term is named only to who may see it: a concept found only in a private issue stays unnamed."""
-    await extracted(db_session, world, "Vendor terms", "vendor terms", {"secret": 0.9})
+    """An extracted concept found only in a private issue never blocks a name nor shows it exists."""
+    hidden = await extracted(db_session, world, "Vendor terms", "vendor terms", {"secret": 0.9})
+    hidden_id = hidden.id
     await _extraction_on(db_session, world)
-    body = {"name": "Supplier contract", "aliases": ["VENDOR TERMS"]}
-
     # The recorder may not see the private issue, so not the concept found in it.
     assert (await call(client, world, "recorder", "GET", base(world), params={"q": "vendor"})).json()[
         "total_count"
     ] == 0
-    hidden = await call(client, world, "recorder", "POST", base(world), json=body)
-    assert hidden.status_code == 422, hidden.text
-    error = _error(hidden)
-    assert error["code"] == "glossary_term_taken"
-    assert "Vendor terms" not in hidden.text
-    assert "concept" not in error.get("details", {})
-    assert "already in use in this project's glossary" in error["message"]
 
-    # A clash with a concept the caller may see still names it.
-    await create(client, world, name="Audit log", aliases=[])
-    seen = await call(client, world, "recorder", "POST", base(world), json={"name": "audit LOG"})
-    assert _error(seen)["details"]["concept"] == "Audit log"
+    resp = await call(
+        client, world, "recorder", "POST", base(world), json={"name": "Supplier contract", "aliases": ["VENDOR TERMS"]}
+    )
+    assert resp.status_code == 201, resp.text
+    assert "Vendor terms" not in resp.text
+    body = resp.json()
+    assert body["mention_count"] == 0
+    # The hidden concept is gone; its mention now counts, for who may see the issue, under the curated one.
+    assert not await _exists(db_session, hidden_id)
+    seen = (await call(client, world, "manager", "GET", f"{base(world)}{body['id']}/")).json()
+    assert seen["mention_count"] == 1
+
+
+async def test_with_extraction_off_a_curated_name_takes_over_the_extracted_concept(
+    client: AsyncClient, world: World, db_session: AsyncSession
+):
+    """Extraction off hides extracted concepts from everyone; their names stay free for the glossary."""
+    old = await extracted(db_session, world, "SSO", "sso", {"open": 0.9})
+    old_id = old.id
+    sso = await create(client, world)
+    assert sso["mention_count"] == 1
+    assert not await _exists(db_session, old_id)
+
+    # An update takes over too: the rename lists the moved mentions among its changes.
+    other = await extracted(db_session, world, "Login portal", "login portal", {"open": 0.8})
+    other_id = other.id
+    resp = await call(
+        client, world, "recorder", "PATCH", f"{base(world)}{sso['id']}/", json={"add_aliases": ["login PORTAL"]}
+    )
+    assert resp.status_code == 200, resp.text
+    assert not await _exists(db_session, other_id)
+    audit = (
+        await db_session.execute(
+            only_own_audit_rows(
+                select(SecurityAuditLog).where(SecurityAuditLog.event_type == "glossary_concept_updated")
+            )
+        )
+    ).scalars()
+    assert [row.details["changed"] for row in audit] == [["aliases", "mentions"]]
+
+
+async def test_a_clash_on_the_name_points_at_the_name_field(client: AsyncClient, world: World):
+    await create(client, world)
+    resp = await call(client, world, "recorder", "POST", base(world), json={"name": "sso", "aliases": []})
+    assert _error(resp)["field"] == "name" and _error(resp)["details"]["concept"] == "Single sign-on"
+    resp = await call(client, world, "recorder", "POST", base(world), json={"name": "Login", "aliases": ["SSO"]})
+    assert _error(resp)["field"] == "aliases"
+
+
+async def test_only_a_curated_concept_is_archived(client: AsyncClient, world: World, db_session: AsyncSession):
+    train = await extracted(db_session, world, "Release train", "release train", {"open": 0.9})
+    await _extraction_on(db_session, world)
+    resp = await call(client, world, "recorder", "DELETE", f"{base(world)}{train.id}/")
+    assert resp.status_code == 422 and _error(resp)["code"] == "glossary_not_curated"
+    assert (await call(client, world, "reader", "GET", f"{base(world)}{train.id}/")).status_code == 200
+
+
+async def test_merge_refusals(client: AsyncClient, world: World, db_session: AsyncSession):
+    sso = await create(client, world)
+    audit = await create(client, world, name="Audit log", aliases=[])
+    secret = await extracted(db_session, world, "Vendor terms", "vendor terms", {"secret": 0.9})
+    train = await extracted(db_session, world, "Release train", "release train", {"open": 0.9})
+    secret_id, train_id = secret.id, train.id
+    await _extraction_on(db_session, world)
+    url = f"{base(world)}{sso['id']}/merge/"
+
+    # Reading but not curating: 403 whatever ``into`` names.
+    for into in (audit["id"], secret_id, 999_999):
+        assert (await call(client, world, "reader", "POST", url, json={"into": into})).status_code == 403
+    hidden = await call(client, world, "recorder", "POST", url, json={"into": secret_id})
+    assert hidden.status_code == 404 and "Vendor terms" not in hidden.text
+    extracted_into = await call(client, world, "recorder", "POST", url, json={"into": train_id})
+    assert extracted_into.status_code == 422 and _error(extracted_into)["code"] == "glossary_not_curated"
+    await call(client, world, "recorder", "DELETE", f"{base(world)}{audit['id']}/")
+    archived = await call(client, world, "recorder", "POST", url, json={"into": audit["id"]})
+    assert archived.status_code == 422 and _error(archived)["code"] == "glossary_archived"
+    too_big = await call(client, world, "recorder", "POST", url, json={"into": 2**40})
+    assert too_big.status_code == 422
+    assert (await call(client, world, "reader", "GET", f"{base(world)}{2**40}/")).status_code == 422
+
+
+async def test_a_merge_is_audited_with_ids_and_counts_only(client: AsyncClient, world: World, db_session):
+    sso = await create(client, world)
+    flow = await extracted(db_session, world, "Login flow", "login flow", {"open": 0.9})
+    flow_id = flow.id
+    await _extraction_on(db_session, world)
+    resp = await call(client, world, "recorder", "POST", f"{base(world)}{flow_id}/merge/", json={"into": sso["id"]})
+    assert resp.status_code == 200, resp.text
+    rows = (
+        (
+            await db_session.execute(
+                only_own_audit_rows(
+                    select(SecurityAuditLog).where(SecurityAuditLog.event_type == "glossary_concept_merged")
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1
+    details = rows[0].details
+    assert details["concept"] == flow_id and details["into"] == sso["id"]
+    assert details["terms"] == 1 and details["mentions"] == 1
+    assert "Login flow" not in str(details)

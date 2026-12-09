@@ -86,7 +86,7 @@ class GlossaryMerge(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    into: int = Field(gt=0)
+    into: int = Field(gt=0, le=2_147_483_647)
 
 
 class TermOut(BaseModel):

@@ -9,9 +9,11 @@ heading "3. Curated glossary"):
   working as before and are listed beside them (``curated=false``).
 - **Terms**: a concept has one primary term (its name) and aliases, each
   normalised like an extracted name (``glossary_terms``). A normalised term
-  belongs to one concept of the project: a clash is 422
-  ``glossary_term_taken`` naming the concept that holds it, also when two
-  writes race (the unique index decides; the second gets the 422, not a 500).
+  belongs to one concept of the project: a clash with a curated concept is
+  422 ``glossary_term_taken``, naming it when the caller may see it, also
+  when two writes race (the unique index decides; the second gets the 422,
+  not a 500). An extracted concept holding the term is taken over (its
+  mentions move, it is deleted): it never blocks a name nor shows it exists.
 - **Limits** (``glossary_terms``): 2 to 200 characters a term, 50 terms a
   concept, 2,000 terms over the project's active (curated, not archived)
   concepts; 422 ``glossary_limit``.
@@ -20,7 +22,9 @@ heading "3. Curated glossary"):
 - **Curation provenance**: who curated a concept, through which key and
   agent session, and for whom (``curated_*``, from ``provenance.stamp``).
 - **Serialised writes**: every write takes the project's glossary advisory
-  lock, so term checks and limits see the writes before them.
+  lock and reads its concepts again under it, so term checks, limits and
+  state checks see the writes before them (404 for a concept merged away).
+  Only curated concepts are archived.
 - **Audit**: ``GLOSSARY_CONCEPT_CREATED`` / ``UPDATED`` / ``ARCHIVED`` /
   ``MERGED`` / ``PROMOTED`` with the concept id, the changed field names, the
   channel and, through a key, the agent session and the person acted for;
@@ -34,8 +38,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import exists, func, or_, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, exists, func, or_, select, update
+from sqlalchemy.exc import IntegrityError, InvalidRequestError
+from sqlalchemy.orm.exc import ObjectDeletedError
 
 from specivo.core.exceptions import AppError
 from specivo.core.utils import utcnow
@@ -176,29 +181,91 @@ async def active_term_count(session: AsyncSession, project_id: int, *, exclude: 
 
 
 async def refuse_taken(
-    session: AsyncSession, project_id: int, terms: Sequence[TermInput], own: int | None, actor: User
+    session: AsyncSession,
+    project_id: int,
+    terms: Sequence[TermInput],
+    own: int | None,
+    actor: User,
+    *,
+    name: str | None = None,
 ) -> None:
-    """422 ``glossary_term_taken`` when another concept of the project holds one of *terms*.
+    """422 ``glossary_term_taken`` when another curated concept of the project holds one of *terms*.
 
-    The answer names the holding concept only when *actor* may see it
-    (``glossary_access.visible_clause``); a hidden extracted concept gives the
-    generic answer.
+    An extracted concept holding a term is taken over instead
+    (:func:`extracted_holders`). The answer names the holding concept only
+    when *actor* may see it (``glossary_access.visible_clause``); the error's
+    field is ``name`` for the normalised *name*, else ``aliases``.
     """
     if not terms:
         return
     stmt = (
         select(ConceptTerm.normalized, EntityConcept.id, EntityConcept.name)
         .join(EntityConcept, EntityConcept.id == ConceptTerm.concept_id)
-        .where(ConceptTerm.project_id == project_id, ConceptTerm.normalized.in_([t.normalized for t in terms]))
+        .where(
+            ConceptTerm.project_id == project_id,
+            ConceptTerm.normalized.in_([t.normalized for t in terms]),
+            EntityConcept.curated_at.is_not(None),
+        )
     )
     if own is not None:
         stmt = stmt.where(ConceptTerm.concept_id != own)
-    held = {normalized: (concept_id, name) for normalized, concept_id, name in (await session.execute(stmt)).all()}
+    held = {normalized: (concept_id, label) for normalized, concept_id, label in (await session.execute(stmt)).all()}
     for term in terms:
         if term.normalized in held:
-            concept_id, name = held[term.normalized]
+            concept_id, label = held[term.normalized]
             visible = await _visible_to(session, project_id, concept_id, actor)
-            raise taken_error(term.term, name if visible else None)
+            field = "name" if term.normalized == name else "aliases"
+            raise taken_error(term.term, label if visible else None, field)
+
+
+async def extracted_holders(
+    session: AsyncSession, project_id: int, terms: Sequence[TermInput], own: int | None
+) -> list[EntityConcept]:
+    """The extracted (not curated) concepts of the project holding one of *terms*: a curated write takes them over."""
+    if not terms:
+        return []
+    held = select(ConceptTerm.concept_id).where(
+        ConceptTerm.project_id == project_id, ConceptTerm.normalized.in_([t.normalized for t in terms])
+    )
+    if own is not None:
+        held = held.where(ConceptTerm.concept_id != own)
+    rows = await session.execute(
+        select(EntityConcept).where(EntityConcept.id.in_(held), EntityConcept.curated_at.is_(None))
+    )
+    return list(rows.scalars())
+
+
+async def release_terms(session: AsyncSession, holders: Sequence[EntityConcept]) -> None:
+    """Drop the terms of the extracted *holders*, so the curated concept may take them."""
+    if holders:
+        await session.execute(delete(ConceptTerm).where(ConceptTerm.concept_id.in_([h.id for h in holders])))
+        await session.flush()
+
+
+async def absorb(session: AsyncSession, holders: Sequence[EntityConcept], into: EntityConcept) -> int:
+    """Move the *holders*' mentions to *into* and delete them; how many mentions moved.
+
+    A curated concept that takes a term an extracted concept held takes that
+    concept over: whoever could see the extracted concept now finds its
+    mentions under the curated one. Nothing tells the caller a hidden concept
+    was there.
+    """
+    from specivo.services.glossary_mentions import move_mentions
+
+    moved = 0
+    for holder in holders:
+        moved += await move_mentions(session, holder, into)
+        await session.delete(holder)
+    await session.flush()
+    return moved
+
+
+async def reload(session: AsyncSession, concept: EntityConcept) -> None:
+    """Read *concept* again (under the project's glossary lock); 404 when a concurrent merge removed it."""
+    try:
+        await session.refresh(concept)
+    except InvalidRequestError, ObjectDeletedError:
+        raise glossary_access.concept_not_found() from None
 
 
 async def _visible_to(session: AsyncSession, project_id: int, concept_id: int, actor: User) -> bool:
@@ -217,9 +284,17 @@ async def _visible_to(session: AsyncSession, project_id: int, concept_id: int, a
 async def _after_race(
     session: AsyncSession, project_id: int, terms: Sequence[TermInput], own: int | None, actor: User
 ) -> AppError:
-    """The error of a write that lost a race for a term (the unique index refused it)."""
+    """The error of a write that lost a race for a term (the unique index refused it).
+
+    The refused term rows are dropped from the session first, so the check's
+    query does not flush them again.
+    """
+    for pending in list(session.new):
+        if isinstance(pending, ConceptTerm):
+            session.expunge(pending)
     try:
-        await refuse_taken(session, project_id, terms, own, actor)
+        with session.no_autoflush:
+            await refuse_taken(session, project_id, terms, own, actor)
     except AppError as exc:
         return exc
     return taken_error(terms[0].term if terms else "", None)
@@ -231,7 +306,7 @@ async def _check_terms(
     """Refuse *desired* when another concept holds a new term or a limit would pass; the new terms."""
     held = {row.normalized for row in rows}
     new = [t for t in desired if t.normalized not in held]
-    await refuse_taken(session, concept.project_id, new, concept.id, actor)
+    await refuse_taken(session, concept.project_id, new, concept.id, actor, name=desired[0].normalized)
     check_concept_limit(desired)
     if is_active(concept):
         others = await active_term_count(session, concept.project_id, exclude=concept.id)
@@ -263,10 +338,13 @@ async def sync_terms(session: AsyncSession, concept: EntityConcept, desired: lis
 
     Checks the term owners and the limits first. A term kept keeps its row
     (and ``created_at``); the concept's ``name`` and ``normalized`` follow the
-    primary term.
+    primary term. An extracted concept holding a new term is taken over
+    (``mentions`` among the changes when one was).
     """
     rows = await terms_of(session, concept.id)
     new = await _check_terms(session, concept, rows, desired, actor)
+    holders = await extracted_holders(session, concept.project_id, new, concept.id)
+    await release_terms(session, holders)
     before = _snapshot(rows)
     wanted = {t.normalized for t in desired}
     for row in rows:
@@ -275,14 +353,19 @@ async def sync_terms(session: AsyncSession, concept: EntityConcept, desired: lis
     # Clear the primary flag first: the partial unique index allows one primary per concept at a time.
     await session.execute(update(ConceptTerm).where(ConceptTerm.concept_id == concept.id).values(is_primary=False))
     await session.flush()
+    project_id, concept_id = concept.project_id, concept.id  # a rolled back savepoint expires the concept
     try:
         async with session.begin_nested():
             _place_terms(session, concept, {row.normalized: row for row in rows}, desired, actor)
             await session.flush()
     except IntegrityError:
-        raise await _after_race(session, concept.project_id, new, concept.id, actor) from None
+        raise await _after_race(session, project_id, new, concept_id, actor) from None
     after = _snapshot(await terms_of(session, concept.id))
-    return [part for part, old, now in zip(("name", "aliases"), before, after, strict=True) if old != now]
+    changed = [part for part, old, now in zip(("name", "aliases"), before, after, strict=True) if old != now]
+    if holders:
+        await absorb(session, holders, concept)
+        changed.append("mentions")
+    return changed
 
 
 def _apply_fields(concept: EntityConcept, data: GlossaryConceptUpdate) -> list[str]:
@@ -399,9 +482,11 @@ class GlossaryService:
         name = prepare_term(data.name, match_case=data.match_case, field="name")
         desired = desired_terms(name, _aliases_in(data.alias_list()))
         await lock_project(session, project.id)
-        await refuse_taken(session, project.id, desired, None, actor)
+        await refuse_taken(session, project.id, desired, None, actor, name=name.normalized)
         check_concept_limit(desired)
         check_project_limit(await active_term_count(session, project.id), len(desired))
+        holders = await extracted_holders(session, project.id, desired, None)
+        await release_terms(session, holders)
         concept = EntityConcept(
             project_id=project.id,
             name=name.term,
@@ -429,7 +514,16 @@ class GlossaryService:
                 await session.flush()
         except IntegrityError:
             raise await _after_race(session, project.id, desired, None, actor) from None
-        await log(session, AuditEvent.GLOSSARY_CONCEPT_CREATED, concept, actor, channel, terms=len(desired))
+        await absorb(session, holders, concept)
+        await log(
+            session,
+            AuditEvent.GLOSSARY_CONCEPT_CREATED,
+            concept,
+            actor,
+            channel,
+            terms=len(desired),
+            absorbed=len(holders),
+        )
         return concept
 
     async def update(
@@ -444,14 +538,14 @@ class GlossaryService:
     ) -> EntityConcept:
         """Change a curated concept's fields and aliases; 422 ``glossary_not_curated`` for an extracted one."""
         await glossary_access.require_manage(session, actor, project)
+        await lock_project(session, project.id)
+        await reload(session, concept)
         if concept.curated_at is None:
             raise AppError(
                 code=CODE_NOT_CURATED,
                 message="Promote the extracted concept before you edit it",
                 status_code=422,
             )
-        await lock_project(session, project.id)
-        await session.refresh(concept)
         changed = _apply_fields(concept, data)
         changed += await sync_terms(session, concept, await self._desired(session, concept, data), actor)
         if not changed:
@@ -467,7 +561,10 @@ class GlossaryService:
         rows = await terms_of(session, concept.id)
         primary = next((row for row in rows if row.is_primary), None)
         match_case = data.match_case if data.match_case is not None else bool(primary and primary.match_case)
-        name = prepare_term(data.name or concept.name, match_case=match_case, field="name")
+        if data.name is not None or primary is None:
+            name = prepare_term(data.name or concept.name, match_case=match_case, field="name")
+        else:  # the stored name stands as it is (a promoted extracted name may be shorter than a curated one)
+            name = TermInput(primary.term, primary.normalized, match_case)
         replaced = data.alias_list()
         if replaced is not None:
             return desired_terms(name, _aliases_in(replaced))
@@ -482,9 +579,20 @@ class GlossaryService:
         *,
         channel: str = CHANNEL_API,
     ) -> EntityConcept:
-        """Archive *concept*: hidden from the graph and the default list; its terms stay reserved."""
+        """Archive a curated *concept*: hidden from the graph and the default list; its terms stay reserved.
+
+        An extracted concept is refused (422 ``glossary_not_curated``): archived,
+        it would be hidden from every reader with no way back.
+        """
         await glossary_access.require_manage(session, actor, project)
         await lock_project(session, project.id)
+        await reload(session, concept)
+        if concept.curated_at is None:
+            raise AppError(
+                code=CODE_NOT_CURATED,
+                message="Promote the extracted concept before you archive it",
+                status_code=422,
+            )
         if concept.archived_at is None:
             concept.archived_at = concept.updated_at = utcnow()
             await session.flush()
@@ -503,6 +611,7 @@ class GlossaryService:
         """Bring an archived concept back; its terms count against the project's limit again."""
         await glossary_access.require_manage(session, actor, project)
         await lock_project(session, project.id)
+        await reload(session, concept)
         if concept.archived_at is None:
             return concept
         if concept.curated_at is not None:
@@ -526,6 +635,7 @@ class GlossaryService:
         """Make an extracted concept curated: it stays when extraction is off or stops finding it."""
         await glossary_access.require_manage(session, actor, project)
         await lock_project(session, project.id)
+        await reload(session, concept)
         if concept.curated_at is not None:
             return concept
         if concept.archived_at is not None:
