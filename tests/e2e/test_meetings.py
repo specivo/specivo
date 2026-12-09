@@ -258,7 +258,7 @@ def test_replacing_a_linked_transcript_asks_first(admin_page: Page, api_client: 
     base = f"/api/v1/projects/{project}/meetings/{number}/"
     _seed_transcript(api_client, base)
     issue = create_issue(api_client, project, "Confirm the supplier dates")
-    linked = api_client.post(base + "passages/1/links/", json={"target": issue["key"]})
+    linked = api_client.post(base + "passage-links/", json={"target": issue["key"], "parts": [{"from": 1}]})
     assert linked.status_code == 201, linked.text
 
     page = MeetingPage(admin_page)

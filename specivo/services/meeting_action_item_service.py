@@ -1,4 +1,4 @@
-"""Meeting action items: create (from a passage or for the meeting), change, drop, delete, and make an issue of one.
+"""Meeting action items: create (from passages or for the meeting), change, drop, delete, and make an issue of one.
 
 The router finds the meeting as every meetings route does
 (``meeting_lookup.find_meeting``: 404 for a meeting the caller may not open,
@@ -9,8 +9,10 @@ which for an agent acting for a person means both may, rule 5 of
   must hold ``manage_meetings`` and open the meeting), then take the
   meeting's row lock and check again under it that the caller may still
   open it (``meeting_access.recheck_under_lock``); an item made from a
-  passage also takes the transcript's lock, so it queues with merges and
-  deletes that move or clear its passage (``meeting_outcome_hooks``).
+  selection of passages also takes the transcript's lock, so it queues with
+  edits that move or remove its excerpt's passages; the selection is an
+  ``excerpt_id`` of the meeting or ``parts`` (an excerpt is made on the spot,
+  ``excerpt_service.resolve_selection``).
 - **Assignee**: a user the caller, and an agent's person, may name
   (``nameable_users``: active, a real account, listable; 422 ``assignee_id``
   otherwise), or an external participant **of this meeting** (422
@@ -35,7 +37,6 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, exists, or_, select, true
 
-from specivo.conversations import api as conversations
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
@@ -44,6 +45,7 @@ from specivo.models.meeting import Meeting, MeetingParticipant
 from specivo.models.meeting_action_item import STATUS_DONE, STATUS_DROPPED, STATUS_OPEN, MeetingActionItem
 from specivo.models.project import Project
 from specivo.schemas.issue import IssueCreate
+from specivo.services.excerpt_service import lock_transcript, resolve_selection
 from specivo.services.issue_assignees import assignable_or_none
 from specivo.services.meeting_access import guard, recheck_under_lock
 from specivo.services.nameable_users import usable_by_viewers
@@ -146,17 +148,12 @@ class MeetingActionItemService:
     async def create(
         self, session: AsyncSession, meeting: Meeting, data: ActionItemCreate, actor: User
     ) -> MeetingActionItem:
-        """An action item of *meeting*, from passage ``data.passage_number`` when given; see the module docstring."""
+        """An action item of *meeting*, from the selection of ``data`` when given; see the module docstring."""
         await self._begin_write(session, meeting, actor)
-        passage_id = None
-        if data.passage_number is not None:
-            await conversations.lock(session, await conversations.get(session, meeting.conversation_id))
-            passage = await conversations.passage_by_number(
-                session, meeting.conversation_id, conversations.KIND_MEETING, data.passage_number
-            )
-            if passage is None:
-                raise NotFoundError(_("The meeting has no passage with this number"))
-            passage_id = passage.id
+        excerpt_id = None
+        if data.has_selection:
+            await lock_transcript(session, meeting)
+            excerpt_id = (await resolve_selection(session, meeting, data, actor)).id
         user_id, external_id = await self._assignee(
             session, meeting, actor, data.assignee_id, data.assignee_external_id
         )
@@ -167,7 +164,7 @@ class MeetingActionItemService:
             assignee_user_id=user_id,
             assignee_external_id=external_id,
             due_date=data.due_date,
-            source_passage_id=passage_id,
+            excerpt_id=excerpt_id,
             status=STATUS_OPEN,
             **stamp(actor).columns(),
         )

@@ -14,7 +14,6 @@ links are still there), and never names the private issue.
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import Awaitable, Callable
 
 import pytest
@@ -22,6 +21,7 @@ from httpx import AsyncClient
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import api as conversations
 from specivo.conversations.models.passage import Passage
 from specivo.mcp.register.meeting_passages import specivo_edit_passage
 from specivo.models.meeting import Meeting
@@ -221,14 +221,18 @@ async def test_a_link_pointing_into_another_meeting_shows_nothing_and_the_sweep_
     foreign = await db_session.scalar(
         select(Passage.id).where(Passage.conversation_id == second_cid, Passage.text == other_text)
     )
-    # Drift no write path makes: one link points at the second meeting's passage, one at no passage at all.
+    foreign_number = await db_session.scalar(select(Passage.number).where(Passage.id == foreign))
+    [foreign_excerpt] = await conversations.create_passage_excerpts(
+        db_session, second_cid, [(foreign, int(foreign_number or 0))], {"origin": "person"}
+    )
+    # Drift no write path makes: one link points at an excerpt of the second meeting, one at no excerpt at all.
     rows = list(
         await db_session.scalars(
             select(PassageLink).where(PassageLink.conversation_id == conversation_id).order_by(PassageLink.id)
         )
     )
-    await db_session.execute(update(PassageLink).where(PassageLink.id == rows[0].id).values(passage_id=foreign))
-    await db_session.execute(update(PassageLink).where(PassageLink.id == rows[1].id).values(passage_id=uuid.uuid4()))
+    await db_session.execute(update(PassageLink).where(PassageLink.id == rows[0].id).values(excerpt_id=foreign_excerpt))
+    await db_session.execute(update(PassageLink).where(PassageLink.id == rows[1].id).values(excerpt_id=2_000_000_000))
     await db_session.commit()
 
     # The reads join a link to its passages on the conversation too: neither link shows, nor the other text.
@@ -248,7 +252,7 @@ async def test_a_link_pointing_into_another_meeting_shows_nothing_and_the_sweep_
     )
     assert {(int(row.resource_id or 0), row.details["finding"]) for row in audit} == {
         (rows[0].id, conversation_orphans.CONVERSATION_MISMATCH),
-        (rows[1].id, conversation_orphans.PASSAGE_GONE),
+        (rows[1].id, conversation_orphans.EXCERPT_GONE),
     }
     assert all(row.project_id == world.project.id and other_text not in str(row.details) for row in audit)
     # Reported, not removed.
@@ -402,10 +406,11 @@ async def test_a_range_ending_on_the_passage_blocks_its_delete_only_when_its_tar
     resp = await call(client, world, "manager", "DELETE", f"{world.base}{number}/passages/2/")
     assert resp.status_code == (204 if deleted else 409), resp.text
     texts, count = await _state(db_session, conversation_id)
-    assert (texts, count) == (([CUES[0][1], CUES[2][1]], 0) if deleted else ([c[1] for c in CUES], 1))
+    # Deleted: the range shrinks to the passage left, and its (dead) link stays; refused: nothing changes.
+    assert (texts, count) == (([CUES[0][1], CUES[2][1]], 1) if deleted else ([c[1] for c in CUES], 1))
 
 
-async def test_the_delete_check_runs_one_statement_whatever_the_links_point_at(
+async def test_the_delete_check_runs_the_same_statements_whatever_the_links_point_at(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     """None, a dead target and a live hidden one: the same statement, so its shape tells nothing of them."""
@@ -427,7 +432,7 @@ async def test_the_delete_check_runs_one_statement_whatever_the_links_point_at(
             answers.append(await PassageLinkHooks().has_links(db_session, passage_id))
         shapes.append(statements)
     assert answers == [False, False, True]
-    assert len(shapes[0]) == 1 and shapes[1] == shapes[0] and shapes[2] == shapes[0]
+    assert len(shapes[0]) == 2 and shapes[1] == shapes[0] and shapes[2] == shapes[0]
 
 
 # ---------------------------------------------------------------------------

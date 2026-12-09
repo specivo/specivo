@@ -62,8 +62,8 @@ def test_tables_in(sql: str, conv: set[str], core: set[str]) -> None:
 
 
 def test_tags_are_read_from_comments() -> None:
-    sql = f"SELECT {comment('passage_link_quotes')} 1 FROM passage_links JOIN conv.passages ON true"
-    assert tags_in(sql) == {"passage_link_quotes"}
+    sql = f"SELECT {comment('passage_link_order')} 1 FROM passage_links JOIN conv.passages ON true"
+    assert tags_in(sql) == {"passage_link_order"}
 
 
 def test_a_join_of_both_schemas_needs_a_listed_tag() -> None:
@@ -73,8 +73,8 @@ def test_a_join_of_both_schemas_needs_a_listed_tag() -> None:
 
 
 def test_a_tag_allows_only_its_own_conv_tables_and_core_partner() -> None:
-    tag = comment("passage_link_quotes")
-    links = "(SELECT passage_links.passage_id FROM passage_links) AS links"
+    tag = comment("passage_link_order")
+    links = "(SELECT passage_links.excerpt_id FROM passage_links) AS links"
     assert violation(f"SELECT {tag} 1 FROM {links} JOIN conv.passages ON true", CORE) is None
     # Another conv table than the entry allows.
     assert violation(f"SELECT {tag} 1 FROM {links} JOIN conv.speakers ON true", CORE) is not None
@@ -84,9 +84,9 @@ def test_a_tag_allows_only_its_own_conv_tables_and_core_partner() -> None:
 
 
 def test_a_tag_does_not_allow_a_core_table_joined_in_its_own_select() -> None:
-    tag = comment("passage_link_quotes")
-    links = "(SELECT passage_links.id, passage_links.passage_id FROM passage_links JOIN meetings ON true) AS links"
-    allowed = f"SELECT {tag} links.id FROM {links} JOIN conv.passages ON conv.passages.id = links.passage_id"
+    tag = comment("passage_link_order")
+    links = "(SELECT passage_links.id, passage_links.excerpt_id FROM passage_links JOIN meetings ON true) AS links"
+    allowed = f"SELECT {tag} links.id FROM {links} JOIN conv.passages ON conv.passages.id = links.excerpt_id"
     assert violation(allowed, CORE) is None
     # The review's case: a tag at the top, and another core table joined beside the conv one.
     joined = f"SELECT {tag} 1 FROM passage_links JOIN conv.passages ON true JOIN issues ON true"

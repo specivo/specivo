@@ -15,6 +15,8 @@ from httpx import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import api as conversations
+from specivo.conversations.models.excerpt import ExcerptPart
 from specivo.conversations.models.passage import Passage
 from specivo.models.passage_link import LINK_DISCUSSED, PassageLink
 from specivo.models.provenance import ORIGIN_RULE
@@ -46,17 +48,74 @@ async def session_headers(client: AsyncClient, world: World, who: str) -> dict[s
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
 
+def part(
+    passage: int, end_number: int | None = None, span_start: int | None = None, span_end: int | None = None
+) -> dict[str, int]:
+    """One part of a selection, from the arguments a one-passage link took before excerpts."""
+    out = {"from": passage, "to": end_number, "start_offset": span_start, "end_offset": span_end}
+    return {key: value for key, value in out.items() if value is not None}
+
+
+class FlatResponse:
+    """A link's response with :func:`flat` applied to its body (one-part fields as a one-passage link had them)."""
+
+    def __init__(self, resp: Response) -> None:
+        self._resp = resp
+        self.status_code = resp.status_code
+        self.text = resp.text
+
+    def json(self) -> Any:
+        body = self._resp.json()
+        return flat(body) if isinstance(body, dict) else body
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._resp, name)
+
+
 async def link(
-    client: AsyncClient, world: World, who: str, number: int, passage: int, target: str, **body: Any
-) -> Response:
-    url = f"{world.base}{number}/passages/{passage}/links/"
-    return await call(client, world, who, "POST", url, json={"target": target, **body})
+    client: AsyncClient,
+    world: World,
+    who: str,
+    number: int,
+    passage: int | None,
+    target: str,
+    *,
+    end_number: int | None = None,
+    span_start: int | None = None,
+    span_end: int | None = None,
+    **body: Any,
+) -> FlatResponse:
+    """Link passage *passage* (a range to *end_number*, offsets as given) of meeting *number*; or ``parts=``."""
+    if passage is not None and "parts" not in body and "excerpt_id" not in body:
+        body["parts"] = [part(passage, end_number, span_start, span_end)]
+    url = f"{world.base}{number}/passage-links/"
+    return FlatResponse(await call(client, world, who, "POST", url, json={"target": target, **body}))
+
+
+def flat(out: dict[str, Any]) -> dict[str, Any]:
+    """A link (or quote) of a one-part excerpt with its part's fields as a one-passage link had them."""
+    parts = out.get("parts") or []
+    if len(parts) == 1:
+        first = parts[0]
+        if "passages" in first:  # a quote's part
+            out = {**out, "end_number": first["to"]}
+        else:
+            out = {
+                **out,
+                "passage_number": first["from"],
+                "end_number": first["to"],
+                "span_start": first["start_offset"],
+                "span_end": first["end_offset"],
+                "span_dropped_at": first["span_dropped_at"],
+            }
+    return out
 
 
 async def links(client: AsyncClient, world: World, who: str, number: int, **params: Any) -> list[dict]:
+    """The meeting's links (one-part ones also with their part's fields flat, :func:`flat`)."""
     resp = await call(client, world, who, "GET", f"{world.base}{number}/passage-links/", params=params)
     assert resp.status_code == 200, resp.text
-    return list(resp.json()["items"])
+    return [flat(item) for item in resp.json()["items"]]
 
 
 async def passages(client: AsyncClient, world: World, number: int) -> dict[int, dict]:
@@ -75,10 +134,12 @@ async def rule_link_without_detail(db: AsyncSession, conversation_id: int, passa
         select(Passage.id).where(Passage.conversation_id == conversation_id, Passage.number == passage)
     )
     assert passage_id is not None
+    [excerpt_id] = await conversations.create_passage_excerpts(
+        db, conversation_id, [(passage_id, passage)], {"origin": ORIGIN_RULE}
+    )
     row = PassageLink(
         conversation_id=conversation_id,
-        passage_id=passage_id,
-        passage_number=passage,
+        excerpt_id=excerpt_id,
         link_type=LINK_DISCUSSED,
         target_issue_id=issue_id,
         origin=ORIGIN_RULE,
@@ -89,11 +150,29 @@ async def rule_link_without_detail(db: AsyncSession, conversation_id: int, passa
     return row.id
 
 
+async def stored_part(db: AsyncSession, link_id: int) -> ExcerptPart:
+    """The one part of link *link_id*'s excerpt, as stored now (the link and its excerpt must still be there)."""
+    excerpt_id = await db.scalar(
+        select(PassageLink.excerpt_id).where(PassageLink.id == link_id).execution_options(populate_existing=True)
+    )
+    assert excerpt_id is not None, f"link {link_id} is gone"
+    parts = list(
+        await db.scalars(
+            select(ExcerptPart)
+            .where(ExcerptPart.excerpt_id == excerpt_id)
+            .order_by(ExcerptPart.position)
+            .execution_options(populate_existing=True)
+        )
+    )
+    assert len(parts) == 1, parts
+    return parts[0]
+
+
 def issue_quotes_path(ref: str) -> str:
     return f"/api/v1/issues/{ref}/meeting-quotes/"
 
 
-def code(resp: Response) -> str:
+def code(resp: Response | FlatResponse) -> str:
     return str(resp.json()["errors"][0]["code"])
 
 

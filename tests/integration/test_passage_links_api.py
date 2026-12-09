@@ -194,12 +194,13 @@ async def test_links_are_unique_and_ranges_and_spans_are_checked(
     # Numbers are per meeting: a number this meeting does not have is no end, whatever other meetings hold.
     assert 9 in await passages(client, world, await _meeting(client, world, *CUES, *CUES, ("Alex Kim", "Ninth.")))
     elsewhere = await link(client, world, "author", number, 2, target, end_number=9)
-    assert elsewhere.status_code == 422 and code(elsewhere) == "bad_passage_range"
+    assert elsewhere.status_code == 404 and code(elsewhere) == "not_found"
     outside = await link(client, world, "author", number, 2, target, span_start=10, span_end=500)
     assert outside.status_code == 422 and code(outside) == "bad_link_span"
-    # A range may carry offsets (``test_passage_link_range_offsets``); one passage needs both or neither.
+    # One offset alone runs to the passage's other edge; offsets out of order are refused.
+    half = await link(client, world, "author", number, 2, target, span_start=2)
+    assert half.status_code == 201 and half.json()["span_end"] == len(CUES[1][1]), half.text
     for body in (
-        {"span_start": 2},
         {"span_start": 5, "span_end": 3},
         {"link_type": "created_from"},
     ):
@@ -253,13 +254,13 @@ async def test_creating_an_issue_from_a_passage_copies_the_quote_by_choice(
         participants=[{"user_id": world.user(n).id} for n in ("manager", "participant")],
     )
     phrase = "The rollout plan needs one more review before Friday."
-    body = {"subject": "Review the rollout plan", "tracker_id": world.tracker_id}
+    body = {"subject": "Review the rollout plan", "tracker_id": world.tracker_id, "parts": [{"from": 2}]}
 
-    refused = await call(client, world, "author", "POST", f"{world.base}{open_meeting}/passages/2/issue/", json=body)
+    refused = await call(client, world, "author", "POST", f"{world.base}{open_meeting}/excerpt-issue/", json=body)
     assert refused.status_code == 403  # the author may not add issues
 
     # A restricted meeting: the quote is not copied unless asked for.
-    url = f"{world.base}{restricted}/passages/2/issue/"
+    url = f"{world.base}{restricted}/excerpt-issue/"
     made = await call(client, world, "manager", "POST", url, json=body)
     assert made.status_code == 201, made.text
     assert made.json()["quote_copied"] is False
@@ -275,7 +276,7 @@ async def test_creating_an_issue_from_a_passage_copies_the_quote_by_choice(
 
     # An open meeting copies by default; the issue may live in another project where the caller adds issues.
     other = await call(
-        client, world, "manager", "POST", f"{world.base}{open_meeting}/passages/2/issue/",
+        client, world, "manager", "POST", f"{world.base}{open_meeting}/excerpt-issue/",
         json={**body, "description": "From the planning call."},
     )  # fmt: skip
     assert other.status_code == 201 and other.json()["quote_copied"] is True
@@ -286,7 +287,7 @@ async def test_creating_an_issue_from_a_passage_copies_the_quote_by_choice(
 
     # A project the caller may not add issues to: 403; one they may not reach: 404.
     resp = await call(
-        client, world, "author", "POST", f"{world.base}{open_meeting}/passages/2/issue/",
+        client, world, "author", "POST", f"{world.base}{open_meeting}/excerpt-issue/",
         json={**body, "project_key": world.other.key},
     )  # fmt: skip
     assert resp.status_code in (403, 404)
@@ -296,8 +297,8 @@ async def test_issue_text_escapes_markdown_from_the_passage(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     number = await _meeting(client, world, ("Alex Kim", "See ![logo](http://example.test/x.png) and *this*."))
-    body = {"subject": "Logo", "tracker_id": world.tracker_id}
-    made = await call(client, world, "manager", "POST", f"{world.base}{number}/passages/1/issue/", json=body)
+    body = {"subject": "Logo", "tracker_id": world.tracker_id, "parts": [{"from": 1}]}
+    made = await call(client, world, "manager", "POST", f"{world.base}{number}/excerpt-issue/", json=body)
     assert made.status_code == 201, made.text
     issue = await db_session.get(Issue, made.json()["issue_id"])
     assert issue is not None
@@ -446,7 +447,7 @@ async def test_split_keeps_each_link_on_the_part_that_holds_it(
     assert quotes[0]["text"] == "Second half"
 
 
-async def test_merge_moves_links_to_the_first_and_folds_duplicates(
+async def test_merge_moves_links_to_the_first_and_each_keeps_its_words(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     for name in ("Both", "Second", "Range"):
@@ -466,10 +467,13 @@ async def test_merge_moves_links_to_the_first_and_folds_duplicates(
     resp = await call(client, world, "author", "POST", f"{world.base}{number}/passages/1/merge/")
     assert resp.status_code == 200, resp.text
     assert resp.json()["passages"][0]["text"] == "One two. Three four."
-    by_target = {item["target_ref"]: item for item in await links(client, world, "author", number)}
-    assert len(by_target) == 3
-    both = by_target[_key(world, "Both")]
-    assert (both["passage_number"], both["span_start"], both["span_end"]) == (1, 0, 19)
+    found = await links(client, world, "author", number)
+    by_target = {item["target_ref"]: item for item in found}
+    assert len(found) == 4
+    both = sorted(
+        (f["passage_number"], f["span_start"], f["span_end"]) for f in found if f["target_ref"] == _key(world, "Both")
+    )
+    assert both == [(1, 0, 3), (1, 15, 19)]  # two excerpts of one target: each keeps quoting its own words
     second = by_target[_key(world, "Second")]
     assert (second["passage_number"], second["span_start"], second["span_end"]) == (1, 9, 14)
     assert (by_target[_key(world, "Range")]["passage_number"], by_target[_key(world, "Range")]["end_number"]) == (
@@ -530,7 +534,7 @@ async def test_redaction_moves_or_widens_spans_to_cover_the_placeholder(
     assert "4417" not in str(quotes)
 
 
-async def test_merge_keeps_the_live_link_over_a_rejected_rule_link(
+async def test_merge_drops_a_rejected_rule_link_that_repeats_a_live_one(
     client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
 ) -> None:
     await add_issue(db_session, world, "Folded")
@@ -548,13 +552,18 @@ async def test_merge_keeps_the_live_link_over_a_rejected_rule_link(
     found = await links(client, world, "author", number)
     assert len(found) == 1
     assert (found[0]["id"], found[0]["passage_number"]) == (manual.json()["id"], 1)
-    # The rejected link had no span (the whole passage), so the kept one covers it all.
-    assert (found[0]["span_start"], found[0]["span_end"], found[0]["provenance"]["origin"]) == (None, None, "agent")
+    # The kept link quotes its own words, now in the merged passage.
+    shift = len(f"About {key}.") + 1
+    assert (found[0]["span_start"], found[0]["span_end"], found[0]["provenance"]["origin"]) == (
+        shift,
+        shift + 3,
+        "agent",
+    )
     await rules.run(db_session)
     assert len(await links(client, world, "author", number)) == 1
 
 
-async def test_merge_folds_a_span_into_a_range_without_losing_its_end(
+async def test_merge_keeps_a_span_and_a_range_of_one_target_as_two_links(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     await add_issue(db_session, world, "Wide")
@@ -566,7 +575,9 @@ async def test_merge_folds_a_span_into_a_range_without_losing_its_end(
     resp = await call(client, world, "author", "POST", f"{world.base}{number}/passages/1/merge/", json={"force": True})
     assert resp.status_code == 200, resp.text
     found = await links(client, world, "author", number)
-    assert [(f["passage_number"], f["end_number"], f["span_start"]) for f in found] == [(1, 4, None)]
+    first = len(CUES[0][1]) + 1
+    shapes = sorted(((f["passage_number"], f["end_number"], f["span_start"]) for f in found), key=repr)
+    assert shapes == sorted([(1, None, 0), (1, 4, first)], key=repr), shapes
 
 
 async def test_split_handles_whitespace_spans_whole_links_and_rule_links(
@@ -624,7 +635,8 @@ async def test_a_whole_passage_redaction_points_spans_at_the_placeholder(
     )
     assert resp.status_code == 200, resp.text
     found = (await links(client, world, "author", number))[0]
-    assert (found["span_start"], found["span_end"]) == (0, len("[redacted]"))
+    # The span now covers all of the passage's text, the placeholder: stored as the whole passage.
+    assert (found["span_start"], found["span_end"]) == (None, None)
     quote = (await call(client, world, "author", "GET", issue_quotes_path(_key(world, "Hidden")))).json()["items"][0]
     assert quote["text"] == "[redacted]"
 
@@ -635,8 +647,8 @@ async def test_a_public_project_gets_no_quote_by_default(
     world.project.is_public = True
     await db_session.commit()
     number = await _meeting(client, world)
-    body = {"subject": "Public", "tracker_id": world.tracker_id}
-    made = await call(client, world, "manager", "POST", f"{world.base}{number}/passages/2/issue/", json=body)
+    body = {"subject": "Public", "tracker_id": world.tracker_id, "parts": [{"from": 2}]}
+    made = await call(client, world, "manager", "POST", f"{world.base}{number}/excerpt-issue/", json=body)
     assert made.status_code == 201, made.text
     assert made.json()["quote_copied"] is False
 
@@ -667,8 +679,13 @@ async def test_an_issue_in_another_project_gets_the_quote_only_on_request_and_wi
     clear_role_cache(db_session)
     number = await _meeting(client, world)
     phrase = "The rollout plan needs one more review before Friday."
-    url = f"{world.base}{number}/passages/2/issue/"
-    body = {"subject": "Elsewhere", "tracker_id": world.tracker_id, "project_key": world.other.key}
+    url = f"{world.base}{number}/excerpt-issue/"
+    body = {
+        "subject": "Elsewhere",
+        "tracker_id": world.tracker_id,
+        "project_key": world.other.key,
+        "parts": [{"from": 2}],
+    }
     made = await call(client, world, "manager", "POST", url, json=body)
     assert made.status_code == 201, made.text
     assert made.json()["quote_copied"] is False and made.json()["issue_ref"].startswith(f"{world.other.key}-")
@@ -741,3 +758,22 @@ async def test_paging_and_the_total_count_only_targets_the_reader_may_see(
     # The author, who reads the wiki, gets all four.
     every = (await call(client, world, "author", "GET", url, params={"limit": 2})).json()
     assert every["total_count"] == 4 and len(every["items"]) == 2
+
+
+async def test_an_excerpt_the_rule_made_is_neither_changed_nor_cited(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    await add_issue(db_session, world, "Keyed")
+    await add_issue(db_session, world, "Other")
+    key = _key(world, "Keyed")
+    number = await _meeting(client, world, ("Alex Kim", f"About {key}."), ("Alex Kim", "Yes, that one."))
+    await rules.run(db_session)
+    [rule] = await links(client, world, "author", number)
+    excerpts = f"{world.base}{number}/excerpts/"
+    # The rule moves and drops its excerpts with the key's words: a person's change or citation would be lost.
+    changed = await call(client, world, "author", "PATCH", f"{excerpts}{rule['excerpt_id']}/", json={"title": "Mine"})
+    assert changed.status_code == 409 and code(changed) == "excerpt_made_by_rule"
+    cited = await link(client, world, "author", number, None, _key(world, "Other"), excerpt_id=rule["excerpt_id"])
+    assert cited.status_code == 409 and code(cited) == "excerpt_made_by_rule"
+    # The same passage given as parts is the person's own excerpt.
+    assert (await link(client, world, "author", number, 1, _key(world, "Other"))).status_code == 201

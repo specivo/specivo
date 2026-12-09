@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from specivo.conversations.schemas.people import ParticipantUserOut
 from specivo.models.meeting_action_item import TEXT_MAX
+from specivo.schemas.excerpt import ExcerptPartOut, SelectionIn
 
 ActionItemStatus = Literal["open", "done", "dropped"]
 #: ``open`` and ``done`` as an item reads: an item whose issue is closed reads as done.
@@ -24,17 +25,18 @@ def _text(value: str | None) -> str | None:
     return clean
 
 
-class ActionItemCreate(BaseModel):
-    """``POST /{n}/action-items/``: an action item of the meeting, from passage ``passage_number`` or for the meeting.
+class ActionItemCreate(SelectionIn):
+    """``POST /{n}/action-items/``: an action item of the meeting, from a selection of its passages or for all of it.
 
-    The assignee is a user (``assignee_id``) or an external participant of the
+    The selection is an ``excerpt_id`` of the meeting or ``parts``
+    (``specivo.schemas.excerpt``); neither: an item of the whole meeting. The
+    assignee is a user (``assignee_id``) or an external participant of the
     meeting (``assignee_external_id``), at most one.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    optional_selection: ClassVar[bool] = True
 
     text: str = Field(min_length=1, max_length=TEXT_MAX)
-    passage_number: int | None = Field(default=None, gt=0)
     assignee_id: int | None = Field(default=None, gt=0)
     assignee_external_id: int | None = Field(default=None, gt=0)
     due_date: date | None = None
@@ -114,8 +116,9 @@ class ActionItemOut(BaseModel):
     ``status`` is what was set (``open``, ``done``, ``dropped``); ``state`` is
     how it reads: ``done`` also for an open item whose issue is closed.
     ``issue`` is null when there is none or the reader may not see it
-    (``has_issue`` says which); ``passage_number`` is null for an item of the
-    whole meeting or whose passage is gone.
+    (``has_issue`` says which). ``excerpt_id`` and ``parts`` are the
+    passages it was taken from, ``passage_number`` the first of them; all
+    null for an item of the whole meeting or whose passages are gone.
     """
 
     id: int
@@ -127,6 +130,8 @@ class ActionItemOut(BaseModel):
     assignee: ActionItemAssigneeOut | None = None
     due_date: date | None = None
     passage_number: int | None = None
+    excerpt_id: int | None = None
+    parts: list[ExcerptPartOut] | None = None
     has_issue: bool
     issue: ActionItemIssueOut | None = None
     provenance: dict[str, Any]

@@ -7,12 +7,13 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import mcp
 from specivo.mcp.register.meetings import Ref, _call
-from specivo.mcp.tools.meeting_passages import PassageEdit, PassageLinkIn, _edit_passage, _link_passage
+from specivo.mcp.tools.meeting_passage_links import PassageLinkIn, Selection, _link_passage
+from specivo.mcp.tools.meeting_passages import PassageEdit, _edit_passage
 from specivo.mcp.untrusted import UserText
 
 Number = Annotated[
@@ -95,20 +96,34 @@ async def specivo_edit_passage(
         return await _edit_passage(session, user, ref, number, op, edit)
 
 
+class PartArg(BaseModel):
+    """One part of a selection: passages ``from`` to ``to``, words from ``start_offset`` to ``end_offset``."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    first: int = Field(alias="from", gt=0, description="The first passage (p12 is 12).")
+    last: int | None = Field(default=None, alias="to", gt=0, description="The last passage; omitted: only the first.")
+    start_offset: int | None = Field(
+        default=None, ge=0, description="Code point of the first passage where the words begin (omitted: its start)."
+    )
+    end_offset: int | None = Field(
+        default=None, gt=0, description="Code point of the last passage where they stop (omitted: its end)."
+    )
+
+
 @mcp.tool(
     user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_link_passage"],
     summary=(
-        "Connect a meeting passage: op='link'/'unlink' an issue or page (target_ref), 'create_issue' from it; "
-        "'decision', 'action_item' not recorded yet."
+        "Connect passages of a meeting (number, parts or excerpt_id): op='link'/'unlink' an issue or page, "
+        "'create_issue', 'decision', 'action_item'."
     ),
     params={
         "ref": "",
-        "number": "The passage number (p34 is 34).",
         "op": "",
-        "end_number": "Last passage of a range.",
-        "span_start": "Code point where the words begin.",
-        "span_end": "Code point where they stop.",
+        "number": "One passage (p34 is 34).",
+        "parts": "[{from, to, start_offset, end_offset}].",
+        "excerpt_id": "An excerpt of the meeting.",
         "target_ref": "ACME-41 or wiki:ACME/slug.",
         "link_type": "",
         "subject": "",
@@ -116,42 +131,42 @@ async def specivo_edit_passage(
         "assignee": "Login or id.",
         "description": "",
         "project_key": "Default: the meeting's.",
-        "copy_quote": "Copy the passage text.",
+        "copy_quote": "Copy the quoted text.",
         "due_date": "YYYY-MM-DD.",
         "title": "",
         "statement": "",
+        "text": "",
     },
 )
 async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's schema
     ref: Ref,
-    number: Number,
     op: Annotated[
         Literal["link", "unlink", "create_issue", "decision", "action_item"],
         Field(description="link, unlink, create_issue, decision or action_item."),
     ],
-    end_number: Annotated[
-        int | None,
-        Field(description="For link and create_issue: the last passage of a range (a later passage).", gt=0),
-    ] = None,
-    span_start: Annotated[
+    number: Annotated[
         int | None,
         Field(
             description=(
-                "For link: the code point of the passage's text where the linked words begin; with end_number, "
-                "in this first passage (omitted: from its start)."
-            ),
-            ge=0,
-        ),
-    ] = None,
-    span_end: Annotated[
-        int | None,
-        Field(
-            description=(
-                "For link: the code point where the linked words stop (exclusive); with end_number, in the last "
-                "passage (omitted: to its end). Without end_number give both or neither."
+                "One passage, as specivo_read_transcript prints it (p34 is 34): the whole passage, or for unlink "
+                "the passage whose links go."
             ),
             gt=0,
         ),
+    ] = None,
+    parts: Annotated[
+        list[PartArg] | None,
+        Field(
+            description=(
+                'Passages in one or more parts, e.g. [{"from": 12, "to": 15}, {"from": 31, "to": 33, '
+                '"end_offset": 40}]: sorted by time, overlapping or touching parts merged; one quote with "…" '
+                "between parts."
+            ),
+            min_length=1,
+        ),
+    ] = None,
+    excerpt_id: Annotated[
+        int | None, Field(description="An excerpt of this meeting (as printed by a link or the excerpts API).", gt=0)
     ] = None,
     target_ref: Annotated[
         str | None, Field(description="For link and unlink: an issue key (ACME-41) or a wiki page (wiki:ACME/slug).")
@@ -161,7 +176,7 @@ async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's
         Field(
             description=(
                 "For link: discussed (default) or action_for. For unlink: only links of this type (created_from "
-                "too); omitted, every link of the passage to the target."
+                "too); omitted, every link taking in the passage to the target."
             )
         ),
     ] = None,
@@ -169,7 +184,9 @@ async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's
     tracker: Annotated[
         str | None, Field(description="For create_issue: the tracker, by name or id (specivo_list_lookups).")
     ] = None,
-    assignee: Annotated[str | None, Field(description="For create_issue: the assignee's login (or id).")] = None,
+    assignee: Annotated[
+        str | None, Field(description="For create_issue and action_item: the assignee's login (or id).")
+    ] = None,
     description: Annotated[str | None, Field(description="For create_issue: the issue's description.")] = None,
     project_key: Annotated[
         str | None, Field(description="For create_issue: the issue's project; the meeting's when omitted.")
@@ -178,7 +195,7 @@ async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's
         bool | None,
         Field(
             description=(
-                "For create_issue: copy the passage text into the description, where every reader of the issue "
+                "For create_issue: copy the quoted text into the description, where every reader of the issue "
                 "sees it. Default: true only for an open meeting and an issue of its own project, "
                 "if that project is not public."
             )
@@ -187,29 +204,34 @@ async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's
     due_date: Annotated[str | None, Field(description="For action_item: the due date, YYYY-MM-DD.")] = None,
     title: Annotated[str | None, Field(description="For decision: a short title.")] = None,
     statement: Annotated[str | None, Field(description="For decision: what was decided.")] = None,
+    text: Annotated[str | None, Field(description="For action_item: what is to be done.")] = None,
 ) -> str:
-    """Connect a passage of a meeting's transcript to issues and pages.
+    """Connect passages of a meeting's transcript to issues, pages, decisions and action items.
 
-    op='link' links the passage (or the range to end_number, or the words
-    from span_start to span_end) to target_ref
-    (needs manage_meetings, and edit_issues or manage_wiki on the target); a
-    repeat answers "already linked" and changes nothing. op='unlink' removes
-    the passage's links to target_ref (of link_type, or all); a repeat
-    answers "not linked". op='create_issue' creates an issue from the passage
-    (needs add_issues where it goes) with a created_from link and returns its
-    key; the quote is copied into the description only by default for an open
-    meeting and an issue of its own (not public) project, otherwise only with
-    copy_quote=true: copied text is then visible to everyone who reads the
-    issue. op='decision' and op='action_item' are not recorded by meetings
-    yet and store nothing.
+    The passages are a selection: number (one passage), parts (one or more
+    ranges, offsets optional; stored sorted by time, overlapping or touching
+    parts merged), or excerpt_id (an excerpt of the meeting made before).
+    op='link' links the selection to target_ref (needs manage_meetings, and
+    edit_issues or manage_wiki on the target); a repeat answers "already
+    linked" and changes nothing. op='unlink' removes the links to target_ref
+    (of link_type, or all) whose passages take in passage number; a repeat
+    answers "not linked". op='create_issue' creates an issue from the
+    selection (needs add_issues where it goes) with a created_from link and
+    returns its key; the quote is copied into the description only by
+    default for an open meeting and an issue of its own (not public)
+    project, otherwise only with copy_quote=true: copied text is then visible
+    to everyone who reads the issue. op='decision' records a decision of the
+    meeting's project (title, statement; needs manage_decisions) whose source
+    is the selection. op='action_item' records an action item of the meeting
+    (text, assignee, due_date; needs manage_meetings), from the selection or,
+    without one, for the whole meeting.
 
     A meeting you may not open, and a target you may not see, are "not
     found". An agent acting for a person needs that person to open the
-    meeting and hold the same permissions. Every link records who made it and
-    for whom. Audited.
+    meeting and hold the same permissions. Every write records who made it
+    and for whom. Audited.
     """
     data = PassageLinkIn(
-        end_number,
         target_ref,
         link_type,
         subject,
@@ -221,8 +243,14 @@ async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's
         due_date,
         title,
         statement,
-        span_start=span_start,
-        span_end=span_end,
+        text,
+    )
+    selection = Selection(
+        number=number,
+        parts=[PartArg.model_validate(p).model_dump(by_alias=True, exclude_none=True) for p in parts]
+        if parts is not None
+        else None,
+        excerpt_id=excerpt_id,
     )
     async with _call() as (session, user):
-        return await _link_passage(session, user, ref, number, op, data)
+        return await _link_passage(session, user, ref, op, selection, data)

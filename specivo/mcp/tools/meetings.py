@@ -39,6 +39,7 @@ from specivo.mcp.untrusted import content_block, one_line
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.schemas.excerpt import parts_text
 from specivo.schemas.meeting import (
     MAX_PARTICIPANTS,
     MeetingCreate,
@@ -47,8 +48,9 @@ from specivo.schemas.meeting import (
     MeetingUpdate,
     ParticipantsReplace,
 )
-from specivo.services import meeting_participants
+from specivo.services import meeting_action_item_reads, meeting_participants, passage_link_reads
 from specivo.services.entity_link_types import meeting_ref
+from specivo.services.excerpt_service import ExcerptService
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_series_agenda import MeetingAgendaService
 from specivo.services.meeting_series_service import MeetingSeriesService
@@ -66,7 +68,9 @@ _speakers = conversations.SpeakerService()
 #: How many meetings one list call returns at most.
 LIST_LIMIT_MAX = 100
 #: The parts ``specivo_show_meeting(include=...)`` adds.
-SHOW_INCLUDES: tuple[str, ...] = ("participants", "speakers", "links", "action_items", "agenda")
+SHOW_INCLUDES: tuple[str, ...] = ("participants", "speakers", "links", "excerpts", "action_items", "agenda")
+#: How many passage links, excerpts and action items a part prints at most.
+PART_ROWS_MAX = 100
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,15 +231,49 @@ async def _speaker_part(shown: Shown) -> list[str]:
     return ["Speakers:", *(speaker_line(s) for s in speakers)] if speakers else ["Speakers: none"]
 
 
+def _more(total: int, shown: int) -> list[str]:
+    return [f"- ... and {total - shown} more"] if total > shown else []
+
+
 async def _link_part(shown: Shown) -> list[str]:
     links = await _links.list_for_reader(shown.session, shown.meeting, shown.reader)
     rows = [f'- {one_line(link.target_ref)} "{one_line(link.target_title)}" ({link.target_type})' for link in links]
-    return ["Links:", *rows] if rows else ["Links: none"]
+    out = ["Links:", *rows] if rows else ["Links: none"]
+    cited, total = await passage_link_reads.links_for_reader(
+        shown.session, shown.meeting, shown.reader, limit=PART_ROWS_MAX
+    )
+    passage_rows = [
+        f"- #{link.id} excerpt {link.excerpt_id} ({parts_text(link.parts)}) -> {one_line(link.target_ref)} "
+        f'"{one_line(link.target_title)}" ({link.link_type})'
+        for link in cited
+    ]
+    if not passage_rows:
+        return [*out, "Passage links: none"]
+    return [*out, "Passage links:", *passage_rows, *_more(total, len(passage_rows))]
 
 
-async def _no_action_items(_shown: Shown) -> list[str]:
-    # Meetings do not record action items yet; the part that does registers here (register_include).
-    return ["Action items: none (this instance does not record meeting action items yet)"]
+async def _excerpt_part(shown: Shown) -> list[str]:
+    excerpts, total = await ExcerptService().list(shown.session, shown.meeting, shown.reader, limit=PART_ROWS_MAX)
+    if not excerpts:
+        return ["Excerpts: none"]
+    rows = [f"- excerpt {e.id}: {parts_text(e.parts)} ({e.origin})" for e in excerpts]
+    titles = [f"excerpt {e.id}: {one_line(e.title)}" for e in excerpts if e.title]
+    return ["Excerpts:", *rows, *_more(total, len(rows)), *content_block(titles, "excerpt titles")]
+
+
+async def _action_item_part(shown: Shown) -> list[str]:
+    items = await meeting_action_item_reads.for_meeting(shown.session, shown.meeting, shown.reader)
+    if not items:
+        return ["Action items: none"]
+    rows = [
+        f"#{item.id} [{item.state}] "
+        + (f"({parts_text(item.parts)}) " if item.parts else "")
+        + (f"due {item.due_date} " if item.due_date else "")
+        + (f"issue {one_line(item.issue.ref)} " if item.issue else "")
+        + f": {one_line(item.text)}"
+        for item in items[:PART_ROWS_MAX]
+    ]
+    return ["Action items:", *content_block(rows, "action items"), *_more(len(items), len(rows))]
 
 
 async def _agenda_part(shown: Shown) -> list[str]:
@@ -265,7 +303,8 @@ _INCLUDES: dict[str, IncludeRenderer] = {
     "participants": _participants,
     "speakers": _speaker_part,
     "links": _link_part,
-    "action_items": _no_action_items,
+    "excerpts": _excerpt_part,
+    "action_items": _action_item_part,
     "agenda": _agenda_part,
 }
 

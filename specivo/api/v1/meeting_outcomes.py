@@ -1,16 +1,17 @@
-"""Meeting outcomes API: a passage marked as a decision, and a meeting's action items.
+"""Meeting outcomes API: passages marked as a decision, and a meeting's action items.
 
 Under ``/projects/{key}/meetings/{n}/`` (a meeting is found as on every
 meetings route, ``meeting_lookup.find_meeting``: 404 for a meeting the caller
 may not open, for an agent also one its person may not open):
 
-- ``POST passages/{number}/decision/``: record a decision of the meeting's
-  project decided in that passage (``DecisionCreate`` without ``source``);
-  ``manage_decisions`` (403). Answers the decision as ``GET
-  /projects/{key}/decisions/{n}/`` does.
+- ``POST decisions/``: record a decision of the meeting's project decided
+  in a selection of its passages (``DecisionCreate`` without ``source``,
+  with ``excerpt_id`` or ``parts``); ``manage_decisions`` (403). Answers the
+  decision as ``GET /projects/{key}/decisions/{n}/`` does.
 - ``GET action-items/`` (``?state=open|done|dropped``): the meeting's items.
-- ``POST action-items/``: create one (``text``, ``passage_number``,
-  ``assignee_id`` or ``assignee_external_id``, ``due_date``);
+- ``POST action-items/``: create one (``text``, a selection: ``excerpt_id``
+  or ``parts``, or neither for the whole meeting; ``assignee_id`` or
+  ``assignee_external_id``, ``due_date``);
   ``manage_meetings`` (403).
 - ``PATCH action-items/{id}/``, ``DELETE action-items/{id}/``: change (text,
   assignee, due day, ``status`` ``open``, ``done`` or ``dropped``), delete;
@@ -77,23 +78,20 @@ async def _item_out(db: AsyncSession, item: MeetingActionItem, reader: User) -> 
     return (await meeting_action_item_reads.items_out(db, reader, [item]))[0]
 
 
-@router.post(
-    f"{_BASE}/passages/{{passage_number}}/decision/", response_model=DecisionOut, status_code=status.HTTP_201_CREATED
-)
+@router.post(f"{_BASE}/decisions/", response_model=DecisionOut, status_code=status.HTTP_201_CREATED)
 async def mark_passage_decision(
     project_key: str,
     number: int,
-    passage_number: int,
     data: PassageDecisionCreate,
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> DecisionOut:
-    """Record a decision decided in this passage; 403 without ``manage_decisions``."""
+    """Record a decision decided in a selection of the meeting's passages; 403 without ``manage_decisions``."""
     _project, meeting = await find_meeting(
         db, project_key, number, current_user, Permission.VIEW_MEETINGS, request=request, audit_reads=True
     )
-    decision = await _links.mark_decision(db, meeting, passage_number, data, current_user)
+    decision = await _links.mark_decision(db, meeting, data, current_user)
     return (await decisions_out(db, current_user, [decision]))[0]
 
 
@@ -120,7 +118,7 @@ async def create_action_item(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> ActionItemOut:
-    """An action item of the meeting, from a passage (``passage_number``) or for the whole meeting."""
+    """An action item of the meeting, from a selection of passages (``excerpt_id``, ``parts``) or for all of it."""
     meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
     item = await _items.create(db, meeting, data, current_user)
     return await _item_out(db, item, current_user)

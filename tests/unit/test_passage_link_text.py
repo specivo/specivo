@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 
+from specivo.conversations.services.excerpt_extents import MergeLayout
 from specivo.conversations.services.transcript_review import _merge_shift
 from specivo.conversations.services.transcript_text import join_texts
-from specivo.services.passage_link_extents import Extent, Merge, MergeLayout, union
-from specivo.services.passage_link_reads import QUOTE_MAX_CHARS, cut_quote, span_text
+from specivo.services.passage_link_reads import QUOTE_MAX_CHARS, cut_quote
 from specivo.services.passage_link_rules import MAX_KEYS_PER_PASSAGE, keys_in
 from specivo.services.passage_link_service import escape_markdown
 
@@ -42,18 +40,13 @@ def test_keys_of_one_passage_are_capped() -> None:
 
 
 def test_a_quote_is_cut_at_a_character_boundary() -> None:
-    assert cut_quote("  Short.  ") == ("Short.", False)
+    assert cut_quote("  Short.  ", QUOTE_MAX_CHARS) == ("Short.", False)
     # Thai: a vowel or tone mark is never cut off its consonant.
     thai = "ก่" * 400
-    quoted, cut = cut_quote(thai)
+    quoted, cut = cut_quote(thai, QUOTE_MAX_CHARS)
     assert cut is True
     assert len(quoted) <= QUOTE_MAX_CHARS
     assert quoted.endswith("ก่")
-
-
-def test_span_text_reads_the_span_or_the_whole() -> None:
-    assert span_text("The code is [redacted].", 4, 8) == "code"
-    assert span_text("Whole.", None, None) == "Whole."
 
 
 @pytest.mark.parametrize(
@@ -89,27 +82,6 @@ def test_a_merge_layout_matches_the_merged_text(first: str, second: str) -> None
     # What the merge trims: the first passage's text after first_end, the second's first lead code points.
     assert merged[: layout.first_end] == first.rstrip()
     assert second[layout.lead :] == second.lstrip()
-
-
-@pytest.mark.parametrize(
-    ("spans", "covered"),
-    [
-        ([(0, 3), (9, 14)], (0, 14)),
-        ([(12, 14), (1, 2)], (1, 14)),
-        # The words of both passages are the whole merged text: no span.
-        ([(0, 8), (9, 20)], (None, None)),
-        ([(0, 3), None], (None, None)),
-        ([None, None], (None, None)),
-    ],
-)
-def test_folded_links_cover_both_spans(
-    spans: list[tuple[int, int] | None], covered: tuple[int | None, int | None]
-) -> None:
-    first = uuid.uuid4()
-    merge = Merge(first, uuid.uuid4(), MergeLayout.of("One two.", "Three four.", 9))
-    kept, other = (Extent(first, span[0], None, span[1]) if span else Extent(first, None, None, None) for span in spans)
-    found = union(kept, other, merge, None)
-    assert (found.start, found.end, found.end_passage_id) == (*covered, None)
 
 
 def test_markdown_in_a_quote_is_escaped() -> None:

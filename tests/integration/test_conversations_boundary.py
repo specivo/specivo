@@ -175,8 +175,20 @@ async def _scripted_run(client: AsyncClient, w: World, db: AsyncSession, recorde
         await _ok(await link(client, w, "author", number, 3, key, end_number=4), 201)
         await _ok(await call(client, w, "author", "GET", f"{base}/passage-links/"))
         await _ok(await call(client, w, "member", "GET", issue_quotes_path(key)))
-        body = {"subject": "Update the release notes", "tracker_id": w.tracker_id, "copy_quote": True}
-        await _ok(await call(client, w, "manager", "POST", f"{base}/passages/5/issue/", json=body), 201)
+        body = {
+            "subject": "Update the release notes",
+            "tracker_id": w.tracker_id,
+            "copy_quote": True,
+            "parts": [{"from": 5}, {"from": 2, "to": 3}],
+        }
+        await _ok(await call(client, w, "manager", "POST", f"{base}/excerpt-issue/", json=body), 201)
+        # Excerpts: list, make, change, read.
+        made = await call(client, w, "author", "POST", f"{base}/excerpts/", json={"parts": [{"from": 1}]})
+        await _ok(made, 201)
+        excerpt = f"{base}/excerpts/{made.json()['id']}/"
+        await _ok(await call(client, w, "author", "PATCH", excerpt, json={"title": "Opening", "parts": [{"from": 4}]}))
+        await _ok(await call(client, w, "author", "GET", f"{base}/excerpts/"))
+        await _ok(await call(client, w, "author", "GET", excerpt))
         # Review: edit, split, merge, redact; the links follow.
         first = await _passage(client, w, number, 1)
         edit = {"text": "Good morning, everyone. ACME-1 first.", "lock_version": first["lock_version"]}
@@ -222,7 +234,6 @@ async def test_a_run_over_every_conversations_service_joins_the_schemas_only_as_
     for table in ("conversations", "conversation_members", "passages", "speakers", "passage_revisions"):
         assert any(f"conv.{table}" in s for s in conv_sql), table
     assert set().union(*(tags_in(s) for s in recorder.all)) == {
-        "passage_link_quotes",
         "passage_link_order",
         "external_participant_use",
     }

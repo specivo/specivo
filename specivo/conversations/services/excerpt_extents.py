@@ -1,14 +1,14 @@
-"""Where a passage link's words are, and where a merge puts them; pure, no database.
+"""Where an excerpt part's words are, and where a merge puts them; pure, no database.
 
-A link's words run from a **start** in its first passage to an **end** in
-its last (the same passage for a link to one passage), in code points:
+A part's words run from a **start** in its first passage to an **end** in
+its last (the same passage for a part of one passage), in code points:
 
 - one passage: ``span_start`` / ``span_end`` both set (a span of it) or both
   NULL (all of it);
 - a range: ``span_start`` is where the words begin in the first passage
   (NULL: at its start, never 0) and ``span_end`` where they stop in the last
-  (NULL: at its end). Each end is set or NULL on its own, so a range that
-  never had offsets quotes whole passages, as before offsets existed.
+  (NULL: at its end). Each end is set or NULL on its own, so a range without
+  offsets quotes whole passages.
 
 The database refuses a range start of 0; it cannot know a passage's length,
 so every write path (create, split, merge, edit, redact) stores a range end
@@ -16,11 +16,11 @@ at its last passage's own end as none itself, and a merge stores a span
 covering all of the merged passage as none (``MergeLayout.part``).
 
 :class:`Extent` is that shape as the columns hold it. :func:`merged_extent`
-moves one link through a merge of two passages (``first`` and ``second``)
+moves one part through a merge of two passages (``first`` and ``second``)
 so it keeps quoting exactly the words it quoted; :func:`union` covers two
-links the merge folds into one. The hooks
-(``specivo.services.passage_link_hooks``) load the links, call these and
-write the result.
+extents that start on the merged passage. The hooks
+(:mod:`specivo.conversations.services.excerpt_hooks`) load the parts, call
+these and write the result.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ class MergeLayout:
     """Where each passage's words are in the merged text (``join_texts``), in code points.
 
     ``first`` and ``second`` are None when that passage's words are the whole
-    merged text (or it has none): a link to it then stays span-less. The merge
+    merged text (or it has none): a part of it then stays span-less. The merge
     trims the first passage's text after ``first_end`` and the second's first
     ``lead`` code points (whitespace); the second's offsets move by ``shift``.
     """
@@ -87,7 +87,7 @@ class MergeLayout:
 
 @dataclass(frozen=True)
 class Extent:
-    """A link's words as its columns hold them (see the module docstring); ``dropped``: an offset was given up."""
+    """A part's words as its columns hold them (see the module docstring); ``dropped``: an offset was given up."""
 
     passage_id: uuid.UUID
     start: int | None
@@ -111,7 +111,7 @@ class Merge:
 def merged_extent(extent: Extent, merge: Merge, *, follows_text: bool) -> Extent:
     """*extent* after *merge*: the same words, now in the merged passage where they were in either.
 
-    *follows_text*: a link of the issue-key rule, made again from the text; to
+    *follows_text*: a part of an issue-key rule excerpt, made again from the text; to
     one passage it stays span-less (all of the merged one) rather than taking
     its passage's words.
     """
@@ -171,27 +171,3 @@ def _range(
         if end >= merge.layout.length:
             end = None
     return Extent(passage_id, start, end_passage_id, end, dropped=dropped)
-
-
-def union(kept: Extent, other: Extent, merge: Merge, further_end: uuid.UUID | None) -> Extent:
-    """The smallest extent covering two links folded on the merged passage (both start there).
-
-    *further_end* is the later of their two last passages when they differ and
-    neither is the merged one (the caller reads the reading order).
-    """
-    start, dropped = min(kept.start or 0, other.start or 0), any(e.dropped for e in (kept, other))
-    ends = [(e.end_passage_id or merge.first, e.end) for e in (kept, other)]
-    beyond = [(pid, end) for pid, end in ends if pid != merge.first]
-    if not beyond:
-        end = max(merge.layout.length if e is None else e for _pid, e in ends)
-        return _on_merged(start, end, merge, dropped=dropped)
-    last, end_offset = _later_end(beyond, further_end)
-    return _range(merge.first, start, last, end_offset, merge, dropped=dropped)
-
-
-def _later_end(ends: list[tuple[uuid.UUID, int | None]], further_end: uuid.UUID | None) -> tuple[uuid.UUID, int | None]:
-    """Of range ends past the merged passage, the later: on *further_end* when they differ, the later offset there."""
-    # Two different last passages: the later one (the first found when the reading order is unknown).
-    last = ends[0][0] if len({pid for pid, _e in ends}) == 1 else (further_end or ends[0][0])
-    offsets = [end for pid, end in ends if pid == last]
-    return last, (None if None in offsets else max(e for e in offsets if e is not None))

@@ -3,7 +3,10 @@
 **Writing** (:func:`resolve_source`, :func:`resolve_target`). A source is an
 issue (``ACME-12``), a comment of an issue or a page (``ACME-12#3``,
 ``wiki:ACME/slug#2``), a wiki page (``wiki:ACME/slug``), a meeting
-(``meeting:ACME/4``) or one passage of it (``meeting:ACME/4#p20``); a link
+(``meeting:ACME/4``) or one passage of it (``meeting:ACME/4#p20``: stored as
+an excerpt of that passage, made when the decision is written, under the
+transcript's lock, :func:`materialize`; a decision marked from a selection
+of passages names its excerpt directly); a link
 target is an issue or a page. A meeting must be one the writer may open
 (``meeting_visibility``, which for an agent means its person may open it
 too); otherwise it is the same 422 as a missing one. The writer must be able to open it now, by the rules of
@@ -35,6 +38,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.journal import Journal
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting
 from specivo.models.project import Project
+from specivo.schemas.excerpt import parts_out
 from specivo.services import acting_principal
 from specivo.services.entity_link_refs import ANCHOR_COMMENT, ANCHOR_PASSAGE, ItemRef, RefError
 from specivo.services.entity_link_types import (
@@ -69,18 +73,20 @@ _ITEM_TYPES = (ISSUE, WIKI_PAGE)
 
 @dataclass(frozen=True, slots=True)
 class Source:
-    """A decision's source as stored: one of the ids (a passage with its meeting), and the item the guard checks.
+    """A decision's source as stored: one of the ids (an excerpt with its meeting), and the item the guard checks.
 
     ``restricted``: a meeting open to its participants only (the form warns that the statement is not).
+    ``passage``: a passage named by ref that the write still has to make an excerpt of (:func:`materialize`).
     """
 
     issue_id: int | None = None
     journal_id: int | None = None
     wiki_page_id: int | None = None
     meeting_id: int | None = None
-    passage_id: uuid.UUID | None = None
+    excerpt_id: int | None = None
     item: acting_principal.Item | None = None
     restricted: bool = False
+    passage: PassageRef | None = None
 
     def columns(self) -> dict[str, Any]:
         return {
@@ -88,7 +94,7 @@ class Source:
             "source_journal_id": self.journal_id,
             "source_wiki_page_id": self.wiki_page_id,
             "source_meeting_id": self.meeting_id,
-            "source_passage_id": self.passage_id,
+            "source_excerpt_id": self.excerpt_id,
         }
 
 
@@ -194,7 +200,10 @@ async def _meeting_source(session: AsyncSession, actor: User, ref: str) -> Sourc
 
 
 async def meeting_passage_source(session: AsyncSession, meeting: Meeting, number: int | None, ref: str = "") -> Source:
-    """*meeting* (the caller checked it may be opened) as a source, or its passage *number* (422 when it has none)."""
+    """*meeting* (the caller checked it may be opened) as a source, or its passage *number* (422 when it has none).
+
+    A passage is not stored yet: :func:`materialize` makes its excerpt when the decision is written.
+    """
     restricted = meeting.visibility == VISIBILITY_PARTICIPANTS
     if number is None:
         return Source(meeting_id=meeting.id, restricted=restricted)
@@ -203,7 +212,62 @@ async def meeting_passage_source(session: AsyncSession, meeting: Meeting, number
     )
     if passage is None:
         raise _missing(CODE_SOURCE_NOT_FOUND, "source", ref)
-    return Source(meeting_id=meeting.id, passage_id=passage.id, restricted=restricted)
+    return Source(meeting_id=meeting.id, restricted=restricted, passage=passage)
+
+
+def meeting_excerpt_source(meeting: Meeting, excerpt_id: int) -> Source:
+    """An excerpt of *meeting* (the caller checked both) as a source."""
+    return Source(
+        meeting_id=meeting.id, excerpt_id=excerpt_id, restricted=meeting.visibility == VISIBILITY_PARTICIPANTS
+    )
+
+
+def _whole_passage(ref: conversations.ExcerptRef | None, passage_id: uuid.UUID) -> bool:
+    if ref is None or len(ref.parts) != 1:
+        return False
+    part = ref.parts[0]
+    return part.passage_id == passage_id and part.end_passage_id is None and part.span_start is None
+
+
+async def materialize(
+    session: AsyncSession, source: Source, actor: User, current_excerpt_id: int | None = None
+) -> Source:
+    """*source* with its passage stored as an excerpt of that whole passage; any other source as it is.
+
+    Under the transcript's lock (it queues with edits that move or remove the
+    passage), the passage is read again: gone since, 422 ``source_not_found``.
+    A decision whose source already is the whole of that passage
+    (*current_excerpt_id*) keeps its excerpt.
+    """
+    from dataclasses import replace
+
+    from specivo.services.provenance import stamp
+
+    passage = source.passage
+    if passage is None or source.meeting_id is None:
+        return source
+    meeting = await session.get(Meeting, source.meeting_id)
+    if meeting is None:  # pragma: no cover - the meeting was found a moment ago
+        raise _missing(CODE_SOURCE_NOT_FOUND, "source", "")
+    # The lock comes first: a delete that removes the current excerpt queues before or after this read.
+    await conversations.lock(session, await conversations.get(session, meeting.conversation_id))
+    if current_excerpt_id is not None:
+        current = (await conversations.excerpts_by_ids(session, [current_excerpt_id])).get(current_excerpt_id)
+        if _whole_passage(current, passage.id):
+            return replace(source, excerpt_id=current_excerpt_id, passage=None)
+    again = await conversations.passage_by_number(
+        session, meeting.conversation_id, conversations.KIND_MEETING, passage.number
+    )
+    if again is None:
+        raise _missing(CODE_SOURCE_NOT_FOUND, "source", "")
+    excerpt = await conversations.create_excerpt(
+        session,
+        meeting.conversation_id,
+        conversations.KIND_MEETING,
+        [conversations.ExcerptPartIn(again.number)],
+        stamp(actor).columns(),
+    )
+    return replace(source, excerpt_id=excerpt.id, passage=None)
 
 
 async def note_readable(session: AsyncSession, user: User, journal: Journal) -> bool:
@@ -246,14 +310,16 @@ class ItemsView:
     nodes: dict[NodeKey, LinkNode] = field(default_factory=dict)
     # Readable comments: journal id -> (its issue or page, its sequence).
     comments: dict[int, tuple[NodeKey, int]] = field(default_factory=dict)
-    # Meetings the reader may open, described; and the passages of their decisions that still exist.
+    # Meetings the reader may open, described; the excerpts of their decisions (in their own meeting), and the
+    # first passages of those excerpts.
     meetings: dict[int, LinkNode] = field(default_factory=dict)
+    excerpts: dict[int, conversations.ExcerptRef] = field(default_factory=dict)
     passages: dict[uuid.UUID, PassageRef] = field(default_factory=dict)
 
     def source(self, decision: Decision) -> dict[str, Any] | None:
         """The source of *decision* as the reader may see it, or None (none, gone, or hidden)."""
         if decision.source_meeting_id is not None:
-            return self._meeting_source(decision.source_meeting_id, decision.source_passage_id)
+            return self._meeting_source(decision.source_meeting_id, decision.source_excerpt_id)
         if decision.source_issue_id is not None:
             return self._item_source(SOURCE_ISSUE, (ISSUE, decision.source_issue_id))
         if decision.source_wiki_page_id is not None:
@@ -267,14 +333,15 @@ class ItemsView:
             return {"type": SOURCE_COMMENT, "ref": f"{node.ref}#{sequence}", "title": node.title, "url": url}
         return None
 
-    def _meeting_source(self, meeting_id: int, passage_id: uuid.UUID | None) -> dict[str, Any] | None:
-        """A meeting the reader may open, or the passage of it that is still there; else None."""
+    def _meeting_source(self, meeting_id: int, excerpt_id: int | None) -> dict[str, Any] | None:
+        """A meeting the reader may open, or the excerpt of it that is still there; else None."""
         node = self.meetings.get(meeting_id)
         if node is None:
             return None
         out: dict[str, Any] = {"type": SOURCE_MEETING, "ref": node.ref, "title": node.title, "url": node.url}
-        passage = self.passages.get(passage_id) if passage_id is not None else None
-        if passage is None:
+        excerpt = self.excerpts.get(excerpt_id) if excerpt_id is not None else None
+        passage = self.passages.get(excerpt.parts[0].passage_id) if excerpt is not None and excerpt.parts else None
+        if excerpt is None or passage is None:
             return out
         return {
             **out,
@@ -284,6 +351,8 @@ class ItemsView:
             "passage_number": passage.number,
             "start_ms": passage.start_ms,
             "at": clock(passage.start_ms),
+            "excerpt_id": excerpt.id,
+            "parts": parts_out(excerpt),
         }
 
     def _item_source(self, kind: str, key: NodeKey) -> dict[str, Any] | None:
@@ -348,8 +417,8 @@ async def load_view(
 
 
 async def _load_meetings(session: AsyncSession, reader: User, decisions: list[Decision], view: ItemsView) -> None:
-    """The source meetings *reader* may open (``meeting_visibility``), and the passages of those still there."""
-    from specivo.services.meeting_passages import passages_in_meetings
+    """The source meetings *reader* may open (``meeting_visibility``), and their excerpts still there."""
+    from specivo.services.meeting_passages import excerpts_in_meetings
     from specivo.services.meeting_visibility import visible_ids
 
     wanted = {d.source_meeting_id for d in decisions if d.source_meeting_id is not None}
@@ -360,8 +429,11 @@ async def _load_meetings(session: AsyncSession, reader: User, decisions: list[De
         return
     described = await item_type(MEETING).describe(session, opened)
     view.meetings = {key[1]: node for key, node in described.items()}
-    view.passages = await passages_in_meetings(
-        session, ((d.source_meeting_id, d.source_passage_id) for d in decisions if d.source_meeting_id in opened)
+    view.excerpts = await excerpts_in_meetings(
+        session, ((d.source_meeting_id, d.source_excerpt_id) for d in decisions if d.source_meeting_id in opened)
+    )
+    view.passages = await conversations.passages_by_ids(
+        session, {e.parts[0].passage_id for e in view.excerpts.values() if e.parts}
     )
 
 

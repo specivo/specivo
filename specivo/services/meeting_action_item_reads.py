@@ -25,7 +25,6 @@ part of the series agenda (:func:`agenda_items`, registered with
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -34,19 +33,21 @@ from sqlalchemy import case, func, select
 from specivo.models.meeting import ExternalParticipant, Meeting
 from specivo.models.meeting_action_item import STATUS_OPEN, MeetingActionItem
 from specivo.models.project import Project
+from specivo.schemas.excerpt import parts_out
 from specivo.schemas.meeting_action_item import ActionItemAssigneeOut, ActionItemIssueOut, ActionItemOut
 from specivo.schemas.meeting_series import AgendaActionItemOut
 from specivo.services import link_provenance
 from specivo.services.entity_link_types import meeting_ref
 from specivo.services.meeting_action_item_service import seen_issues, state_clause, state_of
 from specivo.services.meeting_participants import people_out
-from specivo.services.meeting_passages import passages_in_meetings
+from specivo.services.meeting_passages import excerpts_in_meetings
 from specivo.services.meeting_series_agenda import IssueCard, issue_cards, register_action_item_source
 from specivo.services.meeting_visibility import visible_meetings_clause
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from specivo.conversations.api import ExcerptRef
     from specivo.models.user import User
 
 #: The most items one agenda lists.
@@ -63,10 +64,9 @@ async def _meetings(session: AsyncSession, ids: set[int]) -> dict[int, tuple[str
     return {mid: (meeting_ref(key, number), title, int(cid)) for mid, key, number, title, cid in rows.all()}
 
 
-async def _passage_numbers(session: AsyncSession, items: Sequence[MeetingActionItem]) -> dict[uuid.UUID, int]:
-    """The number of each item's passage still in the item's meeting."""
-    found = await passages_in_meetings(session, ((i.meeting_id, i.source_passage_id) for i in items))
-    return {pid: ref.number for pid, ref in found.items()}
+async def _excerpts(session: AsyncSession, items: Sequence[MeetingActionItem]) -> dict[int, ExcerptRef]:
+    """Each item's excerpt still in the item's meeting."""
+    return await excerpts_in_meetings(session, ((i.meeting_id, i.excerpt_id) for i in items))
 
 
 async def _externals(session: AsyncSession, ids: set[int]) -> dict[int, str]:
@@ -96,7 +96,7 @@ class _Parts:
 
     def __init__(self) -> None:
         self.meetings: dict[int, tuple[str, str, int]] = {}
-        self.passages: dict[uuid.UUID, int] = {}
+        self.excerpts: dict[int, ExcerptRef] = {}
         self.cards: dict[int, IssueCard] = {}
         self.users: dict[int, Any] = {}
         self.externals: dict[int, str] = {}
@@ -113,7 +113,7 @@ class _Parts:
 async def _parts(session: AsyncSession, reader: User, items: Sequence[MeetingActionItem]) -> _Parts:
     parts = _Parts()
     parts.meetings = await _meetings(session, {i.meeting_id for i in items})
-    parts.passages = await _passage_numbers(session, items)
+    parts.excerpts = await _excerpts(session, items)
     issue_ids = {i.issue_id for i in items if i.issue_id is not None}
     parts.cards = {card.issue_id: card for card in await issue_cards(session, reader, sorted(issue_ids))}
     parts.users = await people_out(session, reader, {i.assignee_user_id for i in items if i.assignee_user_id})
@@ -131,6 +131,7 @@ async def items_out(session: AsyncSession, reader: User, items: Sequence[Meeting
     out: list[ActionItemOut] = []
     for item, shape in zip(items, shapes, strict=True):
         ref, title, _cid = parts.meetings[item.meeting_id]
+        excerpt = parts.excerpts.get(item.excerpt_id) if item.excerpt_id is not None else None
         out.append(
             ActionItemOut(
                 id=item.id,
@@ -141,7 +142,9 @@ async def items_out(session: AsyncSession, reader: User, items: Sequence[Meeting
                 state=state_of(item.status, _closed(parts.cards.get(item.issue_id) if item.issue_id else None)),
                 assignee=parts.assignee(item),
                 due_date=item.due_date,
-                passage_number=parts.passages.get(item.source_passage_id) if item.source_passage_id else None,
+                passage_number=excerpt.parts[0].number if excerpt is not None and excerpt.parts else None,
+                excerpt_id=excerpt.id if excerpt is not None else None,
+                parts=parts_out(excerpt) if excerpt is not None else None,
                 has_issue=item.issue_id is not None,
                 issue=_issue_out(parts.cards.get(item.issue_id)) if item.issue_id is not None else None,
                 provenance=shape,

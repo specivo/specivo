@@ -184,8 +184,8 @@ async def test_agents_link_and_quote_only_what_their_person_may(
     refused = await link(client, world, "agent", number, 2, ref)
     assert refused.status_code == 404 and PHRASE not in refused.text
     made = await call(
-        client, world, "agent", "POST", f"{world.base}{number}/passages/2/issue/",
-        json={"subject": "Probe", "tracker_id": world.tracker_id},
+        client, world, "agent", "POST", f"{world.base}{number}/excerpt-issue/",
+        json={"subject": "Probe", "tracker_id": world.tracker_id, "parts": [{"from": 2}]},
     )  # fmt: skip
     assert made.status_code == 404
     _hides(await _quotes(client, world, "agent", ref))

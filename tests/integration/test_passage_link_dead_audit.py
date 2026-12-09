@@ -29,7 +29,7 @@ from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration import mcp_meeting_world
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
-from tests.integration.passage_link_helpers import import_transcript, link, rule_link_without_detail
+from tests.integration.passage_link_helpers import import_transcript, link, rule_link_without_detail, stored_part
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -156,7 +156,7 @@ async def test_a_delete_audits_the_dead_link_it_removes(
     assert "on_behalf_of" not in details and "autonomous" not in details
 
 
-async def test_a_delete_audits_a_dead_range_ending_on_the_passage(
+async def test_a_delete_shrinks_a_dead_range_ending_on_the_passage_and_audits_nothing(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     number = await _meeting(client, world)
@@ -166,8 +166,10 @@ async def test_a_delete_audits_a_dead_range_ending_on_the_passage(
 
     resp = await call(client, world, "manager", "DELETE", f"{world.base}{number}/passages/2/")
     assert resp.status_code == 204, resp.text
-    (row,) = await _events(db_session)
-    assert [entry["id"] for entry in row.details["links"]] == [int(made.json()["id"])]
+    # The range keeps its first passage, so the link is not removed and there is nothing to audit.
+    assert await _events(db_session) == []
+    stored = await stored_part(db_session, int(made.json()["id"]))
+    assert (stored.passage_number, stored.end_passage_id) == (1, None)
 
 
 async def test_a_delete_that_removes_no_dead_link_writes_no_event(
@@ -231,12 +233,7 @@ async def test_a_merge_keeps_the_dead_link_and_writes_no_event(
         client, world, "meeting_only", "POST", f"{world.base}{number}/passages/1/merge/", json={"force": True}
     )
     assert resp.status_code == 200, resp.text
-    kept = await db_session.scalar(
-        select(PassageLink.passage_number)
-        .where(PassageLink.id == dropped["id"])
-        .execution_options(populate_existing=True)
-    )
-    assert kept == 1
+    assert (await stored_part(db_session, dropped["id"])).passage_number == 1
     assert await _events(db_session) == []
 
 

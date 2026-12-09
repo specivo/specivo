@@ -114,8 +114,8 @@ def _ops() -> list[tuple[Tool, dict[str, Any]]]:
         (specivo_link_passage, {**link, "op": "link", "target_ref": "MPA-1"}),
         (specivo_link_passage, {**link, "op": "unlink", "target_ref": "MPA-1"}),
         (specivo_link_passage, {**link, "op": "create_issue", "subject": "Leaked plan", "tracker": "MPA Task"}),
-        (specivo_link_passage, {**link, "op": "decision", "statement": "We ship."}),
-        (specivo_link_passage, {**link, "op": "action_item", "title": "Write it up"}),
+        (specivo_link_passage, {**link, "op": "decision", "title": "Ship", "statement": "We ship."}),
+        (specivo_link_passage, {**link, "op": "action_item", "text": "Write it up"}),
     ]
 
 
@@ -179,6 +179,10 @@ async def test_a_viewer_and_an_agent_for_a_viewer_are_refused_with_the_reason(
         own = await refused_fresh(db_session, world, "participant", tool, **kwargs)
         assert "You do not have permission to" in own, own
         agent = await refused_fresh(db_session, world, "agent_for_viewer", tool, **kwargs)
+        if kwargs["op"] == "decision":
+            # As on REST and in the decision tools: the agent's own manage_decisions check comes first.
+            assert "You do not have permission to manage decisions" in agent, agent
+            continue
         assert "The person this agent works for may not make this change." in agent, agent
     assert await _state(db_session, world) == before
 
@@ -209,7 +213,7 @@ async def test_an_agent_for_a_participant_writes_on_their_behalf(world: World, d
     assert edit.user is not None and edit.user.id == agent_id
     assert edit.on_behalf_of is not None and edit.on_behalf_of.id == deleter_id and not edit.autonomous
     links, _ = await passage_link_reads.links_for_reader(db_session, meeting, world.user("author"))
-    assert {(k.passage_number, k.link_type) for k in links} == {(2, "discussed"), (3, "created_from")}
+    assert {(k.parts[0].first, k.link_type) for k in links} == {(2, "discussed"), (3, "created_from")}
     for link in links:
         assert link.provenance.origin == "agent" and link.provenance.acting == "on_behalf_of"
         assert link.provenance.on_behalf_of is not None and link.provenance.on_behalf_of.id == deleter_id
