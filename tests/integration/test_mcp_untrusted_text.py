@@ -280,6 +280,11 @@ def _seed_calls(s: Seed) -> list[tuple[str, dict[str, Any]]]:
         ),
         ("specivo_edit_wiki", {"project_key": KEY, "slug": "_SLUG_", "search_text": "Intro", "replace_text": "Intro"}),
         ("specivo_update_wiki_metadata", {"project_key": KEY, "slug": "_SLUG_", "protected": False}),
+        # A typed link: its answer names both ends, the page by a slug made from its title.
+        (
+            "specivo_link",
+            {"op": "add", "ref": f"wiki:{KEY}/_SLUG_", "other_ref": f"{KEY}-1", "link_type": "documents"},
+        ),
     ]
 
 
@@ -351,7 +356,17 @@ def _read_calls() -> list[tuple[str, dict[str, Any], bool]]:
         ("specivo_tag", {"target_ref": f"{KEY}-1", "op": "set", "value": ["plain"]}, False),
         ("specivo_delete_tag", {"project_key": KEY, "tag_id": "_TAG_"}, False),
         ("specivo_delete_recurring_pattern", {"project_key": KEY, "pattern_id": "_PATTERN_"}, False),
+        ("specivo_link", {"op": "remove", "ref": f"wiki:{KEY}/_SLUG_", "other_ref": f"{KEY}-1"}, False),
     ]
+
+
+def _fill(value: Any, placeholders: dict[str, Any]) -> Any:
+    """*value* with its placeholders filled in: a whole one by its value, a slug inside a ref by the slug."""
+    if not isinstance(value, str):
+        return value
+    if value in placeholders:
+        return placeholders[value]
+    return value.replace("_SLUG_", placeholders["_SLUG_"])
 
 
 def _client_info() -> Implementation:
@@ -426,7 +441,7 @@ async def test_every_answer_marks_written_text(seed: Seed, db_session: AsyncSess
         async with Client(mcp, client_info=_client_info()) as client:
             slug, tag_id = "", 0
             for tool, arguments in _seed_calls(seed):
-                arguments = {k: (slug if v == "_SLUG_" else v) for k, v in arguments.items()}
+                arguments = {k: (v.replace("_SLUG_", slug) if isinstance(v, str) else v) for k, v in arguments.items()}
                 is_error, text = await _call(client, tool, arguments)
                 assert not is_error, f"{tool}: {text}"
                 if tool == "specivo_create_wiki":
@@ -439,7 +454,7 @@ async def test_every_answer_marks_written_text(seed: Seed, db_session: AsyncSess
                     problems[f"{tool} (seed)"] = found
             for tool, arguments, body_expected in _read_calls():
                 placeholders = {"_SLUG_": slug, "_PATTERN_": pattern_id, "_ENTRY_": entry_id, "_TAG_": tag_id}
-                given = {k: placeholders.get(v, v) if isinstance(v, str) else v for k, v in arguments.items()}
+                given = {k: _fill(v, placeholders) for k, v in arguments.items()}
                 if tool == "specivo_resolve_refs":
                     given["refs"] = [ref.replace("_SLUG_", slug) for ref in given["refs"]]
                 is_error, text = await _call(client, tool, given)
