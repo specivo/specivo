@@ -176,6 +176,28 @@ def test_adversarial_markdown_is_masked_in_linear_time(text: str) -> None:
     assert elapsed < 1.0, f"{len(text)} characters took {elapsed:.2f}s"
 
 
+@pytest.mark.parametrize("words", [2, 4, 6])
+def test_long_white_space_runs_between_term_words_stay_fast(words: int) -> None:
+    # A near-miss of a multi-word term across long white space runs, in a text of 130,000 characters.
+    term = " ".join(["alpha"] * words) + " omega"
+    run = " \t" * 2_000
+    text = (("alpha" + run) * words + "beta ") * 6
+    text = (text * (130_000 // len(text) + 1))[:130_000]
+    started = time.perf_counter()
+    found = find_matches(text, compile_terms([TermSpec(1, term)]))
+    elapsed = time.perf_counter() - started
+    assert found == []
+    assert elapsed < 1.0, f"{words} words over {len(text)} characters took {elapsed:.2f}s"
+
+
+def test_a_term_still_matches_across_a_long_white_space_run_and_one_line_break() -> None:
+    text = "use single" + " " * 500 + "\n\t sign-on here"
+    start = text.index("single")
+    assert _found(text, [TermSpec(SINGLE_SIGN_ON, "single sign-on")]) == [
+        (SINGLE_SIGN_ON, text[start : text.index(" here")], start)
+    ]
+
+
 def test_no_terms_match_nothing() -> None:
     assert find_matches("anything at all", compile_terms([])) == []
 
