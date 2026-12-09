@@ -94,9 +94,8 @@ async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) 
     return lines
 
 
-#: Quotes the ``Meetings:`` line of an issue or page shows at most, and the words of each.
+#: Quotes the ``Meetings:`` line of an issue or page shows at most (each cut like the graph's quotes).
 MEETING_QUOTES_SHOWN = 5
-MEETING_QUOTE_CHARS = 300
 
 
 async def meeting_lines(session: AsyncSession, user: User, root: tuple[str, int]) -> list[str]:
@@ -109,9 +108,10 @@ async def meeting_lines(session: AsyncSession, user: User, root: tuple[str, int]
     """
     from specivo.mcp.tools.meeting_common import local, zone_of
     from specivo.services.context_pack_passages import passage_excerpt
+    from specivo.services.entity_link_meetings import GRAPH_QUOTE_MAX_CHARS
     from specivo.services.passage_link_reads import quotes_for
 
-    quotes, total = await quotes_for(session, root, user, limit=MEETING_QUOTES_SHOWN, max_chars=MEETING_QUOTE_CHARS)
+    quotes, total = await quotes_for(session, root, user, limit=MEETING_QUOTES_SHOWN, max_chars=GRAPH_QUOTE_MAX_CHARS)
     if not quotes:
         return []
     zone = zone_of(user.timezone)
@@ -223,7 +223,7 @@ def _agent_json(data: dict[str, Any]) -> str:
 def quote_block(edges: Any) -> list[str]:
     """The quotes of the edges citing a meeting, one line each (``anchor (passages): words``), in a content block."""
     lines = [
-        f"{one_line(edge.anchor)} ({one_line(edge.excerpt)}): {edge.quote}"
+        f"{one_line(edge.anchor)} ({one_line(edge.excerpt)}): {one_line(edge.quote)}"
         for edge in edges or []
         if edge.quote and edge.anchor
     ]

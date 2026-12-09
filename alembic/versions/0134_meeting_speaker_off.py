@@ -13,8 +13,11 @@ project's list and audits each change as the settings form would
 (``project_people_edges_changed``, no actor, ``reason`` and ``migration`` in
 the details). The other values stay as they are.
 
-The downgrade puts the value back for the projects this upgrade changed (read
-from those audit rows) and deletes the rows.
+The downgrade adds the value back (at the end of the list, leaving later
+changes alone) for the projects this upgrade changed, read from those audit
+rows, and audits each restore in turn (the audit log is append-only: the
+upgrade's rows stay). Audit rows already pruned by retention leave their
+project as it is.
 """
 
 from __future__ import annotations
@@ -63,7 +66,7 @@ _UPGRADE = sa.text(
     SELECT :event, NULL, 'project', id, id,
            jsonb_build_object(
                'project_key', key, 'old', before, 'new', after,
-               'reason', CAST(:reason AS text), 'migration', CAST(:migration AS text)
+               'reason', CAST(:reason AS text), 'migration', CAST(:migration AS text), 'step', 'upgrade'
            )
     FROM changed
     """
@@ -71,16 +74,31 @@ _UPGRADE = sa.text(
 
 _RESTORE = sa.text(
     """
-    UPDATE projects AS p
-    SET settings = jsonb_set(p.settings, '{graph_people_edges}', a.details -> 'old')
-    FROM security_audit_logs AS a
-    WHERE a.event_type = :event
-      AND a.details ->> 'migration' = :migration
-      AND a.project_id = p.id
+    WITH changed AS (
+        UPDATE projects AS p
+        SET settings = jsonb_set(
+            p.settings,
+            '{graph_people_edges}',
+            coalesce(p.settings -> 'graph_people_edges', CAST('[]' AS jsonb)) || jsonb_build_array(CAST(:value AS text))
+        )
+        FROM (
+            SELECT DISTINCT project_id FROM security_audit_logs
+            WHERE event_type = :event AND details ->> 'migration' = :migration AND details ->> 'step' = 'upgrade'
+        ) AS a
+        WHERE a.project_id = p.id
+          AND NOT coalesce(p.settings -> 'graph_people_edges', CAST('[]' AS jsonb))
+              @> jsonb_build_array(CAST(:value AS text))
+        RETURNING p.id, p.key, p.settings -> 'graph_people_edges' AS after
+    )
+    INSERT INTO security_audit_logs (event_type, user_id, resource_type, resource_id, project_id, details)
+    SELECT :event, NULL, 'project', id, id,
+           jsonb_build_object(
+               'project_key', key, 'old', after - CAST(:value AS text), 'new', after,
+               'reason', 'downgrade below 0134', 'migration', CAST(:migration AS text), 'step', 'downgrade'
+           )
+    FROM changed
     """
 )
-
-_FORGET = sa.text("DELETE FROM security_audit_logs WHERE event_type = :event AND details ->> 'migration' = :migration")
 
 
 def upgrade() -> None:
@@ -88,6 +106,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    bind = op.get_bind()
-    bind.execute(_RESTORE, {"event": _PARAMS["event"], "migration": revision})
-    bind.execute(_FORGET, {"event": _PARAMS["event"], "migration": revision})
+    op.get_bind().execute(_RESTORE, {"event": _PARAMS["event"], "migration": revision, "value": _PARAMS["value"]})

@@ -45,28 +45,38 @@ class SpeakerReader:
         self.people = people
         self.session = people.session
         self.user = people.user
+        self._clause: Any = None
 
-    async def _meetings(self, *, ids: Iterable[int] = (), conversation_ids: Iterable[int] = ()) -> list[Any]:
+    async def _meetings(
+        self, *, ids: Iterable[int] = (), conversation_ids: Iterable[int] = (), limit: int | None = None
+    ) -> list[Any]:
         """``(meeting id, conversation id, starts_at)`` of the visible meetings among *ids* or *conversation_ids*.
 
-        Only meetings of projects that switched the edge on, inside the window, newest first.
+        Only meetings of projects that switched the edge on, inside the window, newest first; at most *limit*.
         """
-        from specivo.services.meeting_visibility import visible_meetings_clause
-
         projects = await self.people.enabled_projects(KIND_SPOKE_IN)
         wanted_ids, wanted_conversations = sorted(set(ids)), sorted(set(conversation_ids))
         if not projects or not (wanted_ids or wanted_conversations):
             return []
         stmt = select(Meeting.id, Meeting.conversation_id, Meeting.starts_at).where(
             Meeting.project_id.in_(projects),
-            await visible_meetings_clause(self.session, self.user),
+            await self._visible(),
             self.people.hubs.window.clause(Meeting.starts_at),
         )
         if wanted_ids:
             stmt = stmt.where(Meeting.id.in_(wanted_ids))
         if wanted_conversations:
             stmt = stmt.where(Meeting.conversation_id.in_(wanted_conversations))
-        return list((await self.session.execute(stmt.order_by(Meeting.starts_at.desc(), Meeting.id.desc()))).all())
+        stmt = stmt.order_by(Meeting.starts_at.desc(), Meeting.id.desc())
+        return list((await self.session.execute(stmt if limit is None else stmt.limit(limit))).all())
+
+    async def _visible(self) -> Any:
+        """The meetings' read rule for this reader, built once per read."""
+        from specivo.services.meeting_visibility import visible_meetings_clause
+
+        if self._clause is None:
+            self._clause = await visible_meetings_clause(self.session, self.user)
+        return self._clause
 
     async def _named(self, user_ids: set[int]) -> set[int]:
         """The real people among *user_ids* that every viewer may list (no anonymous user)."""
@@ -98,21 +108,22 @@ class SpeakerReader:
             edges.extend(people_edge(KIND_SPOKE_IN, (_MEETING, meeting_id), uid, n, at) for n, uid in speakers[:limit])
         return edges, hit
 
-    async def _spoken(self, person_ids: Iterable[int]) -> tuple[dict[int, set[int]], list[Any]]:
-        """Each person's conversations, and the visible meetings among all of them (newest first)."""
+    async def _spoken(
+        self, person_ids: Iterable[int], limit: int | None = None
+    ) -> tuple[dict[int, set[int]], list[Any]]:
+        """Each person's conversations, and the visible meetings among all of them (newest first, at most *limit*)."""
         named = await self._named(set(person_ids))
         spoken = await conversations.conversations_spoken_in(self.session, conversations.KIND_MEETING, named)
         everything = {cid for cids in spoken.values() for cid in cids}
-        return spoken, await self._meetings(conversation_ids=everything) if everything else []
+        return spoken, await self._meetings(conversation_ids=everything, limit=limit) if everything else []
 
     async def member_edges(self, person_id: int, cap: int) -> list[_RawEdge]:
         """The visible meetings *person_id* spoke in, newest first, at most *cap*."""
         from specivo.services.entity_link_people import people_edge
 
-        _spoken, meetings = await self._spoken([person_id])
+        _spoken, meetings = await self._spoken([person_id], limit=cap)
         if not meetings:
             return []
-        meetings = meetings[:cap]
         self.people.hubs.count_cap(meetings, cap)
         counts = {
             cid: n

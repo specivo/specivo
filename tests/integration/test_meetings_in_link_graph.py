@@ -162,7 +162,9 @@ async def test_a_path_goes_through_a_meeting_only_for_a_reader_who_may_open_it(
         with acting_principal.as_account(reader):
             blocked = await find_path(db_session, reader, start, goal)
         assert blocked.nodes is None, (who, blocked.as_dict())
+        assert blocked.reason == "no_path_within_4_hops", (who, blocked.reason)
         assert SECRET not in str(blocked.as_dict())
+        assert f"meeting:{world.project.key}/{number}" not in str(blocked.as_dict())
 
 
 async def test_the_context_pack_quotes_the_meeting_only_for_a_participant(
@@ -329,3 +331,36 @@ async def test_mcp_lines_quote_the_meeting_in_a_block_only_for_a_participant(
         for out in outs:
             for text in (SECRET, PHRASE, meeting_ref):
                 assert text not in out, (who, text)
+
+
+async def test_decision_version_and_user_roots_hide_a_meeting_the_reader_may_not_open(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """The second hop out of a hidden meeting: its decision, its version and its speaker's own root and degree."""
+    version = await call(
+        client, world, "manager", "POST", f"/api/v1/projects/{world.project.key}/versions/", json={"name": "3.0"}
+    )
+    assert version.status_code == 201, version.text
+    number = await meeting(client, world, restricted=True, fixed_version_id=version.json()["id"])
+    meeting_ref = f"meeting:{world.project.key}/{number}"
+    decided = await mark_decision(client, world, "author", number, 2)
+    assert decided.status_code == 201, decided.text
+    await _map_speaker(client, world, number, SPEAKER, "participant")
+    await _speakers_on(db_session, world.project)
+    roots = (
+        f"decision:{world.project.key}/{decided.json()['number']}",
+        f"version:{world.project.key}/3.0",
+        f"user:{world.user('participant').login}",
+    )
+    seen = await _links(client, world, "participant", roots[2], kinds="spoke_in")
+    assert any(e["target"] == meeting_ref or e["source"] == meeting_ref for e in seen.json()["edges"]), seen.text
+
+    for who in ("member", "agent"):
+        for root in roots:
+            resp = await _links(client, world, who, root, depth=2)
+            assert resp.status_code in (200, 404), (who, root, resp.text)
+            _hidden(resp, number, world)
+        # The speaker's degree, seen from a read that names them, counts no hidden meeting.
+        person = await _links(client, world, who, roots[2], kinds="spoke_in")
+        if person.status_code == 200:
+            assert not person.json()["root"].get("degree"), (who, person.text)

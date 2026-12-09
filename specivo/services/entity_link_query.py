@@ -311,14 +311,14 @@ class _PathSearch:
         cap = _RowCap(budget + 1, targets=await self._target_clause(), window=self.window)
         issues, pages = ids_of(frontier, ISSUE), ids_of(frontier, WIKI_PAGE)
         edges = await item_edges(self.session, issues, pages, self.kinds, cap)
-        edges.extend(await self._decision_edges(frontier, cap))
+        edges.extend(await self._batched_item_edges(frontier, cap))
         edges.extend(await self._hub_edges(issues, pages, cap, ids_of(frontier, MEETING)))
         edges.extend(await self._member_edges([n for n in frontier if n[0] in HUB_TYPES], budget))
         self.partial = self.partial or cap.hit
         # A path runs over links, never over suggestions (low-confidence concept mentions).
         return [e for e in edges if not e.suggested]
 
-    async def _decision_edges(self, frontier: Sequence[NodeKey], cap: _RowCap) -> list[_RawEdge]:
+    async def _batched_item_edges(self, frontier: Sequence[NodeKey], cap: _RowCap) -> list[_RawEdge]:
         """Decision and meeting edges, either direction: their read rules and the window in SQL, before the cap."""
         edges, hit = await self.reader.decisions.edges(frontier, "both", self.kinds, cap.limit)
         meetings, meetings_hit = await self.reader.meetings.edges(frontier, "both", self.kinds, cap.limit)

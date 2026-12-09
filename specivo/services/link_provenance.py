@@ -343,12 +343,12 @@ class _Names:
             session, [r for r in rows if isinstance(r, EntityLink) and r.origin == ORIGIN_TEXT]
         )
         user_ids = set(names.text_authors.values())
+        meeting_ids: set[int] = set()
         for row in rows:
-            user_ids.update(_people_of(row))
-        if any(isinstance(row, _MEETING_ROWS) for row in rows):
-            names.logins = await _logins_for_meetings(session, reader, user_ids)
-        else:
-            names.logins = await _visible_logins(session, reader, user_ids)
+            (meeting_ids if isinstance(row, _MEETING_ROWS) else user_ids).update(_people_of(row))
+        names.logins = await _visible_logins(session, reader, user_ids - meeting_ids)
+        # A person on a meeting's row is named by the meetings' rule, whatever else the read holds.
+        names.logins |= await _logins_for_meetings(session, reader, meeting_ids)
         names.keys = await _key_labels(session, reader, {r.created_via_api_key_id for r in rows})
         names.clients = await _lookup(
             session, AgentSession.id, AgentSession.client_name, {r.created_agent_session_id for r in rows}

@@ -3,8 +3,8 @@
 Seeded at 0133: a project that ticked meeting speakers with authors (the
 value goes, authors stay, in their order), one that ticked meeting speakers
 alone (an empty list is left), and one without it (untouched, not audited).
-The downgrade restores the lists the upgrade changed and deletes its audit
-rows.
+The downgrade adds the value back to the lists the upgrade changed and
+audits each restore; the upgrade's audit rows stay.
 
 Runs Alembic in a subprocess against the test database, so it is marked
 ``serial``. The upgrade always ends at head, even when an assertion fails.
@@ -83,11 +83,13 @@ async def _lists() -> dict[str, list[str]]:
     return {key: settings["graph_people_edges"] for key, settings in rows}
 
 
-async def _audits() -> dict[str, dict]:
+async def _audits(step: str = "upgrade") -> dict[str, dict]:
     rows = await _execute(
         "SELECT details, user_id, resource_type, project_id FROM security_audit_logs"
-        " WHERE event_type = 'project_people_edges_changed' AND details ->> 'project_key' = ANY(:keys)",
+        " WHERE event_type = 'project_people_edges_changed' AND details ->> 'project_key' = ANY(:keys)"
+        " AND details ->> 'step' = :step",
         keys=list(_PROJECTS),
+        step=step,
     )
     out = {}
     for details, user_id, resource_type, project_id in rows:
@@ -110,8 +112,18 @@ async def test_meeting_speakers_are_switched_off_audited_and_restored() -> None:
         assert audits["MSPB"]["reason"]
 
         _alembic("downgrade", "0133")
-        assert await _lists() == _PROJECTS
-        assert await _audits() == {}
+        # The value comes back at the end of the list; a project without it before stays without it.
+        assert await _lists() == {
+            "MSPA": ["author", "commenter", "meeting_speaker"],
+            "MSPB": ["meeting_speaker"],
+            "MSPC": ["author"],
+        }
+        # The upgrade's rows stay (the log is append-only); each restore is audited in turn.
+        assert set(await _audits()) == {"MSPA", "MSPB"}
+        restored = await _audits("downgrade")
+        assert set(restored) == {"MSPA", "MSPB"}
+        assert restored["MSPA"]["old"] == ["author", "commenter"]
+        assert restored["MSPA"]["new"] == ["author", "commenter", "meeting_speaker"]
     finally:
         _alembic("upgrade", "head")
         await _cleanup()
