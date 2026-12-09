@@ -37,7 +37,7 @@ from specivo.services.glossary_terms import (
 )
 from specivo.services.glossary_views import concepts_out, mentions_page
 from specivo.services.permission_service import Permission, check_permission
-from specivo.services.provenance import CONFIRMATION_EXPLICIT
+from specivo.services.provenance import CODE_NOT_CONFIRMABLE, CONFIRMATION_EXPLICIT
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -309,6 +309,7 @@ _MESSAGES: dict[str, Callable[[AppError], str]] = {
     CODE_NOT_CURATED: lambda _exc: _("Promote this concept before you change it, or merge into a curated one."),
     CODE_ARCHIVED: lambda _exc: _("Restore the archived concept first."),
     CODE_MERGE_SELF: lambda _exc: _("A concept cannot be merged into itself."),
+    CODE_NOT_CONFIRMABLE: lambda _exc: _("This mention was made on purpose and cannot be rejected here."),
 }
 
 

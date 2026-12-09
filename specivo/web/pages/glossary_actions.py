@@ -55,6 +55,23 @@ router = APIRouter(tags=["web-glossary"], include_in_schema=False)
 _glossary = GlossaryService()
 
 _FIELDS = ("name", "kind", "description")
+#: The largest id of an ``Integer`` (int4) primary key; a larger number in a form is no row.
+_INT4_MAX = 2_147_483_647
+
+
+def _row_id(raw: str) -> int | None:
+    """*raw* as a row id, or None when it cannot be one (not digits, or out of the int4 range)."""
+    if not (raw.isascii() and raw.isdigit()) or len(raw) > 10:
+        return None
+    number = int(raw)
+    return number if 1 <= number <= _INT4_MAX else None
+
+
+async def _managed(db: AsyncSession, user: User, project: Project, concept_id: int) -> EntityConcept:
+    """The concept a write is about, once *user* may read it and manage the glossary (403 otherwise)."""
+    concept = await concept_for(db, user, project, concept_id)
+    await glossary_access.require_manage(db, user, project)
+    return concept
 
 
 async def _form(request: Request) -> dict[str, str]:
@@ -126,7 +143,7 @@ async def glossary_edit(
     request: Request, user: WebUser, project: ProjectForReader, concept_id: ConceptId, db: AsyncSession = DB_SESSION
 ):
     """Change a curated concept's name, kind or description."""
-    concept = await concept_for(db, user, project, concept_id)
+    concept = await _managed(db, user, project, concept_id)
     form = await _form(request)
     errors: dict[str, str] = {}
     try:
@@ -151,7 +168,7 @@ async def glossary_archive(
     user: WebUser, project: ProjectForReader, concept_id: ConceptId, db: AsyncSession = DB_SESSION
 ) -> Response:
     """Archive a curated concept: it leaves the list and stops matching; Restore brings it back."""
-    concept = await concept_for(db, user, project, concept_id)
+    concept = await _managed(db, user, project, concept_id)
     await _glossary.archive(db, project, concept, user, channel=CHANNEL_WEB)
     return redirect_to(list_path(project.key) + "?notice=archived", 303)
 
@@ -161,7 +178,7 @@ async def glossary_restore(
     user: WebUser, project: ProjectForReader, concept_id: ConceptId, db: AsyncSession = DB_SESSION
 ) -> Response:
     """Bring an archived concept back."""
-    concept = await concept_for(db, user, project, concept_id)
+    concept = await _managed(db, user, project, concept_id)
     done = await _attempt(db, lambda: _glossary.restore(db, project, concept, user, channel=CHANNEL_WEB))
     notice = "restore_refused" if isinstance(done, str) else "restored"
     return redirect_to(concept_path(project.key, concept.id) + f"?notice={notice}", 303)
@@ -184,7 +201,7 @@ async def glossary_alias_add(
     request: Request, user: WebUser, project: ProjectForReader, concept_id: ConceptId, db: AsyncSession = DB_SESSION
 ) -> Response:
     """Add one alias; the editor comes back with the alias as a chip, or with what was typed and the refusal."""
-    concept = await concept_for(db, user, project, concept_id)
+    concept = await _managed(db, user, project, concept_id)
     form = await _form(request)
     term = form.get("term", "").strip()[: TERM_MAX + 50]
     match_case = bool(form.get("match_case"))
@@ -203,7 +220,7 @@ async def glossary_alias_remove(
     request: Request, user: WebUser, project: ProjectForReader, concept_id: ConceptId, db: AsyncSession = DB_SESSION
 ) -> Response:
     """Remove one alias (never the name)."""
-    concept = await concept_for(db, user, project, concept_id)
+    concept = await _managed(db, user, project, concept_id)
     term = (await _form(request)).get("term", "")[: TERM_MAX + 50]
     data = GlossaryConceptUpdate(remove_aliases=[term])
     done = await _attempt(db, lambda: _glossary.update(db, project, concept, data, user, channel=CHANNEL_WEB))
@@ -223,9 +240,10 @@ async def _reject(db: AsyncSession, user: User, concept: EntityConcept, edge: st
     from specivo.services.link_review import OP_REJECT, review
 
     prefix, _sep, number = edge.partition(":")
-    if prefix != "mention" or not number.isdecimal() or len(number) > 10:
+    mention_id = _row_id(number) if prefix == "mention" else None
+    if mention_id is None:
         return _("That mention is no longer there.")
-    owner = await db.get(ConceptMention, int(number))
+    owner = await db.get(ConceptMention, mention_id)
     if owner is None or owner.concept_id != concept.id:
         return _("That mention is no longer there.")
     try:
@@ -238,7 +256,7 @@ async def _reject(db: AsyncSession, user: User, concept: EntityConcept, edge: st
     except AppError as exc:
         if exc.status_code == 403:
             return _("You do not have permission to reject this mention.")
-        return exc.message
+        return glossary_pages.error_text(exc)
     return None
 
 
@@ -272,7 +290,7 @@ async def glossary_promote(
     request: Request, user: WebUser, project: ProjectForReader, concept_id: ConceptId, db: AsyncSession = DB_SESSION
 ) -> Response:
     """Make an extracted concept curated; the concept comes back with the alias editor."""
-    concept = await concept_for(db, user, project, concept_id)
+    concept = await _managed(db, user, project, concept_id)
     done = await _attempt(db, lambda: _glossary.promote(db, project, concept, user, channel=CHANNEL_WEB))
     if isinstance(done, str):
         return await _body(request, db, user, project, concept, body_error=done)
@@ -289,8 +307,7 @@ async def glossary_merge_confirm(
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """The confirmation of a merge into *into*; without *into*, the empty panel (Cancel)."""
-    concept = await concept_for(db, user, project, concept_id)
-    await glossary_access.require_manage(db, user, project)
+    concept = await _managed(db, user, project, concept_id)
     target = None
     error = None
     if into is not None:
@@ -312,14 +329,13 @@ async def glossary_merge_into(
     request: Request, user: WebUser, project: ProjectForReader, concept_id: ConceptId, db: AsyncSession = DB_SESSION
 ) -> Response:
     """Merge this concept into the chosen curated one; the page becomes that concept, at its URL."""
-    concept = await concept_for(db, user, project, concept_id)
-    await glossary_access.require_manage(db, user, project)
-    raw = (await _form(request)).get("into", "")
-    if not raw.isdecimal() or len(raw) > 10:
+    concept = await _managed(db, user, project, concept_id)
+    into_id = _row_id((await _form(request)).get("into", ""))
+    if into_id is None:
         return await _body(request, db, user, project, concept, body_error=_("Pick the concept to merge into."))
     name = concept.name
     try:
-        into = await _glossary.get(db, user, project, int(raw))
+        into = await _glossary.get(db, user, project, into_id)
     except NotFoundError:
         gone = _("That concept is no longer in the glossary.")
         return await _body(request, db, user, project, concept, body_error=gone)

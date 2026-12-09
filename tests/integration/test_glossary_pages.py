@@ -454,3 +454,126 @@ async def test_names_and_excerpts_with_markup_are_escaped(client: AsyncClient, w
     html = (await get(client, world, "manager", concept_url(world, sso["id"]))).text
     assert "<b>Bold</b>" not in html and "Term &lt;b&gt;Bold&lt;/b&gt; end" in html
     assert "<script>x()</script>" not in html and "<img src=x" not in html
+
+
+# ---------------------------------------------------------------------------
+# Refusals of every write, ids of another project, ids out of range
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("who", ["reader", "wiki_reader"])
+async def test_a_viewer_is_refused_on_every_write_and_nothing_changes(
+    client: AsyncClient, world: World, db_session: AsyncSession, who: str
+):
+    await extraction_on(db_session, world)
+    sso = await create(client, world)
+    found = await extracted(db_session, world, "Release train", "release train", {"open": 0.9})
+    found_id = found.id
+    writes = [
+        (concept_url(world, sso["id"], "edit/"), {"name": "", "kind": "term"}),
+        (concept_url(world, sso["id"], "edit/"), {"name": "Renamed", "kind": "term"}),
+        (concept_url(world, sso["id"], "aliases/add/"), {"term": ""}),
+        (concept_url(world, sso["id"], "aliases/remove/"), {"term": "SSO"}),
+        (concept_url(world, sso["id"], "archive/"), {}),
+        (concept_url(world, sso["id"], "restore/"), {}),
+        (concept_url(world, found_id, "promote/"), {}),
+        (concept_url(world, found_id, "merge/"), {"into": sso["id"]}),
+    ]
+    # An extracted concept a reader cannot see through a mention is 404 to them; either way, refused.
+    for url, data in writes:
+        assert (await post_form(client, world, who, url, data)).status_code in (403, 404), url
+    for url, data in writes[:6]:
+        assert (await post_form(client, world, who, url, data)).status_code == 403, url
+    confirm = await get(client, world, who, concept_url(world, found_id, f"merge/confirm/?into={sso['id']}"))
+    assert confirm.status_code in (403, 404)
+    db_session.expire_all()
+    kept = await db_session.get(EntityConcept, sso["id"])
+    assert kept is not None and kept.name == "Single sign-on" and kept.archived_at is None
+    terms = await db_session.scalars(select(ConceptTerm.term).where(ConceptTerm.concept_id == sso["id"]))
+    assert "SSO" in set(terms)
+    promoted = await db_session.get(EntityConcept, found_id)
+    assert promoted is not None and promoted.curated_at is None
+
+
+async def test_a_concept_of_another_project_is_not_found_here(
+    client: AsyncClient, world: World, db_session: AsyncSession
+):
+    await extraction_on(db_session, world)
+    elsewhere = EntityConcept(
+        project_id=world.other.id,
+        name="Payroll export",
+        normalized="payroll export",
+        kind="term",
+        curated_at=func.now(),
+    )
+    db_session.add(elsewhere)
+    await db_session.commit()
+    duplicate = await extracted(db_session, world, "Sign-on portal", "sign-on portal", {"open": 0.9})
+
+    for rest in ("", "mentions/?source=issue&page=2", f"merge/confirm/?into={duplicate.id}"):
+        assert (await get(client, world, "manager", concept_url(world, elsewhere.id, rest))).status_code == 404
+    for rest, data in (("edit/", {"name": "Taken over", "kind": "term"}), ("archive/", {}), ("promote/", {})):
+        resp = await post_form(client, world, "manager", concept_url(world, elsewhere.id, rest), data)
+        assert resp.status_code == 404, rest
+
+    confirm = await get(
+        client, world, "manager", concept_url(world, duplicate.id, f"merge/confirm/?into={elsewhere.id}")
+    )
+    assert 'data-testid="glossary-merge-error"' in confirm.text and "Payroll export" not in confirm.text
+    merged = await post_form(
+        client, world, "manager", concept_url(world, duplicate.id, "merge/"), {"into": elsewhere.id}
+    )
+    assert merged.status_code == 200 and 'data-testid="glossary-body-error"' in merged.text
+    assert await db_session.scalar(select(func.count()).where(EntityConcept.id == duplicate.id)) == 1
+
+
+async def test_an_extracted_concept_is_not_found_once_extraction_is_off(
+    client: AsyncClient, world: World, db_session: AsyncSession
+):
+    found = await extracted(db_session, world, "Release train", "release train", {"open": 0.9})
+    assert (await get(client, world, "manager", concept_url(world, found.id))).status_code == 404
+
+
+async def test_ids_out_of_range_in_a_form_are_refused_without_an_error_page(
+    client: AsyncClient, world: World, db_session: AsyncSession
+):
+    await extraction_on(db_session, world)
+    sso = await create(client, world)
+    duplicate = await extracted(db_session, world, "Sign-on portal", "sign-on portal", {"open": 0.9})
+    for edge in ("mention:9999999999", "mention:0", "mention:１２", "issue:1"):
+        resp = await post_form(
+            client, world, "manager", concept_url(world, sso["id"], "mentions/reject/"), {"edge": edge}
+        )
+        assert resp.status_code == 200 and 'data-testid="glossary-mentions-error"' in resp.text, edge
+    for into in ("9999999999", "0", "x"):
+        resp = await post_form(client, world, "manager", concept_url(world, duplicate.id, "merge/"), {"into": into})
+        assert resp.status_code == 200 and 'data-testid="glossary-body-error"' in resp.text, into
+
+
+async def test_a_rule_mention_needs_the_glossary_permission_to_reject_and_a_page_mention_manage_wiki(
+    client: AsyncClient, world: World, db_session: AsyncSession
+):
+    sso = await create(client, world)
+    rule = await mention(db_session, sso["id"], issue=world.issues["open"].id, passage=OPEN_EXCERPT)
+    assert world.page is not None
+    on_page = await mention(db_session, sso["id"], page=world.page.id, origin=ORIGIN_LLM, confidence=0.9)
+    # An editor of issues without manage_glossary may not reject what the glossary found.
+    editor = await _role(db_session, "GPG Issue editor", ["view_issues", "edit_issues", "view_wiki"])
+    member = await db_session.scalar(
+        select(Member).where(Member.project_id == world.project.id, Member.user_id == world.user("reader").id)
+    )
+    assert member is not None
+    await db_session.execute(MemberRole.__table__.delete().where(MemberRole.member_id == member.id))
+    db_session.add(MemberRole(member_id=member.id, role_id=editor.id))
+    await db_session.commit()
+    clear_role_cache(db_session)
+
+    page = (await get(client, world, "reader", concept_url(world, sso["id"]))).text
+    assert f'value="mention:{rule.id}"' not in page and f'value="mention:{on_page.id}"' not in page
+    for row in (rule, on_page):
+        resp = await post_form(
+            client, world, "reader", concept_url(world, sso["id"], "mentions/reject/"), {"edge": f"mention:{row.id}"}
+        )
+        assert 'data-testid="glossary-mentions-error"' in resp.text
+        await db_session.refresh(row)
+        assert row.rejected_at is None
