@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.concept import ConceptMention
 from specivo.models.wiki import WikiContent
 from specivo.schemas.glossary import GlossaryConceptCreate
-from specivo.services import acting_principal
+from specivo.services import acting_principal, glossary_match_count
 from specivo.services.glossary_rematch import rematch_project
 from specivo.services.glossary_service import GlossaryService
 from tests.integration.glossary_world import World, base, build_glossary_world, call
@@ -41,21 +41,19 @@ async def _count(client: AsyncClient, world: World, who: str, **params: object):
     return await call(client, world, who, "GET", f"{base(world)}match-count/", params=params)
 
 
-async def test_the_dry_run_counts_only_what_the_reader_may_see(client: AsyncClient, world: World):
+async def test_the_dry_run_counts_only_what_the_caller_may_see(client: AsyncClient, world: World):
     expected = {
         "manager": (2, 0),  # both issues; "SSO" is not in the page
-        "reader": (1, 0),  # the private issue is not counted
-        "wiki_reader": (0, 0),
-        "recorder": (1, 0),
+        "recorder": (1, 0),  # the private issue is not counted
     }
     for who, (issues, pages) in expected.items():
         resp = await _count(client, world, who, term="sso")
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert (body["issues"], body["wiki_pages"], body["count"]) == (issues, pages, issues + pages), who
-        assert body["term"] == "sso" and body["match_case"] is False
+        assert body["term"] == "sso" and body["match_case"] is False and body["capped"] is False
 
-    phrase = (await _count(client, world, "wiki_reader", term="Single  Sign-On")).json()
+    phrase = (await _count(client, world, "recorder", term="Single  Sign-On")).json()
     assert (phrase["issues"], phrase["wiki_pages"]) == (0, 1)
     assert (await _count(client, world, "manager", term="SSO", match_case=True)).json()["count"] == 2
     assert (await _count(client, world, "manager", term="Sso", match_case=True)).json()["count"] == 0
@@ -63,11 +61,27 @@ async def test_the_dry_run_counts_only_what_the_reader_may_see(client: AsyncClie
     assert (await _count(client, world, "manager", term="sso", match_case=True)).json()["count"] == 0
 
 
-async def test_the_dry_run_refuses_a_bad_term_and_hides_the_project(client: AsyncClient, world: World):
+async def test_the_dry_run_needs_manage_glossary_and_hides_the_project(client: AsyncClient, world: World):
+    for who in ("reader", "wiki_reader"):
+        assert (await _count(client, world, who, term="sso")).status_code == 403, who
     bad = await _count(client, world, "manager", term="Q")
     assert bad.status_code == 422 and bad.json()["errors"][0]["code"] == "glossary_invalid_term"
     assert (await _count(client, world, "outsider", term="sso")).status_code == 404
     assert (await _count(client, world, None, term="sso")).status_code == 401
+
+
+async def test_the_dry_run_folds_case_as_the_matcher_does_and_stops_at_its_cap(
+    client: AsyncClient, world: World, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+):
+    world.issues["open"].description = "Ship to the Straße office."
+    await db_session.commit()
+    # Python folds "ß" to "ss"; PostgreSQL's lower() does not, so no SQL prefilter may drop the row.
+    assert (await _count(client, world, "manager", term="STRASSE")).json()["issues"] == 1
+    assert (await _count(client, world, "manager", term="straße")).json()["issues"] == 1
+
+    monkeypatch.setattr(glossary_match_count, "MAX_ROWS_SCANNED", 1)
+    capped = (await _count(client, world, "manager", term="sso")).json()
+    assert capped["capped"] is True and capped["issues"] == 1  # one row read, and it matched
 
 
 # ---------------------------------------------------------------------------

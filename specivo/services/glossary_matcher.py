@@ -6,14 +6,15 @@ heading "3. Curated glossary", "Matching"):
 - **Text**: the source's text as the search index reads it, with code and
   URLs masked (``glossary_text``). Spans are offsets into that text.
 - **Normalisation**: both sides in NFKC, case-folded unless the term has
-  ``match_case``, white space runs equal to one space.
+  ``match_case``; a space of a term matches any white space within one
+  paragraph (not across a blank line).
 - **Boundaries**: a match needs a neighbour on each side that is not a
   letter, digit or underscore ("sso" is not found in "crossover" or
   "sso_enabled"; it is in "SSO," "(SSO)" and "SSO's"). A side of a term in a
   script written without spaces (Thai, Lao, Khmer, Myanmar, Chinese,
   Japanese; ``similar_issues``) needs no boundary.
 - **Overlap**: of overlapping matches the longest wins ("single sign-on"
-  over "sign-on"), then the first.
+  over "sign-on"), then the first, then a term that matches case.
 - **No guess**: a folded term two concepts would both claim matches neither
   (no edge rather than a guess).
 
@@ -87,8 +88,12 @@ def _spaceless(ch: str) -> bool:
     return UNSEGMENTED_SCRIPT_RE.match(ch) is not None
 
 
+#: A space of a term: white space within one paragraph (at most one line break, never a blank line).
+_SPACE = r"(?:[^\S\n]+\n?[^\S\n]*|\n[^\S\n]*)"
+
+
 def _literal(ch: str) -> str:
-    return r"\s+" if ch == " " else re.escape(ch)
+    return _SPACE if ch == " " else re.escape(ch)
 
 
 def _chain(ch: str, child: dict[str, dict]) -> tuple[list[str], dict[str, dict]]:
@@ -153,7 +158,7 @@ def compile_terms(terms: Iterable[TermSpec]) -> CompiledTerms:
     A folded key two concepts would claim is dropped from both (no guess).
     """
     sides = {False: _Side(casefold=False), True: _Side(casefold=True)}
-    ambiguous: set[str] = set()
+    ambiguous: dict[bool, set[str]] = {False: set(), True: set()}
     for spec in terms:
         side = sides[not spec.match_case]
         key = fold_term(spec.term, casefold=side.casefold)
@@ -161,13 +166,15 @@ def compile_terms(terms: Iterable[TermSpec]) -> CompiledTerms:
             continue
         held = side.keys.get(key)
         if held is not None and held != spec.concept_id:
-            ambiguous.add(key)
+            ambiguous[side.casefold].add(key)
         side.keys[key] = spec.concept_id
-    for side in sides.values():
-        for key in ambiguous:
+    for casefold, side in sides.items():
+        for key in ambiguous[casefold]:
             side.keys.pop(key, None)
         side.pattern = _compile(side.keys)
-    return CompiledTerms(insensitive=sides[True], sensitive=sides[False], ambiguous=frozenset(ambiguous))
+    return CompiledTerms(
+        insensitive=sides[True], sensitive=sides[False], ambiguous=frozenset(ambiguous[True] | ambiguous[False])
+    )
 
 
 def _candidates(side: _Side, pattern: re.Pattern[str], folded: Folded) -> list[Match]:
@@ -206,7 +213,8 @@ def find_matches(text: str, compiled: CompiledTerms) -> list[Match]:
         return []
     masked = mask_code_and_urls(text)
     candidates: list[Match] = []
-    for side in (compiled.insensitive, compiled.sensitive):
+    # Terms that match case first: of two equal matches (sorting is stable) the one written as in the text wins.
+    for side in (compiled.sensitive, compiled.insensitive):
         if side.pattern is not None:
             candidates += _candidates(side, side.pattern, fold(masked, casefold=side.casefold))
     return _longest_first(candidates)

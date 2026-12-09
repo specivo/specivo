@@ -20,8 +20,11 @@ Precedence, one row per concept and source:
 Running it twice changes nothing: rows are updated only when a value
 changed, and keep their ids.
 
+Rows are written by id with Core statements that skip a row rejected since
+it was read, so a rejection made meanwhile is never undone.
+
 The compiled term set is cached per project in each process, keyed by a
-fingerprint of the project's active terms (:func:`terms_fingerprint`), so a
+digest of the project's active terms (:func:`terms_fingerprint`), so a
 glossary change made in another process is seen at the next read.
 """
 
@@ -32,7 +35,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, func, literal, or_, select, update
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from specivo.models.concept import ConceptMention, ConceptTerm, EntityConcept
@@ -74,22 +78,18 @@ def _active() -> Any:
 
 
 async def terms_fingerprint(session: AsyncSession, project_id: int) -> str:
-    """A value that changes whenever the project's active terms do (with the matcher version)."""
-    row = (
-        await session.execute(
-            select(
-                func.count(ConceptTerm.id),
-                func.coalesce(func.max(ConceptTerm.id), 0),
-                func.count(func.distinct(EntityConcept.id)),
-                func.max(EntityConcept.updated_at),
-            )
-            .join(EntityConcept, EntityConcept.id == ConceptTerm.concept_id)
-            .where(ConceptTerm.project_id == project_id, _active())
-        )
-    ).one()
-    count, last_id, concepts, updated = row
-    stamp = updated.isoformat() if updated is not None else "-"
-    return f"v{MATCHER_VERSION}:{count}:{last_id}:{concepts}:{stamp}"
+    """A digest of the project's active terms (concept, text, case) and the matcher version.
+
+    It changes exactly when what the matcher reads changes, so a description
+    edit neither recompiles the terms nor counts as a glossary change.
+    """
+    entry = func.concat(ConceptTerm.concept_id, ":", ConceptTerm.match_case, ":", ConceptTerm.term)
+    digest = await session.scalar(
+        select(func.md5(func.coalesce(func.string_agg(entry, aggregate_order_by(literal("|"), ConceptTerm.id)), "")))
+        .join(EntityConcept, EntityConcept.id == ConceptTerm.concept_id)
+        .where(ConceptTerm.project_id == project_id, _active())
+    )
+    return f"v{MATCHER_VERSION}:{digest}"
 
 
 async def compiled_terms(session: AsyncSession, project_id: int) -> CompiledTerms:
@@ -207,8 +207,8 @@ def _rule_columns() -> dict[str, Any]:
     return stamp(None, ORIGIN_RULE, RULE_GLOSSARY).columns()
 
 
-def _apply_hit(row: ConceptMention, hit: ConceptHit, rule: dict[str, Any]) -> bool:
-    """Make *row* the rule's mention of *hit*; whether anything changed (a model's row is taken over)."""
+def _hit_values(row: ConceptMention, hit: ConceptHit, rule: dict[str, Any]) -> dict[str, Any]:
+    """The columns of *row* that differ from the rule's mention of *hit* (a model's row takes the rule's provenance)."""
     values: dict[str, Any] = {
         "passage": hit.passage,
         "span_start": hit.span_start,
@@ -218,12 +218,7 @@ def _apply_hit(row: ConceptMention, hit: ConceptHit, rule: dict[str, Any]) -> bo
     }
     if row.origin != ORIGIN_RULE:
         values.update(rule)
-    changed = False
-    for column, value in values.items():
-        if getattr(row, column) != value:
-            setattr(row, column, value)
-            changed = True
-    return changed
+    return {column: value for column, value in values.items() if getattr(row, column) != value}
 
 
 def _source_columns(item: Item) -> dict[str, int | None]:
@@ -236,19 +231,23 @@ def _source_columns(item: Item) -> dict[str, int | None]:
 Hits = dict[Item, dict[int, ConceptHit]]
 
 
-def _reconcile(existing: list[ConceptMention], hits: Hits, rule: dict[str, Any]) -> tuple[int, list[ConceptMention]]:
-    """Update the stored rows that still match (a model's taken over); how many changed, and the stale rule rows."""
-    updated = 0
-    stale: list[ConceptMention] = []
+def _reconcile(
+    existing: list[ConceptMention], hits: Hits, rule: dict[str, Any]
+) -> tuple[list[tuple[int, dict[str, Any]]], list[int]]:
+    """The changes of the stored rows that still match (a model's taken over), and the stale rule rows' ids."""
+    changes: list[tuple[int, dict[str, Any]]] = []
+    stale: list[int] = []
     for row in existing:
         if row.rejected_at is not None:
             continue
         hit = hits.get(_item_of(row), {}).get(row.concept_id)
         if hit is not None:
-            updated += _apply_hit(row, hit, rule)
+            values = _hit_values(row, hit, rule)
+            if values:
+                changes.append((row.id, values))
         elif row.origin == ORIGIN_RULE:
-            stale.append(row)
-    return updated, stale
+            stale.append(row.id)
+    return changes, stale
 
 
 def _new_rows(existing: list[ConceptMention], hits: Hits, rule: dict[str, Any]) -> list[dict[str, Any]]:
@@ -271,16 +270,30 @@ def _new_rows(existing: list[ConceptMention], hits: Hits, rule: dict[str, Any]) 
     ]
 
 
-async def _delete_rows(session: AsyncSession, rows: list[ConceptMention]) -> None:
-    if not rows:
-        return
-    await session.execute(
+async def _update_rows(session: AsyncSession, changes: list[tuple[int, dict[str, Any]]]) -> int:
+    """Apply *changes* by id, never to a row rejected since it was read; how many rows changed."""
+    updated = 0
+    for row_id, values in changes:
+        result = await session.execute(
+            update(ConceptMention)
+            .where(ConceptMention.id == row_id, ConceptMention.rejected_at.is_(None))
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        updated += int(getattr(result, "rowcount", 0) or 0)
+    return updated
+
+
+async def _delete_rows(session: AsyncSession, ids: list[int]) -> int:
+    """Delete the stale rule rows *ids*, unless one was rejected since it was read."""
+    if not ids:
+        return 0
+    result = await session.execute(
         delete(ConceptMention)
-        .where(ConceptMention.id.in_([row.id for row in rows]))
+        .where(ConceptMention.id.in_(ids), ConceptMention.origin == ORIGIN_RULE, ConceptMention.rejected_at.is_(None))
         .execution_options(synchronize_session=False)
     )
-    for row in rows:
-        session.expunge(row)
+    return int(getattr(result, "rowcount", 0) or 0)
 
 
 async def _insert_rows(session: AsyncSession, rows: list[dict[str, Any]]) -> int:
@@ -309,12 +322,14 @@ async def match_sources(session: AsyncSession, project_id: int, sources: Sequenc
     texts = await source_texts(session, project_id, items) if not compiled.empty else {}
     hits = {item: hits_by_concept(text, compiled) for item, text in texts.items()}
     rule = _rule_columns()
-    updated, stale = _reconcile(existing, hits, rule)
+    changes, stale = _reconcile(existing, hits, rule)
     new = _new_rows(existing, hits, rule)
-    await session.flush()
-    await _delete_rows(session, stale)
+    for row in existing:
+        session.expunge(row)  # the statements below write by id; the loaded copies would go stale
+    updated = await _update_rows(session, changes)
+    deleted = await _delete_rows(session, stale)
     inserted = await _insert_rows(session, new)
-    return MatchSummary(sources=len(items), inserted=inserted, updated=updated, deleted=len(stale))
+    return MatchSummary(sources=len(items), inserted=inserted, updated=updated, deleted=deleted)
 
 
 async def forget_departed(session: AsyncSession, items: Sequence[Item]) -> int:

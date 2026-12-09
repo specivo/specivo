@@ -14,7 +14,8 @@ only archived concepts; default: only the others).
 
 ``GET /match-count/?term=`` is a dry run of a term (as an alias would be
 matched, ``match_case`` as on an alias): how many issues and wiki pages the
-caller may see it would match. Nothing is stored; a glossary reader may ask.
+caller may see it would match. Nothing is stored; it needs ``manage_glossary``
+(see ``glossary_match_count`` for its cost limits).
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ from specivo.schemas.glossary import (
     GlossaryMentionOut,
     GlossaryMerge,
 )
-from specivo.services import glossary_access, glossary_merge, glossary_rematch
+from specivo.services import glossary_access, glossary_match_count, glossary_merge
 from specivo.services.glossary_service import GlossaryFilters, GlossaryService
 from specivo.services.glossary_views import concepts_out, mentions_page
 
@@ -95,22 +96,27 @@ async def create_glossary_concept(
 
 
 @router.get(f"{_BASE}/match-count/", response_model=GlossaryMatchCountOut)
-async def glossary_match_count(
+async def count_glossary_matches(
     project_key: str,
     term: str = Query(..., min_length=1, max_length=250, description="The term, as an alias would be written"),
     match_case: bool = Query(False, description="Match as written (for a short acronym such as CI)"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> GlossaryMatchCountOut:
-    """How many issues and pages you may see *term* would match; 422 ``glossary_invalid_term`` for a bad term."""
+    """How many issues and pages you may see *term* would match (``manage_glossary``).
+
+    422 ``glossary_invalid_term`` for a bad term; ``capped`` when the scan stopped at its row limit.
+    """
     project = await glossary_access.project_for_reader(db, current_user, project_key)
-    counted = await glossary_rematch.count_matches(db, current_user, project, term, match_case=match_case)
+    await glossary_access.require_manage(db, current_user, project)
+    counted = await glossary_match_count.count_matches(db, current_user, project, term, match_case=match_case)
     return GlossaryMatchCountOut(
         term=term,
         match_case=match_case,
         count=counted.total,
         issues=counted.issues,
         wiki_pages=counted.wiki_pages,
+        capped=counted.capped,
     )
 
 

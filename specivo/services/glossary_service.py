@@ -30,7 +30,7 @@ heading "3. Curated glossary"):
   channel and, through a key, the agent session and the person acted for;
   never a name, alias or description.
 
-- **Matching**: every write that changes which terms are active queues a
+- **Matching**: every write that changes the active terms queues a
   rematch of the project once it commits (``glossary_rematch``), which
   links issues and pages to the concepts by rule (``glossary_matching``).
 
@@ -559,7 +559,8 @@ class GlossaryService:
         concept.updated_at = utcnow()
         await session.flush()
         await log(session, AuditEvent.GLOSSARY_CONCEPT_UPDATED, concept, actor, channel, changed=changed)
-        queue_rematch(session, project.id)
+        if {"name", "aliases", "mentions"} & set(changed):  # a kind or description edit matches nothing new
+            queue_rematch(session, project.id)
         return concept
 
     @staticmethod

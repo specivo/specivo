@@ -156,3 +156,4 @@ class GlossaryMatchCountOut(BaseModel):
     count: int
     issues: int
     wiki_pages: int
+    capped: bool = Field(False, description="True when the scan stopped at its row limit: the counts are a floor")

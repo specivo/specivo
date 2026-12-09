@@ -59,6 +59,7 @@ CASES: list[tuple[str, str, list[tuple[int, str, int]]]] = [
     ("longest wins", "Use single sign-on today", [(SINGLE_SIGN_ON, "single sign-on", 4)]),
     ("shorter alone", "the sign-on page", [(SIGN_ON, "sign-on", 4)]),
     ("white space runs", "single\n   sign-on", [(SINGLE_SIGN_ON, "single\n   sign-on", 0)]),
+    ("not across a blank line", "single\n\nsign-on", [(SIGN_ON, "sign-on", 8)]),
     ("hyphen inside term not a space", "single sign on", []),
     # NFKC: full-width letters.
     ("full width", "ＳＳＯ is on", [(SSO, "ＳＳＯ", 0)]),
@@ -76,6 +77,9 @@ CASES: list[tuple[str, str, list[tuple[int, str, int]]]] = [
     ("fenced block", "intro\n```\nsso\n```\nafter", []),
     ("tilde fence", "~~~python\nsso = 1\n~~~", []),
     ("unclosed fence is text", "```\nsso", [(SSO, "sso", 4)]),
+    ("fence closed only by the same fence", "````\n```\nsso\n````\nsso", [(SSO, "sso", 18)]),
+    ("unpaired backticks are text", "a ` b `` sso", [(SSO, "sso", 9)]),
+    ("escaped backtick opens nothing", "\\`sso` and `x`", [(SSO, "sso", 2)]),
     ("indented block", "Text\n\n    sso = True\n\nmore", []),
     ("indented list continuation", "- item\n\n    about sso", [(SSO, "sso", 18)]),
     ("bare url", "see https://example.com/sso/login now", []),
@@ -147,6 +151,31 @@ def test_a_term_two_concepts_claim_matches_neither() -> None:
     assert _found("ledger and billing", terms) == [(3, "billing", 11)]
 
 
+def test_a_term_that_matches_case_wins_a_tie_with_one_that_does_not() -> None:
+    terms = [TermSpec(1, "ci"), TermSpec(2, "CI", match_case=True)]
+    assert _found("CI and ci", terms) == [(2, "CI", 0), (1, "ci", 7)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "```x\n" * 40_000,  # fences that never close
+        "~~~\n" * 40_000,
+        "".join("`" * n + " a " for n in range(1, 600)),  # backtick runs of every length, none paired
+        "`" * 200_000,
+        "[a](" * 50_000,
+        "- item\n\n    sso\n\n" * 10_000,
+    ],
+    ids=["open fences", "open tilde fences", "unpaired runs", "one long run", "open links", "lists"],
+)
+def test_adversarial_markdown_is_masked_in_linear_time(text: str) -> None:
+    started = time.perf_counter()
+    masked = mask_code_and_urls(text)
+    elapsed = time.perf_counter() - started
+    assert len(masked) == len(text)
+    assert elapsed < 1.0, f"{len(text)} characters took {elapsed:.2f}s"
+
+
 def test_no_terms_match_nothing() -> None:
     assert find_matches("anything at all", compile_terms([])) == []
 
@@ -175,3 +204,13 @@ def test_two_thousand_terms_over_a_long_text_stay_fast(size: int) -> None:
     elapsed = time.perf_counter() - started
     assert found and all(text[m.start : m.end] == words[m.concept_id] for m in found)
     assert elapsed < 1.0, f"{len(text)} characters took {elapsed:.2f}s"
+
+
+def test_the_dry_run_prefilter_never_drops_a_text_the_matcher_would_match() -> None:
+    from specivo.services.glossary_match_count import prefilter_needle
+
+    assert prefilter_needle("Single  Sign-On") == ("sign-on", True)
+    assert prefilter_needle("ＳＳＯ") == ("sso", True)
+    assert prefilter_needle("ระบบลงชื่อเข้าใช้") == ("ระบบลงชื่อเข้าใช้", False)
+    assert prefilter_needle("Straße") is None
+    assert prefilter_needle("STRASSE") == ("strasse", True)  # SQL spells "ß" in the text "ss" first

@@ -11,9 +11,10 @@ Pure functions (see ``tests/unit/test_glossary_matcher.py``).
   matches inside them, nor across them. A term inside code is not a mention,
   as a key inside code is not a link (``markdown_service.extract_links``);
   the scan is a linear approximation of that parse: fenced blocks (``` and
-  ~~~, closed by the same fence at the start of a line), indented code blocks
+  ~~~, closed by the same fence alone on a line), indented code blocks
   (a block indented four spaces or a tab, unless it continues a list), code
-  spans (matching backtick runs within one paragraph), bare URLs (the
+  spans (a backtick run up to the next run of the same length within one
+  paragraph), bare URLs (the
   renderer's ``BARE_URL_PATTERN``), ``<scheme:...>`` autolinks, Markdown link
   and image targets (``[text](target)``: the text still counts) and
   reference definitions (``[id]: target``).
@@ -33,11 +34,10 @@ from specivo.services.markdown_service import BARE_URL_PATTERN
 #: What a masked character becomes: not a word character, not white space.
 MASK = "\x00"
 
-_FENCE_RE = re.compile(r"^(?P<fence>~{3,}|`{3,})[^\n]*\n.*?(?<=\n)(?P=fence)[ \t]*$", re.MULTILINE | re.DOTALL)
+_FENCE_OPEN_RE = re.compile(r"(~{3,}|`{3,})")
 _BLANK_LINE_RE = re.compile(r"\n[ \t]*\n")
 _LIST_ITEM_RE = re.compile(r"^[ ]{0,3}(?:[*+-]|\d{1,9}[.)])[ \t]")
-# A code span: a backtick run, the shortest text up to the same run, inside one paragraph.
-_CODE_SPAN_RE = re.compile(r"(?<![\\`])(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)(?P=ticks)(?!`)", re.DOTALL)
+_TICKS_RE = re.compile(r"`+")
 _BARE_URL_RE = re.compile(BARE_URL_PATTERN)
 _AUTOLINK_RE = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>")
 _LINK_TARGET_RE = re.compile(r"\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")
@@ -110,10 +110,51 @@ def _mask_links(masked: str, chars: list[str]) -> None:
         _blank(chars, masked.index("]:", m.start()) + 2, m.end())
 
 
-def _mask_pattern(pattern: re.Pattern[str], text: str, chars: list[str]) -> str:
-    for m in pattern.finditer(text):
-        _blank(chars, m.start(), m.end())
-    return "".join(chars)
+def _mask_fences(text: str, chars: list[str]) -> None:
+    """Mask fenced blocks: a line opening with ``` or ~~~ up to the line that is the same fence alone.
+
+    One pass over the lines (linear); an unclosed fence is text, as Python-Markdown reads it.
+    """
+    opened: tuple[str, int] | None = None
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        bare = line.rstrip("\r\n")
+        if opened is None:
+            found = _FENCE_OPEN_RE.match(bare)
+            if found is not None:
+                opened = (found.group(1), offset)
+        elif bare.rstrip(" \t") == opened[0]:
+            _blank(chars, opened[1], offset + len(bare))
+            opened = None
+        offset += len(line)
+
+
+def _mask_spans_in(block: str, base: int, chars: list[str]) -> None:
+    """Mask the code spans of one paragraph: each backtick run up to the next run of the same length.
+
+    Linear: the next run of each length is found once, from the right.
+    """
+    runs = [(m.start(), m.end()) for m in _TICKS_RE.finditer(block) if m.start() == 0 or block[m.start() - 1] != "\\"]
+    following: list[int | None] = [None] * len(runs)
+    last: dict[int, int] = {}
+    for i in range(len(runs) - 1, -1, -1):
+        width = runs[i][1] - runs[i][0]
+        following[i] = last.get(width)
+        last[width] = i
+    i = 0
+    while i < len(runs):
+        j = following[i]
+        if j is None:
+            i += 1
+            continue
+        _blank(chars, base + runs[i][0], base + runs[j][1])
+        i = j + 1
+
+
+def _mask_code_spans(text: str, chars: list[str]) -> None:
+    for start, end in _blocks(text):
+        if "`" in text[start:end]:
+            _mask_spans_in(text[start:end], start, chars)
 
 
 def mask_code_and_urls(text: str) -> str:
@@ -121,12 +162,15 @@ def mask_code_and_urls(text: str) -> str:
     if not text:
         return text
     chars = list(text)
-    masked = _mask_pattern(_FENCE_RE, text, chars) if "```" in text or "~~~" in text else text
+    if "```" in text or "~~~" in text:
+        _mask_fences(text, chars)
+    masked = "".join(chars)
     if "    " in masked or "\t" in masked:
         _mask_indented(masked, chars)
         masked = "".join(chars)
     if "`" in masked:
-        masked = _mask_pattern(_CODE_SPAN_RE, masked, chars)
+        _mask_code_spans(masked, chars)
+        masked = "".join(chars)
     _mask_links(masked, chars)
     return "".join(chars)
 

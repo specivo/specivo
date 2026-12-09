@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.locks import beat_lock
@@ -167,6 +167,48 @@ async def test_a_rejected_mention_stays_rejected_and_is_not_recreated(db_session
     [again] = await _rows(db_session, sso.id)
     assert (again.id, again.passage, again.span_start, again.match_count) == before
     assert again.rejected_at is not None
+
+
+async def test_a_rejection_made_after_the_read_is_never_undone(db_session, world):
+    sso = await _curate(db_session, world, "Single sign-on", ["SSO"])
+    kept = await issue(db_session, world, world.home, "SSO here", "SSO")
+    gone = await issue(db_session, world, world.home, "SSO there")
+    await _match(db_session, ("issue", kept.id), ("issue", gone.id))
+    rows = {r.source_issue_id: r for r in await _rows(db_session, sso.id)}
+    gone.subject = "Nothing now"
+    kept.description = "SSO and SSO"
+    await db_session.commit()
+
+    # The writer read the rows; a person rejects both before it writes.
+    existing = await glossary_matching._project_mentions(
+        db_session, world.home.id, [("issue", kept.id), ("issue", gone.id)]
+    )
+    compiled = await glossary_matching.compiled_terms(db_session, world.home.id)
+    hits = {("issue", kept.id): glossary_matching.hits_by_concept(issue_text(kept.subject, kept.description), compiled)}
+    changes, stale = glossary_matching._reconcile(existing, hits, glossary_matching._rule_columns())
+    assert [c[0] for c in changes] == [rows[kept.id].id] and stale == [rows[gone.id].id]
+    await db_session.execute(
+        update(ConceptMention).where(ConceptMention.concept_id == sso.id).values(rejected_at=utcnow())
+    )
+    assert await glossary_matching._update_rows(db_session, changes) == 0
+    assert await glossary_matching._delete_rows(db_session, stale) == 0
+    await db_session.commit()
+
+    after = {r.source_issue_id: r for r in await _rows(db_session, sso.id)}
+    assert set(after) == {kept.id, gone.id} and all(r.rejected_at is not None for r in after.values())
+    assert after[kept.id].match_count == 2  # "SSO here" and "SSO": unchanged
+
+
+async def test_a_description_edit_queues_no_rematch(db_session, world, _no_glossary_rematch_queue):
+    sso = await _curate(db_session, world, "Single sign-on")
+    _no_glossary_rematch_queue.reset_mock()
+    before = await glossary_matching.terms_fingerprint(db_session, world.home.id)
+    await _update(db_session, world, sso, description="Signing in once.", kind="feature")
+    assert _no_glossary_rematch_queue.call_count == 0
+    assert await glossary_matching.terms_fingerprint(db_session, world.home.id) == before
+    await _update(db_session, world, sso, aliases=[AliasIn(term="SSO", match_case=True)])
+    assert _no_glossary_rematch_queue.call_count == 1
+    assert await glossary_matching.terms_fingerprint(db_session, world.home.id) != before
 
 
 async def test_matching_twice_changes_nothing(db_session, world):
