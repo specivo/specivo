@@ -61,6 +61,7 @@ async def test_pages_and_totals(client: AsyncClient, db_session: AsyncSession, w
         "decision_without_issue",
         "orphan_page",
         "broken_link",
+        "action_item_without_issue",
     ]
     item = everything["items"][0]
     assert set(item) >= {"rule", "subject_ref", "title", "reason", "facts", "detected_at", "fingerprint", "dismissal"}
@@ -191,6 +192,7 @@ async def test_project_settings_round_trip(client: AsyncClient, world: World) ->
         "stale_page": {"grace_days": 3},
         "resolved_without_docs": {"trackers": ["Bug"], "closed_within_days": 90},
         "decision_without_issue": {"older_than_days": 14},
+        "action_item_without_issue": {"older_than_days": 3},
     }
     bad = await call(
         client, world, "manager", "PATCH", path, json={"knowledge_health": {"stale_page": {"grace_days": -1}}}

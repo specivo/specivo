@@ -142,7 +142,7 @@
           <dt>{% trans %}Decided in{% endtrans %}</dt>
           <dd>
             <a href="{{ base }}{{ d.source.url }}">{{ d.source.ref }}</a>
-            <span class="sp-decision-fact-detail">{% if d.source.type == "comment" %}{% trans title=d.source.title %}a comment on %(title)s{% endtrans %}{% else %}{{ d.source.title }}{% endif %}</span>
+            <span class="sp-decision-fact-detail">{% if d.source.type == "comment" %}{% trans title=d.source.title %}a comment on %(title)s{% endtrans %}{% elif d.source.type == "passage" and d.source.at %}{% trans title=d.source.title, at=d.source.at %}meeting “%(title)s” at %(at)s{% endtrans %}{% else %}{{ d.source.title }}{% endif %}</span>
           </dd>
         </div>
         {% endif %}

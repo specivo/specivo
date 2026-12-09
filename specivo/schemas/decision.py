@@ -75,7 +75,8 @@ class DecisionCreate(_Fields):
     """``POST /projects/{key}/decisions/``.
 
     ``source`` is where it was decided: an issue (``ACME-12``), a comment
-    (``ACME-12#3``, ``wiki:ACME/slug#2``) or a wiki page (``wiki:ACME/slug``).
+    (``ACME-12#3``, ``wiki:ACME/slug#2``), a wiki page (``wiki:ACME/slug``),
+    a meeting (``meeting:ACME/4``) or a passage of it (``meeting:ACME/4#p20``).
     """
 
     title: str = Field(min_length=1, max_length=TITLE_MAX)
@@ -86,6 +87,19 @@ class DecisionCreate(_Fields):
     needs_implementation: bool = True
     deciders: list[DeciderIn] = Field(default_factory=list, max_length=MAX_DECIDERS)
     source: str | None = Field(default=None, max_length=REF_MAX)
+
+
+class PassageDecisionCreate(DecisionCreate):
+    """``POST /projects/{key}/meetings/{n}/passages/{number}/decision/``: the source is the passage.
+
+    ``source`` must be left out.
+    """
+
+    @model_validator(mode="after")
+    def _no_source(self) -> PassageDecisionCreate:
+        if self.source is not None:
+            raise ValueError("The source is the passage; leave source out")
+        return self
 
 
 class DecisionUpdate(_Fields):
@@ -153,12 +167,19 @@ class DeciderOut(BaseModel):
 
 
 class SourceOut(BaseModel):
-    """Where a decision was taken, shown only to a reader who may open it."""
+    """Where a decision was taken, shown only to a reader who may open it.
 
-    type: Literal["issue", "comment", "wiki_page"]
+    A ``passage`` is one of a meeting's transcript: ``ref`` is ``meeting:ACME/4#p20``, ``title`` the meeting's,
+    ``at`` the passage's time in the recording (``00:14:10``) when it has one.
+    """
+
+    type: Literal["issue", "comment", "wiki_page", "meeting", "passage"]
     ref: str
     title: str
     url: str | None = None
+    passage_number: int | None = None
+    start_ms: int | None = None
+    at: str | None = None
 
 
 class DecisionLinkOut(BaseModel):

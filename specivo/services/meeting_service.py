@@ -62,6 +62,7 @@ from specivo.services.meeting_access import (
 from specivo.services.meeting_conversation import delete_transcript, sync_access
 from specivo.services.meeting_media_probe import rejection
 from specivo.services.meeting_media_store import media_out, project_media_bytes, remove_media_file
+from specivo.services.meeting_outcome_hooks import forget_meeting
 from specivo.services.meeting_visibility import reader_ids, visible_meetings_clause
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -531,6 +532,7 @@ class MeetingService:
         await domain_events.meeting_deleted(session, meeting, actor, readers)
         await remove_media_file(session, meeting, actor)
         await delete_transcript(session, meeting.conversation_id)
+        await forget_meeting(session, meeting.id)
         await session.delete(meeting)
         await session.flush()
         await _externals.prune_orphans(session, meeting.project_id, externals)

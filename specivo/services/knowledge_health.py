@@ -11,7 +11,8 @@ newer evidence turns up (:attr:`Finding.evidence_at`).
 
 The built-in rules (``knowledge_health_rules``): ``stale_page``,
 ``resolved_without_docs``, ``decision_without_issue``, ``orphan_page``,
-``broken_link``. Their parameters are the project settings object
+``broken_link``; and ``action_item_without_issue`` of the meetings
+(``knowledge_health_meetings``, subject type ``action_item``). Their parameters are the project settings object
 ``knowledge_health`` (``specivo.schemas.knowledge_health``).
 
 Adding a rule from another module
@@ -84,7 +85,10 @@ STATEMENT_TIMEOUT_MS = 2000
 #: The most findings one rule reports; a rule that finds more is listed as truncated.
 MAX_FINDINGS_PER_RULE = 500
 #: The modules that register rules when imported (see the module docstring).
-RULE_MODULES: tuple[str, ...] = ("specivo.services.knowledge_health_rules",)
+RULE_MODULES: tuple[str, ...] = (
+    "specivo.services.knowledge_health_rules",
+    "specivo.services.knowledge_health_meetings",
+)
 
 _QUERY_CANCELED = "57014"
 

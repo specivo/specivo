@@ -166,6 +166,8 @@ async def describe_source(session: AsyncSession, writer: User, ref: str) -> Sour
 
 
 async def _private(session: AsyncSession, source: Any) -> bool:
+    if source.meeting_id is not None:
+        return bool(source.restricted)
     if source.journal_id is not None:
         journal = await session.get(Journal, source.journal_id)
         if journal is not None and journal.is_private:

@@ -59,6 +59,8 @@ class ReaderAccess:
     wiki_projects: frozenset[int]
     #: ``IssueService.visible_issues_clause``: None for an administrator without a key limit.
     issue_clause: ColumnElement[bool] | None
+    #: ``meeting_visibility.visible_meetings_clause``: the meetings (``Meeting``) the reader may open.
+    meeting_clause: ColumnElement[bool]
 
     @property
     def decisions(self) -> bool:
@@ -80,6 +82,7 @@ class ReaderAccess:
 async def reader_access(session: AsyncSession, reader: User, project: Project) -> ReaderAccess:
     """Work out :class:`ReaderAccess` for *reader* in *project* (a few membership queries, cached per session)."""
     from specivo.services.issue_service import IssueService
+    from specivo.services.meeting_visibility import visible_meetings_clause
 
     candidates = await decision_access.candidate_projects(session, reader)
     issue_projects = await projects_granting(session, reader, candidates, Permission.VIEW_ISSUES, module=True)
@@ -96,4 +99,5 @@ async def reader_access(session: AsyncSession, reader: User, project: Project) -
         issue_projects=frozenset(issue_projects),
         wiki_projects=frozenset(wiki_projects),
         issue_clause=await IssueService().visible_issues_clause(session, reader),
+        meeting_clause=await visible_meetings_clause(session, reader),
     )

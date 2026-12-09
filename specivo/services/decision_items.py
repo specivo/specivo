@@ -1,9 +1,12 @@
-"""The issues, comments and wiki pages a decision names: resolving them on a write, showing them on a read.
+"""The issues, comments, wiki pages and meetings a decision names: resolving them on a write, showing them on a read.
 
 **Writing** (:func:`resolve_source`, :func:`resolve_target`). A source is an
 issue (``ACME-12``), a comment of an issue or a page (``ACME-12#3``,
-``wiki:ACME/slug#2``) or a wiki page (``wiki:ACME/slug``); a link target is
-an issue or a page. The writer must be able to open it now, by the rules of
+``wiki:ACME/slug#2``), a wiki page (``wiki:ACME/slug``), a meeting
+(``meeting:ACME/4``) or one passage of it (``meeting:ACME/4#p20``); a link
+target is an issue or a page. A meeting must be one the writer may open
+(``meeting_visibility``, which for an agent means its person may open it
+too); otherwise it is the same 422 as a missing one. The writer must be able to open it now, by the rules of
 the issue and wiki pages (a private comment: their own, or ``view_private_notes``).
 One that does not exist and one they may not open answer the same 422 so a write cannot probe for hidden items. An agent
 acting for a person: the "on behalf of" guard checks the person sees the
@@ -19,24 +22,36 @@ there is none. Visibility goes through the link graph's reader
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from specivo.conversations import api as conversations
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.models.journal import Journal
+from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting
 from specivo.models.project import Project
 from specivo.services import acting_principal
-from specivo.services.entity_link_refs import ANCHOR_COMMENT, RefError
-from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, item_ref, item_type, parse_item_ref, resolve_item_ref
+from specivo.services.entity_link_refs import ANCHOR_COMMENT, ANCHOR_PASSAGE, ItemRef, RefError
+from specivo.services.entity_link_types import (
+    ISSUE,
+    MEETING,
+    WIKI_PAGE,
+    item_ref,
+    item_type,
+    parse_item_ref,
+    resolve_item_ref,
+)
 from specivo.services.permission_service import Permission, check_permission, projects_granting
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from specivo.conversations.api import PassageRef
     from specivo.models.decision import Decision, DecisionLink
     from specivo.models.user import User
     from specivo.services.entity_link_model import LinkNode, NodeKey
@@ -44,6 +59,8 @@ if TYPE_CHECKING:
 SOURCE_ISSUE = "issue"
 SOURCE_COMMENT = "comment"
 SOURCE_WIKI_PAGE = "wiki_page"
+SOURCE_MEETING = "meeting"
+SOURCE_PASSAGE = "passage"
 
 CODE_SOURCE_NOT_FOUND = "source_not_found"
 CODE_TARGET_NOT_FOUND = "target_not_found"
@@ -52,18 +69,26 @@ _ITEM_TYPES = (ISSUE, WIKI_PAGE)
 
 @dataclass(frozen=True, slots=True)
 class Source:
-    """A decision's source as stored: exactly one of the three ids, and the item the guard checks."""
+    """A decision's source as stored: one of the ids (a passage with its meeting), and the item the guard checks.
+
+    ``restricted``: a meeting open to its participants only (the form warns that the statement is not).
+    """
 
     issue_id: int | None = None
     journal_id: int | None = None
     wiki_page_id: int | None = None
+    meeting_id: int | None = None
+    passage_id: uuid.UUID | None = None
     item: acting_principal.Item | None = None
+    restricted: bool = False
 
-    def columns(self) -> dict[str, int | None]:
+    def columns(self) -> dict[str, Any]:
         return {
             "source_issue_id": self.issue_id,
             "source_journal_id": self.journal_id,
             "source_wiki_page_id": self.wiki_page_id,
+            "source_meeting_id": self.meeting_id,
+            "source_passage_id": self.passage_id,
         }
 
 
@@ -113,6 +138,9 @@ async def resolve_target(session: AsyncSession, actor: User, ref: str) -> NodeKe
 
 async def resolve_source(session: AsyncSession, actor: User, ref: str) -> Source:
     """The source *ref* names (see the module docstring); 422 ``source_not_found`` for one *actor* may not open."""
+    meeting_source = await _meeting_source(session, actor, ref)
+    if meeting_source is not None:
+        return meeting_source
     node, parsed = await _visible_item(session, actor, ref, CODE_SOURCE_NOT_FOUND, "source")
     item: acting_principal.Item = (node[0], int(node[1]))
     if parsed.anchor is None:
@@ -129,6 +157,53 @@ async def resolve_source(session: AsyncSession, actor: User, ref: str) -> Source
         raise _missing(CODE_SOURCE_NOT_FOUND, "source", ref)
     await _person_reads_note(session, actor, journal)
     return Source(journal_id=journal.id, item=item)
+
+
+def _parsed_meeting(ref: str) -> ItemRef | None:
+    try:
+        parsed = parse_item_ref(ref)
+    except RefError:
+        return None
+    return parsed if parsed.type == MEETING else None
+
+
+async def _meeting_source(session: AsyncSession, actor: User, ref: str) -> Source | None:
+    """The meeting or passage *ref* names, if it is a meeting ref; 422 ``source_not_found`` unless *actor* opens it.
+
+    None when *ref* is not a meeting ref (the caller tries the other kinds).
+    """
+    parsed = _parsed_meeting(ref)
+    if parsed is None:
+        return None
+    from specivo.services.meeting_visibility import visible_meetings_clause
+
+    meeting = await session.scalar(
+        select(Meeting)
+        .join(Project, Project.id == Meeting.project_id)
+        .where(
+            Project.key == (parsed.project_key or "").upper(),
+            Meeting.number == int(parsed.key),
+            await visible_meetings_clause(session, actor),
+        )
+    )
+    if meeting is None:
+        raise _missing(CODE_SOURCE_NOT_FOUND, "source", ref)
+    anchor = parsed.anchor
+    number = anchor.number if anchor is not None and anchor.kind == ANCHOR_PASSAGE else None
+    return await meeting_passage_source(session, meeting, number, ref)
+
+
+async def meeting_passage_source(session: AsyncSession, meeting: Meeting, number: int | None, ref: str = "") -> Source:
+    """*meeting* (the caller checked it may be opened) as a source, or its passage *number* (422 when it has none)."""
+    restricted = meeting.visibility == VISIBILITY_PARTICIPANTS
+    if number is None:
+        return Source(meeting_id=meeting.id, restricted=restricted)
+    passage = await conversations.passage_by_number(
+        session, meeting.conversation_id, conversations.KIND_MEETING, number
+    )
+    if passage is None:
+        raise _missing(CODE_SOURCE_NOT_FOUND, "source", ref)
+    return Source(meeting_id=meeting.id, passage_id=passage.id, restricted=restricted)
 
 
 async def note_readable(session: AsyncSession, user: User, journal: Journal) -> bool:
@@ -171,9 +246,14 @@ class ItemsView:
     nodes: dict[NodeKey, LinkNode] = field(default_factory=dict)
     # Readable comments: journal id -> (its issue or page, its sequence).
     comments: dict[int, tuple[NodeKey, int]] = field(default_factory=dict)
+    # Meetings the reader may open, described; and the passages of their decisions that still exist.
+    meetings: dict[int, LinkNode] = field(default_factory=dict)
+    passages: dict[uuid.UUID, PassageRef] = field(default_factory=dict)
 
     def source(self, decision: Decision) -> dict[str, Any] | None:
         """The source of *decision* as the reader may see it, or None (none, gone, or hidden)."""
+        if decision.source_meeting_id is not None:
+            return self._meeting_source(decision.source_meeting_id, decision.source_passage_id)
         if decision.source_issue_id is not None:
             return self._item_source(SOURCE_ISSUE, (ISSUE, decision.source_issue_id))
         if decision.source_wiki_page_id is not None:
@@ -186,6 +266,25 @@ class ItemsView:
             url = f"{node.url}#journal-{decision.source_journal_id}" if parent[0] == ISSUE else node.url
             return {"type": SOURCE_COMMENT, "ref": f"{node.ref}#{sequence}", "title": node.title, "url": url}
         return None
+
+    def _meeting_source(self, meeting_id: int, passage_id: uuid.UUID | None) -> dict[str, Any] | None:
+        """A meeting the reader may open, or the passage of it that is still there; else None."""
+        node = self.meetings.get(meeting_id)
+        if node is None:
+            return None
+        out: dict[str, Any] = {"type": SOURCE_MEETING, "ref": node.ref, "title": node.title, "url": node.url}
+        passage = self.passages.get(passage_id) if passage_id is not None else None
+        if passage is None:
+            return out
+        return {
+            **out,
+            "type": SOURCE_PASSAGE,
+            "ref": f"{node.ref}#p{passage.number}",
+            "url": f"{node.url}#p{passage.number}" if node.url else None,
+            "passage_number": passage.number,
+            "start_ms": passage.start_ms,
+            "at": clock(passage.start_ms),
+        }
 
     def _item_source(self, kind: str, key: NodeKey) -> dict[str, Any] | None:
         node = self.nodes.get(key)
@@ -237,6 +336,7 @@ async def load_view(
     journals = list((await session.execute(select(Journal).where(Journal.id.in_(journal_ids)))).scalars())
     nodes = _direct_nodes(decisions, links) | {_journal_parent(j) for j in journals}
     view = ItemsView()
+    await _load_meetings(session, reader, decisions, view)
     if not nodes:
         return view
     visibility = _Reader(session, reader)
@@ -245,6 +345,32 @@ async def load_view(
     view.comments = await _readable_comments(session, reader, journals, visible)
     view.nodes = await _described(session, visible)
     return view
+
+
+async def _load_meetings(session: AsyncSession, reader: User, decisions: list[Decision], view: ItemsView) -> None:
+    """The source meetings *reader* may open (``meeting_visibility``), and the passages of those still there."""
+    from specivo.services.meeting_passages import passages_in_meetings
+    from specivo.services.meeting_visibility import visible_ids
+
+    wanted = {d.source_meeting_id for d in decisions if d.source_meeting_id is not None}
+    if not wanted:
+        return
+    opened = await visible_ids(session, reader, wanted)
+    if not opened:
+        return
+    described = await item_type(MEETING).describe(session, opened)
+    view.meetings = {key[1]: node for key, node in described.items()}
+    view.passages = await passages_in_meetings(
+        session, ((d.source_meeting_id, d.source_passage_id) for d in decisions if d.source_meeting_id in opened)
+    )
+
+
+def clock(ms: int | None) -> str | None:
+    """``00:14:10`` for a passage time in milliseconds; None without one."""
+    if ms is None:
+        return None
+    seconds = max(0, ms) // 1000
+    return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
 
 
 async def _described(session: AsyncSession, visible: set[NodeKey]) -> dict[NodeKey, LinkNode]:
