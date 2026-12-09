@@ -167,7 +167,7 @@ async def test_the_agenda_tool_never_names_the_private_issues_to_the_reader_who_
             assert has_key(answers[f"project:{sc.home.key} text"], sc.key("b"))
 
 
-async def test_a_dry_run_through_the_hidden_issue_counts_it_and_the_apply_is_refused_without_naming_it(
+async def test_a_dry_run_through_the_hidden_issue_flags_it_and_the_apply_is_refused_without_naming_it(
     db_session: AsyncSession, sc: Scenario
 ) -> None:
     await as_user(db_session, sc.priya)

@@ -26,10 +26,12 @@ changes only that issue (`""` clears a date); when its dates now break a `preced
 has a `Schedule conflicts:` line. To move the issues that follow it as well:
 1. `specivo_reschedule(issue_ref, due_date="2026-12-08")` -- a dry run: each move as
    `ACME-14 2026-12-06..2026-12-10 -> 2026-12-09..2026-12-13 (follows ACME-12, delay 0)`, what blocks
-   it, the conflicts left and a `plan_token`. Nothing changes. Followers keep their duration;
+   it, the conflicts left and a `plan_token`. Nothing changes. A follower whose dates depend on issues
+   you may not see is `may move: ACME-16` (no dates); `hidden:` says such issues follow. Followers keep their duration;
    `mode="shift"` moves them by the same days instead of only when they would overlap.
 2. `specivo_reschedule(issue_ref, due_date="2026-12-08", dry_run=false, plan_token="...")` -- applies
-   exactly that plan. All or nothing: anything `blocked` (or hidden) refuses it (`cascade_blocked`);
+   exactly that plan. All or nothing: anything `blocked`, or a hidden issue that would have to move,
+   refuses it (`cascade_blocked`);
    dates changed meanwhile refuse it (`plan_changed`): run the dry run again.
 
 ### Agenda: what is due and what is at risk

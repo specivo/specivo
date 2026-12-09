@@ -19,6 +19,7 @@ from specivo.mcp.client_context import agent_session_id_var
 from specivo.mcp.untrusted import content, one_line
 from specivo.models.agent_session import AgentSession
 from specivo.models.project import Project
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.entity_link_refs import RefError
 from specivo.services.entity_link_service import EntityLinkService
@@ -66,28 +67,17 @@ async def _log_tool(
 
     The row names the agent session of the call (``agent_session_id_var``),
     and that session's ``tool_call_count`` goes up by one in the same
-    transaction, so a tool call that rolls back is neither logged nor counted.
+    transaction, so a tool call that rolls back is neither logged nor counted
+    (a refusal that should show anyway rolls back first and then logs, as ``specivo_reschedule`` does).
     """
-    log_details = {"tool": tool_name, "source": "mcp"}
-    if details:
-        log_details.update(details)
+    log_details = {"tool": tool_name, "source": "mcp", **(details or {})}
     if project_id is None and isinstance(log_details.get("project_key"), str):
         # A call in a project names it on the row, so the project's agent session timeline shows it.
         project_id = await session.scalar(
             select(Project.id).where(func.upper(Project.key) == log_details["project_key"].strip().upper())
         )
+    session.add(_tool_row(user, event_type, log_details, project_id))
     agent_session_id = agent_session_id_var.get()
-    log = bounded_log(
-        {
-            "event_type": str(event_type),
-            "user_id": user.id,
-            "project_id": project_id,
-            "agent_session_id": agent_session_id,
-            "details": log_details,
-            **current_request_info(),
-        }
-    )
-    session.add(log)
     if agent_session_id is not None:
         await session.execute(
             update(AgentSession)
@@ -96,6 +86,19 @@ async def _log_tool(
             .execution_options(synchronize_session=False)
         )
     await session.flush()
+
+
+def _tool_row(user: User, event_type: str | AuditEvent, details: dict, project_id: int | None) -> SecurityAuditLog:
+    return bounded_log(
+        {
+            "event_type": str(event_type),
+            "user_id": user.id,
+            "project_id": project_id,
+            "agent_session_id": agent_session_id_var.get(),
+            "details": details,
+            **current_request_info(),
+        }
+    )
 
 
 #: The longest ref a message echoes back.

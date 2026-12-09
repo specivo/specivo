@@ -124,7 +124,7 @@
 .sp-rsp-why span { display: block; }
 .sp-rsp-shift { color: var(--sp-warning-text); font-size: var(--sp-font-size-xs); }
 
-/* --- Parents, blocked issues, conflicts left --- */
+/* --- Parents, may move, blocked issues, conflicts left, hidden followers --- */
 .sp-rsp-section { margin-top: var(--sp-space-lg); }
 .sp-rsp-heading {
   margin: 0 0 var(--sp-space-xs);
@@ -140,7 +140,13 @@
   border-left: 3px solid var(--sp-danger);
   background: var(--sp-danger-subtle);
 }
-.sp-rsp-hidden { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-sm); }
+.sp-rsp-note { margin: 0 0 var(--sp-space-xs); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-rsp-hidden {
+  margin: var(--sp-space-lg) 0 0;
+  padding: var(--sp-space-sm) var(--sp-space-md);
+  border-left: 3px solid var(--sp-warning);
+  font-size: var(--sp-font-size-sm);
+}
 
 .sp-rsp-mode {
   display: flex;

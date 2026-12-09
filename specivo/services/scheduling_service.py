@@ -20,35 +20,44 @@ relations a change can reach, judges who may move what, and writes the moves.
   current dates of some issues break.
 
 **All or nothing.** An issue the actor may not edit (``edit_issues``, the
-workflow field rules) is listed under ``blocked`` with a reason; one the
-actor may not see is only counted (``hidden_blocked``). For a service
-account working for a person, the person must also be active, see the issue
-and hold ``edit_issues``, otherwise the issue is ``blocked`` with
-``on_behalf_of_not_permitted`` (or counted as hidden when the person may not
-see it). ``apply`` refuses the whole cascade with 403 ``cascade_blocked``
-while anything is blocked: never a part of it. Refusals and errors never name
-an issue's title, and name keys only of issues the caller may see.
+workflow field rules) is listed under ``blocked`` with a reason. For a
+service account working for a person, the person must also be active, see
+the issue and hold ``edit_issues``, otherwise the issue is ``blocked`` with
+``on_behalf_of_not_permitted``. ``apply`` refuses the whole cascade with 403
+``cascade_blocked`` while anything is blocked, or while an issue the caller
+(or the person) may not see would have to move: never a part of it. Refusals
+and errors never name an issue's title, and name keys only of issues the
+caller may see. A refusal because the person may not see or edit an issue is
+audited (``on_behalf_of_refused``, throttled).
 
-**Plan token.** A SHA-256 over the requested changes, the mode, every loaded
-issue's id, dates, parent, closed state and ``lock_version``, and every
-loaded relation's id, ends and delay.
+**Hidden issues in a preview.** What a preview shows never depends on the
+dates or the closed state of an issue the caller may not see (ADR 0004,
+"Scheduling and hidden issues"). The preview plans over the visible issues
+only. A visible issue whose new dates could depend on a hidden one (a hidden
+predecessor, parent or child anywhere up its chain) is listed in
+``may_move`` without dates, whether it would move or not, and its conflicts
+are left out. ``hidden_affected`` says whether any hidden issue is reachable
+from the requested ones (successors, children, parents, open or closed), not
+whether one would move. ``apply`` plans the real graph and keeps the exact
+test: it refuses only when a hidden issue would really move.
+
+**Plan token.** :mod:`specivo.services.scheduling_tokens`: a keyed digest of
+the visible part of the plan (returned), and one of the hidden part (kept
+server-side, compared by ``apply`` only).
 """
 
 from __future__ import annotations
 
-import hashlib
 import hmac
-import json
 import logging
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from sqlalchemy import or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.config import get_settings
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
@@ -57,8 +66,14 @@ from specivo.models.lookups import IssueStatus, StatusCategory
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.schemas.issue import IssueUpdate
-from specivo.services import acting_principal, agent_write_guard, notification_writer
-from specivo.services.permission_service import Permission, check_permission
+from specivo.services import acting_principal, notification_writer, scheduling_tokens
+from specivo.services.permission_service import Permission
+from specivo.services.scheduling_access import (
+    HIDDEN,
+    Access,
+    View,
+    view_of,
+)
 from specivo.services.scheduling_planner import (
     BECAUSE_FOLLOWS,
     BECAUSE_PARENT,
@@ -66,7 +81,6 @@ from specivo.services.scheduling_planner import (
     CODE_TOO_LARGE,
     MAX_MOVES,
     Change,
-    Draft,
     Link,
     Mode,
     Move,
@@ -89,9 +103,6 @@ _LOCK_NOT_AVAILABLE = "55P03"
 PRECEDES = "precedes"
 CODE_PLAN_CHANGED = "plan_changed"
 CODE_BLOCKED = "cascade_blocked"
-
-REASON_NOT_PERMITTED = "not_permitted"
-REASON_WORKFLOW = "workflow_rule"
 
 _CLOSED_CATEGORIES = (StatusCategory.done, StatusCategory.closed)
 
@@ -128,6 +139,14 @@ class BlockedMove:
 
 
 @dataclass(frozen=True, slots=True)
+class MaybeMove:
+    """A visible issue whose new dates depend on issues the caller may not see: shown without dates."""
+
+    issue_id: int
+    issue_ref: str
+
+
+@dataclass(frozen=True, slots=True)
 class ScheduleConflict:
     """A ``precedes`` constraint left broken: *successor* starts before ``earliest_start``."""
 
@@ -140,20 +159,28 @@ class ScheduleConflict:
 
 @dataclass(frozen=True, slots=True)
 class Plan:
-    """What a cascade does: ``moves`` to write (in order), parents whose derived dates follow, and what blocks it."""
+    """What a cascade does: ``moves`` to write (in order), parents whose derived dates follow, and what blocks it.
+
+    ``may_move`` (previews only) lists visible issues whose new dates depend on
+    hidden ones; ``hidden_affected`` says a hidden issue is reachable from the
+    requested ones. ``hidden_blocked`` (``apply`` only) says a hidden issue
+    would really move; a preview never sets it.
+    """
 
     mode: Mode
     moves: tuple[PlannedMove, ...]
     derived: tuple[PlannedMove, ...]
     blocked: tuple[BlockedMove, ...]
-    hidden_blocked: int
+    may_move: tuple[MaybeMove, ...]
+    hidden_affected: bool
     conflicts_remaining: tuple[ScheduleConflict, ...]
     plan_token: str
+    hidden_blocked: bool = False
 
     @property
     def applicable(self) -> bool:
-        """Whether ``apply`` may write it: nothing blocked, visible or not."""
-        return not self.blocked and self.hidden_blocked == 0
+        """Whether ``apply`` may write it: nothing blocked (in a preview: nothing visible blocked)."""
+        return not self.blocked and not self.hidden_blocked
 
 
 class SchedulingError(AppError):
@@ -184,7 +211,7 @@ class CascadeBlockedError(AppError):
             status_code=403,
             details={
                 "blocked": [{"issue": b.issue_ref, "reason": b.reason} for b in plan.blocked],
-                "hidden_blocked": plan.hidden_blocked,
+                "hidden_blocked": plan.hidden_blocked,  # a flag: never how many
             },
         )
 
@@ -195,32 +222,69 @@ class CascadeBlockedError(AppError):
 
 
 @dataclass(slots=True)
-class _Loaded:
+class Loaded:
     """The issues and ``precedes`` relations a plan works on."""
 
     issues: dict[int, Issue] = field(default_factory=dict)
     closed: set[int] = field(default_factory=set)
     relations: dict[int, IssueRelation] = field(default_factory=dict)
 
-    def nodes(self) -> list[Node]:
-        return [Node(i.id, i.start_date, i.due_date, i.parent_id, i.id in self.closed) for i in self.issues.values()]
+    def nodes(self, *, only: set[int] | None = None, open_ids: set[int] | frozenset[int] = frozenset()) -> list[Node]:
+        """The planner's nodes: of *only* when given; *open_ids* count as open whatever their status."""
+        return [
+            Node(i.id, i.start_date, i.due_date, i.parent_id, i.id in self.closed and i.id not in open_ids)
+            for i in self.issues.values()
+            if only is None or i.id in only
+        ]
 
-    def links(self) -> list[Link]:
-        return [Link(r.issue_from_id, r.issue_to_id, r.delay) for r in self.relations.values()]
+    def links(self, *, only: set[int] | None = None) -> list[Link]:
+        """The planner's links: between issues of *only* when given."""
+        # Sorted: load order follows the walk, which hidden paths can change; ties must not.
+        rows = sorted(self._relations(only, both=True), key=lambda r: (r.issue_from_id, r.issue_to_id, r.id))
+        return [Link(r.issue_from_id, r.issue_to_id, r.delay) for r in rows]
 
-    def token(self, changes: Sequence[Change], mode: Mode) -> str:
-        doc = {
-            "mode": str(mode),
-            "changes": sorted([c.issue_id, _iso(c.start), _iso(c.due)] for c in changes),
-            "issues": sorted(
-                [i.id, _iso(i.start_date), _iso(i.due_date), i.parent_id, i.id in self.closed, i.lock_version]
-                for i in self.issues.values()
-            ),
-            "relations": sorted([r.id, r.issue_from_id, r.issue_to_id, r.delay] for r in self.relations.values()),
-        }
-        # Keyed, so a token says nothing about the hidden issues it covers.
-        key = hmac.new(get_settings().secret_key.encode(), b"specivo-schedule-plan", hashlib.sha256).digest()
-        return hmac.new(key, json.dumps(doc, separators=(",", ":")).encode(), hashlib.sha256).hexdigest()
+    def _relations(self, only: set[int] | None, *, both: bool) -> list[IssueRelation]:
+        """Relations with both ends in *only* (*both*), or with an end outside it (not *both*)."""
+        if only is None:
+            return list(self.relations.values()) if both else []
+        return [r for r in self.relations.values() if ({r.issue_from_id, r.issue_to_id} <= only) == both]
+
+    def _issue_rows(self, ids: Iterable[int], *, versions: bool = True) -> list[list]:
+        """The planner's inputs of *ids* (and each ``lock_version`` with *versions*)."""
+        return sorted(
+            [i.id, _iso(i.start_date), _iso(i.due_date), i.parent_id, i.id in self.closed]
+            + ([i.lock_version] if versions else [])
+            for i in (self.issues[issue_id] for issue_id in ids)
+        )
+
+    @staticmethod
+    def _relation_rows(relations: Iterable[IssueRelation]) -> list[list]:
+        return sorted([r.id, r.issue_from_id, r.issue_to_id, r.delay] for r in relations)
+
+    def token(self, changes: Sequence[Change], mode: Mode, shown: set[int]) -> str:
+        """The plan token: the visible issues the preview reads (``View.shown``) and the relations between them."""
+        return scheduling_tokens.plan_token(
+            {
+                "mode": str(mode),
+                "changes": sorted([c.issue_id, _iso(c.start), _iso(c.due)] for c in changes),
+                "issues": self._issue_rows(shown & self.issues.keys()),
+                "relations": self._relation_rows(self._relations(shown, both=True)),
+            }
+        )
+
+    def hidden_digest(self, shown: set[int]) -> str:
+        """The digest of every other loaded issue and relation (never returned): hidden ones, and
+        visible ones the preview does not read (they are in the graph only through hidden issues).
+
+        Only what the planner reads: an unrelated edit of a hidden issue (its title, say) must not
+        turn an apply into ``plan_changed``, or a refused apply would report hidden activity.
+        """
+        return scheduling_tokens.hidden_digest(
+            {
+                "issues": self._issue_rows(self.issues.keys() - shown, versions=False),
+                "relations": self._relation_rows(self._relations(shown, both=False)),
+            }
+        )
 
 
 def _too_large() -> SchedulingError:
@@ -233,7 +297,7 @@ def _iso(value: date | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-async def _fetch(session: AsyncSession, loaded: _Loaded, ids: Iterable[int]) -> None:
+async def _fetch(session: AsyncSession, loaded: Loaded, ids: Iterable[int]) -> None:
     """Load the issues of *ids* not loaded yet (fresh from the database) with their closed state."""
     wanted = sorted(set(ids) - loaded.issues.keys())
     if not wanted:
@@ -252,7 +316,7 @@ async def _fetch(session: AsyncSession, loaded: _Loaded, ids: Iterable[int]) -> 
         raise _too_large()
 
 
-async def _expand(session: AsyncSession, loaded: _Loaded, batch: set[int]) -> set[int]:
+async def _expand(session: AsyncSession, loaded: Loaded, batch: set[int]) -> set[int]:
     """Load what *batch* touches; return the issues to expand next (successors, parents, children)."""
     rows = await session.execute(
         select(IssueRelation)
@@ -276,9 +340,9 @@ async def _expand(session: AsyncSession, loaded: _Loaded, batch: set[int]) -> se
     return successors | children | {p for p in parents if p is not None}
 
 
-async def load_graph(session: AsyncSession, seed_ids: Iterable[int]) -> _Loaded:
+async def load_graph(session: AsyncSession, seed_ids: Iterable[int]) -> Loaded:
     """Everything a change of *seed_ids* can reach, with each reached issue's parent, children and predecessors."""
-    loaded = _Loaded()
+    loaded = Loaded()
     expanded: set[int] = set()
     frontier = set(seed_ids)
     while frontier:
@@ -313,95 +377,6 @@ async def _lock(session: AsyncSession, ids: Iterable[int], *, wait: bool) -> Non
 
 
 # ---------------------------------------------------------------------------
-# Who may move what
-# ---------------------------------------------------------------------------
-
-
-_HIDDEN = "hidden"
-
-
-class _Access:
-    """Whether the actor (and the person an agent acts for) may see and edit each issue, cached per project."""
-
-    def __init__(self, session: AsyncSession, actor: User) -> None:
-        self.session = session
-        self.actor = actor
-        self.person: User | None = None
-        self.person_inactive = False
-        self._editable: dict[tuple[int, int], bool] = {}
-        self._visible: dict[tuple[int, int], bool] = {}
-
-    async def start(self) -> _Access:
-        principal = acting_principal.principal_for(self.actor.id)
-        if principal is not None and principal.acts_for_someone_else:
-            self.person = await self.session.get(User, principal.on_behalf_of_id)
-            self.person_inactive = self.person is None or self.person.status != "active" or self.person.is_anonymous
-        return self
-
-    def _people(self) -> list[User]:
-        return [self.actor] if self.person is None else [self.actor, self.person]
-
-    async def sees(self, issue: Issue) -> bool:
-        """Whether the actor, and the person acted for, may see *issue*."""
-        for user in self._people():
-            if not await self._user_sees(user, issue):
-                return False
-        return True
-
-    async def actor_sees(self, issue: Issue) -> bool:
-        """Whether the actor itself may see *issue* (the person acted for is not asked)."""
-        return await self._user_sees(self.actor, issue)
-
-    async def _user_sees(self, user: User, issue: Issue) -> bool:
-        key = (user.id, issue.id)
-        if key not in self._visible:
-            from specivo.services.issue_service import IssueService
-
-            self._visible[key] = await IssueService().is_visible(self.session, issue, user)
-        return self._visible[key]
-
-    async def actor_may_edit(self, project_id: int) -> bool:
-        """Whether the actor itself holds ``edit_issues`` in *project_id*."""
-        return await self._may_edit(self.actor, project_id)
-
-    async def _may_edit(self, user: User, project_id: int) -> bool:
-        key = (user.id, project_id)
-        if key not in self._editable:
-            self._editable[key] = await check_permission(user, project_id, Permission.EDIT_ISSUES, self.session)
-        return self._editable[key]
-
-    async def refusal(self, issue: Issue, move: Move) -> tuple[str, str | None] | None:
-        """Why *move* may not be written (``hidden`` when not seen), or None."""
-        if not await self.sees(issue):
-            return _HIDDEN, None
-        if self.person_inactive:
-            return acting_principal.CODE_INACTIVE, None
-        if not await self._may_edit(self.actor, issue.project_id):
-            return REASON_NOT_PERMITTED, None
-        if self.person is not None and not await self._may_edit(self.person, issue.project_id):
-            return acting_principal.CODE_NOT_PERMITTED, None
-        return await self._field_rules(issue, move)
-
-    async def _field_rules(self, issue: Issue, move: Move) -> tuple[str, str | None] | None:
-        """Rule 9: the workflow field rules judge the date write as they judge any edit."""
-        from specivo.services.issue_service import IssueService
-
-        data = IssueUpdate(start_date=move.new_start, due_date=move.new_due, lock_version=issue.lock_version)
-        try:
-            await IssueService().workflow_service.validate_field_rules(
-                self.session, issue, data, self.actor, issue.status_id
-            )
-        except AppError as exc:
-            return REASON_WORKFLOW, exc.message
-        if self.person is not None and not await agent_write_guard.workflow_allows(
-            self.session, self.person, issue, data, issue.status_id
-        ):
-            # The person's rules are not shown: the same reason as any other refusal for them.
-            return acting_principal.CODE_NOT_PERMITTED, None
-        return None
-
-
-# ---------------------------------------------------------------------------
 # The service
 # ---------------------------------------------------------------------------
 
@@ -412,16 +387,21 @@ class SchedulingService:
     async def plan(
         self, session: AsyncSession, actor: User, changes: Sequence[Change], mode: Mode | str = Mode.PUSH
     ) -> Plan:
-        """The plan of *changes* for *actor*; writes nothing.
+        """The preview of *changes* for *actor*; writes nothing.
 
-        Raises ``NotFoundError`` for a requested issue *actor* may not see,
-        ``SchedulingError`` for a cycle or a cascade over the cap.
+        Shows only what does not depend on issues *actor* may not see (see the
+        module docstring) and keeps the hidden part of the plan for
+        :meth:`apply`. Raises ``NotFoundError`` for a requested issue *actor*
+        may not see, ``SchedulingError`` for a cycle or a cascade over the cap.
         """
         mode = Mode(mode)
-        access = await _Access(session, actor).start()
+        access = await Access(session, actor).start()
         await self._check_requested(session, access, changes)
         loaded = await load_graph(session, [c.issue_id for c in changes])
-        return await self._plan(access, loaded, changes, mode)
+        view = await view_of(access, loaded, {c.issue_id for c in changes})
+        plan = await self._preview(access, loaded, changes, mode, view)
+        await scheduling_tokens.remember_hidden(actor.id, plan.plan_token, loaded.hidden_digest(view.shown))
+        return plan
 
     async def apply(
         self,
@@ -434,21 +414,42 @@ class SchedulingService:
         """Write the plan of *changes* when it still has *plan_token*; all or nothing.
 
         Raises ``PlanChangedError`` (409) when the issues changed since the
-        plan was made, ``CascadeBlockedError`` (403) when it would move an
-        issue the actor or the person it acts for may not edit, and what
-        :meth:`plan` raises. Returns the plan that was written.
+        preview (its hidden part included), ``CascadeBlockedError`` (403) when
+        it would move an issue the actor or the person it acts for may not
+        edit, or one they may not see, and what :meth:`plan` raises. Returns
+        the plan that was written.
         """
         mode = Mode(mode)
-        access = await _Access(session, actor).start()
+        access = await Access(session, actor).start()
         await self._check_requested(session, access, changes)
         loaded = await self._load_locked(session, [c.issue_id for c in changes])
-        plan = await self._plan(access, loaded, changes, mode)
-        if not hmac.compare_digest(plan.plan_token, plan_token):
+        view = await view_of(access, loaded, {c.issue_id for c in changes})
+        # In this order, so that nothing but a write tells about hidden issues: the token before any
+        # planning, then what the preview showed (its blockers), and only then the real graph, whose
+        # refusals all read alike (``hidden_blocked``): no cycle or size error from hidden issues.
+        token = loaded.token(changes, mode, view.shown)
+        if not hmac.compare_digest(token, plan_token) or not await scheduling_tokens.hidden_unchanged(
+            actor.id, token, loaded.hidden_digest(view.shown)
+        ):
             raise PlanChangedError()
+        shown = await self._preview(access, loaded, changes, mode, view)
+        if shown.blocked:
+            await self._audit_refusal(session, access, shown, loaded, [])
+            raise CascadeBlockedError(replace(shown, may_move=()))
+        try:
+            plan, hidden_moves = await self._exact(access, loaded, changes, mode, view)
+        except SchedulingError, OverflowError:
+            # The visible plan went through, so a hidden issue is why: the same answer as a hidden move.
+            raise CascadeBlockedError(replace(shown, may_move=(), hidden_blocked=True)) from None
+        if not plan.applicable:
+            await self._audit_refusal(session, access, plan, loaded, hidden_moves)
+            raise CascadeBlockedError(plan)
         await self._write(session, access, plan, loaded, [c.issue_id for c in changes])
         return plan
 
-    async def cascade_new_relation(self, session: AsyncSession, actor: User, predecessor: Issue) -> Plan:
+    async def cascade_new_relation(
+        self, session: AsyncSession, actor: User, predecessor: Issue, *, held: Iterable[int] = ()
+    ) -> Plan:
         """Move what a new ``precedes`` relation from *predecessor* now requires, in ``push`` mode.
 
         The relation is already flushed. All or nothing like :meth:`apply`,
@@ -456,12 +457,16 @@ class SchedulingService:
         relation stays, the broken constraint shows as a conflict) instead
         of refusing the relation. A cycle through parents and children, or
         a cascade over the cap, is raised (``SchedulingError``), so the
-        relation is refused.
+        relation is refused. *held* are issues the caller already locked
+        (the relation's two ends): every other issue is then taken without
+        waiting, and one another transaction holds is ``plan_changed``
+        instead of a lock wait out of id order (a deadlock).
         """
         changes = [Change(predecessor.id)]
-        access = await _Access(session, actor).start()
-        loaded = await self._load_locked(session, [predecessor.id])
-        plan = await self._plan(access, loaded, changes, Mode.PUSH)
+        access = await Access(session, actor).start()
+        loaded = await self._load_locked(session, [predecessor.id], held=set(held))
+        view = await view_of(access, loaded, {predecessor.id})
+        plan, _hidden = await self._exact(access, loaded, changes, Mode.PUSH, view)
         if plan.moves and plan.applicable:
             await self._write(session, access, plan, loaded, [predecessor.id])
         return plan
@@ -474,7 +479,7 @@ class SchedulingService:
         ids = set(issue_ids)
         if not ids:
             return []
-        loaded = _Loaded()
+        loaded = Loaded()
         rows = await session.execute(
             select(IssueRelation).where(
                 IssueRelation.relation_type == PRECEDES,
@@ -485,7 +490,7 @@ class SchedulingService:
             loaded.relations[relation.id] = relation
         ends = {r.issue_from_id for r in loaded.relations.values()} | {r.issue_to_id for r in loaded.relations.values()}
         await _fetch(session, loaded, ends)
-        access = await _Access(session, actor).start()
+        access = await Access(session, actor).start()
         return await self._conflicts(access, loaded, violations(loaded.nodes(), loaded.links()))
 
     # ------------------------------------------------------------------
@@ -493,7 +498,7 @@ class SchedulingService:
     # ------------------------------------------------------------------
 
     @staticmethod
-    async def _check_requested(session: AsyncSession, access: _Access, changes: Sequence[Change]) -> None:
+    async def _check_requested(session: AsyncSession, access: Access, changes: Sequence[Change]) -> None:
         """Every requested issue exists, is requested once, and the caller may see and edit it.
 
         404 for an issue the actor may not see; 403 ``permission_denied``
@@ -524,9 +529,12 @@ class SchedulingService:
             _check_order(issue, change, index)
 
     @staticmethod
-    async def _load_locked(session: AsyncSession, seed_ids: list[int]) -> _Loaded:
-        """Load the graph with every issue in it locked; a graph that keeps growing is ``plan_changed``."""
-        locked: set[int] = set()
+    async def _load_locked(session: AsyncSession, seed_ids: list[int], *, held: set[int] | None = None) -> Loaded:
+        """Load the graph with every issue in it locked; a graph that keeps growing is ``plan_changed``.
+
+        With *held* (rows the transaction locked already) nothing more is waited for (see :func:`_lock`).
+        """
+        locked: set[int] = set(held or ())
         for _round in range(_LOCK_ROUNDS):
             loaded = await load_graph(session, seed_ids)
             new = loaded.issues.keys() - locked
@@ -536,41 +544,70 @@ class SchedulingService:
             locked |= new
         raise PlanChangedError()
 
-    async def _plan(self, access: _Access, loaded: _Loaded, changes: Sequence[Change], mode: Mode) -> Plan:
+    async def _preview(self, access: Access, loaded: Loaded, changes: Sequence[Change], mode: Mode, view: View) -> Plan:
+        """Plan over the visible issues only, and leave out what a hidden issue could change."""
+        try:
+            draft = plan_cascade(loaded.nodes(only=view.visible), loaded.links(only=view.visible), changes, mode)
+        except PlanningError as exc:
+            raise await self._planning_error(access, loaded, exc) from None
+        moves, blocked, _hidden = await self._judge(
+            access, loaded, [m for m in draft.moves if m.issue_id not in view.unsure]
+        )
+        derived = [await self._planned(access, loaded, m) for m in draft.derived if m.issue_id not in view.unsure]
+        sure = [v for v in draft.violations if not {v.predecessor_id, v.successor_id} & view.unsure]
+        return Plan(
+            mode=mode,
+            moves=tuple(moves),
+            derived=tuple(derived),
+            blocked=tuple(blocked),
+            may_move=_may_move(loaded, view),
+            hidden_affected=view.hidden_affected,
+            conflicts_remaining=tuple(await self._conflicts(access, loaded, sure)),
+            plan_token=loaded.token(changes, mode, view.shown),
+        )
+
+    async def _exact(
+        self, access: Access, loaded: Loaded, changes: Sequence[Change], mode: Mode, view: View
+    ) -> tuple[Plan, list[int]]:
+        """The real plan over every loaded issue, and the hidden issues it would move (what ``apply`` judges)."""
         try:
             draft = plan_cascade(loaded.nodes(), loaded.links(), changes, mode)
         except PlanningError as exc:
             raise await self._planning_error(access, loaded, exc) from None
-        moves, blocked, hidden = await self._judge(access, loaded, draft)
+        moves, blocked, hidden = await self._judge(access, loaded, draft.moves)
         derived = [await self._shown(access, loaded, m) for m in draft.derived]
-        return Plan(
+        plan = Plan(
             mode=mode,
             moves=tuple(moves),
             derived=tuple(m for m in derived if m is not None),
             blocked=tuple(blocked),
-            hidden_blocked=hidden,
+            may_move=(),
+            hidden_affected=view.hidden_affected,
             conflicts_remaining=tuple(await self._conflicts(access, loaded, draft.violations)),
-            plan_token=loaded.token(changes, mode),
+            plan_token=loaded.token(changes, mode, view.shown),
+            hidden_blocked=bool(hidden),
         )
+        return plan, hidden
 
     async def _judge(
-        self, access: _Access, loaded: _Loaded, draft: Draft
-    ) -> tuple[list[PlannedMove], list[BlockedMove], int]:
+        self, access: Access, loaded: Loaded, found: Iterable[Move]
+    ) -> tuple[list[PlannedMove], list[BlockedMove], list[int]]:
+        """The moves that may be written, the visible ones that may not, and the hidden ones (ids)."""
         moves: list[PlannedMove] = []
         blocked: list[BlockedMove] = []
-        hidden = 0
-        for move in draft.moves:
+        hidden: list[int] = []
+        for move in found:
             issue = loaded.issues[move.issue_id]
             refusal = await access.refusal(issue, move)
             if refusal is None:
                 moves.append(await self._planned(access, loaded, move))
-            elif refusal[0] == _HIDDEN:
-                hidden += 1
+            elif refusal[0] == HIDDEN:
+                hidden.append(issue.id)
             else:
                 blocked.append(BlockedMove(issue.id, issue.display_key, refusal[0], refusal[1]))
         return moves, blocked, hidden
 
-    async def _planned(self, access: _Access, loaded: _Loaded, move: Move) -> PlannedMove:
+    async def _planned(self, access: Access, loaded: Loaded, move: Move) -> PlannedMove:
         because_ref = None
         if move.because.issue_id is not None:
             other = loaded.issues.get(move.because.issue_id)
@@ -590,12 +627,12 @@ class SchedulingService:
             delay=move.because.delay if because_ref is not None else None,
         )
 
-    async def _shown(self, access: _Access, loaded: _Loaded, move: Move) -> PlannedMove | None:
+    async def _shown(self, access: Access, loaded: Loaded, move: Move) -> PlannedMove | None:
         issue = loaded.issues[move.issue_id]
         return await self._planned(access, loaded, move) if await access.sees(issue) else None
 
     @staticmethod
-    async def _conflicts(access: _Access, loaded: _Loaded, found: Iterable[Violation]) -> list[ScheduleConflict]:
+    async def _conflicts(access: Access, loaded: Loaded, found: Iterable[Violation]) -> list[ScheduleConflict]:
         out: list[ScheduleConflict] = []
         for violation in found:
             pred, succ = loaded.issues[violation.predecessor_id], loaded.issues[violation.successor_id]
@@ -608,20 +645,21 @@ class SchedulingService:
         return out
 
     @staticmethod
-    async def _planning_error(access: _Access, loaded: _Loaded, exc: PlanningError) -> SchedulingError:
+    async def _planning_error(access: Access, loaded: Loaded, exc: PlanningError) -> SchedulingError:
         if exc.code == CODE_TOO_LARGE:
             return _too_large()
         shown: list[str] = []
-        hidden = 0
+        hidden = False
         for issue_id in exc.issue_ids:
             issue = loaded.issues.get(issue_id)
             if issue is not None and await access.sees(issue):
                 shown.append(issue.display_key)
             else:
-                hidden += 1
+                hidden = True
         message = _(
             "These issues follow each other in a cycle through their parents, so their dates cannot be planned."
         )
+        # Whether a hidden issue is on the cycle, never how many.
         return SchedulingError(CODE_CYCLE, message, {"issues": shown, "hidden": hidden})
 
     # ------------------------------------------------------------------
@@ -629,12 +667,9 @@ class SchedulingService:
     # ------------------------------------------------------------------
 
     async def _write(
-        self, session: AsyncSession, access: _Access, plan: Plan, loaded: _Loaded, requested: Sequence[int]
+        self, session: AsyncSession, access: Access, plan: Plan, loaded: Loaded, requested: Sequence[int]
     ) -> None:
-        """Write every move of *plan* through ``update_with_journal``, in one savepoint, or refuse it all."""
-        if not plan.applicable:
-            await self._audit_refusal(session, access, plan)
-            raise CascadeBlockedError(plan)
+        """Write every move of *plan* (applicable) through ``update_with_journal``, in one savepoint."""
         if not plan.moves:
             return
         from specivo.services.issue_service import IssueService
@@ -652,23 +687,27 @@ class SchedulingService:
         await self._audit_applied(session, access, plan, requested)
 
     @staticmethod
-    async def _audit_refusal(session: AsyncSession, access: _Access, plan: Plan) -> None:
-        """An agent refused because of the person it acts for is audited like any on-behalf-of refusal."""
-        reasons = {b.reason for b in plan.blocked}
-        code = next(
-            (c for c in (acting_principal.CODE_INACTIVE, acting_principal.CODE_NOT_PERMITTED) if c in reasons), None
-        )
+    async def _audit_refusal(
+        session: AsyncSession, access: Access, plan: Plan, loaded: Loaded, hidden_moves: Sequence[int]
+    ) -> None:
+        """An agent refused because of the person it acts for is audited like any on-behalf-of refusal.
+
+        That covers an issue the person may not see but the agent may: it is
+        counted as hidden in the refusal, and audited as
+        ``on_behalf_of_not_permitted``.
+        """
         principal = acting_principal.principal_for(access.actor.id)
-        if code is None or principal is None:
+        if principal is None or not principal.acts_for_someone_else:
             return
-        issue = await session.get(Issue, next(b.issue_id for b in plan.blocked if b.reason == code))
-        if issue is not None:
+        found = await _person_refusal(access, plan, loaded, hidden_moves)
+        if found is not None:
+            code, project_id = found
             await acting_principal.audit_refusal(
-                session, access.actor, principal, Permission.EDIT_ISSUES, issue.project_id, code
+                session, access.actor, principal, Permission.EDIT_ISSUES, project_id, code
             )
 
     @staticmethod
-    async def _audit_applied(session: AsyncSession, access: _Access, plan: Plan, requested: Sequence[int]) -> None:
+    async def _audit_applied(session: AsyncSession, access: Access, plan: Plan, requested: Sequence[int]) -> None:
         from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
         principal = acting_principal.principal_for(access.actor.id)
@@ -692,6 +731,35 @@ class SchedulingService:
             project_id=first.project_id if first is not None else None,
             details=details,
         )
+
+
+def _may_move(loaded: Loaded, view: View) -> tuple[MaybeMove, ...]:
+    """The reached visible issues whose dates depend on hidden ones, but not a closed leaf (it never moves)."""
+    parents = {i.parent_id for i in loaded.issues.values()}
+    return tuple(
+        MaybeMove(issue_id, loaded.issues[issue_id].display_key)
+        for issue_id in sorted(view.unsure & view.reached)
+        if issue_id not in loaded.closed or issue_id in parents
+    )
+
+
+async def _person_refusal(
+    access: Access, plan: Plan, loaded: Loaded, hidden_moves: Sequence[int]
+) -> tuple[str, int] | None:
+    """The on-behalf-of code of a refused apply and the project it names, or None when the person is not why."""
+    if access.person_inactive:  # whatever else refused it: an inactive person sees nothing
+        first = next(iter([*(b.issue_id for b in plan.blocked), *hidden_moves]), None)
+        if first is not None:
+            return acting_principal.CODE_INACTIVE, loaded.issues[first].project_id
+    for code in (acting_principal.CODE_INACTIVE, acting_principal.CODE_NOT_PERMITTED):
+        for blocked in plan.blocked:
+            if blocked.reason == code:
+                return code, loaded.issues[blocked.issue_id].project_id
+    for issue_id in hidden_moves:
+        issue = loaded.issues[issue_id]
+        if await access.actor_sees(issue):  # hidden from the person only
+            return acting_principal.CODE_NOT_PERMITTED, issue.project_id
+    return None
 
 
 def _check_order(issue: Issue, change: Change, index: int) -> None:

@@ -4,7 +4,10 @@
 follow it (``precedes``) with ``dry_run=true``, and applies exactly that plan
 with ``dry_run=false`` and the ``plan_token`` the preview printed. The rules
 are :mod:`specivo.services.scheduling_service`'s; a plan names only issues
-the caller may see (others are counted), and subjects are one-lined.
+the caller may see, a dry run prints nothing that depends on the others
+(``may move`` lines without dates, one ``hidden:`` line without a count), and
+subjects are one-lined. A refused apply still leaves its tool row: the call
+is rolled back first, then the row is written and committed.
 """
 
 from __future__ import annotations
@@ -102,19 +105,38 @@ async def _reschedule(
             issue.display_key, parse_issue_date(start_date, "start_date"), parse_issue_date(due_date, "due_date")
         )
     ]
+    details = {"issue_ref": issue.display_key, "mode": mode, "dry_run": dry_run}
+    project_id = issue.project_id  # read before a rollback expires the issue
+    # The same per-user buckets as REST and the web dialog: a refused apply is an oracle (ADR 0004).
+    await scheduling_requests.spend(
+        user, scheduling_requests.PREVIEW_RATE_LIMIT if dry_run else scheduling_requests.APPLY_RATE_LIMIT
+    )
     if dry_run:
         plan = await scheduling_requests.preview(session, user, requested, mode)
     else:
         try:
             plan = await scheduling_requests.apply(session, user, requested, mode, (plan_token or "").strip())
         except AppError as exc:
+            # The refusal rolls the call back (and releases its row locks); its tool row is then written and
+            # committed on its own, so a refused apply still shows on the agent session's timeline.
+            await session.rollback()
+            await session.refresh(user)
+            await _log_tool(
+                session,
+                user,
+                AuditEvent.ISSUE_UPDATED,
+                "reschedule",
+                {**details, "refused": exc.code},
+                project_id=project_id,
+            )
+            await session.commit()
             raise _apply_error(exc) from exc
     await _log_tool(
         session,
         user,
         AuditEvent.ISSUE_READ if dry_run else AuditEvent.ISSUE_UPDATED,
         "reschedule",
-        {"issue_ref": issue.display_key, "mode": mode, "dry_run": dry_run, "moved": len(plan.moves)},
+        {**details, "moved": len(plan.moves)},
         project_id=issue.project_id,
     )
     subjects = await scheduling_requests.subjects(session, scheduling_requests.listed_ids(plan))
@@ -148,8 +170,8 @@ def _apply_error(exc: AppError) -> AppError:
         )
     if exc.code == CODE_BLOCKED and exc.details is not None:
         blocked = [f"blocked: {b['issue']} ({b['reason']})" for b in exc.details.get("blocked", [])]
-        hidden = exc.details.get("hidden_blocked", 0)
-        extra = [*blocked, *([f"hidden: {hidden} issue(s) you may not see"] if hidden else [])]
+        hidden = ["hidden: an issue you may not see would have to move"] if exc.details.get("hidden_blocked") else []
+        extra = [*blocked, *hidden]
         return AppError(exc.code, f"{exc.code}: {exc.message} " + "; ".join(extra), exc.status_code)
     return exc
 
@@ -165,8 +187,16 @@ def _preview_lines(plan: Plan, issue_ref: str, subjects: dict[int, str]) -> list
             f"  {m.issue_ref} {_span(m.old_start, m.old_due)} -> {_span(m.new_start, m.new_due)}" for m in plan.derived
         )
     lines.extend(f"blocked: {b.issue_ref} ({b.reason}): {one_line(subjects.get(b.issue_id, ''))}" for b in plan.blocked)
-    if plan.hidden_blocked:
-        lines.append(f"hidden: {plan.hidden_blocked} issue(s) you may not see would have to move.")
+    lines.extend(
+        f"may move: {m.issue_ref} (depends on issues you may not see; dates not shown): "
+        f"{one_line(subjects.get(m.issue_id, ''))}"
+        for m in plan.may_move
+    )
+    if plan.hidden_affected:
+        lines.append(
+            "hidden: issues you may not see follow this one and may have to move; if one would, the apply is "
+            "refused (cascade_blocked)."
+        )
     lines.extend(_conflict_lines(plan.conflicts_remaining))
     lines.append(f"plan_token: {plan.plan_token}")
     if plan.applicable:

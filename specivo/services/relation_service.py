@@ -63,6 +63,24 @@ def _item(issue_id: int) -> acting_principal.Item:
     return ("issue", issue_id)
 
 
+async def _lock_pair(session: AsyncSession, relation_type: str, first_id: int, second_id: int) -> None:
+    """Lock both issues of a ``precedes`` relation ``FOR UPDATE``, in id order (other types: nothing).
+
+    The scheduling apply locks every issue of its graph in id order and plans
+    from the relations it reads; creating, deleting or re-timing a relation
+    takes its two issues the same way first, so it and an apply over them run
+    one after the other (the later one sees the other's result: an apply then
+    answers ``plan_changed``), never interleaved. A new relation's own cascade
+    takes the rest of its graph without waiting (``held``), so it cannot
+    deadlock with an apply either: it answers ``plan_changed`` instead.
+    """
+    if relation_type != "precedes":
+        return
+    await session.execute(
+        select(Issue.id).where(Issue.id.in_((first_id, second_id))).order_by(Issue.id).with_for_update()
+    )
+
+
 def _check_delay(delay: int | None) -> None:
     """Refuse a delay past ``MAX_DELAY_DAYS`` either way (422): the dates it implies must stay in the calendar."""
     if delay is not None and abs(delay) > MAX_DELAY_DAYS:
@@ -190,7 +208,7 @@ class RelationService:
                     field="relation_type",
                 )
 
-        await self._lock_for_cascade(session, canonical_type, actor, from_id, to_id)
+        await _lock_pair(session, canonical_type, from_id, to_id)
 
         # Step 6: persist, with who made it (and refused if an agent's person could not)
         relation = IssueRelation(
@@ -218,23 +236,8 @@ class RelationService:
             if canonical_type == "precedes":
                 from specivo.services.scheduling_service import SchedulingService
 
-                await SchedulingService().cascade_new_relation(session, actor, issue_from)
+                await SchedulingService().cascade_new_relation(session, actor, issue_from, held=(from_id, to_id))
         return relation
-
-    @staticmethod
-    async def _lock_for_cascade(
-        session: AsyncSession, canonical_type: str, actor: User | None, from_id: int, to_id: int
-    ) -> None:
-        """Before a ``precedes`` that will cascade: lock both issues ``FOR UPDATE`` in id order.
-
-        The cascade locks what it moves in id order; taking these two first, in
-        the same order, keeps the relation's own key-share locks from
-        interleaving with another cascade's and deadlocking.
-        """
-        if canonical_type == "precedes" and actor is not None:
-            await session.execute(
-                select(Issue.id).where(Issue.id.in_([from_id, to_id])).order_by(Issue.id).with_for_update()
-            )
 
     @staticmethod
     async def _provenance(
@@ -312,11 +315,15 @@ class RelationService:
 
         Raises ``NotFoundError`` when the relation does not exist or is not
         visible, ``PermissionDeniedError`` when both issues are visible but
-        the permission is missing.
+        the permission is missing. A ``precedes`` relation's two issues are
+        locked first (``_lock_pair``), so the delete and a scheduling apply
+        over them run one after the other.
         """
+        denied = "You do not have permission to delete this relation"
         relation, issue_from, issue_to = await self._load_for_change(
-            session, relation_id, user, via_issue, denied="You do not have permission to delete this relation"
+            session, relation_id, user, via_issue, denied=denied, lock=True
         )
+        await _lock_pair(session, relation.relation_type, issue_from.id, issue_to.id)
         removed = RemovedRelation(issue_from=issue_from, issue_to=issue_to, relation_type=relation.relation_type)
         await session.delete(relation)
         await session.flush()
@@ -348,9 +355,7 @@ class RelationService:
         )
         if relation.relation_type != "precedes":
             raise ValidationError(message="Only a 'precedes' relation has a delay.", field="delay")
-        await session.execute(
-            select(Issue.id).where(Issue.id.in_((issue_from.id, issue_to.id))).order_by(Issue.id).with_for_update()
-        )
+        await _lock_pair(session, relation.relation_type, issue_from.id, issue_to.id)
         old = relation.delay
         if (old or None) == delay:
             return relation, issue_from, issue_to

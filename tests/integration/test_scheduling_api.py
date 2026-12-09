@@ -138,7 +138,13 @@ class TestPreviewAndApply:
         resp = await client.post("/api/v1/scheduling/preview/", json=body(a), headers=auth(cast.alex))
         assert resp.status_code == 200, resp.text
         plan = resp.json()
-        assert (plan["mode"], plan["applied"], plan["applicable"], plan["hidden_blocked"]) == ("push", False, True, 0)
+        assert (plan["mode"], plan["applied"], plan["applicable"], plan["hidden_affected"]) == (
+            "push",
+            False,
+            True,
+            False,
+        )
+        assert plan["may_move"] == []
         assert [
             (m["issue"], m["subject"], m["old_start_date"], m["old_due_date"], m["start_date"], m["due_date"])
             for m in plan["moves"]
@@ -421,7 +427,7 @@ class TestPermissions:
         assert error(outsider)["code"] == "not_found"
         assert await reread(db_session, a, b, c) == [(dec(1), dec(5)), (dec(6), dec(10)), (dec(11), dec(12))]
 
-    async def test_a_private_successor_is_only_counted_and_blocks_apply(self, client: AsyncClient, db_session, cast):
+    async def test_a_private_successor_is_only_flagged_and_blocks_apply(self, client: AsyncClient, db_session, cast):
         a = await dated(db_session, cast, "Design", dec(1), dec(5))
         secret = await dated(db_session, cast, _SECRET, dec(6), dec(9), is_private=True)
         await link(db_session, a, secret)
@@ -430,7 +436,8 @@ class TestPermissions:
         )
         assert preview.status_code == 200
         plan = preview.json()
-        assert (plan["hidden_blocked"], plan["blocked"], plan["applicable"]) == (1, [], False)
+        # The preview only says hidden issues follow; whether one moves shows on apply.
+        assert (plan["hidden_affected"], plan["blocked"], plan["applicable"]) == (True, [], True)
         assert [m["issue"] for m in plan["moves"]] == [a.display_key]
         assert secret.display_key not in preview.text and _SECRET not in preview.text
         apply = await client.post(
@@ -440,13 +447,31 @@ class TestPermissions:
         )
         assert apply.status_code == 403
         assert error(apply)["code"] == "cascade_blocked"
-        assert error(apply)["details"] == {"blocked": [], "hidden_blocked": 1}
+        assert error(apply)["details"] == {"blocked": [], "hidden_blocked": True}
         assert secret.display_key not in apply.text and _SECRET not in apply.text
         assert await reread(db_session, a, secret) == [(dec(1), dec(5)), (dec(6), dec(9))]
 
-    async def test_a_move_caused_by_a_hidden_issue_shows_neither_its_key_nor_the_delay(
+    async def test_the_preview_reads_the_same_whatever_the_hidden_follower_s_dates(
         self, client: AsyncClient, db_session, cast
     ):
+        a = await dated(db_session, cast, "Design", dec(1), dec(5))
+        secret = await dated(db_session, cast, _SECRET, dec(20), dec(22), is_private=True)
+        await link(db_session, a, secret)
+        request = body(a, due="2026-12-10")
+        first = await client.post("/api/v1/scheduling/preview/", json=request, headers=auth(cast.alex))
+        secret.start_date, secret.due_date = dec(6), dec(8)  # now it would have to move
+        await db_session.commit()
+        second = await client.post("/api/v1/scheduling/preview/", json=request, headers=auth(cast.alex))
+        assert first.status_code == second.status_code == 200
+        assert first.json() == second.json()
+        apply = await client.post(
+            "/api/v1/scheduling/apply/",
+            json={**request, "plan_token": second.json()["plan_token"]},
+            headers=auth(cast.alex),
+        )
+        assert (apply.status_code, error(apply)["details"]) == (403, {"blocked": [], "hidden_blocked": True})
+
+    async def test_a_follower_behind_a_hidden_issue_may_move_without_dates(self, client: AsyncClient, db_session, cast):
         a = await dated(db_session, cast, "Design", dec(1), dec(5))
         secret = await dated(db_session, cast, _SECRET, dec(6), dec(9), is_private=True)
         after = await dated(db_session, cast, "Review", dec(10), dec(11))
@@ -454,8 +479,11 @@ class TestPermissions:
         await link(db_session, secret, after, 3)
         resp = await client.post("/api/v1/scheduling/preview/", json=body(a, due="2026-12-07"), headers=auth(cast.alex))
         assert resp.status_code == 200
-        (move,) = [m for m in resp.json()["moves"] if m["issue"] == after.display_key]
-        assert (move["because"], move["because_issue"], move["delay"]) == ("follows", None, None)
+        plan = resp.json()
+        assert [m["issue"] for m in plan["moves"]] == [a.display_key]
+        assert [(m["issue"], m["subject"]) for m in plan["may_move"]] == [(after.display_key, "Review")]
+        assert plan["hidden_affected"] is True
+        assert "2026-12-1" not in resp.text.replace(plan["plan_token"], "")  # no date of the follower
         assert secret.display_key not in resp.text and _SECRET not in resp.text
 
     async def test_a_visible_successor_the_caller_may_not_edit_is_listed(self, client: AsyncClient, db_session, cast):
@@ -475,7 +503,7 @@ class TestPermissions:
         ]
         assert resp.json()["applicable"] is False
 
-    async def test_a_project_limited_key_counts_the_issue_outside_its_project(
+    async def test_a_project_limited_key_flags_the_issue_outside_its_project(
         self, client: AsyncClient, db_session, cast
     ):
         lead = await dated(db_session, cast, "Design", dec(1), dec(5))
@@ -491,7 +519,7 @@ class TestPermissions:
             headers={"Authorization": f"Bearer {raw}"},
         )
         assert limited.status_code == 200, limited.text
-        assert limited.json()["hidden_blocked"] == 1
+        assert limited.json()["hidden_affected"] is True
         assert outside.display_key not in limited.text and "Ship the parts" not in limited.text
         # The same person without the key's limit sees and moves it.
         full = await client.post(

@@ -22,8 +22,10 @@ section "1. Scheduling cascade"):
 5. A parent's dates are derived from its children: moving a parent moves its
    descendant leaves by the same days, and a parent whose derived due date
    changed passes that on to its own successors.
-6. Closed issues are never moved and pass nothing on; a requested change of
-   one is applied but goes no further.
+6. Closed issues are never moved and pass nothing on to successors or
+   children; a requested change of one is applied but goes no further. Their
+   dates still count where they are read: a closed parent is derived from its
+   children like any other, and a closed child's dates feed its parent's.
 7. The walk is topological over start and due "ports" of every issue: a leaf's
    start feeds its due, a parent's start feeds its children's, a child's due
    feeds its parent's, a predecessor's due feeds its successor's start. A
@@ -210,7 +212,11 @@ class _Graph:
     def edges(self, port: Port) -> list[Port]:
         issue_id, kind = port
         if self.nodes[issue_id].closed:
-            return []
+            # Read, never pushed on (rule 6): a leaf's start feeds its own due, a due its parent's.
+            if kind == _START:
+                return [(issue_id, _DUE)] if self.is_leaf(issue_id) else []
+            parent = self.parent_of(issue_id)
+            return [(parent, _DUE)] if parent is not None else []
         if kind == _START:
             children = self.children.get(issue_id)
             return [(child, _START) for child in children] if children else [(issue_id, _DUE)]
@@ -458,6 +464,49 @@ class _Planner:
         now = [Node(n.id, self.start[n.id], self.due[n.id], n.parent_id, n.closed) for n in self.graph.nodes.values()]
         relevant = [ln for ln in self.graph.links if ln.predecessor_id in touched or ln.successor_id in touched]
         return violations(now, relevant)
+
+
+def reached(nodes: Iterable[Node], links: Iterable[Link], requested: Iterable[int]) -> set[int]:
+    """The issues a change of *requested* reaches along rule 7's edges, whatever the dates.
+
+    A closed node passes nothing on to successors or children: the caller
+    decides whose closed state may count (an issue the reader may not see is
+    passed in as open).
+    """
+    graph = _Graph(nodes, links)
+    seeds = [(issue_id, kind) for issue_id in requested if issue_id in graph.nodes for kind in (_START, _DUE)]
+    return {issue_id for issue_id, _kind in graph.reachable(seeds)}
+
+
+def depending_on(
+    nodes: Iterable[Node], links: Iterable[Link], sources: Iterable[int], requested: Iterable[int]
+) -> set[int]:
+    """The issues whose planned dates can depend on the dates of *sources*, whatever those dates are.
+
+    The walk follows rule 7's edges from both ports of every source: a
+    successor's start reads every predecessor's due date, a child's start
+    its parent's push, a parent's due date its children's. A requested leaf
+    takes its dates from the request and a requested parent its push, so
+    those ports take nothing in. *sources* are part of the result. Pass every
+    node as open: a closed issue moves nothing on, but its dates are still
+    read (a closed parent is derived from a hidden child), so whether a
+    dependency exists must not depend on closed-ness.
+    """
+    graph = _Graph(nodes, links)
+    fixed = set(requested)
+
+    def takes_in(port: Port) -> bool:
+        issue_id, kind = port
+        return issue_id not in fixed or (kind == _DUE and not graph.is_leaf(issue_id))
+
+    seen: set[Port] = set()
+    stack = [(issue_id, kind) for issue_id in sources if issue_id in graph.nodes for kind in (_START, _DUE)]
+    while stack:
+        port = stack.pop()
+        if port not in seen:
+            seen.add(port)
+            stack.extend(target for target in graph.edges(port) if takes_in(target))
+    return {issue_id for issue_id, _kind in seen}
 
 
 def plan_cascade(

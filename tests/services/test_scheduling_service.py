@@ -68,13 +68,19 @@ class Cast:
 
 @pytest.fixture
 async def cast(db_session: AsyncSession) -> Cast:
-    world = await build_world(db_session, "SCH")
-    alex = UserFactory.build(login="sch_alex", status="active", timezone="Asia/Bangkok")
-    priya = UserFactory.build(login="sch_priya", status="active")
+    return await build_cast(db_session, "SCH")
+
+
+async def build_cast(db_session: AsyncSession, prefix: str) -> Cast:
+    """The world and people of these tests; *prefix* keeps keys and logins unique per module."""
+    world = await build_world(db_session, prefix)
+    login = prefix.lower()
+    alex = UserFactory.build(login=f"{login}_alex", status="active", timezone="Asia/Bangkok")
+    priya = UserFactory.build(login=f"{login}_priya", status="active")
     db_session.add_all([alex, priya])
     await db_session.flush()
-    bot = ServiceAccountFactory.build(login="sch_bot", status="active", works_for_id=alex.id)
-    loner = ServiceAccountFactory.build(login="sch_loner", status="active")
+    bot = ServiceAccountFactory.build(login=f"{login}_bot", status="active", works_for_id=alex.id)
+    loner = ServiceAccountFactory.build(login=f"{login}_loner", status="active")
     db_session.add_all([bot, loner])
     await db_session.commit()
     for user in (alex, bot, loner):
@@ -166,7 +172,7 @@ def through(user: User, key: ApiKey, agent_session_id: int) -> Iterator[None]:
 async def alex_start_date_readonly(db: AsyncSession, cast: Cast, status_id: int) -> None:
     """A workflow rule making the start date read-only in *status_id* for Alex's role (the agents' roles have none)."""
     role_id = (
-        await db.execute(select(Role.id).where(Role.name == f"role-{cast.world.home.key}-sch_alex"))
+        await db.execute(select(Role.id).where(Role.name == f"role-{cast.world.home.key}-{cast.alex.login}"))
     ).scalar_one()
     db.add(
         WorkflowFieldRule(
@@ -382,22 +388,25 @@ class TestShapes:
             await _scheduling.plan(db_session, cast.alex, [Change(a.id, due=dec(8))])
         assert caught.value.code == "scheduling_cycle" and caught.value.status_code == 422
         assert sorted(caught.value.details["issues"]) == sorted([a.display_key, b.display_key, child.display_key])
-        with pytest.raises(SchedulingError):
+        with pytest.raises(PlanChangedError):  # the token is checked before any planning
             await _scheduling.apply(db_session, cast.alex, [Change(a.id, due=dec(8))], Mode.PUSH, "x")
         await db_session.rollback()
         assert await reread(db_session, a, child) == [(dec(1), dec(5)), (dec(6), dec(9))]
 
-    async def test_a_cycle_through_a_hidden_issue_is_only_counted(self, db_session, cast):
+    async def test_a_cycle_through_a_hidden_issue_refuses_the_apply_as_a_hidden_move(self, db_session, cast):
+        """The preview plans the visible issues: the child, behind its hidden parent, may move."""
         a = await dated(db_session, cast, "Plan", dec(1), dec(5))
         b = await dated(db_session, cast, "Quiet harbour plan", None, None, private=True)
         child = await dated(db_session, cast, "Phase step", dec(6), dec(9), parent=b)
         await precedes(db_session, a, b)
         await precedes(db_session, child, a)
-        with pytest.raises(SchedulingError) as caught:
-            await _scheduling.plan(db_session, cast.alex, [Change(a.id, due=dec(8))])
-        assert sorted(caught.value.details["issues"]) == sorted([a.display_key, child.display_key])
-        assert caught.value.details["hidden"] == 1
-        assert b.display_key not in str(caught.value.details) and "Quiet harbour" not in caught.value.message
+        changes = [Change(a.id, due=dec(8))]
+        plan = await _scheduling.plan(db_session, cast.alex, changes)
+        assert [m.issue_ref for m in plan.may_move] == [child.display_key] and plan.hidden_affected
+        with pytest.raises(CascadeBlockedError) as caught:
+            await _scheduling.apply(db_session, cast.alex, changes, Mode.PUSH, plan.plan_token)
+        # The same answer as a hidden move: a cycle error would tell more (and was free to ask for).
+        assert caught.value.details == {"blocked": [], "hidden_blocked": True}
 
     async def test_a_graph_over_the_load_cap_is_cascade_too_large(self, db_session, cast, monkeypatch):
         from specivo.services import scheduling_service
@@ -440,22 +449,22 @@ class TestRefusals:
         assert caught.value.status_code == 403
         assert caught.value.details == {
             "blocked": [{"issue": other.display_key, "reason": "not_permitted"}],
-            "hidden_blocked": 0,
+            "hidden_blocked": False,
         }
         await db_session.rollback()
         assert await reread(db_session, a, other) == [(dec(1), dec(5)), (dec(6), dec(9))]
 
-    async def test_a_private_successor_is_only_counted(self, db_session, cast):
+    async def test_a_private_successor_is_only_flagged(self, db_session, cast):
         a = await dated(db_session, cast, "Design", dec(1), dec(5))
         secret = await dated(db_session, cast, "Quiet harbour plan", dec(6), dec(9), private=True)
         await precedes(db_session, a, secret)
         changes = [Change(a.id, due=dec(7))]
         plan = await _scheduling.plan(db_session, cast.alex, changes)
-        assert (plan.blocked, plan.hidden_blocked) == ((), 1)
+        assert (plan.blocked, plan.may_move, plan.hidden_affected, plan.applicable) == ((), (), True, True)
         assert secret.display_key not in repr(plan) and "Quiet harbour" not in repr(plan)
         with pytest.raises(CascadeBlockedError) as caught:
             await _scheduling.apply(db_session, cast.alex, changes, Mode.PUSH, plan.plan_token)
-        assert caught.value.details == {"blocked": [], "hidden_blocked": 1}
+        assert caught.value.details == {"blocked": [], "hidden_blocked": True}
         assert "Quiet harbour" not in str(caught.value.details) + caught.value.message
         await db_session.rollback()
         assert await reread(db_session, a, secret) == [(dec(1), dec(5)), (dec(6), dec(9))]
@@ -463,7 +472,9 @@ class TestRefusals:
     async def test_a_workflow_rule_refusing_the_date_write_blocks(self, db_session, cast):
         a, b, c = await chain(db_session, cast)
         role_id = (
-            await db_session.execute(select(Role.id).where(Role.name == f"role-{cast.world.home.key}-sch_alex"))
+            await db_session.execute(
+                select(Role.id).where(Role.name == f"role-{cast.world.home.key}-{cast.alex.login}")
+            )
         ).scalar_one()
         db_session.add(
             WorkflowFieldRule(
@@ -621,20 +632,37 @@ class TestOnBehalfOf:
         await db_session.commit()
         assert await reread(db_session, b, c) == [(dec(9), dec(13)), (dec(16), dec(17))]
 
-    async def test_a_private_issue_of_the_agent_that_alex_cannot_see_is_only_counted(self, db_session, cast):
+    async def test_a_private_issue_of_the_agent_that_alex_cannot_see_is_flagged_and_audited(self, db_session, cast):
         a = await dated(db_session, cast, "Design", dec(1), dec(5))
         secret = await dated(db_session, cast, "Quiet harbour plan", dec(6), dec(9), private=True)
         secret.assigned_to_id = cast.bot.id
         await db_session.commit()
         await precedes(db_session, a, secret)
         key, agent_session_id = await _key(db_session, cast.bot)
+        bot_id = cast.bot.id
         changes = [Change(a.id, due=dec(7))]
         with through(cast.bot, key, agent_session_id):
             plan = await _scheduling.plan(db_session, cast.bot, changes)
-            assert (plan.blocked, plan.hidden_blocked) == ((), 1)
+            assert (plan.blocked, plan.hidden_affected) == ((), True)
             assert secret.display_key not in repr(plan)
-            with pytest.raises(CascadeBlockedError):
+            with pytest.raises(CascadeBlockedError) as caught:
                 await _scheduling.apply(db_session, cast.bot, changes, Mode.PUSH, plan.plan_token)
+        assert caught.value.details == {"blocked": [], "hidden_blocked": True}
+        await db_session.rollback()
+        refusals = (
+            (
+                await db_session.execute(
+                    select(SecurityAuditLog).where(
+                        SecurityAuditLog.event_type == "on_behalf_of_refused", SecurityAuditLog.user_id == bot_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        # The agent sees the issue and Alex does not: audited, without naming it.
+        assert [r.details["reason"] for r in refusals] == ["on_behalf_of_not_permitted"]
+        assert "Quiet harbour" not in str(refusals[0].details)
 
     async def test_an_autonomous_agent_is_recorded_as_autonomous(self, db_session, cast):
         a, b, c = await chain(db_session, cast)

@@ -2,8 +2,9 @@
 
 Dates are plain calendar dates (``2026-12-08``), stored exactly as sent
 whatever the caller's time zone, as for an issue's own ``start_date`` and
-``due_date``. A plan names only issues the caller may see: issues it may not
-see are counted in ``hidden_blocked``, never listed.
+``due_date``. A plan names only issues the caller may see, and a preview
+shows nothing that depends on the dates or status of the others: see
+:class:`SchedulePlanOut`.
 """
 
 from __future__ import annotations
@@ -90,6 +91,13 @@ class BlockedIssueOut(BaseModel):
     message: str | None = None
 
 
+class MaybeMoveOut(BaseModel):
+    """A visible issue whose new dates depend on issues the caller may not see: it may move, dates not shown."""
+
+    issue: str
+    subject: str
+
+
 class ScheduleConflictOut(BaseModel):
     """A ``precedes`` constraint the dates break: ``successor`` starts before ``earliest_start``."""
 
@@ -105,9 +113,17 @@ class SchedulePlanOut(BaseModel):
 
     ``moves`` lists every issue that is (or was) written, the requested ones
     first. ``derived`` lists parents whose dates follow from their children
-    (never written directly). ``applicable`` is false while anything is
-    blocked, visible (``blocked``) or not (``hidden_blocked``): apply then
-    answers 403 ``cascade_blocked`` and changes nothing.
+    (never written directly).
+
+    A preview never depends on issues the caller may not see. A visible
+    issue whose new dates depend on a hidden one is listed in ``may_move``
+    instead, without dates, whether it would move or not.
+    ``hidden_affected`` is true when an issue the caller may not see can be
+    reached from the requested ones (it may or may not move; no count).
+    ``applicable`` is false while a visible issue is ``blocked``; apply then
+    answers 403 ``cascade_blocked``. Apply still refuses (403
+    ``cascade_blocked``, ``details.hidden_blocked`` true) when a hidden issue
+    would really have to move.
     """
 
     mode: ScheduleMode
@@ -116,6 +132,7 @@ class SchedulePlanOut(BaseModel):
     moves: list[ScheduledMoveOut]
     derived: list[ScheduledMoveOut]
     blocked: list[BlockedIssueOut]
-    hidden_blocked: int
+    may_move: list[MaybeMoveOut]
+    hidden_affected: bool
     conflicts_remaining: list[ScheduleConflictOut]
     plan_token: str

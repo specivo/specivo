@@ -17,7 +17,9 @@ from playwright.sync_api import Browser, Page, expect
 
 from specivo.testing.e2e_base import create_issue, create_project
 from tests.e2e.conftest import VIEWPORTS
+from tests.e2e.pages.calendar_page import join_as_developer
 from tests.e2e.pages.reschedule_preview import ReschedulePreview
+from tests.e2e.test_calendar_consistency import _context, _make_user
 
 pytestmark = [pytest.mark.e2e]
 
@@ -378,3 +380,51 @@ def test_the_dialog_fits_small_viewports(small_page: Page, chain: Chain) -> None
         b = button.bounding_box()
         assert b is not None and b["x"] >= 0 and b["x"] + b["width"] <= width
         assert b["height"] >= 36
+
+
+# ---------------------------------------------------------------------------
+# A follower the reader cannot see
+# ---------------------------------------------------------------------------
+
+
+def test_a_hidden_follower_that_must_move_refuses_the_apply_and_apply_stays_off(
+    browser: Browser, api_client: httpx.Client, e2e_server: str
+) -> None:
+    """The preview only says hidden issues follow; the refused apply leaves Apply off for that plan."""
+    reader = _make_user(api_client, e2e_server, "rspreader")
+    project = create_project(api_client, prefix="RSH")["key"]
+    join_as_developer(api_client, project, reader.user_id)
+    lead = create_issue(
+        api_client,
+        project,
+        "Lay the foundation",
+        start_date="2026-12-01",
+        due_date="2026-12-05",
+        assigned_to_id=reader.user_id,
+    )["key"]
+    secret = create_issue(
+        api_client, project, "Quiet harbour plan", start_date="2026-12-06", due_date="2026-12-09", is_private=True
+    )["key"]
+    _precedes(api_client, lead, secret)
+    context = _context(browser, reader, e2e_server, "Asia/Bangkok")
+    page = context.new_page()
+    try:
+        dialog = ReschedulePreview(page)
+        dialog.open_issue(lead)
+        dialog.change_due("2026-12-08")
+        dialog.expect_open()
+        expect(page.get_by_test_id("reschedule-hidden")).to_contain_text("Issues you cannot see follow this change.")
+        expect(dialog.apply).to_have_attribute("aria-disabled", "false")
+        with page.expect_response(lambda r: "/api/v1/scheduling/apply/" in r.url) as resp:
+            dialog.apply.click()
+        assert resp.value.status == 403
+        expect(dialog.status).to_contain_text("Some of these issues cannot be moved")
+        expect(dialog.apply).to_have_attribute("aria-disabled", "true")
+        expect(dialog.only).to_have_attribute("aria-disabled", "false")
+        assert secret not in page.content() and "Quiet harbour" not in page.content()
+        assert _dates(api_client, lead) == ("2026-12-01", "2026-12-05")
+        assert _dates(api_client, secret) == ("2026-12-06", "2026-12-09")
+    finally:
+        page.close()
+        context.close()
+        reader.api.close()

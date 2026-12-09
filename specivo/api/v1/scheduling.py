@@ -4,7 +4,8 @@
 ``POST /scheduling/apply/`` writes exactly what the preview showed, given its
 ``plan_token``. The rules, permissions and errors are those of
 :mod:`specivo.services.scheduling_service`; a plan lists only issues the
-caller may see and counts the others in ``hidden_blocked``.
+caller may see, and a preview shows nothing that depends on the others
+(``may_move``, ``hidden_affected``).
 """
 
 from __future__ import annotations
@@ -17,7 +18,12 @@ from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.schemas.scheduling import ScheduleApplyIn, SchedulePlanOut, SchedulePreviewIn
 from specivo.services import scheduling_requests
-from specivo.services.scheduling_requests import RequestedChange, requested_changes
+from specivo.services.scheduling_requests import (
+    APPLY_RATE_LIMIT,
+    PREVIEW_RATE_LIMIT,
+    RequestedChange,
+    requested_changes,
+)
 
 router = APIRouter(prefix="/scheduling", tags=["scheduling"])
 
@@ -29,10 +35,7 @@ _ERRORS = (
     "429 when called too often."
 )
 
-# Per user, not per address: people behind one proxy must not share a budget. The web
-# dialog's preview (specivo/web/partials/scheduling.py) counts against the same one.
-PREVIEW_RATE_LIMIT = ("schedule_preview", 60, 60)
-_APPLY_RATE_LIMIT = ("schedule_apply", 30, 60)
+# The buckets are per user and shared with the web dialog and the MCP tool (scheduling_requests).
 
 
 async def limit_per_user(request: Request, response: Response, user: User, limit: tuple[str, int, int]) -> None:
@@ -66,7 +69,8 @@ async def preview_schedule(
     response_model=SchedulePlanOut,
     description=(
         "Apply the changes a preview returned, with its `plan_token`; all or nothing. 409 `plan_changed` when the "
-        "issues changed since the preview (preview again), 403 `cascade_blocked` while anything is blocked. " + _ERRORS
+        "issues changed since the preview (preview again), 403 `cascade_blocked` while anything is blocked or an "
+        "issue you may not see would have to move (`details.hidden_blocked`). " + _ERRORS
     ),
 )
 async def apply_schedule(
@@ -77,7 +81,7 @@ async def apply_schedule(
     current_user: User = Depends(get_current_user),
 ) -> SchedulePlanOut:
     """Write the plan of the changes when it still has ``plan_token``; returns what was written."""
-    await limit_per_user(request, response, current_user, _APPLY_RATE_LIMIT)
+    await limit_per_user(request, response, current_user, APPLY_RATE_LIMIT)
     plan = await scheduling_requests.apply(db, current_user, _requested(data), data.mode, data.plan_token)
     out = await scheduling_requests.plan_out(db, plan, applied=True)
     await db.commit()  # commit before response to avoid reload race condition

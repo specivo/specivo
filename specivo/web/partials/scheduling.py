@@ -16,12 +16,12 @@ from typing import cast
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import HTMLResponse
 
-from specivo.api.v1.scheduling import PREVIEW_RATE_LIMIT, limit_per_user
+from specivo.api.v1.scheduling import limit_per_user
 from specivo.core.database import DbSession
 from specivo.models.user import User
 from specivo.schemas.scheduling import SchedulePreviewIn
 from specivo.services import scheduling_requests
-from specivo.services.scheduling_requests import requested_changes
+from specivo.services.scheduling_requests import PREVIEW_RATE_LIMIT, requested_changes
 from specivo.web.deps import get_current_user_optional, get_templates, login_redirect
 from specivo.web.issue_schedule import plan_view
 
