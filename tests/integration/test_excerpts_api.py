@@ -397,6 +397,15 @@ async def test_an_excerpt_cited_only_by_hidden_uses_is_not_shown_nor_citable(
     await db_session.commit()
     cited = await link(client, world, "author", number, None, issue.display_key, excerpt_id=hidden)
     assert cited.status_code == 404
+    # Nor changed or deleted: the answers match a missing excerpt, so they say nothing about the hidden use.
+    url = f"{_excerpts(world, number)}{hidden}/"
+    missing = f"{_excerpts(world, number)}999999/"
+    for method, body in (("PATCH", {"title": "Renamed"}), ("PATCH", {"parts": [{"from": 3}]}), ("DELETE", None)):
+        kwargs = {"json": body} if body is not None else {}
+        hidden_resp = await call(client, world, "author", method, url, **kwargs)
+        missing_resp = await call(client, world, "author", method, missing, **kwargs)
+        assert hidden_resp.status_code == missing_resp.status_code == 404, (method, body, hidden_resp.text)
+        assert hidden_resp.json() == missing_resp.json()
     # Whoever sees the issue sees the excerpt.
     own = (await call(client, world, "manager", "GET", _excerpts(world, number))).json()
     assert {e["id"] for e in own["items"]} == {hidden, shown.json()["id"]}
