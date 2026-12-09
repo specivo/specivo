@@ -77,7 +77,8 @@ Each action opens a small dialog that repeats the **Selected passages**:
 
 A passage where something cites the transcript carries a marker. Select it to see what cites the
 passage: the issues and pages it is linked to, with who or what made each link, and the decisions and
-action items taken from it, with their state.
+action items taken from it, with their state. The list opens under the passage's text and moves the
+next passages down, so it never hides them. Select the marker again, or press <kbd>Esc</kbd>, to close it.
 
 - Links made by a rule or a model (see below) have **Confirm** and **Reject**. A rejected link is not
   made again.
