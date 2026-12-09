@@ -125,6 +125,30 @@ def shows_people(user: User) -> bool:
     return not user.is_anonymous
 
 
+async def listable_people(session: AsyncSession, user: User, person_ids: Iterable[int]) -> set[int]:
+    """Those of *person_ids* *user* may be shown: none for the anonymous user, else the directory's rule.
+
+    The user directory (``visible_users_clause``) of the reader and, for an
+    agent, of the person it acts for (``nameable_users.listable_by_viewers``).
+    """
+    from specivo.services.nameable_users import listable_by_viewers
+
+    ids = set(person_ids)
+    if not ids or not shows_people(user):
+        return set()
+    return set(await listable_by_viewers(session, user, ids))
+
+
+async def decide_people(
+    session: AsyncSession, user: User, nodes: Iterable[NodeKey], visible: dict[NodeKey, bool]
+) -> set[NodeKey]:
+    """Put in *visible* whether *user* may see each user node among *nodes* (:func:`listable_people`); return them."""
+    people = {node for node in nodes if node[0] == _USER}
+    listed = await listable_people(session, user, {node[1] for node in people})
+    visible.update({node: node[1] in listed for node in people})
+    return people
+
+
 # A user who can no longer sign in: shown with this status, their history kept.
 INACTIVE = "inactive"
 _INACTIVE_STATUSES = frozenset({"locked", "deactivated"})

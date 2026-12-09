@@ -25,7 +25,7 @@ from specivo.services import link_provenance
 from specivo.services.decision_items import ItemsView, load_view, target_of
 from specivo.services.entity_link_people import shows_people
 from specivo.services.entity_link_types import decision_ref
-from specivo.services.permission_service import visible_users_clause
+from specivo.services.nameable_users import viewers_users_clause
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,13 +36,14 @@ async def deciders_of(session: AsyncSession, reader: User, decision_ids: Sequenc
 
     A user *reader* may see (``visible_users_clause``, the user directory's
     rule) comes with login and display name; one they may not see is shown as
-    ``hidden`` with neither, the same for every hidden user. A free-text name
-    is shown as written. The caller gives an anonymous reader no deciders at
-    all (``shows_people``).
+    ``hidden`` with neither, the same for every hidden user. For an agent
+    acting for a person, the person must be able to list the user too
+    (``nameable_users.viewers_users_clause``). A free-text name is shown as written. The
+    caller gives an anonymous reader no deciders at all (``shows_people``).
     """
     if not decision_ids:
         return {}
-    clause = await visible_users_clause(session, reader)
+    clause = await viewers_users_clause(session, reader)
     seen = clause if clause is not None else true()
     rows = await session.execute(
         select(DecisionDecider.decision_id, DecisionDecider.name, User.login, User.display_name, seen)

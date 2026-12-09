@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.user import User
@@ -40,6 +40,32 @@ async def viewers(session: AsyncSession, actor: User) -> list[User]:
     if person is None:
         raise AssertionError("unreachable: a missing person is refused above")
     return [actor, person]
+
+
+async def viewers_users_clause(session: AsyncSession, actor: User) -> ColumnElement[bool] | None:
+    """A predicate over ``users``: the users every viewer (:func:`viewers`) may list; None for no limit."""
+    clauses = []
+    for viewer in await viewers(session, actor):
+        clause = await visible_users_clause(session, viewer)
+        if clause is not None:
+            clauses.append(clause)
+    return and_(*clauses) if clauses else None
+
+
+async def listable_by_viewers(session: AsyncSession, reader: User, user_ids: Iterable[int]) -> dict[int, User]:
+    """The users among *user_ids* that *reader*, and the person an agent acts for, may both list.
+
+    The one rule for naming a user on a read (meetings, provenance, decisions):
+    one statement with the directory clause (``visible_users_clause``) of each viewer.
+    """
+    wanted = set(user_ids)
+    if not wanted:
+        return {}
+    stmt = select(User).where(User.id.in_(wanted))
+    clause = await viewers_users_clause(session, reader)
+    if clause is not None:
+        stmt = stmt.where(clause)
+    return {u.id: u for u in (await session.execute(stmt)).scalars()}
 
 
 async def usable_users(session: AsyncSession, actor: User, ids: set[int]) -> set[int]:

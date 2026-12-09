@@ -228,6 +228,10 @@ under each row:
   [Concept extraction](../projects/index.md#concept-extraction-ai));
 - **imported**, or **origin unknown** for links made before Specivo recorded this.
 
+Names follow the user list: someone your roles do not let you see there is shown as **a person**
+(for example **added by a person**). An agent working for a person sees only the names that person
+could see.
+
 The same lists show the **Concepts** the issue or page mentions, with the model's confidence. A
 concept the model found is *not confirmed* until a person looks at it. If you may edit the issue (or
 manage the wiki, for a page), each one has two buttons:

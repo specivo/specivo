@@ -28,9 +28,10 @@ from specivo.services import decision_access
 from specivo.services.decision_pages import DecisionRow, row_of, rows_for
 from specivo.services.decision_service import DecisionService
 from specivo.services.decision_views import decisions_out
+from specivo.services.entity_link_people import shows_people
 from specivo.services.entity_link_types import decision_url
 from specivo.services.issue_service import IssueService
-from specivo.services.permission_service import visible_users_clause
+from specivo.services.nameable_users import listable_by_viewers
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.wiki_link_keys import resolve_wiki_link_keys
 
@@ -91,14 +92,9 @@ async def neighbours(session: AsyncSession, project: Project, numbers: list[int]
 
 
 async def _names(session: AsyncSession, reader: User, ids: set[int]) -> dict[int, str]:
-    """The login of each of *ids* the reader may see in the user directory."""
-    if not ids:
-        return {}
-    stmt = select(User.id, User.login).where(User.id.in_(ids))
-    clause = await visible_users_clause(session, reader)
-    if clause is not None:
-        stmt = stmt.where(clause)
-    return {user_id: login for user_id, login in await session.execute(stmt)}
+    """The login of each of *ids* the reader, and the person an agent acts for, may list in the user directory."""
+    listed = await listable_by_viewers(session, reader, ids)
+    return {user_id: user.login for user_id, user in listed.items()}
 
 
 def _event_text(event: str, details: dict[str, Any]) -> str:
@@ -113,21 +109,33 @@ def _event_text(event: str, details: dict[str, Any]) -> str:
     return _("Changed the %(fields)s") % {"fields": ", ".join(changed)} if changed else _("Changed the decision")
 
 
-def _who(row: SecurityAuditLog, names: dict[int, str]) -> str:
+def _who(row: SecurityAuditLog, names: dict[int, str], hidden: str) -> str:
+    """Who did it; *hidden* names a user the reader may not be shown ("a person", or "someone" when anonymous)."""
     someone = _("someone")
-    actor = names.get(row.user_id, someone) if row.user_id is not None else someone
+    actor = names.get(row.user_id, hidden) if row.user_id is not None else someone
     details = row.details or {}
     if details.get("autonomous"):
         return actor + " " + _("(autonomous)")
     person = details.get("on_behalf_of")
     if isinstance(person, int):
-        return actor + " " + _("on behalf of %(name)s") % {"name": names.get(person, someone)}
+        return actor + " " + _("on behalf of %(name)s") % {"name": names.get(person, hidden)}
     return actor
 
 
 async def history(session: AsyncSession, reader: User, decision: Decision) -> list[HistoryRow]:
     """The decision's audit events as sentences, newest first (see the module docstring)."""
-    rows = list(
+    rows = await _audit_rows(session, decision)
+    ids: set[int] = {r.user_id for r in rows if r.user_id is not None}
+    ids |= {p for r in rows if isinstance(p := (r.details or {}).get("on_behalf_of"), int)}
+    # The anonymous reader is shown no people (``shows_people``), as everywhere else on the page.
+    people = shows_people(reader)
+    names = await _names(session, reader, ids) if people else {}
+    hidden = _("a person") if people else _("someone")
+    return [HistoryRow(r.created_at, _event_text(r.event_type, r.details or {}), _who(r, names, hidden)) for r in rows]
+
+
+async def _audit_rows(session: AsyncSession, decision: Decision) -> list[SecurityAuditLog]:
+    return list(
         (
             await session.execute(
                 select(SecurityAuditLog)
@@ -142,10 +150,6 @@ async def history(session: AsyncSession, reader: User, decision: Decision) -> li
             )
         ).scalars()
     )
-    ids: set[int] = {r.user_id for r in rows if r.user_id is not None}
-    ids |= {p for r in rows if isinstance(p := (r.details or {}).get("on_behalf_of"), int)}
-    names = await _names(session, reader, ids)
-    return [HistoryRow(r.created_at, _event_text(r.event_type, r.details or {}), _who(r, names)) for r in rows]
 
 
 @dataclass(slots=True)

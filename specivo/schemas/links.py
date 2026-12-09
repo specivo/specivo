@@ -74,7 +74,8 @@ class LinkProvenanceOut(BaseModel):
 
     People (``by``, ``agent``, ``on_behalf_of``, ``confirmed_by``,
     ``confirmed_on_behalf_of``) are left out for a reader who may not be shown
-    people (the anonymous user).
+    people (the anonymous user); a user the reader's user directory hides is
+    ``a person`` in each.
     """
 
     origin: str = Field(
@@ -85,12 +86,14 @@ class LinkProvenanceOut(BaseModel):
         )
     )
     detail: str | None = _omitted("The rule, model or importer")
-    by: str | None = _omitted("Login of whoever made it; for a text link, the author of the text")
+    by: str | None = _omitted(
+        "Login of whoever made it; for a text link, the author of the text; a person when hidden from you"
+    )
     agent: LinkAgentOut | None = _omitted("For a link written through an API key")
     on_behalf_of: str | None = _omitted(
         (
-            "For an agent's, a rule's or a model's link: login of the person it acted for, or unknown when that "
-            "was not recorded"
+            "For an agent's, a rule's or a model's link: login of the person it acted for (a person when hidden "
+            "from you), or unknown when that was not recorded"
         ),
     )
     autonomous: bool | None = _omitted("True for a run nobody started")
@@ -101,8 +104,10 @@ class LinkProvenanceOut(BaseModel):
             "provenance was recorded), unconfirmed or rejected"
         )
     )
-    confirmed_by: str | None = _omitted("Login of whoever confirmed it")
-    confirmed_on_behalf_of: str | None = _omitted("Login of the person an agent confirmed it for")
+    confirmed_by: str | None = _omitted("Login of whoever confirmed it; a person when hidden from you")
+    confirmed_on_behalf_of: str | None = _omitted(
+        "Login of the person an agent confirmed it for; a person when hidden from you"
+    )
     confirmed_at: datetime | None = _omitted("When it was confirmed")
 
 

@@ -555,7 +555,7 @@ async def test_decided_in_links_without_a_record_are_offered(client: AsyncClient
 
 
 async def test_who_recorded_follows_the_user_directory(client: AsyncClient, world, db_session):
-    """A recorder the reader's directory hides is "someone", in the header and the list, as in the history."""
+    """A recorder the reader's directory hides is "a person", in the header and the list."""
     from specivo.models.role import USERS_VISIBILITY_MEMBERS, Role
     from specivo.services.permission_service import clear_role_cache
     from tests.factories.user import UserFactory
@@ -578,7 +578,7 @@ async def test_who_recorded_follows_the_user_directory(client: AsyncClient, worl
     for url in (list_url(world), page_url(world, made.number)):
         html = (await get(client, world, "reader", url)).text
         assert "dpg_stranger" not in html and "DPG Stranger" not in html
-        assert "Recorded by someone<" in html
+        assert "Recorded by a person<" in html
     # A member whose roles see every user is shown the name.
     assert "Recorded by dpg_stranger<" in (await get(client, world, "recorder", page_url(world, made.number))).text
 
