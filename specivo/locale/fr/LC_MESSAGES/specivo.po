@@ -12958,6 +12958,9 @@ msgstr "modifié %(when)s"
 msgid "Created from recurring pattern"
 msgstr "Créé à partir d'un modèle récurrent"
 
+msgid "Created from a recurring pattern"
+msgstr "Créé à partir d'un modèle récurrent"
+
 #: specivo/templates/themes/default/pages/issues/_activity.html:62
 #, python-format
 msgid "Sprint %(sprint)s completed"

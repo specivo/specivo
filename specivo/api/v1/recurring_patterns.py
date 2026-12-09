@@ -7,7 +7,10 @@ These endpoints mirror the Versions router: project-scoped paths, the shared
 
 Read operations (list, detail, occurrences preview) require ``view_issues``;
 mutating operations (create, update, delete, skip, override, split, take over)
-require ``manage_recurring_tasks``.
+require ``manage_recurring_tasks``. Every path that names a pattern sees only
+the patterns the caller may see (``pattern_visibility``): a private pattern is
+seen like its private issues, and a hidden one answers the same 404 as an
+unknown id.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import NotFoundError, PermissionDeniedError
+from specivo.core.exceptions import PermissionDeniedError
 from specivo.core.security import get_current_user
 from specivo.core.utils import utcnow
 from specivo.models.project import Project
@@ -81,12 +84,14 @@ async def _require_manage_recurring_tasks(
         raise PermissionDeniedError("You do not have permission to manage recurring tasks")
 
 
-async def _get_pattern_in_project(pattern_id: int, project: Project, db: AsyncSession) -> RecurringPattern:
-    """Load a pattern and assert it belongs to *project* (404 otherwise)."""
-    pattern = await _pattern_service.get_by_id(db, pattern_id)
-    if pattern.project_id != project.id:
-        raise NotFoundError(f"Recurring pattern {pattern_id} not found in project '{project.key}'")
-    return pattern
+async def _get_pattern_in_project(pattern_id: int, project: Project, user: User, db: AsyncSession) -> RecurringPattern:
+    """Load a pattern of *project* that *user* may see; 404 for an unknown, foreign or hidden one alike."""
+    return await _pattern_service.get_visible(db, project, pattern_id, user)
+
+
+async def _get_pattern_for_write(pattern_id: int, project: Project, user: User, db: AsyncSession) -> RecurringPattern:
+    """:func:`_get_pattern_in_project` for a write: the "on behalf of" guard first (``get_for_write``)."""
+    return await _pattern_service.get_for_write(db, project, pattern_id, user)
 
 
 def _pattern_out(pattern: RecurringPattern, project_key: str) -> RecurringPatternOut:
@@ -113,7 +118,7 @@ async def list_recurring_patterns(
 ) -> list[RecurringPatternOut]:
     project = await _get_project(project_key, current_user, db)
     await _require_view_issues(project, current_user, db)
-    patterns = await _pattern_service.list_for_project(db, project.id)
+    patterns = await _pattern_service.list_for_project(db, project, current_user)
     return [_pattern_out(p, project.key) for p in patterns]
 
 
@@ -146,7 +151,7 @@ async def get_recurring_pattern(
 ) -> RecurringPatternOut:
     project = await _get_project(project_key, current_user, db)
     await _require_view_issues(project, current_user, db)
-    pattern = await _get_pattern_in_project(pattern_id, project, db)
+    pattern = await _get_pattern_in_project(pattern_id, project, current_user, db)
     return _pattern_out(pattern, project.key)
 
 
@@ -163,7 +168,7 @@ async def update_recurring_pattern(
 ) -> RecurringPatternOut:
     project = await _get_project(project_key, current_user, db)
     await _require_manage_recurring_tasks(project, current_user, db)
-    pattern = await _get_pattern_in_project(pattern_id, project, db)
+    pattern = await _get_pattern_for_write(pattern_id, project, current_user, db)
     pattern = await _pattern_service.update(db, pattern, data, current_user)
     # ``updated_at`` is refreshed server-side (onupdate=now()); reload so the
     # response serialiser does not trigger lazy IO in the async sync boundary.
@@ -183,7 +188,7 @@ async def delete_recurring_pattern(
 ) -> None:
     project = await _get_project(project_key, current_user, db)
     await _require_manage_recurring_tasks(project, current_user, db)
-    pattern = await _get_pattern_in_project(pattern_id, project, db)
+    pattern = await _get_pattern_for_write(pattern_id, project, current_user, db)
     await _pattern_service.delete(db, pattern, current_user)
 
 
@@ -224,7 +229,7 @@ async def preview_occurrences(
     """
     project = await _get_project(project_key, current_user, db)
     await _require_view_issues(project, current_user, db)
-    pattern = await _get_pattern_in_project(pattern_id, project, db)
+    pattern = await _get_pattern_in_project(pattern_id, project, current_user, db)
 
     window_days = _pattern_service.preview_window_days(pattern, days)
     now = utcnow()
@@ -256,7 +261,7 @@ async def skip_occurrence(
 ) -> RecurrenceExceptionOut:
     project = await _get_project(project_key, current_user, db)
     await _require_manage_recurring_tasks(project, current_user, db)
-    pattern = await _get_pattern_in_project(pattern_id, project, db)
+    pattern = await _get_pattern_for_write(pattern_id, project, current_user, db)
     change = await _pattern_service.skip_occurrence(db, pattern, body.occurrence_at, current_user)
     return RecurrenceExceptionOut.of(change.exception, change.issue_id)
 
@@ -274,7 +279,7 @@ async def override_occurrence(
 ) -> RecurrenceExceptionOut:
     project = await _get_project(project_key, current_user, db)
     await _require_manage_recurring_tasks(project, current_user, db)
-    pattern = await _get_pattern_in_project(pattern_id, project, db)
+    pattern = await _get_pattern_for_write(pattern_id, project, current_user, db)
     change = await _pattern_service.override_occurrence(db, pattern, body.occurrence_at, body.payload, current_user)
     return RecurrenceExceptionOut.of(change.exception, change.issue_id)
 
@@ -297,7 +302,7 @@ async def split_recurring_pattern(
     """
     project = await _get_project(project_key, current_user, db)
     await _require_manage_recurring_tasks(project, current_user, db)
-    pattern = await _get_pattern_in_project(pattern_id, project, db)
+    pattern = await _get_pattern_for_write(pattern_id, project, current_user, db)
     new_pattern = await _pattern_service.split_from(db, pattern, body.occurrence_at, body.new_pattern, current_user)
     # Reload so server-defaulted timestamps are populated before serialising.
     await db.refresh(new_pattern)
@@ -325,7 +330,7 @@ async def take_over_recurring_pattern(
     """
     project = await _get_project(project_key, current_user, db)
     await _require_manage_recurring_tasks(project, current_user, db)
-    pattern = await _get_pattern_in_project(pattern_id, project, db)
+    pattern = await _get_pattern_for_write(pattern_id, project, current_user, db)
     pattern = await _pattern_service.take_over(db, pattern, current_user, lock_version=body.lock_version)
     await db.refresh(pattern)
     return _pattern_out(pattern, project.key)

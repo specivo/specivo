@@ -7,13 +7,12 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import (
-    NotFoundError,
-    ValidationError,
-)
+from specivo.core.exceptions import ValidationError
 from specivo.core.utils import utcnow
 from specivo.mcp.tools._common import _get_project, _log_tool, _recurring_pattern_svc, _require_permission
 from specivo.mcp.untrusted import one_line
+from specivo.models.project import Project
+from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
 from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
 from specivo.services.recurring_skip_reasons import may_see_skip_detail, skip_reason_text, skip_views
@@ -46,24 +45,32 @@ def _parse_occurrence_at(value: str) -> datetime:
 
 async def _resolve_pattern_in_project(
     session: AsyncSession,
-    project_id: int,
+    project: Project,
     pattern_id: int,
-) -> Any:
-    """Fetch a pattern and assert it belongs to *project_id*.
+    user: User,
+) -> RecurringPattern:
+    """Fetch a pattern of *project* that *user* may see.
 
-    Raises NotFoundError when the pattern is missing or scoped to another
-    project (mirrors the version tools' cross-project guard).
+    Raises NotFoundError, the same for a missing pattern, one of another
+    project and one hidden from *user* (``pattern_visibility``).
     """
-    pattern = await _recurring_pattern_svc.get_by_id(session, pattern_id)
-    if pattern.project_id != project_id:
-        raise NotFoundError(message="Recurring pattern not found in this project")
-    return pattern
+    return await _recurring_pattern_svc.get_visible(session, project, pattern_id, user)
+
+
+async def _resolve_pattern_for_write(
+    session: AsyncSession,
+    project: Project,
+    pattern_id: int,
+    user: User,
+) -> RecurringPattern:
+    """:func:`_resolve_pattern_in_project` for a write: the "on behalf of" guard first (``get_for_write``)."""
+    return await _recurring_pattern_svc.get_for_write(session, project, pattern_id, user)
 
 
 async def _list_recurring_patterns(session: AsyncSession, user: User, project_key: str) -> str:
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, "view_issues")
-    patterns = await _recurring_pattern_svc.list_for_project(session, project.id)
+    patterns = await _recurring_pattern_svc.list_for_project(session, project, user)
     lines = [f"Recurring patterns for {project.key} ({len(patterns)} total):", ""]
     now = utcnow()
     for p in patterns:
@@ -145,7 +152,8 @@ async def _create_recurring_pattern(  # noqa: PLR0913
         user,
         AuditEvent.RECURRING_PATTERN_CREATED,
         "create_recurring_pattern",
-        {"project_key": project_key, "name": name},
+        # The pattern's id only: a private pattern's name must not reach whoever reads the audit trail.
+        {"project_key": project_key, "pattern_id": pattern.id},
         project_id=project.id,
     )
     return f"Created recurring pattern '{one_line(pattern.name)}' (ID: {pattern.id}) in {project.key}."
@@ -173,7 +181,7 @@ async def _update_recurring_pattern(  # noqa: C901, PLR0913
 ) -> str:
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, "manage_recurring_tasks")
-    pattern = await _resolve_pattern_in_project(session, project.id, pattern_id)
+    pattern = await _resolve_pattern_for_write(session, project, pattern_id, user)
 
     # Build the update from only the provided fields (PATCH semantics).
     updates: dict[str, Any] = {}
@@ -236,7 +244,7 @@ async def _delete_recurring_pattern(
 ) -> str:
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, "manage_recurring_tasks")
-    pattern = await _resolve_pattern_in_project(session, project.id, pattern_id)
+    pattern = await _resolve_pattern_for_write(session, project, pattern_id, user)
     name = pattern.name
     await _recurring_pattern_svc.delete(session, pattern, user)
     await session.flush()
@@ -245,7 +253,7 @@ async def _delete_recurring_pattern(
         user,
         AuditEvent.RECURRING_PATTERN_DELETED,
         "delete_recurring_pattern",
-        {"project_key": project_key, "pattern_id": pattern_id, "name": name},
+        {"project_key": project_key, "pattern_id": pattern_id},
         project_id=project.id,
     )
     return f"Deleted recurring pattern '{one_line(name)}' (ID: {pattern_id}) from {project_key}."
@@ -254,7 +262,7 @@ async def _delete_recurring_pattern(
 async def _take_over_recurring_pattern(session: AsyncSession, user: User, project_key: str, pattern_id: int) -> str:
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, "manage_recurring_tasks")
-    pattern = await _resolve_pattern_in_project(session, project.id, pattern_id)
+    pattern = await _resolve_pattern_for_write(session, project, pattern_id, user)
 
     def state() -> tuple[int | None, ...]:
         return (pattern.author_id, pattern.author_person_id, pattern.last_written_by_id, pattern.last_writer_person_id)
@@ -278,7 +286,7 @@ async def _skip_recurrence_occurrence(
 ) -> str:
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, "manage_recurring_tasks")
-    pattern = await _resolve_pattern_in_project(session, project.id, pattern_id)
+    pattern = await _resolve_pattern_for_write(session, project, pattern_id, user)
     try:
         occurrence = _parse_occurrence_at(occurrence_at)
     except ValueError as exc:
@@ -306,7 +314,7 @@ async def _list_recurrence_occurrences(
 ) -> str:
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, "view_issues")
-    pattern = await _resolve_pattern_in_project(session, project.id, pattern_id)
+    pattern = await _resolve_pattern_in_project(session, project, pattern_id, user)
 
     window_days = _recurring_pattern_svc.preview_window_days(pattern, days)
     now = utcnow()

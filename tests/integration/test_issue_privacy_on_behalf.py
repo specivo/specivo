@@ -300,8 +300,9 @@ async def test_a_split_into_a_private_series_is_judged_for_the_person(
 async def test_pattern_update_of_other_fields_does_not_judge_the_stored_privacy(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
+    """The agent's own private series (saved for its person), so both of them see it."""
     w = world
-    pattern = await new_pattern(db_session, w, "alex", "Hidden series", is_private=True)
+    pattern = await new_pattern(db_session, w, "for_dana", "Hidden series", is_private=True)
     body = {"name": "Renamed", "lock_version": pattern.lock_version}
     resp = await _send(client, w, "for_dana", "PATCH", f"{_patterns(w)}{pattern.id}/", body)
     assert resp.status_code == 200, resp.text

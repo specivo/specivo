@@ -12902,6 +12902,9 @@ msgstr "editado %(when)s"
 msgid "Created from recurring pattern"
 msgstr "Creado a partir de un patrón recurrente"
 
+msgid "Created from a recurring pattern"
+msgstr "Creado a partir de un patrón recurrente"
+
 #: specivo/templates/themes/default/pages/issues/_activity.html:62
 #, python-format
 msgid "Sprint %(sprint)s completed"

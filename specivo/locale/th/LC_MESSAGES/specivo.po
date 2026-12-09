@@ -12570,6 +12570,9 @@ msgstr "แก้ไขเมื่อ %(when)s"
 msgid "Created from recurring pattern"
 msgstr "สร้างจากรูปแบบที่เกิดซ้ำ"
 
+msgid "Created from a recurring pattern"
+msgstr "สร้างจากรูปแบบที่เกิดซ้ำ"
+
 #: specivo/templates/themes/default/pages/issues/_activity.html:62
 #, python-format
 msgid "Sprint %(sprint)s completed"

@@ -16,7 +16,8 @@ An issue is *user*'s own when:
   recorded (NULL: created autonomously, or not filled by the backfill).
 
 The rule has one definition per form, all here: :func:`owns` (a loaded issue),
-:func:`own_clause` (SQLAlchemy) and :func:`own_sql` with :func:`own_sql_params`
+:func:`own_clause` (SQLAlchemy; :func:`own_clause_on` over other columns, a
+recurring pattern's template in ``pattern_visibility``) and :func:`own_sql` with :func:`own_sql_params`
 (raw SQL). Its readers: the issue visibility (``IssueService``), search
 (``SearchService``), live-update delivery (``specivo.realtime.topics``), and the
 authorship rights of thread resolve (``CommentService.can_resolve``) and of
@@ -78,15 +79,26 @@ def owns_issue(user: User, issue: Issue) -> bool:
 
 def own_clause(user: User) -> ColumnElement[bool]:
     """:func:`owns` as a predicate on ``issues``: one extra condition, no extra query."""
+    return own_clause_on(
+        user, author_id=Issue.author_id, assigned_to_id=Issue.assigned_to_id, on_behalf_of_id=Issue.on_behalf_of_id
+    )
+
+
+def own_clause_on(
+    user: User,
+    *,
+    author_id: ColumnElement[Any] | Any,
+    assigned_to_id: ColumnElement[Any] | Any,
+    on_behalf_of_id: ColumnElement[Any] | Any,
+) -> ColumnElement[bool]:
+    """:func:`owns` as a predicate over any row with these three columns (an issue, a recurring pattern's template)."""
     if user.is_anonymous:
         return false()
-    authored: ColumnElement[bool] = Issue.author_id == user.id
+    authored: ColumnElement[bool] = author_id == user.id
     if user.is_service_account:
-        person = (
-            Issue.on_behalf_of_id.is_(None) if user.works_for_id is None else Issue.on_behalf_of_id == user.works_for_id
-        )
+        person = on_behalf_of_id.is_(None) if user.works_for_id is None else on_behalf_of_id == user.works_for_id
         authored = and_(authored, person)
-    return or_(authored, Issue.assigned_to_id == user.id, Issue.on_behalf_of_id == user.id)
+    return or_(authored, assigned_to_id == user.id, on_behalf_of_id == user.id)
 
 
 def own_sql(alias: str) -> str:

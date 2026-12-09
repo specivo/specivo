@@ -20,6 +20,7 @@ from specivo.models.issue import Issue
 from specivo.models.journal import (
     ATTACHMENT_DETAIL,
     FIELD_DETAILS,
+    RECURRING_DETAIL,
     SPRINT_DETAIL,
     SPRINT_EVENTS,
     Journal,
@@ -444,8 +445,8 @@ class JournalService:
         """Record that *issue* was generated from a recurring pattern.
 
         Renders in the activity feed as a "Created from recurring pattern"
-        system line linking back to the pattern. ``old_value`` carries the
-        pattern id (for the link) and ``new_value`` its display name.
+        system line. ``old_value`` is the pattern id, ``new_value`` its name
+        then, never shown (``activity_lookups`` names the visible pattern).
         """
         sequence = await self._next_sequence(session, issue.id)
         journal = Journal(
@@ -462,7 +463,7 @@ class JournalService:
 
         detail = JournalDetail(
             journal_id=journal.id,
-            property="recurring",
+            property=RECURRING_DETAIL,
             prop_key="pattern",
             old_value=str(pattern_id),
             new_value=pattern_name,

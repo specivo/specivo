@@ -12,6 +12,7 @@ from specivo.mcp.untrusted import content, one_line
 from specivo.models.attachment import Attachment
 from specivo.models.journal import (
     ATTACHMENT_DETAIL,
+    RECURRING_DETAIL,
     RELATION_DELAY_DETAIL,
     SCHEDULE_DETAIL,
     SPRINT_DETAIL,
@@ -145,8 +146,17 @@ def _sprint_line(detail: JournalDetail, names: ActivityLookups) -> str:
     return f"sprint {names.sprint_name(detail)} (id {detail.old_value}) {detail.prop_key}"
 
 
+def _recurring_line(detail: JournalDetail, names: ActivityLookups) -> str:
+    """Generated from a recurring pattern: named only when the user may see the pattern."""
+    name = names.pattern_name(detail)
+    return (
+        f"created from recurring pattern {name} (id {detail.old_value})" if name else "created from a recurring pattern"
+    )
+
+
 #: Changes that are no field change, by ``JournalDetail.property``.
 _SPECIAL_LINES = {
+    RECURRING_DETAIL: _recurring_line,
     SPRINT_DETAIL: _sprint_line,
     SCHEDULE_DETAIL: _schedule_line,
     RELATION_DELAY_DETAIL: _relation_delay_line,

@@ -448,7 +448,7 @@ async def _settings_recurring_and_tags(db: AsyncSession, project: Project, user:
     from specivo.services.recurring_pattern_service import RecurringPatternService
     from specivo.web.pages.recurring import _pattern_summary
 
-    recurring_patterns = await RecurringPatternService().list_for_project(db, project.id)
+    recurring_patterns = await RecurringPatternService().list_for_project(db, project, user)
     can_manage_recurring = user.is_admin or await check_permission(user, project.id, "manage_recurring_tasks", db)
     # Create/edit/delete of tags is gated on manage_project.
     can_manage_tags = user.is_admin or await check_permission(user, project.id, "manage_project", db)

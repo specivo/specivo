@@ -51,8 +51,14 @@
            else (d.prop_key == 'parent_id' or d.property in ('relation', 'relation_delay', 'sprint') or (anonymous and d.property == 'attachment'))) %}
       <div style="font-size:var(--sp-font-size-sm);margin-bottom:2px;">
         {% if d.property == 'recurring' %}
+        {# Named only when the reader may see the pattern; the name stored at generation is never shown. #}
+        {% set pattern_name = names.pattern_name(d) if names is not none else none %}
+        {% if pattern_name %}
         ⟳ {% trans %}Created from recurring pattern{% endtrans %}
-        {% if anonymous %}«{{ d.new_value }}»{% else %}«<a href="{{ base }}/projects/{{ issue.project_key }}/recurring-patterns/{{ d.old_value }}/" style="color: var(--sp-text-accent);">{{ d.new_value }}</a>»{% endif %}
+        {% if anonymous %}«{{ pattern_name }}»{% else %}«<a href="{{ base }}/projects/{{ issue.project_key }}/recurring-patterns/{{ d.old_value }}/" style="color: var(--sp-text-accent);">{{ pattern_name }}</a>»{% endif %}
+        {% else %}
+        ⟳ {% trans %}Created from a recurring pattern{% endtrans %}
+        {% endif %}
         {% elif d.property == 'sprint' %}
         {% set sprint_name = names.sprint_name(d) %}
         {% set sprint_key = names.sprint_project_key(d) %}

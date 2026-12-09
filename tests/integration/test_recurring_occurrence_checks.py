@@ -165,7 +165,10 @@ async def test_a_public_issue_is_acted_on(
 async def test_own_visibility_counts_an_issue_made_for_the_caller(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    """Under ``own`` visibility a manager sees only issues that are theirs, made for them included."""
+    """Under ``own`` visibility a manager sees only issues that are theirs, made for them included.
+
+    The pattern itself is hers (its default assignee): under ``own`` she sees only her own patterns.
+    """
     w = world
     role = Role(
         name="ORV Own planner",
@@ -185,6 +188,10 @@ async def test_own_visibility_counts_an_issue_made_for_the_caller(
     w.users["olga"] = olga
 
     issue = await _generated(db_session, w, private=False)
+    pattern = await stored_pattern(db_session, w.pattern_id)
+    assert pattern is not None
+    pattern.template_assigned_to_id = olga.id
+    await db_session.commit()
     resp = await _send(client, w, "olga", "override", _override(subject="Not hers"))
     assert resp.status_code == 200 and resp.json()["materialized_issue_id"] is None, resp.text
     kept = await _issue(db_session, w)

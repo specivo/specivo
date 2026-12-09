@@ -194,6 +194,11 @@ ATTACHMENT_DETAIL = "attachment"
 # completed. ``prop_key`` is the event (one of :data:`SPRINT_EVENTS`), the old
 # value the sprint's id and the new value its name at the time.
 SPRINT_DETAIL = "sprint"
+# ``JournalDetail.property`` of an issue generated from a recurring pattern.
+# ``prop_key`` is ``pattern``, the old value the pattern's id and the new value
+# its name at the time (never shown: readers get the current name, and only
+# when they may see the pattern, ``activity_lookups``).
+RECURRING_DETAIL = "recurring"
 SPRINT_EVENTS = ("started", "completed")
 # ``JournalDetail.property`` of a move a scheduling cascade made. ``prop_key`` is
 # why (one of :data:`SCHEDULE_REASONS`), the new value the display key of the

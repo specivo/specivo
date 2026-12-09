@@ -11979,6 +11979,9 @@ msgstr ""
 msgid "Created from recurring pattern"
 msgstr ""
 
+msgid "Created from a recurring pattern"
+msgstr ""
+
 #: specivo/templates/themes/default/pages/issues/_activity.html:62
 #, python-format
 msgid "Sprint %(sprint)s completed"
