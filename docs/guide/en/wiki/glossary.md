@@ -78,8 +78,9 @@ Mentions of a new alias appear on the concept page once matching has run, usuall
 
 ## How matching works
 
-Specivo reads an issue's subject and description, and a wiki page's title and text. Comments are not
-read.
+Specivo reads an issue's subject and description, a wiki page's title and text, and the passages of
+[meeting transcripts](../projects/meetings.md). Comments are not read. Redacted words of a transcript
+are never matched.
 
 - **Whole words only.** The characters on each side of a match must not be a letter, a digit or an
   underscore: "SSO" is found in "SSO," "(SSO)" and "SSO's", but not in "crossover" or
@@ -99,11 +100,13 @@ when its text changes.
 
 ## Where it is mentioned
 
-The concept page groups its mentions under **Issues** and **Wiki pages**, with the number in each.
+The concept page groups its mentions under **Issues**, **Wiki pages** and **Meetings** (passages of
+meeting transcripts), with the number in each.
 Every row links to the issue or page, shows the excerpt around the match and says where the mention
 came from: the glossary (a rule), or the AI model with its state (see
 [Where a link came from](history-linking.md#where-a-link-came-from)). The counts in the list and on
-the page are the rows you can see.
+the page are the rows you can see. Mentions in a meeting count only for people who may open that
+meeting. An extracted concept found only in restricted meetings is hidden from everyone else.
 
 **Reject** removes a wrong mention, for example an alias used in another sense in one issue. It
 leaves the concept for good: matching and concept extraction do not bring it back. Mentions the AI
