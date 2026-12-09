@@ -75,7 +75,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import (
@@ -89,6 +89,7 @@ from specivo.core.time_window import TimeWindow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus, StatusCategory, Tracker
 from specivo.models.project import Project
+from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.services.entity_link_decisions import DECISION_KINDS
@@ -99,6 +100,7 @@ from specivo.services.entity_link_nodes import (
     HUB_KINDS,
     HUB_KINDS_OF,
     HUB_TYPES,
+    KIND_TAGGED,
     graph_metadata_keys,
     hub_edges_of,
     member_kinds,
@@ -329,7 +331,10 @@ class _PathSearch:
         """The edges from the frontier's items to the hubs the search reads: fields, tags, concepts, people."""
         if not self.read_hub_kinds:
             return []
-        edges, hit = await hub_edges_of(self.session, issues, pages, self.read_hub_kinds, cap.limit)
+        tag_projects = await self._visible_tag_projects(issues, pages)
+        edges, hit = await hub_edges_of(
+            self.session, issues, pages, self.read_hub_kinds, cap.limit, tag_projects=tag_projects
+        )
         if self.read_hub_kinds & PEOPLE_KINDS:
             people, people_hit = await self.reader.hubs.people.item_edges(
                 issues, pages, self.read_hub_kinds, cap.limit, meetings=meetings
@@ -338,6 +343,28 @@ class _PathSearch:
             hit = hit or people_hit
         cap.hit = cap.hit or hit
         return edges
+
+    async def _visible_tag_projects(self, issues: set[int], pages: set[int]) -> set[int] | None:
+        """The projects of the frontier's tags whose tags the reader may see (``HubReader.load``); one query.
+
+        A tag the reader may not see (an item moved out of a hidden project
+        keeps its tags there) must take no place under the cap.
+        """
+        if KIND_TAGGED not in self.read_hub_kinds or not (issues or pages):
+            return None
+        ids = set(
+            (
+                await self.session.execute(
+                    select(Tag.project_id)
+                    .join(TagLink, TagLink.tag_id == Tag.id)
+                    .where(or_(TagLink.issue_id.in_(issues), TagLink.wiki_page_id.in_(pages)))
+                    .distinct()
+                )
+            ).scalars()
+        )
+        hubs = self.reader.hubs
+        wikis = await hubs.wikis_readable(ids)
+        return {project_id for project_id in ids if project_id in wikis or await hubs.issues_readable(project_id)}
 
     async def _own_reading_clause(self) -> Any:
         """The reader's ``own_reading_clause`` for text links, read once; None when no text link is read."""

@@ -73,8 +73,8 @@ async def item_edges(
     now, so a link written with a moved issue's old key counts for the
     readers of its current project. Links to missing targets and to
     attachments are left out in the query too: a path cannot run through
-    them, and a link to a missing issue then takes the cap exactly like one
-    to an issue the reader may not see.
+    them, and neither a link to a missing issue nor one to an issue the
+    reader may not see takes any place under the cap: the two look alike.
     """
     edges: list[_RawEdge] = []
     if kinds & STORED_LINK_KINDS and (issues or pages):

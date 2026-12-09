@@ -262,30 +262,42 @@ def _field_edges(row: Any, kinds: frozenset[str]) -> list[_RawEdge]:
     return edges
 
 
+async def _tag_edges(
+    session: AsyncSession, issues: set[int], pages: set[int], limit: int, tag_projects: set[int] | None
+) -> tuple[list[_RawEdge], bool]:
+    """The ``tagged`` edges of many issues and pages, at most *limit* rows, only of *tag_projects* when given."""
+    conditions: list[ColumnElement[bool]] = [TagLink.issue_id.in_(issues)] if issues else []
+    conditions += [TagLink.wiki_page_id.in_(pages)] if pages else []
+    stmt = select(TagLink.tag_id, TagLink.issue_id, TagLink.wiki_page_id).where(or_(*conditions))
+    if tag_projects is not None:
+        stmt = stmt.join(Tag, Tag.id == TagLink.tag_id).where(Tag.project_id.in_(tag_projects))
+    rows = (await session.execute(stmt.order_by(TagLink.tag_id, TagLink.id).limit(limit))).all()
+    edges: list[_RawEdge] = []
+    for tag_id, issue_id, page_id in rows:
+        item: NodeKey = ("issue", issue_id) if issue_id is not None else ("wiki_page", page_id)
+        edges.append(_hub_edge(item, (NODE_TAG, tag_id), KIND_TAGGED))
+    return edges, len(rows) >= limit
+
+
 async def hub_edges_of(
-    session: AsyncSession, issues: set[int], pages: set[int], kinds: frozenset[str], limit: int
+    session: AsyncSession,
+    issues: set[int],
+    pages: set[int],
+    kinds: frozenset[str],
+    limit: int,
+    *,
+    tag_projects: set[int] | None = None,
 ) -> tuple[list[_RawEdge], bool]:
     """The hub edges of many issues and pages at once (no commits): two queries, *limit* rows each.
 
-    Returns the edges and whether a query hit *limit* (so some were left out).
+    With *tag_projects*, only tags of those projects are read, before the
+    limit (a moved item keeps the tags of its old project). Returns the edges
+    and whether a query hit *limit* (so some were left out).
     """
     edges: list[_RawEdge] = []
     hit = False
     if KIND_TAGGED in kinds and (issues or pages):
-        conditions = [TagLink.issue_id.in_(issues)] if issues else []
-        conditions += [TagLink.wiki_page_id.in_(pages)] if pages else []
-        rows = (
-            await session.execute(
-                select(TagLink.tag_id, TagLink.issue_id, TagLink.wiki_page_id)
-                .where(or_(*conditions))
-                .order_by(TagLink.tag_id, TagLink.id)
-                .limit(limit)
-            )
-        ).all()
-        hit = len(rows) >= limit
-        for tag_id, issue_id, page_id in rows:
-            item: NodeKey = ("issue", issue_id) if issue_id is not None else ("wiki_page", page_id)
-            edges.append(_hub_edge(item, (NODE_TAG, tag_id), KIND_TAGGED))
+        edges, hit = await _tag_edges(session, issues, pages, limit, tag_projects)
     if issues and kinds & FIELD_KINDS:
         rows = (
             await session.execute(

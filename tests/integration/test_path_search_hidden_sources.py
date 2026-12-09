@@ -21,7 +21,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.time_window import TimeWindow
@@ -29,6 +29,7 @@ from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.project import EnabledModule, Project
 from specivo.models.relation import IssueRelation
+from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
 from specivo.services.entity_link_query import NO_PATH, find_path
 from specivo.services.link_graph_admin_service import project_stats
@@ -86,6 +87,8 @@ async def test_links_in_private_comments_take_no_place_under_the_cap(db_session,
     ]
     await rebuild(db, *notes)
     assert await _ask(db, world.reader, start, island) == before
+    # The admin, who may read private notes, follows them and runs out of budget.
+    assert (await _ask(db, world.admin, start, island))["reason"] != NO_PATH
 
 
 async def _module_off_wiki(db: AsyncSession, world: World, start: Issue) -> Project:
@@ -98,6 +101,8 @@ async def _module_off_wiki(db: AsyncSession, world: World, start: Issue) -> Proj
     await grant(db, world.reader, off, ["view_issues", "view_wiki"])
     pages = [await page(db, world, off, f"Off page {n}", f"About {start.display_key}") for n in range(HIDDEN_ROWS)]
     await rebuild(db, *pages)
+    stored = await db.scalar(select(func.count()).select_from(EntityLink).where(EntityLink.target_issue_id == start.id))
+    assert stored == HIDDEN_ROWS
     await db.execute(delete(EnabledModule).where(EnabledModule.project_id == off.id, EnabledModule.name == "wiki"))
     await db.commit()
     return off
@@ -162,6 +167,28 @@ async def test_hidden_relations_and_children_take_no_place_under_the_cap(db_sess
     await db.commit()
     assert await _ask(db, world.reader, start, island, window) == before
     assert (await _ask(db, world.admin, start, island, window))["reason"] != NO_PATH
+
+
+async def test_tags_left_from_a_hidden_project_take_no_place_under_the_cap(db_session, world):
+    """An issue moved out of a hidden project keeps that project's tags: a tag path never counts them."""
+    db = db_session
+    start, island = await _ends(db, world)
+    before = await _ask_tagged(db, world.reader, start, island)
+    assert before["reason"] == NO_PATH
+    for n in range(HIDDEN_ROWS):
+        tag = Tag(project_id=world.hidden.id, name=f"left-behind-{n}")
+        db.add(tag)
+        await db.flush()
+        db.add(TagLink(tag_id=tag.id, issue_id=start.id))
+    await db.commit()
+    assert await _ask_tagged(db, world.reader, start, island) == before
+    assert await _ask_tagged(db, world.admin, start, island) != before
+
+
+async def _ask_tagged(db: AsyncSession, user: User, start: Issue, island_id: int) -> dict:
+    clear_role_cache(db)
+    path = await find_path(db, user, ("issue", start.id), ("wiki_page", island_id), types=["tagged"])
+    return path.as_dict()
 
 
 async def test_a_link_written_with_a_moved_issues_old_key_is_followed_by_readers_of_its_new_project(db_session, world):

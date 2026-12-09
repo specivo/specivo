@@ -317,8 +317,8 @@ async def visible_targets_clause(session: AsyncSession, user: User, project_id: 
     only. The own-wiki reading of a ``[[KEY:Page]]`` link counts only for a
     viewer who may not read ``KEY``'s wiki, as the page shows it
     (``own_reading_clause``). A global admin sees every project's targets
-    but, as everyone, none in a wiki whose module is off: the graph hides
-    those pages from admins too.
+    but none in a wiki whose module is off: the graph hides those pages
+    from admins too.
     """
     from specivo.services.api_key_scope import is_global_admin
     from specivo.services.permission_service import Permission, projects_granting

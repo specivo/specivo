@@ -385,7 +385,7 @@ async def test_a_hidden_meetings_links_take_no_place_under_the_path_cap(
         return out
 
     before = await answers()
-    assert before["member"]["reason"] == "no_path_within_4_hops"
+    assert [a["reason"] for a in before.values()] == ["no_path_within_4_hops"] * 2
     number = await meeting(client, world, restricted=True)
     for passage in (1, 2, 3, 4):
         resp = await link(client, world, "author", number, passage, f"{world.project.key}-{start.sequence_number}")
