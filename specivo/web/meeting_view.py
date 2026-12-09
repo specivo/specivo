@@ -144,6 +144,8 @@ class PassageRow:
     start_ms: int | None = None
     end_ms: int | None = None
     lock_version: int = 0
+    #: The passage's reading position: where the excerpts that cite it are placed (``meeting_citations``).
+    position: int | None = None
 
 
 def seek_of(passage: PassageOut, offset_ms: int) -> str:
@@ -172,6 +174,7 @@ def passage_rows(page: TranscriptPage, offset_ms: int | None) -> list[PassageRow
                 start_ms=passage.start_ms,
                 end_ms=passage.end_ms,
                 lock_version=passage.lock_version,
+                position=passage.position,
             )
         )
         previous = key

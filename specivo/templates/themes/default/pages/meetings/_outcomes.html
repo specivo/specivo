@@ -1,0 +1,83 @@
+{# Summary and outcomes tab: the decisions taken from this meeting and its action items (meeting_citations).
+   Decisions of projects whose decisions the reader may not read are not here. "Create issue" on an open
+   item without one (manage_meetings and add_issues) opens a small dialog (transcript-select.js), which posts
+   to .../action-items/{id}/issue/. Texts are plain text. #}
+{% set item_states = {"open": _("Open"), "done": _("Done"), "dropped": _("Dropped")} %}
+{% set decision_states = {"proposed": _("Proposed"), "accepted": _("Accepted"), "superseded": _("Superseded"), "rejected": _("Rejected")} %}
+<h2 class="sp-meeting-panel-title" id="sp-outcomes-decisions">{% trans %}Decisions{% endtrans %}</h2>
+{% if citations.decisions %}
+<ul class="sp-outcome-list" aria-labelledby="sp-outcomes-decisions" data-testid="meeting-decisions">
+  {% for d in citations.decisions %}
+  <li class="sp-outcome" data-testid="meeting-decision">
+    <div class="sp-outcome-main">
+      <a class="sp-outcome-title" href="{{ d.url | prefixed }}">{{ d.title }}</a>
+      <span class="sp-outcome-state sp-outcome-state-{{ d.status }}">{{ decision_states.get(d.status, d.status) }}</span>
+    </div>
+    {% if d.passage_number %}<a class="sp-outcome-source" href="{{ meeting_url | prefixed }}#p{{ d.passage_number }}">{% trans parts=d.parts %}From %(parts)s{% endtrans %}</a>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="sp-meeting-none" data-testid="meeting-decisions-empty">{% trans %}No decisions recorded from this meeting. Select passages in the transcript and choose Decision.{% endtrans %}</p>
+{% endif %}
+
+<h2 class="sp-meeting-panel-title" id="sp-outcomes-items">{% trans %}Action items{% endtrans %}</h2>
+{% if citations.items %}
+<ul class="sp-outcome-list" aria-labelledby="sp-outcomes-items" data-testid="meeting-action-items">
+  {% for item in citations.items %}
+  <li class="sp-outcome" data-testid="meeting-action-item" data-item-id="{{ item.id }}">
+    <div class="sp-outcome-main">
+      <span class="sp-outcome-title">{{ item.text }}</span>
+      <span class="sp-outcome-state sp-outcome-state-{{ item.state }}" data-testid="action-item-state">{{ item_states.get(item.state, item.state) }}</span>
+    </div>
+    <p class="sp-outcome-meta">
+      {% if item.assignee %}<span>{% trans who=(item.assignee.user.name if item.assignee.user else item.assignee.external_name) %}For %(who)s{% endtrans %}</span>{% endif %}
+      {% if item.due_date %}<span>{% trans day=item.due_date | string %}Due %(day)s{% endtrans %}</span>{% endif %}
+      {% if item.passage_number %}<a href="{{ meeting_url | prefixed }}#p{{ item.passage_number }}">{% trans number=item.passage_number %}From passage %(number)s{% endtrans %}</a>{% endif %}
+    </p>
+    <div class="sp-outcome-issue" data-sp-item-issue>
+      {% if item.issue %}
+      <a href="{{ item.issue.url | prefixed }}" data-testid="action-item-issue">{{ item.issue.ref }}</a> <span class="sp-outcome-meta-inline">{{ item.issue.subject }}</span>
+      {% elif not item.has_issue and can_manage and actions.issue and item.status == "open" %}
+      <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-item-issue-open="{{ item.id }}" data-text="{{ item.text }}" data-testid="action-item-create-issue">{% trans %}Create issue{% endtrans %}<span class="sp-visually-hidden">: {{ item.text | truncate(60) }}</span></button>
+      {% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="sp-meeting-none" data-testid="meeting-action-items-empty">{% trans %}No action items yet. Select passages in the transcript and choose Action item.{% endtrans %}</p>
+{% endif %}
+
+{% if can_manage and actions.issue and citations.items %}
+<div hidden data-sp-outcomes-config data-api="{{ meeting_api_url }}"
+     data-i18n='{{ {"failed": _("That did not work. Try again."), "created": _("Issue %(ref)s created."), "needText": _("This field is required.")} | tojson }}'></div>
+<dialog class="sp-import-dialog sp-select-dialog" id="sp-item-issue" aria-labelledby="sp-item-issue-title" data-sp-item-issue-dialog data-testid="item-issue-dialog">
+  <form class="sp-import-form" novalidate data-sp-item-issue-form>
+    <header class="sp-import-header">
+      <h2 class="sp-import-title" id="sp-item-issue-title" tabindex="-1">{% trans %}Create an issue from the action item{% endtrans %}</h2>
+      <button type="button" class="sp-import-close" data-close-modal="sp-item-issue" aria-label="{{ _('Close') }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+    <div class="sp-import-body">
+      <div class="form-group">
+        <label class="form-label" for="sp-item-issue-tracker">{% trans %}Tracker{% endtrans %}</label>
+        <select id="sp-item-issue-tracker" name="tracker_id" class="form-input" data-testid="item-issue-tracker">
+          {% for t in trackers %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="sp-item-issue-subject">{% trans %}Subject{% endtrans %}</label>
+        <input type="text" id="sp-item-issue-subject" name="subject" class="form-input" maxlength="255" required data-testid="item-issue-subject">
+        <p class="form-hint">{% trans %}The issue gets the item's assignee and due date.{% endtrans %}</p>
+      </div>
+    </div>
+    <p class="form-error sp-select-error" id="sp-item-issue-error" role="alert" hidden data-sp-select-error data-testid="item-issue-error"></p>
+    <footer class="sp-import-footer">
+      <button type="button" class="sp-btn sp-btn-ghost" data-close-modal="sp-item-issue">{% trans %}Cancel{% endtrans %}</button>
+      <button type="submit" class="sp-btn sp-btn-primary" data-testid="item-issue-submit">{% trans %}Create issue{% endtrans %}</button>
+    </footer>
+  </form>
+</dialog>
+{% endif %}

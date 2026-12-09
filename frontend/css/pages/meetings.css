@@ -304,6 +304,144 @@
 .sp-transcript-more { padding: var(--sp-space-lg) 0; text-align: center; border-left: 0; }
 .sp-transcript-empty { margin-top: var(--sp-space-sm); }
 
+/* ---- Selecting passages, what cites them (transcript-select.js) ----
+   Two marks on the right edge, opposite the speaker's bar: a gold thread where an excerpt is quoted
+   elsewhere (linked, decided, an action item), a blue bracket and tint while the reader selects.
+   Neither relies on colour alone: the marker button counts the items, the toolbar names the selection. */
+.sp-transcript-cited { box-shadow: inset -3px 0 0 var(--sp-accent); }
+.sp-transcript-selected {
+  background: var(--sp-info-subtle); box-shadow: inset -4px 0 0 var(--sp-info);
+  outline: 2px dashed var(--sp-info); outline-offset: -2px;
+}
+.sp-transcript-selected.sp-transcript-current { box-shadow: inset -4px 0 0 var(--sp-info), inset 3px 0 0 var(--sp-speaker); }
+.sp-transcript-text::selection { background: rgb(37 99 235 / 0.22); }
+.sp-transcript-list:has(.sp-transcript-passage[data-passage]) .sp-transcript-text { cursor: text; }
+
+.sp-passage-tools { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 2px; }
+.sp-passage-menu-toggle, .sp-cite-marker {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 2rem; min-height: 1.75rem;
+  padding: 0 6px; border: 1px solid transparent; border-radius: var(--sp-border-radius);
+  background: transparent; color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); cursor: pointer;
+}
+.sp-passage-menu-toggle svg, .sp-cite-marker svg { width: 14px; height: 14px; flex: none; }
+.sp-passage-menu-toggle:hover, .sp-cite-marker:hover { background: var(--sp-bg-page); color: var(--sp-text-primary); border-color: var(--sp-border); }
+.sp-passage-menu-toggle:focus-visible, .sp-cite-marker:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
+.sp-passage-menu-toggle[aria-expanded="true"], .sp-cite-marker[aria-expanded="true"] { background: var(--sp-bg-page); border-color: var(--sp-border-strong); color: var(--sp-text-primary); }
+.sp-cite-marker { color: var(--sp-accent-strong); border-color: var(--sp-accent-muted); background: var(--sp-accent-subtle); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.sp-passage-menu, .sp-cite-pop {
+  position: absolute; z-index: 20; top: calc(100% + 4px); left: 0;
+  padding: var(--sp-space-xs); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius);
+  background: var(--sp-bg-surface); box-shadow: var(--sp-shadow-sm);
+}
+.sp-passage-menu { display: flex; flex-direction: column; min-width: 15rem; }
+.sp-passage-menu[hidden], .sp-cite-pop[hidden] { display: none; }
+.sp-passage-menu .sp-btn { justify-content: space-between; gap: var(--sp-space-md); width: 100%; white-space: nowrap; }
+.sp-passage-menu kbd, .sp-select-bar kbd {
+  padding: 0 4px; border: 1px solid var(--sp-border); border-radius: 3px; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary);
+}
+.sp-cite-pop { width: min(26rem, calc(100vw - 2 * var(--sp-space-md))); padding: var(--sp-space-sm) var(--sp-space-md); }
+.sp-cite-list { list-style: none; margin: 0; padding: 0; }
+.sp-cite-item { padding: var(--sp-space-xs) 0; border-bottom: 1px solid var(--sp-border); font-size: var(--sp-font-size-sm); }
+.sp-cite-item:last-child { border-bottom: 0; }
+.sp-cite-line { display: flex; flex-wrap: wrap; gap: 2px var(--sp-space-xs); align-items: baseline; }
+.sp-cite-kind {
+  font-size: var(--sp-font-size-xs); font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--sp-text-secondary);
+}
+.sp-cite-ref { font-weight: 600; white-space: nowrap; }
+.sp-cite-title { min-width: 0; overflow-wrap: anywhere; }
+.sp-cite-meta { margin: 2px 0 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); overflow-wrap: anywhere; }
+.sp-cite-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); margin-top: var(--sp-space-xs); }
+
+/* The toolbar floats at the foot of the window while something is selected. */
+.sp-select-bar {
+  position: fixed; z-index: 30; left: 50%; bottom: var(--sp-space-lg); transform: translateX(-50%);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs) var(--sp-space-md);
+  width: max-content; max-width: calc(100vw - 2 * var(--sp-space-md));
+  padding: var(--sp-space-sm) var(--sp-space-md); border: 1px solid var(--sp-border-strong);
+  border-top: 3px solid var(--sp-info); border-radius: var(--sp-border-radius-lg);
+  background: var(--sp-bg-surface); box-shadow: var(--sp-shadow-lg);
+}
+.sp-select-bar[hidden] { display: none; }
+.sp-select-summary { margin: 0; font-size: var(--sp-font-size-sm); font-weight: 600; font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
+.sp-select-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); }
+.sp-select-actions .sp-btn[aria-pressed="true"] { background: var(--sp-info-subtle); border-color: var(--sp-info); color: var(--sp-info-text); }
+/* Room under the last passages, so the toolbar never covers them. */
+body.sp-has-selection .sp-transcript { padding-bottom: calc(var(--sp-select-bar-h, 4rem) + 2rem); }
+/* A passage focused by Shift+arrow is never left under the toolbar. */
+html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-bar-h, 4rem) + 1rem); }
+
+/* Dialogs of the selection share the import dialog's frame (meeting-import.css). */
+.sp-select-dialog { width: min(36rem, calc(100vw - 2 * var(--sp-space-md))); }
+.sp-select-source { margin-bottom: var(--sp-space-lg); }
+.sp-select-parts { font-weight: 400; color: var(--sp-text-secondary); font-variant-numeric: tabular-nums; }
+.sp-select-quote {
+  margin: 0; max-height: 9rem; overflow-y: auto; padding: var(--sp-space-sm) var(--sp-space-md);
+  border-left: 3px solid var(--sp-accent); background: var(--sp-bg-page); border-radius: 0 var(--sp-border-radius) var(--sp-border-radius) 0;
+  font-size: var(--sp-font-size-sm); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.sp-select-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0 var(--sp-space-lg); }
+.sp-select-check { display: flex; gap: var(--sp-space-sm); align-items: flex-start; cursor: pointer; }
+.sp-select-check input { margin-top: 0.3rem; flex: none; }
+.sp-select-warning { padding: var(--sp-space-xs) var(--sp-space-sm); border-left: 3px solid var(--sp-warning); background: var(--sp-warning-subtle); color: var(--sp-warning-text); }
+.sp-select-chosen { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-sm); margin: 0 0 var(--sp-space-xs); font-weight: 600; }
+.sp-select-chosen[hidden] { display: none; }
+.sp-select-error { margin: 0; padding: var(--sp-space-sm) var(--sp-space-xl) 0; }
+.sp-select-error[hidden] { display: none; }
+.sp-select-dialog .sp-filter-combo { width: 100%; }
+
+/* ---- Summary and outcomes ---- */
+.sp-outcome-list { list-style: none; margin: 0 0 var(--sp-space-lg); padding: 0; border-top: 1px solid var(--sp-border); }
+.sp-outcome {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--sp-space-md); align-items: baseline;
+  padding: var(--sp-space-sm) 0; border-bottom: 1px solid var(--sp-border);
+}
+.sp-outcome-main { display: flex; flex-wrap: wrap; gap: 2px var(--sp-space-sm); align-items: baseline; min-width: 0; }
+.sp-outcome-title { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.sp-outcome-state {
+  padding: 0 8px; border-radius: 999px; font-size: var(--sp-font-size-xs); font-weight: 500;
+  background: var(--sp-bg-page); color: var(--sp-text-secondary); border: 1px solid var(--sp-border);
+}
+.sp-outcome-state-done, .sp-outcome-state-accepted { background: var(--sp-success-subtle); color: var(--sp-success-text); border-color: transparent; }
+.sp-outcome-state-open, .sp-outcome-state-proposed { background: var(--sp-info-subtle); color: var(--sp-info-text); border-color: transparent; }
+.sp-outcome-source, .sp-outcome-meta { grid-column: 1; margin: 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); display: flex; flex-wrap: wrap; gap: 0 var(--sp-space-md); }
+.sp-outcome-issue { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: var(--sp-font-size-sm); text-align: right; }
+.sp-outcome-meta-inline { color: var(--sp-text-secondary); }
+
+/* ---- The Meetings block on an issue or a wiki page (pages/meetings/_quotes_block.html) ---- */
+.sp-quotes { margin: var(--sp-space-xl) 0; }
+.sp-quotes-title { display: flex; align-items: center; gap: var(--sp-space-sm); margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-md); font-weight: 600; }
+.sp-quotes-list { list-style: none; margin: 0; padding: 0; }
+.sp-quote {
+  padding: var(--sp-space-md) var(--sp-space-md) var(--sp-space-sm); margin-bottom: var(--sp-space-sm);
+  border: 1px solid var(--sp-border); border-left: 3px solid var(--sp-accent); border-radius: 0 var(--sp-border-radius) var(--sp-border-radius) 0;
+  background: var(--sp-bg-surface);
+}
+.sp-quote-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--sp-space-sm); margin-bottom: var(--sp-space-xs); font-size: var(--sp-font-size-sm); }
+.sp-quote-meeting { font-weight: 600; overflow-wrap: anywhere; }
+.sp-quote-date { color: var(--sp-text-secondary); font-variant-numeric: tabular-nums; }
+.sp-quote-body { margin: 0; }
+.sp-quote-line { margin: 0; padding: 1px 0; line-height: 1.6; overflow-wrap: anywhere; }
+.sp-quote-speaker { display: block; margin-top: var(--sp-space-xs); font-size: var(--sp-font-size-sm); font-weight: 600; }
+.sp-quote-play {
+  display: inline-flex; align-items: center; gap: 2px; margin-right: var(--sp-space-xs); padding: 0 4px;
+  border-radius: var(--sp-border-radius); font-size: var(--sp-font-size-xs); font-variant-numeric: tabular-nums;
+  text-decoration: none; vertical-align: baseline;
+}
+.sp-quote-play svg { width: 10px; height: 10px; }
+.sp-quote-play:hover { background: var(--sp-accent-subtle); text-decoration: underline; }
+.sp-quote-play:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
+.sp-quote-text { white-space: pre-wrap; }
+.sp-quote-gap { margin: var(--sp-space-xs) 0; color: var(--sp-text-secondary); letter-spacing: 0.3em; }
+.sp-quote-more {
+  margin-top: var(--sp-space-xs); padding: 0; border: 0; background: none; color: var(--sp-text-link);
+  font-size: var(--sp-font-size-sm); cursor: pointer; text-decoration: underline;
+}
+.sp-quote-more:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
+.sp-quote-rest { margin-left: var(--sp-space-md); font-size: var(--sp-font-size-sm); }
+.sp-quote-provenance { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+.sp-quote-next { list-style: none; padding: var(--sp-space-xs) 0; }
+
 /* ---- The form ---- */
 .sp-meeting-form { max-width: 52rem; padding: var(--sp-space-xl); }
 .sp-meeting-form-when {
@@ -411,6 +549,12 @@
   .sp-review-actions .sp-btn { justify-content: flex-start; align-self: stretch; width: 100%; }
 }
 @media (max-width: 640px) {
+  .sp-select-bar { left: var(--sp-space-sm); right: var(--sp-space-sm); bottom: var(--sp-space-sm); transform: none; width: auto; max-width: none; }
+  .sp-select-actions .sp-btn { flex: 1 1 auto; }
+  .sp-passage-tools { margin-top: 0; }
+  .sp-passage-menu, .sp-cite-pop { position: static; flex-basis: 100%; width: auto; min-width: 0; }
+  .sp-outcome { grid-template-columns: minmax(0, 1fr); }
+  .sp-outcome-issue { grid-column: 1; grid-row: auto; text-align: left; }
   .sp-meeting-row { grid-template-columns: 3rem minmax(0, 1fr); }
   .sp-series-row { grid-template-columns: minmax(0, 1fr); }
   .sp-series-row .sp-meeting-row-badges { grid-column: 1; }

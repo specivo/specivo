@@ -65,6 +65,14 @@
         <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></dt><dd>{% trans %}Split the passage at the cursor{% endtrans %}</dd>
         <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></dt><dd>{% trans %}Merge the passage with the next one{% endtrans %}</dd>
         {% endif %}
+        {% if actions.any %}
+        <dt><kbd>Shift</kbd>+<kbd>↑</kbd> <kbd>Shift</kbd>+<kbd>↓</kbd></dt><dd>{% trans %}Select passages: extend the selection up or down{% endtrans %}</dd>
+        {% if actions.link %}<dt><kbd>L</kbd></dt><dd>{% trans %}Link the selection (or the passage) to an issue or page{% endtrans %}</dd>{% endif %}
+        {% if actions.issue %}<dt><kbd>I</kbd></dt><dd>{% trans %}Create an issue from it{% endtrans %}</dd>{% endif %}
+        {% if actions.decision %}<dt><kbd>D</kbd></dt><dd>{% trans %}Record a decision from it{% endtrans %}</dd>{% endif %}
+        {% if actions.action_item %}<dt><kbd>A</kbd></dt><dd>{% trans %}Add an action item from it{% endtrans %}</dd>{% endif %}
+        <dt><kbd>Esc</kbd></dt><dd>{% trans %}Clear the selection{% endtrans %}</dd>
+        {% endif %}
         <dt><kbd>?</kbd></dt><dd>{% trans %}Show or hide this list{% endtrans %}</dd>
       </dl>
       <p class="form-hint sp-review-keys-note">{% trans %}The keys work while the focus is in the transcript or the player. Some browsers keep Ctrl+Shift+S or Ctrl+Shift+M for themselves; the buttons do the same.{% endtrans %}</p>
@@ -84,6 +92,7 @@
 <div class="sp-transcript" data-sp-transcript data-testid="transcript"
      data-url="{{ transcript_url | prefixed }}"
      data-error="{{ _('The passages could not be loaded. Try again.') }}"
+     data-press-play="{{ _('Press Play to listen from the passage.') }}"
      data-media-offset="{{ meeting.media_offset_ms or 0 }}"{% if can_manage %} data-sp-review{% endif %}>
   <form method="get" action="{{ base }}{{ meeting_url }}" class="sp-form-row sp-transcript-search" role="search" data-sp-transcript-search>
     <div class="sp-form-field sp-transcript-search-field">
@@ -100,6 +109,8 @@
     {% trans count=transcript.total %}%(count)s passage.{% pluralize %}%(count)s passages.{% endtrans %}
     {%- endif -%}
   </p>
+  {# The toolbar comes before the passages in the tab order; it is fixed at the foot of the window. #}
+  {% if actions.any %}{% include "pages/meetings/_selection.html" %}{% endif %}
   <ol class="sp-transcript-list" id="sp-transcript-list" aria-label="{{ _('Transcript') }}" data-testid="transcript-list">
     {% include "pages/meetings/_transcript_page.html" %}
   </ol>

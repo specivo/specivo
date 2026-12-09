@@ -1,0 +1,58 @@
+{# The Meetings block of an issue or a wiki page (web/partials/meeting_quotes.py): only rendered when the reader
+   has a quote to see. Each quote is an excerpt: its parts in time order with a gap marker between them,
+   each passage with its speaker (where it changes) and its time as a play link (opens the meeting at the
+   passage and starts the recording, transcript.js). A quote longer than 600 characters shows its start;
+   "Show more" (meeting-quotes.js) shows the rest. Words, speakers and titles are plain text.
+   `offset` > 0: only the next quotes, for "Show more quotes". #}
+{% macro quote_parts(view, parts) %}
+{% for lines in parts %}
+{% if not loop.first %}<p class="sp-quote-gap" role="separator" aria-label="{{ _('Words left out') }}" data-testid="quote-gap"><span aria-hidden="true">…</span></p>{% endif %}
+<div class="sp-quote-part">
+  {% for line in lines %}
+  <p class="sp-quote-line">
+    {% if line.show_speaker %}<span class="sp-quote-speaker" data-testid="quote-speaker">{{ line.speaker }}</span>{% endif %}
+    <a class="sp-quote-play" href="{{ (view.meeting_url ~ '?play=1#p' ~ line.number) | prefixed }}" data-testid="quote-play">
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+      {%- if line.time %}<span class="sp-visually-hidden">{% trans %}Play from{% endtrans %} </span>{{ line.time }}{% else %}<span class="sp-visually-hidden">{% trans %}Open at passage{% endtrans %} </span>#{{ line.number }}{% endif -%}
+    </a>
+    <span class="sp-quote-text" data-testid="quote-text">{{ line.text }}</span>
+  </p>
+  {% endfor %}
+</div>
+{% endfor %}
+{% endmacro %}
+{% macro quote_items() %}
+{% for view in views %}
+{% set q = view.quote %}
+<li class="sp-quote" data-testid="meeting-quote" data-link-id="{{ q.link_id }}">
+  <div class="sp-quote-head">
+    <a class="sp-quote-meeting" href="{{ (view.meeting_url ~ '#p' ~ q.passage_number) | prefixed }}" data-testid="quote-meeting">{{ q.meeting_title }}</a>
+    <time class="sp-quote-date" datetime="{{ q.meeting_starts_at.isoformat() }}">{{ q.meeting_starts_at | localdt(user.timezone or 'UTC', 'yMMMd') }}</time>
+    {% if not q.verified %}<span class="sp-meeting-badge sp-meeting-badge-unverified" data-testid="quote-unverified">{% trans %}Not verified{% endtrans %}</span>{% endif %}
+  </div>
+  <blockquote class="sp-quote-body" data-sp-quote>
+    <div data-sp-quote-short>{{ quote_parts(view, view.short) }}</div>
+    {% if view.folded %}
+    <div id="sp-quote-{{ q.link_id }}-full" hidden data-sp-quote-full>{{ quote_parts(view, view.full) }}</div>
+    {% endif %}
+  </blockquote>
+  {% if view.folded %}
+  <button type="button" class="sp-quote-more" aria-expanded="false" aria-controls="sp-quote-{{ q.link_id }}-full"
+          data-sp-quote-more data-label-more="{{ _('Show more') }}" data-label-less="{{ _('Show less') }}" data-testid="quote-more">{% trans %}Show more{% endtrans %}</button>
+  {% if q.truncated %}<a class="sp-quote-rest" href="{{ (view.meeting_url ~ '#p' ~ q.passage_number) | prefixed }}">{% trans %}Read the rest in the meeting{% endtrans %}</a>{% endif %}
+  {% endif %}
+  <p class="sp-quote-provenance" data-testid="quote-provenance">{{ view.provenance }}</p>
+</li>
+{% endfor %}
+{% if next_url %}
+<li class="sp-quote-next">
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" hx-get="{{ next_url | prefixed }}" hx-target="closest li" hx-swap="outerHTML">{% trans shown=offset + views | length, total=total %}Show more quotes (%(shown)s of %(total)s shown){% endtrans %}</button>
+</li>
+{% endif %}
+{% endmacro %}
+{% if offset %}{{ quote_items() }}{% else %}
+<section class="sp-quotes" id="{{ block_id }}" aria-labelledby="{{ block_id }}-title" data-testid="meeting-quotes-block">
+  <h2 class="sp-quotes-title" id="{{ block_id }}-title">{% trans %}Meetings{% endtrans %} <span class="sp-meeting-count">{{ total }}</span></h2>
+  <ol class="sp-quotes-list">{{ quote_items() }}</ol>
+</section>
+{% endif %}

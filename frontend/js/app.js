@@ -36,6 +36,8 @@ import { initCalendarNav } from './modules/calendar-nav';
 import { initTranscript } from './modules/transcript';
 import { initTranscriptImport } from './modules/transcript-import';
 import { initTranscriptReview } from './modules/transcript-review';
+import { initTranscriptSelect } from './modules/transcript-select';
+import { initMeetingQuotes } from './modules/meeting-quotes';
 
 document.addEventListener('DOMContentLoaded', function () {
     initCsrf();
@@ -67,4 +69,6 @@ document.addEventListener('DOMContentLoaded', function () {
     initTranscript();
     initTranscriptImport();
     initTranscriptReview();
+    initTranscriptSelect();
+    initMeetingQuotes();
 });

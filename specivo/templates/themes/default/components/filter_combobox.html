@@ -136,7 +136,7 @@
    required     whether the field must be filled before the form submits
    described_by id of an error message for the field: marks it invalid too
 #}
-{% macro issue_combobox(name, input_id, label, placeholder, endpoint, scope_field='', testid='', maxlength=50, value='', input_class='filter-input', kind='issue', required=false, described_by='') %}
+{% macro issue_combobox(name, input_id, label, placeholder, endpoint, scope_field='', testid='', maxlength=50, value='', input_class='filter-input', kind='issue', required=false, described_by='', min_chars=0) %}
 {% set list_id = "sp-issue-" ~ input_id ~ "-list" %}
 <div class="sp-filter-combo sp-issue-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
      data-issue-combo="{{ name }}"
@@ -146,7 +146,8 @@
        listId: {{ list_id | tojson }},
        freeText: true,
        value: {{ value | tojson }},
-       scopeField: {{ scope_field | tojson }}
+       scopeField: {{ scope_field | tojson }},
+       minChars: {{ min_chars | tojson }}
      })'>
   <input type="text"
          id="{{ input_id }}"

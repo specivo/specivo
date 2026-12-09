@@ -25,6 +25,7 @@ from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_pages import REDRAW_LIMIT, MeetingPageService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.web.deps import ProjectForReader, WebUser, get_templates
+from specivo.web.meeting_selection import actions_for, markers_context
 from specivo.web.meeting_view import passage_rows, plays
 
 router = APIRouter(tags=["web-meetings"], include_in_schema=False)
@@ -58,6 +59,7 @@ async def transcript_partial(
         page = await _pages.passages(db, meeting, user, wanted)
     else:
         page = await _pages.transcript_page(db, meeting, user, offset=offset, through=through, query=q)
+    manage = await check_permission(user, project.id, Permission.MANAGE_MEETINGS, db, request)
     response = get_templates().TemplateResponse(
         request,
         "pages/meetings/_transcript_page.html",
@@ -67,7 +69,9 @@ async def transcript_partial(
             "transcript": page,
             "rows": passage_rows(page, meeting.media_offset_ms),
             "has_player": plays(meeting),
-            "can_manage": await check_permission(user, project.id, Permission.MANAGE_MEETINGS, db, request),
+            "can_manage": manage,
+            "actions": await actions_for(db, request, user, project, manage=manage),
+            **await markers_context(db, meeting, user),
             "redraw": bool(wanted),
             "meeting_url": f"/projects/{project.key}/meetings/{meeting.number}/",
             "transcript_url": f"/projects/{project.key}/meetings/{meeting.number}/transcript/",

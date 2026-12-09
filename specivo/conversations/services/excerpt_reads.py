@@ -233,6 +233,31 @@ async def ids_covering(session: AsyncSession, conversation_id: int, kind: str, n
     return set(rows)
 
 
+async def part_positions(session: AsyncSession, ids: Iterable[int]) -> dict[int, list[tuple[int, int]]]:
+    """The reading positions each part of the excerpts *ids* runs over: ``[(first, last), ...]`` in part order.
+
+    A part whose first passage is gone has no row. A transcript view uses it
+    to tell which of its passages an excerpt takes in, inside a range too.
+    """
+    wanted = sorted(set(ids))
+    if not wanted:
+        return {}
+    start, end = aliased(Passage), aliased(Passage)
+    rows = await session.execute(
+        select(ExcerptPart.excerpt_id, start.position, end.position)
+        .join(start, and_(start.id == ExcerptPart.passage_id, start.conversation_id == ExcerptPart.conversation_id))
+        .outerjoin(end, and_(end.id == ExcerptPart.end_passage_id, end.conversation_id == ExcerptPart.conversation_id))
+        .where(ExcerptPart.excerpt_id.in_(wanted))
+        .order_by(ExcerptPart.excerpt_id, ExcerptPart.position)
+    )
+    out: dict[int, list[tuple[int, int]]] = {}
+    for excerpt_id, first, last in rows.all():
+        if first is None:
+            continue
+        out.setdefault(int(excerpt_id), []).append((int(first), int(last if last is not None else first)))
+    return out
+
+
 def order_columns(links: Any) -> Any:
     """*links* (a core subquery with ``excerpt_id`` and ``conversation_id``) with ``excerpt_position``.
 

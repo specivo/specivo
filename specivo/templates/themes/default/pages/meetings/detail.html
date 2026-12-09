@@ -129,7 +129,7 @@
       {% else %}
       <p class="sp-meeting-none">{% trans %}No agenda.{% endtrans %}</p>
       {% endif %}
-      <p class="form-hint">{% trans %}Decisions, action items and proposals found in the transcript will be listed here.{% endtrans %}</p>
+      {% include "pages/meetings/_outcomes.html" %}
 
     {% elif tab == "links" %}
       <h2 class="sp-meeting-panel-title">{% trans %}Issues and pages{% endtrans %}</h2>

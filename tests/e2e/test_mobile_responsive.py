@@ -880,6 +880,63 @@ class TestResponsiveMeetings:
         assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 2"), "Import dialog scrolls sideways"
         _buttons_within_viewport(responsive_page, ".sp-import-dialog .sp-btn", viewport_size["width"])
 
+    def test_selection_toolbar_dialog_and_markers_fit(
+        self, responsive_page: Page, api_client, responsive_project: str, viewport_size: dict
+    ):
+        from specivo.testing.e2e_base import create_issue
+
+        base = f"/api/v1/projects/{responsive_project}/meetings/{self.number}/"
+        issue = create_issue(api_client, responsive_project, f"{self.LONG_TITLE} follow-up")
+        linked = api_client.post(base + "passage-links/", json={"target": issue["key"], "parts": [{"from": 2}]})
+        assert linked.status_code in (201, 409), linked.text
+        width = viewport_size["width"]
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/{self.number}/")
+        second = responsive_page.locator("#p2")
+        expect(second).to_be_visible()
+        # The marker's popover stays inside the window.
+        second.get_by_test_id("passage-marker").click()
+        expect(second.get_by_test_id("passage-citations")).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "An open marker popover overflows"
+        _buttons_within_viewport(responsive_page, ".sp-cite-pop:visible, .sp-cite-pop .sp-btn:visible", width)
+        responsive_page.keyboard.press("Escape")
+        # The passage menu, then the toolbar with a selection of two ranges.
+        second.get_by_test_id("passage-menu").click()
+        expect(responsive_page.get_by_test_id("passage-menu-items")).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "An open passage menu overflows"
+        _buttons_within_viewport(responsive_page, ".sp-passage-menu .sp-btn", width)
+        responsive_page.get_by_test_id("passage-menu-select").click()
+        responsive_page.locator("#p4").get_by_test_id("transcript-text").click(modifiers=["ControlOrMeta"])
+        bar = responsive_page.get_by_test_id("selection-toolbar")
+        expect(bar).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "The selection toolbar overflows"
+        _buttons_within_viewport(responsive_page, ".sp-select-bar, .sp-select-bar .sp-btn", width)
+        responsive_page.get_by_test_id("selection-issue").click()
+        dialog = responsive_page.get_by_test_id("issue-dialog")
+        expect(dialog).to_be_visible()
+        box = dialog.bounding_box()
+        assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= width
+        assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 2"), "The issue dialog scrolls sideways"
+        _buttons_within_viewport(responsive_page, ".sp-select-dialog[open] .sp-btn", width)
+
+    def test_meetings_block_on_the_issue_fits(
+        self, responsive_page: Page, api_client, responsive_project: str, viewport_size: dict
+    ):
+        from specivo.testing.e2e_base import create_issue
+
+        base = f"/api/v1/projects/{responsive_project}/meetings/{self.number}/"
+        issue = create_issue(api_client, responsive_project, "Quoted from the planning meeting")
+        linked = api_client.post(
+            base + "passage-links/", json={"target": issue["key"], "parts": [{"from": 1, "to": 3}, {"from": 9}]}
+        )
+        assert linked.status_code == 201, linked.text
+        responsive_page.goto(f"/issue/{issue['key']}/")
+        block = responsive_page.get_by_test_id("meeting-quotes-block")
+        expect(block).to_be_visible()
+        expect(block.get_by_test_id("quote-gap")).to_have_count(1)
+        assert _no_horizontal_overflow(responsive_page), "The Meetings block overflows"
+        box = block.bounding_box()
+        assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= viewport_size["width"] + 1
+
     def test_speaker_screen_fits(self, responsive_page: Page, viewport_size: dict):
         responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/{self.number}/speakers/")
         rows = responsive_page.get_by_test_id("speaker-row")

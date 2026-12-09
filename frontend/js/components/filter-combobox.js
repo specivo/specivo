@@ -22,6 +22,8 @@ import { avatarIconClass, avatarInitials } from '../lib/avatar';
                 without JS), and picking a suggestion fills it in instead of
                 submitting the form. Used by the issue picker.
      value      the text field's starting text (freeText: the field's current value)
+     minChars   ask the endpoint only once this many letters are typed (default 0),
+                for endpoints that refuse a shorter query
      scopeField name of another field of the same form whose value is sent as
                 `project`, so the suggestions follow e.g. a project select.
      scopeParam the query parameter the scopeField value is sent as (default
@@ -53,6 +55,7 @@ export function filterCombobox(config) {
         projectKey: cfg.projectKey || '',
         pageSize: cfg.pageSize || 20,
         freeText: !!cfg.freeText,
+        minChars: Number(cfg.minChars) || 0,
         scopeField: cfg.scopeField || '',
         scopeParam: cfg.scopeParam || 'project',
         valueKey: cfg.valueKey || 'id',
@@ -276,6 +279,14 @@ export function filterCombobox(config) {
             if (key === this._lastQuery) return;
             this._lastQuery = key;
             clearTimeout(this.debounceTimer);
+            if (q.length < this.minChars) {
+                // An endpoint that needs a few letters (issues/autocomplete/) is not asked with fewer.
+                this.requestSeq++;
+                this.items = [];
+                this.hasMore = false;
+                this.loading = false;
+                return;
+            }
             var self = this;
             this.debounceTimer = setTimeout(function () { self.fetchPage(false); }, q ? 200 : 0);
         },

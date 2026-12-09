@@ -130,9 +130,10 @@ async function fetchRows(numbers) {
 
 /**
  * Redraw passages *numbers* (in reading order) and drop *removed*; a passage not in the list yet goes
- * after the one before it in *numbers*. Returns the new rows by number.
+ * after the one before it in *numbers*. Returns the new rows by number. The selection
+ * (transcript-select.js) redraws the passages a new link or outcome marks with it.
  */
-async function redraw(numbers, removed = []) {
+export async function redraw(numbers, removed = []) {
     const rows = numbers.length ? await fetchRows(numbers) : new Map();
     let previous = null;
     numbers.forEach((number) => {

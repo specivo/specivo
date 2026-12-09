@@ -11,6 +11,9 @@
      "Show in the transcript" on a match loads the whole transcript up to it and goes there.
    - "Load more" itself is htmx (hx-trigger "click, revealed"); after a swap the list's summary
      template is moved to the status line.
+   - `?play=1#p34` (the play links of quotes on issue and wiki pages) also seeks the recording to
+     passage 34 and starts it; when the browser does not let a page start playing by itself, the
+     player stays at that time and the status line says to press Play. `play` then leaves the address.
    Without JavaScript the links are anchors, the search reloads the page with ?q= and the first
    200 passages are shown. */
 
@@ -88,12 +91,12 @@ function mark(item) {
     markCurrent(item);
 }
 
-/* Show passage *number*, loading the pages before it when it is not in the list yet. */
+/* Show passage *number*, loading the pages before it when it is not in the list yet; the passage. */
 async function reach(box, number) {
     let item = document.getElementById(`p${number}`);
     if (!item) {
         const more = list(box).querySelector('[data-sp-transcript-more]');
-        if (!more || more.hasAttribute('data-sp-loading')) return;
+        if (!more || more.hasAttribute('data-sp-loading')) return null;
         more.setAttribute('data-sp-loading', '');
         const url = `${more.getAttribute('data-url')}&through=${number}`;
         let replaced = false;
@@ -103,14 +106,31 @@ async function reach(box, number) {
             more.outerHTML = html;
             replaced = true;
         });
-        if (!done) return;
-        if (!replaced) {
-            reach(box, number);
-            return;
-        }
+        if (!done) return null;
+        if (!replaced) return reach(box, number);
         item = document.getElementById(`p${number}`);
     }
     if (item) mark(item);
+    return item;
+}
+
+/* Seek the recording to *item*'s time and play it (the play links of quotes); see the module docstring. */
+function playFrom(box, item) {
+    const player = document.querySelector('[data-sp-transcript-player]');
+    const seek = item && item.getAttribute('data-seek');
+    if (!player || seek === null || seek === undefined) return;
+    const go = () => {
+        player.currentTime = Number(seek);
+        const playing = player.play();
+        if (playing && playing.catch) {
+            playing.catch(() => {
+                const status = box.querySelector('[data-sp-transcript-status]');
+                if (status) status.textContent = box.getAttribute('data-press-play') || '';
+            });
+        }
+    };
+    if (player.readyState >= 1) go();
+    else player.addEventListener('loadedmetadata', go, { once: true });
 }
 
 function onTimeClick(event, box) {
@@ -196,5 +216,14 @@ export function initTranscript() {
         if (number !== null) reach(box, number);
     });
     const first = wantedNumber(window.location.hash);
-    if (first !== null) reach(box, first);
+    if (first === null) return;
+    const address = new URL(window.location.href);
+    const play = address.searchParams.get('play') === '1';
+    if (play) {
+        address.searchParams.delete('play');
+        window.history.replaceState(null, '', address.toString());
+    }
+    reach(box, first).then((item) => {
+        if (play && item) playFrom(box, item);
+    });
 }
