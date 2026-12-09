@@ -301,3 +301,81 @@ async def test_a_passage_deleted_from_the_transcript_leaves_the_outcomes_on_the_
     items = (await call(client, world, "author", "GET", items_path(world, number))).json()
     assert [(i["id"], i["passage_number"]) for i in items] == [(item["id"], None)]
     assert len(CUES) == 4
+
+
+async def test_merging_passages_moves_the_outcomes_to_the_first(client: AsyncClient, world: World) -> None:
+    number = await meeting(client, world, restricted=False)
+    assert (await mark_decision(client, world, "author", number, 3)).status_code == 201
+    item = (await add_item(client, world, "author", number, passage_number=3)).json()
+    resp = await call(client, world, "author", "POST", f"{world.base}{number}/passages/2/merge/", json={"force": True})
+    assert resp.status_code == 200, resp.text
+    decision = (await call(client, world, "author", "GET", f"/api/v1/projects/{world.project.key}/decisions/1/")).json()
+    assert decision["source"]["type"] == "passage" and decision["source"]["passage_number"] == 2
+    items = (await call(client, world, "author", "GET", items_path(world, number))).json()
+    assert [(i["id"], i["passage_number"]) for i in items] == [(item["id"], 2)]
+
+
+async def test_an_external_assignee_must_be_a_participant_of_this_meeting(client: AsyncClient, world: World) -> None:
+    other = await create_meeting(client, world, participants=[{"external_name": "Pim Chai"}])
+    external_id = next(p["external"]["id"] for p in other["participants"] if p.get("external"))
+    number = await meeting(client, world, restricted=False)
+    resp = await add_item(client, world, "author", number, assignee_external_id=external_id)
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["errors"][0]["field"] == "assignee_external_id"
+    ok = await add_item(client, world, "author", int(other["number"]), assignee_external_id=external_id)
+    assert ok.status_code == 201, ok.text
+    assert ok.json()["assignee"]["external_name"] == "Pim Chai"
+
+
+async def test_an_issue_the_reader_may_not_see_neither_shows_nor_closes_the_item(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await meeting(client, world, restricted=False)
+    item = (await add_item(client, world, "author", number)).json()
+    made = await call(
+        client,
+        world,
+        "author",
+        "POST",
+        f"{items_path(world, number)}{item['id']}/issue/",
+        json={"tracker_id": world.tracker_id, "subject": "Partner export follow-up"},
+    )
+    assert made.status_code == 201, made.text
+    issue = await db_session.get(Issue, made.json()["issue_id"])
+    assert issue is not None
+    closed = StatusFactory.build(name="MOA Closed hidden", position=9, category="closed")
+    db_session.add(closed)
+    await db_session.flush()
+    issue.is_private, issue.status_id = True, closed.id
+    await db_session.commit()
+
+    author = (await call(client, world, "author", "GET", items_path(world, number))).json()
+    assert author[0]["state"] == "done" and author[0]["issue"] is not None
+    hidden = await call(client, world, "participant", "GET", items_path(world, number))
+    [row] = hidden.json()
+    assert row["has_issue"] is True and row["issue"] is None and row["state"] == "open"
+    assert "Partner export follow-up" not in hidden.text
+    assert await _states(client, world, number, "open") == ["Send the export sample"]
+    assert await _states(client, world, number, "done") == []
+
+
+async def test_the_decisions_route_refuses_a_meeting_source_the_writer_may_not_open(
+    client: AsyncClient, world: World
+) -> None:
+    number = await meeting(client, world, restricted=True)
+    path = f"/api/v1/projects/{world.project.key}/decisions/"
+    body = {
+        "title": "Hosted export",
+        "statement": "Hosted first.",
+        "source": f"meeting:{world.project.key}/{number}#p2",
+    }
+    for who in ("member", "agent"):
+        resp = await call(client, world, who, "POST", path, json=body)
+        assert resp.status_code == 422 and code(resp) == "source_not_found", (who, resp.text)
+        _hidden(resp)
+    missing = await call(
+        client, world, "member", "POST", path, json={**body, "source": f"meeting:{world.project.key}/99"}
+    )
+    assert missing.status_code == 422 and code(missing) == "source_not_found"
+    made = await call(client, world, "author", "POST", path, json=body)
+    assert made.status_code == 201 and made.json()["source"]["passage_number"] == 2

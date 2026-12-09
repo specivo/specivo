@@ -327,3 +327,48 @@ async def test_the_series_agenda_lists_open_items_of_earlier_meetings_for_a_non_
         client, world, "participant", "GET", agenda_path, params={"occurrence_at": "2026-12-07T03:00:00Z"}
     )
     assert [item["id"] for item in agenda.json()["action_items"]] == [open_item["id"]]
+
+
+async def test_a_glossary_rematch_after_a_redaction_keeps_no_excerpt_of_the_hidden_words(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    from specivo.services.glossary_rematch import rematch_project
+    from tests.integration.passage_link_helpers import passages, session_headers
+
+    concept = await curated_concept(client, world, "Rollout plan", "rollout")
+    number = await meeting(client, world, restricted=True)
+    await _run(rules, db_session)
+    assert (await _mentions(client, world, "participant", concept["id"])).json()["total_count"] == 1
+
+    start = SLIPPED.index("rollout")
+    resp = await client.post(
+        f"{world.base}{number}/passages/4/redact/",
+        json={
+            "start": start,
+            "end": start + len("rollout"),
+            "lock_version": (await passages(client, world, number))[4]["lock_version"],
+        },
+        headers=await session_headers(client, world, "author"),
+    )
+    assert resp.status_code in (200, 201), resp.text
+    await rematch_project(db_session, world.project.id)
+    excerpts = list(
+        await db_session.scalars(select(ConceptMention.passage).where(ConceptMention.source_passage_id.is_not(None)))
+    )
+    assert not any("rollout" in (text or "") for text in excerpts), excerpts
+    assert (await _mentions(client, world, "participant", concept["id"])).json()["total_count"] == 0
+
+
+async def test_a_rematch_keeps_a_restricted_passage_mention_hidden_from_others(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    from specivo.services.glossary_rematch import rematch_project
+
+    number = await meeting(client, world, restricted=True)
+    concept = await curated_concept(client, world, "Single sign-on", "SSO")
+    await rematch_project(db_session, world.project.id)
+    seen = await _mentions(client, world, "participant", concept["id"])
+    assert [m["source"]["ref"] for m in seen.json()["items"]] == [f"meeting:{world.project.key}/{number}#p4"]
+    member = await _concept(client, world, "member", concept["id"])
+    assert member.json()["mention_count"] == 0
+    _hidden(await _mentions(client, world, "member", concept["id"]))

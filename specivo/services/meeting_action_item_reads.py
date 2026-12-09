@@ -15,7 +15,8 @@ What a reader is shown of an item:
   ("Someone" otherwise, ``meeting_participants.people_out``); an external
   assignee is a participant of the meeting, which the reader may open;
 - its **passage** number while the passage is still in the meeting;
-- its **state**: an open item whose issue is closed reads as done.
+- its **state**: an open item whose issue is closed reads as done, for a
+  reader who may see the issue (anyone else reads the stored status).
 
 The open items of the earlier meetings of a series are the ``action_items``
 part of the series agenda (:func:`agenda_items`, registered with
@@ -28,7 +29,7 @@ import uuid
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from specivo.models.meeting import ExternalParticipant, Meeting
 from specivo.models.meeting_action_item import STATUS_OPEN, MeetingActionItem
@@ -37,7 +38,7 @@ from specivo.schemas.meeting_action_item import ActionItemAssigneeOut, ActionIte
 from specivo.schemas.meeting_series import AgendaActionItemOut
 from specivo.services import link_provenance
 from specivo.services.entity_link_types import meeting_ref
-from specivo.services.meeting_action_item_service import state_clause, state_of
+from specivo.services.meeting_action_item_service import seen_issues, state_clause, state_of
 from specivo.services.meeting_participants import people_out
 from specivo.services.meeting_passages import passages_in_meetings
 from specivo.services.meeting_series_agenda import IssueCard, issue_cards, register_action_item_source
@@ -50,21 +51,6 @@ if TYPE_CHECKING:
 
 #: The most items one agenda lists.
 AGENDA_MAX = 200
-
-
-async def _closed(session: AsyncSession, issue_ids: set[int]) -> set[int]:
-    """The issues among *issue_ids* in a status of the ``closed`` category (whoever may see them)."""
-    from specivo.models.issue import Issue
-    from specivo.models.lookups import IssueStatus
-
-    if not issue_ids:
-        return set()
-    rows = await session.scalars(
-        select(Issue.id)
-        .join(IssueStatus, IssueStatus.id == Issue.status_id)
-        .where(Issue.id.in_(issue_ids), IssueStatus.category == "closed")
-    )
-    return set(rows)
 
 
 async def _meetings(session: AsyncSession, ids: set[int]) -> dict[int, tuple[str, str, int]]:
@@ -92,6 +78,11 @@ async def _externals(session: AsyncSession, ids: set[int]) -> dict[int, str]:
     return dict(rows.all())
 
 
+def _closed(card: IssueCard | None) -> bool:
+    """Whether the item's issue is closed, as far as the reader may know (a hidden issue never is)."""
+    return card is not None and card.closed
+
+
 def _issue_out(card: IssueCard | None) -> ActionItemIssueOut | None:
     if card is None:
         return None
@@ -107,7 +98,6 @@ class _Parts:
         self.meetings: dict[int, tuple[str, str, int]] = {}
         self.passages: dict[uuid.UUID, int] = {}
         self.cards: dict[int, IssueCard] = {}
-        self.closed: set[int] = set()
         self.users: dict[int, Any] = {}
         self.externals: dict[int, str] = {}
 
@@ -126,7 +116,6 @@ async def _parts(session: AsyncSession, reader: User, items: Sequence[MeetingAct
     parts.passages = await _passage_numbers(session, items)
     issue_ids = {i.issue_id for i in items if i.issue_id is not None}
     parts.cards = {card.issue_id: card for card in await issue_cards(session, reader, sorted(issue_ids))}
-    parts.closed = await _closed(session, issue_ids)
     parts.users = await people_out(session, reader, {i.assignee_user_id for i in items if i.assignee_user_id})
     parts.externals = await _externals(session, {i.assignee_external_id for i in items if i.assignee_external_id})
     return parts
@@ -149,7 +138,7 @@ async def items_out(session: AsyncSession, reader: User, items: Sequence[Meeting
                 meeting_title=title,
                 text=item.text,
                 status=item.status,
-                state=state_of(item.status, item.issue_id in parts.closed),
+                state=state_of(item.status, _closed(parts.cards.get(item.issue_id) if item.issue_id else None)),
                 assignee=parts.assignee(item),
                 due_date=item.due_date,
                 passage_number=parts.passages.get(item.source_passage_id) if item.source_passage_id else None,
@@ -169,7 +158,7 @@ async def for_meeting(
     """The items of *meeting* (the caller found it for *reader*), oldest first; of one *state* when given."""
     stmt = select(MeetingActionItem).where(MeetingActionItem.meeting_id == meeting.id)
     if state is not None:
-        stmt = stmt.where(state_clause(state))
+        stmt = stmt.where(state_clause(state, await seen_issues(session, reader)))
     rows = await session.execute(stmt.order_by(MeetingActionItem.id))
     return await items_out(session, reader, list(rows.scalars()))
 
@@ -193,7 +182,7 @@ async def for_project(
     if series_id is not None:
         stmt = stmt.where(Meeting.series_id == series_id)
     if state is not None:
-        stmt = stmt.where(state_clause(state))
+        stmt = stmt.where(state_clause(state, await seen_issues(session, reader)))
     total = int(await session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     rows = await session.execute(
         stmt.order_by(Meeting.starts_at.desc(), MeetingActionItem.id).offset(offset).limit(limit)
@@ -205,14 +194,19 @@ async def agenda_items(session: AsyncSession, meeting_ids: Sequence[int], reader
     """The open items of *meeting_ids* (earlier meetings the reader may open, latest first), for a series agenda."""
     if not meeting_ids:
         return []
-    order = {meeting_id: position for position, meeting_id in enumerate(meeting_ids)}
+    position = case(
+        {meeting_id: index for index, meeting_id in enumerate(meeting_ids)}, value=MeetingActionItem.meeting_id
+    )
     rows = await session.execute(
         select(MeetingActionItem)
-        .where(MeetingActionItem.meeting_id.in_(list(meeting_ids)), state_clause(STATUS_OPEN))
-        .order_by(MeetingActionItem.id)
+        .where(
+            MeetingActionItem.meeting_id.in_(list(meeting_ids)),
+            state_clause(STATUS_OPEN, await seen_issues(session, reader)),
+        )
+        .order_by(position, MeetingActionItem.id)
         .limit(AGENDA_MAX)
     )
-    items = sorted(rows.scalars(), key=lambda item: (order.get(item.meeting_id, len(order)), item.id))
+    items = list(rows.scalars())
     if not items:
         return []
     meetings = await _meetings(session, {i.meeting_id for i in items})

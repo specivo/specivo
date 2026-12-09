@@ -1,8 +1,8 @@
 """The knowledge health rule of meetings: ``action_item_without_issue``, and its subject type ``action_item``.
 
 ``action_item_without_issue``
-    An action item of a meeting of the project that reads as open (not done,
-    not dropped; ``meeting_action_item_service.state_clause``), has no issue,
+    An action item of a meeting of the project that is open (not done, not
+    dropped; with no issue, nothing else can close it), has no issue,
     and was recorded more than ``older_than_days`` (project setting
     ``knowledge_health``, default 3) days ago. The oldest first.
 
@@ -43,7 +43,6 @@ from specivo.services.knowledge_health import (
     register_subject_type,
 )
 from specivo.services.knowledge_health_rules import day, iso
-from specivo.services.meeting_action_item_service import state_clause
 from specivo.services.permission_service import Permission
 
 if TYPE_CHECKING:
@@ -104,7 +103,7 @@ async def action_item_without_issue(ctx: RuleContext) -> list[Finding]:
         .join(Meeting, Meeting.id == MeetingActionItem.meeting_id)
         .where(
             MeetingActionItem.project_id == ctx.project.id,
-            state_clause(STATUS_OPEN),
+            MeetingActionItem.status == STATUS_OPEN,
             MeetingActionItem.issue_id.is_(None),
             MeetingActionItem.created_at <= ctx.now - timedelta(days=days),
             ctx.access.meeting_clause,

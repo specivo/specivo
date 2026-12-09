@@ -15,7 +15,8 @@ When it runs:
   (``passage_link_rules.link_conversation``, task ``link_passages``): over the
   whole transcript after an import, over the changed passages after an edit;
 - when the glossary changes (``glossary_rematch``): every meeting of the
-  project (:func:`match_project_meetings`).
+  project (:func:`match_project_meetings`), each under the meeting's and the
+  transcript's row locks, as the rule task and every transcript edit take them.
 
 A passage that goes (deleted, merged away, the transcript replaced) loses
 its mentions at once, and a redacted passage too until the rule runs again
@@ -33,10 +34,11 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from specivo.conversations import api as conversations
+from specivo.core.exceptions import NotFoundError
 from specivo.models.concept import SOURCE_PASSAGE, ConceptMention, EntityConcept
 from specivo.models.meeting import Meeting
 from specivo.models.provenance import ORIGIN_RULE
-from specivo.services.glossary_matcher import hits_by_concept
+from specivo.services.glossary_matcher import CompiledTerms, hits_by_concept
 from specivo.services.glossary_matching import Hits, MatchSummary, compiled_terms, reconcile
 
 if TYPE_CHECKING:
@@ -64,10 +66,19 @@ async def _existing(
 
 
 async def match_meeting(
-    session: AsyncSession, meeting: Meeting, passage_ids: Sequence[uuid.UUID] | None = None
+    session: AsyncSession,
+    meeting: Meeting,
+    passage_ids: Sequence[uuid.UUID] | None = None,
+    compiled: CompiledTerms | None = None,
 ) -> MatchSummary:
-    """Match the meeting's passages (*passage_ids* only, when given) against its project's terms; flushes."""
-    compiled = await compiled_terms(session, meeting.project_id)
+    """Match the meeting's passages (*passage_ids* only, when given) against its project's terms; flushes.
+
+    The caller holds the meeting's and its transcript's row locks (as every
+    transcript writer does), so no edit, redaction or delete lands between
+    reading a passage and storing its mentions.
+    """
+    if compiled is None:
+        compiled = await compiled_terms(session, meeting.project_id)
     summary = MatchSummary()
     last = uuid.UUID(int=0)
     while True:
@@ -100,14 +111,31 @@ async def match_conversation(
     return await match_meeting(session, meeting, passage_ids)
 
 
+async def _locked_meeting(session: AsyncSession, meeting_id: int) -> Meeting | None:
+    """The meeting, with its own and its transcript's row locks (the order every writer takes); None once gone."""
+    meeting = await session.get(Meeting, meeting_id)
+    if meeting is None:
+        return None
+    try:
+        conversation = await conversations.get(session, meeting.conversation_id)
+        await conversations.policy_for(conversation.kind).lock_owner(session, conversation)
+        await conversations.lock(session, conversation)
+    except NotFoundError:
+        return None
+    # Read again under the lock: the meeting may have been deleted while we waited.
+    return await session.scalar(
+        select(Meeting).where(Meeting.id == meeting_id).execution_options(populate_existing=True)
+    )
+
+
 async def match_project_meetings(session: AsyncSession, project_id: int) -> MatchSummary:
-    """Match every meeting of *project_id* again, committing after each (a glossary change)."""
+    """Match every meeting of *project_id* again, each under its locks and committed on its own (a glossary change)."""
     summary = MatchSummary()
+    compiled = await compiled_terms(session, project_id)
     ids = list(await session.scalars(select(Meeting.id).where(Meeting.project_id == project_id).order_by(Meeting.id)))
     for meeting_id in ids:
-        meeting = await session.get(Meeting, meeting_id)
-        if meeting is None:  # deleted meanwhile
-            continue
-        summary.add(await match_meeting(session, meeting))
+        meeting = await _locked_meeting(session, meeting_id)
+        if meeting is not None:
+            summary.add(await match_meeting(session, meeting, compiled=compiled))
         await session.commit()
     return summary

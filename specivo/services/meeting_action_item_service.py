@@ -16,11 +16,13 @@ which for an agent acting for a person means both may, rule 5 of
   otherwise), or an external participant **of this meeting** (422
   ``assignee_external_id`` otherwise), at most one.
 - **Status**: ``open``, ``done`` (by hand) or ``dropped``. An item with an
-  issue reads as done while the issue is closed (:func:`state_clause`).
+  issue reads as done while the issue is closed, for a reader who may see
+  the issue (:func:`state_clause`; anyone else reads the stored status).
 - **Create issue** (:meth:`MeetingActionItemService.create_issue`): also
   needs ``add_issues`` in the meeting's project (403), and the guard for it.
-  The subject is the item's text unless given, the assignee and due day are
-  the item's; the issue is linked as the item's ``issue_id``. An item with an
+  The subject is the item's text unless given, the assignee (when they may be
+  assigned issues in the project; unassigned otherwise) and due day are the
+  item's; the issue is linked as the item's ``issue_id``. An item with an
   issue already answers 422 ``action_item_has_issue``. Nothing of the
   transcript is copied into the issue.
 
@@ -31,7 +33,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, or_, select, true
 
 from specivo.conversations import api as conversations
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
@@ -42,6 +44,7 @@ from specivo.models.meeting import Meeting, MeetingParticipant
 from specivo.models.meeting_action_item import STATUS_DONE, STATUS_DROPPED, STATUS_OPEN, MeetingActionItem
 from specivo.models.project import Project
 from specivo.schemas.issue import IssueCreate
+from specivo.services.issue_assignees import assignable_or_none
 from specivo.services.meeting_access import guard, recheck_under_lock
 from specivo.services.nameable_users import usable_by_viewers
 from specivo.services.permission_service import Permission, check_permission
@@ -59,18 +62,35 @@ CODE_HAS_ISSUE = "action_item_has_issue"
 STATES: tuple[str, ...] = (STATUS_OPEN, STATUS_DONE, STATUS_DROPPED)
 
 
-def issue_closed_clause() -> ColumnElement[bool]:
-    """Items (``MeetingActionItem``) whose issue is in a status of the ``closed`` category."""
+async def seen_issues(session: AsyncSession, reader: User) -> ColumnElement[bool]:
+    """The issues (``Issue``) every viewer may see: the reader, and the person an agent acts for."""
+    from specivo.services.issue_service import IssueService
+    from specivo.services.nameable_users import viewers
+
+    parts = []
+    for viewer in await viewers(session, reader):
+        clause = await IssueService().visible_issues_clause(session, viewer)
+        if clause is not None:
+            parts.append(clause)
+    return and_(true(), *parts)
+
+
+def issue_closed_clause(seen: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Items (``MeetingActionItem``) whose issue is closed and among the issues *seen* (:func:`seen_issues`).
+
+    An issue the reader may not see never makes an item read as done: its
+    status is not the reader's to learn.
+    """
     return exists(
         select(Issue.id)
         .join(IssueStatus, IssueStatus.id == Issue.status_id)
-        .where(Issue.id == MeetingActionItem.issue_id, IssueStatus.category == "closed")
+        .where(Issue.id == MeetingActionItem.issue_id, IssueStatus.category == "closed", seen)
     )
 
 
-def state_clause(state: str) -> ColumnElement[bool]:
-    """Items that read as *state*: ``done`` by hand or by a closed issue, ``open`` otherwise unless dropped."""
-    closed = issue_closed_clause()
+def state_clause(state: str, seen: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Items that read as *state* for a reader who sees the issues *seen*: ``done`` by hand or by a closed issue."""
+    closed = issue_closed_clause(seen)
     if state == STATUS_DROPPED:
         return MeetingActionItem.status == STATUS_DROPPED
     if state == STATUS_DONE:
@@ -224,7 +244,7 @@ class MeetingActionItemService:
                 project_key=project.key,
                 tracker_id=data.tracker_id,
                 subject=data.subject or item.text,
-                assigned_to_id=item.assignee_user_id,
+                assigned_to_id=await assignable_or_none(session, project, item.assignee_user_id, actor),
                 due_date=item.due_date,
                 priority_id=data.priority_id,
             ),
