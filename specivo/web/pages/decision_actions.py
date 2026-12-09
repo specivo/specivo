@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Path, Request
 from fastapi.responses import HTMLResponse, Response
+from sqlalchemy import inspect as sa_inspect
 
 from specivo.core.database import DB_SESSION
 from specivo.services import decision_access, decision_forms
@@ -61,6 +62,11 @@ async def _attempt[T](db: AsyncSession, write: Callable[[], Awaitable[T | FormEr
     result = await write()
     if isinstance(result, FormErrors):
         await savepoint.rollback()
+        # The rollback expires what the savepoint touched (the project's decision counter, the
+        # decision); load it again now, because the form re-renders it and async cannot lazy-load.
+        for obj in list(db.identity_map.values()):
+            if sa_inspect(obj).expired_attributes:
+                await db.refresh(obj)
     else:
         await savepoint.commit()
     return result

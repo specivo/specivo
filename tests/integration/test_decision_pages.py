@@ -547,3 +547,130 @@ async def test_decided_in_links_without_a_record_are_offered(client: AsyncClient
     )
     assert made.status_code == 303, made.text
     assert 'data-testid="decision-candidate"' not in (await get(client, world, "recorder", list_url(world))).text
+
+
+# ---------------------------------------------------------------------------
+# Review fixes
+# ---------------------------------------------------------------------------
+
+
+async def test_who_recorded_follows_the_user_directory(client: AsyncClient, world, db_session):
+    """A recorder the reader's directory hides is "someone", in the header and the list, as in the history."""
+    from specivo.models.role import USERS_VISIBILITY_MEMBERS, Role
+    from specivo.services.permission_service import clear_role_cache
+    from tests.factories.user import UserFactory
+    from tests.integration.meeting_world import join
+
+    stranger = UserFactory.build(login="dpg_stranger", display_name="DPG Stranger", status="active")
+    db_session.add(stranger)
+    await db_session.flush()
+    manager_role = await db_session.scalar(select(Role).where(Role.name == "DPG Manager"))
+    reader_role = await db_session.scalar(select(Role).where(Role.name == "DPG Reader"))
+    assert manager_role is not None and reader_role is not None
+    await join(db_session, stranger, world.hidden, manager_role)
+    reader_role.users_visibility = USERS_VISIBILITY_MEMBERS
+    await db_session.commit()
+    clear_role_cache(db_session)
+    made = await add_decision(
+        db_session, project=world.project, author=stranger, origin=ORIGIN_PERSON, created_by_id=stranger.id
+    )
+    await db_session.commit()
+    for url in (list_url(world), page_url(world, made.number)):
+        html = (await get(client, world, "reader", url)).text
+        assert "dpg_stranger" not in html and "DPG Stranger" not in html
+        assert "Recorded by someone<" in html
+    # A member whose roles see every user is shown the name.
+    assert "Recorded by dpg_stranger<" in (await get(client, world, "recorder", page_url(world, made.number))).text
+
+
+async def test_an_unknown_link_type_is_refused_on_the_form(client: AsyncClient, world, db_session):
+    made = await decision(db_session, world)
+    for link_type in ("bogus", ""):
+        resp = await post_form(
+            client,
+            world,
+            "recorder",
+            page_url(world, made.number, "links/"),
+            {"link_type": link_type, "target": world.ref("open")},
+        )
+        assert resp.status_code == 422, resp.text
+        assert "Pick how to link it." in resp.text
+    assert (
+        'data-testid="decision-link"' not in (await get(client, world, "recorder", page_url(world, made.number))).text
+    )
+
+
+async def test_a_refused_related_link_is_shown_and_the_decision_can_be_saved_without_it(client: AsyncClient, world):
+    fields = {"title": "Vendor terms", "statement": "S.", "relates": world.ref("secret")}
+    refused = await post_form(client, world, "recorder", list_url(world) + "new/", fields)
+    assert refused.status_code == 422
+    assert 'data-testid="decision-error-relates"' in refused.text
+    assert SECRET_SUBJECT not in refused.text
+    assert 'name="relates"' not in refused.text
+    saved = await post_form(client, world, "recorder", list_url(world) + "new/", {**fields, "relates": ""})
+    assert saved.status_code == 303
+    assert "Vendor terms" in (await get(client, world, "recorder", page_url(world, 1))).text
+
+
+async def test_a_private_related_issue_warns_on_the_form(client: AsyncClient, world):
+    form = (await get(client, world, "manager", list_url(world) + f"new/?relates={world.ref('secret')}")).text
+    assert 'data-testid="decision-related-private-warning"' in form
+
+
+async def test_an_edit_from_the_browser_does_not_count_line_breaks_as_a_change(client: AsyncClient, world, db_session):
+    made = await decision(db_session, world, statement="First line.\nSecond line.", rationale="One.\nTwo.")
+    form = (await get(client, world, "recorder", page_url(world, made.number, "edit/"))).text
+    lock = re.search(r'name="lock_version" value="(\d+)"', form)
+    assert lock is not None
+    saved = await post_form(
+        client,
+        world,
+        "recorder",
+        page_url(world, made.number, "edit/"),
+        {
+            "title": made.title,
+            "statement": "First line.\r\nSecond line.",
+            "rationale": "One.\r\nTwo.",
+            "status": "proposed",
+            "lock_version": lock.group(1),
+            "needs_implementation": "1",
+        },
+    )
+    assert saved.status_code == 303
+    await db_session.refresh(made)
+    assert made.statement == "First line.\nSecond line." and made.status == "proposed"
+    history = (await get(client, world, "recorder", page_url(world, made.number))).text
+    assert "statement" not in re.sub(r"<[^>]+>", " ", history.split('data-testid="decision-history"', 1)[1]).lower()
+
+
+async def test_a_name_with_a_comma_survives_an_edit_of_the_deciders(client: AsyncClient, world, db_session):
+    made = await decision(db_session, world, title="Budget")
+    form = (await get(client, world, "recorder", page_url(world, made.number, "edit/"))).text
+    lock = re.search(r'name="lock_version" value="(\d+)"', form)
+    assert lock is not None
+    base = {"title": "Budget", "statement": made.statement, "status": "accepted", "needs_implementation": "1"}
+    first = await post_form(
+        client,
+        world,
+        "recorder",
+        page_url(world, made.number, "edit/"),
+        {**base, "lock_version": lock.group(1), "deciders": '"Smith, J.", Board of advisers'},
+    )
+    assert first.status_code == 303
+    form = (await get(client, world, "recorder", page_url(world, made.number, "edit/"))).text
+    shown = re.search(r'name="deciders"[^>]*value="([^"]*)"', form)
+    lock = re.search(r'name="lock_version" value="(\d+)"', form)
+    assert shown is not None and lock is not None
+    deciders = shown.group(1).replace("&#34;", '"').replace("&quot;", '"')
+    assert deciders == '"Smith, J.", Board of advisers'
+    again = await post_form(
+        client,
+        world,
+        "recorder",
+        page_url(world, made.number, "edit/"),
+        {**base, "lock_version": lock.group(1), "deciders": deciders + ", Treasurer", "deciders_was": deciders},
+    )
+    assert again.status_code == 303
+    page = (await get(client, world, "reader", page_url(world, made.number))).text
+    listed = re.search(r'data-testid="decision-deciders">(.*?)</span>', page, re.S)
+    assert listed is not None and "Smith, J., Board of advisers, Treasurer" in listed.group(1)

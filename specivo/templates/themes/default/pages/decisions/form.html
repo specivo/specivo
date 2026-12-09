@@ -40,7 +40,8 @@
   <input type="hidden" name="source_was" value="{{ form.get('source_was', '') }}">
   {% else %}
   <input type="hidden" name="supersedes" value="{{ form.get('supersedes', '') }}">
-  <input type="hidden" name="relates" value="{{ form.get('relates', '') }}">
+  {# A refused link is dropped, so saving again records the decision without it. #}
+  {% if not errors.get('relates') %}<input type="hidden" name="relates" value="{{ form.get('relates', '') }}">{% endif %}
   {% endif %}
 
   {% if errors.get('_form') %}
@@ -53,10 +54,13 @@
   <p class="sp-decision-form-note" data-testid="decision-form-supersedes">{% trans number=supersedes_info.number, title=supersedes_info.title %}This decision replaces #%(number)s %(title)s, which becomes superseded.{% endtrans %}</p>
   {% endif %}
   {% if errors.get('supersedes') %}<p class="form-error" data-testid="decision-error-supersedes">{{ errors['supersedes'] }}</p>{% endif %}
-  {% if relates_info %}
+  {% if relates_info and not errors.get('relates') %}
   <p class="sp-decision-form-note" data-testid="decision-form-relates">{% trans ref=relates_info.ref, title=relates_info.title %}It will be linked to %(ref)s %(title)s.{% endtrans %}</p>
+  {% if relates_info.private %}
+  <p class="sp-decision-warning" role="note" data-testid="decision-related-private-warning">{% trans %}The linked issue is private. Its link stays hidden from people who cannot open it, but the title and the statement you write here are visible to everyone who reads the project's decisions.{% endtrans %}</p>
   {% endif %}
-  {% if errors.get('relates') %}<p class="form-error" data-testid="decision-error-relates">{{ errors['relates'] }}</p>{% endif %}
+  {% endif %}
+  {% if errors.get('relates') %}<p class="form-error" data-testid="decision-error-relates">{{ errors['relates'] }} {% trans %}Record the decision again to save it without this link.{% endtrans %}</p>{% endif %}
 
   <div class="form-group">
     <label class="form-label" for="{{ p }}-title">{% trans %}Title{% endtrans %}</label>

@@ -228,6 +228,20 @@ async def _lookup(
     return {row_id: value for row_id, value in rows if value}
 
 
+async def _visible_logins(session: AsyncSession, reader: User, ids: Iterable[int | None]) -> dict[int, str]:
+    """``{id: login}`` of the users among *ids* that *reader* may be shown (``visible_users_clause``)."""
+    from specivo.services.permission_service import visible_users_clause
+
+    wanted = sorted({i for i in ids if i is not None})
+    if not wanted:
+        return {}
+    stmt = select(User.id, User.login).where(User.id.in_(wanted))
+    clause = await visible_users_clause(session, reader)
+    if clause is not None:
+        stmt = stmt.where(clause)
+    return {row_id: login for row_id, login in await session.execute(stmt) if login}
+
+
 async def _text_authors(session: AsyncSession, links: list[EntityLink]) -> dict[int, int]:
     """The author of each text link's text (by link id): the comment's, the issue's, or the page's latest version's."""
     sources = (
@@ -310,7 +324,7 @@ class _Names:
         user_ids = set(names.text_authors.values())
         for row in rows:
             user_ids.update(_people_of(row))
-        names.logins = await _lookup(session, User.id, User.login, user_ids)
+        names.logins = await _visible_logins(session, reader, user_ids)
         names.keys = await _key_labels(session, reader, {r.created_via_api_key_id for r in rows})
         names.clients = await _lookup(
             session, AgentSession.id, AgentSession.client_name, {r.created_agent_session_id for r in rows}

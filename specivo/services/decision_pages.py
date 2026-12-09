@@ -189,7 +189,10 @@ def recorded(shape: dict[str, Any] | None, verb: str = "recorded") -> Recorded |
         return None
     state = _state(shape)
     who = link_provenance.recorded_label(shape)
-    if who is None:
+    if who is None and shape.get("origin") == link_provenance.ORIGIN_PERSON:
+        # A person the reader may not be shown (visible_users_clause): named nowhere, as in the history.
+        text = _("Recorded by someone") if verb == "recorded" else _("Added by someone")
+    elif who is None:
         text = _("Recorded by someone not known") if verb == "recorded" else _("Added by someone not known")
     elif verb == "recorded":
         text = _("Recorded by %(who)s") % {"who": who}
@@ -231,7 +234,15 @@ def decider_names(deciders: list[DeciderOut]) -> list[str]:
 
 def deciders_text(deciders: list[DeciderOut]) -> str:
     """The deciders as the form edits them: logins and names, comma-separated (hidden users left out)."""
-    return ", ".join(d.login or d.name or "" for d in deciders if not d.hidden and (d.login or d.name))
+    return ", ".join(_decider_token(d) for d in deciders if not d.hidden and (d.login or d.name))
+
+
+def _decider_token(d: DeciderOut) -> str:
+    """A login as is; a name in double quotes when it holds a separator, so it reads back as one name."""
+    if d.login:
+        return d.login
+    name = (d.name or "").replace('"', "'")
+    return f'"{name}"' if any(sep in name for sep in ",;") else name
 
 
 @dataclass(slots=True)

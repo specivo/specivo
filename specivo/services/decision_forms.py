@@ -38,6 +38,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.decision import (
     DECIDER_NAME_MAX,
     LINK_RELATES,
+    LINK_TYPES,
     STATUS_SUPERSEDED,
     TITLE_MAX,
     Decision,
@@ -83,6 +84,8 @@ FORM_STATUSES: tuple[str, ...] = ("accepted", "proposed", "rejected")
 #: Errors that are about the whole form, not one field.
 FORM_ERROR = "_form"
 _SPLIT = re.compile(r"[,\n;]+")
+# A name in double quotes keeps its commas and semicolons ("Smith, J."); see decider_token.
+_TOKEN = re.compile(r'"([^"\n]*)"|([^,\n;"]+)')
 
 
 class FormErrors(dict[str, str]):
@@ -184,7 +187,7 @@ def _tokens(text: str) -> list[str]:
     """The comma-separated entries of *text*, trimmed, each once (any case)."""
     tokens: list[str] = []
     seen: set[str] = set()
-    for token in (t.strip() for t in _SPLIT.split(text or "")):
+    for token in ((q or bare).strip() for q, bare in _TOKEN.findall(text or "")):
         if token and token.lower() not in seen:
             seen.add(token.lower())
             tokens.append(token)
@@ -259,13 +262,18 @@ class Parsed:
     errors: FormErrors
 
 
+def _lf(text: str) -> str:
+    """Browsers send textarea line breaks as CRLF; the API stores LF, so an unchanged text compares equal."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 async def _parse(session: AsyncSession, writer: User, form: dict[str, str]) -> Parsed:
     """The plain values of *form*, and the errors of the fields that are not pydantic's to check."""
     errors = FormErrors()
     fields: dict[str, Any] = {
         "title": form.get("title", "").strip(),
-        "statement": form.get("statement", ""),
-        "rationale": form.get("rationale") or None,
+        "statement": _lf(form.get("statement", "")),
+        "rationale": _lf(form.get("rationale", "")) or None,
         "needs_implementation": bool(form.get("needs_implementation")),
         "source": form.get("source", "").strip() or None,
     }
@@ -295,6 +303,10 @@ def number_of(raw: str) -> int | None:
     return int(raw) if raw.isascii() and raw.isdigit() and 0 < len(raw) <= 9 else None
 
 
+# The steps of a create after the decision itself: their refusals belong to these fields, not the target's.
+_STEP_FIELDS = frozenset({"supersedes", "relates"})
+
+
 async def _refusal[T](write: Any, field: str) -> T | FormErrors:
     try:
         result: T = await write()
@@ -303,7 +315,7 @@ async def _refusal[T](write: Any, field: str) -> T | FormErrors:
             return FormErrors({FORM_ERROR: exc.message})
         if exc.status_code != 422:
             raise
-        name = field if field in _DECISION_FIELDS or exc.field not in FIELDS else exc.field
+        name = field if field in _DECISION_FIELDS | _STEP_FIELDS or exc.field not in FIELDS else exc.field
         return FormErrors({name: _ref_error(exc, name)})
     return result
 
@@ -422,6 +434,8 @@ async def add_link(
     """Link *decision* as the form says; None when done, else the sentence of the refusal."""
     link_type = form.get("link_type", "")
     target = form.get("target", "").strip()[:REF_MAX]
+    if link_type not in LINK_TYPES:
+        return _("Pick how to link it.")
     if not target:
         return _("Give an issue key or a wiki page.")
     try:
