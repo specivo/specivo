@@ -8,7 +8,8 @@ call's) session and is never shared between concurrent requests.
 
 The cache never answers stale for this session's own changes: it is dropped
 when a flush writes, changes or deletes an ``EnabledModule`` row, when any
-statement other than a SELECT runs through the session, when the session
+statement other than a SELECT runs through ``session.execute`` (a write on
+the raw connection must call ``clear_module_cache``), when the session
 commits and when it rolls back (a savepoint included), and it is bypassed
 while an ``EnabledModule`` is added, changed or deleted but not yet flushed.
 """

@@ -63,21 +63,19 @@ concurrent requests:
 
 - every membership of the user (their own and their groups'), with its
   roles, read in one query for all projects (``_memberships``); it answers
-  ``check_permission``, ``projects_granting``, ``require_project_access``
-  and ``sees_all_users``;
+  ``check_permission``, ``projects_granting``, ``require_project_access`` and ``sees_all_users``;
 - which projects have a module enabled (``enabled_module_cache``);
 - the Non member role;
 - the issue visibility filter built from those
   (``IssueService.visible_issues_clause``), which also read the anonymous
   access switch when it was built.
 
-``clear_role_cache`` forgets the roles and memberships; the services that
-add, change or remove memberships and group members call it, so a session
-that changes access and asks again sees the change. What stays live: the
-anonymous role of a project is resolved on every call from the project and
-the instance switch, so a change to either applies to the next
-``check_permission``. ``projects_granting`` reads the switch only when a
-project could grant through it (public, active, the permission opted in).
+``clear_role_cache`` (and any rollback) forgets the roles and memberships;
+the services that add, change or remove memberships and group members call
+it, so a session that changes access and asks again sees the change. What
+stays live: a project's anonymous role is resolved on every call from the
+project and the instance switch (read by ``projects_granting`` only for a
+project opting in), so a change to either applies to the next check.
 """
 
 from __future__ import annotations
@@ -89,8 +87,9 @@ from enum import StrEnum
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import and_, exists, false, or_, select, union
+from sqlalchemy import and_, event, exists, false, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.models.member import Member, MemberRole
@@ -273,6 +272,12 @@ def clear_role_cache(session: AsyncSession) -> None:
     again; each request and MCP tool call starts with a fresh session and so
     with an empty cache.
     """
+    session.info.pop(_ROLE_CACHE_KEY, None)
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _forget_roles_on_rollback(session: Session, _previous_transaction: Any) -> None:
+    """A rolled-back transaction or savepoint may have added the memberships the cache holds."""
     session.info.pop(_ROLE_CACHE_KEY, None)
 
 

@@ -329,3 +329,50 @@ async def test_projects_granting_reuses_the_memberships_and_skips_the_anonymous_
         assert await check_permission(reader, second.id, Permission.VIEW_ISSUES, db_session)
     assert sum("FROM members" in s for s in statements) == 1, statements
     assert not any("FROM settings" in s for s in statements), statements
+
+
+async def test_projects_granting_matches_check_permission_for_roleless_and_group_members(db_session):
+    """A membership with no roles denies (no Non member fallback); a group's membership grants."""
+    from sqlalchemy import select
+
+    from specivo.models.role import RoleBuiltin
+    from specivo.models.user_group import UserGroup, UserGroupMember
+
+    public = await _project(db_session, "MPCAPUB", public=True, modules=("wiki",))
+    non_member = (await db_session.execute(select(Role).where(Role.builtin == RoleBuiltin.NON_MEMBER))).scalar_one()
+    non_member.permissions = [*(non_member.permissions or []), "view_wiki"]
+    roleless = await _user(db_session, "mp_cache_roleless")
+    db_session.add(Member(user_id=roleless.id, project_id=public.id))
+    via_group = await _user(db_session, "mp_cache_grouped")
+    group = UserGroup(name="mp-cache-group")
+    db_session.add(group)
+    await db_session.flush()
+    db_session.add(UserGroupMember(group_id=group.id, user_id=via_group.id))
+    group_member = Member(group_id=group.id, project_id=public.id)
+    role = Role(name="mp-cache-group-role", permissions=["view_wiki"], builtin=0, issues_visibility="default")
+    db_session.add_all([group_member, role])
+    await db_session.flush()
+    db_session.add(MemberRole(member_id=group_member.id, role_id=role.id))
+    await db_session.commit()
+    clear_role_cache(db_session)
+
+    for user, expected in ((roleless, set()), (via_group, {public.id})):
+        assert await projects_granting(db_session, user, [public], Permission.VIEW_WIKI, module=True) == expected
+        assert await check_permission(user, public.id, Permission.VIEW_WIKI, db_session) == bool(expected)
+
+
+async def test_a_rolled_back_membership_is_forgotten(db_session):
+    project = await _project(db_session, "MPCARB", modules=("wiki",))
+    reader = await _user(db_session, "mp_cache_rollback")
+    savepoint = await db_session.begin_nested()
+    role = Role(name="mp-cache-rollback", permissions=["view_wiki"], builtin=0, issues_visibility="default")
+    member = Member(user_id=reader.id, project_id=project.id)
+    db_session.add_all([role, member])
+    await db_session.flush()
+    db_session.add(MemberRole(member_id=member.id, role_id=role.id))
+    await db_session.flush()
+    clear_role_cache(db_session)
+    assert await projects_granting(db_session, reader, [project], Permission.VIEW_WIKI) == {project.id}
+    await savepoint.rollback()
+    assert await projects_granting(db_session, reader, [project], Permission.VIEW_WIKI) == set()
+    assert not await check_permission(reader, project.id, Permission.VIEW_WIKI, db_session)
