@@ -51,6 +51,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-09 — recorded what a scheduling preview shows of hidden issues (`may_move`, `hidden_affected`, a plan token without them), its accepted leaks, and that relation changes lock both issues (§6).
 **Revised:** 2026-12-09 — recorded knowledge health: rules as bounded statements filtered for the reader, their registry and dismissals by fingerprint (§4).
 **Revised:** 2026-12-09 — recorded the curated glossary: concept terms, curation provenance, its read rule and how it coexists with extraction (§4), and its audit events (§18).
+**Revised:** 2026-12-10 — recorded that gaps in the numbers of restricted meetings are an accepted leak (§6).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -860,6 +861,9 @@ Accepted leaks, kept small on purpose:
   nothing, so whether they moved tells the same.
 - **Structure, not dates.** `hidden_affected` and `may_move` show that hidden issues are linked to the
   requested ones, and a graph over `MAX_LOADED` issues counts them; neither depends on dates or status.
+- **Numbers of restricted meetings.** Meetings are numbered per project, so a gap in the numbers a reader sees
+  shows that a meeting they may not open exists, as for issues (a series lists its occurrence as virtual, but
+  materialising that occurrence is refused as not found).
 
 **Writing to someone else.** Text addressed to another person (notifications, mail) is rendered for
 that person, never in the locale of the request that caused it. Wrap the rendering in
