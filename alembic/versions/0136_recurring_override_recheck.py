@@ -10,7 +10,7 @@ before were not, and the generator only drops fields that fail the override
 schema itself. The upgrade checks every stored override payload again and
 drops a field that fails:
 
-- the override schema (``OccurrenceOverride``): an unknown key, a null, a
+- the override schema (``OccurrenceOverride`` then): an unknown key, a null, a
   wrong type (an id that is not a JSON integer included), a blank or too
   long subject, a negative or too large estimate;
 - ``priority_id``: a priority that does not exist or is not active;
@@ -30,16 +30,25 @@ schema, say) is left as it is and logged, rather than stopping the upgrade.
 
 The downgrade changes nothing: the dropped values are not kept anywhere, so
 they cannot be put back.
+
+The checks are frozen here as they stood on 2026-12-10 (the override model
+and the metadata schema rules), with no import of application code, so a
+later change to the app cannot change what this migration does.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 from collections import defaultdict
+from decimal import Decimal
 from typing import Any
 
+import jsonschema
 import sqlalchemy as sa
+from jsonschema import Draft202012Validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic import ValidationError as PydanticValidationError
 
 from alembic import op
@@ -75,6 +84,117 @@ _AUDIT = sa.text(
 )
 
 
+# ---------------------------------------------------------------------------
+# Frozen checks (copied 2026-12-10; do not import application code here)
+# ---------------------------------------------------------------------------
+
+_MAX_HOURS = Decimal("99999999.99")
+
+
+class _Override(BaseModel):
+    """The occurrence override model as it stood when this migration was written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject: str | None = Field(None, min_length=1, max_length=1024)
+    description: str | None = None
+    assigned_to_id: int | None = None
+    priority_id: int | None = None
+    estimated_hours: Decimal | None = Field(None, ge=0, le=_MAX_HOURS)
+    metadata: dict[str, Any] | None = None
+
+    @field_validator("subject", "description", "assigned_to_id", "priority_id", "estimated_hours", "metadata")
+    @classmethod
+    def _not_null(cls, v: Any) -> Any:
+        if v is None:
+            raise ValueError("must not be null")
+        return v
+
+    @field_validator("subject")
+    @classmethod
+    def _strip_subject(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("subject must not be blank")
+        return v
+
+
+# Alembic loads a migration without registering it in ``sys.modules``, so the
+# postponed annotations are resolved against an explicit namespace.
+_Override.model_rebuild(_types_namespace={"Any": Any, "Decimal": Decimal})
+
+
+def _as_json(value: object) -> str:
+    """*value* in a form that tells JSON types apart (``True == 1`` in Python, not in JSON)."""
+    return json.dumps(value, sort_keys=True, default=str)
+
+
+def _changed_keys(metadata: dict, previous: dict) -> set[str]:
+    """The top-level keys *metadata* sets, changes or removes compared to *previous*."""
+    return {
+        key
+        for key in metadata.keys() | previous.keys()
+        if key not in metadata or key not in previous or _as_json(metadata[key]) != _as_json(previous[key])
+    }
+
+
+def _additional_keys(metadata: dict, definition: dict) -> list[str]:
+    """Keys of *metadata* that neither ``properties`` nor ``patternProperties`` name."""
+    props = definition.get("properties") or {}
+    patterns = list((definition.get("patternProperties") or {}).keys())
+    return [key for key in metadata if key not in props and not any(re.search(p, key) for p in patterns)]
+
+
+def _missing_required(error: jsonschema.exceptions.ValidationError, metadata: dict) -> list[str]:
+    """Names a root ``required`` error lists that *metadata* does not have."""
+    required = error.validator_value if isinstance(error.validator_value, list) else []
+    return [str(name) for name in required if name not in metadata]
+
+
+def _validator(definition: dict) -> jsonschema.protocols.Validator:
+    return jsonschema.validators.validator_for(definition, default=Draft202012Validator)(definition)
+
+
+def _error_counts(
+    error: jsonschema.exceptions.ValidationError, metadata: dict, definition: dict, changed: set[str]
+) -> bool:
+    """Whether *error* counts for an update that changes *changed* (never a create here)."""
+    path = list(error.absolute_path)
+    if path:
+        return str(path[0]) in changed
+    if error.validator == "required":
+        missing = _missing_required(error, metadata)
+        named = next((name for name in missing if error.message.startswith(f"{name!r} ")), None)
+        required_key = named if named is not None else (missing[0] if missing else None)
+        return required_key is not None and required_key in changed
+    if error.validator == "additionalProperties":
+        return any(key in changed for key in _additional_keys(metadata, definition))
+    return bool(changed)
+
+
+def _breaks(metadata: dict, definition: dict, changed: set[str]) -> bool:
+    """Whether an update that changes *changed* to *metadata* breaks *definition*."""
+    return any(
+        _error_counts(error, metadata, definition, changed) for error in _validator(definition).iter_errors(metadata)
+    )
+
+
+def _invalid_keys(metadata: dict, definition: dict) -> set[str]:
+    """The top-level keys of *metadata* that break *definition* (``""`` for a root error naming no key)."""
+    keys: set[str] = set()
+    for error in _validator(definition).iter_errors(metadata):
+        path = list(error.absolute_path)
+        if path:
+            keys.add(str(path[0]))
+        elif error.validator == "required":
+            keys.update(_missing_required(error, metadata))
+        elif error.validator == "additionalProperties":
+            keys.update(_additional_keys(metadata, definition))
+        else:
+            keys.add("")
+    return keys
+
+
 def _schemas(conn: sa.Connection) -> dict[int, list[tuple[int | None, str, dict]]]:
     """Each project's issue metadata schemas: (tracker id or None for project-wide, name, definition)."""
     rows = conn.execute(
@@ -94,12 +214,10 @@ _ID_FIELDS = frozenset({"priority_id", "assigned_to_id"})
 
 
 def _passes_schema(key: str, value: Any) -> bool:
-    from specivo.schemas.recurring_pattern import OccurrenceOverride
-
     if key in _ID_FIELDS and type(value) is not int:
         return False
     try:
-        OccurrenceOverride.model_validate({key: value})
+        _Override.model_validate({key: value})
     except PydanticValidationError:
         return False
     return True
@@ -107,19 +225,16 @@ def _passes_schema(key: str, value: Any) -> bool:
 
 def _clean_metadata(metadata: dict, template: dict, schemas: list[tuple[str, dict]]) -> tuple[dict | None, list[str]]:
     """The keys of *metadata* that pass *schemas* over *template*, and the dropped ones (None: drop it all)."""
-    from specivo.services.metadata_schema_service import changed_metadata_keys, invalid_keys, schema_error
-
-    changed = changed_metadata_keys({**template, **metadata}, template)
+    changed = _changed_keys({**template, **metadata}, template)
     bad: set[str] = set()
     for _name, definition in schemas:
-        bad |= invalid_keys({**template, **metadata}, definition) & changed & set(metadata)
+        bad |= _invalid_keys({**template, **metadata}, definition) & changed & set(metadata)
     kept = {key: value for key, value in metadata.items() if key not in bad}
     dropped = [f"metadata.{key}" for key in sorted(bad)]
     merged = {**template, **kept}
-    still_changed = changed_metadata_keys(merged, template)
-    for name, definition in schemas:
-        if schema_error(merged, definition, name, still_changed, is_create=False) is not None:
-            return None, dropped
+    still_changed = _changed_keys(merged, template)
+    if any(_breaks(merged, definition, still_changed) for _name, definition in schemas):
+        return None, dropped
     return kept, dropped
 
 
