@@ -252,6 +252,9 @@ async def test_a_new_join_of_passages_and_issues_is_caught(db_session: AsyncSess
 # ---------------------------------------------------------------------------
 
 
+# Deleting the project drops its vector partitions, which waits for the tables a
+# vector_storage test on another worker holds: queue with those tests instead.
+@pytest.mark.vector_storage
 async def test_deleting_a_project_removes_its_conversations_in_the_same_transaction(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
