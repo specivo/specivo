@@ -16,6 +16,7 @@ from specivo.schemas.metadata_schema import (
     MetadataSchemaOut,
     PresetEnableRequest,
 )
+from specivo.services import agent_write_guard
 from specivo.services.metadata_preset_service import MetadataPresetService
 from specivo.services.permission_service import Permission
 from specivo.services.project_service import ProjectService
@@ -34,6 +35,11 @@ async def _require_project_manage(
     # A project the caller cannot reach is "not found", like a missing key.
     project = await _project_service.get_permitted_by_key(db, project_key.upper(), user, Permission.MANAGE_PROJECT)
     return project.id
+
+
+async def _require_project_write(project_key: str, user: User, db: AsyncSession) -> int:
+    """:func:`_require_project_manage` for a change: an agent's person needs ``manage_project`` too."""
+    return (await agent_write_guard.managed_project(db, project_key, user, Permission.MANAGE_PROJECT)).id
 
 
 # ---------------------------------------------------------------------------
@@ -161,7 +167,7 @@ async def enable_preset(
     body: PresetEnableRequest | None = None,
 ) -> MetadataSchemaOut:
     """Enable a preset on a project, creating a MetadataSchema."""
-    project_id = await _require_project_manage(project_key, current_user, db)
+    project_id = await _require_project_write(project_key, current_user, db)
     tracker_id = body.tracker_id if body else None
     schema = await _preset_service.enable(db, project_id, slug, tracker_id)
     return MetadataSchemaOut.model_validate(schema)
@@ -179,6 +185,6 @@ async def disable_preset(
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """Disable a preset on a project, removing its MetadataSchema rows."""
-    project_id = await _require_project_manage(project_key, current_user, db)
+    project_id = await _require_project_write(project_key, current_user, db)
     await _preset_service.disable(db, project_id, slug)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

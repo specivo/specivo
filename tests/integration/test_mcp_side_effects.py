@@ -25,6 +25,7 @@ from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.issue_service import IssueService
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -86,6 +87,7 @@ async def test_relations_added_and_removed_over_mcp_are_in_both_histories(db_ses
 
 
 async def test_an_mcp_update_notifies_like_a_rest_one(db_session: AsyncSession, w: World) -> None:
+    from specivo.models.member import Member
     from specivo.models.notification import Notification
     from specivo.models.watcher import Watcher
 
@@ -97,6 +99,8 @@ async def test_an_mcp_update_notifies_like_a_rest_one(db_session: AsyncSession, 
         await db_session.execute(select(Issue).where(Issue.project_key == "MSE", Issue.sequence_number == 1))
     ).scalar_one()
     db_session.add(Watcher(issue_id=issue.id, user_id=watcher.id))
+    # Issues are assigned only to members of their project.
+    db_session.add(Member(user_id=assignee.id, project_id=issue.project_id))
     await db_session.flush()
 
     await tools._update_issue(db_session, w.admin, "MSE-1", assigned_to_id=assignee.id, subject="MSE 1 renamed")
@@ -119,7 +123,11 @@ async def test_mcp_audit_rows_name_the_project_and_the_event(db_session: AsyncSe
 
     rows = (
         await db_session.execute(
-            select(SecurityAuditLog.event_type, SecurityAuditLog.project_id, SecurityAuditLog.details["tool"].astext)
+            only_own_audit_rows(
+                select(
+                    SecurityAuditLog.event_type, SecurityAuditLog.project_id, SecurityAuditLog.details["tool"].astext
+                )
+            )
         )
     ).all()
     by_tool = {tool: (event, project_id) for event, project_id, tool in rows if tool}

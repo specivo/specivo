@@ -44,6 +44,7 @@ from specivo.services.unattended_attribution import (
     backfill_unattended_entries,
     unattended_created_issue,
 )
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -501,22 +502,10 @@ async def test_a_subagent_record_counts_the_issue_its_parent_created(
 async def test_an_attended_record_without_cron_reads_one_audit_query_and_stops(
     db_session: AsyncSession, w: World
 ) -> None:
-    from sqlalchemy import event
-
     row = await window(db_session, w)
     await created(db_session, row, w.issues[2])
-    statements: list[str] = []
-
-    def count(*args: Any) -> None:
-        statements.append(str(args[2]))
-
-    sync_engine = db_session.bind.sync_engine if hasattr(db_session.bind, "sync_engine") else None
-    assert sync_engine is not None
-    event.listen(sync_engine, "before_cursor_execute", count)
-    try:
+    with recorded_statements(db_session) as statements:
         assert await unattended_created_issue(db_session, [w.users["bot"].id], SESSION, unattended=False) is None
-    finally:
-        event.remove(sync_engine, "before_cursor_execute", count)
     audit_reads = [sql for sql in statements if "security_audit_logs" in sql]
     assert len(audit_reads) == 1
     assert not any("agent_session_marks" in sql for sql in statements)

@@ -18,6 +18,7 @@ from specivo.models.sso import SsoProvider
 from specivo.models.user import User
 from specivo.services.scim.config_service import ScimConfigService
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration.scim.conftest import SCIM_JSON, ScimClient, user_body
 
 pytestmark = pytest.mark.integration
@@ -180,7 +181,9 @@ async def test_cookie_session_is_not_accepted(client: AsyncClient, admin_client:
 
 async def _audit_rows(db: AsyncSession, prefix: str) -> list[SecurityAuditLog]:
     rows = await db.execute(
-        select(SecurityAuditLog).where(SecurityAuditLog.event_type.like(f"{prefix}%")).order_by(SecurityAuditLog.id)
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(SecurityAuditLog.event_type.like(f"{prefix}%"))
+        .order_by(SecurityAuditLog.id)
     )
     return list(rows.scalars().all())
 

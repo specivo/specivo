@@ -25,9 +25,11 @@ from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.member import Member, MemberRole
+from specivo.models.project import EnabledModule
 from specivo.models.role import Role
-from specivo.models.search import ChunkEmbedding, EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.user import User
+from specivo.models.vectors import ChunkEmbedding
 from specivo.schemas.issue import IssueCreate, IssueUpdate
 from specivo.services import search_index_service
 from specivo.services.attachment_service import AttachmentService
@@ -40,8 +42,9 @@ from specivo.tasks.embeddings import embed_search_sources
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, ServiceAccountFactory, UserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 _search = SearchService()
 
@@ -73,6 +76,7 @@ async def mock_model(db_session: AsyncSession) -> EmbeddingModel:
     model = EmbeddingModel(name="six-mock", provider="mock", model_name="mock-64", dimensions=64, is_default=True)
     db_session.add(model)
     await db_session.commit()
+    await ensure_storage(db_session, model)
     return model
 
 
@@ -90,6 +94,8 @@ async def world(db_session: AsyncSession) -> SimpleNamespace:
     bot = ServiceAccountFactory.build(login="six_bot", status="active")
     db_session.add_all([tracker, priority, project, other, admin, reader, bot])
     await db_session.flush()
+    # Search shows a project's wiki only while its wiki module is on.
+    db_session.add_all([EnabledModule(project_id=p.id, name="wiki") for p in (project, other)])
 
     role = Role(name="SIX Reader", permissions=["view_issues", "view_wiki"], builtin=0, issues_visibility="all")
     db_session.add(role)
@@ -209,7 +215,7 @@ class TestKeywordWithoutModel:
         assert await _chunks(db_session, "wiki_page", page.id) == []
         assert page.id not in await _found(db_session, world.admin, "keepers", "wiki")
 
-        await wiki.restore_page(db_session, page.id, project_id=world.project.id)
+        await wiki.restore_page(db_session, page.id, project_id=world.project.id, actor=world.admin)
         await db_session.commit()
         assert await _chunks(db_session, "wiki_page", page.id) == ["Lighthouse Rota\n\nKeepers rotate monthly."]
 
@@ -639,7 +645,7 @@ class TestTrashedWikiPageAttachments:
             assert attachment.id not in await _found(db_session, user, "estuary", "attachments")
             assert attachment.id not in await _semantic_ids(db_session, user, query)
 
-        await WikiService().restore_page(db_session, page.id, project_id=world.project.id)
+        await WikiService().restore_page(db_session, page.id, project_id=world.project.id, actor=world.admin)
         await db_session.commit()
         assert await _chunks(db_session, "attachment", attachment.id) != []
         assert ["attachment", attachment.id] in queued[-1]

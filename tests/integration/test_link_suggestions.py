@@ -21,11 +21,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.models.entity_link import KIND_TYPED_LINK, EntityLink
-from specivo.models.link_suggestion import EntitySuggestion, EntityVector
+from specivo.models.link_suggestion import EntitySuggestion
 from specivo.models.relation import IssueRelation
 from specivo.models.search import SearchSource
+from specivo.models.vectors import EntityVector
 from specivo.services import link_suggestion_service as svc
 from specivo.services.entity_link_service import KIND_SIMILAR, EntityLinkService
+from specivo.services.link_suggestion_decisions import decide
 from tests.integration.link_graph_helpers import World, build_world, comment, grant, issue, page, rebuild, wiki_ref
 from tests.integration.link_suggestion_helpers import (
     _no_queued_tasks,
@@ -38,7 +40,7 @@ from tests.integration.link_suggestion_helpers import (
     unit,
 )
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 assert _no_queued_tasks  # the autouse fixture, imported to be active here
 
@@ -91,14 +93,15 @@ async def test_vector_is_the_normalised_mean_of_the_chunks(db_session, world, ba
         .join(SearchSource, SearchSource.id == EntityVector.search_source_id)
         .where(SearchSource.source_type == "issue", SearchSource.entity_id == item.id)
     )
-    assert [round(float(v), 4) for v in vector][:4] == [0.7071, 0.7071, 0.0, 0.0]
+    # halfvec: about three significant digits.
+    assert [round(float(v), 3) for v in vector][:4] == [0.707, 0.707, 0.0, 0.0]
 
     # Nothing changed: nothing is reported, so no computation is queued.
     assert await svc.refresh_vectors(db_session, model.id, items=[key(item)]) == set()
 
 
 async def test_vector_goes_when_the_embeddings_go(db_session, world, bare_model):
-    from specivo.models.search import ChunkEmbedding
+    from specivo.models.vectors import ChunkEmbedding
 
     model = bare_model
     item = await issue(db_session, world, world.home, "Emptied")
@@ -203,7 +206,7 @@ async def test_dismissed_pairs_stay_out_after_any_recomputation(db_session, worl
         await embed(db_session, model, item, vector)
     await svc.compute_for_project(db_session, world.home.id)
 
-    decision = await svc.decide(db_session, world.admin, "dismiss", key(root), key(near))
+    decision = await decide(db_session, world.admin, "dismiss", key(root), key(near))
     assert decision.status == "dismissed"
     await db_session.commit()
 
@@ -225,7 +228,8 @@ async def test_items_recomputation_replaces_only_their_suggestions(db_session, w
     assert await _suggested(db_session) == {_pair(root, near), _pair(other, other_near)}
 
     # The root is emptied: its vector goes, and with it its suggestions; the others stay.
-    from specivo.models.search import ChunkEmbedding, SearchChunk
+    from specivo.models.search import SearchChunk
+    from specivo.models.vectors import ChunkEmbedding
 
     root_chunks = (
         select(SearchChunk.id)
@@ -316,7 +320,7 @@ async def test_accepting_two_issues_makes_a_relation(db_session, world, model):
         await embed(db_session, model, item, A)
     await svc.compute_for_project(db_session, world.home.id)
 
-    decision = await svc.decide(db_session, world.admin, "accept", key(root), key(other), link_type="blocks")
+    decision = await decide(db_session, world.admin, "accept", key(root), key(other), link_type="blocks")
     await db_session.commit()
     assert (decision.status, decision.link_kind, decision.link_type) == ("accepted", "relation", "blocks")
     relation = (await db_session.execute(select(IssueRelation))).scalar_one()
@@ -324,7 +328,7 @@ async def test_accepting_two_issues_makes_a_relation(db_session, world, model):
     assert "relation" in decision.describe()
 
     with pytest.raises(ValidationError):
-        await svc.decide(db_session, world.admin, "accept", key(root), key(other))
+        await decide(db_session, world.admin, "accept", key(root), key(other))
 
 
 async def test_accepting_an_issue_and_a_page_makes_a_typed_link_that_survives_rebuilds(db_session, world, model):
@@ -334,7 +338,7 @@ async def test_accepting_an_issue_and_a_page_makes_a_typed_link_that_survives_re
         await embed(db_session, model, item, A)
     await svc.compute_for_project(db_session, world.home.id)
 
-    decision = await svc.decide(db_session, world.admin, "accept", key(spec), key(root), link_type="documents")
+    decision = await decide(db_session, world.admin, "accept", key(spec), key(root), link_type="documents")
     await db_session.commit()
     assert (decision.link_kind, decision.link_type) == (KIND_TYPED_LINK, "documents")
     link = (await db_session.execute(select(EntityLink))).scalar_one()
@@ -365,13 +369,13 @@ async def test_link_type_must_fit_the_pair(db_session, world, model):
         await embed(db_session, model, item, A)
     await svc.compute_for_project(db_session, world.home.id)
     with pytest.raises(ValidationError):
-        await svc.decide(db_session, world.admin, "accept", key(root), key(other), link_type="documents")
+        await decide(db_session, world.admin, "accept", key(root), key(other), link_type="documents")
     with pytest.raises(ValidationError):
-        await svc.decide(db_session, world.admin, "accept", key(root), key(spec), link_type="blocks")
+        await decide(db_session, world.admin, "accept", key(root), key(spec), link_type="blocks")
     with pytest.raises(ValidationError):
-        await svc.decide(db_session, world.admin, "bogus", key(root), key(spec))
+        await decide(db_session, world.admin, "bogus", key(root), key(spec))
     with pytest.raises(ValidationError):
-        await svc.decide(db_session, world.admin, "accept", key(root), key(root))
+        await decide(db_session, world.admin, "accept", key(root), key(root))
 
 
 async def test_deciding_needs_the_permission_that_makes_the_link(db_session, world, model):
@@ -386,14 +390,14 @@ async def test_deciding_needs_the_permission_that_makes_the_link(db_session, wor
     for source, target in ((root, other), (root, spec), (spec, root)):
         for op in ("accept", "dismiss"):
             with pytest.raises(PermissionDeniedError):
-                await svc.decide(db_session, world.reader, op, key(source), key(target))
+                await decide(db_session, world.reader, op, key(source), key(target))
     assert len(await _suggested(db_session)) == 3
 
     await add_permission(db_session, world.reader, world.home, "manage_issue_relations")
-    decision = await svc.decide(db_session, world.reader, "dismiss", key(root), key(other))
+    decision = await decide(db_session, world.reader, "dismiss", key(root), key(other))
     assert decision.status == "dismissed"
     with pytest.raises(PermissionDeniedError):
-        await svc.decide(db_session, world.reader, "accept", key(root), key(spec))
+        await decide(db_session, world.reader, "accept", key(root), key(spec))
 
 
 async def test_deciding_a_pair_with_no_suggestion_is_not_found(db_session, world, model):
@@ -403,7 +407,7 @@ async def test_deciding_a_pair_with_no_suggestion_is_not_found(db_session, world
     await embed(db_session, model, far, FAR)
     await svc.compute_for_project(db_session, world.home.id)
     with pytest.raises(NotFoundError):
-        await svc.decide(db_session, world.admin, "accept", key(root), key(far))
+        await decide(db_session, world.admin, "accept", key(root), key(far))
 
 
 async def test_typed_links_count_in_paths_and_inline_lines(db_session, world, model):
@@ -415,13 +419,15 @@ async def test_typed_links_count_in_paths_and_inline_lines(db_session, world, mo
     for item in (root, spec):
         await embed(db_session, model, item, A)
     await svc.compute_for_project(db_session, world.home.id)
-    await svc.decide(db_session, world.admin, "accept", key(root), key(spec), link_type="implements")
+    await decide(db_session, world.admin, "accept", key(root), key(spec), link_type="implements")
     await db_session.commit()
 
     path = await find_path(db_session, world.reader, key(root), key(spec))
     assert path.edges is not None and [e.kind for e in path.edges] == [KIND_TYPED_LINK]
     lines = await _link_lines(db_session, world.reader, key(root))
-    assert f"Links to: {wiki_ref(world.home, 'spec')} Spec (implements)" in lines
+    # An accepted suggestion is not a link someone wrote: the line says where it came from.
+    marker = "{similarity confirmed_channel_unknown}"
+    assert f"Links to: {wiki_ref(world.home, 'spec')} Spec (implements) {marker}" in lines
 
 
 async def test_deciding_checks_visibility_itself(db_session, world, model):
@@ -432,7 +438,7 @@ async def test_deciding_checks_visibility_itself(db_session, world, model):
     await svc.compute_for_project(db_session, world.home.id)
     await add_permission(db_session, world.reader, world.home, "manage_issue_relations")
     with pytest.raises(NotFoundError):
-        await svc.decide(db_session, world.reader, "dismiss", key(root), key(private))
+        await decide(db_session, world.reader, "dismiss", key(root), key(private))
 
 
 async def test_a_pair_across_projects_needs_the_permission_in_both(db_session, world, model):
@@ -446,7 +452,7 @@ async def test_a_pair_across_projects_needs_the_permission_in_both(db_session, w
     await db_session.commit()
     await grant(db_session, world.reader, world.hidden, ["view_issues", "edit_issues"])
     with pytest.raises(PermissionDeniedError):
-        await svc.decide(db_session, world.reader, "dismiss", key(root), key(spec))
+        await decide(db_session, world.reader, "dismiss", key(root), key(spec))
     await add_permission(db_session, world.reader, world.home, "manage_wiki")
-    decision = await svc.decide(db_session, world.reader, "dismiss", key(root), key(spec))
+    decision = await decide(db_session, world.reader, "dismiss", key(root), key(spec))
     assert decision.status == "dismissed"

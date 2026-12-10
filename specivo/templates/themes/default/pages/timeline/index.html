@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+
+{% block title %}{% trans %}Timeline{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Timeline")}
+]) }}
+
+<div class="page-header sp-tl-header">
+  <div>
+    <h1>{% trans %}Timeline{% endtrans %}</h1>
+    <p class="sp-tl-lead">{% trans %}The project's dated issues on a time axis: bars from start to due date, milestones for issues with only a due date, the links between issues that follow one another, version dates and sprints.{% endtrans %}
+      {% trans zone=user.timezone or 'UTC' %}Days follow your time zone, %(zone)s.{% endtrans %}</p>
+  </div>
+</div>
+
+{#- What a screen reader hears after a swap (the timeline module copies the body's summary here). -#}
+<div id="sp-tl-status" class="sp-visually-hidden" role="status" aria-atomic="true" data-testid="tl-live"></div>
+{% include "pages/timeline/_body.html" %}
+{% if can_reschedule %}
+{#- Outside the swapped body, so they stay while the grouping and the filters change. The date dialog
+    holds the form of one issue (_date_form.html, read when it opens: modules/timeline-keys.js); every
+    change, dragged or typed, goes through the shared reschedule preview. -#}
+<dialog class="sp-rsp-dialog sp-tl-dates" data-sp-tl-dates aria-labelledby="sp-tl-dates-title" data-testid="tl-dates-dialog"
+        data-endpoint="{{ dates_path | prefixed }}"
+        data-msg-failed="{{ _('The date form could not be opened. Try again.') }}"
+        data-msg-unchanged="{{ _('Change a date first.') }}"
+        data-msg-order="{{ _('The due date cannot be before the start date.') }}"
+        data-msg-required="{{ _('An issue that has a date keeps one: enter a date.') }}"
+        data-msg-invalid="{{ _('Enter a date as year-month-day.') }}"></dialog>
+{% include "pages/_reschedule_preview.html" %}
+{% endif %}
+{% endblock %}
+
+{% block chart_js %}{% if not module_off %}<script src="{{ base }}/static/dist/js/{{ versioned['timeline.min.js'] }}" defer></script>{% endif %}{% endblock %}

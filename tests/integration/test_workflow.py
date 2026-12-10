@@ -25,6 +25,7 @@ from specivo.models.project import Project
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -683,7 +684,6 @@ async def test_field_rules_add_no_query_when_no_rules_exist(
     dev_member: Member,
 ) -> None:
     """With no rules for the tracker, checking them costs at most one small query."""
-    from sqlalchemy import event
 
     from specivo.schemas.issue import IssueCreate, IssueUpdate
     from specivo.services.issue_service import IssueService
@@ -696,20 +696,9 @@ async def test_field_rules_add_no_query_when_no_rules_exist(
         dev_user,
     )
     await db_session.commit()
-    statements: list[str] = []
-
-    def _record(conn, cursor, statement, *args) -> None:
-        # The test's own transaction may open a savepoint; that is not the check's.
-        if not statement.startswith(("SAVEPOINT", "RELEASE SAVEPOINT")):
-            statements.append(statement)
-
     data = IssueUpdate(subject="Renamed", status_id=in_progress_status.id, lock_version=issue.lock_version)
-    engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", _record)
-    try:
+    with recorded_statements(db_session) as statements:
         await WorkflowService().validate_field_rules(db_session, issue, data, dev_user, in_progress_status.id)
-    finally:
-        event.remove(engine, "before_cursor_execute", _record)
     assert len(statements) <= 1, statements
 
 

@@ -285,7 +285,7 @@ async def search(  # noqa: PLR0913
     q: str = Query("", description="Search query (optional when a metadata filter is given)"),
     project_key: str | None = Query(None, description="Scope to a specific project"),
     project_keys: str | None = Query(None, description="Comma-separated project keys for multi-project search"),
-    scope: str = Query("all", pattern="^(all|issues|wiki|comments|attachments)$", description="Search scope"),
+    scope: str = Query("all", pattern="^(all|issues|wiki|comments|attachments|decisions)$", description="Search scope"),
     mode: str = Query("keyword", pattern="^(keyword|semantic|hybrid)$", description="Search mode"),
     offset: int = Query(0, ge=0, le=MAX_SEARCH_OFFSET, description="Pagination offset"),
     limit: int = Query(25, ge=1, le=100, description="Pagination limit"),

@@ -6,7 +6,7 @@ asks for. ``core`` is what an everyday agent working on issues and the wiki
 needs; the others are opt-in:
 
 - ``core``: identity, projects, members and lookups; issues, comments,
-  relations, wiki, search and the link graph; ``specivo_metadata``,
+  relations, the agenda, wiki, search and the link graph; ``specivo_metadata``,
   ``specivo_tag`` and the read-only lists their arguments point to (tags,
   metadata schemas, versions, sprints); time logging and the timer; the agent
   session; the caller's notifications; the setup guide.
@@ -16,6 +16,12 @@ needs; the others are opt-in:
 - ``admin``: metadata schema and tag management (create, update, delete).
 - ``ai-spend``: AI usage logging and reports, AI subscriptions, billing
   accounts, reimbursement claims and spend budgets.
+- ``meetings``: meetings and their transcripts: list, show, read a
+  transcript in pages, create, update, import a transcript, map speakers,
+  correct passages and link them to issues and pages.
+- ``knowledge``: questions over the link graph: who knows about an issue,
+  a page or a topic; the decision log, the glossary and the knowledge health
+  report.
 
 The connection chooses with the ``toolsets`` query parameter of the MCP URL:
 ``/mcp/?toolsets=core,ai-spend`` (or ``all``). Without it the connection gets
@@ -27,6 +33,11 @@ carries the parameter too (``specivo.mcp.mount``).
 The selection is static per connection: ``tools/list`` is filtered, and a
 ``tools/call`` of a tool outside the selection answers a tool error naming
 the toolset to add. ``notifications/tools/list_changed`` is never sent.
+
+**Filters.** :func:`read_only` keeps the tools whose ``readOnlyHint`` is true
+(``specivo.mcp.annotations``, where every tool is classified), so a read-only
+toolset is a filter over others, for example
+``read_only(tools_in({CORE, MEETINGS}))``, not a second list to keep in step.
 """
 
 from __future__ import annotations
@@ -38,6 +49,8 @@ from typing import TYPE_CHECKING, Any
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS, CallToolResult, TextContent
 
+from specivo.mcp.annotations import TOOL_ANNOTATIONS
+
 if TYPE_CHECKING:
     from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 
@@ -46,6 +59,8 @@ PLANNING = "planning"
 RECURRING = "recurring"
 ADMIN = "admin"
 AI_SPEND = "ai-spend"
+MEETINGS = "meetings"
+KNOWLEDGE = "knowledge"
 #: Selects every toolset.
 ALL = "all"
 
@@ -74,6 +89,8 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_list_relations",
         "specivo_add_relation",
         "specivo_remove_relation",
+        "specivo_reschedule",
+        "specivo_agenda",
         # Wiki
         "specivo_list_wiki_pages",
         "specivo_read_wiki",
@@ -88,7 +105,10 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         # Search and the link graph
         "specivo_search",
         "specivo_get_links",
+        "specivo_context_pack",
         "specivo_link_suggestion",
+        "specivo_link",
+        "specivo_resolve_refs",
         # Metadata and tags on issues and pages, and the lists their arguments name
         "specivo_metadata",
         "specivo_list_metadata_schemas",
@@ -120,6 +140,7 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_create_recurring_pattern",
         "specivo_update_recurring_pattern",
         "specivo_delete_recurring_pattern",
+        "specivo_take_over_recurring_pattern",
         "specivo_skip_recurrence_occurrence",
         "specivo_list_recurrence_occurrences",
     ),
@@ -140,6 +161,24 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_ai_reimbursement_claims",
         "specivo_ai_spend_budgets",
     ),
+    MEETINGS: (
+        "specivo_list_meetings",
+        "specivo_show_meeting",
+        "specivo_read_transcript",
+        "specivo_create_meeting",
+        "specivo_update_meeting",
+        "specivo_import_transcript",
+        "specivo_meeting_speakers",
+        "specivo_edit_passage",
+        "specivo_link_passage",
+    ),
+    KNOWLEDGE: (
+        "specivo_who_knows",
+        "specivo_decisions",
+        "specivo_glossary",
+        "specivo_knowledge_report",
+        "specivo_dismiss_finding",
+    ),
 }
 
 #: One line per toolset, for the setup guide and error messages.
@@ -149,6 +188,11 @@ TOOLSET_SUMMARIES: dict[str, str] = {
     RECURRING: "recurring task patterns",
     ADMIN: "manage metadata schemas and tags",
     AI_SPEND: "AI usage, spend reports, subscriptions, billing accounts, claims, budgets",
+    MEETINGS: (
+        "meetings: list, show, read transcripts, create, update, import transcripts, map speakers, "
+        "correct and link passages"
+    ),
+    KNOWLEDGE: "who knows about an issue, page or topic; the decision log; the glossary; knowledge health",
 }
 
 #: What a connection that names no toolsets gets.
@@ -201,6 +245,17 @@ def toolset_of(tool: str) -> str | None:
 def tools_in(toolsets: Iterable[str]) -> frozenset[str]:
     """The names of the tools in *toolsets*."""
     return frozenset(tool for name in toolsets for tool in TOOLSETS.get(name, ()))
+
+
+def read_only(tools: Iterable[str]) -> frozenset[str]:
+    """The tools of *tools* that never change state (``readOnlyHint: true``).
+
+    A tool with no entry in the annotation table counts as a write: a client
+    treats a missing hint the same way.
+    """
+    return frozenset(
+        tool for tool in tools if (hints := TOOL_ANNOTATIONS.get(tool)) is not None and hints.read_only_hint is True
+    )
 
 
 def is_tool_enabled(tool: str, toolsets: frozenset[str]) -> bool:

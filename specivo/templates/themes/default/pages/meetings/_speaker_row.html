@@ -1,0 +1,59 @@
+{# One label of the speaker mapping screen (a SpeakerRow `row`), a table row that becomes a card on
+   a phone. A label nobody decided yet is marked "Not mapped" (in words, not only by colour). With
+   manage_meetings the "Mapped to" field saves the row as soon as a person is picked (htmx swaps
+   this row). The label, the names and the quote are plain text, escaped. #}
+{% from "components/filter_combobox.html" import person_combobox %}
+{% set s = row.speaker %}
+<tr class="sp-speaker-row sp-transcript-hue-{{ hue(s.id) }}{% if row.unmapped %} sp-speaker-row-unmapped{% endif %}" id="sp-speaker-{{ s.id }}" data-testid="speaker-row" data-speaker="{{ s.id }}">
+  <th scope="row" class="sp-speaker-label" data-testid="speaker-label">
+    <span class="sp-speaker-label-text">{{ s.label }}</span>
+    {% if row.unmapped %}<span class="sp-meeting-badge sp-meeting-badge-unverified" data-testid="speaker-unmapped">{% trans %}Not mapped{% endtrans %}</span>{% endif %}
+  </th>
+  <td class="sp-speaker-count" data-cell="{{ _('Passages') }}">{{ s.passage_count }}</td>
+  <td class="sp-speaker-sample" data-cell="{{ _('Sample') }}">
+    {% if row.sample %}
+    <q class="sp-speaker-quote" data-testid="speaker-quote">{{ row.quote }}</q>
+    <span class="sp-speaker-sample-links">
+      {% if has_player and row.sample.start_ms is not none %}
+      <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-speaker-play="{{ seek(row.sample) }}" data-testid="speaker-play">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z"/></svg>
+        {% trans time=clock(row.sample.start_ms) %}Play from %(time)s{% endtrans %}
+      </button>
+      {% endif %}
+      <a href="{{ meeting_url | prefixed }}#p{{ row.sample.number }}">{% trans number=row.sample.number %}Passage %(number)s{% endtrans %}</a>
+    </span>
+    {% endif %}
+  </td>
+  <td class="sp-speaker-target" data-cell="{{ _('Mapped to') }}">
+    <div class="sp-speaker-now" data-testid="speaker-mapped-to">
+      {% if s.user or s.external %}<span class="sp-speaker-name" data-testid="speaker-name">{{ s.name }}</span>{% if s.external %} <span class="sp-meeting-person-tag">{% trans %}Guest{% endtrans %}</span>{% endif %}
+      {% elif s.mapped_by %}<span class="sp-speaker-name sp-speaker-nobody">{% trans %}Nobody{% endtrans %}</span>
+      {% endif %}
+      <span class="sp-speaker-how" data-testid="speaker-how">
+        {%- if s.mapped_by == "auto" -%}{% trans %}Matched automatically{% endtrans %}
+        {%- elif s.mapped_by == "series" -%}{% trans %}Remembered from the meeting series{% endtrans %}
+        {%- elif s.mapped_by == "agent" and s.on_behalf_of and (not s.mapped_by_user or s.on_behalf_of.id != s.mapped_by_user.id or s.on_behalf_of.id is none) -%}
+          {% trans agent=s.mapped_by_user.name if s.mapped_by_user else _("an agent"), person=s.on_behalf_of.name %}Mapped by %(agent)s on behalf of %(person)s{% endtrans %}
+        {%- elif s.mapped_by == "agent" -%}{% trans who=s.mapped_by_user.name if s.mapped_by_user else _("someone") %}Mapped by %(who)s through an API key{% endtrans %}
+        {%- elif s.mapped_by == "person" -%}{% trans who=s.mapped_by_user.name if s.mapped_by_user else _("someone") %}Mapped by %(who)s{% endtrans %}
+        {%- else -%}{% trans %}Nobody chose who this is yet{% endtrans %}
+        {%- endif -%}
+      </span>
+      {% if saved %}<span class="sp-speaker-saved" role="status" data-testid="speaker-saved">{% trans %}Saved{% endtrans %}</span>{% endif %}
+    </div>
+    {% if can_manage %}
+    <form class="sp-speaker-form" method="post" action="{{ meeting_url | prefixed }}speakers/{{ s.id }}/"
+          hx-post="{{ meeting_url | prefixed }}speakers/{{ s.id }}/" hx-target="closest tr" hx-swap="outerHTML"
+          data-testid="speaker-form">
+      <label class="sp-visually-hidden" for="sp-speaker-{{ s.id }}-target">{% trans label=s.label %}Who is %(label)s{% endtrans %}</label>
+      {{ person_combobox("target", "sp-speaker-" ~ s.id ~ "-target", _("People"),
+           _("Change…") if (s.user or s.external) else _("Choose a person…"),
+           people_url | prefixed,
+           {"participant": _("Participant"), "member": _("Member"), "guest": _("Guest"), "new": _("New external person")},
+           specials=[{"value": "none", "label": _("Nobody (not one of these people)")}],
+           testid="speaker-target") }}
+    </form>
+    {% if error %}<p class="form-error" role="alert" data-testid="speaker-error">{{ error }}</p>{% endif %}
+    {% endif %}
+  </td>
+</tr>

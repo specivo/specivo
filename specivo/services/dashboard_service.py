@@ -53,7 +53,7 @@ from specivo.models.user_group import UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services.agent_session_service import CLIENT_KIND_AGENT
 from specivo.services.ai_spend_report_service import AiSpendReportService, SpendReport
-from specivo.services.api_key_scope import is_global_admin
+from specivo.services.api_key_scope import acts_as_admin, is_global_admin
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, entry_visibility_projects, projects_granting
 from specivo.services.project_service import ProjectService
@@ -111,13 +111,18 @@ class DashboardScope:
 
 
 async def load_scope(session: AsyncSession, user: User) -> DashboardScope:
-    """The projects *user* may reach (by name), those whose wiki they may read, and the issue visibility clause."""
+    """The projects *user* may reach (by name), those whose wiki they may read, and the issue visibility clause.
+
+    A project whose wiki module is off counts as one whose wiki nobody may read, admins included.
+    """
     stmt = select(Project).order_by(Project.name)
     accessible = await ProjectService().accessible_projects_clause(session, user)
     if accessible is not None:
         stmt = stmt.where(accessible)
     projects = list((await session.execute(stmt)).scalars().all())
-    wiki_ids = await projects_granting(session, user, projects, Permission.VIEW_WIKI) if projects else set()
+    wiki_ids = set()
+    if projects:
+        wiki_ids = await projects_granting(session, user, projects, Permission.VIEW_WIKI, module=True)
     return DashboardScope(
         user=user,
         projects=projects,
@@ -805,7 +810,7 @@ async def _journal_events(
         .limit(ACTIVITY_SOURCE_LIMIT)
     )
     # Private notes are shown to administrators only, as on the issue page.
-    if not scope.user.is_admin:
+    if not acts_as_admin(scope.user):
         journal_stmt = journal_stmt.where(Journal.is_private.is_(False))
     journals = list((await session.execute(journal_stmt)).scalars().all())
     finished = {

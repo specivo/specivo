@@ -50,6 +50,42 @@ PostgreSQL applies `POSTGRES_PASSWORD` only when it first creates the data direc
 and keeps the one in `.env` afterwards; to change it later, see
 [Upgrading to 0.16.0](guide/en/install/upgrading.md#the-bundled-database-and-cache-server-get-passwords).
 
+## Verify the SBOM
+
+The bundle contains the software bill of materials (CycloneDX) of the image
+and its Sigstore signature bundle, in `sbom/`. Release bundles are signed; a
+bundle made with `make bundle` is not.
+
+Bundles of 0.18.0 and later have `sbom/`. Older bundles have no SBOM and no
+signatures, so the commands below fail for them; see "Software bill of
+materials and signatures" in `docs/deployment.md` for how to generate an
+unsigned SBOM of an older image.
+
+From the directory you extracted the bundle into:
+
+```bash
+trivy sbom sbom/specivo-X.Y.Z.cdx.json   # vulnerabilities, needs Trivy and its advisory database
+```
+
+To check the signature without contacting Sigstore, you need a copy of
+`trusted_root.json` (fetch it online once, see the deployment guide). Check the
+bundle tarball the same way before you extract it. Then:
+
+```bash
+IDENTITY='https://github.com/specivo/specivo/.github/workflows/release.yml@refs/tags/vX.Y.Z'
+cosign verify-blob sbom/specivo-X.Y.Z.cdx.json \
+  --bundle sbom/specivo-X.Y.Z.cdx.json.sigstore.json \
+  --trusted-root trusted_root.json \
+  --certificate-identity "$IDENTITY" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-github-workflow-repository specivo/specivo \
+  --certificate-github-workflow-trigger push
+```
+
+The full procedure, including the caveats on offline checks, is in the
+"Software bill of materials and signatures" section of
+[docs/deployment.md](https://github.com/specivo/specivo/blob/main/docs/deployment.md#software-bill-of-materials-and-signatures).
+
 ## What happens on first start
 
 1. PostgreSQL and Valkey start

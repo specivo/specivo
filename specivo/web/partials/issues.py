@@ -15,6 +15,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
 from specivo.models.attachment import Attachment
 from specivo.models.project import Project
+from specivo.services import decision_detail
 from specivo.services.activity_lookups import activity_lookup_maps
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.issue_list_filters import parse_assignee, parse_id, parse_version
@@ -22,8 +23,10 @@ from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
 from specivo.services.project_service import ProjectService
 from specivo.services.reaction_service import ReactionService
+from specivo.services.wiki_link_keys import resolve_wiki_link_keys
 from specivo.web.comment_files import comment_files_context
 from specivo.web.deps import get_current_user_optional, get_templates, login_redirect
+from specivo.web.issue_schedule import bulk_dates_for
 from specivo.web.pagination import LIST_PAGING, Paging
 from specivo.web.thread_tree import build_thread_tree
 
@@ -105,6 +108,7 @@ async def issue_table_partial(  # noqa: PLR0913
         request,
         "pages/issues/_table_rows.html",
         context={
+            "bulk_dates": await bulk_dates_for(db, user, project.id),
             "issues": issues,
             "total": total,
             "project": project,
@@ -163,13 +167,18 @@ async def issue_activity_partial(
     )
 
     comment_files = await comment_files_context(db, user, issue.project_id, journals)
+    # Where [[KEY:Page]] links in the comments go for this reader, as on the issue page.
+    wiki_link_keys = await resolve_wiki_link_keys(db, user, *[j.notes for j in journals])
+    can_record_decision = await decision_detail.can_record(db, user, project)
 
     templates = get_templates()
     return templates.TemplateResponse(
         request,
         "pages/issues/_activity.html",
         context={
+            "can_record_decision": can_record_decision,
             **comment_files,
+            "wiki_link_keys": wiki_link_keys,
             "issue": issue,
             "journals": journals,
             "thread_tree": thread_tree,

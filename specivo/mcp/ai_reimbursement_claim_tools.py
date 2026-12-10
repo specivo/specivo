@@ -21,9 +21,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.mcp.tools._common import _log_tool
+from specivo.mcp.untrusted import content, one_line
 from specivo.models.ai_reimbursement_claim import CLAIM_STATUSES, AiReimbursementClaim
 from specivo.models.user import User
 from specivo.schemas.ai_billing_account import share_text
+from specivo.services import acting_principal
 from specivo.services.ai_reimbursement_claim_service import (
     AiReimbursementClaimService,
     ClaimChange,
@@ -65,13 +67,15 @@ def _line(claim: AiReimbursementClaim, refs: ClaimReferences, changes: Sequence[
         f"#{claim.id} {month_text(claim.month)} {claim.status}",
         _amount(claim),
         f"{claim.entry_count} entries",
-        f"holder {holder.login if holder is not None else claim.user_id}",
+        f"holder {one_line(holder.login) if holder is not None else claim.user_id}",
     ]
     if claim.submitted_at is not None:
         parts.append(f"submitted {claim.submitted_at:%Y-%m-%d}")
     decider = refs.users.get(claim.decided_by_id) if claim.decided_by_id is not None else None
     if claim.decided_at is not None:
-        parts.append(f"decided {claim.decided_at:%Y-%m-%d} by {decider.login if decider else 'a former user'}")
+        parts.append(
+            f"decided {claim.decided_at:%Y-%m-%d} by {one_line(decider.login) if decider else 'a former user'}"
+        )
     if claim.paid_at is not None:
         parts.append(f"paid {claim.paid_at:%Y-%m-%d}")
     if changes:
@@ -92,16 +96,15 @@ async def _detail(session: AsyncSession, claim: AiReimbursementClaim) -> str:
     changes = (await _service.changes(session, [claim.id])).get(claim.id, [])
     reasons = {c.claim_entry_id: c.reason for c in changes}
     lines = [_line(claim, refs, changes)]
-    if claim.note:
-        lines.append(f"Note: {claim.note}")
-    if claim.decision_note:
-        lines.append(f"Reason: {claim.decision_note}")
+    lines.extend(content(claim.note, "claim note"))
+    lines.extend(content(claim.decision_note, "decision reason"))
     lines.append("Entries (day, project, account, tool/model, share, seat, marginal, reimbursable):")
     for e in entries[:_MAX_ENTRY_LINES]:
         project = refs.projects.get(e.project_id, "-") if e.project_id is not None else "-"
-        account = refs.accounts.get(e.billing_account_id, "-") if e.billing_account_id is not None else "-"
+        account = one_line(refs.accounts.get(e.billing_account_id, "-")) if e.billing_account_id is not None else "-"
         text = (
-            f"  {e.usage_date.isoformat()} {project} {account} {e.tool_slug}/{e.model} share {share_text(e.share)} "
+            f"  {e.usage_date.isoformat()} {project} {account} {one_line(e.tool_slug)}/{one_line(e.model)} "
+            f"share {share_text(e.share)} "
             f"seat {e.seat_amount.normalize():f} marginal {e.marginal_amount.normalize():f} "
             f"reimbursable {e.reimbursable_amount.normalize():f} {e.currency} (entry {e.entry_id or 'deleted'})"
         )
@@ -206,6 +209,7 @@ async def _list(session: AsyncSession, caller: User, user: str | None, status: s
         target = caller.login
     else:
         if not is_global_admin(caller):
+            await acting_principal.refuse_held_back_admin(session, caller)
             raise PermissionDeniedError(_("Only administrators see other people's AI reimbursement claims."))
         user_id: int | None = None
         if text.lower() != EVERYONE:

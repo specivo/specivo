@@ -36,6 +36,7 @@ from specivo.services.currency_service import (
 )
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
 
@@ -113,7 +114,9 @@ def _cookies(user: User) -> dict[str, str]:
 
 async def _audit_rows(db: AsyncSession, event: AuditEvent) -> list[SecurityAuditLog]:
     result = await db.execute(
-        select(SecurityAuditLog).where(SecurityAuditLog.event_type == event).order_by(SecurityAuditLog.id)
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(SecurityAuditLog.event_type == event)
+        .order_by(SecurityAuditLog.id)
     )
     return list(result.scalars().all())
 

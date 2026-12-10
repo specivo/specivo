@@ -13,7 +13,8 @@ and sums never reveal work on hidden issues.
 Who may write is decided here too: ``require_can_log`` (``log_time``) for
 every new entry written on a user's behalf, timers included, and
 ``can_edit`` (``manage_time_entries``, or one's own entry with ``log_time``)
-for edits and deletes. ``create`` itself checks nothing, because the
+for edits and deletes; an agent working for a person needs that person to
+pass both too (``agent_write_guard``). ``create`` itself checks nothing, because the
 importer writes entries for their original authors.
 
 How an entry was written is the writer's to say: every write takes a
@@ -53,7 +54,8 @@ from specivo.models.time_entry import (
 )
 from specivo.models.user import User
 from specivo.schemas.time_entry import TimeEntryCreate, TimeEntryUpdate
-from specivo.services.api_key_scope import admin_reaches, project_in_scope, scope_clause
+from specivo.services import agent_write_guard
+from specivo.services.api_key_scope import acts_as_admin, admin_reaches, project_in_scope, scope_clause
 
 logger = logging.getLogger(__name__)
 
@@ -286,7 +288,7 @@ class TimeEntryService:
 
     async def _visible_entries_clause_any(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
         """``visible_entries_clause_any`` before the API key project limit is applied."""
-        if user.is_admin:
+        if acts_as_admin(user):
             return None
         if user.is_anonymous:
             return false()
@@ -344,7 +346,10 @@ class TimeEntryService:
         - ``ValidationError`` (422) for an issue of another project.
 
         Every way of writing a time entry on a user's behalf goes through it:
-        the REST and MCP create, and starting and stopping a timer.
+        the REST and MCP create, starting and stopping a timer, and a
+        commit's ``KEY-1 @2h``. Last, an agent working for a person needs
+        that person to be able to log there too (``agent_write_guard``, 403
+        ``on_behalf_of_not_permitted``).
         """
         from specivo.services.issue_service import IssueService
         from specivo.services.permission_service import Permission, check_permission
@@ -357,6 +362,7 @@ class TimeEntryService:
             issue = await IssueService().get_by_id(session, issue_id, user=user)
             if issue.project_id != project.id:
                 raise ValidationError(message="The issue belongs to another project", field="issue_id")
+        await agent_write_guard.time_entry_log(session, user, project.id, issue_id)
 
     async def can_edit(self, session: AsyncSession, user: User, entry: TimeEntry) -> bool:
         """Return whether *user* may edit or delete *entry*.
@@ -596,7 +602,7 @@ class TimeEntryService:
             pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             stmt = stmt.where(or_(Project.name.ilike(pattern, escape="\\"), Project.key.ilike(pattern, escape="\\")))
         projects = list((await session.execute(stmt)).scalars().all())
-        if viewer.is_admin or not projects:
+        if acts_as_admin(viewer) or not projects:
             return projects
         granted = await projects_granting(session, viewer, projects, Permission.VIEW_TIME_ENTRIES)
         return [p for p in projects if p.id in granted]
@@ -671,9 +677,10 @@ class TimeEntryService:
         data: TimeEntryUpdate,
         user: User,
     ) -> TimeEntry:
-        """Update a time entry; see ``can_edit`` for who may."""
+        """Update a time entry; see ``can_edit`` for who may, and ``agent_write_guard.time_entry_edit`` for an agent."""
         if not await self.can_edit(session, user, entry):
             raise PermissionDeniedError("You do not have permission to edit this time entry")
+        await agent_write_guard.time_entry_edit(session, user, entry)
 
         if data.activity_id is not None:
             activity = await session.get(TimeEntryActivity, data.activity_id)
@@ -704,9 +711,10 @@ class TimeEntryService:
         entry: TimeEntry,
         user: User,
     ) -> None:
-        """Delete a time entry; see ``can_edit`` for who may."""
+        """Delete a time entry; see ``can_edit`` for who may, and ``agent_write_guard.time_entry_edit`` for an agent."""
         if not await self.can_edit(session, user, entry):
             raise PermissionDeniedError("You do not have permission to delete this time entry")
+        await agent_write_guard.time_entry_edit(session, user, entry)
 
         await session.delete(entry)
         await session.flush()

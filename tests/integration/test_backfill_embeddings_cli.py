@@ -21,7 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.cli import backfill_embeddings as cli
 from specivo.core.config import get_settings
 from specivo.models.attachment import Attachment
-from specivo.models.search import ChunkEmbedding, EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.vectors import ChunkEmbedding
 from specivo.schemas.issue import IssueCreate
 from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
@@ -31,8 +32,9 @@ from specivo.tasks.embeddings import backfill_model_embeddings, embed_search_sou
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 
 # ---------------------------------------------------------------------------
@@ -58,6 +60,7 @@ async def mock_model(db_session: AsyncSession) -> EmbeddingModel:
     model = EmbeddingModel(name="bfc-mock", provider="mock", model_name="mock-32", dimensions=32, is_default=True)
     db_session.add(model)
     await db_session.commit()
+    await ensure_storage(db_session, model)
     return model
 
 
@@ -356,6 +359,7 @@ class TestAdminBackfillEndpoint:
         )
         db_session.add(model)
         await db_session.commit()
+        await ensure_storage(db_session, model)
 
         resp = await admin_client.post(ADMIN_URL.format(id=model.id))
         assert resp.status_code == 409, resp.text
@@ -398,6 +402,7 @@ class TestBackfillModelService:
         model = EmbeddingModel(name="bfc-absent", provider="local", model_name="bfc-absent", dimensions=8)
         db_session.add(model)
         await db_session.commit()
+        await ensure_storage(db_session, model)
         await cli.run_backfill(_factory(db_session), log=lambda _m: None)
 
         with caplog.at_level(logging.WARNING, logger="specivo.services.embedding_service"):

@@ -1,0 +1,15 @@
+{# The dry-run count of a term being typed as an alias (nothing is stored). #}
+{% if error %}
+<span class="sp-glossary-count-error" data-testid="glossary-count-error">{{ error }}</span>
+{% elif count is not none %}
+<span class="sp-glossary-count-result" data-testid="glossary-count-result" data-issues="{{ count.issues }}" data-pages="{{ count.wiki_pages }}">
+{% if count.total == 0 %}
+{% trans term=term %}“%(term)s” matches no issue or wiki page you can see yet.{% endtrans %}
+{% else %}
+{% set issues_text %}{% trans count=count.issues %}%(count)s issue{% pluralize %}%(count)s issues{% endtrans %}{% endset %}
+{% set pages_text %}{% trans count=count.wiki_pages %}%(count)s wiki page{% pluralize %}%(count)s wiki pages{% endtrans %}{% endset %}
+{% trans term=term, issues=issues_text, pages=pages_text %}“%(term)s” would match %(issues)s and %(pages)s that you can see.{% endtrans %}
+{% endif %}
+{% if count.capped %}{% trans %}The count stopped early, so there may be more.{% endtrans %}{% endif %}
+</span>
+{% endif %}

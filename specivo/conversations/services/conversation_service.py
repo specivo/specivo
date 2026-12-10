@@ -1,0 +1,202 @@
+"""The conversation container: create, read, lock, delete, purge, and keep its members.
+
+Core reaches this through :mod:`specivo.conversations.api`. Nothing here
+checks who may do what: the owner of the conversation (a meeting) has
+already decided that, in the same transaction.
+
+- :func:`create` makes a conversation with a given number (a meeting's
+  conversation takes the meeting's number) or the next one of its project and
+  kind (``project_counters``, for kinds without a core row).
+- :func:`lock` takes the conversation's row lock and reloads it: every writer
+  of its passages holds it, after the owner's row lock.
+- :func:`delete` and :func:`purge_project` remove conversations; everything
+  in ``conv`` that belongs to them goes by cascade inside the schema.
+- :func:`replace_members` makes the members with one origin exactly the
+  given set (an idempotent full replace) and sets ``access``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from sqlalchemy import Executable, delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
+
+from specivo.conversations.models.conversation import (
+    ACCESS_PROJECT,
+    Conversation,
+    ConversationMember,
+    ProjectCounter,
+)
+from specivo.conversations.models.passage import PassageRevision, Speaker
+from specivo.core.exceptions import NotFoundError
+
+
+async def _next_number(session: AsyncSession, project_id: int, kind: str) -> int:
+    stmt = (
+        pg_insert(ProjectCounter)
+        .values(project_id=project_id, kind=kind, last_number=1)
+        .on_conflict_do_update(
+            index_elements=[ProjectCounter.project_id, ProjectCounter.kind],
+            set_={"last_number": ProjectCounter.last_number + 1},
+        )
+        .returning(ProjectCounter.last_number)
+    )
+    return int(await session.scalar(stmt) or 0)
+
+
+async def create(
+    session: AsyncSession,
+    *,
+    kind: str,
+    project_id: int,
+    number: int | None = None,
+    author_id: int | None = None,
+    access: str = ACCESS_PROJECT,
+    title: str | None = None,
+) -> Conversation:
+    """A new conversation of *kind* in *project_id*, numbered *number* or the project's next of that kind."""
+    if number is None:
+        number = await _next_number(session, project_id, kind)
+    conversation = Conversation(
+        kind=kind, project_id=project_id, number=number, author_id=author_id, access=access, title=title
+    )
+    session.add(conversation)
+    await session.flush()
+    return conversation
+
+
+async def get(session: AsyncSession, conversation_id: int) -> Conversation:
+    """The conversation *conversation_id*; 404 when it is gone."""
+    conversation = await session.get(Conversation, conversation_id)
+    if conversation is None:
+        raise NotFoundError("Conversation not found")
+    return conversation
+
+
+async def lock(session: AsyncSession, conversation: Conversation) -> Conversation:
+    """Take the conversation's row lock and reload it (its passage sequence is then current); 404 when gone."""
+    locked = await session.scalar(
+        select(Conversation)
+        .where(Conversation.id == conversation.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise NotFoundError("Conversation not found")
+    return locked
+
+
+async def take_numbers(session: AsyncSession, conversation: Conversation, count: int) -> int:
+    """Hand out *count* passage numbers; the first of them. The conversation's ``lock_version`` does not move."""
+    last = int(
+        await session.scalar(
+            update(Conversation)
+            .where(Conversation.id == conversation.id)
+            .values(passage_sequence=Conversation.passage_sequence + count)
+            .returning(Conversation.passage_sequence)
+            .execution_options(synchronize_session=False)
+        )
+        or 0
+    )
+    set_committed_value(conversation, "passage_sequence", last)
+    return last - count + 1
+
+
+async def delete_conversation(session: AsyncSession, conversation_id: int) -> None:
+    """Delete one conversation with everything in ``conv`` that belongs to it."""
+    await session.execute(delete(Conversation).where(Conversation.id == conversation_id))
+
+
+async def ids_of_project(session: AsyncSession, project_id: int) -> list[int]:
+    """The ids of every conversation of *project_id*."""
+    return list(await session.scalars(select(Conversation.id).where(Conversation.project_id == project_id)))
+
+
+async def lock_project(session: AsyncSession, project_id: int) -> list[int]:
+    """Row-lock every conversation of *project_id*, in id order (no deadlock with another locker); their ids."""
+    return list(
+        await session.scalars(
+            select(Conversation.id)
+            .where(Conversation.project_id == project_id)
+            .order_by(Conversation.id)
+            .with_for_update()
+        )
+    )
+
+
+async def purge_project(session: AsyncSession, project_id: int) -> int:
+    """Delete every conversation of *project_id* and its counters; how many conversations went."""
+    result = await session.execute(
+        delete(Conversation).where(Conversation.project_id == project_id).returning(Conversation.id)
+    )
+    gone = len(result.all())
+    await session.execute(delete(ProjectCounter).where(ProjectCounter.project_id == project_id))
+    return gone
+
+
+async def replace_members(
+    session: AsyncSession,
+    conversation_id: int,
+    *,
+    access: str,
+    origin: str,
+    roles: Mapping[int, str],
+) -> None:
+    """Make the members of *origin* exactly *roles* (user id to role) and set ``access``; idempotent.
+
+    Members of other origins are kept; a user who is one already keeps that row.
+    """
+    await session.execute(
+        update(Conversation)
+        .where(Conversation.id == conversation_id, Conversation.access != access)
+        .values(access=access, updated_at=func.now(), lock_version=Conversation.lock_version + 1)
+        .execution_options(synchronize_session="fetch")
+    )
+    stale = delete(ConversationMember).where(
+        ConversationMember.conversation_id == conversation_id, ConversationMember.origin == origin
+    )
+    if roles:
+        stale = stale.where(ConversationMember.user_id.not_in(list(roles)))
+    await session.execute(stale)
+    if not roles:
+        return
+    rows = [
+        {"conversation_id": conversation_id, "user_id": uid, "role": role, "origin": origin}
+        for uid, role in roles.items()
+    ]
+    insert = pg_insert(ConversationMember).values(rows)
+    await session.execute(
+        insert.on_conflict_do_update(
+            constraint="uq_conversation_members_conversation_user",
+            set_={"role": insert.excluded.role},
+            where=(ConversationMember.origin == origin) & (ConversationMember.role != insert.excluded.role),
+        )
+    )
+
+
+def forget_user_statements(user_id: int) -> list[Executable]:
+    """What a deleted user leaves in ``conv``: their member rows go, speakers mapped to them become unmapped.
+
+    The core foreign keys cannot reach ``conv``; these statements do what ``CASCADE`` and ``SET NULL`` did.
+    """
+    return [
+        delete(ConversationMember).where(ConversationMember.user_id == user_id),
+        update(Speaker).where(Speaker.user_id == user_id).values(user_id=None),
+        update(Speaker).where(Speaker.mapped_by_id == user_id).values(mapped_by_id=None),
+        update(Speaker).where(Speaker.mapped_on_behalf_of_id == user_id).values(mapped_on_behalf_of_id=None),
+        update(PassageRevision).where(PassageRevision.user_id == user_id).values(user_id=None),
+        update(PassageRevision).where(PassageRevision.on_behalf_of_id == user_id).values(on_behalf_of_id=None),
+    ]
+
+
+async def members(session: AsyncSession, conversation_id: int) -> dict[int, str]:
+    """The members of a conversation: user id to role."""
+    rows = await session.execute(
+        select(ConversationMember.user_id, ConversationMember.role).where(
+            ConversationMember.conversation_id == conversation_id
+        )
+    )
+    return {uid: role for uid, role in rows.all()}

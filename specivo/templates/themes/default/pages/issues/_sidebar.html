@@ -2,8 +2,8 @@
 {% from "components/filter_combobox.html" import issue_combobox %}
 
 {# Sidebar label style helper #}
-{% set lbl = 'font-size: var(--sp-font-size-xs); color: var(--sp-accent); display: block; margin-bottom: var(--sp-space-xs); text-transform: uppercase; font-weight: 600; letter-spacing: 0.05em;' %}
-{% set sel = 'width: 100%; padding: var(--sp-space-xs) var(--sp-space-sm); border-radius: var(--sp-border-radius); border: 1px solid var(--sp-border); font-size: var(--sp-font-size-sm); background: var(--sp-bg-surface); color: var(--sp-text-primary);' %}
+{% set lbl = 'font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); display: block; margin-bottom: var(--sp-space-xs); text-transform: uppercase; font-weight: 600; letter-spacing: 0.05em;' %}
+{% set sel = 'width: 100%; padding: var(--sp-space-xs) var(--sp-space-sm); border-radius: var(--sp-border-radius); border:1px solid var(--sp-border-control); font-size: var(--sp-font-size-sm); background: var(--sp-bg-surface); color: var(--sp-text-primary);' %}
 
 {# For a visitor without an account the sidebar is the same facts as text.
    Every card below this branch exists to change something — the field editors,
@@ -59,7 +59,7 @@
     {% for rel in relations %}
     <div style="display:flex;align-items:baseline;gap:var(--sp-space-sm);font-size:var(--sp-font-size-sm);">
       <span style="color:var(--sp-text-muted);min-width:60px;">{{ rel.relation_type | replace('_', ' ') }}</span>
-      <a href="{{ base }}/issue/{{ rel.issue_to_key }}/" style="font-weight:600;color:var(--sp-accent);">{{ rel.issue_to_key }}</a>
+      <a href="{{ base }}/issue/{{ rel.issue_to_key }}/" style="font-weight:600;color: var(--sp-text-accent);">{{ rel.issue_to_key }}</a>
       {% if rel.issue_to_subject is defined and rel.issue_to_subject %}
       <span style="color:var(--sp-text-secondary);">{{ rel.issue_to_subject }}</span>
       {% endif %}
@@ -96,7 +96,7 @@
       {% endif %}
       <select style="{{ sel }}" @change="onSelectInt('assigned_to_id', $event)">
         <option value="">{% trans %}-- Unassigned --{% endtrans %}</option>
-        {% for m in members %}
+        {% for m in members if m.is_active is not false or issue.assigned_to_id == m.user_id %}
         <option value="{{ m.user_id if m.user_id is defined else m.id }}" {{ 'selected' if issue.assigned_to_id == (m.user_id if m.user_id is defined else m.id) }}>{{ m.user.login if m.user is defined else m.login }}{% if m.is_service_account %} · {{ _('agent') }}{% endif %}</option>
         {% endfor %}
       </select>
@@ -243,7 +243,7 @@
         <div style="flex:1;background: var(--sp-bg-muted, #e5e7eb); border-radius: var(--sp-radius-sm); height: 8px; overflow: hidden;">
           <div style="background: var(--sp-accent); height: 100%; width: {{ issue.done_ratio }}%; transition: width 0.3s;"></div>
         </div>
-        <select style="width: auto; padding: var(--sp-space-xs); border-radius: var(--sp-border-radius); border: 1px solid var(--sp-border); font-size: var(--sp-font-size-xs); background: var(--sp-bg-surface); color: var(--sp-text-primary);"
+        <select style="width: auto; padding: var(--sp-space-xs); border-radius: var(--sp-border-radius); border:1px solid var(--sp-border-control); font-size: var(--sp-font-size-xs); background: var(--sp-bg-surface); color: var(--sp-text-primary);"
                 @change="onSelectIntRequired('done_ratio', $event)">
           {% for pct in range(0, 101, 10) %}
           <option value="{{ pct }}" {{ 'selected' if issue.done_ratio == pct }}>{{ pct }}%</option>
@@ -252,20 +252,51 @@
       </div>
     </div>
 
-    {# Start Date #}
+    {# Conflict notice: the issue starts before a predecessor ends. "Fix dates"
+       opens the reschedule preview with the smallest move (pages/_reschedule_preview.html). #}
+    {% if schedule_conflicts %}
+    <div class="sp-schedule-conflict" data-testid="schedule-conflict">
+      <svg class="sp-schedule-conflict-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+      <div class="sp-schedule-conflict-text">
+        {% for c in schedule_conflicts %}
+        <p>{% set key = c.predecessor %}{% set days = c.days_short %}{% trans count=days %}Starts before {{ key }} ends, {{ count }} day short{% pluralize %}Starts before {{ key }} ends, {{ count }} days short{% endtrans %}</p>
+        {% endfor %}
+        {% if schedule_fix %}
+        <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="schedule-fix"
+                data-sp-reschedule='{{ {"changes": [schedule_fix]} | tojson }}'>{{ _('Fix dates') }}</button>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    {# Dates: once a date is typed (Enter, or leaving the field for anything but the
+       other date) the reschedule preview decides first whether other issues would
+       move (issueSidebar.commitDates); without edit_issues they are shown as text. #}
+    {% set date_label = 'label' if can_edit_issue else 'span' %}
     <div>
-      <label style="{{ lbl }}">{% trans %}Start Date{% endtrans %}</label>
-      <input type="date" value="{{ issue.start_date.strftime('%Y-%m-%d') if issue.start_date else '' }}"
+      <{{ date_label }} style="{{ lbl }}" {% if can_edit_issue %} for="sp-issue-start-date"{% endif %}>{% trans %}Start Date{% endtrans %}</{{ date_label }}>
+      {% if can_edit_issue %}
+      <input type="date" id="sp-issue-start-date" data-testid="issue-start-date" x-ref="startDate" data-sp-date-field
+             value="{{ issue.start_date.strftime('%Y-%m-%d') if issue.start_date else '' }}"
              style="{{ sel }}"
-             @change="onInputChange('start_date', $event)">
+             @blur="commitDates($event)" @keydown.enter="commitDates($event)">
+      {% else %}
+      <span style="font-size: var(--sp-font-size-sm);" data-testid="issue-start-date-text">{{ issue.start_date | localdate if issue.start_date else '—' }}</span>
+      {% endif %}
     </div>
 
-    {# Due Date #}
     <div>
-      <label style="{{ lbl }}">{% trans %}Due Date{% endtrans %}</label>
-      <input type="date" value="{{ issue.due_date.strftime('%Y-%m-%d') if issue.due_date else '' }}"
+      <{{ date_label }} style="{{ lbl }}" {% if can_edit_issue %} for="sp-issue-due-date"{% endif %}>{% trans %}Due Date{% endtrans %}</{{ date_label }}>
+      {% if can_edit_issue %}
+      <input type="date" id="sp-issue-due-date" data-testid="issue-due-date" x-ref="dueDate" data-sp-date-field
+             value="{{ issue.due_date.strftime('%Y-%m-%d') if issue.due_date else '' }}"
              style="{{ sel }}"
-             @change="onInputChange('due_date', $event)">
+             @blur="commitDates($event)" @keydown.enter="commitDates($event)">
+      <p class="sp-visually-hidden" role="status" x-ref="dateLive" data-testid="issue-date-live"
+         data-reverted="{{ _('The dates were not changed.') }}"></p>
+      {% else %}
+      <span style="font-size: var(--sp-font-size-sm);" data-testid="issue-due-date-text">{{ issue.due_date | localdate if issue.due_date else '—' }}</span>
+      {% endif %}
     </div>
 
     {# Estimates: hours and minutes, saved together like the other fields #}
@@ -276,10 +307,10 @@
       {% set m = (((value - (value | int)) * 60) | round | int) if value is not none else '' %}
       <div style="display:flex;gap:var(--sp-space-xs);align-items:stretch;">
         <input type="number" min="0" step="1" x-ref="{{ ref }}H" value="{{ h }}" placeholder="0" aria-label="{{ label }} ({% trans %}hours{% endtrans %})"
-               style="width:50px;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);font-family:var(--sp-font-mono);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
+               style="width:50px;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);font-family:var(--sp-font-mono);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
         <span style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);align-self:center;">h</span>
         <input type="number" min="0" max="59" step="1" x-ref="{{ ref }}M" value="{{ m }}" placeholder="0" aria-label="{{ label }} ({% trans %}minutes{% endtrans %})"
-               style="width:50px;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);font-family:var(--sp-font-mono);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
+               style="width:50px;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);font-family:var(--sp-font-mono);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
         <span style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);align-self:center;">m</span>
         <button style="padding:0 var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-xs);background:var(--sp-bg-surface);color:var(--sp-text-secondary);cursor:pointer;"
                 data-field="{{ field }}" data-ref="{{ ref }}" @click="saveHours($event)">{% trans %}Save{% endtrans %}</button>
@@ -337,7 +368,7 @@
         {% for rel in relations %}
         <div style="display:flex;align-items:baseline;gap:var(--sp-space-sm);font-size:var(--sp-font-size-sm);">
           <span style="color:var(--sp-text-muted);min-width:60px;">{{ rel.relation_type | replace('_', ' ') }}</span>
-          <a href="{{ base }}/issue/{{ rel.issue_to_key }}/" style="font-weight:600;color:var(--sp-accent);">{{ rel.issue_to_key }}</a>
+          <a href="{{ base }}/issue/{{ rel.issue_to_key }}/" style="font-weight:600;color: var(--sp-text-accent);">{{ rel.issue_to_key }}</a>
           {% if rel.issue_to_subject is defined and rel.issue_to_subject %}
           <span style="color:var(--sp-text-secondary);">{{ rel.issue_to_subject }}</span>
           {% endif %}
@@ -348,6 +379,9 @@
     {% endif %}
   </div>
 </div>
+
+{# Decisions tied to the issue (hidden when there are none). #}
+{% include "pages/decisions/_item_block.html" %}
 
 {# Card: Copy branch name. The server builds the name from the project's
    format; the button copies it, and selects it where the clipboard is not

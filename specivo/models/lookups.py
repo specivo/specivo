@@ -6,7 +6,6 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     ForeignKey,
-    Index,
     Integer,
     String,
     Text,
@@ -107,7 +106,7 @@ class Tracker(Base):
     # Example: ["due_date", "estimated_hours"]  # noqa: ERA001
     disabled_core_fields: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
 
-    # New issues of this type start private; see IssueService.resolve_is_private
+    # New issues of this type start private; see issue_privacy.resolve
     private_by_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
     def __repr__(self) -> str:
@@ -148,10 +147,7 @@ class IssueCategory(Base):
 
     __tablename__ = "issue_categories"
 
-    __table_args__ = (
-        UniqueConstraint("project_id", "name", name="uq_issue_categories_project_name"),
-        Index("ix_issue_categories_project_id", "project_id"),
-    )
+    __table_args__ = (UniqueConstraint("project_id", "name", name="uq_issue_categories_project_name"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 

@@ -18,6 +18,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
+from specivo.models.member import Member
 from specivo.models.project import Project
 from specivo.models.user import User
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -365,6 +366,9 @@ async def test_filter_assigned_to_me(
     open_status: IssueStatus,
     normal_priority: IssuePriority,
 ) -> None:
+    # Issues are assigned only to members of their project.
+    db_session.add_all([Member(user_id=u.id, project_id=project.id) for u in (admin_user, other_user)])
+    await db_session.commit()
     await _create_issue(
         client,
         admin_token,

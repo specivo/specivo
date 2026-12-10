@@ -22,13 +22,15 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.mcp import server
+from specivo.mcp import app as mcp_app
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.docs import generate_setup_guide
+from specivo.mcp.register.ai_spend import specivo_ai_spend_budgets
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.services.test_ai_spend_billing_reports import Billing, build_billing
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
@@ -42,7 +44,7 @@ def use_test_session(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) 
     async def _session():
         yield db_session
 
-    monkeypatch.setattr(server, "get_session_factory", lambda: _session)
+    monkeypatch.setattr(mcp_app, "get_session_factory", lambda: _session)
     token = mcp_raw_key_var.set(None)
     with patch("specivo.services.ai_spend_budget_service.utcnow", return_value=datetime(2026, 3, 31, tzinfo=UTC)):
         yield
@@ -77,7 +79,7 @@ async def keys(db_session: AsyncSession, b: Billing) -> dict[str, str]:
 
 async def _call(keys: dict[str, str], who: str, op: str, **kw: Any) -> str:
     mcp_raw_key_var.set(keys[who])
-    return await server.specivo_ai_spend_budgets(op=op, **kw)
+    return await specivo_ai_spend_budgets(op=op, **kw)
 
 
 def _id(text: str) -> int:
@@ -124,7 +126,7 @@ async def test_a_person_manages_the_budget_of_their_own_account(
     assert removed.startswith("Removed #")
 
     rows = await db_session.execute(
-        select(SecurityAuditLog)
+        only_own_audit_rows(select(SecurityAuditLog))
         .where(SecurityAuditLog.event_type == AuditEvent.AI_SPEND_BUDGETS_CHANGED.value)
         .order_by(SecurityAuditLog.created_at, SecurityAuditLog.id)
     )

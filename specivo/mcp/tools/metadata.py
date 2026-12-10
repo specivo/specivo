@@ -12,9 +12,22 @@ from specivo.core.exceptions import (
     ValidationError,
 )
 from specivo.mcp.tools._common import _get_project, _log_tool, _require_permission
+from specivo.mcp.untrusted import content_block, content_text, one_line, one_line_strings
 from specivo.models.user import User
+from specivo.services import agent_write_guard
 from specivo.services.computed_metadata_service import load_project_settings, merge_computed
+from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent
+
+
+def _field_line(name: str, field: dict[str, Any]) -> str:
+    """One schema field on one line: name, title, type, description and allowed values, as people wrote them."""
+    label = field.get("title")
+    title = f' "{one_line(label)}"' if isinstance(label, str) and label else ""
+    enum = field.get("enum")
+    values = f"  values: {one_line_strings(enum)}" if enum else ""
+    kind = one_line(str(field.get("type", "any")))
+    return f"{one_line(name)}{title}: {kind}  {one_line(str(field.get('description') or ''))}{values}".rstrip()
 
 
 async def _list_metadata_schemas(
@@ -43,16 +56,9 @@ async def _list_metadata_schemas(
     for s in schemas:
         scope = f"tracker_id={s.tracker_id}" if s.tracker_id else "all trackers"
         preset = f"  (preset: {s.preset_slug})" if s.preset_slug else ""
-        lines.append(f"  id={s.id}  [{s.content_type}] {s.name} ({scope}){preset}")
-        props = s.schema_definition.get("properties", {})
-        for field_name, field_def in props.items():
-            ftype = field_def.get("type", "any")
-            desc = field_def.get("description", "")
-            enum = field_def.get("enum")
-            extra = f"  values: {enum}" if enum else ""
-            label = field_def.get("title")
-            title = f' "{label}"' if isinstance(label, str) and label else ""
-            lines.append(f"    {field_name}{title}: {ftype}  {desc}{extra}")
+        lines.append(f"  id={s.id}  [{s.content_type}] {one_line(s.name)} ({scope}){preset}")
+        fields = [_field_line(name, field) for name, field in s.schema_definition.get("properties", {}).items()]
+        lines.extend(content_block(fields, "metadata schema fields"))
         lines.append("")
 
     return "\n".join(lines)
@@ -87,7 +93,8 @@ async def _create_metadata_schema(
     from specivo.services.metadata_schema_service import MetadataSchemaService
 
     project = await _get_project(session, user, project_key)
-    await _require_permission(session, user, project.id, "manage_project")
+    await _require_permission(session, user, project.id, Permission.MANAGE_PROJECT)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_PROJECT, project.id)
 
     payload = MetadataSchemaCreate(
         name=name,
@@ -112,7 +119,7 @@ async def _create_metadata_schema(
         project_id=project.id,
     )
     return (
-        f"Created metadata schema id={created.id} name='{created.name}' "
+        f"Created metadata schema id={created.id} name='{one_line(created.name)}' "
         f"content_type={created.content_type} tracker_id={created.tracker_id} "
         f"in project {project.key}."
     )
@@ -141,7 +148,8 @@ async def _update_metadata_schema(
     from specivo.services.metadata_schema_service import MetadataSchemaService
 
     project = await _get_project(session, user, project_key)
-    await _require_permission(session, user, project.id, "manage_project")
+    await _require_permission(session, user, project.id, Permission.MANAGE_PROJECT)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_PROJECT, project.id)
 
     svc = MetadataSchemaService()
     existing = await svc.get_by_id(session, schema_id, project.id)
@@ -176,7 +184,7 @@ async def _update_metadata_schema(
         project_id=project.id,
     )
     return (
-        f"Updated metadata schema id={updated.id} name='{updated.name}' "
+        f"Updated metadata schema id={updated.id} name='{one_line(updated.name)}' "
         f"in project {project.key}. Changed: {', '.join(changed_fields)}."
     )
 
@@ -199,7 +207,8 @@ async def _delete_metadata_schema(
     from specivo.services.metadata_schema_service import MetadataSchemaService
 
     project = await _get_project(session, user, project_key)
-    await _require_permission(session, user, project.id, "manage_project")
+    await _require_permission(session, user, project.id, Permission.MANAGE_PROJECT)
+    await agent_write_guard.project_setup_write(session, user, Permission.MANAGE_PROJECT, project.id)
 
     svc = MetadataSchemaService()
     existing = await svc.get_by_id(session, schema_id, project.id)
@@ -219,7 +228,7 @@ async def _delete_metadata_schema(
         },
         project_id=project.id,
     )
-    return f"Deleted metadata schema id={schema_id} name='{schema_name}' from project {project.key}."
+    return f"Deleted metadata schema id={schema_id} name='{one_line(schema_name)}' from project {project.key}."
 
 
 # ---------------------------------------------------------------------------
@@ -340,7 +349,8 @@ async def _metadata(  # noqa: C901, PLR0912, PLR0915
         if key not in metadata:
             return "(not set)"
         try:
-            return json.dumps(metadata[key], default=str, ensure_ascii=False)
+            # The stored JSON value, as written: content (specivo.mcp.untrusted).
+            return content_text(json.dumps(metadata[key], default=str, ensure_ascii=False), "metadata value")
         except TypeError:
             raise ValidationError(f"value at key '{key}' is not JSON-serializable", field="key") from None
 

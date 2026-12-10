@@ -8,11 +8,15 @@ current permissions:
   (``IssueService.visible_issues_clause``). A row whose issue the reader can
   no longer see renders as "An item you can no longer access": no project,
   subject, link, excerpt, actors or changes;
+* for a ``meeting`` row, the meeting, only when the reader may open it now
+  (``meeting_visibility.visible_meetings_clause``), with the same fallback;
+  its changes are field names only;
 * the journal, with the private note rule (``view_private_notes`` in the
   project, or the reader wrote it); an unreadable journal gives no excerpt
   and no anchor;
-* actors, only those the reader may list (``visible_users_clause``); anyone
-  else is "Someone", without an id;
+* actors, only those the reader may list (``visible_users_clause``); on a
+  ``meeting`` row read by an agent, only those its person may list too
+  (``meeting_visibility``, rule 5); anyone else is "Someone", without an id;
 * field names and values through :mod:`specivo.services.activity_lookups`, as
   the issue history names them.
 
@@ -40,6 +44,7 @@ from specivo.core import notification_templates as tpl
 from specivo.core.i18n import get_locale
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
+from specivo.models.meeting import Meeting
 from specivo.models.notification import Notification, NotificationKind, NotificationReason
 from specivo.models.project import Project
 from specivo.models.user import User
@@ -185,6 +190,16 @@ def _combined_changes(data: dict[str, Any]) -> list[tuple[str, str | None, str |
     return [(name, values[name][0], values[name][1]) for name in order]
 
 
+def _cascade_title(row: Notification, view: NotificationView) -> str | None:
+    """The title of a row standing alone for a batched scheduling cascade: "... rescheduled this and N others"."""
+    events = (row.data or {}).get("events") or []
+    count = events[-1].get("cascade_issues") if row.event_count == 1 and events else None
+    if not isinstance(count, int) or count < 2:
+        return None
+    actor = view.actors[0].name if view.actors else str(tpl.SOMEONE)
+    return tpl.RESCHEDULED_WITH_OTHERS.format(actor=actor, count=count - 1)
+
+
 def _actor_ids(row: Notification) -> list[int]:
     ids = [int(i) for i in (row.data or {}).get("actor_ids") or [] if i is not None]
     if not ids and row.actor_id is not None:
@@ -199,12 +214,14 @@ class NotificationRenderer:
         if not rows:
             return []
         issues = await self._visible_issues(session, reader, {r.issue_id for r in rows if r.issue_id is not None})
-        accessible = [r for r in rows if r.issue_id is None or r.issue_id in issues]
+        meetings = await _visible_meetings(session, reader, rows)
+        accessible = [r for r in rows if _subject_visible(r, issues, meetings)]
         journals = await self._readable_journals(session, reader, accessible, issues)
-        actors = await self._actors(session, reader, {i for r in accessible for i in _actor_ids(r)})
+        actors = await self._row_actors(session, reader, accessible)
         changes = {r.id: _combined_changes(r.data or {}) for r in accessible}
         names = await self._lookups(session, reader, accessible, changes)
-        return [self._view(r, issues, journals, actors, changes.get(r.id, []), names) for r in rows]
+        views = [self._view(r, issues, journals, actors.get(r.id, {}), changes.get(r.id, []), names) for r in rows]
+        return _with_meetings(views, rows, meetings)
 
     # ------------------------------------------------------------------
     # Batch loads
@@ -247,14 +264,31 @@ class NotificationRenderer:
             jid: j for jid, j in found.items() if not j.is_private or j.user_id == reader.id or j.project_id in allowed
         }
 
-    async def _actors(self, session: AsyncSession, reader: User, ids: set[int]) -> dict[int, ActorView]:
-        """The actors the reader may list, by id; anyone missing renders as "Someone"."""
+    async def _row_actors(
+        self, session: AsyncSession, reader: User, rows: Sequence[Notification]
+    ) -> dict[int, dict[int, ActorView]]:
+        """The actors each of *rows* may name, by row id.
+
+        A ``meeting`` row names only actors the reader and an agent's person
+        may both list (:func:`_meeting_viewers`); any other row, those the
+        reader may list.
+        """
+        ids: dict[bool, set[int]] = {True: set(), False: set()}
+        for row in rows:
+            ids[row.meeting_id is not None].update(_actor_ids(row))
+        plain = await self._actors(session, [reader], ids[False])
+        bound = await self._actors(session, await _meeting_viewers(session, reader), ids[True])
+        return {row.id: bound if row.meeting_id is not None else plain for row in rows}
+
+    async def _actors(self, session: AsyncSession, viewers: Sequence[User], ids: set[int]) -> dict[int, ActorView]:
+        """The actors every one of *viewers* may list, by id; anyone missing renders as "Someone"."""
         if not ids:
             return {}
         stmt = select(User.id, User.display_name, User.login, User.is_service_account).where(User.id.in_(ids))
-        visible = await visible_users_clause(session, reader)
-        if visible is not None:
-            stmt = stmt.where(visible)
+        for viewer in viewers:
+            visible = await visible_users_clause(session, viewer)
+            if visible is not None:
+                stmt = stmt.where(visible)
         out: dict[int, ActorView] = {}
         for row in (await session.execute(stmt)).all():
             automation = str(row.login).startswith("$")
@@ -340,7 +374,7 @@ class NotificationRenderer:
         view.actors = [actors.get(i) or ActorView(None, str(tpl.SOMEONE)) for i in ids]
         view.actor_count = len(ids)
         view.changes = self._changes(changes, names)
-        view.title = self._title(row, view)
+        view.title = self._row_title(row, view)
         return view
 
     def _changes(self, changes: list[tuple[str, str | None, str | None]], names: ActivityLookups) -> list[ChangeView]:
@@ -356,6 +390,9 @@ class NotificationRenderer:
                 old_shown, new_shown = old, new
             out.append(ChangeView(name, _field_label(name), old_shown, new_shown))
         return out
+
+    def _row_title(self, row: Notification, view: NotificationView) -> str:
+        return _cascade_title(row, view) or self._title(row, view)
 
     def _title(self, row: Notification, view: NotificationView) -> str:
         visible = [a.name for a in view.actors if a.id is not None]
@@ -373,6 +410,95 @@ class NotificationRenderer:
                 return tpl.STATUS_CHANGE_SINGLE_UNNAMED.format(actor=actor)
             return tpl.STATUS_CHANGE_SINGLE.format(actor=actor, status=status)
         return tpl.SINGLE.get(row.kind, tpl.ISSUE_CHANGE_SINGLE).format(actor=actor)
+
+
+async def _meeting_viewers(session: AsyncSession, reader: User) -> list[User]:
+    """Who must be able to list an actor named on a ``meeting`` row: the reader, and an agent's person.
+
+    Every meeting read of an agent is bound by the person it acts for, names
+    included (``meeting_visibility``, rule 5; ``meeting_participants.people_out``).
+    """
+    from specivo.services.nameable_users import viewers
+
+    return await viewers(session, reader)
+
+
+async def _visible_meetings(
+    session: AsyncSession, reader: User, rows: Sequence[Notification]
+) -> dict[int, tuple[Meeting, Project]]:
+    """The meetings of the ``meeting`` rows of *rows* the reader may open now, with their projects."""
+    meeting_ids = {r.meeting_id for r in rows if r.meeting_id is not None}
+    if not meeting_ids:
+        return {}
+    from specivo.services.meeting_visibility import visible_meetings_clause
+
+    stmt = (
+        select(Meeting, Project)
+        .join(Project, Project.id == Meeting.project_id)
+        .where(Meeting.id.in_(meeting_ids), await visible_meetings_clause(session, reader))
+    )
+    return {meeting.id: (meeting, project) for meeting, project in (await session.execute(stmt)).all()}
+
+
+def _with_meetings(
+    views: list[NotificationView], rows: Sequence[Notification], meetings: dict[int, tuple[Meeting, Project]]
+) -> list[NotificationView]:
+    """*views* with each ``meeting`` row's view completed (or made inaccessible) from *meetings*."""
+    return [_meeting_view(v, r, meetings) if r.meeting_id is not None else v for v, r in zip(views, rows, strict=True)]
+
+
+def _meeting_view(
+    view: NotificationView,
+    row: Notification,
+    meetings: dict[int, tuple[Meeting, Project]],
+) -> NotificationView:
+    """*view* (built without an issue) completed for a ``meeting`` row, or left inaccessible."""
+    found = meetings.get(row.meeting_id or 0)
+    if found is None:
+        view.accessible = False
+        view.actors, view.actor_count, view.changes = [], 0, []
+        view.title = str(tpl.INACCESSIBLE_TITLE)
+        return view
+    meeting, project = found
+    from specivo.services.entity_link_types import meeting_ref
+
+    view.accessible = True
+    view.project = ProjectView(project.key, project.name)
+    view.subject = SubjectView(
+        ref=meeting_ref(project.key, meeting.number),
+        title=meeting.title,
+        url=f"/projects/{quote(project.key, safe='')}/meetings/{meeting.number}/",
+        type="meeting",
+    )
+    fields = [name for name, _old, _new in _combined_changes(row.data or {})]
+    view.changes = [ChangeView(name, _meeting_field_label(name)) for name in fields]
+    view.title = _meeting_title(row, view, bool(fields))
+    return view
+
+
+def _meeting_title(row: Notification, view: NotificationView, changed: bool) -> str:
+    """ "Lee added you to a meeting", "Lee updated a meeting", or "3 meeting updates by Lee and Kim"."""
+    if row.event_count > 1:
+        visible = [a.name for a in view.actors if a.id is not None]
+        hidden = sum(1 for a in view.actors if a.id is None)
+        return tpl.MEETING_GROUPED.format(count=row.event_count, actors=join_names(visible, hidden))
+    actor = view.actors[0].name if view.actors else str(tpl.SOMEONE)
+    single = tpl.MEETING_CHANGED_SINGLE if changed else tpl.MEETING_ADDED_SINGLE
+    return single.format(actor=actor)
+
+
+def _subject_visible(
+    row: Notification, issues: dict[int, tuple[Issue, Project]], meetings: dict[int, tuple[Meeting, Project]]
+) -> bool:
+    """Whether the reader may open what *row* is about (a row about nothing, a system one, always)."""
+    if row.issue_id is not None:
+        return row.issue_id in issues
+    return row.meeting_id is None or row.meeting_id in meetings
+
+
+def _meeting_field_label(name: str) -> str:
+    label = tpl.MEETING_FIELD_LABELS.get(name)
+    return str(label) if label is not None else humanise(name)
 
 
 async def render_notifications(

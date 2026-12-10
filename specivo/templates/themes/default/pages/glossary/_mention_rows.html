@@ -1,0 +1,33 @@
+{# One page of a group of mentions, and "Show more" while more remain (it swaps itself for the next page). #}
+{% set page_url = glossary_path ~ concept.id ~ "/" %}
+{% for row in group.rows %}
+{% set m = row.mention %}
+<li class="sp-glossary-mention" data-testid="glossary-mention" data-edge="{{ row.edge }}">
+  <div class="sp-glossary-mention-head">
+    <a class="sp-glossary-mention-link" href="{{ m.source.url | prefixed }}" data-testid="glossary-mention-link"{% if group.page > 1 and loop.first %} autofocus{% endif %}>
+      {% if m.source.type in ("issue", "passage") %}<span class="sp-glossary-mention-ref">{{ m.source.ref }}</span>{% endif %}
+      <span class="sp-glossary-mention-title">{{ m.source.title }}</span>
+    </a>
+  </div>
+  {% if m.passage %}<p class="sp-glossary-excerpt" data-testid="glossary-excerpt">{{ m.passage }}</p>{% endif %}
+  <div class="sp-glossary-mention-foot">
+    {% if row.label %}<span class="sp-glossary-origin" data-testid="glossary-mention-origin">{{ row.label }}</span>{% endif %}
+    {% if m.match_count > 1 %}<span class="sp-glossary-times">{% trans count=m.match_count %}%(count)s time{% pluralize %}%(count)s times{% endtrans %}</span>{% endif %}
+    {% if row.can_reject %}
+    <form class="sp-glossary-reject" hx-post="{{ base }}{{ page_url }}mentions/reject/" hx-target="closest .sp-glossary-mentions" hx-swap="outerHTML">
+      <input type="hidden" name="edge" value="{{ row.edge }}">
+      <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="glossary-mention-reject"
+              aria-label="{% trans title=m.source.title %}Reject the mention in “%(title)s”{% endtrans %}">{% trans %}Reject{% endtrans %}</button>
+    </form>
+    {% endif %}
+  </div>
+</li>
+{% endfor %}
+{% if group.has_more %}
+<li class="sp-glossary-more-row">
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="glossary-mentions-more"
+          hx-get="{{ base }}{{ page_url }}mentions/?source={{ group.source_type }}&amp;page={{ group.page + 1 }}" hx-target="closest li" hx-swap="outerHTML">
+    {% trans %}Show more{% endtrans %}
+  </button>
+</li>
+{% endif %}

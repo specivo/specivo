@@ -21,13 +21,16 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.mcp import server
+from specivo.mcp import app as mcp_app
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.docs import generate_setup_guide
+from specivo.mcp.register.ai_spend import specivo_ai_reimbursement_claims
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
+from specivo.testing.untrusted import block_lines
 from tests.services.test_ai_spend_billing_reports import Billing, build_billing
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
@@ -41,7 +44,7 @@ def use_test_session(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) 
     async def _session():
         yield db_session
 
-    monkeypatch.setattr(server, "get_session_factory", lambda: _session)
+    monkeypatch.setattr(mcp_app, "get_session_factory", lambda: _session)
     token = mcp_raw_key_var.set(None)
     with patch("specivo.tasks.notifications.send_notification_email.delay"):
         yield
@@ -76,7 +79,7 @@ async def keys(db_session: AsyncSession, b: Billing) -> dict[str, str]:
 
 async def _call(keys: dict[str, str], who: str, op: str, **kw: Any) -> str:
     mcp_raw_key_var.set(keys[who])
-    return await server.specivo_ai_reimbursement_claims(op=op, **kw)
+    return await specivo_ai_reimbursement_claims(op=op, **kw)
 
 
 async def _refused(keys: dict[str, str], who: str, op: str, **kw: Any) -> str:
@@ -87,7 +90,9 @@ async def _refused(keys: dict[str, str], who: str, op: str, **kw: Any) -> str:
 
 async def _audit(db: AsyncSession, event: AuditEvent) -> list[SecurityAuditLog]:
     rows = await db.execute(
-        select(SecurityAuditLog).where(SecurityAuditLog.event_type == event.value).order_by(SecurityAuditLog.id)
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(SecurityAuditLog.event_type == event.value)
+        .order_by(SecurityAuditLog.id)
     )
     return list(rows.scalars().all())
 
@@ -137,7 +142,7 @@ async def test_reject_withdraw_delete_and_refusals(b: Billing, keys: dict[str, s
     assert "draft again" in await _call(keys, "alice", "withdraw", claim_id=cid)
     await _call(keys, "alice", "submit", claim_id=cid)
     assert "Rejected" in await _call(keys, "admin", "reject", claim_id=cid, reason="Ask again")
-    assert "Reason: Ask again" in await _call(keys, "alice", "get", claim_id=cid)
+    assert block_lines(await _call(keys, "alice", "get", claim_id=cid), "decision reason") == ["Ask again"]
     assert f"Deleted claim #{cid}" in await _call(keys, "alice", "delete", claim_id=cid)
 
     assert "Invalid op" in await _refused(keys, "alice", "frobnicate")

@@ -31,7 +31,9 @@ For one event:
 2. the actor is dropped;
 3. only users who can see the issue now are kept
    (``IssueService.users_who_can_view``); for a private note only those who
-   may read private notes in the project, or wrote it;
+   may read private notes in the project, or wrote it. Administrators pass
+   both by the rule for stored accounts: an administrator agent whose person
+   is not an administrator counts with its own roles;
 4. one row per user: the strongest reason wins (:data:`REASON_RANK`), then
    the kind (``assignment`` over a field change for a new assignee);
 5. preferences (:mod:`specivo.services.notification_preferences`): project
@@ -60,8 +62,9 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Iterable, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -93,7 +96,7 @@ from specivo.realtime.events import LiveEvent, user_topic
 from specivo.realtime.publisher import publish
 from specivo.services import notification_email
 from specivo.services.notification_email import EMAIL_ONLY_KEY
-from specivo.services.notification_preferences import agent_activity, email_delay, resolve_channels
+from specivo.services.notification_preferences import Channels, agent_activity, email_delay, resolve_channels
 from specivo.services.notification_store import UPSERT_MERGED_DATA, lock_user_groups
 
 if TYPE_CHECKING:
@@ -110,11 +113,15 @@ REASON_RANK: dict[str, int] = {
             NotificationReason.REPLY,
             NotificationReason.ASSIGNED,
             NotificationReason.AUTHOR,
+            NotificationReason.PARTICIPANT,
             NotificationReason.WATCHING,
         )
     )
 }
 _KIND_RANK: dict[str, int] = {kind: rank for rank, kind in enumerate(KINDS)}
+
+#: ``session.info`` key of the open :func:`batched` block: the update events it holds back.
+_BATCH_KEY = "notification_writer_batch"
 
 _ATTR = "attr"
 _STATUS = "status_id"
@@ -142,17 +149,21 @@ class RowSpec:
     kind: str
     reason: str
     project_id: int
-    issue_id: int
+    issue_id: int | None
     journal_id: int | None
     actor_id: int | None
     at: datetime
     changes: list[dict[str, Any]] = field(default_factory=list)
     email_due_at: datetime | None = None
     done: bool = False
+    #: Updates of a batch (:func:`batched`) this row stands for, when more than one.
+    cascade_issues: int | None = None
+    #: The meeting of a ``meeting`` row (``issue_id`` is then None).
+    meeting_id: int | None = None
 
     @property
     def group_key(self) -> str:
-        return group_key(self.kind, self.issue_id)
+        return group_key(self.kind, self.issue_id, self.meeting_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,8 +231,12 @@ async def write_for_event(session: AsyncSession, event: IssueEvent) -> None:
     """
     if event.kind not in ("created", "updated", "commented"):
         return
+    batch = session.info.get(_BATCH_KEY)
+    if batch is not None and event.kind == "updated":
+        batch.append(event)
+        return
     try:
-        await _write(session, event)
+        await _store(session, await _rows(session, event))
     except DBAPIError:
         raise
     except Exception:  # notifications never fail the change itself
@@ -230,62 +245,138 @@ async def write_for_event(session: AsyncSession, event: IssueEvent) -> None:
         )
 
 
-async def _write(session: AsyncSession, event: IssueEvent) -> None:
+@asynccontextmanager
+async def batched(session: AsyncSession) -> AsyncIterator[None]:
+    """Write one notification per recipient for all issue updates made inside the block.
+
+    For one actor changing many issues at once (a scheduling cascade): each
+    recipient gets the row of the first update they would hear about (the
+    strongest, when another is stronger), and that row's event records in
+    ``cascade_issues`` how many of the updates reached them (only issues they
+    may see count), instead of one row per issue. Comments and new issues are
+    written as usual. Nothing is written when the block raises. Not reentrant:
+    an inner block joins the outer one.
+    """
+    if _BATCH_KEY in session.info:
+        yield
+        return
+    events: list[IssueEvent] = []
+    session.info[_BATCH_KEY] = events
+    try:
+        yield
+    finally:
+        session.info.pop(_BATCH_KEY, None)
+    try:
+        await _store(session, await _summary_rows(session, events))
+    except DBAPIError:
+        raise
+    except Exception:  # notifications never fail the change itself
+        logger.exception("Could not write the notifications of %d batched updates", len(events))
+
+
+async def _summary_rows(session: AsyncSession, events: Sequence[IssueEvent]) -> list[RowSpec]:
+    """One row per recipient over *events*: the strongest of their rows (the first on a tie), with the count."""
+    chosen: dict[int, RowSpec] = {}
+    counts: dict[int, int] = defaultdict(int)
+    for event in events:
+        for row in await _rows(session, event):
+            counts[row.user_id] += 1
+            current = chosen.get(row.user_id)
+            if current is None or _row_rank(row) < _row_rank(current):
+                chosen[row.user_id] = row
+    for user_id, row in chosen.items():
+        if counts[user_id] > 1:
+            row.cascade_issues = counts[user_id]
+    return list(chosen.values())
+
+
+def _row_rank(row: RowSpec) -> tuple[int, int, int]:
+    return REASON_RANK[row.reason], _KIND_RANK[row.kind], 0 if not row.done else 1
+
+
+async def _rows(session: AsyncSession, event: IssueEvent) -> list[RowSpec]:
+    """The rows *event* writes: one per recipient who may see it and wants it on some channel."""
     issue = event.issue
-    actor = event.actor
     candidates = await _candidates(session, event)
-    if actor is not None:
-        candidates.pop(actor.id, None)
-    if not candidates:
-        return
-
-    from specivo.services.issue_service import IssueService
-
-    users = await IssueService().users_who_can_view(session, issue, list(candidates))
-    journal = event.journal
-    if journal is not None and journal.is_private and users:
-        users = await _private_note_readers(session, issue, users, journal.user_id)
+    users = await _recipients(session, event, candidates)
     if not users:
-        return
-
+        return []
     chosen = {user.id: strongest(candidates[user.id]) for user in users}
     channels = await resolve_channels(
         session, issue.project_id, {(uid, category_for(c.kind, c.reason)) for uid, c in chosen.items()}
     )
-
-    now = utcnow()
+    journal, actor = event.journal, event.actor
+    template = RowSpec(
+        user_id=0,
+        kind="",
+        reason="",
+        project_id=issue.project_id,
+        issue_id=issue.id,
+        journal_id=journal.id if journal is not None else None,
+        actor_id=actor.id if actor is not None else None,
+        at=utcnow(),
+        changes=[change_entry(key, old, new) for key, old, new in _attr_changes(event)],
+    )
     automation = is_automation(actor)
-    changes = [change_entry(key, old, new) for key, old, new in _attr_changes(event)]
-    journal_id = journal.id if journal is not None else None
-    actor_id = actor.id if actor is not None else None
-    rows: list[RowSpec] = []
-    for user in users:
-        candidate = chosen[user.id]
-        category = category_for(candidate.kind, candidate.reason)
-        if automation and not agent_filter_allows(user, category):
-            continue
-        in_app, email = channels[(user.id, category)]
-        email = email and can_be_mailed(user)
-        if not in_app and not email:
-            continue
-        email_due_at = None
-        if email:
-            email_due_at = now if category == NotificationCategory.DIRECT else now + email_delay(user)
-        rows.append(
-            RowSpec(
-                user_id=user.id,
-                kind=candidate.kind,
-                reason=candidate.reason,
-                project_id=issue.project_id,
-                issue_id=issue.id,
-                journal_id=journal_id,
-                actor_id=actor_id,
-                at=now,
-                changes=changes,
-                email_due_at=email_due_at,
-                done=not in_app,
-            )
-        )
+    rows = [_row_for(template, user, chosen[user.id], channels, automation) for user in users]
+    return [row for row in rows if row is not None]
+
+
+async def _recipients(session: AsyncSession, event: IssueEvent, candidates: dict[int, list[Candidate]]) -> list[User]:
+    """The candidates other than the actor who may see the issue (and the note, for a private one)."""
+    if event.actor is not None:
+        candidates.pop(event.actor.id, None)
+    if not candidates:
+        return []
+
+    from specivo.services.issue_service import IssueService
+
+    users = await IssueService().users_who_can_view(session, event.issue, list(candidates))
+    journal = event.journal
+    if journal is not None and journal.is_private and users:
+        users = await _private_note_readers(session, event.issue, users, journal.user_id)
+    return users
+
+
+def _row_for(
+    template: RowSpec,
+    user: User,
+    candidate: Candidate,
+    channels: dict[tuple[int, str], Channels],
+    automation: bool,
+) -> RowSpec | None:
+    """*user*'s row for the event of *template*, or None when their preferences want it on no channel."""
+    category = category_for(candidate.kind, candidate.reason)
+    if automation and not agent_filter_allows(user, category):
+        return None
+    in_app, email = channels[(user.id, category)]
+    email = email and can_be_mailed(user)
+    if not in_app and not email:
+        return None
+    now = template.at
+    email_due_at = None
+    if email:
+        email_due_at = now if category == NotificationCategory.DIRECT else now + email_delay(user)
+    return replace(
+        template,
+        user_id=user.id,
+        kind=candidate.kind,
+        reason=candidate.reason,
+        email_due_at=email_due_at,
+        done=not in_app,
+    )
+
+
+async def store(session: AsyncSession, rows: Sequence[RowSpec]) -> None:
+    """Write *rows* built outside the issue rules (meeting notifications), exactly as an event's rows are."""
+    await _store(session, rows)
+
+
+async def _store(session: AsyncSession, rows: Sequence[RowSpec]) -> None:
+    """Write *rows*, announce them on each recipient's topic and hand the mail that is due now."""
+    if not rows:
+        return
+    now = max(row.at for row in rows)
     written = await upsert_rows(session, rows)
     for row in written:
         publish(
@@ -417,42 +508,60 @@ async def _private_note_readers(
 
     *View private notes* through a membership role (direct or through a
     group), else on a public project the Non member and anonymous roles;
-    admins hold every permission. A constant number of queries.
+    administrators hold every permission, by the rule for stored accounts
+    (``acting_principal.admin_account_ids``: an administrator agent of a
+    person who is not an administrator counts with its roles only). A
+    constant number of queries.
     """
-    from specivo.models.user_group import UserGroupMember
-    from specivo.services.permission_service import Permission, anonymous_role, get_non_member_role, role_grants
+    from specivo.services.acting_principal import admin_account_ids
 
-    to_check = [u.id for u in users if not u.is_admin and u.id != note_author_id]
+    admins = await admin_account_ids(session, [u.id for u in users if u.is_admin and u.id != note_author_id])
+    to_check = [u.id for u in users if u.id not in admins and u.id != note_author_id]
+    granted = await _private_note_grants(session, issue, to_check) if to_check else set()
+    return [u for u in users if u.id in admins or u.id == note_author_id or u.id in granted]
+
+
+async def _private_note_grants(session: AsyncSession, issue: Issue, user_ids: list[int]) -> set[int]:
+    """The ids among *user_ids* whose roles in *issue*'s project grant *view private notes*."""
+    from specivo.models.user_group import UserGroupMember
+    from specivo.services.permission_service import Permission, role_grants
+
+    direct = select(Member.user_id.label("user_id"), Member.id.label("member_id")).where(
+        Member.project_id == issue.project_id, Member.user_id.in_(user_ids)
+    )
+    via_group = (
+        select(UserGroupMember.user_id, Member.id)
+        .join(Member, Member.group_id == UserGroupMember.group_id)
+        .where(Member.project_id == issue.project_id, UserGroupMember.user_id.in_(user_ids))
+    )
+    principals = union_all(direct, via_group).subquery()
+    rows = await session.execute(
+        select(principals.c.user_id, Role.permissions)
+        .select_from(principals)
+        .outerjoin(MemberRole, MemberRole.member_id == principals.c.member_id)
+        .outerjoin(Role, Role.id == MemberRole.role_id)
+    )
     granted: set[int] = set()
-    if to_check:
-        direct = select(Member.user_id.label("user_id"), Member.id.label("member_id")).where(
-            Member.project_id == issue.project_id, Member.user_id.in_(to_check)
-        )
-        via_group = (
-            select(UserGroupMember.user_id, Member.id)
-            .join(Member, Member.group_id == UserGroupMember.group_id)
-            .where(Member.project_id == issue.project_id, UserGroupMember.user_id.in_(to_check))
-        )
-        principals = union_all(direct, via_group).subquery()
-        rows = await session.execute(
-            select(principals.c.user_id, Role.permissions)
-            .select_from(principals)
-            .outerjoin(MemberRole, MemberRole.member_id == principals.c.member_id)
-            .outerjoin(Role, Role.id == MemberRole.role_id)
-        )
-        members: set[int] = set()
-        for user_id, permissions in rows:
-            members.add(user_id)
-            if permissions is not None and role_grants(permissions, Permission.VIEW_PRIVATE_NOTES):
-                granted.add(user_id)
-        outsiders = [uid for uid in to_check if uid not in members]
-        if outsiders:
-            project = await session.get(Project, issue.project_id)
-            if project is not None and project.is_public:
-                fallback = [await get_non_member_role(session), await anonymous_role(session, project)]
-                if any(role is not None and role.grants(Permission.VIEW_PRIVATE_NOTES) for role in fallback):
-                    granted.update(outsiders)
-    return [u for u in users if u.is_admin or u.id == note_author_id or u.id in granted]
+    members: set[int] = set()
+    for user_id, permissions in rows:
+        members.add(user_id)
+        if permissions is not None and role_grants(permissions, Permission.VIEW_PRIVATE_NOTES):
+            granted.add(user_id)
+    outsiders = [uid for uid in user_ids if uid not in members]
+    if outsiders and await _non_members_read_private_notes(session, issue):
+        granted.update(outsiders)
+    return granted
+
+
+async def _non_members_read_private_notes(session: AsyncSession, issue: Issue) -> bool:
+    """Whether, on a public project, the Non member or anonymous role grants *view private notes*."""
+    from specivo.services.permission_service import Permission, anonymous_role, get_non_member_role
+
+    project = await session.get(Project, issue.project_id)
+    if project is None or not project.is_public:
+        return False
+    fallback = [await get_non_member_role(session), await anonymous_role(session, project)]
+    return any(role is not None and role.grants(Permission.VIEW_PRIVATE_NOTES) for role in fallback)
 
 
 # ---------------------------------------------------------------------------
@@ -482,13 +591,20 @@ async def upsert_rows(session: AsyncSession, rows: Sequence[RowSpec]) -> list[Wr
             "reason": row.reason,
             "project_id": row.project_id,
             "issue_id": row.issue_id,
+            "meeting_id": row.meeting_id,
             "journal_id": row.journal_id,
             "actor_id": row.actor_id,
             "group_key": row.group_key,
             "event_count": 1,
             "data": {
                 "events": [
-                    event_entry(journal_id=row.journal_id, actor_id=row.actor_id, at=row.at, changes=row.changes)
+                    event_entry(
+                        journal_id=row.journal_id,
+                        actor_id=row.actor_id,
+                        at=row.at,
+                        changes=row.changes,
+                        cascade_issues=row.cascade_issues,
+                    )
                 ],
                 "actor_ids": [row.actor_id] if row.actor_id is not None else [],
                 **({EMAIL_ONLY_KEY: True} if row.done else {}),

@@ -17,7 +17,12 @@ from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.services.computed_metadata_service import computed_values
 from specivo.services.issue_service import IssueService
-from specivo.services.permission_service import Permission, check_permission
+from specivo.services.permission_service import (
+    Permission,
+    check_module_permission,
+    check_permission,
+    projects_with_module,
+)
 from specivo.services.project_service import ProjectService
 from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import HoursSplit, TimeEntryService
@@ -50,6 +55,21 @@ _time_svc = TimeEntryService()
 _STATUS_LABELS = {1: "active", 5: "closed", 9: "archived"}
 
 
+def _anonymous_modules(project: Project, wiki_on: set[int]) -> dict[str, bool]:
+    """Which of the two readable areas *project* offers an anonymous visitor.
+
+    Read off the row already loaded rather than resolved per project: every
+    project in the anonymous list is public, active and opted in, so its
+    ``anonymous_permissions`` is exactly what the anonymous role grants. A wiki
+    opted in is still hidden while its module is off (*wiki_on* lacks it).
+    """
+    opted_in = project.anonymous_permissions or ()
+    return {
+        "issue_tracking": Permission.VIEW_ISSUES in opted_in,
+        "wiki": Permission.VIEW_WIKI in opted_in and project.id in wiki_on,
+    }
+
+
 @router.get("/projects/", response_class=HTMLResponse)
 async def projects_list(
     request: Request,
@@ -78,6 +98,7 @@ async def projects_list(
     # project opts in to its issues and its wiki being read, not to publishing
     # its team or how much work it is hiding.
     project_stats = {} if anonymous else await _svc.load_project_stats(db, all_project_ids, reader=user)
+    wiki_on = await projects_with_module(db, all_project_ids, "wiki")
 
     by_parent: dict[int | None, list] = {}
     for p in projects:
@@ -85,18 +106,7 @@ async def projects_list(
         open_count = pstats.get("open_count", 0)
         closed_count = pstats.get("closed_count", 0)
         total_issues = open_count + closed_count
-        if anonymous:
-            # Which of the two readable areas this project opted in to, read
-            # off the row already loaded rather than resolved per project:
-            # every project in this list is public, active and opted in, so
-            # the column is exactly what the anonymous role grants.
-            opted_in = p.anonymous_permissions or ()
-            modules = {
-                "issue_tracking": Permission.VIEW_ISSUES in opted_in,
-                "wiki": Permission.VIEW_WIKI in opted_in,
-            }
-        else:
-            modules = pstats.get("modules", {})
+        modules = _anonymous_modules(p, wiki_on) if anonymous else pstats.get("modules", {})
         item = {
             "project": p,
             "status_label": _STATUS_LABELS.get(p.status, "unknown"),
@@ -181,7 +191,7 @@ async def project_detail(
         members: list[dict] = []
         modules = {
             "issue_tracking": await check_permission(user, project.id, Permission.VIEW_ISSUES, db),
-            "wiki": await check_permission(user, project.id, Permission.VIEW_WIKI, db),
+            "wiki": await check_module_permission(db, user, project.id, Permission.VIEW_WIKI),
         }
     else:
         # The overview card shows faces, so its number is people — anyone the
@@ -192,6 +202,7 @@ async def project_detail(
         members = await _svc.list_members(db, project, limit=10)
         modules = await _svc.get_modules(db, project)
     can_view_time_entries = not anonymous and await check_permission(user, project.id, Permission.VIEW_TIME_ENTRIES, db)
+    meetings_nav = await _shows_meetings(db, user, project, modules, anonymous=anonymous)
     show_ai_usage = not anonymous and (
         await check_permission(user, project.id, Permission.VIEW_AI_USAGE, db)
         or await check_permission(user, project.id, Permission.LOG_AI_USAGE, db)
@@ -226,10 +237,20 @@ async def project_detail(
             "modules": modules,
             "can_view_time_entries": can_view_time_entries,
             "show_ai_usage": show_ai_usage,
+            "meetings_nav": meetings_nav,
             "subprojects": subprojects,
             "status_label": _STATUS_LABELS.get(project.status, "unknown"),
         },
     )
+
+
+async def _shows_meetings(
+    db: AsyncSession, user: User, project: Project, modules: dict[str, bool], *, anonymous: bool
+) -> bool:
+    """Whether the sidebar links the project's meetings: a signed-in reader who may view them, the module on."""
+    if anonymous or not modules.get("meetings"):
+        return False
+    return await check_permission(user, project.id, Permission.VIEW_MEETINGS, db)
 
 
 def _version_sort_for(user: User, requested: str | None = None) -> str:
@@ -427,7 +448,7 @@ async def _settings_recurring_and_tags(db: AsyncSession, project: Project, user:
     from specivo.services.recurring_pattern_service import RecurringPatternService
     from specivo.web.pages.recurring import _pattern_summary
 
-    recurring_patterns = await RecurringPatternService().list_for_project(db, project.id)
+    recurring_patterns = await RecurringPatternService().list_for_project(db, project, user)
     can_manage_recurring = user.is_admin or await check_permission(user, project.id, "manage_recurring_tasks", db)
     # Create/edit/delete of tags is gated on manage_project.
     can_manage_tags = user.is_admin or await check_permission(user, project.id, "manage_project", db)
@@ -439,7 +460,7 @@ async def _settings_recurring_and_tags(db: AsyncSession, project: Project, user:
             "issue_count": issue_count,
             "wiki_count": wiki_count,
         }
-        for tag, issue_count, wiki_count in await _tag_svc.list_with_usage(db, project.id)
+        for tag, issue_count, wiki_count in await _tag_svc.list_with_usage(db, project.id, user)
     ]
     return {
         "recurring_patterns_data": [_pattern_summary(p) for p in recurring_patterns],
@@ -531,6 +552,8 @@ async def _settings_instance_switches(db: AsyncSession, project: Project, user: 
     from specivo.services.anonymous_access_service import is_anonymous_access_enabled
     from specivo.services.currency_service import CurrencyService
     from specivo.services.entity_link_nodes import graph_metadata_keys
+    from specivo.services.entity_link_people import people_edge_values
+    from specivo.services.provenance import agent_confirm_allowed
     from specivo.services.similar_issues import (
         SIMILAR_ISSUES_SETTING_KEY,
         instance_setting_enabled,
@@ -556,6 +579,8 @@ async def _settings_instance_switches(db: AsyncSession, project: Project, user: 
         "similar_issues": project_setting_enabled(project.settings),
         "similar_issues_instance": similar_issues_instance,
         "graph_metadata_keys": list(graph_metadata_keys(project.settings)),
+        "ai_agent_confirm": agent_confirm_allowed(project.settings),
+        "graph_people_edges": list(people_edge_values(project.settings)),
         "currency_choices": currency_choices,
         "instance_reporting_currency": await currency_svc.get_instance_reporting_currency(db),
         "ai_usage_payer_default": project_payer_default(project.settings),

@@ -236,3 +236,23 @@ class TestPlaceholderLabelsCannotInjectLinks:
 
         target = _Target(text="Home", project_id=1, project_key="WEB", slug="home")
         assert _format(Placeholder(PlaceholderKind.WIKI, "w1", "the runbook"), target, 1) == "[[Home|the runbook]]"
+
+    def test_a_page_of_another_project_is_a_keyed_wiki_link(self):
+        from specivo.importers.load.placeholder_rewrite import _format, _Target
+
+        target = _Target(text="Home", project_id=1, project_key="WEB", slug="home")
+        assert _format(Placeholder(PlaceholderKind.WIKI, "w1"), target, 2) == "[[WEB:Home]]"
+        assert _format(Placeholder(PlaceholderKind.WIKI, "w1", "the runbook"), target, 2) == (
+            "[[WEB:Home|the runbook]]"
+        )
+
+    def test_a_title_with_a_colon_is_keyed_even_in_its_own_project(self):
+        """``[[Q3: Plans]]`` would go to project Q3's wiki if a project had that key."""
+        from specivo.importers.load.placeholder_rewrite import _format, _Target
+        from specivo.services.markdown_service import render_wiki_markdown
+
+        target = _Target(text="Q3: Plans", project_id=1, project_key="WEB", slug="q3-plans")
+        text = _format(Placeholder(PlaceholderKind.WIKI, "w1"), target, 1)
+        assert text == "[[WEB:Q3: Plans]]"
+        html = str(render_wiki_markdown(text, "WEB", wiki_link_keys={"WEB": "WEB", "Q3": "Q3"}))
+        assert re.findall(r'href="([^"]*)"', html) == ["/projects/WEB/wiki/q3-plans/"]

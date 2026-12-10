@@ -44,6 +44,10 @@ class ChunkingService:
             text += "\n\n" + description
         return [text]
 
+    def chunk_decision(self, title: str, statement: str | None, rationale: str | None) -> list[str]:
+        """Decision -> single chunk: title, statement and rationale, a blank line apart."""
+        return ["\n\n".join(part for part in (title, statement, rationale) if part)]
+
     def chunk_wiki_page(self, title: str, text: str) -> list[str]:  # noqa: PLR0912
         """Wiki page -> split by markdown headings, code-block-aware.
 

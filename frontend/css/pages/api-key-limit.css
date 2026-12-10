@@ -19,7 +19,7 @@
 .sp-key-limit-key { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); font-weight: 600; flex: none; }
 .sp-key-limit-name { color: var(--sp-text-secondary); min-width: 0; overflow-wrap: anywhere; }
 .sp-key-limit-note { font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); padding: 4px var(--sp-space-md); }
-.sp-key-limit-error { color: var(--sp-danger); padding-left: 0; }
+.sp-key-limit-error { color: var(--sp-danger-text); padding-left: 0; }
 .sp-key-limit-summary { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-top: var(--sp-space-xs); overflow-wrap: anywhere; }
 
 .sp-key-limit-cell { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); overflow-wrap: anywhere; }

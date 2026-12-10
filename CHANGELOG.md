@@ -3,6 +3,52 @@
 All notable changes to Specivo are documented here, one line per change.
 Each release also has a blog post with the details.
 
+## [0.18.0] - 2026-12-10
+
+### Added
+- Added meetings: import transcripts (VTT, SRT, WhisperX, plain text, JSON), map speakers to users and external participants, and read the transcript beside the recording
+- Added meeting recordings with range playback, download, a retention period, and duration and codecs read by ffprobe in a new isolated `celery-media` worker
+- Added transcript review with a player bar, verification of passages, an edit history and redaction, with a hard purge of redacted text for administrators
+- Added passage links to issues and wiki pages, issues created from passages, quotes of meetings on issues and pages, and excerpts as citable selections of passages
+- Added meeting series on the recurrence engine, with the next meetings, prepare and cancel, and speaker memory per series
+- Added a decision log with numbering, supersede, deciders and links, recorded from issues, comments, wiki pages and meeting passages
+- Added a curated project glossary beside the extracted concepts, with deterministic term matching in issues, wiki pages and transcripts
+- Added the context pack, a ranked neighbourhood of an issue, page or decision within a token budget (panel on issue and wiki pages, `specivo_context_pack`)
+- Added link provenance (who recorded a link and for whom), typed links added and removed directly (`specivo_link`, Links block), date windows on graph reads, and opt-in people edges with a who-knows query
+- Added knowledge health rules with dismissals over REST and MCP
+- Added cross-project wiki links with `[[KEY:Page]]` and `wiki:KEY/slug` mentions
+- Added calendar pages (agenda, week and month) for My calendar and the project calendar, with issues, meetings, series and overdue and at-risk markers
+- Added personal ICS calendar feeds behind revocable secret-token URLs, managed under My account
+- Added a project timeline drawn with ECharts, with dependencies and markers, and rescheduling by dragging, from the keyboard or with a date form
+- Added date cascades along `precedes` relations, with a reschedule preview on the issue page and in bulk edit, over REST and MCP
+- Added the agenda endpoint and the `specivo_agenda` tool, and a meetings MCP toolset (list, show, transcript read and import, speakers, passage edit and link)
+- Added deactivation and reactivation of the credential broker's external systems
+
+### Changed
+- Changed the default stack: the new `celery-media` service needs `MEDIA_VALKEY_PASSWORD` in `.env` (run `make configure` again or add one) and the new `docker-compose.yml`; the image now includes `ffmpeg` and is about 585 MB larger
+- Changed agents to be held to the rights of the person they work for on every write: issues, comments, wiki pages, time and AI usage entries, recurring patterns, project setup and admin writes, repositories and webhooks
+- Changed an administrator agent of a non-admin person to lose its admin rights, and API keys so they cannot change who an agent works for or the rights of their own account's roles
+- Changed issue create and update to check the assignee, and the workflow of the person an agent acts for
+- Changed the link graph, context pack, glossary, decisions and knowledge reports to leave out issues of projects with issue tracking switched off, and wiki reads and search to honour a switched-off wiki
+- Changed recorded-by and on-behalf-of names to follow the user directory: hidden users show as "a person"
+- Changed issue pickers to search from two letters on
+- Changed the design tokens to WCAG AA contrast and headings to DM Sans
+
+### Fixed
+- Fixed relation history written with the type turned round for `follows`, `blocked`, `duplicated` and `copied_from` relations since 0.14.0 (migration `0107` corrects it)
+- Fixed leaks of hidden items through counts, notifications, search, path search caps, the reschedule preview, recurring patterns and occurrences, calendar feeds and meeting series
+- Fixed private recurring patterns being listed to every member who may view issues
+- Fixed editing a decision's deciders dropping the deciders the editor cannot see
+
+### Security
+- Signed the images, an SBOM (CycloneDX) and the offline bundle with cosign from this release on; older releases have none, so a failed check on an older version is not tampering (see `docs/deployment.md`)
+- Throttled and audited refused credentials and on-behalf-of refusals, and redacted calendar feed tokens in app and nginx logs
+
+### Internal
+- Added the `conv` schema with partitioned passages behind an enforced boundary, vector storage per embedding model, BIGINT keys on journals and search chunks, and migrations `0103` to `0137`
+- Pinned CI actions by commit SHA, released by digest with a scan before and after the push, and added `make complexity-diff`
+- Refreshed the bundled AI model prices, and translated the new strings and guide pages into Chinese and the new strings into Spanish, French, Russian and Thai
+
 ## [0.17.0] - 2026-12-01
 
 ### Added

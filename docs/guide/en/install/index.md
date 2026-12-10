@@ -31,6 +31,7 @@ when you clone the repo:
 | valkey | `valkey/valkey:9-alpine` | Cache and Celery broker. Valkey, a Redis-compatible server. |
 | celery-worker / celery-beat | `specivo/specivo` | Background jobs and scheduled tasks. |
 | celery-embeddings | `specivo/specivo` | Embeds content for semantic search, in one process so the model is loaded once. |
+| celery-media | `specivo/specivo` | Reads the duration and codecs of meeting recordings with ffprobe, isolated: no database, no secrets, no network but Valkey, where its own user reaches only its queue. See [Recording metadata](configuration.md#recording-metadata). |
 
 You reach Specivo at `http://your-specivo-host:9933`. Nothing else is exposed by default.
 

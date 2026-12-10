@@ -1,0 +1,152 @@
+---
+description: The decision log in Specivo — record what a project decided, where and by whom, link the issues that carry it out, and supersede it when a newer decision replaces it.
+---
+
+# Decision log
+
+Every project has a **Decisions** page: a numbered log of what the project decided. Each decision
+keeps its statement and its reasons, the day it was taken, who took it, **where** it was taken (an
+issue, a comment or a wiki page), the issues that carry it out and the pages that document it. When
+a newer decision replaces an older one, the older one is marked **Superseded** and both pages say
+so.
+
+The decision log needs no AI model. AI agents read and record decisions through the API and the MCP
+tools, and every decision shows whether a person or an agent recorded it.
+
+Open it from **Decisions** in the project's sidebar.
+
+![The decision log of a project](../../assets/img/decisions-list.webp)
+
+## Who can do what
+
+| You can | With |
+|---|---|
+| See the list, the decision pages and the **Decisions** block on issues and pages | *View issues* or *View wiki* in the project |
+| Record, edit and supersede decisions, add and remove their links | *Manage decisions* (it needs *View issues*) |
+
+Someone who may only read sees the same pages without any button that changes them. A project you
+are not a member of answers "not found".
+
+A decision follows what you may see. If it was taken in a private issue or a private comment you
+cannot open, its page shows no source at all, not even a hint that there is one. Links to issues
+and pages you cannot open are left out in the same way.
+
+## The list
+
+Decisions are listed newest first. Each row shows the decision's number, title and status, the day
+it was decided, who decided it, where it was decided, and who recorded it.
+
+- **Search** finds words in the title, the statement or the reasons.
+- **Status** starts on **Current**: proposed and accepted decisions. Pick **Any status**, or one
+  status, to see superseded and rejected decisions too.
+- **Decided** narrows the list to the last 30 days, 90 days or 12 months. A decision with no date
+  counts from the day it was recorded.
+- **Decider** shows the decisions of one person (pick a suggestion) or one name you type.
+
+The address keeps the filters, so you can share or bookmark a filtered list.
+
+### Not recorded yet
+
+If you may record decisions, the list ends with decisions that exist elsewhere but not in the log:
+
+- a **decided in** link between an issue and a page (or two pages) with no decision recorded for it;
+- when the project uses [concept extraction](../projects/index.md#concept-extraction-ai), concepts
+  of the kind *decision* the AI model found, with no decision of the same title.
+
+**Record as decision** opens the form already filled in: for a link, with the place it was decided
+as the source and the other item linked as related; for an extracted concept, with its name as the
+title and the status *Proposed*.
+
+## Record a decision
+
+Use **Record decision** where the decision was made:
+
+- on an issue, beside **Edit** above the description;
+- on a comment, beside **Reply**;
+- on a wiki page, beside **Edit**;
+- or on the **Decisions** page, for a decision taken somewhere else.
+
+A decision taken in a meeting is recorded from its transcript: select the passages and choose
+**Decision** (see [Citing meeting passages](../projects/meeting-passages.md)). Its page then says
+where it was decided as "meeting “…” at 00:14:10", linked to the passages. Only people who may open
+the meeting see that source; everyone who may read decisions sees the title and the statement. When
+the meeting is deleted, the decision stays, without a source.
+
+The form opens with the issue, comment or page filled in as the source. Fill in:
+
+- **Title**: a short name for the decision.
+- **What was decided**: one or two sentences everyone can act on. Markdown works here.
+- **Why** (optional): the reasons and the options you turned down.
+- **Status**: *Accepted* (the default), *Proposed* while it is still discussed, or *Rejected*.
+- **Date decided** (optional).
+- **Who decided** (optional): logins and names, separated by commas. A login of someone you can see
+  links to their account; anything else, such as "Board of advisers", is kept as a name.
+- **Where it was decided** (optional): an issue (`ACME-12`), one of its comments (`ACME-12#3`) or a
+  wiki page (`wiki:ACME/page-name`).
+- **Needs an implementing issue**: untick it for a decision nothing has to be built for, such as a
+  naming rule.
+
+!!! warning "A private source"
+    When the source is a private issue or a private comment, the form says so. The source stays
+    hidden from everyone who cannot open it, but the title and the statement you write are visible
+    to everyone who can read the project's decisions. Write them accordingly.
+
+**Record decision** saves it with the project's next number and opens its page. A field with a
+problem is marked in place, and what you typed stays in the form.
+
+## A decision's page
+
+![A decision's page](../../assets/img/decision-page.webp)
+
+The page shows:
+
+- the number, the status, the title, the date and who decided;
+- **Recorded by**: the person who recorded it, or the agent and the person it worked for. An agent
+  that works for nobody is shown as *(autonomous)*; when the person is not known, the page says
+  *on behalf of: unknown*;
+- the statement and **Why**;
+- **Issues and pages**: the issues that implement it, with their status, the pages that document it,
+  and related items, each with who added the link;
+- beside it, where it was decided, what it supersedes, whether it needs an implementing issue, and
+  its **History**: who recorded it, changed which fields, added or removed links, or marked it
+  superseded.
+
+Someone your roles do not let you see in the user list is shown as *a person*, never by name: as
+the recorder, among who decided, under a link and in the history. An AI agent working for you sees
+only the names you could see. When you edit a decision, **Who decided** lists only the people you
+can see and says how many others it names; saving keeps those others, whatever you change.
+
+### Link issues and pages
+
+Under **Issues and pages**, pick **Link as** (*Implemented by*, *Documented in* or *Related*), type an
+issue key or subject and pick a suggestion, or type a page as `wiki:ACME/page-name`. **Add link**
+saves it. *Implemented by* takes an issue and *Documented in* a wiki page; *Related* takes either.
+**Remove** takes a link away.
+
+### Supersede a decision
+
+When a newer decision replaces this one, open **Supersede with...**:
+
+- pick the newer decision by its number or title and click **Supersede**; or
+- follow **Record a new decision that replaces this one** to write the newer one now.
+
+The older decision becomes **Superseded**, its page links to the newer one, and the newer one lists
+it under **Supersedes**. The list's **Current** filter no longer shows the older decision.
+
+### Edit a decision
+
+**Edit** opens the same form. If someone else saved the decision after you opened the form, your
+changes are not saved: the form says so and keeps what you typed, so you can reload the decision and
+apply them again.
+
+## On issues and wiki pages
+
+An issue or a wiki page that decisions are tied to shows a **Decisions** block with their numbers,
+titles and statuses: decisions taken there or in one of its comments, and decisions linked to it.
+The block is not shown when there are none.
+
+## What's next
+
+- [Project glossary](glossary.md) — the project's own words, found in issues and pages.
+- [History & linking](history-linking.md) — how issues, pages and decisions link to each other.
+- [Wiki overview](index.md) — pages, slugs, nesting, and protected pages.

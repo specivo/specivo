@@ -30,7 +30,7 @@ def test_every_permission_is_in_exactly_one_group() -> None:
     keys = [info.key for group in PERMISSION_GROUPS for info in group.permissions]
     assert len(keys) == len(set(keys))
     assert set(keys) == set(Permission)
-    assert len(CATALOGUE_ORDER) == len(Permission) == 28
+    assert len(CATALOGUE_ORDER) == len(Permission) == 33
 
 
 def test_group_keys_are_unique() -> None:
@@ -121,12 +121,13 @@ class TestNonMemberCeiling:
 def test_payload_shape() -> None:
     payload = catalogue_payload()
     # "Not used yet" permissions are listed but not counted.
-    assert sum(len(g["permissions"]) for g in payload["groups"]) == 28
-    assert payload["total"] == 25
+    assert sum(len(g["permissions"]) for g in payload["groups"]) == 33
+    assert payload["total"] == 30
     assert [g["key"] for g in payload["groups"]] == [
         "issues",
         "comments",
         "wiki",
+        "meetings",
         "planning",
         "time",
         "ai_usage",
@@ -162,3 +163,28 @@ def test_descriptions_address_the_reader() -> None:
     comments = next(g for g in catalogue_payload()["groups"] if g["key"] == "comments")
     edit_own = next(p for p in comments["permissions"] if p["key"] == "edit_own_notes")
     assert edit_own["description"] == "Add and remove attachments on your own comments."
+
+
+def test_meetings_group_is_gated_by_its_module_and_closed_to_non_members() -> None:
+    from specivo.services.permission_catalogue import NON_MEMBER_ALLOWED, PERMISSION_MODULES, requires_closure
+
+    meetings = {Permission.VIEW_MEETINGS, Permission.MANAGE_MEETINGS, Permission.DELETE_MEETINGS}
+    assert {key for key in meetings if PERMISSION_MODULES[key.value] == "meetings"} == meetings
+    assert not meetings & NON_MEMBER_ALLOWED
+    assert requires_closure(Permission.DELETE_MEETINGS) == {Permission.MANAGE_MEETINGS, Permission.VIEW_MEETINGS}
+
+
+def test_manage_decisions_needs_view_issues_and_is_closed_to_non_members() -> None:
+    from specivo.services.permission_catalogue import PERMISSION_MODULES
+
+    assert PERMISSION_MODULES[Permission.MANAGE_DECISIONS.value] == "issue_tracking"
+    assert requires_closure(Permission.MANAGE_DECISIONS) == {Permission.VIEW_ISSUES}
+    assert Permission.MANAGE_DECISIONS not in NON_MEMBER_ALLOWED
+
+
+def test_manage_glossary_needs_view_wiki_and_is_closed_to_non_members() -> None:
+    from specivo.services.permission_catalogue import PERMISSION_MODULES
+
+    assert PERMISSION_MODULES[Permission.MANAGE_GLOSSARY.value] == "wiki"
+    assert requires_closure(Permission.MANAGE_GLOSSARY) == {Permission.VIEW_WIKI}
+    assert Permission.MANAGE_GLOSSARY not in NON_MEMBER_ALLOWED

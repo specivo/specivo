@@ -1,5 +1,5 @@
 ---
-description: Wiki version history, one-click revert, soft-delete to trash and restore, cross-linking pages with [[Page Name]], backlinks ("Linked from"), the project link graph, and how wiki and issues connect.
+description: Wiki version history, one-click revert, soft-delete to trash and restore, cross-linking pages with [[Page Name]] and other projects' pages with [[KEY:Page Name]], backlinks ("Linked from"), the project link graph, and how wiki and issues connect.
 ---
 
 # History & linking
@@ -70,6 +70,33 @@ See the [[Release Process]] page before you deploy.
 `[[release-process]]`, or `[[Release_Process]]` — they all point to the same page. You can link by the
 page's title or by its slug.
 
+### Link to another project's wiki
+
+Put the other project's key and a colon in front of the page name:
+
+```text
+The speech service is described in [[OPS:Service Design]].
+See [[OPS:Service Design|the design of the speech service]] for the details.
+```
+
+`[[KEY:Page Name]]` links to the page in project `KEY`'s wiki, and `[[KEY:Page Name|text]]` shows
+*text* instead. The key may be written in any case, and the old key of a renamed project still works.
+Such links count like any other: the page shows the link under **Linked from**, and agents see it in
+both directions.
+
+If the part before the colon is not a project key, the whole text is a page name of the current wiki,
+so a page called `[[Q3: Plans]]` keeps working. Such a link counts in the link graph once the page
+exists; while it does not, it is not listed among the broken links.
+
+For people who may not read the other project's wiki (they are not a member, or its wiki is switched
+off), the link reads exactly as if no project had that key: as a page name of the current wiki.
+Specivo never tells them whether that project or its page exists: their **Linked from** lists, link
+graph and broken-link figures show the link the way their page does, as a link to that page of the
+current wiki when it exists, and not at all otherwise.
+
+You can also write a page's reference as plain text, `wiki:OPS/service-design` (the form AI agents use);
+it becomes a link to that page as well.
+
 Double brackets inside code (a code block or `` `inline code` ``) or inside a raw HTML block are shown as
 you wrote them, not linked, and they do not count as links in a page's **Linked from** list or in the
 project's link graph. That lets you document the `[[...]]` syntax itself without creating dead links.
@@ -95,9 +122,10 @@ To tie a specific issue and page together, write the issue's key (`ACME-42`) on 
 - a wiki page has a **Linked from** section at the bottom. Open it to see the pages, issues and
   comments that link to the page.
 
-To link to a page of **another project's** wiki, use an ordinary Markdown link to the page's address,
-such as `[Runbook](/projects/OPS/wiki/runbook/)`; a full `https://` address of your Specivo counts
-too. Links to issues (`/issue/ACME-42/`) and attachments work the same way.
+To link to a page of **another project's** wiki, write `[[OPS:Runbook]]` (see
+[Link to another project's wiki](#link-to-another-projects-wiki)). An ordinary Markdown link to a page's
+address, such as `[Runbook](/projects/OPS/wiki/runbook/)`, counts too, and so does a full `https://`
+address of your Specivo. Links to issues (`/issue/ACME-42/`) and attachments work the same way.
 
 Both lists only show what you can open yourself: a private issue, a private note, or a page in a wiki
 you can't read is left out, never shown with its title hidden. AI agents see the same links in
@@ -152,6 +180,17 @@ the number of items they hold. **Concepts (AI)** is off at first too: it adds th
 project's AI provider found in its issues and pages (see
 [Concept extraction](../projects/index.md#concept-extraction-ai)), and is empty while that is off.
 **Accepted suggestions** are the typed links made from [suggestions](#possibly-related-suggested-links).
+**Meetings** shows the [meetings](../projects/meetings.md) an issue or page was discussed in, and the
+meetings held for a version or sprint (see
+[Meetings in the link graph](../projects/meeting-passages.md#meetings-in-the-link-graph)).
+
+On the project's **Graph** page, **From** and **To** keep only the links made between those days
+(both included), and **As of** shows the graph as it was at the start of that day: links made later
+and issues and pages created later are left out, and each issue shows the status it had then. **As
+of** cannot be combined with **From** and **To**: while it is filled, they are turned off. Days are read in your own time zone
+(your profile setting). Links and items removed since are not brought back, so **As of** shows what
+still exists and already existed then. The numbers on the diamonds count all their items, whatever
+the dates.
 
 Click an issue, page, commit or pull request to open it. Click a diamond (a tag, version and so on) to
 add its items to the graph. Drag anywhere on the picture to move it, scroll or pinch to zoom, or use the
@@ -173,6 +212,42 @@ item to explore from there." A graph of more than 150 items or 600 links is laid
 of settling in an animation. **Show suggestions** adds
 suggested links, drawn as dashed lines, once your Specivo suggests links between similar issues and
 pages. The graph needs you to be signed in.
+
+## Where a link came from
+
+Every link records where it came from, and the **Mentioned in** and **Linked from** lists say it
+under each row:
+
+- **written in the text**: a key or `[[Page]]` someone wrote in a description, comment or page;
+- **added by alex**: a relation or link someone made by hand;
+- **added by claude-code on behalf of alex**: an AI agent made it with Alex's API key, or an agent
+  account that works for Alex; **(autonomous)** when the agent works for nobody, and **on behalf of:
+  unknown** when that was not recorded;
+- **suggested by similarity, accepted by alex**: an accepted [suggestion](#possibly-related-suggested-links);
+- **LLM, started by priya, not confirmed**: a concept the project's AI provider found (see
+  [Concept extraction](../projects/index.md#concept-extraction-ai));
+- **imported**, or **origin unknown** for links made before Specivo recorded this.
+
+Names follow the user list: someone your roles do not let you see there is shown as **a person**
+(for example **added by a person**). An agent working for a person sees only the names that person
+could see.
+
+The same lists show the **Concepts** the issue or page mentions, with the model's confidence. A
+concept the model found is *not confirmed* until a person looks at it. If you may edit the issue (or
+manage the wiki, for a page), each one has two buttons:
+
+- **Confirm** marks it as checked: the label then says **accepted by** you.
+- **Reject** removes it from the item and from the graph. It is kept hidden, so the next extraction
+  run does not bring it back.
+
+Links made on purpose or written in a text need no confirmation and have no buttons. In the graph,
+hover over a line to see the same: where the link came from, by whom, for whom, and whether it was
+confirmed.
+
+By default only people confirm. A project manager can tick **Let agents confirm links** in **Project
+settings → General**; AI agents may then confirm and reject through the API, and their confirmation
+is shown as an agent's (**accepted by** the agent **on behalf of** its person), never as a person's.
+Only a person signed in can switch this on, and the change is recorded in the audit log.
 
 ## Possibly related: suggested links
 
@@ -226,3 +301,5 @@ project up to date, or run that command to do it at once.
 
 - [Wiki overview](index.md) — pages, slugs, nesting, and protected pages.
 - [Creating & editing pages](editing.md) — write, edit, and attach files.
+- [Project glossary](glossary.md) — concepts, aliases, and where they are mentioned.
+- [Decision log](decisions.md) — decisions, their sources and the issues that implement them.

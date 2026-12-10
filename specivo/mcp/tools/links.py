@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.exceptions import ValidationError
+from specivo.core.time_window import SINCE, TimeWindow, parse_time_bound, parse_window
 from specivo.mcp.tools._common import _link_svc, _log_tool
+from specivo.mcp.untrusted import content_block, one_line, one_line_strings
 from specivo.models.user import User
 from specivo.services.security_audit_service import AuditEvent
 
 
 def _link_item(node: Any) -> str:
-    text = f"{node.ref} {node.title}".strip()
+    text = f"{one_line(node.ref)} {one_line(node.title)}".strip()
     if node.status:
-        text += f" [{node.status}]"
+        text += f" [{one_line(node.status)}]"
     return text
 
 
@@ -32,7 +36,8 @@ def _capped(label: str, items: list[str]) -> list[str]:
 
 
 async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) -> list[str]:
-    """``Links to:``, ``Linked from:``, ``Related:``, ``Broken links:`` and ``Possibly related:`` lines.
+    """``Links to:``, ``Linked from:``, ``Related:``, ``Broken links:``, ``Decisions:``, ``Meetings:`` (with
+    their quotes in a content block) and ``Possibly related:``.
 
     Text links, typed links and relations only (parent, children, commits and
     pull requests have lines of their own), filtered for *user* like
@@ -51,7 +56,7 @@ async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) 
         user,
         root,
         direction="both",
-        kinds=STORED_LINK_KINDS | {KIND_RELATION},
+        kinds=STORED_LINK_KINDS | {KIND_RELATION} | _DECISION_LINE_KINDS,
         limit=ENTITY_LINKS_MAX_LIMIT,
     )
     nodes = {n.ref: n for n in graph.nodes}
@@ -60,15 +65,15 @@ async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) 
     related: list[str] = []
     broken: list[str] = []
     seen: set[tuple[str, str]] = set()
-    for edge in graph.edges:
+    for edge in (e for e in graph.edges if e.kind not in _DECISION_LINE_KINDS):
         if edge.broken:
             if edge.target not in broken:
-                broken.append(edge.target)
+                broken.append(one_line(edge.target))
             continue
         if edge.kind == KIND_RELATION:
             node = nodes.get(edge.target)
             if node is not None:
-                related.append(f"{edge.relation_type} {_link_item(node)}")
+                related.append(f"{one_line(edge.relation_type)} {_link_item(node)}{_marker(edge)}")
             continue
         other = edge.target if edge.direction == "out" else edge.source
         if (edge.direction or "", other) in seen or other not in nodes:
@@ -76,14 +81,88 @@ async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) 
         seen.add((edge.direction or "", other))
         item = _link_item(nodes[other])
         if edge.kind == KIND_TYPED_LINK and edge.label:
-            item += f" ({edge.label})"
+            item += f" ({one_line(edge.label)})"
         if edge.via and edge.direction == "in":
-            item += f" (comment {edge.via})"
+            item += f" (comment {one_line(edge.via)})"
+        item += _marker(edge)
         (links_to if edge.direction == "out" else linked_from).append(item)
     lines = _capped("Links to", links_to) + _capped("Linked from", linked_from)
     lines += _capped("Related", related) + _capped("Broken links", broken)
+    lines += _decision_lines(graph)
+    lines += await meeting_lines(session, user, root)
     lines += await _suggestion_lines(session, user, root)
     return lines
+
+
+#: Quotes the ``Meetings:`` line of an issue or page shows at most (each cut like the graph's quotes).
+MEETING_QUOTES_SHOWN = 5
+
+
+async def meeting_lines(session: AsyncSession, user: User, root: tuple[str, int]) -> list[str]:
+    """``Meetings:`` the meetings whose excerpts are linked to the item, then their quotes in a content block.
+
+    Only meetings the caller (and the person an agent acts for) may open
+    (``passage_link_reads.quotes_for``): no line, count or hint of any other.
+    At most :data:`MEETING_QUOTES_SHOWN` quotes, newest meeting first, each
+    with its passages, speaker and time, parts in time order.
+    """
+    from specivo.mcp.tools.meeting_common import local, zone_of
+    from specivo.services.context_pack_passages import passage_excerpt
+    from specivo.services.entity_link_meetings import GRAPH_QUOTE_MAX_CHARS
+    from specivo.services.passage_link_reads import quotes_for
+
+    quotes, total = await quotes_for(session, root, user, limit=MEETING_QUOTES_SHOWN, max_chars=GRAPH_QUOTE_MAX_CHARS)
+    if not quotes:
+        return []
+    zone = zone_of(user.timezone)
+    meetings: dict[str, str] = {}
+    for quote in quotes:
+        meetings.setdefault(
+            quote.meeting_ref,
+            f"{one_line(quote.meeting_ref)} {one_line(quote.meeting_title)} {local(quote.meeting_starts_at, zone)}",
+        )
+    line = "Meetings: " + "; ".join(meetings.values())
+    if total > len(quotes):
+        line += f"; {total - len(quotes)} more quotes"
+    body = [f"{quote.anchor} {passage_excerpt(quote)}" for quote in quotes]
+    return [line, *content_block(body, "meeting quotes")]
+
+
+#: The decision edges an item's output lists on its ``Decisions:`` line.
+_DECISION_LINE_KINDS = frozenset({"decision_link", "decided_in"})
+
+
+def _decision_lines(graph: Any) -> list[str]:
+    """``Decisions:`` the decisions tied to the item that the reader may see, each with how it is tied.
+
+    Linked to it (``implemented_by``, ``documented_in``, ``relates``), decided
+    on it (``decided here``) or in one of its comments (``decided in ACME-12#3``),
+    as ``specivo_get_links`` shows them: a decision, a source or a comment the
+    reader may not see is left out.
+    """
+    from specivo.services.entity_link_decisions import KIND_DECIDED_IN
+    from specivo.services.entity_link_types import DECISION
+
+    nodes = {n.ref: n for n in graph.nodes if n.type == DECISION}
+    ties: dict[str, list[str]] = {}
+    for edge in graph.edges:
+        if edge.kind not in _DECISION_LINE_KINDS or edge.source not in nodes:
+            continue
+        if edge.kind == KIND_DECIDED_IN:
+            tie = f"decided in {one_line(edge.via)}" if edge.via else "decided here"
+        else:
+            tie = one_line(edge.label)
+        ties.setdefault(edge.source, []).append(tie)
+    items = [f"{_link_item(nodes[ref])} ({', '.join(how)})" for ref, how in ties.items()]
+    return _capped("Decisions", items)
+
+
+def _marker(edge: Any) -> str:
+    """`` {similarity confirmed}`` after a link nobody made on purpose; nothing after an explicit one."""
+    from specivo.services.link_provenance import note
+
+    marker = note(one_line_strings(edge.provenance), one_line(edge.label) or None, agents=False)
+    return f" {marker}" if marker else ""
 
 
 async def _suggestion_lines(session: AsyncSession, user: User, root: tuple[str, int]) -> list[str]:
@@ -96,7 +175,7 @@ async def _suggestion_lines(session: AsyncSession, user: User, root: tuple[str, 
     )
     nodes = {n.ref: n for n in graph.nodes}
     items = [
-        f"{_link_item(nodes[edge.target])} (score {edge.label})"
+        f"{_link_item(nodes[edge.target])} (score {one_line(edge.label)})"
         for edge in graph.edges
         if edge.suggested and edge.target in nodes
     ]
@@ -106,6 +185,69 @@ async def _suggestion_lines(session: AsyncSession, user: User, root: tuple[str, 
 
 
 GET_LINKS_FORMATS = ("json", "compact")
+
+
+def _one_line_in_place[G](graph: G) -> G:
+    """*graph* (a link graph or a path) with every ref, title and status on one line, for the compact lines.
+
+    Refs too: the ref of a tag or a metadata value holds the name people gave it.
+    """
+    for node in [getattr(graph, "root", None), getattr(graph, "to", None), *(getattr(graph, "nodes", None) or [])]:
+        if node is not None:
+            node.ref = one_line(node.ref)
+            node.title = one_line(node.title)
+            node.status = one_line(node.status) or None
+    for edge in getattr(graph, "edges", None) or []:
+        edge.source, edge.target = one_line(edge.source), one_line(edge.target)
+        edge.label = one_line(edge.label) or None
+        edge.via = one_line(edge.via) or None
+        edge.provenance = one_line_strings(edge.provenance)
+    return graph
+
+
+def _agent_json(data: dict[str, Any]) -> str:
+    """A link graph or path as JSON for an agent: names on one line, no mention passages, no meeting quotes.
+
+    A passage is a piece of the prose that mentions a concept, a quote the words
+    of a meeting; JSON answers carry names and refs only, so both stay out (the
+    web page shows them; an edge citing a meeting keeps its ``anchor`` and
+    ``excerpt``, and the compact format adds the quotes in a content block).
+    """
+    path = data.get("path")
+    for edge in [*data.get("edges", []), *((path or {}).get("edges", []))]:
+        edge.pop("passage", None)
+        edge.pop("quote", None)
+    return json.dumps(one_line_strings(data), ensure_ascii=False, indent=1)
+
+
+def quote_block(edges: Any) -> list[str]:
+    """The quotes of the edges citing a meeting, one line each (``anchor (passages): words``), in a content block."""
+    lines = [
+        f"{one_line(edge.anchor)} ({one_line(edge.excerpt)}): {one_line(edge.quote)}"
+        for edge in edges or []
+        if edge.quote and edge.anchor
+    ]
+    return content_block(lines, "meeting quotes")
+
+
+def _compact(text: str, edges: Any) -> str:
+    return "\n".join([text, *quote_block(edges)])
+
+
+def _checked_read(
+    user: User, format: str, filter: dict[str, Any] | None, bounds: tuple[str | None, str | None, str | None]
+) -> tuple[dict[str, Any], TimeWindow]:
+    """The parsed filter and time window of a ``specivo_get_links`` call, after checking the format."""
+    from specivo.services.entity_link_query import parse_filter
+
+    if format not in GET_LINKS_FORMATS:
+        raise ValueError(f"format must be one of: {', '.join(GET_LINKS_FORMATS)}")
+    flt = parse_filter(filter)
+    window = parse_window(*bounds, tz=user.timezone)
+    if flt and window.as_of is not None:
+        # The filter matches today's values; the nodes would show those of then.
+        raise ValidationError("filter cannot be combined with as_of", field="filter")
+    return flt, window
 
 
 async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
@@ -120,24 +262,18 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
     filter: dict[str, Any] | None = None,
     format: str = "json",
     include_suggestions: bool = False,
+    since: str | None = None,
+    until: str | None = None,
+    as_of: str | None = None,
 ) -> str:
-    import json
 
     from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
+    from specivo.services.entity_link_compact import compact_graph, compact_path
     from specivo.services.entity_link_concepts import KIND_MENTIONS, NODE_CONCEPT
-    from specivo.services.entity_link_query import (
-        apply_filter,
-        cap_nodes,
-        compact_graph,
-        compact_path,
-        find_path,
-        parse_filter,
-    )
+    from specivo.services.entity_link_query import apply_filter, cap_nodes, find_path
     from specivo.services.entity_link_service import AGENT_DEFAULT_KINDS, KIND_SIMILAR, resolve_root
 
-    if format not in GET_LINKS_FORMATS:
-        raise ValueError(f"format must be one of: {', '.join(GET_LINKS_FORMATS)}")
-    flt = parse_filter(filter)
+    flt, window = _checked_read(user, format, filter, (since, until, as_of))
     root = await resolve_root(session, user, ref, hubs=True)
     event = AuditEvent.WIKI_READ if root[0] == "wiki_page" else AuditEvent.ISSUE_READ
     if to is not None:
@@ -145,11 +281,11 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
             raise ValueError("filter cannot be combined with to=; a path is the shortest one, whatever it passes")
         goal = await resolve_root(session, user, to, hubs=True)
         path_types = [KIND_MENTIONS if t == NODE_CONCEPT else t for t in types] if types else types
-        path = await find_path(session, user, root, goal, types=path_types)
+        path = await find_path(session, user, root, goal, types=path_types, window=window)
         await _log_tool(session, user, event, "get_links", {"ref": ref, "to": to})
         if format == "compact":
-            return compact_path(path)
-        return json.dumps(path.as_dict(), ensure_ascii=False, indent=1)
+            return _compact(compact_path(_one_line_in_place(path)), path.edges)
+        return _agent_json(path.as_dict())
     # ``concept`` names the node type; its edges are ``mentions``.
     kinds: list[str] | None = [KIND_MENTIONS if t == NODE_CONCEPT else t for t in types] if types else None
     if include_suggestions:
@@ -166,13 +302,14 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
         default_kinds=AGENT_DEFAULT_KINDS,
         count_attachments=True,
         suggestions=include_suggestions,
+        window=window,
     )
     if flt:
         cap_nodes(await apply_filter(session, user, graph, flt), limit)
     await _log_tool(session, user, event, "get_links", {"ref": ref, "direction": direction})
     if format == "compact":
-        return compact_graph(graph)
-    return json.dumps(graph.as_dict(), ensure_ascii=False, indent=1)
+        return _compact(compact_graph(_one_line_in_place(graph)), graph.edges)
+    return _agent_json(graph.as_dict())
 
 
 async def _link_suggestion(
@@ -186,7 +323,7 @@ async def _link_suggestion(
     """Accept or dismiss the suggested link between *ref* and *other_ref*, both of which *user* must see."""
     from specivo.core.exceptions import ValidationError
     from specivo.services.entity_link_service import resolve_root
-    from specivo.services.link_suggestion_service import OP_ACCEPT, OPS, decide
+    from specivo.services.link_suggestion_decisions import OP_ACCEPT, OPS, decide
 
     if op not in OPS:
         raise ValidationError(f"op must be one of: {', '.join(OPS)}", field="op")
@@ -198,4 +335,125 @@ async def _link_suggestion(
     if decision.link_type:
         details["link_type"] = decision.link_type
     await _log_tool(session, user, event, "link_suggestion", details, project_id=decision.project_id)
-    return decision.describe()
+    return one_line(decision.describe())
+
+
+async def _resolve_refs(session: AsyncSession, user: User, refs: list[str], since: str | None = None) -> str:
+    """JSON: per ref, whether *user* may open it now, its page, when it changed and whether after *since*."""
+
+    from specivo.services.ref_resolution import resolve_refs
+
+    when = parse_time_bound(since, field=SINCE, tz=user.timezone)
+    answers = await resolve_refs(session, user, refs, when)
+    await _log_tool(session, user, AuditEvent.REFS_RESOLVED, "resolve_refs", {"count": len(refs)})
+    items = []
+    for answer in answers:
+        item: dict[str, Any] = {"ref": answer.ref, "visible": answer.visible}
+        for name in ("current", "url", "changed", "error"):
+            if getattr(answer, name) is not None:
+                item[name] = getattr(answer, name)
+        if answer.updated_at is not None:
+            item["updated_at"] = answer.updated_at.isoformat()
+        items.append(item)
+    out: dict[str, Any] = {"refs": items}
+    if when is not None:
+        out["since"] = when.isoformat()
+    return json.dumps(one_line_strings(out), ensure_ascii=False, indent=1)
+
+
+#: The ops of ``specivo_link``.
+LINK_OPS = ("add", "remove", "confirm", "reject")
+
+
+async def _link_end(session: AsyncSession, user: User, ref: str | None, name: str) -> tuple[str, int]:
+    """The issue or page *ref* names if *user* may see it; else an error that never names it."""
+    from specivo.core.exceptions import NotFoundError, PermissionDeniedError
+    from specivo.services.entity_link_service import resolve_root
+    from specivo.services.typed_link_service import not_found
+
+    if not ref:
+        raise ValidationError(f"{name} is required", field=name)
+    try:
+        return await resolve_root(session, user, ref)
+    except NotFoundError, PermissionDeniedError, ValueError:
+        raise not_found() from None
+
+
+async def _link(
+    session: AsyncSession,
+    user: User,
+    op: str,
+    ref: str | None = None,
+    other_ref: str | None = None,
+    link_type: str | None = None,
+    edge: str | None = None,
+) -> str:
+    """Add, remove, confirm or reject a typed link (``specivo_link``); one line saying what happened."""
+    if op == "add":
+        return await _link_add(session, user, ref, other_ref, link_type)
+    if op == "remove":
+        return await _link_remove(session, user, ref, other_ref, edge)
+    if op in ("confirm", "reject"):
+        return await _link_review(session, user, op, edge)
+    raise ValidationError(f"op must be one of: {', '.join(LINK_OPS)}", field="op")
+
+
+async def _link_add(
+    session: AsyncSession, user: User, ref: str | None, other_ref: str | None, link_type: str | None
+) -> str:
+    from specivo.services.typed_link_service import LinkExistsError, add_typed_link, audit_details
+
+    if not link_type:
+        from specivo.models.entity_link import TYPED_LINK_TYPES
+
+        raise ValidationError(f"link_type is required: one of {', '.join(TYPED_LINK_TYPES)}", field="link_type")
+    source = await _link_end(session, user, ref, "ref")
+    target = await _link_end(session, user, other_ref, "other_ref")
+    savepoint = await session.begin_nested()
+    try:
+        added = await add_typed_link(session, user, source, target, link_type)
+    except LinkExistsError as exc:
+        await savepoint.rollback()
+        return f"Already linked as {exc.link_type} (link:{exc.link_id}); nothing changed."
+    await savepoint.commit()
+    await _log_tool(
+        session, user, AuditEvent.TYPED_LINK_ADDED, "link", audit_details(added), project_id=added.project_id
+    )
+    return one_line(f"Linked: {added.source_ref} {added.link_type} {added.target_ref} ({added.edge})")
+
+
+async def _link_remove(
+    session: AsyncSession, user: User, ref: str | None, other_ref: str | None, edge: str | None
+) -> str:
+    from specivo.core.exceptions import NotFoundError
+    from specivo.services.typed_link_service import audit_details, find_between, parse_link_id, remove_typed_link
+
+    if edge:
+        link_id = parse_link_id(edge)
+        if link_id is None:
+            raise NotFoundError("Link not found: edge is a typed link id such as link:12")
+    else:
+        source = await _link_end(session, user, ref, "ref")
+        target = await _link_end(session, user, other_ref, "other_ref")
+        link = await find_between(session, source, target)
+        if link is None:
+            return "No typed link between these items; nothing removed."
+        link_id = link.id
+    removed = await remove_typed_link(session, user, link_id)
+    await _log_tool(
+        session, user, AuditEvent.TYPED_LINK_REMOVED, "link", audit_details(removed), project_id=removed.project_id
+    )
+    return one_line(f"Removed: {removed.source_ref} {removed.link_type} {removed.target_ref} ({removed.edge})")
+
+
+async def _link_review(session: AsyncSession, user: User, op: str, edge: str | None) -> str:
+    from specivo.services.link_review import review
+
+    if not edge:
+        raise ValidationError(
+            "edge is required: the id of an edge from specivo_get_links, e.g. mention:31", field="edge"
+        )
+    done = await review(session, user, op, edge)
+    if not done.changed:
+        return f"{done.edge} was already {'confirmed' if op == 'confirm' else 'rejected'}; nothing changed."
+    return f"{'Confirmed' if op == 'confirm' else 'Rejected'} {done.edge}."

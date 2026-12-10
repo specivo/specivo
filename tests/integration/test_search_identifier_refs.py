@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
-from specivo.models.project import Project, ProjectKeyAlias
+from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
 from specivo.models.role import Role
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.user import User
@@ -39,8 +39,9 @@ from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import UserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 MODES = ("keyword", "semantic", "hybrid")
 
@@ -176,6 +177,8 @@ async def world(db_session: AsyncSession) -> World:
     hidden_project = ProjectFactory.build(key=HIDDEN_KEY, identifier="idref-hidden", is_public=False)
     db.add_all([project, other_project, hidden_project])
     await db.flush()
+    # Search shows a project's wiki only while its wiki module is on.
+    db.add_all([EnabledModule(project_id=p.id, name="wiki") for p in (project, other_project, hidden_project)])
 
     await _grant(db, project, member)
     await _grant(db, other_project, member)
@@ -415,6 +418,7 @@ class TestHybridWithEmbeddings:
         )
         db_session.add(model)
         await db_session.flush()
+        await ensure_storage(db_session, model)
 
         target = await _issue(db_session, world, world.project, 42, "Password reset broken")
         decoy = await _issue(db_session, world, world.project, 43, "IDRA-42")

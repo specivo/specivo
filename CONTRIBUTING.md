@@ -62,6 +62,7 @@ uv run pre-commit install   # once: ruff, formatting, layer and ESLint checks on
 make lint                   # ruff check, ruff format --check, import-linter, mypy
 make lint-js                # ESLint on the frontend sources (frontend/js)
 make complexity             # informational complexity report (radon)
+make complexity-diff        # the same, for your change only: run it before the tests and fix what grows
 make test-cov && make coverage-diff   # coverage of the lines you changed
 ```
 

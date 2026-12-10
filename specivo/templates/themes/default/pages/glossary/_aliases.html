@@ -1,0 +1,67 @@
+{# The names a concept is found by: its name, then its aliases as chips, and for whoever may manage
+   the glossary a remove button on each alias and a field to add one, with a dry-run count of what
+   it would match while it is typed. Add and Remove swap this block (closest .sp-glossary-aliases);
+   focus then returns to the alias field. #}
+{% set list_url = glossary_path %}
+{% set page_url = list_url ~ concept.id ~ "/" %}
+{% set editable = can.manage and concept.curated and not concept.archived %}
+{% set aliases = concept.terms | rejectattr("primary") | list %}
+{% set primary = concept.terms | selectattr("primary") | first %}
+<section class="sp-glossary-aliases" aria-labelledby="sp-glossary-aliases-heading" data-testid="glossary-aliases">
+  <h2 class="sp-glossary-section-title" id="sp-glossary-aliases-heading">{% trans %}Names it is found by{% endtrans %}</h2>
+  <p class="sp-glossary-section-hint">{% trans %}An issue or wiki page mentions this concept when its title or text holds one of these names as a whole word. Code and links are skipped, and case is ignored unless "Match case" is on.{% endtrans %}</p>
+
+  {% if alias_done is defined and alias_done %}<p class="sp-glossary-message sp-glossary-message-done" role="status" data-testid="glossary-alias-done">{% trans term=alias_done %}Added “%(term)s”. Its mentions appear here once matching has run, usually within a minute.{% endtrans %}</p>{% endif %}
+  {% if alias_removed is defined and alias_removed %}<p class="sp-glossary-message sp-glossary-message-done" role="status">{% trans term=alias_removed %}Removed “%(term)s”.{% endtrans %}</p>{% endif %}
+
+  <ul class="sp-glossary-chips" data-testid="glossary-terms">
+    {% if primary %}
+    <li class="sp-glossary-chip sp-glossary-chip-name" data-testid="glossary-term" data-term="{{ primary.term }}">
+      <span class="sp-glossary-chip-text">{{ primary.term }}</span>
+      {% if primary.match_case %}<span class="sp-glossary-chip-case" title="{{ _('Matches case') }}" aria-hidden="true">Aa</span><span class="sp-visually-hidden">{% trans %}(matches case){% endtrans %}</span>{% endif %}
+      <span class="sp-glossary-chip-role">{% trans %}name{% endtrans %}</span>
+    </li>
+    {% endif %}
+    {% for term in aliases %}
+    <li class="sp-glossary-chip" data-testid="glossary-term" data-term="{{ term.term }}">
+      <span class="sp-glossary-chip-text">{{ term.term }}</span>
+      {% if term.match_case %}<span class="sp-glossary-chip-case" title="{{ _('Matches case') }}" aria-hidden="true">Aa</span><span class="sp-visually-hidden">{% trans %}(matches case){% endtrans %}</span>{% endif %}
+      {% if editable %}
+      <form class="sp-glossary-chip-form" hx-post="{{ base }}{{ page_url }}aliases/remove/" hx-target="closest .sp-glossary-aliases" hx-swap="outerHTML">
+        <input type="hidden" name="term" value="{{ term.term }}">
+        <button type="submit" class="sp-glossary-chip-remove" data-testid="glossary-alias-remove"
+                aria-label="{% trans term=term.term %}Remove the alias “%(term)s”{% endtrans %}" title="{{ _('Remove') }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% if not aliases and not editable %}<p class="sp-glossary-none">{% trans %}No aliases.{% endtrans %}</p>{% endif %}
+
+  {% if editable %}
+  {% set typed_term = typed.term if (typed is defined and typed) else "" %}
+  {% set has_error = alias_error is defined and alias_error %}
+  <form class="sp-glossary-alias-add" hx-post="{{ base }}{{ page_url }}aliases/add/" hx-target="closest .sp-glossary-aliases" hx-swap="outerHTML" data-testid="glossary-alias-form">
+    <div class="sp-form-row">
+      <div class="sp-form-field sp-glossary-alias-field">
+        <label class="filter-label" for="sp-glossary-alias">{% trans %}Add an alias{% endtrans %}</label>
+        <input id="sp-glossary-alias" name="term" class="filter-input" maxlength="200" autocomplete="off" spellcheck="false"
+               value="{{ typed_term }}" placeholder="{{ _('Another name people write') }}" data-testid="glossary-alias-input" data-sp-swap-focus
+               aria-describedby="sp-glossary-alias-count{% if has_error %} sp-glossary-alias-error{% endif %}"{% if has_error %} aria-invalid="true"{% endif %}
+               hx-get="{{ base }}{{ list_url }}match-count/" hx-trigger="input changed delay:300ms" hx-include="closest form"
+               hx-target="#sp-glossary-alias-count" hx-swap="innerHTML" hx-sync="closest form:abort">
+      </div>
+      <label class="sp-glossary-check sp-glossary-alias-case">
+        <input type="checkbox" name="match_case" value="1" class="sp-checkbox-accent" data-testid="glossary-alias-match-case"{% if typed is defined and typed and typed.match_case %} checked{% endif %}
+               hx-get="{{ base }}{{ list_url }}match-count/" hx-trigger="change" hx-include="closest form" hx-target="#sp-glossary-alias-count" hx-swap="innerHTML">
+        {% trans %}Match case{% endtrans %}
+      </label>
+      <button type="submit" class="sp-btn sp-btn-primary" data-testid="glossary-alias-add">{% trans %}Add alias{% endtrans %}</button>
+    </div>
+    {% if has_error %}<p class="form-error" id="sp-glossary-alias-error" role="alert" data-testid="glossary-alias-error">{{ alias_error }}</p>{% endif %}
+    <p id="sp-glossary-alias-count" class="sp-glossary-count" aria-live="polite" data-testid="glossary-alias-count"></p>
+  </form>
+  {% endif %}
+</section>

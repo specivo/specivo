@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -68,32 +69,31 @@ class Journal(Base, TimestampMixin):
         # clears them (SET NULL). Partial, as most entries hold neither.
         Index("ix_journals_edited_by_id", "edited_by_id", postgresql_where=text("edited_by_id IS NOT NULL")),
         Index("ix_journals_resolved_by_id", "resolved_by_id", postgresql_where=text("resolved_by_id IS NOT NULL")),
+        Index("ix_journals_on_behalf_of_id", "on_behalf_of_id", postgresql_where=text("on_behalf_of_id IS NOT NULL")),
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
     # ------------------------------------------------------------------
     # Parent entity (typed FKs — exactly one must be set)
     # ------------------------------------------------------------------
 
+    # Led by uq_journals_issue_sequence (issue_id, sequence).
     issue_id: Mapped[int | None] = mapped_column(
         ForeignKey("issues.id", ondelete="CASCADE"),
         nullable=True,
-        index=True,
     )
-    # wiki_page_id FK is deferred to Phase 3 when the wiki_pages table exists.
-    # The column is present now (nullable) so migrations don't need to change
-    # the CHECK constraint later.
     wiki_page_id: Mapped[int | None] = mapped_column(
-        Integer,
+        ForeignKey("wiki_pages.id", ondelete="CASCADE", name="fk_journals_wiki_page_id"),
         nullable=True,
+        index=True,
     )
 
     # Denormalized project_id — set by JournalService, never updated after creation.
+    # Led by idx_journals_project_created (project_id, created_at).
     project_id: Mapped[int] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
 
     # ------------------------------------------------------------------
@@ -111,6 +111,13 @@ class Journal(Base, TimestampMixin):
         ForeignKey("api_keys.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
+    )
+    # The person an agent acted for, copied from the acting principal when the
+    # entry is written (``specivo.services.acting_principal``; set by
+    # ``JournalService``): "by build-bot on behalf of Alex".
+    on_behalf_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
 
     # ------------------------------------------------------------------
@@ -187,7 +194,24 @@ ATTACHMENT_DETAIL = "attachment"
 # completed. ``prop_key`` is the event (one of :data:`SPRINT_EVENTS`), the old
 # value the sprint's id and the new value its name at the time.
 SPRINT_DETAIL = "sprint"
+# ``JournalDetail.property`` of an issue generated from a recurring pattern.
+# ``prop_key`` is ``pattern``, the old value the pattern's id and the new value
+# its name at the time (never shown: readers get the current name, and only
+# when they may see the pattern, ``activity_lookups``).
+RECURRING_DETAIL = "recurring"
 SPRINT_EVENTS = ("started", "completed")
+# ``JournalDetail.property`` of a move a scheduling cascade made. ``prop_key`` is
+# why (one of :data:`SCHEDULE_REASONS`), the new value the display key of the
+# predecessor or parent it moved with, the old value the relation's delay in
+# days (None for no delay). Readers are shown that key only when they may see
+# the issue (``ActivityLookups.schedule_ref``); others read a generic line.
+SCHEDULE_DETAIL = "schedule"
+SCHEDULE_REASONS = ("follows", "parent")
+# ``JournalDetail.property`` of a change to the delay of a ``precedes`` relation.
+# ``prop_key`` is the display key of the issue at the other end (readers who may
+# not see it are not shown the change, as for a relation change), the values
+# are the old and new delay in days (None for no delay).
+RELATION_DELAY_DETAIL = "relation_delay"
 # ``JournalDetail.property`` values of a change to a field the issue page shows
 # (a standard field, the description, or a custom field). Files, relations,
 # sprint events and the recurring source are history only.
@@ -210,6 +234,8 @@ class JournalDetail(Base):
     - ``"relation"``   — issue relation added or removed
     - ``"recurring"``  — issue generated from a recurring pattern
     - ``"sprint"``     — the issue's sprint was started or completed (see :data:`SPRINT_DETAIL`)
+    - ``"schedule"``   — moved by a scheduling cascade (see :data:`SCHEDULE_DETAIL`)
+    - ``"relation_delay"`` — a ``precedes`` relation's delay changed (see :data:`RELATION_DELAY_DETAIL`)
 
     A ``cf_user`` / ``cf_version`` value that is not an id is the source's text
     for a record that was not imported, shown as stored.
@@ -217,7 +243,7 @@ class JournalDetail(Base):
 
     __tablename__ = "journal_details"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
     journal_id: Mapped[int] = mapped_column(
         ForeignKey("journals.id", ondelete="CASCADE"),

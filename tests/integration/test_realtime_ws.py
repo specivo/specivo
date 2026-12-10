@@ -35,7 +35,7 @@ from specivo.realtime.publisher import publish_now
 from specivo.realtime.tickets import TICKET_KEY_PREFIX, ticket_key
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.project_service import Principal, ProjectService
-from specivo.testing.conftest_base import _test_app
+from specivo.testing.conftest_base import _test_app, only_own_audit_rows
 from specivo.testing.ws import TestWebSocket, WebSocketClosed, WebSocketRejected, realtime_runtime, ws_connect
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -351,12 +351,23 @@ class TestAuthentication:
             await ws.send_json(auth_message("not-a-ticket"))
             assert await ws.wait_closed() == 4401
         rows = (
-            (await db_session.execute(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "auth_failure")))
+            (
+                await db_session.execute(
+                    only_own_audit_rows(select(SecurityAuditLog)).where(SecurityAuditLog.event_type == "auth_failure")
+                )
+            )
             .scalars()
             .all()
         )
-        # First failure per address and reason in the window only.
-        assert [r.details["reason"] for r in rows] == ["realtime_ticket_invalid"]
+        # First failure per address and reason in the window only; the repeat is counted for the next row.
+        assert [r.details for r in rows] == [{"reason": "realtime_ticket_invalid", "source": "realtime"}]
+        r = await redis_client()
+        try:
+            pattern = "audit:throttle:auth_failure:*:realtime:realtime_ticket_invalid:suppressed"
+            counts = [await r.get(name) async for name in r.scan_iter(match=pattern)]
+        finally:
+            await r.aclose()
+        assert counts in ([b"1"], ["1"])
         assert runtime.hub.connection_count == 0
 
     async def test_expired_ticket_closes_4401(self, client: AsyncClient, world, runtime):

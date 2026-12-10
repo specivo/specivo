@@ -23,9 +23,13 @@ class SecurityAuditLog(Base):
     __tablename__ = "security_audit_logs"
 
     __table_args__ = (
-        # BRIN index for time-ordered append-only data (same pattern as journals)
+        # The fewest indexes the read paths need: this is the hottest write
+        # table. Event type and user are led by the composites below.
+        # BRIN for reads of a stretch of time with no other filter (the audit
+        # throttle sweep, the admin list filtered by date): PostgreSQL before 18
+        # cannot skip-scan the event type composite for them.
         Index("idx_security_audit_created_at_brin", "created_at", postgresql_using="brin"),
-        # Standard B-tree indexes for common query patterns
+        Index("ix_security_audit_project_id", "project_id"),
         Index("ix_security_audit_resource", "resource_type", "resource_id"),
         # Composite indexes for admin listing: WHERE event_type = X ORDER BY created_at DESC
         Index("ix_security_audit_event_type_created", "event_type", "created_at"),
@@ -36,18 +40,16 @@ class SecurityAuditLog(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    event_type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(String(50), nullable=False)
     user_id: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
-        index=True,
     )
     resource_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     resource_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     project_id: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
-        index=True,
     )
     permission: Mapped[str | None] = mapped_column(String(50), nullable=True)
     # The agent session of an MCP tool call. Not a foreign key: audit rows outlive sessions.

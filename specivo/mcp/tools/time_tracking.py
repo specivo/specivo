@@ -20,6 +20,7 @@ from specivo.mcp.client_context import (
     record_working_issue,
 )
 from specivo.mcp.tools._common import _get_project, _issue_svc, _log_tool, _time_entry_svc
+from specivo.mcp.untrusted import one_line
 from specivo.models.project import Project
 from specivo.models.time_entry import TIME_ENTRY_SOURCE_MCP, TimeEntry
 from specivo.models.user import User
@@ -36,7 +37,7 @@ def _mcp_origin() -> TimeEntryOrigin:
 def _source_line(entry: TimeEntry) -> str:
     """``Source: mcp (claude-code)``: how the entry was written, with the calling client when known."""
     client = mcp_client_var.get()
-    return f"Source: {entry.source}" + (f" ({client.name})" if client is not None and client.name else "")
+    return f"Source: {entry.source}" + (f" ({one_line(client.name)})" if client is not None and client.name else "")
 
 
 async def _log_time(
@@ -138,7 +139,7 @@ async def _timer(
         if summary is None:
             return "No timer is running."
         target = summary.issue_key or summary.project_key
-        lines = [f"Timer running on {target}" + (f": {summary.subject}" if summary.subject else "")]
+        lines = [f"Timer running on {target}" + (f": {one_line(summary.subject)}" if summary.subject else "")]
         lines.append(f"Project: {summary.project_key}")
         lines.append(f"Started: {summary.started_at.isoformat()}")
         lines.append(f"Elapsed: {_format_elapsed(summary.elapsed_seconds)}")

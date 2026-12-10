@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs, pagination %}
+{% from "components/filter_combobox.html" import filter_combobox %}
+{% from "pages/decisions/_macros.html" import status_stamp, recorded_line %}
+
+{% block title %}{% trans %}Decisions{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% set list_url = decisions_path %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Decisions")}
+]) }}
+
+<div class="page-header sp-decision-header">
+  <div>
+    <h1>{% trans %}Decisions{% endtrans %}</h1>
+    <p class="sp-decision-lead">{% trans %}What the project decided, why, and where: each decision with its number, the issues that carry it out and what replaced it.{% endtrans %}</p>
+  </div>
+  {% if can_manage %}
+  <div class="page-header-actions">
+    <a class="sp-btn sp-btn-primary" href="{{ base }}{{ list_url }}new/" data-testid="decision-new">{% trans %}Record decision{% endtrans %}</a>
+  </div>
+  {% endif %}
+</div>
+
+<form method="get" action="{{ base }}{{ list_url }}" class="sp-form-row sp-decision-filters" role="search" data-testid="decision-filters">
+  <div class="sp-form-field sp-decision-search">
+    <label class="filter-label" for="sp-decision-q">{% trans %}Search{% endtrans %}</label>
+    <input id="sp-decision-q" type="search" name="q" class="filter-input" value="{{ query.q }}" maxlength="200" autocomplete="off" placeholder="{{ _('Words in the title or text') }}">
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-decision-status">{% trans %}Status{% endtrans %}</label>
+    <select id="sp-decision-status" name="status" class="filter-select" data-testid="decision-filter-status">
+      {% for value, label in status_filter_labels.items() %}<option value="{{ value }}" {{ 'selected' if query.status == value else '' }}>{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-decision-period">{% trans %}Decided{% endtrans %}</label>
+    <select id="sp-decision-period" name="period" class="filter-select">
+      {% for value, label in period_labels.items() %}<option value="{{ value }}" {{ 'selected' if query.period == value else '' }}>{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-decision-decider">{% trans %}Decider{% endtrans %}</label>
+    {% set decider_chip = {"value": query.decider, "label": query.decider, "clear_url": base ~ clear_decider_url} if query.decider else none %}
+    {{ filter_combobox("decider", _("Decider"), _("A person or a name"), base ~ "/api/v1/projects/" ~ project.key ~ "/assignees/search/", "user", chip=decider_chip, text_name="decider_text", input_id="sp-decision-decider", value_key="login") }}
+  </div>
+  <button type="submit" class="sp-btn sp-btn-ghost" data-testid="decision-filter-submit">{% trans %}Filter{% endtrans %}</button>
+</form>
+
+{% if page.rows %}
+<p class="sp-decision-total" data-testid="decision-total">{% trans count=page.total %}%(count)s decision{% pluralize %}%(count)s decisions{% endtrans %}</p>
+<ol class="sp-decision-register" data-testid="decision-list">
+  {% for row in page.rows %}
+  {% set d = row.out %}
+  <li class="sp-decision-entry sp-decision-entry-{{ d.status }}" data-testid="decision-row" data-number="{{ d.number }}">
+    <span class="sp-decision-number" aria-hidden="true">#{{ d.number }}</span>
+    <div class="sp-decision-entry-main">
+      <p class="sp-decision-entry-head">
+        <a class="sp-decision-entry-title" href="{{ base }}{{ row.url }}"><span class="sp-visually-hidden">{% trans number=d.number %}Decision %(number)s:{% endtrans %} </span>{{ d.title }}</a>
+        {{ status_stamp(d.status, status_labels) }}
+      </p>
+      <p class="sp-decision-entry-meta">
+        {% if d.decided_on %}<span>{% trans day=d.decided_on | localdate %}Decided %(day)s{% endtrans %}</span>{% endif %}
+        {% if row.deciders %}<span>{% trans names=row.deciders | join(", ") %}by %(names)s{% endtrans %}</span>{% endif %}
+        {% if d.superseded_by %}<span>{% trans number=d.superseded_by %}Superseded by #%(number)s{% endtrans %}</span>{% endif %}
+        {% if d.source %}<span>{% trans ref=d.source.ref %}Decided in %(ref)s{% endtrans %}</span>{% endif %}
+      </p>
+      <p class="sp-decision-entry-recorded">{{ recorded_line(row.recorded) }}</p>
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+{{ pagination(page.total, paging, base_url, query_string) }}
+{% elif paging.past_end(page.total) %}
+{{ pagination(page.total, paging, base_url, query_string) }}
+{% elif page.any_decision %}
+<div class="sp-decision-none" data-testid="decision-no-match">
+  <p>{% trans %}No decision matches these filters.{% endtrans %}{% if query.status == "current" %} {% trans %}Superseded and rejected decisions are hidden unless you pick them under Status.{% endtrans %}{% endif %}</p>
+  <a href="{{ base }}{{ list_url }}?status=all">{% trans %}Show every decision{% endtrans %}</a>
+</div>
+{% else %}
+<div class="sp-decision-empty" data-testid="decision-empty">
+  <h2>{% trans %}No decisions recorded yet{% endtrans %}</h2>
+  <p>{% trans %}Record a decision where it was made: an issue, a comment or a wiki page offers "Record decision". It gets a number, keeps a link to where it was decided, and lists the issues that carry it out.{% endtrans %}</p>
+  {% if can_manage %}<a class="sp-btn sp-btn-primary" href="{{ base }}{{ list_url }}new/">{% trans %}Record decision{% endtrans %}</a>{% endif %}
+</div>
+{% endif %}
+
+{% if candidates %}
+<section class="sp-decision-candidates" aria-labelledby="sp-decision-candidates-heading" data-testid="decision-candidates">
+  <h2 id="sp-decision-candidates-heading">{% trans %}Not recorded yet{% endtrans %}</h2>
+  <p class="sp-decision-section-hint">{% trans %}Links that say a decision was made somewhere, and decisions found in the text, with no record in this log.{% endtrans %}</p>
+  <ul class="sp-decision-candidate-list">
+    {% for c in candidates %}
+    <li class="sp-decision-candidate" data-testid="decision-candidate" data-kind="{{ c.kind }}">
+      <div class="sp-decision-candidate-main">
+        {% if c.kind == "decided_in" %}
+        <p>{% trans about=c.about.ref, where=c.decided_in.ref %}%(about)s says it was decided in %(where)s{% endtrans %}</p>
+        <p class="sp-decision-candidate-detail">{{ c.about.title }}</p>
+        {% else %}
+        <p>{{ c.title }}</p>
+        <p class="sp-decision-candidate-detail">{% trans %}Found by concept extraction{% endtrans %}</p>
+        {% endif %}
+      </div>
+      <a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ base }}{{ c.form_url }}" data-testid="decision-candidate-record">{% trans %}Record as decision{% endtrans %}</a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

@@ -18,13 +18,17 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.mcp import app as mcp_app
 from specivo.mcp import server
 from specivo.mcp.auth import mcp_raw_key_var
+from specivo.mcp.register.ai_usage import specivo_ai_usage, specivo_log_ai_usage
 from specivo.models.agent_session import AgentSession
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.ai_usage_service import AiUsageInput, AiUsageService
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
+from specivo.testing.untrusted import block_lines
 from tests.integration.test_ai_usage_api import World, build_world
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
@@ -40,7 +44,7 @@ def use_test_session(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) 
     async def _session():
         yield db_session
 
-    monkeypatch.setattr(server, "get_session_factory", lambda: _session)
+    monkeypatch.setattr(mcp_app, "get_session_factory", lambda: _session)
     token = mcp_raw_key_var.set(None)
     yield
     mcp_raw_key_var.reset(token)
@@ -67,7 +71,7 @@ async def _log(w: World, who: str, **kw: Any) -> str:
         "cost_type": "api",
     }
     values.update(kw)
-    return await server.specivo_log_ai_usage(**values)
+    return await specivo_log_ai_usage(**values)
 
 
 def _entry_id(text: str) -> int:
@@ -109,7 +113,9 @@ async def test_log_writes_an_mcp_entry(db_session: AsyncSession, w: World) -> No
     events = (
         (
             await db_session.execute(
-                select(SecurityAuditLog).where(SecurityAuditLog.event_type == AuditEvent.AI_USAGE_LOGGED.value)
+                only_own_audit_rows(select(SecurityAuditLog)).where(
+                    SecurityAuditLog.event_type == AuditEvent.AI_USAGE_LOGGED.value
+                )
             )
         )
         .scalars()
@@ -132,15 +138,15 @@ async def test_log_an_unattended_subagent_run_of_a_profile(db_session: AsyncSess
     entry = await _entry(db_session, _entry_id(text))
     assert (entry.parent_session_id, entry.unattended, entry.profile) == ("sess-root", True, "research")
 
-    detail = await server.specivo_ai_usage(op="get", entry_id=entry.id)
+    detail = await specivo_ai_usage(op="get", entry_id=entry.id)
     assert "Session: sess-child (parent sess-root)" in detail
     assert "Run: unattended (nobody in the loop)  Profile: research" in detail
-    listed = await server.specivo_ai_usage(op="list", project_key="MAUA")
+    listed = await specivo_ai_usage(op="list", project_key="MAUA")
     assert "profile=research" in listed and "unattended" in listed
 
     plain = await _entry(db_session, _entry_id(await _log(w, "alice", issue_ref="MAUA-1")))
     assert (plain.parent_session_id, plain.unattended, plain.profile) == (None, False, None)
-    assert "Run: attended" in await server.specivo_ai_usage(op="get", entry_id=plain.id)
+    assert "Run: attended" in await specivo_ai_usage(op="get", entry_id=plain.id)
 
 
 async def test_log_falls_back_to_the_agent_sessions_issue(db_session: AsyncSession, w: World) -> None:
@@ -209,65 +215,65 @@ async def test_list_get_and_limited_keys(db_session: AsyncSession, w: World) -> 
     mgr_b = _entry_id(await _log(w, "mgr", project_key="MAUB"))
 
     _as(w, "alice")
-    mine = await server.specivo_ai_usage(op="list")
+    mine = await specivo_ai_usage(op="list")
     assert "logged in your name (3 total" in mine
     for entry_id in (project_entry, unassigned, by_limited):
         assert f"#{entry_id} " in mine
-    only_unassigned = await server.specivo_ai_usage(op="list", unassigned=True)
+    only_unassigned = await specivo_ai_usage(op="list", unassigned=True)
     assert f"#{project_entry} " not in only_unassigned and "(2 total" in only_unassigned
-    assert "(1 total" in await server.specivo_ai_usage(op="list", tool="codex")
-    in_project = await server.specivo_ai_usage(op="list", project_key="MAUA")
+    assert "(1 total" in await specivo_ai_usage(op="list", tool="codex")
+    in_project = await specivo_ai_usage(op="list", project_key="MAUA")
     assert f"#{project_entry} " in in_project and f"#{bob_entry} " not in in_project
 
     _as(w, "carol")
-    everyone = await server.specivo_ai_usage(op="list", project_key="MAUA")
+    everyone = await specivo_ai_usage(op="list", project_key="MAUA")
     assert f"#{project_entry} " in everyone and f"#{bob_entry} " in everyone
-    only_bob = await server.specivo_ai_usage(op="list", project_key="MAUA", user_login="mau_bob")
+    only_bob = await specivo_ai_usage(op="list", project_key="MAUA", user_login="mau_bob")
     assert f"#{bob_entry} " in only_bob and f"#{project_entry} " not in only_bob
-    assert "(0 total" in await server.specivo_ai_usage(op="list", project_key="MAUA", user_login="nobody")
+    assert "(0 total" in await specivo_ai_usage(op="list", project_key="MAUA", user_login="nobody")
 
     _as(w, "alice")
-    detail = await server.specivo_ai_usage(op="get", entry_id=project_entry)
+    detail = await specivo_ai_usage(op="get", entry_id=project_entry)
     assert f"AI usage entry #{project_entry}" in detail and "source mcp" in detail
-    assert "not found" in await _refused(server.specivo_ai_usage(op="get", entry_id=bob_entry))
+    assert "not found" in await _refused(specivo_ai_usage(op="get", entry_id=bob_entry))
 
     # A project-limited key: unassigned entries only where it reported them, nothing outside its projects.
     _as(w, "alice_limited")
-    limited = await server.specivo_ai_usage(op="list")
+    limited = await specivo_ai_usage(op="list")
     assert f"#{by_limited} " in limited and f"#{unassigned} " not in limited
     _as(w, "mgr_limited")
-    assert "not found" in (await _refused(server.specivo_ai_usage(op="get", entry_id=mgr_b))).lower()
-    assert "not found" in (await _refused(server.specivo_ai_usage(op="list", project_key="MAUB"))).lower()
+    assert "not found" in (await _refused(specivo_ai_usage(op="get", entry_id=mgr_b))).lower()
+    assert "not found" in (await _refused(specivo_ai_usage(op="list", project_key="MAUB"))).lower()
     assert "not found" in (await _refused(_log(w, "mgr_limited", project_key="MAUB"))).lower()
 
 
 async def test_update_exclude_and_include(db_session: AsyncSession, w: World) -> None:
     entry_id = _entry_id(await _log(w, "alice"))
     _as(w, "alice")
-    text = await server.specivo_ai_usage(
+    text = await specivo_ai_usage(
         op="update", entry_id=entry_id, issue_ref="MAUA-1", input_tokens=2_000_000, comments="Redone"
     )
-    assert "MAUA-1" in text and "API equivalent: 5" in text and "Comments: Redone" in text
+    assert "MAUA-1" in text and "API equivalent: 5" in text and block_lines(text, "AI usage comments") == ["Redone"]
     entry = await _entry(db_session, entry_id)
     assert (entry.project_id, entry.input, entry.output, entry.revision) == (w.a.id, 2_000_000, 100_000, 2)
 
-    text = await server.specivo_ai_usage(op="update", entry_id=entry_id, project_key="")
+    text = await specivo_ai_usage(op="update", entry_id=entry_id, project_key="")
     assert "Where: unassigned" in text
-    assert "at least one field" in await _refused(server.specivo_ai_usage(op="update", entry_id=entry_id))
-    assert "needs entry_id" in await _refused(server.specivo_ai_usage(op="get"))
-    assert "Invalid op" in await _refused(server.specivo_ai_usage(op="delete", entry_id=entry_id))
+    assert "at least one field" in await _refused(specivo_ai_usage(op="update", entry_id=entry_id))
+    assert "needs entry_id" in await _refused(specivo_ai_usage(op="get"))
+    assert "Invalid op" in await _refused(specivo_ai_usage(op="delete", entry_id=entry_id))
 
     _as(w, "carol")
     bob_entry = _entry_id(await _log(w, "bob", project_key="MAUA"))
     _as(w, "carol")
-    assert "permission" in (await _refused(server.specivo_ai_usage(op="exclude", entry_id=bob_entry))).lower()
+    assert "permission" in (await _refused(specivo_ai_usage(op="exclude", entry_id=bob_entry))).lower()
     _as(w, "mgr")
-    assert "Excluded from reports" in await server.specivo_ai_usage(op="exclude", entry_id=bob_entry)
-    assert "Excluded from reports" not in await server.specivo_ai_usage(op="include", entry_id=bob_entry)
+    assert "Excluded from reports" in await specivo_ai_usage(op="exclude", entry_id=bob_entry)
+    assert "Excluded from reports" not in await specivo_ai_usage(op="include", entry_id=bob_entry)
     events = (
         (
             await db_session.execute(
-                select(SecurityAuditLog.event_type).where(
+                only_own_audit_rows(select(SecurityAuditLog.event_type)).where(
                     SecurityAuditLog.event_type.in_(
                         [
                             AuditEvent.AI_USAGE_CHANGED.value,
@@ -305,14 +311,14 @@ async def test_reporter_entries_keep_their_usage(db_session: AsyncSession, w: Wo
     await db_session.commit()
     entry_id = outcome.entry.id
     _as(w, "alice")
-    assert "only the project, the issue, the comments and the billing can change" in await server.specivo_ai_usage(
+    assert "only the project, the issue, the comments and the billing can change" in await specivo_ai_usage(
         op="get", entry_id=entry_id
     )
-    refused = await _refused(server.specivo_ai_usage(op="update", entry_id=entry_id, input_tokens=5))
+    refused = await _refused(specivo_ai_usage(op="update", entry_id=entry_id, input_tokens=5))
     assert "only the project, the issue and the comments can change" in refused
-    text = await server.specivo_ai_usage(op="update", entry_id=entry_id, issue_ref="MAUA-1", comments="Login")
+    text = await specivo_ai_usage(op="update", entry_id=entry_id, issue_ref="MAUA-1", comments="Login")
     assert "MAUA-1" in text
-    assert "Excluded from reports" in await server.specivo_ai_usage(op="exclude", entry_id=entry_id)
+    assert "Excluded from reports" in await specivo_ai_usage(op="exclude", entry_id=entry_id)
 
 
 async def test_token_counts_include_the_long_context_bucket(db_session: AsyncSession, w: World) -> None:
@@ -334,9 +340,9 @@ async def test_token_counts_include_the_long_context_bucket(db_session: AsyncSes
     await db_session.commit()
     entry_id = outcome.entry.id
     _as(w, "alice")
-    line = await server.specivo_ai_usage(op="list", project_key="MAUA")
+    line = await specivo_ai_usage(op="list", project_key="MAUA")
     assert f"#{entry_id} " in line and "in=510 out=1 cache_read=70 (long_context=570)" in line
-    detail = await server.specivo_ai_usage(op="get", entry_id=entry_id)
+    detail = await specivo_ai_usage(op="get", entry_id=entry_id)
     assert "Tokens: in=510 out=1 cache_read=70 (long_context=570)" in detail
     assert "Long-context tokens (included above): input=500 cache_read=70" in detail
 
@@ -369,24 +375,24 @@ async def test_own_entries_show_and_filter_by_their_session(db_session: AsyncSes
     bobs = await _reported(db_session, bob, w.a.id, "sess-one", "mau-sess-4")
 
     _as(w, "alice")
-    mine = await server.specivo_ai_usage(op="list")
+    mine = await specivo_ai_usage(op="list")
     assert "session=sess-one" in mine and "session=sess-two" in mine
-    assert "Session: sess-one" in await server.specivo_ai_usage(op="get", entry_id=in_project)
+    assert "Session: sess-one" in await specivo_ai_usage(op="get", entry_id=in_project)
 
     # One session's entries, in any project, and only the caller's own (Bob used the same id).
-    session = await server.specivo_ai_usage(op="list", session_id="sess-one")
+    session = await specivo_ai_usage(op="list", session_id="sess-one")
     assert "from session sess-one (2 total" in session
     assert f"#{in_project} " in session and f"#{unassigned} " in session
     assert f"#{other_session} " not in session and f"#{bobs} " not in session
-    in_a = await server.specivo_ai_usage(op="list", project_key="MAUA", session_id="sess-one")
+    in_a = await specivo_ai_usage(op="list", project_key="MAUA", session_id="sess-one")
     assert f"#{in_project} " in in_a and f"#{unassigned} " not in in_a and f"#{bobs} " not in in_a
 
     # Someone else reading the project sees the entries, not their session ids, and cannot filter by them.
     _as(w, "carol")
-    everyone = await server.specivo_ai_usage(op="list", project_key="MAUA")
+    everyone = await specivo_ai_usage(op="list", project_key="MAUA")
     assert f"#{in_project} " in everyone and "session=" not in everyone
-    assert "Session:" not in await server.specivo_ai_usage(op="get", entry_id=in_project)
-    assert "(0 total" in await server.specivo_ai_usage(op="list", project_key="MAUA", session_id="sess-one")
+    assert "Session:" not in await specivo_ai_usage(op="get", entry_id=in_project)
+    assert "(0 total" in await specivo_ai_usage(op="list", project_key="MAUA", session_id="sess-one")
 
 
 # ---------------------------------------------------------------------------
@@ -413,7 +419,9 @@ async def test_same_key_twice_records_one_entry(db_session: AsyncSession, w: Wor
     events = (
         (
             await db_session.execute(
-                select(SecurityAuditLog).where(SecurityAuditLog.event_type == AuditEvent.AI_USAGE_LOGGED.value)
+                only_own_audit_rows(select(SecurityAuditLog)).where(
+                    SecurityAuditLog.event_type == AuditEvent.AI_USAGE_LOGGED.value
+                )
             )
         )
         .scalars()
@@ -436,7 +444,7 @@ async def test_same_key_with_new_totals_replaces_them(db_session: AsyncSession, 
 
     # Still editable by its person: MCP entries with a key are not locked.
     _as(w, "alice")
-    await server.specivo_ai_usage(op="update", entry_id=entry.id, input_tokens=3_000_000)
+    await specivo_ai_usage(op="update", entry_id=entry.id, input_tokens=3_000_000)
     entry = await _entry(db_session, entry.id)
     assert (entry.input, entry.revision) == (3_000_000, 3)
 
@@ -510,29 +518,31 @@ async def test_update_sets_and_clears_a_billing_override(db_session: AsyncSessio
     entry_id = _entry_id(await _log(w, "alice", issue_ref="MAUA-1"))
     _as(w, "alice")
 
-    text = await server.specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-gw")
+    text = await specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-gw")
     assert "Payer: employer  Billing account: mau-gw  (set by hand; clear it with billing_account='')" in text
     entry = await _entry(db_session, entry_id)
     assert (entry.billing_method, entry.billing_account_id, entry.payer) == ("manual", gateway.id, "employer")
 
-    await server.specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-key")
+    await specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-key")
     assert (await _entry(db_session, entry_id)).billing_account_id == own.id
 
-    text = await server.specivo_ai_usage(op="update", entry_id=entry_id, payer="employee")
+    text = await specivo_ai_usage(op="update", entry_id=entry_id, payer="employee")
     assert "Payer: employee  (set by hand" in text
     assert (await _entry(db_session, entry_id)).billing_account_id is None
 
-    text = await server.specivo_ai_usage(op="update", entry_id=entry_id, billing_account="")
+    text = await specivo_ai_usage(op="update", entry_id=entry_id, billing_account="")
     assert "(resolved: none)" in text and "Payer: unknown" in text
     assert (await _entry(db_session, entry_id)).billing_method == "none"
 
-    refused = await _refused(server.specivo_ai_usage(op="update", entry_id=entry_id, billing_account="nope"))
+    refused = await _refused(specivo_ai_usage(op="update", entry_id=entry_id, billing_account="nope"))
     assert "Choose an active billing account" in refused
 
     changed = (
         (
             await db_session.execute(
-                select(SecurityAuditLog).where(SecurityAuditLog.event_type == AuditEvent.AI_USAGE_CHANGED.value)
+                only_own_audit_rows(select(SecurityAuditLog)).where(
+                    SecurityAuditLog.event_type == AuditEvent.AI_USAGE_CHANGED.value
+                )
             )
         )
         .scalars()
@@ -542,7 +552,7 @@ async def test_update_sets_and_clears_a_billing_override(db_session: AsyncSessio
     overridden = (
         (
             await db_session.execute(
-                select(SecurityAuditLog)
+                only_own_audit_rows(select(SecurityAuditLog))
                 .where(SecurityAuditLog.event_type == AuditEvent.AI_USAGE_BILLING_OVERRIDDEN.value)
                 .order_by(SecurityAuditLog.id)
             )
@@ -551,6 +561,50 @@ async def test_update_sets_and_clears_a_billing_override(db_session: AsyncSessio
         .all()
     )
     assert [e.details["override"] for e in overridden] == ["set", "set", "set", "cleared"]
+
+
+async def test_a_reader_who_may_not_edit_learns_nothing_about_account_slugs(db_session: AsyncSession, w: World) -> None:
+    """carol reads bob's entry but may not edit it: a slug of bob's and an unknown one get the same refusal.
+
+    The slug is looked up among the entry user's own accounts, so before the edit check it would tell
+    carol which personal accounts bob holds.
+    """
+    from specivo.services.ai_billing_account_service import AiBillingAccountService, BillingAccountInput
+
+    await AiBillingAccountService().create(
+        db_session,
+        BillingAccountInput(slug="mau-bob-key", name="Bob key", kind="api_key", payer="employee"),
+        owner=w.users["bob"],
+        actor=w.users["admin"],
+    )
+    await db_session.commit()
+    entry_id = _entry_id(await _log(w, "bob", project_key="MAUA"))
+    _as(w, "carol")
+    known = await _refused(specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-bob-key"))
+    unknown = await _refused(specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-nope"))
+    assert known == unknown
+    assert "permission" in known.lower()
+    assert (await _entry(db_session, entry_id)).billing_method != "manual"
+
+
+async def test_an_editor_gets_422_for_an_unknown_slug_and_sets_a_known_one(db_session: AsyncSession, w: World) -> None:
+    from specivo.services.ai_billing_account_service import AiBillingAccountService, BillingAccountInput
+
+    own = await AiBillingAccountService().create(
+        db_session,
+        BillingAccountInput(slug="mau-bob-key", name="Bob key", kind="api_key", payer="employee"),
+        owner=w.users["bob"],
+        actor=w.users["admin"],
+    )
+    await db_session.commit()
+    entry_id = _entry_id(await _log(w, "bob", project_key="MAUA"))
+    _as(w, "bob")
+    refused = await _refused(specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-nope"))
+    assert "Choose an active billing account" in refused
+    text = await specivo_ai_usage(op="update", entry_id=entry_id, billing_account="MAU-BOB-KEY")
+    assert "Billing account: mau-bob-key" in text
+    entry = await _entry(db_session, entry_id)
+    assert (entry.billing_method, entry.billing_account_id) == ("manual", own.id)
 
 
 async def test_a_manager_cannot_name_a_persons_private_account(db_session: AsyncSession, w: World) -> None:
@@ -565,7 +619,36 @@ async def test_a_manager_cannot_name_a_persons_private_account(db_session: Async
     await db_session.commit()
     entry_id = _entry_id(await _log(w, "alice", issue_ref="MAUA-1"))
     _as(w, "mgr")
-    refused = await _refused(server.specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-key2"))
+    refused = await _refused(specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-key2"))
     assert "Choose an active billing account" in refused
-    text = await server.specivo_ai_usage(op="update", entry_id=entry_id, payer="employee")
+    text = await specivo_ai_usage(op="update", entry_id=entry_id, payer="employee")
     assert "Payer: employee" in text
+
+
+async def test_a_personal_account_does_not_hide_an_instance_account_of_the_same_slug(
+    db_session: AsyncSession, w: World
+) -> None:
+    """The manager cannot see alice's own ``mau-shared`` and gets the instance one; alice gets her own."""
+    from specivo.services.ai_billing_account_service import AiBillingAccountService, BillingAccountInput
+
+    accounts = AiBillingAccountService()
+    shared = await accounts.create(
+        db_session,
+        BillingAccountInput(slug="mau-shared", name="Corp gateway", kind="gateway", payer="employer"),
+        owner=None,
+        actor=w.users["admin"],
+    )
+    own = await accounts.create(
+        db_session,
+        BillingAccountInput(slug="mau-shared", name="Own key", kind="api_key", payer="employee"),
+        owner=w.users["alice"],
+        actor=w.users["admin"],
+    )
+    await db_session.commit()
+    entry_id = _entry_id(await _log(w, "alice", issue_ref="MAUA-1"))
+    _as(w, "mgr")
+    await specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-shared")
+    assert (await _entry(db_session, entry_id)).billing_account_id == shared.id
+    _as(w, "alice")
+    await specivo_ai_usage(op="update", entry_id=entry_id, billing_account="mau-shared")
+    assert (await _entry(db_session, entry_id)).billing_account_id == own.id

@@ -23,7 +23,7 @@ from scripts.mcp_eval.fixture import (
     load_lookup_ids,
 )
 from scripts.mcp_eval.scenarios import Scenario, Step
-from specivo.mcp import server as mcp_server_module
+from specivo.mcp import app as mcp_app
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.server import mcp
 from specivo.mcp.tool_help import ToolListing, tool_listing_var
@@ -48,7 +48,7 @@ MAX_TURNS = 12
 @contextlib.asynccontextmanager
 async def mcp_client(fixture: Fixture, listing: ToolListing, toolsets: str) -> AsyncIterator[Client]:
     """An in-process MCP client authenticated as the fixture's administrator, with *listing* and *toolsets*."""
-    real_authenticate = mcp_server_module.authenticate_mcp_tool
+    real_authenticate = mcp_app.authenticate_mcp_tool
 
     async def authenticate(session: Any) -> Any:
         # The in-process client has no HTTP layer to stash the key.
@@ -58,7 +58,7 @@ async def mcp_client(fixture: Fixture, listing: ToolListing, toolsets: str) -> A
         finally:
             mcp_raw_key_var.reset(token)
 
-    mcp_server_module.authenticate_mcp_tool = authenticate
+    mcp_app.authenticate_mcp_tool = authenticate
     listing_token = tool_listing_var.set(listing)
     toolsets_token = mcp_toolsets_var.set(parse_toolsets(toolsets))
     try:
@@ -67,7 +67,7 @@ async def mcp_client(fixture: Fixture, listing: ToolListing, toolsets: str) -> A
     finally:
         mcp_toolsets_var.reset(toolsets_token)
         tool_listing_var.reset(listing_token)
-        mcp_server_module.authenticate_mcp_tool = real_authenticate
+        mcp_app.authenticate_mcp_tool = real_authenticate
 
 
 @dataclass

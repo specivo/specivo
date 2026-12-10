@@ -21,7 +21,7 @@ from datetime import timedelta
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, event, select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.i18n import deactivate, recipient_locale
@@ -36,6 +36,7 @@ from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.services.notification_render import NotificationRenderer, render_notifications
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.notification import NotificationFactory
@@ -426,18 +427,9 @@ async def test_rendering_50_rows_costs_the_same_queries_as_5(db_session: AsyncSe
     many = await _page(db_session, world, 50)
 
     async def count(rows: list[Notification]) -> int:
-        statements: list[str] = []
-
-        def _count(conn, cursor, statement, *args) -> None:
-            statements.append(statement)
-
         clear_role_cache(db_session)
-        engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-        event.listen(engine, "before_cursor_execute", _count)
-        try:
+        with recorded_statements(db_session) as statements:
             views = await NotificationRenderer().render(db_session, world.reader, rows)
-        finally:
-            event.remove(engine, "before_cursor_execute", _count)
         assert len(views) == len(rows) and all(v.accessible for v in views)
         return len(statements)
 

@@ -220,7 +220,9 @@ async def test_authentication_form_refuses_an_admin_api_key(admin_client: AsyncC
             headers={"Authorization": f"Bearer {raw}"},
             follow_redirects=False,
         )
-    assert resp.status_code == 403, resp.text
+    # Web pages do not accept a key: it is asked to sign in, and nothing changes.
+    assert resp.status_code == 307, resp.text
+    assert "/login/" in resp.headers["location"]
     current = await get_auth_settings(db_session)
     assert current.hide_local_login is False
     assert current.local_login_admins_only is False

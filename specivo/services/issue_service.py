@@ -6,7 +6,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import Select, and_, case, delete, false, func, literal, or_, select, tuple_, union_all, update
@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.core.exceptions import AppError, ConflictError, NotFoundError, PermissionDeniedError, ValidationError
+from specivo.core.exceptions import AppError, ConflictError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue, IssueRefAlias
@@ -28,12 +28,14 @@ from specivo.models.tag import TagLink
 from specivo.models.time_entry import ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.version import Version
-from specivo.schemas.issue import ISSUE_ESTIMATE_FIELDS, IssueCreate, IssueUpdate
-from specivo.services import domain_events
+from specivo.schemas.issue import ISSUE_DATE_FIELDS, ISSUE_ESTIMATE_FIELDS, IssueCreate, IssueUpdate
+from specivo.services import acting_principal, agent_write_guard, domain_events, issue_ownership, issue_privacy
 from specivo.services.agent_work_session_service import AgentWorkSessionService
-from specivo.services.api_key_scope import project_in_scope, scope_clause
+from specivo.services.api_key_scope import acts_as_admin, project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
+from specivo.services.issue_assignees import assignable_or_none, check_assignee
 from specivo.services.issue_list_filters import NO_VALUE
+from specivo.services.issue_priorities import require_priority
 from specivo.services.journal_service import _JOURNALIZED_ATTRS, JournalService
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
@@ -78,11 +80,46 @@ _UPDATE_LEADING_FIELDS: tuple[str, ...] = (
 )
 #: ... and after them, before the sprint and metadata.
 _UPDATE_TRAILING_FIELDS: tuple[str, ...] = (
-    "start_date",
-    "due_date",
     "done_ratio",
     "is_private",
 )
+
+
+@dataclass(frozen=True, slots=True)
+class CreateChecks:
+    """The checks :meth:`IssueService.create` runs; all on unless a caller turns one off.
+
+    - ``privacy_permission``: a privacy flag other than the tracker's default
+      needs ``set_issues_private`` (off: the import keeps the source's flag,
+      a recurring pattern's flag was authorised when it was saved);
+    - ``text_length``: the description fits ``MAX_MARKDOWN_CHARS`` (off: the
+      import keeps a longer one, then shown as plain text);
+    - ``metadata``: metadata matches the project's schemas (off: the import
+      keeps history and reports mismatches; a recurring template was
+      validated when the pattern was saved);
+    - ``assignee``: ``issue_assignees.check_assignee`` (off: the import keeps
+      the source's historical assignee, a user it imported who may have left
+      since).
+    - ``priority_active``: a priority sent must be active (off: the import
+      keeps the source's priority, a recurring template's was checked when it
+      was saved). It must exist either way (``issue_priorities``).
+
+    The "on behalf of" guard (``agent_write_guard``) has no switch: it acts
+    only for an agent working for a person, which the import never is (it
+    runs autonomous). With ``privacy_permission`` off it still asks an
+    agent's person for ``set_issues_private``; the recurring generator asks
+    that before its run, so a refusal skips occurrences instead of raising.
+    """
+
+    privacy_permission: bool = True
+    text_length: bool = True
+    metadata: bool = True
+    assignee: bool = True
+    date_order: bool = True
+    priority_active: bool = True
+
+
+ALL_CHECKS = CreateChecks()
 
 
 def _set_present_fields(issue: Issue, data: IssueUpdate, names: tuple[str, ...]) -> None:
@@ -91,6 +128,32 @@ def _set_present_fields(issue: Issue, data: IssueUpdate, names: tuple[str, ...])
         value = getattr(data, name)
         if value is not None:
             setattr(issue, name, value)
+
+
+def _apply_dates(issue: Issue, data: IssueUpdate) -> None:
+    """Copy the dates *data* sends onto *issue*; an explicit null clears one, an omitted one stays."""
+    for name in ISSUE_DATE_FIELDS:
+        if name in data.model_fields_set:
+            setattr(issue, name, getattr(data, name))
+
+
+def check_date_order(start: date | None, due: date | None) -> None:
+    """Refuse a start date after the due date (422, the due date named)."""
+    if start is not None and due is not None and start > due:
+        raise ValidationError(_("The start date would be after the due date."), field="due_date")
+
+
+def _check_create_input(data: IssueCreate, checks: CreateChecks) -> None:
+    """The checks of a new issue's own values that *checks* keeps on: description length, date order."""
+    if checks.text_length:
+        check_markdown_length(data.description, "description")
+    if checks.date_order:
+        check_date_order(data.start_date, data.due_date)
+
+
+def _dates_or_progress_sent(data: IssueUpdate) -> bool:
+    """Whether *data* sets a value a parent derives from its children (dates, progress, estimated hours)."""
+    return data.done_ratio is not None or bool({"estimated_hours", *ISSUE_DATE_FIELDS} & data.model_fields_set)
 
 
 def _apply_estimates(issue: Issue, data: IssueUpdate) -> None:
@@ -255,47 +318,6 @@ class IssueService:
             )
         return status.id
 
-    async def resolve_is_private(
-        self,
-        session: AsyncSession,
-        project: Project,
-        tracker_id: int | None,
-        requested: bool | None,
-        user: User,
-        *,
-        check_permission_for_override: bool = True,
-    ) -> bool:
-        """Return whether a new issue of *tracker_id* in *project* is private.
-
-        ``requested`` None takes the tracker's ``private_by_default``. An
-        explicit value that differs from it is an override, which needs
-        ``set_issues_private`` (admins hold every permission); without it
-        ``PermissionDeniedError`` is raised. Callers replaying a decision taken
-        earlier — the recurring-pattern generator, the importer — pass
-        ``check_permission_for_override=False``.
-
-        The one place every creation path (REST API and so the web form, MCP,
-        recurring patterns, the importer) resolves issue privacy.
-        """
-        default = False
-        if tracker_id is not None:
-            tracker = await session.get(Tracker, tracker_id)
-            if tracker is None:
-                raise NotFoundError(f"Tracker {tracker_id} not found")
-            default = tracker.private_by_default
-        if requested is None or requested == default:
-            return default
-        if check_permission_for_override:
-            from specivo.services.permission_service import Permission, check_permission
-
-            if not await check_permission(user, project.id, Permission.SET_ISSUES_PRIVATE, session):
-                raise PermissionDeniedError(
-                    _("You do not have permission to set issue privacy")
-                    if requested
-                    else _("Issues of this tracker are private by default; you do not have permission to change that")
-                )
-        return requested
-
     async def _resolve_default_priority(self, session: AsyncSession) -> int:
         """Return the is_default=True priority, or the first active one."""
         result = await session.execute(
@@ -449,19 +471,32 @@ class IssueService:
     def _visibility_clause(user: User, visibility: str | None) -> ColumnElement[bool]:
         """Return the predicate selecting the issues *user* may see in a project at *visibility*.
 
-        "all" / "default": non-private issues, plus private ones the user
-        authored or is assigned to. "own": only the latter. None: nothing.
-        The anonymous user never authors or is assigned anything, so its
-        "own" part is always false.
+        "all" / "default": non-private issues, plus private ones that are the
+        user's own (:meth:`_own_clause`). "own": only the latter. None:
+        nothing. The anonymous user owns nothing, so its "own" part is always
+        false.
 
         Admins see everything; callers skip the filter for them.
         """
-        own = false() if user.is_anonymous else or_(Issue.author_id == user.id, Issue.assigned_to_id == user.id)
+        own = IssueService._own_clause(user)
         if visibility in ("all", "default"):
             return or_(Issue.is_private.is_(False), own)
         if visibility == "own":
             return own
         return false()
+
+    @staticmethod
+    def _own_clause(user: User) -> ColumnElement[bool]:
+        """The issues that are *user*'s own (``issue_ownership.own_clause``).
+
+        Authored by them (an agent's authorship only for the person it works
+        for now), assigned to them, or created for them by an agent. A person
+        whose role shows only their own issues sees what their agent made for
+        them, and the agent can keep working on it while it works for them.
+        :meth:`_visible_at` is the same rule in Python and
+        ``SearchService._issue_visible_sql`` in SQL.
+        """
+        return issue_ownership.own_clause(user)
 
     async def project_visible_issues_clause(
         self, session: AsyncSession, user: User, project: Project
@@ -477,7 +512,7 @@ class IssueService:
         """
         if not project_in_scope(project.id):
             return false()
-        if user.is_admin:
+        if acts_as_admin(user):
             return None
         visibility = await self._get_best_visibility(session, user, project)
         return self._visibility_clause(user, visibility)
@@ -515,12 +550,13 @@ class IssueService:
         issue references and agent sessions by it reads the memberships and
         the instance switch once.
         """
-        if user.is_admin:
+        if acts_as_admin(user):
             return None
         from specivo.services.permission_service import role_cache
 
         cache = role_cache(session)
-        key = ("visible_issues", user.id, user.is_anonymous)
+        # works_for_id: an agent's own issues depend on the person it works for (issue_ownership).
+        key = ("visible_issues", user.id, user.is_anonymous, user.works_for_id)
         if key not in cache:
             cache[key] = await self._build_visible_issues_clause(session, user)
         clause: ColumnElement[bool] = cache[key]
@@ -589,7 +625,7 @@ class IssueService:
         """Return whether *user* may see *issue*. Callers raise ``NotFoundError`` when not."""
         if not project_in_scope(issue.project_id):
             return False
-        if user.is_admin:
+        if acts_as_admin(user):
             return True
 
         project = await session.get(Project, issue.project_id)
@@ -602,7 +638,7 @@ class IssueService:
     @staticmethod
     def _visible_at(issue: Issue, user: User, visibility: str | None) -> bool:
         """Return whether *user* sees the loaded *issue* at *visibility*: ``_visibility_clause`` in Python."""
-        own = not user.is_anonymous and user.id in (issue.author_id, issue.assigned_to_id)
+        own = issue_ownership.owns_issue(user, issue)
         if visibility in ("all", "default"):
             return not issue.is_private or own
         if visibility == "own":
@@ -615,10 +651,13 @@ class IssueService:
         The batch form of ``is_visible`` for notification delivery, with the
         rules of ``visible_issues_clause``: the roles of the user's
         memberships, direct or through a group, and without one, on a public
-        project, the Non member role and anonymous access. Admins see
-        everything. Only active, real accounts qualify, so locked and
-        deactivated users get nothing. Every candidate is resolved at once, in
-        a constant number of queries.
+        project, the Non member role and anonymous access. Administrators see
+        everything, by the rule for stored accounts
+        (``acting_principal.account_holds_admin_clause``): an administrator
+        agent working for a person who is not an active administrator counts
+        with its own roles only, whoever triggered the change. Only active,
+        real accounts qualify, so locked and deactivated users get nothing.
+        Every candidate is resolved at once, in a constant number of queries.
 
         The authenticating API key's project limit does not apply: it narrows
         what the caller reads, not who hears about the caller's changes.
@@ -639,6 +678,23 @@ class IssueService:
         _users, visible = await self._resolve_viewers(session, list(pairs))
         return visible
 
+    @staticmethod
+    async def _load_viewers(session: AsyncSession, user_ids: set[int]) -> tuple[dict[int, User], set[int]]:
+        """The active, real users among *user_ids* by id, and the ids of those holding admin rights.
+
+        Admin rights by the rule for stored accounts
+        (``acting_principal.account_holds_admin_clause``), in the same query.
+        """
+        from specivo.services.anonymous_user_service import real_users_clause
+
+        result = await session.execute(
+            select(User, acting_principal.account_holds_admin_clause()).where(
+                User.id.in_(user_ids), User.status == "active", real_users_clause()
+            )
+        )
+        rows = result.all()
+        return {user.id: user for user, _admin in rows}, {user.id for user, admin in rows if admin}
+
     async def _resolve_viewers(
         self, session: AsyncSession, pairs: list[tuple[Issue, int]]
     ) -> tuple[dict[int, User], set[tuple[int, int]]]:
@@ -647,7 +703,6 @@ class IssueService:
             return {}, set()
 
         from specivo.models.user_group import UserGroupMember
-        from specivo.services.anonymous_user_service import real_users_clause
         from specivo.services.permission_service import (
             Permission,
             anonymous_role,
@@ -657,10 +712,7 @@ class IssueService:
 
         user_ids = {uid for _, uid in pairs}
         project_ids = {issue.project_id for issue, _ in pairs}
-        result = await session.execute(
-            select(User).where(User.id.in_(user_ids), User.status == "active", real_users_clause())
-        )
-        users = {user.id: user for user in result.scalars().all()}
+        users, admins = await self._load_viewers(session, user_ids)
         if not users:
             return {}, set()
 
@@ -708,7 +760,7 @@ class IssueService:
             visibilities = member_visibilities.get(
                 (user_id, issue.project_id), non_member_visibilities.get(issue.project_id, set())
             )
-            if user.is_admin or self._visible_at(issue, user, self._best_visibility(visibilities)):
+            if user_id in admins or self._visible_at(issue, user, self._best_visibility(visibilities)):
                 visible.add((issue.id, user_id))
         return users, visible
 
@@ -746,15 +798,13 @@ class IssueService:
         *,
         recurring_pattern_id: int | None = None,
         original_occurrence_at: datetime | None = None,
-        check_privacy_permission: bool = True,
-        limit_text_length: bool = True,
-        validate_metadata: bool = True,
+        checks: CreateChecks = ALL_CHECKS,
     ) -> Issue:
         """Create an issue with an atomic per-project sequence number.
 
         ``data.is_private`` None takes the tracker's ``private_by_default``;
-        see ``resolve_is_private``, which ``check_privacy_permission`` is passed
-        on to.
+        see ``issue_privacy.resolve``, which ``checks.privacy_permission`` is
+        passed on to.
 
         Sequence assignment uses UPDATE … RETURNING so the increment and
         read are a single atomic database operation — no race condition
@@ -768,16 +818,12 @@ class IssueService:
         (a partial unique index on the issues table enforces one issue per
         ``(recurring_pattern_id, original_occurrence_at)``).
 
-        ``limit_text_length=False`` lets the import pipeline keep a description
-        longer than ``MAX_MARKDOWN_CHARS``; it is then shown as plain text.
-
-        ``validate_metadata=False`` stores metadata without checking it against
-        the project's schemas. The import pipeline keeps history that way (and
-        reports values that do not match); recurring generation uses it because
-        the pattern's template was validated when the pattern was saved.
+        *checks* (:class:`CreateChecks`) turns single checks off for callers
+        that keep history or a template saved earlier; every other caller
+        keeps the default, all on.
         """
-        if limit_text_length:
-            check_markdown_length(data.description, "description")
+        _check_create_input(data, checks)
+        await agent_write_guard.issue_create(session, author, project.id, data.parent_id)
 
         # Resolve optional fields to defaults before writing anything
         status_id = data.status_id
@@ -787,26 +833,19 @@ class IssueService:
         priority_id = data.priority_id
         if priority_id is None:
             priority_id = await self._resolve_default_priority(session)
+        else:
+            await require_priority(session, priority_id, active=checks.priority_active)
 
-        is_private = await self.resolve_is_private(
+        is_private = await issue_privacy.resolve(
             session,
             project,
             data.tracker_id,
             data.is_private,
             author,
-            check_permission_for_override=check_privacy_permission,
+            check_permission_for_override=checks.privacy_permission,
         )
 
-        # Validate fixed_version_id if provided
-        if data.fixed_version_id is not None:
-            await self._validate_fixed_version(session, data.fixed_version_id, project.id)
-
-        # Validate sprint_id if provided
-        if data.sprint_id is not None:
-            await self.validate_sprint(session, data.sprint_id, project.id)
-
-        if data.category_id is not None:
-            await self._validate_category(session, data.category_id, project.id)
+        await self._validate_create_refs(session, project, data, author, checks)
 
         # Strip project-derived (computed) metadata so it is never stored on the
         # issue — it is overlaid on read instead. This makes the field
@@ -814,7 +853,7 @@ class IssueService:
         stored_metadata = strip_computed(data.metadata, project.settings)
 
         # Validate metadata against schemas (if any exist for this project/tracker)
-        if validate_metadata:
+        if checks.metadata:
             await self._metadata_schema_service.validate_metadata(session, project.id, data.tracker_id, stored_metadata)
 
         # Atomic sequence increment — guarantees no duplicate sequence_numbers
@@ -848,6 +887,8 @@ class IssueService:
             sprint_id=data.sprint_id,
             author_id=author.id,
             assigned_to_id=data.assigned_to_id,
+            # An agent working for a person creates the issue for them (own visibility counts it as theirs).
+            on_behalf_of_id=acting_principal.person_acted_for(author.id),
             subject=data.subject,
             description=data.description,
             issue_metadata=stored_metadata,
@@ -878,10 +919,7 @@ class IssueService:
 
         # Auto-watch: assigned user watches the issue (if assigned at creation)
         if data.assigned_to_id is not None and data.assigned_to_id != author.id:
-            assignee_result = await session.execute(select(User).where(User.id == data.assigned_to_id))
-            assignee = assignee_result.scalar_one_or_none()
-            if assignee is not None:
-                await self._watcher_service.auto_watch(session, issue, assignee)
+            await self._watch_assignee(session, issue, data.assigned_to_id)
 
         # Store initial description as version 0 so the first edit has a diff baseline
         if issue.description:
@@ -908,6 +946,25 @@ class IssueService:
 
         await domain_events.issue_created(session, issue, author)
         return issue
+
+    async def _validate_create_refs(
+        self, session: AsyncSession, project: Project, data: IssueCreate, author: User, checks: CreateChecks
+    ) -> None:
+        """The version, sprint and category belong to *project*; the assignee is one *author* may assign."""
+        if data.fixed_version_id is not None:
+            await self._validate_fixed_version(session, data.fixed_version_id, project.id)
+        if data.sprint_id is not None:
+            await self.validate_sprint(session, data.sprint_id, project.id)
+        if data.category_id is not None:
+            await self._validate_category(session, data.category_id, project.id)
+        if data.assigned_to_id is not None and checks.assignee:
+            await check_assignee(session, project, data.assigned_to_id, author)
+
+    async def _watch_assignee(self, session: AsyncSession, issue: Issue, user_id: int) -> None:
+        """Make the assignee *user_id* a watcher of *issue*."""
+        assignee = await session.get(User, user_id)
+        if assignee is not None:
+            await self._watcher_service.auto_watch(session, issue, assignee)
 
     async def check_parent(self, session: AsyncSession, issue: Issue | None, parent: Issue) -> None:
         """Raise ``ValidationError`` (field ``parent_id``) when *parent* may not become *issue*'s parent.
@@ -1248,8 +1305,9 @@ class IssueService:
         current version in ``details`` so the client can retry.
 
         Only fields that are not ``None`` in ``data`` are applied, except
-        ``fixed_version_id``, ``sprint_id`` and the three estimates
-        (``ISSUE_ESTIMATE_FIELDS``): an explicit null clears those.
+        ``fixed_version_id``, ``sprint_id``, the three estimates
+        (``ISSUE_ESTIMATE_FIELDS``) and the two dates (``ISSUE_DATE_FIELDS``):
+        an explicit null clears those.
 
         A journal entry is created for every call that changes at least one
         journalized attribute or provides ``notes``.  The journal records
@@ -1258,6 +1316,7 @@ class IssueService:
         """
         check_markdown_length(data.description, "description")
         check_markdown_length(notes, "notes")
+        await agent_write_guard.issue_update(session, user, issue, data.parent_id)
         await self._check_update_allowed(session, issue, data, user)
 
         # Snapshot current values BEFORE applying changes
@@ -1268,6 +1327,9 @@ class IssueService:
         # its field, as the queries they run flush what came before.
         _set_present_fields(issue, data, _UPDATE_LEADING_FIELDS)
         await self._apply_category_and_version(session, issue, data)
+        _apply_dates(issue, data)
+        if set(ISSUE_DATE_FIELDS) & data.model_fields_set:
+            check_date_order(issue.start_date, issue.due_date)
         _set_present_fields(issue, data, _UPDATE_TRAILING_FIELDS)
         _apply_estimates(issue, data)
         await self._apply_sprint(session, issue, data)
@@ -1291,11 +1353,8 @@ class IssueService:
         )
 
         # Auto-watch: if assignee changed, add the new assignee as watcher
-        if data.assigned_to_id is not None:
-            assignee_result = await session.execute(select(User).where(User.id == data.assigned_to_id))
-            assignee = assignee_result.scalar_one_or_none()
-            if assignee is not None:
-                await self._watcher_service.auto_watch(session, issue, assignee)
+        if data.assigned_to_id is not None and data.assigned_to_id != before.assigned_to_id:
+            await self._watch_assignee(session, issue, data.assigned_to_id)
 
         if journal is not None:
             await domain_events.issue_updated(session, issue, journal, user, before, changes)
@@ -1321,6 +1380,19 @@ class IssueService:
         # Field rules apply on every update, for the status the issue ends up in.
         target_status_id = data.status_id if data.status_id is not None else issue.status_id
         await self.workflow_service.validate_field_rules(session, issue, data, user, target_status_id)
+        await agent_write_guard.issue_workflow(session, user, issue, data, target_status_id)
+        await issue_privacy.check_change(session, issue, data.is_private, user)
+        # Only a change is checked, for the priority as for the assignee: one
+        # switched off since stays on an issue that has it.
+        if data.priority_id is not None and data.priority_id != issue.priority_id:
+            await require_priority(session, data.priority_id)
+        # Only a change is checked: an assignee sent back unchanged stays, even
+        # one who has since become inactive or left the project.
+        if data.assigned_to_id is not None and data.assigned_to_id != issue.assigned_to_id:
+            project = await session.get(Project, issue.project_id)
+            if project is None:
+                raise NotFoundError(_("Project not found"))
+            await check_assignee(session, project, data.assigned_to_id, user)
 
     async def _apply_category_and_version(self, session: AsyncSession, issue: Issue, data: IssueUpdate) -> None:
         """Set the category and the target version, each checked to belong to the issue's project."""
@@ -1375,10 +1447,7 @@ class IssueService:
         """
         old_parent_id = issue.parent_id
         if data.parent_id is None:
-            if (
-                any(field is not None for field in [data.done_ratio, data.start_date, data.due_date])
-                or "estimated_hours" in data.model_fields_set
-            ):
+            if _dates_or_progress_sent(data):
                 # Scalar changes that affect parent derivation
                 await self._nested_set.recalculate_ancestors(session, issue)
             return
@@ -1423,7 +1492,9 @@ class IssueService:
         never changes.
 
         Project-scoped fields that do not carry across projects are cleared:
-        fixed version, sprint, category and tag links. Project-derived
+        fixed version, sprint, category and tag links, and the assignee when
+        *user* may not assign issues of the target project to them
+        (``issue_assignees``). Project-derived
         (computed) metadata recomputes automatically because it is never stored.
 
         The issue must be standalone — cross-project moves of a hierarchy are
@@ -1435,6 +1506,7 @@ class IssueService:
                 message=_("Issue is already in this project."),
                 field="target_project_key",
             )
+        await agent_write_guard.issue_move(session, user, issue, target_project.id)
 
         # Guard hierarchy: refuse to orphan a subtree across projects.
         child_count = await session.scalar(select(func.count()).select_from(Issue).where(Issue.parent_id == issue.id))
@@ -1476,6 +1548,7 @@ class IssueService:
         issue.fixed_version_id = None
         issue.sprint_id = None
         issue.category_id = None
+        issue.assigned_to_id = await assignable_or_none(session, target_project, issue.assigned_to_id, user)
 
         # Tags are project-scoped — drop the source project's tag links.
         await session.execute(delete(TagLink).where(TagLink.issue_id == issue.id))
@@ -1538,8 +1611,11 @@ class IssueService:
         When the deleted issue has a parent, recalculate the parent's derived
         attributes after deletion since one child has been removed.
 
-        ``actor`` is who deleted it, for the ``issue.deleted`` webhook event.
+        ``actor`` is who deleted it, for the ``issue.deleted`` webhook event
+        and the "on behalf of" guard; every caller an agent can reach passes it.
         """
+        if actor is not None:
+            await agent_write_guard.issue_delete(session, actor, issue)
         subtasks = await session.scalar(select(func.count()).select_from(Issue).where(Issue.parent_id == issue.id))
         if subtasks:
             raise ConflictError(
@@ -1734,7 +1810,7 @@ class IssueService:
         key_limit = scope_clause(Issue.project_id)
         if key_limit is not None:
             stmt = stmt.where(key_limit)
-        if user.is_admin:
+        if acts_as_admin(user):
             return stmt
         if project_id is None:
             across_projects = await self.visible_issues_clause(session, user)
@@ -1787,8 +1863,11 @@ class IssueService:
         *,
         project_keys: Collection[str] | None = None,
         offset: int = 0,
+        module_gate: bool = False,
     ) -> list[dict]:
         """Search issues by key or subject for autocomplete.
+
+        With *module_gate* only issues of projects with issue tracking on are offered (the link pickers).
 
         Returns only issues *user* may see, filtered by ``visible_issues_clause``
         so autocomplete never exposes more than issue listing does.
@@ -1833,9 +1912,14 @@ class IssueService:
         if project_keys is not None:
             stmt = stmt.where(Issue.project_key.in_(sorted(project_keys)))
 
-        visibility = await self.visible_issues_clause(session, user)
-        if visibility is not None:
-            stmt = stmt.where(visibility)
+        if module_gate:
+            from specivo.services.issue_module_clause import module_visible_issues_clause
+
+            stmt = stmt.where(await module_visible_issues_clause(session, user))
+        else:
+            visibility = await self.visible_issues_clause(session, user)
+            if visibility is not None:
+                stmt = stmt.where(visibility)
 
         rows = (await session.execute(stmt)).all()
         return [

@@ -23,7 +23,7 @@
 {% if diff_lines %}
 <div class="card" style="padding:0;overflow:hidden;">
   <div style="margin:0;padding:var(--sp-space-lg);background:#0d0b20;color:#d4cfc0;font-family:var(--sp-font-mono);font-size:var(--sp-font-size-sm);line-height:1.7;overflow-x:auto;white-space:pre-wrap;word-break:break-word;">
-    {% for line in diff_lines %}{% if line.startswith('---') or line.startswith('+++') %}<div style="color:#8a8a9a;">{{ line | e }}</div>{% elif line.startswith('@@') %}<div style="color:#7c8cc4;">{{ line | e }}</div>{% elif line.startswith('+') %}<div style="color:#6ec87a;background:rgba(110,200,122,0.1);">{{ line | e }}</div>{% elif line.startswith('-') %}<div style="color:#e87272;background:rgba(232,114,114,0.1);">{{ line | e }}</div>{% else %}<div>{{ line | e }}</div>{% endif %}{% endfor %}
+    {% for line in diff_lines %}{% if line.startswith('---') or line.startswith('+++') %}<div style="color:#a6a6b4;">{{ line | e }}</div>{% elif line.startswith('@@') %}<div style="color:#7c8cc4;">{{ line | e }}</div>{% elif line.startswith('+') %}<div style="color:#6ec87a;background:rgba(110,200,122,0.1);">{{ line | e }}</div>{% elif line.startswith('-') %}<div style="color:#e87272;background:rgba(232,114,114,0.1);">{{ line | e }}</div>{% else %}<div>{{ line | e }}</div>{% endif %}{% endfor %}
   </div>
 </div>
 {% else %}

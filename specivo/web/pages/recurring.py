@@ -4,6 +4,7 @@ These mirror the sprint/version web pages: the signed-in user and the project
 come from the shared ``WebUser`` / ``ProjectForReader`` dependencies, and
 permissions are gated through ``check_permission``. Viewing requires ``view_issues``;
 managing (create / edit / skip / delete) requires ``manage_recurring_tasks``.
+Only the patterns the reader may see are listed or opened (``pattern_visibility``).
 
 Server rendering provides the no-JS / SEO-friendly initial view (the pattern
 list, the schedule summary, and already-generated instances). Alpine.js + the
@@ -23,17 +24,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
+from specivo.services.issue_assignees import assignee_choices
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
-from specivo.services.recurrence import expand_occurrences
+from specivo.services.recurring_occurrences import SKIPPED_LIST_LIMIT
 from specivo.services.recurring_pattern_service import RecurringPatternService
+from specivo.services.recurring_skip_reasons import may_see_skip_detail, skip_reason_label, skip_views
 from specivo.services.settings_service import SettingsService
 from specivo.web.deps import ProjectForReader, WebUser, get_templates
 
@@ -81,6 +83,14 @@ async def _can_manage(user: User, project: Project, db: AsyncSession) -> bool:
 async def _can_view(user: User, project: Project, db: AsyncSession) -> bool:
     """True if the user may view issues (and thus recurring patterns)."""
     return user.is_admin or await check_permission(user, project.id, Permission.VIEW_ISSUES, db)
+
+
+async def _visible_pattern(db: AsyncSession, project: Project, pattern_id: int, user: User) -> RecurringPattern:
+    """The pattern of *project* that *user* may see; 404 alike for an unknown, foreign or hidden one."""
+    try:
+        return await _pattern_svc.get_visible(db, project, pattern_id, user)
+    except NotFoundError:
+        raise HTTPException(status_code=404, detail="Recurring pattern not found") from None
 
 
 async def _lookups_context(db: AsyncSession) -> dict[str, list[dict]]:
@@ -139,7 +149,7 @@ async def recurring_list(
     if not await _can_view(user, project, db):
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    patterns = await _pattern_svc.list_for_project(db, project.id)
+    patterns = await _pattern_svc.list_for_project(db, project, user)
     can_manage = await _can_manage(user, project, db)
     members = await _project_svc.list_members(db, project)
     lookups = await _lookups_context(db)
@@ -177,7 +187,7 @@ async def recurring_create_form(
     if not await _can_manage(user, project, db):
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    members = await _project_svc.list_members(db, project)
+    members = assignee_choices(await _project_svc.list_members(db, project))
     lookups = await _lookups_context(db)
 
     templates = get_templates()
@@ -216,14 +226,12 @@ async def recurring_edit_form(
     if not await _can_manage(user, project, db):
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    try:
-        pattern = await _pattern_svc.get_by_id(db, pattern_id)
-    except NotFoundError:
-        raise HTTPException(status_code=404, detail="Recurring pattern not found")  # noqa: B904
-    if pattern.project_id != project.id:
-        raise HTTPException(status_code=404, detail="Recurring pattern not found")
+    pattern = await _visible_pattern(db, project, pattern_id, user)
 
-    members = await _project_svc.list_members(db, project)
+    rotation = (pattern.assignee_rotation or {}).get("user_ids") or []
+    members = assignee_choices(
+        await _project_svc.list_members(db, project), [pattern.template_assigned_to_id, *rotation]
+    )
     lookups = await _lookups_context(db)
 
     templates = get_templates()
@@ -262,28 +270,23 @@ async def recurring_detail(
     if not await _can_view(user, project, db):
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    try:
-        pattern = await _pattern_svc.get_by_id(db, pattern_id)
-    except NotFoundError:
-        raise HTTPException(status_code=404, detail="Recurring pattern not found")  # noqa: B904
-    if pattern.project_id != project.id:
-        raise HTTPException(status_code=404, detail="Recurring pattern not found")
+    pattern = await _visible_pattern(db, project, pattern_id, user)
 
     can_manage = await _can_manage(user, project, db)
 
     # Upcoming occurrences preview (server-rendered for no-JS / SEO). Bound by
     # the pattern's lead time, capped at the server's configured maximum, so a
     # single page render can never expand an unbounded series.
-    settings = get_settings()
-    window_days = min(
-        pattern.creation_lead_time_days,
-        settings.recurring_tasks_max_lead_time_days,
-    )
     now = utcnow()
-    window_end = now + timedelta(days=window_days)
-    exdates, _overrides = await _pattern_svc._load_exceptions(db, pattern.id)
-    all_occurrences = expand_occurrences(_pattern_svc.build_spec(pattern), now, window_end, exdates)
+    window_end = now + timedelta(days=_pattern_svc.preview_window_days(pattern))
+    all_occurrences = await _pattern_svc.upcoming_occurrences(db, pattern, now, window_end)
     upcoming = all_occurrences[:_PREVIEW_COUNT]
+    # The refusal behind a generator skip is shown only to those who may manage the series.
+    detailed = await may_see_skip_detail(db, user, project.id)
+    skipped = [
+        {"occurrence_at": skip.occurrence_at, "reason": skip_reason_label(skip)}
+        for skip in skip_views(await _pattern_svc.skipped_occurrences(db, pattern), detailed=detailed)
+    ]
 
     # Already-generated instances for this pattern (newest occurrence first).
     instance_stmt = (
@@ -318,6 +321,8 @@ async def recurring_detail(
             "pattern_json": _pattern_summary(pattern),
             "upcoming_occurrences": upcoming,
             "upcoming_total": len(all_occurrences),
+            "skipped_occurrences": skipped,
+            "skipped_limit": SKIPPED_LIST_LIMIT,
             "instances": instances,
             "can_manage_recurring": can_manage,
             "members": members,

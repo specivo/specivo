@@ -14,6 +14,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from specivo.models.base import Base, TimestampMixin
 
+#: ``container_type`` of a meeting's recording (``meetings.media_attachment_id``).
+MEETING_CONTAINER = "Meeting"
+
 
 class Attachment(Base, TimestampMixin):
     """A file attached to a tracker entity (issue, wiki page, journal).
@@ -31,7 +34,9 @@ class Attachment(Base, TimestampMixin):
     Orphan cleanup is done by a periodic task.  This pattern allows attaching
     to any entity without schema changes.
 
-    Allowed ``container_type`` values: ``"Issue"``, ``"WikiPage"``, ``"Journal"``.
+    Allowed ``container_type`` values: ``"Issue"``, ``"WikiPage"``, ``"Journal"``,
+    and ``"Meeting"`` for a meeting's audio or video file (``meetings.media_attachment_id``;
+    added and removed only through ``meeting_media_service``, never indexed for search).
     """
 
     __tablename__ = "attachments"
@@ -40,13 +45,13 @@ class Attachment(Base, TimestampMixin):
         # Composite index for "list attachments for entity X" queries
         Index("ix_attachments_container", "container_type", "container_id"),
         Index("ix_attachments_author_id", "author_id"),
-        # GIN index on metadata JSONB column created by migration 0002
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 
     container_type: Mapped[str] = mapped_column(String(30), nullable=False)
-    container_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    # BIGINT: a comment's files hold its journal id.
+    container_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     # Original filename as uploaded by the user / agent
     filename: Mapped[str] = mapped_column(String(255), nullable=False)

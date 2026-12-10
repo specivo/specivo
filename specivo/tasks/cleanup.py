@@ -18,7 +18,7 @@ import logging
 from celery.signals import worker_ready
 
 from specivo.core.locks import beat_lock
-from specivo.tasks import celery_app
+from specivo.tasks import MEDIA_WORKER, celery_app
 from specivo.tasks._async import run_async
 
 logger = logging.getLogger(__name__)
@@ -153,7 +153,10 @@ def _ensure_audit_partitions_at_start(**_kwargs) -> None:
 
     The beat entry first fires a day after start; without this a fresh
     install would write its first audit rows into the default partition.
+    Not in the isolated media worker, which has no database.
     """
+    if MEDIA_WORKER:
+        return
     try:
         run_async(_ensure_audit_partitions_async())
         logger.info("Audit log partitions checked at worker start")

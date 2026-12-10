@@ -399,7 +399,10 @@ async def test_low_confidence_mentions_are_suggestions_shown_only_when_asked(db_
     default = await links.get_links(db_session, world.reader, root)
     assert [(e.kind, e.label, e.suggested) for e in default.edges] == [("mentions", "0.90", False)]
     assert default.edges[0].passage == "the Ledger"
-    assert default.as_dict()["edges"][0] == {
+    edge = default.as_dict()["edges"][0]
+    assert edge.pop("id").startswith("mention:")
+    assert edge.pop("provenance")["origin"] == "llm"
+    assert edge == {
         "source": item.display_key,
         "target": f"concept:{world.home.key}/ledger",
         "kind": "mentions",
@@ -487,3 +490,27 @@ async def test_a_path_may_run_through_a_concept_when_mentions_are_asked_for(db_s
     assert [e.kind for e in path.edges] == ["mentions", "mentions"]
     without = await find_path(db_session, world.reader, ("issue", a.id), ("issue", b.id))
     assert without.edges is None
+
+
+async def test_mentions_record_who_started_the_run_or_that_nobody_did(db_session, world):
+    """A run a person asked for acts on their behalf; a scheduled one (no owner given) is autonomous."""
+    await enable(db_session, world.home, world.admin)
+    await add_permission(db_session, world.reader, world.home, "manage_project")
+    bug = await issue(db_session, world, world.home, "Gateway", "The Billing Gateway times out.")
+    model = FakeModel(answers={"Gateway": [concept("Billing Gateway", "Billing Gateway")]})
+
+    await extract_project(db_session, world.home.id, client=model, owner_id=world.reader.id)
+    [asked] = (await db_session.execute(select(ConceptMention))).scalars().all()
+    assert (asked.origin, asked.origin_detail, asked.created_by_id) == ("llm", "small-model", None)
+    assert (asked.created_on_behalf_of_id, asked.created_autonomous, asked.confirmed_at) == (
+        world.reader.id,
+        False,
+        None,
+    )
+
+    bug.description = "The Billing Gateway times out at night."
+    await db_session.commit()
+    await extract_project(db_session, world.home.id, client=model)
+    db_session.expire_all()
+    [swept] = (await db_session.execute(select(ConceptMention))).scalars().all()
+    assert (swept.origin, swept.created_on_behalf_of_id, swept.created_autonomous) == ("llm", None, True)

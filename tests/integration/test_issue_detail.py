@@ -522,9 +522,13 @@ async def test_sidebar_assignee_change_creates_journal(
 
     from specivo.models.journal import Journal
 
-    # Create a second admin user to assign the issue to
+    # Create a second admin user to assign the issue to: a member, as assignees are
+    from specivo.models.member import Member
+
     assignee = AdminUserFactory.build(login="detail_assignee", status="active")
     db_session.add(assignee)
+    await db_session.flush()
+    db_session.add(Member(user_id=assignee.id, project_id=_project.id))
     await db_session.commit()
     await db_session.refresh(assignee)
 

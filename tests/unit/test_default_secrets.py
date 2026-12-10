@@ -14,6 +14,15 @@ import yaml
 from pydantic import ValidationError
 
 from specivo.core.config import Settings, kill_token_problem
+from tests.fixtures.release_bundle import (
+    BUNDLE_TOOLS_MISSING,
+    MAKE_BUNDLE,
+    build_bundle,
+    lines_that_rewrite_the_bundle,
+    make_bundle_recipe,
+    release_bundle_step,
+    release_workflow_runs,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -325,6 +334,8 @@ _CLEARED = (
     "POSTGRES_USER",
     "POSTGRES_DB",
     "VALKEY_PASSWORD",
+    "MEDIA_VALKEY_PASSWORD",
+    "MEDIA_REDIS_URL",
     "DATABASE_URL",
     "REDIS_URL",
     "COMPOSE_FILE",
@@ -354,7 +365,7 @@ def _services(result: subprocess.CompletedProcess[str]) -> dict:
     return json.loads(result.stdout)["services"]
 
 
-BASE = f"SECRET_KEY={GOOD_KEY}\n"
+BASE = f"SECRET_KEY={GOOD_KEY}\nMEDIA_VALKEY_PASSWORD=media-vk-1_2\n"
 
 
 @needs_compose
@@ -457,7 +468,10 @@ def test_the_real_valkey_container_refuses_unauthenticated_clients(tmp_path):
     work.mkdir()
     shutil.copy(ROOT / "docker-compose.yml", work / "docker-compose.yml")
     password = "Vk-test_password.12345~abcdef"
-    (work / ".env").write_text(f"SECRET_KEY={GOOD_KEY}\nPOSTGRES_PASSWORD=pg\nVALKEY_PASSWORD={password}\n")
+    media_password = "Vk-media_password.67890~ghijkl"
+    (work / ".env").write_text(
+        f"SECRET_KEY={GOOD_KEY}\nPOSTGRES_PASSWORD=pg\nVALKEY_PASSWORD={password}\nMEDIA_VALKEY_PASSWORD={media_password}\n"
+    )
     (work / "specivo-data" / "valkey").mkdir(parents=True)
     project = f"spvsecvk{os.getpid()}"
     base = ["docker", "compose", "-p", project, "--project-directory", str(work)]
@@ -480,9 +494,21 @@ def test_the_real_valkey_container_refuses_unauthenticated_clients(tmp_path):
         assert authed.stdout.strip() == "PONG"
         wrong = run("exec", "-T", "valkey", "valkey-cli", "-a", "wrong-password", "--no-auth-warning", "ping")
         assert "WRONGPASS" in wrong.stdout + wrong.stderr
+
+        # The isolated media worker's user: its own keys only (``media_acl_rules``).
+        def as_media(*command: str) -> str:
+            done = run("exec", "-T", "valkey", "valkey-cli", "--user", "specivo-media", "--pass", media_password,
+                       "--no-auth-warning", *command)  # fmt: skip
+            return done.stdout + done.stderr
+
+        assert as_media("set", "media:result:x", "1").strip() == "OK"
+        assert as_media("lpush", "media", "{}").strip() == "1"
+        for refused in (("get", "specivo:session:x"), ("lpush", "celery", "{}"), ("publish", "c", "x"), ("keys", "*")):
+            assert "NOPERM" in as_media(*refused), refused
         user = run("exec", "-T", "valkey", "sh", "-c", "ps -o user,args | grep '[v]alkey-server \\*'")
         assert user.stdout.split()[0] == "valkey"
-        assert password not in run("logs", "valkey").stdout + run("logs", "valkey").stderr
+        logs = run("logs", "valkey").stdout + run("logs", "valkey").stderr
+        assert password not in logs and media_password not in logs
     finally:
         run("down", "-v", "--remove-orphans")
 
@@ -507,7 +533,12 @@ def test_dev_overlay_uses_explicit_dev_passwords(tmp_path):
             tmp_path,
             "docker-compose.yml",
             "docker-compose.dev.yml",
-            env={"SECRET_KEY": "dev", "POSTGRES_PASSWORD": "dev", "VALKEY_PASSWORD": "dev"},
+            env={
+                "SECRET_KEY": "dev",
+                "POSTGRES_PASSWORD": "dev",
+                "VALKEY_PASSWORD": "dev",
+                "MEDIA_VALKEY_PASSWORD": "dev",
+            },
         )
     )
     for name in APP_SERVICES:
@@ -559,8 +590,39 @@ def test_env_files_with_secrets_are_ignored_by_git_and_docker():
         assert "!.env.example" in lines
 
 
-def test_the_release_bundle_takes_only_the_example_env_file():
-    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
-    assert "cp .env.example bundle/" in workflow
-    assert ".env.bak" not in workflow
-    assert "cp .env " not in workflow
+@pytest.mark.skipif(BUNDLE_TOOLS_MISSING, reason="sh or tar is not installed")
+@pytest.mark.parametrize("signed", [False, True], ids=["make-bundle", "release"])
+def test_the_release_bundle_takes_only_the_example_env_file(tmp_path, signed):
+    files = build_bundle(tmp_path, signed=signed)
+    env_files = {name for name in files if Path(name).name.startswith(".env")}
+    assert env_files == {".env.example"}
+
+
+def test_the_bundle_script_names_no_env_file_but_the_example():
+    script = (ROOT / MAKE_BUNDLE).read_text()
+    assert set(re.findall(r"\.env[\w.-]*", script)) == {".env.example"}
+
+
+def test_the_release_workflow_and_make_bundle_copy_no_bundle_files_themselves():
+    """Both call the shared script, so neither can add a file such as ``.env`` beside it."""
+    for recipe in (release_bundle_step(), make_bundle_recipe()):
+        assert MAKE_BUNDLE in recipe
+        assert not re.search(r"\bcp\b", recipe), recipe
+        assert ".env" not in recipe, recipe
+
+
+def test_nothing_rewrites_the_bundle_after_the_script_built_it():
+    """A later step (``tar -rf ... .env``) could still slip a file into the finished tarball."""
+    workflow_runs = "\n".join(release_workflow_runs())
+    assert set(re.findall(r"\.env[\w.-]*", workflow_runs)) <= {".env.example"}
+    assert lines_that_rewrite_the_bundle(workflow_runs) == []
+    assert lines_that_rewrite_the_bundle((ROOT / "Makefile").read_text()) == []
+
+
+@pytest.mark.skipif(BUNDLE_TOOLS_MISSING, reason="sh or tar is not installed")
+def test_bundle_check_pins_the_exact_file_list():
+    """``make bundle-check`` lists every bundle file by hand, so a stray file of any name fails it."""
+    result = subprocess.run(
+        ["sh", str(ROOT / "scripts" / "check-bundle.sh")], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

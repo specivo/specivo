@@ -26,7 +26,7 @@ from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_subscription import AiSubscription
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.member import Member, MemberRole
-from specivo.models.project import Project
+from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
@@ -37,6 +37,7 @@ from specivo.services.ai_usage_service import AiUsageInput, AiUsageService
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
 
@@ -80,6 +81,8 @@ async def build_world(db: AsyncSession) -> World:
     )
     db.add_all([admin, alice, bob, p, s])
     await db.flush()
+    # Issue tracking on, as in every project ProjectService creates: an agent's person reads issues through it.
+    db.add_all([EnabledModule(project_id=project.id, name="issue_tracking") for project in (p, s)])
     role = Role(
         name="Bilr Logger",
         permissions=["view_issues", "view_ai_usage", "log_ai_usage"],
@@ -474,7 +477,7 @@ async def test_a_new_gateway_takes_the_routed_entries_and_reprices_them(
     events = (
         (
             await db_session.execute(
-                select(SecurityAuditLog).where(
+                only_own_audit_rows(select(SecurityAuditLog)).where(
                     SecurityAuditLog.event_type == AuditEvent.AI_USAGE_COSTS_RECOMPUTED.value
                 )
             )

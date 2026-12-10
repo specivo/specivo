@@ -58,6 +58,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import aliased
 
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.models.agent_session import AgentSession
 from specivo.models.agent_work_session import (
     MATCH_ORIGIN,
@@ -91,7 +92,7 @@ CURSOR_KEY = "agent_work_sessions.backfill_cursor"
 DEFAULT_BATCH_SIZE = 500
 
 #: Advisory lock namespace: one writing run per instance (CLI ``--apply`` or the task; dry runs take none).
-BACKFILL_LOCK_NAMESPACE = 0x5E57
+BACKFILL_LOCK_NAMESPACE = int(LockNamespace.AGENT_SESSION_BACKFILL)
 
 #: The phases, in the order they run.
 PHASES: tuple[str, ...] = ("marks", "sessions", "windows", "stale")

@@ -15,6 +15,10 @@ templates, `spUrl()` in JS, bundle-relative stylesheet URLs (§13).
 **Revised:** 2026-11-24 — the link graph view gets its own ECharts bundle (`link-graph.min.js`,
 graph series) and its own tree-shaken entry, `lib/echarts-graph.js` (§1, §12).
 **Revised:** 2026-11-28 — web pages page with `page`/`per_page`, never `offset`/`limit` (§8).
+**Revised:** 2026-12-05 — the project timeline (Gantt) gets its own ECharts bundle (`timeline.min.js`,
+custom series) and tree-shaken entry, `lib/echarts-gantt.js` (§1, §12).
+**Revised:** 2026-12-05 — rescheduling on the timeline (drag, bar stand-ins, the table's rows and a
+date form) lives in the same bundle and goes through the shared reschedule preview dialog (§12).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -47,7 +51,7 @@ generated, content-hashed artifacts under `specivo/static/dist/`. The stack:
   CI, dev watcher)
 - **Apache ECharts** — the chart library, a pinned npm dependency bundled by esbuild (§12)
 
-Five bundles are produced:
+Six bundles are produced:
 
 | Source entry | Bundle | Role |
 |--------------|--------|------|
@@ -56,6 +60,7 @@ Five bundles are produced:
 | `frontend/js/app.js` | `dist/js/app.min.js` | vanilla (non-Alpine) modules |
 | `frontend/js/spend-chart.js` | `dist/js/spend-chart.min.js` | AI spend report and My AI usage charts (ECharts); loaded only by those pages |
 | `frontend/js/link-graph.js` | `dist/js/link-graph.min.js` | link graph view (ECharts graph series); loaded only by the graph views |
+| `frontend/js/timeline.js` | `dist/js/timeline.min.js` | project timeline (ECharts custom series) and rescheduling on it; loaded only by the timeline page |
 
 - **Content hashing + manifest:** esbuild writes `<name>.<hash>.<ext>` plus a `manifest.json`
   per output dir. At startup the app loads the manifests (`load_asset_manifests()` in `specivo/web/assets.py`)
@@ -352,6 +357,38 @@ exact version in `frontend/package.json` and bundled by esbuild, not vendored:
   `chart_js` block and, for the tab and the block, by `frontend/js/modules/link-graph-loader.js`
   on first opening (from a `data-sp-graph-src` path, as for the issue's AI usage tab). Node titles
   are drawn as plain-text labels (no `rich` styles) and DOM tooltips, never as HTML.
+- **The project timeline** (Gantt, `/projects/{key}/timeline/`) draws with the custom series:
+  `renderItem` builds the bars, milestones, open bars, parent brackets and dependency lines from
+  `api.coord`/`api.size`; `markLine` marks today and version dates, `markArea` sprints, and
+  `dataZoom` (slider, Ctrl + wheel) moves the time axis, which runs in UTC days (`useUTC`) so a
+  reader's time zone never shifts a bar. `frontend/js/lib/echarts-gantt.js` registers only
+  `CustomChart`, grid, tooltip, dataZoom (inside and slider), markLine, markArea, aria and the SVG
+  renderer; its bundle, `timeline.min.js`, is loaded by the timeline page's `chart_js` block only.
+  The lib module also names each mark's SVG element through zrender's metadata hook
+  (`registerSSRDataGetter`, the one ECharts' SSR mode uses): a mark's node carries
+  `ecmeta_sp_mark` (kind) and `ecmeta_sp_ref` (issue key), so tests query marks by kind and key.
+  The geometry is pure functions in `frontend/js/modules/timeline-layout.js` (dates to pixels,
+  lanes, dependency points, mark per shape), shared with drag to reschedule; the chart option
+  (model, theme, tooltips, `renderItem`) is `timeline-chart.js`, and `timeline.js` mounts it, keeps
+  the zoom and follows htmx (swaps, cleanup, history restore). Each overdue, at-risk or closed
+  mark gets a shape after it (filled triangle, hollow triangle, check), so its state is not
+  colour alone. A table of the same rows, rendered by the server, is the accessible and
+  narrow-screen representation: dates, status, progress, every link ("Follows", "Starts before
+  … ends") and the versions and sprints the chart marks.
+- **Rescheduling on the timeline** is in the same bundle, as extensions of the chart through
+  `window.spTimeline` (its one registry): `modules/timeline-drag.js` (pointer),
+  `timeline-keys.js` (keyboard and the date form), `timeline-reschedule.js` (the outcome) and the
+  pure `timeline-drag-rules.js`. Drag uses plain pointer events on the chart's SVG, no drag library
+  and no ECharts `graphic` component: a press on a mark the reader may move (found by its
+  `ecmeta_sp_*` attributes) is captured on the canvas and kept from ECharts, so the inside dataZoom
+  does not pan and zrender starts no click; a press that does not travel is a click and opens the
+  issue. The ghost is a DOM box in an overlay over the chart, snapped to days and throttled with
+  `requestAnimationFrame`; the bar itself never moves before the server has the dates. Drag is on
+  only at `(min-width: 769px) and (any-pointer: fine)`. Keyboard users get one button per bar in a
+  vertical toolbar with a roving tabindex (the buttons take no pointer events), focusable table rows
+  and an "Edit dates" button per row; both open a date form read from the server. Every change, by
+  drag or form, goes through the shared reschedule preview dialog (`sp:reschedule-preview`) with the
+  row's `lock_version`, and the server's `apply` writes it: the timeline never writes dates itself.
 - **SVG renderer**, so charts are sharp at any zoom and need no `<canvas>`.
 - **Theme from CSS custom properties.** Colours, text and font are read at draw time
   (`--sp-text-*`, `--sp-border`, `--sp-bg-elevated`, `--sp-font-body`, and the series palette

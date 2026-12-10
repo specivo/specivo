@@ -9,8 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp import server
 from specivo.mcp.docs import generate_setup_guide
+from specivo.mcp.register.links import specivo_get_links
+from specivo.mcp.register.search import specivo_search
 from specivo.mcp.tools import _get_links, _read_wiki, _show_issue
 from specivo.models.relation import IssueRelation
+from specivo.services.entity_link_compact import short_time
 from tests.integration.link_graph_helpers import World, build_world, comment, issue, page, rebuild, wiki_ref
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
@@ -83,7 +86,7 @@ async def test_inline_lines_are_capped(db_session, world, monkeypatch):
 def test_the_tool_is_registered_and_announced():
     guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
     assert "specivo_get_links" in guide
-    assert server.specivo_get_links.__doc__ and "backlinks" in server.specivo_get_links.__doc__
+    assert specivo_get_links.__doc__ and "backlinks" in specivo_get_links.__doc__
 
 
 async def _attach(db_session: AsyncSession, world: World, item, name: str) -> None:
@@ -174,7 +177,7 @@ async def test_get_links_from_a_version_with_its_assignees_and_tags(db_session, 
 def test_the_tool_documents_structured_nodes():
     guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
     assert "version:ACME/<name>" in guide
-    doc = server.specivo_get_links.__doc__ or ""
+    doc = specivo_get_links.__doc__ or ""
     assert "degree" in doc and "attachments" in doc
 
 
@@ -222,12 +225,14 @@ async def test_get_links_filter_and_compact_format(db_session, world):
     )
     assert [n["ref"] for n in data["nodes"]] == [match.display_key]
 
+    await db_session.refresh(match)
     text = await _get_links(
         db_session, world.reader, f"version:{key}/0.14.0", filter={"component": "importer"}, format="compact"
     )
     assert text.splitlines() == [
         f"root: version:{key}/0.14.0 [open] (degree 2) (1 nodes, 1 edges)",
-        f'{match.display_key} "Importer task" [EMC New] -targets_version-> version:{key}/0.14.0',
+        f'{match.display_key} "Importer task" [EMC New] -targets_version-> version:{key}/0.14.0'
+        f" @{short_time(match.created_at)}",
     ]
     with pytest.raises(ValueError, match="format must be"):
         await _get_links(db_session, world.reader, match.display_key, format="xml")
@@ -261,6 +266,44 @@ def test_the_tools_document_expand_paths_filters_and_compact():
     guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
     for needle in ("expand=1", 'to="wiki:ACME/<slug>"', "filter=", 'format="compact"', "depth=3"):
         assert needle in guide
-    doc = server.specivo_get_links.__doc__ or ""
+    doc = specivo_get_links.__doc__ or ""
     assert "to=<ref>" in doc and "no_path_within_4_hops" in doc and "compact" in doc
-    assert "expand=1" in (server.specivo_search.__doc__ or "")
+    assert "expand=1" in (specivo_search.__doc__ or "")
+
+
+async def test_read_wiki_and_get_links_show_cross_project_wiki_links(db_session, world):
+    from specivo.models.project import EnabledModule
+    from tests.factories.project import ProjectFactory
+    from tests.integration.link_graph_helpers import grant
+
+    shared = ProjectFactory.build(key="EMCS", name="EMC Shared", is_public=False)
+    db_session.add(shared)
+    await db_session.flush()
+    db_session.add(EnabledModule(project_id=shared.id, name="wiki"))
+    await db_session.commit()
+    await grant(db_session, world.reader, shared, ["view_wiki"])
+    design = await page(db_session, world, shared, "Design", "")
+    await page(db_session, world, world.hidden, "Roadmap", "")
+    index = await page(
+        db_session, world, world.home, "Index", f"[[{shared.key}:Design]] [[{world.hidden.key}:Roadmap]]"
+    )
+    await rebuild(db_session, index)
+
+    read = await _read_wiki(db_session, world.reader, world.home.key, "index", metadata_only=True)
+    assert f"Links to: {wiki_ref(shared, 'design')} Design" in read
+    assert "Roadmap" not in read and world.hidden.key not in read
+    back = await _read_wiki(db_session, world.reader, shared.key, "design", metadata_only=True)
+    assert f"Linked from: {wiki_ref(world.home, 'index')} Index" in back
+
+    data = json.loads(await _get_links(db_session, world.reader, wiki_ref(shared, "design"), direction="in"))
+    assert [(e["source"], e["kind"]) for e in data["edges"]] == [(wiki_ref(world.home, "index"), "wiki_link")]
+    assert design.id
+
+
+def test_the_guide_and_the_wiki_help_name_the_cross_project_syntax():
+    guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
+    assert "[[KEY:Page title]]" in guide and "wiki:KEY/slug" in guide
+    from specivo.mcp.register.wiki import specivo_create_wiki, specivo_read_wiki
+
+    assert "[[KEY:Page title]]" in (specivo_create_wiki.__doc__ or "")
+    assert "[[KEY:Page]]" in (specivo_read_wiki.__doc__ or "")

@@ -1,0 +1,126 @@
+{# The Transcript tab: the player when there is a recording, the search, and the passages in reading order.
+   Without a transcript: what to do instead (transcripts are imported, never recorded here).
+   The player bar (play or pause, back 5 s, speed, time, follow) and review mode are driven by
+   frontend/js/modules/transcript-review.js; review mode is offered only with manage_meetings. #}
+{% set out_media = out.media %}
+{% if out_media and has_player %}
+<div class="sp-transcript-player" data-testid="meeting-player">
+  {% if out_media.content_type.startswith("video/") %}
+  <video controls preload="metadata" src="{{ out_media.url | prefixed }}" data-sp-transcript-player aria-label="{{ _('Meeting recording') }}" playsinline></video>
+  {% else %}
+  <audio controls preload="metadata" src="{{ out_media.url | prefixed }}" data-sp-transcript-player aria-label="{{ _('Meeting recording') }}"></audio>
+  {% endif %}
+  <div class="sp-player-bar" role="group" aria-label="{{ _('Playback') }}" data-sp-player-bar data-testid="player-bar"
+       data-label-play="{{ _('Play') }}" data-label-pause="{{ _('Pause') }}">
+    <button type="button" class="sp-btn sp-btn-ghost sp-player-btn" aria-label="{{ _('Play') }}" data-sp-player-play data-testid="player-play">
+      <svg class="sp-player-icon-play" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+      <svg class="sp-player-icon-pause" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+    </button>
+    <button type="button" class="sp-btn sp-btn-ghost sp-player-btn" aria-label="{{ _('Back 5 seconds') }}" data-sp-player-back data-testid="player-back">
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+      <span class="sp-player-back-text" aria-hidden="true">5</span>
+    </button>
+    <label class="sp-player-speed-label" for="sp-player-speed">{% trans %}Speed{% endtrans %}</label>
+    <select id="sp-player-speed" class="filter-select sp-player-speed" data-sp-player-speed data-testid="player-speed">
+      {% for rate in ("0.75", "1", "1.25", "1.5", "1.75", "2") %}<option value="{{ rate }}"{% if rate == "1" %} selected{% endif %}>{{ rate }}×</option>{% endfor %}
+    </select>
+    <span class="sp-player-time" data-sp-player-time data-testid="player-time"><span class="sp-visually-hidden">{% trans %}Current time{% endtrans %} </span><span data-sp-player-now>0:00</span></span>
+    <button type="button" class="sp-btn sp-btn-ghost sp-player-follow" aria-pressed="true" data-sp-player-follow data-testid="player-follow">{% trans %}Follow playback{% endtrans %}</button>
+  </div>
+  {% if out.media_offset_ms %}<p class="sp-transcript-player-note">{% trans %}Passage times are shifted to match the recording.{% endtrans %}</p>{% endif %}
+</div>
+{% elif out_media and out_media.download_only %}
+<div class="sp-meeting-note" data-testid="meeting-media-download-only">
+  {{ out_media.unplayable_reason or _("The recording could not be checked safely, so it can only be downloaded.") }}
+  <a href="{{ out_media.download_url | prefixed }}">{% trans %}Download it{% endtrans %}</a>
+</div>
+{% elif out_media %}
+<div class="sp-meeting-note" data-testid="meeting-media-unplayable">
+  {% trans %}Browsers cannot play this recording.{% endtrans %}{% if out_media.unplayable_reason %} {{ out_media.unplayable_reason }}{% endif %}
+  <a href="{{ out_media.download_url | prefixed }}">{% trans %}Download it{% endtrans %}</a>
+</div>
+{% elif out.media_deleted_at %}
+<div class="sp-meeting-note" data-testid="meeting-media-deleted">
+  {% trans date=out.media_deleted_at | localdt(user.timezone, 'yMMMd') %}The recording was deleted on %(date)s. The transcript stays.{% endtrans %}
+</div>
+{% endif %}
+
+{% if can_manage or meeting.transcript_status != "none" %}
+<div class="sp-transcript-tools" data-testid="transcript-tools">
+  {% if can_manage %}
+  <button type="button" class="sp-btn {{ 'sp-btn-primary' if meeting.transcript_status == 'none' else 'sp-btn-ghost' }}" data-open-modal="sp-import-dialog" aria-haspopup="dialog" data-testid="transcript-import-open">
+    {% if meeting.transcript_status == "none" %}{% trans %}Import a transcript{% endtrans %}{% else %}{% trans %}Import again{% endtrans %}{% endif %}
+  </button>
+  {% endif %}
+  {% if meeting.transcript_status != "none" %}
+  <a class="sp-btn sp-btn-ghost" href="{{ meeting_url | prefixed }}speakers/" data-testid="transcript-speakers">{% trans %}Speakers{% endtrans %}</a>
+  {% if can_manage %}
+  <button type="button" class="sp-btn sp-btn-ghost sp-review-toggle" aria-pressed="false" data-sp-review-toggle data-testid="review-toggle">{% trans %}Review{% endtrans %}</button>
+  {% endif %}
+  <div class="sp-review-keys-wrap">
+    <button type="button" class="sp-btn sp-btn-ghost" aria-expanded="false" aria-controls="sp-review-keys" data-sp-review-keys-toggle data-testid="review-keys-toggle">{% trans %}Keyboard shortcuts{% endtrans %}</button>
+    <div class="sp-review-keys" id="sp-review-keys" role="region" aria-label="{{ _('Keyboard shortcuts') }}" data-sp-review-keys hidden data-testid="review-keys">
+      <dl>
+        <dt><kbd>Space</kbd></dt><dd>{% trans %}Play or pause (not while typing){% endtrans %}</dd>
+        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>{% trans %}Previous or next passage{% endtrans %}</dd>
+        {% if can_manage %}
+        <dt><kbd>Enter</kbd></dt><dd>{% trans %}Edit the passage (review mode){% endtrans %}</dd>
+        <dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>{% trans %}Save the edit{% endtrans %}</dd>
+        <dt><kbd>Esc</kbd></dt><dd>{% trans %}Cancel the edit{% endtrans %}</dd>
+        <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></dt><dd>{% trans %}Split the passage at the cursor{% endtrans %}</dd>
+        <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></dt><dd>{% trans %}Merge the passage with the next one{% endtrans %}</dd>
+        {% endif %}
+        {% if actions.any %}
+        <dt><kbd>Shift</kbd>+<kbd>↑</kbd> <kbd>Shift</kbd>+<kbd>↓</kbd></dt><dd>{% trans %}Select passages: extend the selection up or down{% endtrans %}</dd>
+        {% if actions.link %}<dt><kbd>L</kbd></dt><dd>{% trans %}Link the selection (or the passage) to an issue or page{% endtrans %}</dd>{% endif %}
+        {% if actions.issue %}<dt><kbd>I</kbd></dt><dd>{% trans %}Create an issue from it{% endtrans %}</dd>{% endif %}
+        {% if actions.decision %}<dt><kbd>D</kbd></dt><dd>{% trans %}Record a decision from it{% endtrans %}</dd>{% endif %}
+        {% if actions.action_item %}<dt><kbd>A</kbd></dt><dd>{% trans %}Add an action item from it{% endtrans %}</dd>{% endif %}
+        <dt><kbd>Esc</kbd></dt><dd>{% trans %}Clear the selection{% endtrans %}</dd>
+        {% endif %}
+        <dt><kbd>?</kbd></dt><dd>{% trans %}Show or hide this list{% endtrans %}</dd>
+      </dl>
+      <p class="form-hint sp-review-keys-note">{% trans %}The keys work while the focus is in the transcript or the player. Some browsers keep Ctrl+Shift+S or Ctrl+Shift+M for themselves; the buttons do the same.{% endtrans %}</p>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if meeting.transcript_status == "none" %}
+<div class="sp-meeting-empty sp-transcript-empty" data-testid="transcript-empty">
+  <h2>{% trans %}No transcript yet{% endtrans %}</h2>
+  <p>{% trans %}Specivo does not record or transcribe meetings. A transcript is imported from the file your meeting tool exports (WebVTT, SRT, JSON or plain text): here with “Import a transcript”, through the meetings API or by an AI agent (specivo_import_transcript).{% endtrans %}</p>
+  {% if not can_manage %}<p>{% trans %}Ask someone who manages meetings in this project to import it.{% endtrans %}</p>{% endif %}
+</div>
+{% else %}
+<div class="sp-transcript" data-sp-transcript data-testid="transcript"
+     data-url="{{ transcript_url | prefixed }}"
+     data-error="{{ _('The passages could not be loaded. Try again.') }}"
+     data-press-play="{{ _('Press Play to listen from the passage.') }}"
+     data-media-offset="{{ meeting.media_offset_ms or 0 }}"{% if can_manage %} data-sp-review{% endif %}>
+  <form method="get" action="{{ base }}{{ meeting_url }}" class="sp-form-row sp-transcript-search" role="search" data-sp-transcript-search>
+    <div class="sp-form-field sp-transcript-search-field">
+      <label class="filter-label" for="sp-transcript-q">{% trans %}Search the transcript{% endtrans %}</label>
+      <input type="search" id="sp-transcript-q" name="q" value="{{ q }}" class="filter-input" maxlength="200" autocomplete="off" data-testid="transcript-search">
+    </div>
+    <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Search{% endtrans %}</button>
+    <a class="sp-transcript-clear" href="{{ base }}{{ meeting_url }}" data-sp-transcript-clear{% if not q %} hidden{% endif %}>{% trans %}Clear search{% endtrans %}</a>
+  </form>
+  <p class="sp-transcript-summary" role="status" aria-live="polite" data-sp-transcript-status data-testid="transcript-status">
+    {%- if transcript.query -%}
+    {% trans count=transcript.total, q=transcript.query %}%(count)s passage contains “%(q)s”.{% pluralize %}%(count)s passages contain “%(q)s”.{% endtrans %}
+    {%- else -%}
+    {% trans count=transcript.total %}%(count)s passage.{% pluralize %}%(count)s passages.{% endtrans %}
+    {%- endif -%}
+  </p>
+  {# The toolbar comes before the passages in the tab order; it is fixed at the foot of the window. #}
+  {% if actions.any %}{% include "pages/meetings/_selection.html" %}{% endif %}
+  <ol class="sp-transcript-list" id="sp-transcript-list" aria-label="{{ _('Transcript') }}" data-testid="transcript-list">
+    {% include "pages/meetings/_transcript_page.html" %}
+  </ol>
+</div>
+{% endif %}
+
+{% if can_manage and meeting.transcript_status != "none" %}{% include "pages/meetings/_review_editor.html" %}{% endif %}
+{% if can_manage %}{% include "pages/meetings/_media.html" %}{% endif %}

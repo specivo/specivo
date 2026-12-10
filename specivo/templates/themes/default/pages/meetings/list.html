@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs, pagination %}
+{% from "components/filter_combobox.html" import filter_combobox %}
+{% from "pages/meetings/_macros.html" import status_badge, transcript_badge, restricted_badge, time_range %}
+
+{% block title %}{% trans %}Meetings{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% macro meeting_row(row) %}
+{% set m = row.meeting %}
+<li class="sp-meeting-row{% if m.status == 'cancelled' %} sp-meeting-row-cancelled{% endif %}" data-testid="meeting-row" data-number="{{ m.number }}">
+  <span class="sp-meeting-tile" aria-hidden="true"><span class="sp-meeting-tile-day">{{ row.tile[0] }}</span><span class="sp-meeting-tile-month">{{ row.tile[1] }}</span></span>
+  <div class="sp-meeting-row-main">
+    <a class="sp-meeting-row-title" href="{{ base }}/projects/{{ project.key }}/meetings/{{ m.number }}/">{{ m.title }}</a>
+    <div class="sp-meeting-row-meta">
+      <span class="sp-meeting-day">{{ row.when.day }}</span>
+      {{ time_range(row.when, "meeting-row-when") }}
+      {% if m.location %}<span class="sp-meeting-location">{{ m.location }}</span>{% endif %}
+    </div>
+  </div>
+  <div class="sp-meeting-row-badges">
+    {{ restricted_badge(m.visibility) }}
+    {% if m.status != "scheduled" %}{{ status_badge(m.status) }}{% endif %}
+    {{ transcript_badge(m.transcript_status) }}
+  </div>
+</li>
+{% endmacro %}
+
+{% block content %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Meetings")}
+]) }}
+
+<div class="page-header sp-meeting-header">
+  <div>
+    <h1>{% trans %}Meetings{% endtrans %}</h1>
+    <p class="sp-meeting-lead">{% trans zone=zone %}Times are shown in your time zone, %(zone)s.{% endtrans %}</p>
+  </div>
+  <div class="page-header-actions">
+    <a class="sp-btn sp-btn-ghost" href="{{ base }}/projects/{{ project.key }}/meeting-series/" data-testid="meeting-series-list-link">{% trans %}Series{% endtrans %}</a>
+    {% if can_manage %}<a class="sp-btn sp-btn-primary" href="{{ base }}/projects/{{ project.key }}/meetings/new/" data-testid="meeting-new">{% trans %}New meeting{% endtrans %}</a>{% endif %}
+  </div>
+</div>
+
+{% if notice == "created" %}<div class="flash flash-success" role="status">{% trans %}Meeting created.{% endtrans %}</div>{% endif %}
+
+<form method="get" action="{{ base }}/projects/{{ project.key }}/meetings/" class="sp-form-row sp-meeting-filters" data-testid="meeting-filters">
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-meeting-period">{% trans %}Period{% endtrans %}</label>
+    <select id="sp-meeting-period" name="period" class="filter-select">
+      <option value="">{% trans %}Any time{% endtrans %}</option>
+      {% for days in periods %}
+      <option value="{{ days }}" {{ 'selected' if query.period == days else '' }}>{% trans count=days | int %}Within %(count)s day{% pluralize %}Within %(count)s days{% endtrans %}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-meeting-has-transcript">{% trans %}Transcript{% endtrans %}</label>
+    <select id="sp-meeting-has-transcript" name="transcript" class="filter-select">
+      <option value="">{% trans %}With or without{% endtrans %}</option>
+      <option value="yes" {{ 'selected' if query.has_transcript == true else '' }}>{% trans %}With a transcript{% endtrans %}</option>
+      <option value="no" {{ 'selected' if query.has_transcript == false else '' }}>{% trans %}Without a transcript{% endtrans %}</option>
+    </select>
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="sp-meeting-series">{% trans %}Series{% endtrans %}</label>
+    {{ filter_combobox("series", _("Series"), _("Any series"), base ~ "/api/v1/projects/" ~ project.key ~ "/meeting-series/", "series", chip=series_chip, input_id="sp-meeting-series") }}
+  </div>
+  <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Filter{% endtrans %}</button>
+  {% if filtered %}<a class="sp-meeting-clear" href="{{ base }}/projects/{{ project.key }}/meetings/">{% trans %}Clear filters{% endtrans %}</a>{% endif %}
+</form>
+
+{% if not upcoming and not past and not filtered and paging.page == 1 %}
+<div class="sp-meeting-empty" data-testid="meetings-empty">
+  <h2>{% trans %}No meetings yet{% endtrans %}</h2>
+  <p>{% trans %}A meeting keeps its date, its participants, the issues and pages it concerns and, once imported, its transcript. Transcripts are imported from a file your meeting tool exports (WebVTT, SRT, JSON or plain text); Specivo does not record or transcribe speech.{% endtrans %}</p>
+  {% if can_manage %}<a class="sp-btn sp-btn-primary" href="{{ base }}/projects/{{ project.key }}/meetings/new/">{% trans %}New meeting{% endtrans %}</a>{% endif %}
+</div>
+{% else %}
+<section class="sp-meeting-section" aria-labelledby="sp-meetings-upcoming">
+  <h2 id="sp-meetings-upcoming" class="sp-meeting-section-title">{% trans %}Upcoming{% endtrans %} <span class="sp-meeting-count">{{ upcoming_total }}</span></h2>
+  {% if upcoming %}
+  <ol class="sp-meeting-list" data-testid="meetings-upcoming">
+    {% for row in upcoming %}{{ meeting_row(row) }}{% endfor %}
+  </ol>
+  {% if upcoming_total > upcoming | length %}<p class="sp-meeting-more">{% trans shown=upcoming | length, total=upcoming_total %}The next %(shown)s of %(total)s upcoming meetings are shown; narrow the period to see later ones.{% endtrans %}</p>{% endif %}
+  {% else %}
+  <p class="sp-meeting-none">{% trans %}No upcoming meetings.{% endtrans %}</p>
+  {% endif %}
+</section>
+
+<section class="sp-meeting-section" aria-labelledby="sp-meetings-past">
+  <h2 id="sp-meetings-past" class="sp-meeting-section-title">{% trans %}Past{% endtrans %} <span class="sp-meeting-count">{{ past_total }}</span></h2>
+  {% if past %}
+  <ol class="sp-meeting-list" data-testid="meetings-past">
+    {% for row in past %}{{ meeting_row(row) }}{% endfor %}
+  </ol>
+  {% else %}
+  <p class="sp-meeting-none">{% trans %}No past meetings.{% endtrans %}</p>
+  {% endif %}
+  {{ pagination(past_total, paging, base ~ "/projects/" ~ project.key ~ "/meetings/", query=filter_query) }}
+</section>
+{% endif %}
+{% endblock %}

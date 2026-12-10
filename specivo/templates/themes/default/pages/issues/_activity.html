@@ -48,25 +48,50 @@
       {# A file sent with this comment is shown as a tile below, not as a change line. #}
       {% for d in j.details if not (d.property == 'attachment' and d.prop_key in file_ids)
            and not (names.hides(d, anonymous=anonymous) if names is not none
-           else (d.prop_key == 'parent_id' or d.property in ('relation', 'sprint') or (anonymous and d.property == 'attachment'))) %}
+           else (d.prop_key == 'parent_id' or d.property in ('relation', 'relation_delay', 'sprint') or (anonymous and d.property == 'attachment'))) %}
       <div style="font-size:var(--sp-font-size-sm);margin-bottom:2px;">
         {% if d.property == 'recurring' %}
+        {# Named only when the reader may see the pattern; the name stored at generation is never shown. #}
+        {% set pattern_name = names.pattern_name(d) if names is not none else none %}
+        {% if pattern_name %}
         ⟳ {% trans %}Created from recurring pattern{% endtrans %}
-        {% if anonymous %}«{{ d.new_value }}»{% else %}«<a href="{{ base }}/projects/{{ issue.project_key }}/recurring-patterns/{{ d.old_value }}/" style="color:var(--sp-accent);">{{ d.new_value }}</a>»{% endif %}
+        {% if anonymous %}«{{ pattern_name }}»{% else %}«<a href="{{ base }}/projects/{{ issue.project_key }}/recurring-patterns/{{ d.old_value }}/" style="color: var(--sp-text-accent);">{{ pattern_name }}</a>»{% endif %}
+        {% else %}
+        ⟳ {% trans %}Created from a recurring pattern{% endtrans %}
+        {% endif %}
         {% elif d.property == 'sprint' %}
         {% set sprint_name = names.sprint_name(d) %}
         {% set sprint_key = names.sprint_project_key(d) %}
         {# Like the recurring line, a visitor without an account gets the name without a link. #}
-        {% set sprint_label %}{% if anonymous or not sprint_key %}«{{ sprint_name }}»{% else %}«<a href="{{ base }}/projects/{{ sprint_key }}/sprints/{{ d.old_value }}/" style="color:var(--sp-accent);">{{ sprint_name }}</a>»{% endif %}{% endset %}
+        {% set sprint_label %}{% if anonymous or not sprint_key %}«{{ sprint_name }}»{% else %}«<a href="{{ base }}/projects/{{ sprint_key }}/sprints/{{ d.old_value }}/" style="color: var(--sp-text-accent);">{{ sprint_name }}</a>»{% endif %}{% endset %}
         <span class="sp-journal-sprint" data-sprint-event="{{ d.prop_key }}">
         {% if d.prop_key == 'completed' %}{% trans sprint=sprint_label %}Sprint %(sprint)s completed{% endtrans %}{% else %}{% trans sprint=sprint_label %}Sprint %(sprint)s started{% endtrans %}{% endif %}
         </span>
+        {% elif d.property == 'schedule' %}
+        {# A scheduling cascade move: the issue it followed is named only when this reader may see it
+           (ActivityLookups.schedule_ref); otherwise the line stays, without the key. #}
+        {% set sched_ref = names.schedule_ref(d, anonymous=anonymous) if names is not none else none %}
+        <span class="sp-journal-schedule" data-schedule-reason="{{ d.prop_key }}">
+        {% if d.prop_key == 'parent' %}
+        {% if sched_ref %}{% trans %}Rescheduled with its parent{% endtrans %} <a href="{{ base }}/issue/{{ sched_ref }}/" style="color: var(--sp-text-accent);">{{ sched_ref }}</a>{% else %}{% trans %}Rescheduled with its parent issue{% endtrans %}{% endif %}
+        {% else %}
+        {% if sched_ref %}{% trans %}Rescheduled: follows{% endtrans %} <a href="{{ base }}/issue/{{ sched_ref }}/" style="color: var(--sp-text-accent);">{{ sched_ref }}</a>{% else %}{% trans %}Rescheduled: follows a preceding issue{% endtrans %}{% endif %}
+        {% if d.old_value %}{% trans num=d.old_value|int %}(delay %(num)s day){% pluralize %}(delay %(num)s days){% endtrans %}{% endif %}
+        {% endif %}
+        </span>
         {% elif d.property == 'relation' %}
         {% if d.new_value and not d.old_value %}
-        {% trans %}Added{% endtrans %} <strong>{{ d.prop_key }}</strong> {% trans %}relation to{% endtrans %} <a href="{{ base }}/issue/{{ d.new_value }}/" style="color:var(--sp-accent);">{{ d.new_value }}</a>
+        {% trans %}Added{% endtrans %} <strong>{{ d.prop_key }}</strong> {% trans %}relation to{% endtrans %} <a href="{{ base }}/issue/{{ d.new_value }}/" style="color: var(--sp-text-accent);">{{ d.new_value }}</a>
         {% elif d.old_value and not d.new_value %}
-        {% trans %}Removed{% endtrans %} <strong>{{ d.prop_key }}</strong> {% trans %}relation to{% endtrans %} <a href="{{ base }}/issue/{{ d.old_value }}/" style="color:var(--sp-accent);">{{ d.old_value }}</a>
+        {% trans %}Removed{% endtrans %} <strong>{{ d.prop_key }}</strong> {% trans %}relation to{% endtrans %} <a href="{{ base }}/issue/{{ d.old_value }}/" style="color: var(--sp-text-accent);">{{ d.old_value }}</a>
         {% endif %}
+        {% elif d.property == 'relation_delay' %}
+        {# A precedes relation's delay changed; prop_key is the other issue (hidden above when not visible). #}
+        <span class="sp-journal-relation-delay">
+        {% trans %}Delay of the relation to{% endtrans %} <a href="{{ base }}/issue/{{ d.prop_key }}/" style="color: var(--sp-text-accent);">{{ d.prop_key }}</a>
+        {% trans %}changed from{% endtrans %} <span class="sp-change-old">{% if d.old_value %}{% trans num=d.old_value|int %}%(num)s day{% pluralize %}%(num)s days{% endtrans %}{% else %}{% trans %}(none){% endtrans %}{% endif %}</span>
+        {% trans %}to{% endtrans %} <span class="sp-change-new">{% if d.new_value %}{% trans num=d.new_value|int %}%(num)s day{% pluralize %}%(num)s days{% endtrans %}{% else %}{% trans %}(none){% endtrans %}{% endif %}</span>
+        </span>
         {% elif d.property == 'attachment' %}
         {# A file attached or removed, by its name (ActivityLookups.attachment_name). #}
         {% set file_name = names.attachment_name(d) if names is not none else (d.new_value or d.old_value) %}
@@ -80,7 +105,7 @@
         <strong class="sp-change-label">{% trans %}Description{% endtrans %}</strong> {% trans %}updated{% endtrans %}
         {# The diff is its own page, and it is not on the anonymous surface. #}
         {% if not anonymous %}
-        <a href="{{ base }}/issue/{{ issue.display_key }}/versions/{{ j.id }}/" style="color:var(--sp-accent);font-size:var(--sp-font-size-xs);margin-left:var(--sp-space-xs);">{% trans %}View changes{% endtrans %}</a>
+        <a href="{{ base }}/issue/{{ issue.display_key }}/versions/{{ j.id }}/" style="color: var(--sp-text-accent);font-size:var(--sp-font-size-xs);margin-left:var(--sp-space-xs);">{% trans %}View changes{% endtrans %}</a>
         {% endif %}
         {% elif d.prop_key == 'issue_metadata' %}
         {% set diffs = metadata_diff(d.old_value, d.new_value) %}
@@ -160,6 +185,9 @@
       <div x-data='replyForm({ displayKey: "{{ issue.display_key }}", journalId: {{ j.id }} })'>
         <div class="sp-journal-actions">
           <a @click="showReply = !showReply" style="cursor:pointer;">{% trans %}↩ Reply{% endtrans %}</a>
+          {% if can_record_decision and j.notes and j.notes.strip() %}
+          <a href="{{ base }}/projects/{{ issue.project_key }}/decisions/new/?source={{ (issue.display_key ~ '#' ~ j.sequence) | urlencode }}" data-testid="comment-record-decision">{% trans %}Record decision{% endtrans %}</a>
+          {% endif %}
           {% if depth == 0 %}
           {% if j.is_resolved %}
           <a hx-post="{{ base }}/api/v1/issues/{{ issue.display_key }}/journals/{{ j.id }}/unresolve/"
@@ -172,7 +200,7 @@
           {% endif %}
         </div>
         <div x-show="showReply" x-cloak style="margin-top:var(--sp-space-sm);width:100%;">
-          <textarea x-model="replyText" placeholder="{{ _('Write a reply...') }}" style="display:block;width:100%;min-height:100px;padding:var(--sp-space-sm) var(--sp-space-md);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-sm);line-height:1.6;background:var(--sp-bg-input);color:var(--sp-text-primary);resize:vertical;outline:none;box-sizing:border-box;"></textarea>
+          <textarea x-model="replyText" placeholder="{{ _('Write a reply...') }}" style="display:block;width:100%;min-height:100px;padding:var(--sp-space-sm) var(--sp-space-md);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-sm);line-height:1.6;background:var(--sp-bg-input);color:var(--sp-text-primary);resize:vertical;outline:none;box-sizing:border-box;"></textarea>
           <div style="display:flex;justify-content:flex-end;gap:var(--sp-space-sm);margin-top:var(--sp-space-xs);">
             <button class="sp-btn sp-btn-sm sp-btn-ghost" @click="showReply = false; replyText = ''">{% trans %}Cancel{% endtrans %}</button>
             <button class="sp-btn sp-btn-sm sp-btn-primary" :disabled="!canSubmitReply" @click="submitReply()">{% trans %}Reply{% endtrans %}</button>
@@ -249,7 +277,7 @@
         <p style="font-size:var(--sp-font-size-sm);color:var(--sp-text-secondary);margin-bottom:var(--sp-space-md);">{% trans %}Mark this discussion thread as resolved.{% endtrans %}</p>
         <label style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);display:block;margin-bottom:var(--sp-space-xs);">{% trans %}Summary (optional){% endtrans %}</label>
         <input type="text" x-model="summary" placeholder="{{ _('e.g. Agreed on approach') }}"
-               style="width:100%;padding:var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
+               style="width:100%;padding:var(--sp-space-sm);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);">
       </div>
       <div class="sp-modal-footer">
         <button class="sp-btn sp-btn-sm sp-btn-ghost" @click="showModal = false">{% trans %}Cancel{% endtrans %}</button>

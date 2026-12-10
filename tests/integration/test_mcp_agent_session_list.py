@@ -21,19 +21,20 @@ from datetime import timedelta
 import pytest
 import pytest_asyncio
 from mcp.server.mcpserver.exceptions import ToolError
-from sqlalchemy import event
 from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.utils import utcnow
-from specivo.mcp import server
+from specivo.mcp import app as mcp_app
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.client_context import mcp_client_var, mcp_connection_var
+from specivo.mcp.register.agent_sessions import specivo_agent_session
 from specivo.models.agent_session import AgentSession
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import bounded_log
+from specivo.testing.sql_recorder import recorded_statements
 from tests.integration.agent_session_world import rebuild_read_model
 from tests.integration.agent_tree_world import Built, TreeWorld, build_tree_world, client_session, thread_id
 
@@ -48,7 +49,7 @@ def use_test_session(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) 
     async def _session():
         yield db_session
 
-    monkeypatch.setattr(server, "get_session_factory", lambda: _session)
+    monkeypatch.setattr(mcp_app, "get_session_factory", lambda: _session)
     key_token = mcp_raw_key_var.set(None)
     client_token = mcp_client_var.set(None)
     connection_token = mcp_connection_var.set("mal-conn")
@@ -74,7 +75,7 @@ async def _as(db: AsyncSession, user: User) -> None:
 
 
 async def _list(**kw: object) -> str:
-    return await server.specivo_agent_session(op="list", **kw)  # type: ignore[arg-type]
+    return await specivo_agent_session(op="list", **kw)  # type: ignore[arg-type]
 
 
 async def _session(db: AsyncSession, tw: TreeWorld) -> tuple[Built, AgentSession]:
@@ -302,19 +303,9 @@ async def test_list_queries_do_not_grow_with_parents_or_subagents(db_session: As
 
     async def counted(**kw: object) -> tuple[int, str]:
         await _list(**kw)
-        statements: list[str] = []
-
-        def _record(conn, cursor, statement, *args) -> None:
-            if not statement.lstrip().upper().startswith(("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")):
-                statements.append(statement)
-
-        engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-        event.listen(engine, "before_cursor_execute", _record)
         start = time.perf_counter()
-        try:
+        with recorded_statements(db_session) as statements:
             out = await _list(**kw)
-        finally:
-            event.remove(engine, "before_cursor_execute", _record)
         assert time.perf_counter() - start < 30
         return len(statements), out
 
@@ -339,11 +330,9 @@ async def test_list_queries_do_not_grow_with_parents_or_subagents(db_session: As
 
 async def test_get_names_the_agent_session_and_its_issues(db_session: AsyncSession, tw: TreeWorld) -> None:
     await _as(db_session, tw.agent)
-    out = await server.specivo_agent_session(op="get")
+    out = await specivo_agent_session(op="get")
     assert "\nagent session: " in out and "\nissues: " in out
-    out = await server.specivo_agent_session(
-        op="set", external_session_id="mal-get", issue_ref=tw.issues[2].display_key
-    )
+    out = await specivo_agent_session(op="set", external_session_id="mal-get", issue_ref=tw.issues[2].display_key)
     line = next(line for line in out.splitlines() if line.startswith("agent session: #"))
     assert line.endswith("(session id declared)")
     assert any(line.startswith("issues: ") for line in out.splitlines())

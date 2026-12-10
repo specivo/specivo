@@ -2,7 +2,22 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Any
+
 from pydantic import BaseModel, Field
+
+from specivo.schemas.time_window import TimeWindowOut
+
+
+def _is_none(value: Any) -> bool:
+    return value is None
+
+
+#: An optional field that is left out when it has no value: a reader is never shown ``"by": null`` for a
+#: name it may not see.
+def _omitted(description: str) -> Any:
+    return Field(default=None, description=description, exclude_if=_is_none)
 
 
 class LinkNodeOut(BaseModel):
@@ -40,6 +55,60 @@ class LinkNodeOut(BaseModel):
             "point at it (for a concept, its mentions at or above the confidence threshold)"
         ),
     )
+    status_as_of: datetime | None = Field(
+        default=None, description="With as_of, on issues: status is the status the issue had at this time"
+    )
+    date: datetime | None = _omitted("For a meeting: when it starts")
+    transcript: str | None = _omitted("For a meeting: its transcript's state (none, imported, verified)")
+
+
+class LinkAgentOut(BaseModel):
+    """The agent a link was written through: the agent session's client and the API key's label."""
+
+    client: str | None = _omitted("The agent's client name, e.g. claude-code")
+    key: str | None = _omitted("The label of the API key it used")
+
+
+class LinkProvenanceOut(BaseModel):
+    """Where a stored link came from and whether a person confirmed it.
+
+    People (``by``, ``agent``, ``on_behalf_of``, ``confirmed_by``,
+    ``confirmed_on_behalf_of``) are left out for a reader who may not be shown
+    people (the anonymous user); a user the reader's user directory hides is
+    ``a person`` in each.
+    """
+
+    origin: str = Field(
+        description=(
+            "person (a signed-in person), agent (an API key or MCP), text (written in a description, comment or "
+            "page), rule, similarity (an accepted suggestion), llm (a model's reading), import, or unknown (older "
+            "than provenance)"
+        )
+    )
+    detail: str | None = _omitted("The rule, model or importer")
+    by: str | None = _omitted(
+        "Login of whoever made it; for a text link, the author of the text; a person when hidden from you"
+    )
+    agent: LinkAgentOut | None = _omitted("For a link written through an API key")
+    on_behalf_of: str | None = _omitted(
+        (
+            "For an agent's, a rule's or a model's link: login of the person it acted for (a person when hidden "
+            "from you), or unknown when that was not recorded"
+        ),
+    )
+    autonomous: bool | None = _omitted("True for a run nobody started")
+    confirmation: str = Field(
+        description=(
+            "explicit (needs no confirmation), confirmed (by a person in a signed-in session), agent_confirmed "
+            "(through an API key, also on behalf of a person), confirmed_channel_unknown (accepted before "
+            "provenance was recorded), unconfirmed or rejected"
+        )
+    )
+    confirmed_by: str | None = _omitted("Login of whoever confirmed it; a person when hidden from you")
+    confirmed_on_behalf_of: str | None = _omitted(
+        "Login of the person an agent confirmed it for; a person when hidden from you"
+    )
+    confirmed_at: datetime | None = _omitted("When it was confirmed")
 
 
 class LinkEdgeOut(BaseModel):
@@ -55,6 +124,8 @@ class LinkEdgeOut(BaseModel):
             "Structured: relation, parent, child, attachment, commit, pull_request. "
             "Structured nodes: tagged, in_component, in_metadata, targets_version, in_sprint, assigned_to. "
             "Concepts (extracted by the project's AI provider): mentions. "
+            "Meetings: discussed_in (an item discussed in a meeting), held_for (a meeting's version or sprint), "
+            "spoke_in (a meeting's speakers, when the project shows them). "
             "Suggested links: similar (only when asked for)."
         )
     )
@@ -82,6 +153,30 @@ class LinkEdgeOut(BaseModel):
     passage: str | None = Field(
         default=None, description="For mentions: the passage of the issue or page that mentions the concept"
     )
+    anchor: str | None = _omitted(
+        "For an edge citing a meeting's excerpt (discussed_in from a passage link, decided_in): its first passage, "
+        "meeting:ACME/12#p34"
+    )
+    excerpt: str | None = _omitted("The excerpt's passages, in time order, e.g. p34-p36, p40")
+    quote: str | None = _omitted("The excerpt's words: every part, with ' … ' between parts, cut to 300 characters")
+    at: datetime | None = Field(
+        default=None,
+        description=(
+            "When the edge came into being: a text link when it first appeared in its text; a relation, tag, file, "
+            "commit or pull request when it was added; a version, sprint, assignee or parent when the current "
+            "value was set (else when the issue was created)"
+        ),
+    )
+    id: str | None = Field(
+        default=None,
+        description=(
+            "link:ID, relation:ID or mention:ID for an edge stored as a row (confirm and reject take it); "
+            "null for edges read live (parent, child, files, commits, structured nodes, suggestions)"
+        ),
+    )
+    provenance: LinkProvenanceOut | None = Field(
+        default=None, description="Where the link came from and who confirmed it; null for edges read live"
+    )
 
 
 class LinkGraphOut(BaseModel):
@@ -91,6 +186,16 @@ class LinkGraphOut(BaseModel):
     nodes: list[LinkNodeOut]
     edges: list[LinkEdgeOut]
     truncated: bool = Field(description="True when the limit left neighbours out")
+    window: TimeWindowOut | None = Field(
+        default=None, description="The time window asked for (since, until or as_of), in UTC; null without one"
+    )
+    as_of_semantics: str | None = Field(
+        default=None,
+        description=(
+            "With as_of: created_before, the graph shows what existed at as_of and still exists; links removed "
+            "since are not brought back"
+        ),
+    )
 
 
 class LinkSuggestionDecisionIn(BaseModel):
@@ -123,3 +228,45 @@ class LinkSuggestionDecisionOut(BaseModel):
     link_type: str | None = Field(default=None, description="The relation type or typed link type, when accepted")
     relation_id: int | None = Field(default=None, description="The relation created between two issues")
     message: str
+
+
+class LinkReviewIn(BaseModel):
+    """The stored link to confirm or reject."""
+
+    edge: str = Field(min_length=1, max_length=40, description="The edge id from a link graph read, e.g. mention:31")
+
+
+class LinkReviewOut(BaseModel):
+    """A confirmed or rejected link, as it is now."""
+
+    op: str = Field(description="confirm or reject")
+    edge: str
+    changed: bool = Field(description="False when the link was already in that state")
+    provenance: LinkProvenanceOut
+
+
+class TypedLinkIn(BaseModel):
+    """A typed link to add between an issue and a wiki page, or two pages."""
+
+    source: str = Field(
+        min_length=1,
+        max_length=300,
+        description="The issue (ACME-12) or wiki page (wiki:ACME/slug) the link goes from; permission is checked here",
+    )
+    target: str = Field(min_length=1, max_length=300, description="The other end: an issue or wiki page ref")
+    link_type: str = Field(
+        min_length=1,
+        max_length=20,
+        description="documents, implements, decided_in, supersedes or see_also, read 'source <type> target'",
+    )
+
+
+class TypedLinkOut(BaseModel):
+    """A typed link as stored, with its provenance."""
+
+    id: str = Field(description="The edge id, e.g. link:12 (DELETE /api/v1/links/{id}/ takes it)")
+    source: str
+    target: str
+    kind: str = Field(default="typed_link")
+    link_type: str
+    provenance: LinkProvenanceOut

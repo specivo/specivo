@@ -1,0 +1,241 @@
+"""The speaker memory of meeting series: a label mapped by hand in one meeting is mapped at the next import.
+
+Two hooks of the conversations speaker service
+(``conversations.api.register_series_memory`` and
+``register_mapping_listener``), registered on import from core's adapters
+(``conversation_ports.install``):
+
+- :func:`remember` is asked at every hand mapping (``SpeakerService.map``,
+  a person or an agent) of a meeting's speaker, before the meeting's row
+  lock. For a meeting of a series it locks the series first (the order
+  ``materialise`` uses) and checks under that lock that the mapper (and an
+  agent's person) may still open it; only then, once the mapping is saved,
+  it stores the normalised label with the person in
+  ``meeting_series_speakers`` (one row per label and series, the last mapping
+  wins), with the writer's provenance; a label mapped to nobody is
+  forgotten. A mapper who lost the series still maps the speaker (the
+  meeting is checked on its own) but the memory is left alone. Whether a
+  guest the memory stops naming is pruned is read from the locked series too.
+- :func:`recall` runs first at every automatic match: for a meeting of a
+  series it names the remembered person of each pending label. The speaker
+  service maps them as ``series`` only when they pass the same checks as
+  every other step (a user the importer and an agent's person may list, a
+  guest of the project they see), so the memory never names someone the
+  importer could not have picked.
+
+The series page lists the memory (:func:`remembered`) and forgets one
+label (:func:`forget`), a write on the series: ``manage_meetings``, the
+"on behalf of" guard and the series' row lock with its sight checked again
+under it, audited as a change of the series (``speakers``).
+
+Only core tables are read here (``meetings``, ``meeting_series_speakers``),
+keyed by the conversation id the hooks are given: no statement joins the
+``conv`` schema.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
+
+from specivo.conversations import api as conversations
+from specivo.core.exceptions import NotFoundError
+from specivo.core.i18n import gettext as _
+from specivo.models.meeting import VISIBILITY_PARTICIPANTS, ExternalParticipant, Meeting
+from specivo.models.meeting_series import MeetingSeries, MeetingSeriesSpeaker
+from specivo.services.external_participant_service import ExternalParticipantService
+from specivo.services.meeting_participants import people_out
+from specivo.services.meeting_series_access import guard, is_visible, lock_if_opens, recheck_under_lock
+from specivo.services.meeting_service import principal_details
+from specivo.services.permission_service import Permission
+from specivo.services.provenance import stamp
+from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from specivo.models.user import User
+
+
+async def _series_of(session: AsyncSession, conversation: conversations.Conversation) -> int | None:
+    if conversation.kind != conversations.KIND_MEETING:
+        return None
+    return await session.scalar(select(Meeting.series_id).where(Meeting.conversation_id == conversation.id))
+
+
+async def _locked_series(
+    session: AsyncSession, conversation: conversations.Conversation, actor: User
+) -> MeetingSeries | None:
+    """The meeting's series, locked, when the actor (and an agent's person) may open it; else None.
+
+    A meeting never changes its series, so the id read before the meeting's
+    lock is the series the mapping belongs to.
+    """
+    series_id = await _series_of(session, conversation)
+    if series_id is None:
+        return None
+    series = await session.get(MeetingSeries, series_id)
+    # Checked first without the lock, so a mapper who never opens the series does not hold it up.
+    if series is None or not await is_visible(session, series, actor):
+        return None
+    if not await lock_if_opens(session, actor, series):
+        return None
+    return series
+
+
+async def recall(
+    session: AsyncSession, conversation: conversations.Conversation, pending: Sequence[Any]
+) -> dict[int, conversations.PersonKey]:
+    """The remembered person of each of *pending* (speakers: ``id``, ``label_normalized``) in the meeting's series."""
+    series_id = await _series_of(session, conversation)
+    if series_id is None or not pending:
+        return {}
+    labels = {speaker.label_normalized for speaker in pending}
+    rows = await session.execute(
+        select(
+            MeetingSeriesSpeaker.label_normalized,
+            MeetingSeriesSpeaker.user_id,
+            MeetingSeriesSpeaker.external_participant_id,
+        ).where(MeetingSeriesSpeaker.series_id == series_id, MeetingSeriesSpeaker.label_normalized.in_(labels))
+    )
+    known: dict[str, conversations.PersonKey] = {
+        label: ("user", user_id) if user_id is not None else ("external", int(external_id or 0))
+        for label, user_id, external_id in rows.all()
+    }
+    return {speaker.id: known[speaker.label_normalized] for speaker in pending if speaker.label_normalized in known}
+
+
+async def remember(
+    session: AsyncSession, conversation: conversations.Conversation, actor: User
+) -> conversations.OnMapped | None:
+    """Before a hand mapping takes the meeting's lock: lock the meeting's series; what to keep once it is saved.
+
+    Only for a series the actor may open under that lock: someone mapping a
+    speaker in a meeting of a series hidden from them (or lost meanwhile)
+    must not change what that series remembers (None: nothing is written). A meeting restricted to its
+    participants leaves no memory at all: the series' readers are not its readers.
+    """
+    # A restricted meeting's speaker labels (and the people they map to) must not reach the readers of its series.
+    restricted = await session.scalar(select(Meeting.visibility).where(Meeting.conversation_id == conversation.id))
+    if restricted == VISIBILITY_PARTICIPANTS:
+        return None
+    series = await _locked_series(session, conversation, actor)
+    if series is None:
+        return None
+
+    async def keep(label_normalized: str, key: conversations.PersonKey | None) -> None:
+        await _keep(session, series, label_normalized, key, actor)
+
+    return keep
+
+
+async def _keep(
+    session: AsyncSession,
+    series: MeetingSeries,
+    label_normalized: str,
+    key: conversations.PersonKey | None,
+    actor: User,
+) -> None:
+    """Keep (or, for nobody, forget) the person a hand mapping gave *label_normalized* in the locked *series*.
+
+    A guest a restricted series no longer names is pruned like a participant
+    (``ExternalParticipantService.prune_orphans``).
+    """
+    where = (MeetingSeriesSpeaker.series_id == series.id, MeetingSeriesSpeaker.label_normalized == label_normalized)
+    before = await session.scalar(select(MeetingSeriesSpeaker.external_participant_id).where(*where))
+    if key is None:
+        await session.execute(delete(MeetingSeriesSpeaker).where(*where))
+    else:
+        person = {
+            "user_id": key[1] if key[0] == "user" else None,
+            "external_participant_id": key[1] if key[0] == "external" else None,
+        }
+        provenance = stamp(actor).columns()
+        stmt = insert(MeetingSeriesSpeaker).values(
+            series_id=series.id, label_normalized=label_normalized, **person, **provenance
+        )
+        await session.execute(
+            stmt.on_conflict_do_update(
+                constraint="uq_meeting_series_speakers_series_label",
+                set_={**person, **provenance, "updated_at": func.now()},
+            )
+        )
+    if before is not None and series.visibility == VISIBILITY_PARTICIPANTS and key != ("external", before):
+        await ExternalParticipantService().prune_orphans(session, series.project_id, [before])
+
+
+@dataclass(frozen=True, slots=True)
+class Remembered:
+    """One remembered speaker label and the person it maps to, as a reader sees them."""
+
+    id: int
+    label: str
+    person: str
+    guest: bool
+
+
+async def remembered(session: AsyncSession, series: MeetingSeries, reader: User) -> list[Remembered]:
+    """The labels *series* remembers, by label; the caller checked that *reader* may open the series.
+
+    A user the reader may not list is "Someone" (``meeting_participants.people_out``).
+    """
+    rows = (
+        await session.execute(
+            select(MeetingSeriesSpeaker, ExternalParticipant.name)
+            .outerjoin(ExternalParticipant, ExternalParticipant.id == MeetingSeriesSpeaker.external_participant_id)
+            .where(MeetingSeriesSpeaker.series_id == series.id)
+            .order_by(MeetingSeriesSpeaker.label_normalized, MeetingSeriesSpeaker.id)
+        )
+    ).all()
+    people = await people_out(session, reader, {row.user_id for row, _name in rows if row.user_id is not None})
+    out = []
+    for row, guest_name in rows:
+        if row.user_id is not None:
+            out.append(Remembered(row.id, row.label_normalized, people[row.user_id].name, guest=False))
+        else:
+            out.append(Remembered(row.id, row.label_normalized, guest_name or _("Someone"), guest=True))
+    return out
+
+
+async def forget(session: AsyncSession, series: MeetingSeries, memory_id: int, actor: User) -> None:
+    """Forget one remembered label of *series*: the next import no longer maps it by itself.
+
+    404 for a label the series does not remember (or no longer may be opened by the actor).
+    """
+    await guard(session, actor, Permission.MANAGE_MEETINGS, series.project_id, series=series)
+    await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, series)
+    label = await session.scalar(
+        select(MeetingSeriesSpeaker.label_normalized).where(
+            MeetingSeriesSpeaker.id == memory_id, MeetingSeriesSpeaker.series_id == series.id
+        )
+    )
+    if label is None:
+        raise NotFoundError(_("Remembered speaker not found"))
+    await _keep(session, series, label, None, actor)
+    await SecurityAuditService().log_event(
+        session,
+        AuditEvent.MEETING_SERIES_UPDATED,
+        user_id=actor.id,
+        resource_type="meeting_series",
+        resource_id=series.id,
+        project_id=series.project_id,
+        details={
+            "series_id": series.id,
+            "visibility": series.visibility,
+            "changed": ["speakers"],
+            **principal_details(actor),
+        },
+    )
+
+
+def install() -> None:
+    """Register both hooks with the conversations speaker service (idempotent); called on import."""
+    conversations.register_series_memory(recall)
+    conversations.register_mapping_listener(remember)
+
+
+install()

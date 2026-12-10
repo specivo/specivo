@@ -36,14 +36,15 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy import and_, false, func, or_, select, true, update
+from sqlalchemy import and_, exists, false, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.models.attachment import Attachment
 from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
-from specivo.models.project import Project
+from specivo.models.project import EnabledModule, Project
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
@@ -51,7 +52,7 @@ from specivo.models.wiki import Wiki, WikiPage
 logger = logging.getLogger(__name__)
 
 #: First key of the advisory lock a full rebuild (and an import) takes; the second is the project id, 0 = instance.
-LINK_REBUILD_LOCK_NAMESPACE = 0x5E50
+LINK_REBUILD_LOCK_NAMESPACE = int(LockNamespace.LINK_REBUILD)
 #: Seconds the Redis run lock lives without a refresh; the task refreshes it after every batch.
 LINK_REBUILD_LOCK_TTL = 300
 #: Sources per progress report and lock refresh.
@@ -72,6 +73,24 @@ _UNRESOLVED = and_(
     EntityLink.target_wiki_page_id.is_(None),
     EntityLink.target_attachment_id.is_(None),
 )
+
+
+def _wiki_target_has_wiki() -> Any:
+    """Keep a wiki page target only while its project has the wiki module on.
+
+    A missing page in a project whose wiki is switched off is not reported to
+    anyone, admins included; a target naming no known project is kept.
+    """
+    from specivo.services.permission_service import Permission, permission_module
+
+    return or_(
+        EntityLink.target_type != "wiki_page",
+        EntityLink.target_project_id.is_(None),
+        exists().where(
+            EnabledModule.project_id == EntityLink.target_project_id,
+            EnabledModule.name == permission_module(Permission.VIEW_WIKI),
+        ),
+    )
 
 
 def rebuild_lock_key(project_id: int | None) -> str:
@@ -124,23 +143,14 @@ async def run_full_rebuild(
     run's locks; this only does the work and writes the last result.
     """
     from specivo.core.utils import utcnow
-    from specivo.services.entity_link_index import defer_entity_links
-    from specivo.services.entity_link_service import EntityLinkService
+    from specivo.services import acting_principal
 
-    service = EntityLinkService()
     started = time.monotonic()
     started_at = utcnow().isoformat()
-    async with factory() as session:
-        keys = await source_keys(session, project_id)
-    total = len(keys)
-    failures: list[tuple[tuple[str, int], str]] = []
-    for i in range(0, total, LINK_REBUILD_BATCH):
-        batch = keys[i : i + LINK_REBUILD_BATCH]
-        async with factory() as session:
-            defer_entity_links(session)
-            failures.extend(await service.rebuild_sources(session, batch, commit_each=True))
-        if progress is not None:
-            await progress(min(i + LINK_REBUILD_BATCH, total), total)
+    # Started from settings, the backfill or the command line, the rebuild is
+    # autonomous: a rule it runs acts for nobody (text links name their author).
+    with acting_principal.autonomous():
+        total, failures = await _rebuild_in_batches(factory, project_id, progress)
 
     async with factory() as session:
         # Links into the project itself: the summary is shown to anyone who
@@ -165,6 +175,30 @@ async def run_full_rebuild(
         await mark_rebuilt(session, project_id)
         await session.commit()
     return summary
+
+
+async def _rebuild_in_batches(
+    factory: async_sessionmaker[AsyncSession],
+    project_id: int | None,
+    progress: Callable[[int, int], Awaitable[None]] | None,
+) -> tuple[int, list[tuple[tuple[str, int], str]]]:
+    """Rebuild every source of the scope in batches; return how many there were and the failures."""
+    from specivo.services.entity_link_index import defer_entity_links
+    from specivo.services.entity_link_service import EntityLinkService
+
+    service = EntityLinkService()
+    async with factory() as session:
+        keys = await source_keys(session, project_id)
+    total = len(keys)
+    failures: list[tuple[tuple[str, int], str]] = []
+    for i in range(0, total, LINK_REBUILD_BATCH):
+        batch = keys[i : i + LINK_REBUILD_BATCH]
+        async with factory() as session:
+            defer_entity_links(session)
+            failures.extend(await service.rebuild_sources(session, batch, commit_each=True))
+        if progress is not None:
+            await progress(min(i + LINK_REBUILD_BATCH, total), total)
+    return total, failures
 
 
 async def mark_rebuilt(session: AsyncSession, project_id: int | None) -> None:
@@ -281,41 +315,70 @@ async def visible_targets_clause(session: AsyncSession, user: User, project_id: 
     project; issue targets in projects where *user* may view issues, wiki
     targets where they may read the wiki, attachment filenames where either.
     An attachment named by id has no project and counts for global admins
-    only.
+    only. The own-wiki reading of a ``[[KEY:Page]]`` link counts only for a
+    viewer who may not read ``KEY``'s wiki, as the page shows it
+    (``own_reading_clause``). A global admin sees every project's targets
+    but none in a wiki whose module is off: the graph hides those pages
+    from admins too.
     """
-    from specivo.models.project import EnabledModule
     from specivo.services.api_key_scope import is_global_admin
     from specivo.services.permission_service import Permission, projects_granting
 
+    own_reading = await own_reading_clause(session, user, project_id)
+    if project_id is None:
+        # Every link of the instance: ask about the projects (a small table), not every link's target.
+        projects = list((await session.execute(select(Project))).scalars())
+    else:
+        target_ids = set(
+            (
+                await session.execute(
+                    select(EntityLink.target_project_id)
+                    .where(_scope(project_id), EntityLink.target_project_id.is_not(None))
+                    .distinct()
+                )
+            ).scalars()
+        )
+        projects = list((await session.execute(select(Project).where(Project.id.in_(target_ids)))).scalars())
+    wiki_ok = await projects_granting(session, user, projects, Permission.VIEW_WIKI, module=True)
     if is_global_admin(user):
-        return true()
-    target_ids = set(
-        (
+        return and_(
+            own_reading,
+            or_(EntityLink.target_type != "wiki_page", EntityLink.target_project_id.in_(wiki_ok)),
+        )
+    issue_ok = await projects_granting(session, user, projects, Permission.VIEW_ISSUES)
+    return and_(
+        own_reading,
+        or_(
+            EntityLink.target_project_id == project_id if project_id is not None else false(),
+            and_(EntityLink.target_type == "issue", EntityLink.target_project_id.in_(issue_ok)),
+            and_(EntityLink.target_type == "wiki_page", EntityLink.target_project_id.in_(wiki_ok)),
+            and_(EntityLink.target_type == "attachment", EntityLink.target_project_id.in_(issue_ok | wiki_ok)),
+        ),
+    )
+
+
+async def own_reading_clause(session: AsyncSession, user: User, project_id: int | None) -> Any:
+    """Leave out the own-wiki readings of ``[[KEY:Page]]`` links whose ``KEY`` wiki *user* may read.
+
+    Such a reader sees the link into ``KEY``'s wiki on the page; anyone else
+    sees the own-wiki title, as when no project has the key
+    (``entity_link_store.wiki_link_rows``).
+    """
+    from specivo.services.ref_resolution import readable_wiki_projects
+
+    prefix_ids = {
+        prefix_id
+        for prefix_id in (
             await session.execute(
-                select(EntityLink.target_project_id)
-                .where(_scope(project_id), EntityLink.target_project_id.is_not(None))
+                select(EntityLink.prefix_project_id)
+                .where(_scope(project_id), EntityLink.prefix_project_id.is_not(None))
                 .distinct()
             )
         ).scalars()
-    )
-    projects = list((await session.execute(select(Project).where(Project.id.in_(target_ids)))).scalars())
-    issue_ok = await projects_granting(session, user, projects, Permission.VIEW_ISSUES)
-    wiki_enabled = set(
-        (
-            await session.execute(
-                select(EnabledModule.project_id).where(
-                    EnabledModule.project_id.in_(target_ids), EnabledModule.name == "wiki"
-                )
-            )
-        ).scalars()
-    )
-    wiki_ok = wiki_enabled & await projects_granting(session, user, projects, Permission.VIEW_WIKI)
-    return or_(
-        EntityLink.target_project_id == project_id if project_id is not None else false(),
-        and_(EntityLink.target_type == "issue", EntityLink.target_project_id.in_(issue_ok)),
-        and_(EntityLink.target_type == "wiki_page", EntityLink.target_project_id.in_(wiki_ok)),
-        and_(EntityLink.target_type == "attachment", EntityLink.target_project_id.in_(issue_ok | wiki_ok)),
-    )
+        if prefix_id is not None
+    }
+    readable = await readable_wiki_projects(session, user, prefix_ids)
+    return or_(EntityLink.prefix_project_id.is_(None), EntityLink.prefix_project_id.not_in(readable))
 
 
 async def edge_counts(session: AsyncSession, project_id: int | None, targets: Any = None) -> dict[str, Any]:
@@ -392,7 +455,9 @@ async def top_unresolved(
     comment or wiki page the viewer could not open is left out: an issue
     outside ``visible_issues_clause``, a private note for anyone but an
     admin (whose project-limited key reaches only its projects), a wiki page
-    without ``view_wiki``. Only targets *targets* keeps are listed
+    without ``view_wiki`` or in a project whose wiki module is off (admins
+    included). A missing page of a project whose wiki is off is not listed
+    either (``_wiki_target_has_wiki``). Only targets *targets* keeps are listed
     (``visible_targets_clause``), so the list never tells which issues or
     projects exist where the viewer cannot look.
     """
@@ -406,7 +471,7 @@ async def top_unresolved(
         .scalars()
         .all()
     )
-    wiki_projects = await projects_granting(session, user, projects, Permission.VIEW_WIKI)
+    wiki_projects = await projects_granting(session, user, projects, Permission.VIEW_WIKI, module=True)
 
     private_notes = is_global_admin(user) if project_id is None else admin_reaches(user, project_id)
     journal = Journal.__table__.alias("link_journal")
@@ -431,6 +496,7 @@ async def top_unresolved(
         .where(
             _scope(project_id),
             _UNRESOLVED,
+            _wiki_target_has_wiki(),
             or_(issue_branch, wiki_branch),
             or_(journal.c.id.is_(None), journal.c.is_private.is_(False), true() if private_notes else false()),
             true() if targets is None else targets,

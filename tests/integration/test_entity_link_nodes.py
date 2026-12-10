@@ -21,7 +21,8 @@ from specivo.models.version import Version
 from specivo.models.wiki import WikiPage
 from specivo.services.anonymous_access_service import set_anonymous_access_enabled, set_anonymous_permissions
 from specivo.services.anonymous_user_service import get_anonymous_user
-from specivo.services.entity_link_service import ITEM_KINDS, LinkGraph, resolve_root
+from specivo.services.entity_link_model import LinkGraph
+from specivo.services.entity_link_service import ITEM_KINDS, resolve_root
 from tests.factories.user import UserFactory
 from tests.fixtures.forge_hooks import make_integration
 from tests.integration.link_graph_helpers import World, build_world, grant, issue, links, page

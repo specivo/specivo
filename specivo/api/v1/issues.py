@@ -40,6 +40,7 @@ from specivo.schemas.attachment import AttachmentOut
 from specivo.schemas.bulk import BulkDeleteRequest, BulkResult, BulkUpdateRequest
 from specivo.schemas.common import IdName, PaginatedResponse
 from specivo.schemas.issue import (
+    ISSUE_DATE_FIELDS,
     IssueCreate,
     IssueListResponse,
     IssueLiveStateOut,
@@ -69,6 +70,7 @@ from specivo.services.agent_timeline_service import (
     BLOCKS_PER_PAGE,
     AgentTimelineService,
 )
+from specivo.services.api_key_scope import admin_reaches
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.bulk_service import BulkService
 from specivo.services.comment_service import CommentService
@@ -83,6 +85,7 @@ from specivo.services.project_service import ProjectService
 from specivo.services.reaction_service import ReactionService
 from specivo.services.repository_service import development_for_issue
 from specivo.services.saved_filter_service import SavedFilterService
+from specivo.services.scheduling_requests import conflicts_out, issue_conflicts
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.similar_issue_service import SimilarIssueService
 from specivo.services.tag_service import TagService
@@ -619,22 +622,29 @@ async def update_issue(
     The response is the updated issue plus ``journal_id``: the history entry
     the edit created, or null when it changed nothing. Pass it as
     ``journal_id`` to ``POST /attachments/`` to record files with the edit.
+
+    Only this issue changes, dates included (null clears a date). The
+    ``precedes`` constraints its dates break are returned in
+    ``schedule_conflicts``; ``POST /scheduling/preview/`` plans moving the
+    followers.
     """
     issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
     if not await check_permission(current_user, issue.project_id, "edit_issues", db):
         raise PermissionDeniedError("You do not have permission to edit issues in this project")
-    # Check set_issues_private permission if is_private is being changed
-    if data.is_private is not None and data.is_private != issue.is_private:  # noqa: SIM102
-        if not await check_permission(current_user, issue.project_id, "set_issues_private", db):
-            raise PermissionDeniedError("You do not have permission to change issue privacy")
+    # The service checks a privacy change (``set_issues_private``, for an agent's person too).
     # The service emits the domain event that notifies the people concerned.
     issue, journal = await _service.update_with_journal(db, issue, data, current_user)
 
     # Reload with relationships
     issue = await _service.get_with_relations(db, issue.id)
-    await db.commit()  # commit before response to avoid reload race condition
     out = _issue_out(issue, computed_values(await load_project_settings(db, issue.project_id)))
-    return IssueUpdateOut(**out.model_dump(), journal_id=journal.id if journal is not None else None)
+    # After the issue is read: the conflict check reloads the issues it compares. Only a date change can break one.
+    dates_sent = bool(set(ISSUE_DATE_FIELDS) & data.model_fields_set)
+    conflicts = conflicts_out(await issue_conflicts(db, current_user, issue)) if dates_sent else []
+    await db.commit()  # commit before response to avoid reload race condition
+    return IssueUpdateOut(
+        **out.model_dump(), journal_id=journal.id if journal is not None else None, schedule_conflicts=conflicts
+    )
 
 
 @router.post("/issues/{issue_ref}/move/", response_model=IssueOut)
@@ -713,20 +723,26 @@ async def get_issue_development(
     return await development_for_issue(db, issue.id, kinds=kinds, offset=offset, limit=limit)
 
 
-# Journal and issue ids are int4 columns.
-_MAX_ID = 2**31 - 1
+# History entry ids are BIGINT, lock_version an INTEGER.
+_MAX_JOURNAL_ID = 2**63 - 1
+_MAX_LOCK_VERSION = 2**31 - 1
 
 
 @router.get("/issues/{issue_ref}/live-state/", response_model=IssueLiveStateOut)
 async def get_issue_live_state(
     issue_ref: str,
     response: Response,
-    since: int = Query(0, ge=0, le=_MAX_ID, description="The newest history entry the page shows (0 for none)."),
+    since: int = Query(
+        0, ge=0, le=_MAX_JOURNAL_ID, description="The newest history entry the page shows (0 for none)."
+    ),
     lock_version: int | None = Query(
-        None, ge=0, le=_MAX_ID, description="The issue's lock_version when the page was rendered."
+        None, ge=0, le=_MAX_LOCK_VERSION, description="The issue's lock_version when the page was rendered."
     ),
     fields_since: int | None = Query(
-        None, ge=0, le=_MAX_ID, description="The newest history entry when the page was rendered (since if omitted)."
+        None,
+        ge=0,
+        le=_MAX_JOURNAL_ID,
+        description="The newest history entry when the page was rendered (since if omitted).",
     ),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
@@ -980,7 +996,7 @@ async def get_allowed_statuses(
     """Return the list of status IDs the current user can transition this issue to."""
     issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
 
-    if current_user.is_admin:
+    if admin_reaches(current_user, issue.project_id):
         # Admin can transition to any status — return all status IDs
         from specivo.models.lookups import IssueStatus as IssueStatusModel
 
@@ -1067,8 +1083,8 @@ def _journal_out(
                 id=d.id,
                 property=d.property,
                 prop_key=d.prop_key,
-                old_value=d.old_value,
-                new_value=d.new_value,
+                old_value=names.shown_value(d, d.old_value, anonymous=anonymous),
+                new_value=names.shown_value(d, d.new_value, anonymous=anonymous),
                 old_name=names.name(d, d.old_value),
                 new_name=names.name(d, d.new_value),
                 field_name=names.field_label(d),
@@ -1324,26 +1340,14 @@ async def resolve_thread(
     db: AsyncSession = DB_SESSION,
     _rl: None = Depends(rate_limit("resolve_toggle", max_requests=30, window_seconds=60)),
 ) -> JournalOut:
-    """Mark a journal thread as resolved."""
-    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
-    can_resolve = (
-        current_user.is_admin
-        or issue.author_id == current_user.id
-        or issue.assigned_to_id == current_user.id
-        or await check_permission(current_user, issue.project_id, "edit_issues", db)
-    )
-    if not can_resolve:
-        raise PermissionDeniedError("Only the author, assignee, or a user with edit permission can resolve")
-    # Its notes are returned below, so a private journal must be readable.
-    await _journal_service.get_readable(db, journal_id, issue.id, current_user)
+    """Mark a journal thread as resolved.
 
-    journal = await _journal_service.resolve_thread(
-        session=db,
-        journal_id=journal_id,
-        issue_id=issue.id,
-        user=current_user,
-        summary=data.summary,
-    )
+    Takes being the issue's author or assignee, or ``edit_issues``; a comment
+    you may not read is 404. An agent working for a person is held to the
+    same rule for that person (403 ``on_behalf_of_not_permitted``).
+    """
+    issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
+    journal = await _comment_service.resolve_thread(db, issue, journal_id, current_user, data.summary)
     # Reload with details
     result = await db.execute(
         select(Journal)
@@ -1368,24 +1372,9 @@ async def unresolve_thread(
     db: AsyncSession = DB_SESSION,
     _rl: None = Depends(rate_limit("resolve_toggle", max_requests=30, window_seconds=60)),
 ) -> None:
-    """Clear resolution on a journal thread."""
+    """Clear resolution on a journal thread; the rules of resolving it."""
     issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
-    can_resolve = (
-        current_user.is_admin
-        or issue.author_id == current_user.id
-        or issue.assigned_to_id == current_user.id
-        or await check_permission(current_user, issue.project_id, "edit_issues", db)
-    )
-    if not can_resolve:
-        raise PermissionDeniedError("Only the author, assignee, or a user with edit permission can resolve")
-    await _journal_service.get_readable(db, journal_id, issue.id, current_user)
-
-    await _journal_service.unresolve_thread(
-        session=db,
-        journal_id=journal_id,
-        issue_id=issue.id,
-        user=current_user,
-    )
+    await _comment_service.unresolve_thread(db, issue, journal_id, current_user)
 
 
 # ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@ what, exactly as for the REST routes) and returns text for the agent.
 
 An agent cannot see its own token counters, so the numbers it logs come
 from a hook, the reporter or the tool's ``/cost`` output; the tool texts in
-``server.py`` say so. Entries logged here have the source ``mcp``, the
+``specivo.mcp.register.ai_usage`` say so. Entries logged here have the source ``mcp``, the
 calling key as their reporting key and the MCP client as their client.
 """
 
@@ -21,12 +21,12 @@ from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.money import Money, format_decimal_plain
 from specivo.mcp.client_context import agent_session_id_var, mcp_api_key_id_var, mcp_client_var
 from specivo.mcp.tools._common import _log_tool
+from specivo.mcp.untrusted import content, one_line
 from specivo.models.agent_session import AgentSession
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services.ai_billing_account_service import AiBillingAccountService
 from specivo.services.ai_usage_service import (
     BILLING_OVERRIDE,
     AiUsageInput,
@@ -43,7 +43,6 @@ if TYPE_CHECKING:
     from specivo.services.ai_spend_report_service import SpendReport
 
 _usage = AiUsageService()
-_accounts = AiBillingAccountService()
 _issues = IssueService()
 _projects = ProjectService()
 
@@ -98,12 +97,12 @@ def _where(entry: AiUsageEntry, refs: EntryReferences) -> str:
 
 def _login(refs: EntryReferences, user_id: int) -> str:
     user = refs.users.get(user_id)
-    return user.login if user is not None else f"#{user_id}"
+    return one_line(user.login) if user is not None else f"#{user_id}"
 
 
 def _session(entry: AiUsageEntry, viewer: User) -> str | None:
     """The agent session id of *entry*, for its owner only (it is the owner's client session)."""
-    return entry.external_session_id if entry.user_id == viewer.id else None
+    return one_line(entry.external_session_id) or None if entry.user_id == viewer.id else None
 
 
 #: Active spans listed on one entry's details; the rest are counted.
@@ -142,12 +141,13 @@ def _line(entry: AiUsageEntry, refs: EntryReferences, viewer: User) -> str:
     if entry.unattended:
         flags.append("unattended")
     return (
-        f"#{entry.id} {entry.usage_date.isoformat()} {_where(entry, refs)} {entry.tool_slug}/{entry.model} "
+        f"#{entry.id} {entry.usage_date.isoformat()} {_where(entry, refs)} "
+        f"{one_line(entry.tool_slug)}/{one_line(entry.model)} "
         f"user={_login(refs, entry.user_id)} {_tokens(entry)} cost_type={entry.cost_type} "
         f"marginal={_money(entry.marginal)} api_equivalent={_money(entry.api_equivalent)} source={entry.source}"
         f" payer={entry.payer}"
         + (f" session={session_id}" if (session_id := _session(entry, viewer)) else "")
-        + (f" profile={entry.profile}" if entry.profile else "")
+        + (f" profile={one_line(entry.profile)}" if entry.profile else "")
         + (f" active={active}" if (active := _active(entry)) else "")
         + (f" [{', '.join(flags)}]" if flags else "")
     )
@@ -158,7 +158,7 @@ def _billing(entry: AiUsageEntry, refs: EntryReferences) -> str:
     account = refs.accounts.get(entry.billing_account_id) if entry.billing_account_id is not None else None
     text = f"Payer: {entry.payer}"
     if account is not None:
-        text += f"  Billing account: {account.slug}"
+        text += f"  Billing account: {one_line(account.slug)}"
     elif entry.billing_account_id is not None:
         text += "  Billing account: (a personal account)"
     if entry.billing_method == "manual":
@@ -176,8 +176,13 @@ def _details(entry: AiUsageEntry, refs: EntryReferences, viewer: User) -> str:
         f"Logged by: {_login(refs, entry.reporter_user_id)}"
         + (f" with API key #{entry.reporter_api_key_id}" if entry.reporter_api_key_id else "")
         + f", source {entry.source}"
-        + (f", client {entry.client_name} {entry.client_version or ''}".rstrip() if entry.client_name else ""),
-        f"Tool: {entry.tool_slug}  Provider: {entry.provider or '-'}  Model: {entry.model}",
+        + (
+            f", client {one_line(entry.client_name)} {one_line(entry.client_version)}".rstrip()
+            if entry.client_name
+            else ""
+        ),
+        f"Tool: {one_line(entry.tool_slug)}  Provider: {one_line(entry.provider) or '-'}  "
+        f"Model: {one_line(entry.model)}",
         f"Date: {entry.usage_date.isoformat()} (UTC day)"
         + (f", {entry.started_at.isoformat()}" if entry.started_at else "")
         + (f" to {entry.ended_at.isoformat()}" if entry.ended_at else ""),
@@ -186,10 +191,10 @@ def _details(entry: AiUsageEntry, refs: EntryReferences, viewer: User) -> str:
     ]
     session_id = _session(entry, viewer)
     if session_id:
-        parent = entry.parent_session_id if entry.user_id == viewer.id else None
+        parent = one_line(entry.parent_session_id) if entry.user_id == viewer.id else None
         lines.insert(3, f"Session: {session_id}" + (f" (parent {parent})" if parent else ""))
     run = "unattended (nobody in the loop)" if entry.unattended else "attended"
-    lines.append(f"Run: {run}" + (f"  Profile: {entry.profile}" if entry.profile else ""))
+    lines.append(f"Run: {run}" + (f"  Profile: {one_line(entry.profile)}" if entry.profile else ""))
     lines.extend(_active_lines(entry))
     long = " ".join(f"{k}={v}" for k, v in entry.long_context_tokens().items() if v)
     if long:
@@ -202,7 +207,7 @@ def _details(entry: AiUsageEntry, refs: EntryReferences, viewer: User) -> str:
         lines.append(f"Reported cost: {_money(entry.reported_cost)}")
     lines.append(f"Priced at: {entry.priced_at.isoformat()}")
     if entry.comments:
-        lines.append(f"Comments: {entry.comments}")
+        lines.extend(["Comments:", *content(entry.comments, "AI usage comments")])
     if entry.is_excluded and entry.excluded_at is not None:
         lines.append(f"Excluded from reports since {entry.excluded_at.isoformat()}")
     if entry.is_locked:
@@ -285,7 +290,7 @@ async def _session_issue(session: AsyncSession, user: User) -> tuple[Project, Is
     if project is None:
         return None
     try:
-        await _usage.require_can_log(session, user, user, project, issue.id)
+        await _usage.require_can_log(session, user, user, project, issue.id, audit=False)
     except AppError:
         return None
     return project, issue
@@ -405,7 +410,7 @@ async def _log_ai_usage(  # noqa: PLR0913
         where += " (the issue this agent session works on)"
     for_whom = f" for {_login(refs, entry.user_id)}" if entry.user_id != user.id else ""
     text = (
-        f"Logged AI usage entry #{entry.id}{for_whom} on {where}: {entry.tool_slug}/{entry.model}, "
+        f"Logged AI usage entry #{entry.id}{for_whom} on {where}: {one_line(entry.tool_slug)}/{one_line(entry.model)}, "
         f"{_tokens(entry)}.\n"
         f"Cost type: {entry.cost_type}. Marginal cost: {_money(entry.marginal)}. "
         f"API equivalent: {_money(entry.api_equivalent)} ({entry.cost_basis})."
@@ -525,7 +530,7 @@ async def _ai_usage(  # noqa: C901, PLR0912, PLR0913
         cleared = (cost_amount is None or str(cost_amount).strip() == "") and not (cost_currency or "").strip()
         changes["reported_cost"] = None if cleared else _cost(cost_amount, cost_currency)
     if billing_account is not None or payer is not None:
-        changes[BILLING_OVERRIDE] = await _override(session, entry, billing_account, payer)
+        changes[BILLING_OVERRIDE] = _override(billing_account, payer)
     if not changes:
         raise ValidationError(message="op='update' needs at least one field to change", field="op")
     entry = await _usage.update(session, user, entry, changes)
@@ -540,24 +545,18 @@ async def _ai_usage(  # noqa: C901, PLR0912, PLR0913
     return await _show(session, user, entry)
 
 
-async def _override(
-    session: AsyncSession, entry: AiUsageEntry, billing_account: str | None, payer: str | None
-) -> BillingOverride | None:
-    """The billing override of an update: an account by slug (the entry user's own first, then an instance
-    account), a payer alone, or ``None`` to clear it (both empty)."""
+def _override(billing_account: str | None, payer: str | None) -> BillingOverride | None:
+    """The billing override of an update: an account by slug, a payer alone, or ``None`` to clear it (both empty).
+
+    The service looks the slug up (the entry user's own account first, then
+    an instance account) after its edit check, so a caller who may not edit
+    the entry gets the same answer for every slug.
+    """
     slug = (billing_account or "").strip()
     who = (payer or "").strip().lower() or None
     if not slug:
         return BillingOverride(payer=who) if who else None
-    account = await _accounts.find_by_slug(session, slug, user_id=entry.user_id, active_only=False)
-    if account is None:
-        raise AppError(
-            code="ai_usage_billing_account_unknown",
-            message="Choose an active billing account of the entry's user or of the instance",
-            status_code=422,
-            field="billing_account",
-        )
-    return BillingOverride(account_id=account.id, payer=who)
+    return BillingOverride(account_slug=slug, payer=who)
 
 
 async def _list(  # noqa: PLR0913
@@ -710,7 +709,7 @@ def _report_amount(summary: Any) -> str:
     if summary is None:
         return "-"
     text = f"{format_decimal_plain(summary.total.quantize().amount)} {summary.currency}"
-    extra = [f"{format_decimal_plain(g.amount.amount)} {g.currency} {g.reason}" for g in summary.unconverted]
+    extra = [f"{format_decimal_plain(g.amount.amount)} {g.currency} {one_line(g.reason)}" for g in summary.unconverted]
     return text + (f" (+ not converted: {', '.join(extra)})" if extra else "")
 
 
@@ -743,7 +742,7 @@ def _report_line(row: Any, report: Any) -> str:
         elif dim == "billing_account" and row.key.get(dim) is None:
             label = "(no billing account)"
         else:
-            label = row.labels.get(dim) or f"(no {_NONE_NAMES.get(dim, dim)})"
+            label = one_line(row.labels.get(dim)) or f"(no {_NONE_NAMES.get(dim, dim)})"
         parts.append(f"{dim}={label}")
     head = " ".join(parts) or "all"
     measures = [
@@ -842,7 +841,7 @@ async def _report_planning(
                 field=argument,
             )
         fields[f"{dim}_id"] = found.id
-        named.append(f"{argument} {found.label}")
+        named.append(f"{argument} {one_line(found.label)}")
     return fields, named
 
 

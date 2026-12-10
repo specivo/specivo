@@ -1,9 +1,10 @@
 """Tags API — per-project tag vocabulary and entity tagging.
 
 Vocabulary management (create / rename / recolor / delete) requires
-``manage_project``. Listing, autocomplete, and applying/removing tags on an
-issue or wiki page require only project access — any member may tag, and new
-tags are created on the fly. All mutations emit security audit events.
+``manage_project``. Listing and autocomplete require project access; applying
+and removing tags is editing (``TagService.require_write``), and new tags are
+created on the fly. An agent's person is held to the same rules
+(``agent_write_guard``). All mutations emit security audit events.
 """
 
 from __future__ import annotations
@@ -26,8 +27,9 @@ from specivo.schemas.tag import (
     TagUpdate,
     TagWithUsageOut,
 )
+from specivo.services import agent_write_guard
 from specivo.services.issue_service import IssueService
-from specivo.services.permission_service import check_permission
+from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.tag_service import TagService
@@ -54,11 +56,10 @@ async def _get_project(project_key: str, user: User, db: AsyncSession) -> Projec
 
 
 async def _require_manage(project: Project, user: User, db: AsyncSession) -> None:
-    """Raise 403 if *user* lacks manage_project on *project*."""
-    if user.is_admin:
-        return
-    if not await check_permission(user, project.id, "manage_project", db):
+    """Raise 403 if *user* lacks manage_project on *project*, or its person does (an agent)."""
+    if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
         raise PermissionDeniedError("manage_project permission required")
+    await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project.id)
 
 
 def _tag_out(tag: Tag, project_key: str) -> TagOut:
@@ -108,7 +109,7 @@ async def list_tags(
     db: AsyncSession = DB_SESSION,
 ) -> list[TagWithUsageOut]:
     project = await _get_project(project_key, current_user, db)
-    rows = await _tag_service.list_with_usage(db, project.id)
+    rows = await _tag_service.list_with_usage(db, project.id, current_user)
     return [
         TagWithUsageOut(
             id=tag.id,
@@ -252,7 +253,7 @@ async def set_issue_tags(
     db: AsyncSession = DB_SESSION,
 ) -> list[TagOut]:
     issue, project = await _resolve_issue(issue_ref, current_user, db)
-    await _tag_service.require_write(db, current_user, "issue", project)
+    await _tag_service.require_write(db, current_user, "issue", project, issue_ids=[issue.id])
     diff = await _tag_service.set_issue_tags(db, project, issue.id, data.names, current_user)
     for name in diff["added"]:
         await _log_tag(
@@ -291,7 +292,7 @@ async def add_issue_tag(
     db: AsyncSession = DB_SESSION,
 ) -> TagOut:
     issue, project = await _resolve_issue(issue_ref, current_user, db)
-    await _tag_service.require_write(db, current_user, "issue", project)
+    await _tag_service.require_write(db, current_user, "issue", project, issue_ids=[issue.id])
     tag, created = await _tag_service.add_to_issue(db, project, issue.id, data.name, current_user)
     if created:
         await _log_tag(
@@ -318,7 +319,7 @@ async def remove_issue_tag(
     db: AsyncSession = DB_SESSION,
 ) -> None:
     issue, project = await _resolve_issue(issue_ref, current_user, db)
-    await _tag_service.require_write(db, current_user, "issue", project)
+    await _tag_service.require_write(db, current_user, "issue", project, issue_ids=[issue.id])
     removed = await _tag_service.remove_from_issue(db, issue.id, tag_id)
     if removed:
         await _log_tag(
@@ -363,6 +364,7 @@ async def set_wiki_tags(
     project = await _get_project(project_key, current_user, db)
     await _tag_service.require_write(db, current_user, "wiki", project)
     page, _ = await _wiki_service.get_page(db, project.id, slug)
+    await agent_write_guard.wiki_page_tags(db, current_user, project.id, [page.id])
     diff = await _tag_service.set_wiki_page_tags(db, project, page.id, data.names, current_user)
     for name in diff["added"]:
         await _log_tag(
@@ -404,6 +406,7 @@ async def add_wiki_tag(
     project = await _get_project(project_key, current_user, db)
     await _tag_service.require_write(db, current_user, "wiki", project)
     page, _ = await _wiki_service.get_page(db, project.id, slug)
+    await agent_write_guard.wiki_page_tags(db, current_user, project.id, [page.id])
     tag, created = await _tag_service.add_to_wiki_page(db, project, page.id, data.name, current_user)
     if created:
         await _log_tag(
@@ -433,6 +436,7 @@ async def remove_wiki_tag(
     project = await _get_project(project_key, current_user, db)
     await _tag_service.require_write(db, current_user, "wiki", project)
     page, _ = await _wiki_service.get_page(db, project.id, slug)
+    await agent_write_guard.wiki_page_tags(db, current_user, project.id, [page.id])
     removed = await _tag_service.remove_from_wiki_page(db, page.id, tag_id)
     if removed:
         await _log_tag(
@@ -472,6 +476,8 @@ async def bulk_tag_issues(
             continue
         if issue.project_id == project.id:
             valid_ids.append(issue.id)
+    # An agent's person must edit and see each of them (the whole batch is refused otherwise).
+    await agent_write_guard.issue_tags(db, current_user, project.id, valid_ids)
 
     added = 0
     for name in data.add:

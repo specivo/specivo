@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.api.v1.admin import require_admin_api
+from specivo.api.v1.admin import require_admin_api, require_global_admin
 from specivo.core.ai_billing import project_payer_default
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
@@ -17,6 +17,7 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup
 from specivo.schemas.common import PaginatedResponse
+from specivo.schemas.knowledge_health import KnowledgeHealthConfig
 from specivo.schemas.project import (
     AssigneeSuggestionOut,
     BranchNameConfig,
@@ -29,15 +30,19 @@ from specivo.schemas.project import (
     ProjectOut,
     ProjectUpdate,
 )
-from specivo.services.api_key_scope import is_global_admin
+from specivo.services import agent_write_guard
 from specivo.services.branch_name import BranchNameSettings
 from specivo.services.computed_metadata_service import computed_values
 from specivo.services.concept_extraction import confidence_threshold, extraction_enabled, run_limit
 from specivo.services.currency_service import reporting_currency_for
 from specivo.services.entity_link_nodes import graph_metadata_keys
+from specivo.services.entity_link_people import people_edge_values
+from specivo.services.key_self_grant import refuse_key_granting_self
 from specivo.services.link_suggestion_service import similarity_threshold
+from specivo.services.meeting_media_store import retention_days
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import Principal, ProjectService
+from specivo.services.provenance import agent_confirm_allowed
 from specivo.services.security_audit_service import AuditEvent, MemberAction, SecurityAuditService
 from specivo.services.similar_issues import project_setting_enabled
 
@@ -57,11 +62,8 @@ async def _require_manage(
     db: AsyncSession,
     request: Request | None = None,
 ) -> None:
-    """Raise 403 if user cannot manage the project. Logs failed attempts."""
-    if user.is_admin:
-        return
-    allowed = await check_permission(user, project.id, Permission.MANAGE_PROJECT, db)
-    if not allowed:
+    """Raise 403 if user cannot manage the project, or its person cannot (an agent). Logs failed attempts."""
+    if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
         try:
             await _audit.log_member_change(
                 session=db,
@@ -76,6 +78,7 @@ async def _require_manage(
         except Exception:  # noqa: BLE001, S110
             pass
         raise PermissionDeniedError("You do not have permission to manage this project")
+    await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project.id)
 
 
 async def _reachable(key: str, user: User, db: AsyncSession) -> Project:
@@ -93,8 +96,6 @@ async def _reachable(key: str, user: User, db: AsyncSession) -> Project:
 
 async def _can_manage(project, user: User, db: AsyncSession) -> bool:
     """Non-raising variant of :func:`_require_manage`, for response shaping."""
-    if user.is_admin:
-        return True
     return await check_permission(user, project.id, Permission.MANAGE_PROJECT, db)
 
 
@@ -136,6 +137,25 @@ async def _ancestors_reachable(db: AsyncSession, project: Project, user: User) -
     return True
 
 
+def _detail_settings(project) -> dict[str, Any]:
+    """The project settings only the detail view returns (the list leaves them out)."""
+    settings = project.settings
+    return {
+        "branch_name": _branch_name(project),
+        "similar_issues": project_setting_enabled(settings),
+        "knowledge_health": KnowledgeHealthConfig.from_project_settings(settings),
+        "graph_metadata_keys": list(graph_metadata_keys(settings)),
+        "similar_links_threshold": similarity_threshold(settings),
+        "concept_extraction": extraction_enabled(settings),
+        "concept_confidence_threshold": confidence_threshold(settings),
+        "concept_extraction_run_limit": run_limit(settings),
+        "ai_agent_confirm": agent_confirm_allowed(settings),
+        "graph_people_edges": list(people_edge_values(settings)),
+        "meeting_media_retention_days": retention_days(settings),
+        "ai_usage_payer_default": project_payer_default(settings),
+    }
+
+
 def _project_out(
     project,
     parent_key: str | None,
@@ -146,17 +166,10 @@ def _project_out(
     lineage_visible: bool = True,
 ) -> ProjectOut:
     return ProjectOut(
+        **(_detail_settings(project) if detail else {}),
         computed_metadata=computed_metadata,
-        branch_name=_branch_name(project) if detail else None,
-        similar_issues=project_setting_enabled(project.settings) if detail else None,
-        graph_metadata_keys=list(graph_metadata_keys(project.settings)) if detail else None,
-        similar_links_threshold=similarity_threshold(project.settings) if detail else None,
-        concept_extraction=extraction_enabled(project.settings) if detail else None,
-        concept_confidence_threshold=confidence_threshold(project.settings) if detail else None,
-        concept_extraction_run_limit=run_limit(project.settings) if detail else None,
         reporting_currency_code=project.reporting_currency_code,
         reporting_currency=reporting_currency,
-        ai_usage_payer_default=project_payer_default(project.settings) if detail else None,
         id=project.id,
         name=project.name,
         identifier=project.identifier,
@@ -248,8 +261,7 @@ async def create_project(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> ProjectOut:
-    if not is_global_admin(current_user):
-        raise PermissionDeniedError("Only admins can create projects")
+    await require_global_admin(db, current_user, "Only admins can create projects")
 
     project = await _service.create(db, data)
     await db.commit()  # commit before response to avoid reload race condition
@@ -422,6 +434,17 @@ async def _principal_label(db: AsyncSession, principal: Principal) -> str:
         return ""
 
 
+async def _refuse_key_granting_self(db: AsyncSession, request: Request, caller: User, principal: Principal) -> None:
+    """A key may not give its own account roles here, directly or through a group (``key_self_grant``)."""
+    await refuse_key_granting_self(
+        db,
+        api_key_id=getattr(request.state, "api_key_id", None),
+        caller_id=caller.id,
+        user_id=principal.user_id,
+        group_id=principal.group_id,
+    )
+
+
 @router.get("/{key}/members/", response_model=list[MemberOut])
 async def list_members(
     key: str,
@@ -444,10 +467,12 @@ async def search_assignees(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> list[AssigneeSuggestionOut]:
-    """Search the people issues of the project can be assigned to.
+    """Search the people of the project, for filtering issues by assignee.
 
-    The same people the issue form's assignee field offers: users holding a
-    membership on the project themselves, never a system account. Ordered by
+    Users holding a membership on the project themselves, never a system
+    account; deactivated members are included, so their issues can still be
+    found. Assigning checks more (``issue_assignees``): do not use this list
+    as an assignment picker. Ordered by
     display name and paged with ``offset``/``limit``; a page shorter than
     ``limit`` is the last. Needs an account and access to the project (404
     otherwise, for a private project).
@@ -480,6 +505,7 @@ async def add_member(
     await _require_manage(project, current_user, db, request)
 
     principal = Principal.of(user_id=data.user_id, group_id=data.group_id)
+    await _refuse_key_granting_self(db, request, current_user, principal)
     await _service.add_member(db, project, principal, data.role_ids)
 
     result = await _member_row(db, project, principal)
@@ -533,6 +559,7 @@ async def update_member_roles(
     principal = Principal.parse(principal_type, principal_id)
     project = await _reachable(key, current_user, db)
     await _require_manage(project, current_user, db, request)
+    await _refuse_key_granting_self(db, request, current_user, principal)
 
     await _service.update_member_roles(db, project, principal, data.role_ids)
 

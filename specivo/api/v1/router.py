@@ -23,6 +23,7 @@ from specivo.api.v1.admin.user_groups import router as admin_user_groups_router
 from specivo.api.v1.admin.users import router as admin_users_router
 from specivo.api.v1.admin.workflows import router as admin_workflows_router
 from specivo.api.v1.admin_ai_usage import router as admin_ai_usage_router
+from specivo.api.v1.agenda import router as agenda_router
 from specivo.api.v1.agent_activity_ingest import router as agent_activity_ingest_router
 from specivo.api.v1.agent_sessions import router as agent_sessions_router
 from specivo.api.v1.ai_billing_accounts import router as ai_billing_accounts_router
@@ -36,33 +37,49 @@ from specivo.api.v1.ai_usage_ingest import router as ai_usage_ingest_router
 from specivo.api.v1.api_keys import router as api_keys_router
 from specivo.api.v1.attachments import router as attachments_router
 from specivo.api.v1.auth import router as auth_router
+from specivo.api.v1.calendar_feeds import router as calendar_feeds_router
 from specivo.api.v1.concepts import router as concepts_router
+from specivo.api.v1.context_pack import router as context_pack_router
 from specivo.api.v1.currencies import router as currencies_router
+from specivo.api.v1.decisions import router as decisions_router
+from specivo.api.v1.excerpts import router as excerpts_router
 from specivo.api.v1.exchange_rates import router as exchange_rates_router
+from specivo.api.v1.external_participants import router as external_participants_router
+from specivo.api.v1.glossary import router as glossary_router
 from specivo.api.v1.hermes_events import router as hermes_events_router
 from specivo.api.v1.hermes_receivers import router as hermes_receivers_router
 from specivo.api.v1.issues import router as issues_router
+from specivo.api.v1.knowledge_health import router as knowledge_health_router
 from specivo.api.v1.link_graph_admin import router as link_graph_admin_router
 from specivo.api.v1.link_suggestions import router as link_suggestions_router
 from specivo.api.v1.links import router as links_router
 from specivo.api.v1.markdown import router as markdown_router
+from specivo.api.v1.meeting_media import router as meeting_media_router
+from specivo.api.v1.meeting_outcomes import router as meeting_outcomes_router
+from specivo.api.v1.meeting_series import router as meeting_series_router
+from specivo.api.v1.meetings import router as meetings_router
 from specivo.api.v1.metadata import router as metadata_router
 from specivo.api.v1.notifications import router as notifications_router
+from specivo.api.v1.passage_links import router as passage_links_router
 from specivo.api.v1.projects import router as projects_router
 from specivo.api.v1.reactions import router as reactions_router
 from specivo.api.v1.realtime import router as realtime_router
 from specivo.api.v1.recurring_patterns import router as recurring_patterns_router
+from specivo.api.v1.refs import router as refs_router
 from specivo.api.v1.relations import router as relations_router
 from specivo.api.v1.repositories import router as repositories_router
 from specivo.api.v1.saved_filters import router as saved_filters_router
+from specivo.api.v1.scheduling import router as scheduling_router
 from specivo.api.v1.search import router as search_router
 from specivo.api.v1.search_admin import router as search_admin_router
 from specivo.api.v1.sprints import router as sprints_router
 from specivo.api.v1.tags import router as tags_router
 from specivo.api.v1.time_entries import router as time_entries_router
+from specivo.api.v1.timeline import router as timeline_router
 from specivo.api.v1.users import router as users_router
 from specivo.api.v1.versions import router as versions_router
 from specivo.api.v1.webhooks import router as webhooks_router
+from specivo.api.v1.who_knows import router as who_knows_router
 from specivo.api.v1.wiki import router as wiki_router
 
 api_router = APIRouter(prefix="/api/v1")
@@ -72,13 +89,30 @@ api_router.include_router(api_keys_router, tags=["api-keys"])
 api_router.include_router(projects_router)
 api_router.include_router(issues_router)
 api_router.include_router(relations_router)
+api_router.include_router(scheduling_router)
+api_router.include_router(agenda_router)
+api_router.include_router(timeline_router)
+api_router.include_router(calendar_feeds_router)
 api_router.include_router(links_router)
+api_router.include_router(who_knows_router)
+api_router.include_router(context_pack_router)
 api_router.include_router(link_suggestions_router)
+api_router.include_router(refs_router)
 api_router.include_router(concepts_router)
 api_router.include_router(link_graph_admin_router)
 api_router.include_router(versions_router)
 api_router.include_router(recurring_patterns_router)
 api_router.include_router(sprints_router)
+api_router.include_router(meetings_router)
+api_router.include_router(decisions_router)
+api_router.include_router(knowledge_health_router)
+api_router.include_router(glossary_router)
+api_router.include_router(passage_links_router)
+api_router.include_router(excerpts_router)
+api_router.include_router(meeting_outcomes_router)
+api_router.include_router(meeting_media_router)
+api_router.include_router(meeting_series_router)
+api_router.include_router(external_participants_router)
 api_router.include_router(tags_router)
 api_router.include_router(attachments_router)
 api_router.include_router(time_entries_router)

@@ -239,7 +239,9 @@ The entries stay listed under the agent.
 
 ![The Works for section of a service account](../../assets/img/admin-user-works-for.webp)
 
-- Only a service account can work for someone, only for an active person, and never for itself.
+- Only a service account can work for someone, only for an active person, and never for itself. An
+  administrator account can work only for an administrator (see
+  [Administrator agents follow their person](../ai-agents/api-keys.md#administrator-agents-follow-their-person)).
 - Setting or clearing it bills the agent's existing entries again. So does a later change to the
   person's accounts or seat.
 - If the person is deactivated or locked, new usage and usage that is billed again fall back to the
@@ -247,7 +249,8 @@ The entries stay listed under the agent.
 - The agent's employee-paid usage does not appear in the person's monthly
   [reimbursement claim](#reimbursement-claims).
 - The change is recorded in the [audit log](audit-log.md#agent-sessions-and-hermes-receivers). Over the
-  API: `PUT /api/v1/admin/users/{id}/works-for/` with `{"works_for_id": 12}`, or `null` to clear it.
+  API: `PUT /api/v1/admin/users/{id}/works-for/` with `{"works_for_id": 12}`, or `null` to clear it,
+  as an administrator signed in: an API key gets `403 api_key_not_allowed`.
 
 ## With your AI agent
 

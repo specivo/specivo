@@ -86,7 +86,7 @@ from specivo.core.constants import (
 from specivo.core.redis import get_redis
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
-from specivo.models.journal import Journal, JournalDetail
+from specivo.models.journal import SCHEDULE_DETAIL, Journal, JournalDetail
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.models.webhook import DELIVERY_PENDING, Webhook, WebhookDelivery
@@ -193,10 +193,13 @@ def changes_from_details(
     """``issue.updated`` change set from ``(property, prop_key, old, new)`` journal details.
 
     Attribute changes are keyed by the attribute; anything else (an attachment,
-    a relation) by ``property:prop_key`` so it cannot collide with one.
+    a relation) by ``property:prop_key`` so it cannot collide with one. The
+    reason of a scheduling cascade move is left out: it names another issue.
     """
     changes: dict[str, dict[str, str | None]] = {}
     for prop, prop_key, old, new in details:
+        if prop == SCHEDULE_DETAIL:
+            continue  # a cascade move's reason names another issue by key; the date changes are listed
         key = prop_key if prop == "attr" else f"{prop}:{prop_key}"
         changes[key] = {"old": old, "new": new}
     return changes

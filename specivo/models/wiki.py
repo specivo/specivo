@@ -48,6 +48,8 @@ class WikiPage(Base, TimestampMixin, LockVersionMixin):
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
+        # Deleting a user clears it; only pages in the trash have one.
+        Index("ix_wiki_pages_deleted_by_id", "deleted_by_id", postgresql_where=text("deleted_by_id IS NOT NULL")),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -58,7 +60,10 @@ class WikiPage(Base, TimestampMixin, LockVersionMixin):
         ForeignKey("wiki_pages.id", ondelete="SET NULL"), nullable=True, index=True
     )
     protected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    # Indexed for the trash purge, which looks for old deleted pages across all wikis.
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None, index=True
+    )
     deleted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
     # Relationships
@@ -84,7 +89,8 @@ class WikiContent(Base, TimestampMixin):
     __table_args__ = (UniqueConstraint("page_id", "version", name="uq_wiki_contents_page_version"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    page_id: Mapped[int] = mapped_column(ForeignKey("wiki_pages.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Led by uq_wiki_contents_page_version (page_id, version).
+    page_id: Mapped[int] = mapped_column(ForeignKey("wiki_pages.id", ondelete="CASCADE"), nullable=False)
     author_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
     text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     version: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -105,7 +111,8 @@ class WikiRedirect(Base):
     __table_args__ = (UniqueConstraint("wiki_id", "title_from", name="uq_wiki_redirects_from"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    wiki_id: Mapped[int] = mapped_column(ForeignKey("wikis.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Led by uq_wiki_redirects_from (wiki_id, title_from).
+    wiki_id: Mapped[int] = mapped_column(ForeignKey("wikis.id", ondelete="CASCADE"), nullable=False)
     title_from: Mapped[str] = mapped_column(String(255), nullable=False)
     redirected_to: Mapped[str] = mapped_column(String(255), nullable=False)
 

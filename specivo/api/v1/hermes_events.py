@@ -42,9 +42,9 @@ from specivo.core.config import get_settings
 from specivo.core.database import DbSession
 from specivo.core.exceptions import AppError
 from specivo.core.rate_limit import enforce_rate_limit
-from specivo.core.security import first_auth_failure_in_window
 from specivo.models.hermes_receiver import HermesReceiver
 from specivo.schemas.hermes import HermesEventAccepted, HermesReceiverPing
+from specivo.services import audit_throttle
 from specivo.services.hermes_event_service import (
     STATUS_DUPLICATE,
     HermesEventService,
@@ -99,20 +99,41 @@ async def _read_body(request: Request, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-async def _reject(db: DbSession, request: Request, reason: str, receiver: HermesReceiver | None = None) -> None:
-    """Audit a refused delivery (buffered by the request, so it survives the error answer)."""
-    details: dict[str, Any] = {"reason": reason, "event": (request.headers.get(_EVENT_HEADER) or "")[:64] or None}
-    if receiver is not None:
-        details["receiver_id"] = receiver.id
+async def _reject(db: DbSession, request: Request, reason: str, receiver: HermesReceiver) -> None:
+    """Audit a refused delivery to a known receiver (buffered by the request, so it survives the error answer)."""
+    details: dict[str, Any] = {
+        "reason": reason,
+        "event": (request.headers.get(_EVENT_HEADER) or "")[:64] or None,
+        "receiver_id": receiver.id,
+    }
     try:
         await _audit.log_event(
             db,
             AuditEvent.HERMES_EVENT_REJECTED,
-            user_id=receiver.user_id if receiver is not None else None,
+            user_id=receiver.user_id,
             resource_type="hermes_receiver",
-            resource_id=receiver.id if receiver is not None else None,
+            resource_id=receiver.id,
             details=details,
             request=request,
+        )
+    except Exception:  # an audit write never breaks the answer
+        logger.warning("Hermes event rejection audit failed", exc_info=True)
+
+
+async def _reject_unknown(db: DbSession, request: Request) -> None:
+    """Audit a token that names no receiver: anyone can send these, so throttled per address with a count.
+
+    The row has the reason only (no event name, which a sender picks per request), so every row of a key,
+    and its summary row, says the same thing (``audit_throttle.write_per_address``).
+    """
+    try:
+        await audit_throttle.write_per_address(
+            db,
+            AuditEvent.HERMES_EVENT_REJECTED,
+            "unknown_receiver",
+            details={"reason": "unknown_receiver"},
+            resource_type="hermes_receiver",
+            **SecurityAuditService.request_info(request),
         )
     except Exception:  # an audit write never breaks the answer
         logger.warning("Hermes event rejection audit failed", exc_info=True)
@@ -121,8 +142,7 @@ async def _reject(db: DbSession, request: Request, reason: str, receiver: Hermes
 async def _receiver_or_404(db: DbSession, request: Request, token: str) -> HermesReceiver:
     receiver = await _receivers.find_by_token(db, token)
     if receiver is None:
-        if await first_auth_failure_in_window(get_client_ip(request), "hermes_unknown_receiver"):
-            await _reject(db, request, "unknown_receiver")
+        await _reject_unknown(db, request)
         raise _not_found()
     return receiver
 

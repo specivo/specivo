@@ -15,9 +15,11 @@ from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.core.lookup_cache import get_lookups as _get_cached_lookups
 from specivo.models.version import Version
+from specivo.services import decision_detail
 from specivo.services.activity_lookups import activity_lookup_maps, metadata_value_names
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.computed_metadata_service import merge_computed
+from specivo.services.entity_link_types import ISSUE
 from specivo.services.issue_list_filters import (
     ISSUE_LIST_VIEW_PREFERENCE,
     ISSUE_LIST_VIEWS,
@@ -31,7 +33,7 @@ from specivo.services.issue_service import IssueService
 from specivo.services.issue_source_ref_service import imported_from, is_plain_number, visible_issue_keys
 from specivo.services.journal_service import JournalService
 from specivo.services.notification_service import NotificationService
-from specivo.services.permission_service import Permission, check_permission
+from specivo.services.permission_service import Permission, check_module_permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.reaction_service import ReactionService
 from specivo.services.relation_service import RelationService
@@ -39,6 +41,7 @@ from specivo.services.saved_filter_service import SavedFilterService
 from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import TimeEntryService
 from specivo.services.version_service import picker_order
+from specivo.services.wiki_link_keys import resolve_wiki_link_keys
 from specivo.web.boards import (
     IssueListQuery,
     board_context,
@@ -64,6 +67,7 @@ from specivo.web.deps import (
 )
 from specivo.web.deps import get_active_sprint_id as _get_active_sprint_id
 from specivo.web.issue_activity import activity_window
+from specivo.web.issue_schedule import bulk_dates_for, schedule_notice_context
 from specivo.web.live_issue import live_issue_config
 from specivo.web.pages.ai_issue_usage import can_open_ai_usage
 from specivo.web.pages.issue_agents import can_view_agents
@@ -282,7 +286,7 @@ async def issues_list(  # noqa: PLR0913
         # anonymous visitors.
         if not await check_permission(user, project.id, Permission.VIEW_ISSUES, db):
             return refuse_anonymous_web(request)
-        anon_can_view_wiki = await check_permission(user, project.id, Permission.VIEW_WIKI, db)
+        anon_can_view_wiki = await check_module_permission(db, user, project.id, Permission.VIEW_WIKI)
 
     if view_set in ISSUE_LIST_VIEWS:
         return await _switch_issue_list_view(request, db, user, view_set)
@@ -393,6 +397,8 @@ async def issues_list(  # noqa: PLR0913
             "has_tags": has_tags,
             # Pagination keeps the filters and the view (never the page or its size).
             "list_query": list_query_string(params, drop=("per_page", "board_per_col")),
+            # Row checkboxes and the date form, for a reader who may edit issues (list view only).
+            "bulk_dates": await bulk_dates_for(db, user, project.id, list_view=view != "board"),
             "paging": paging,
             "sort": sort,
             "view": view,
@@ -505,7 +511,7 @@ async def _issue_page_permissions(db: AsyncSession, user: User, project: Project
     anonymous = user.is_anonymous
     anon_can_view_wiki = False
     if anonymous:
-        anon_can_view_wiki = await check_permission(user, project.id, Permission.VIEW_WIKI, db)
+        anon_can_view_wiki = await check_module_permission(db, user, project.id, Permission.VIEW_WIKI)
     # Relation controls are shown only to readers the relations API would accept.
     can_manage_relations = not anonymous and await check_permission(
         user, project.id, Permission.MANAGE_ISSUE_RELATIONS, db
@@ -530,6 +536,8 @@ async def _issue_page_permissions(db: AsyncSession, user: User, project: Project
         "can_view_time_entries": can_view_time_entries,
         "can_log_time": can_log_time,
         "can_tag_issue": can_tag_issue,
+        # The same check: the date fields (and the rest of the sidebar's editors) need edit_issues.
+        "can_edit_issue": can_tag_issue,
         "show_ai_usage_tab": show_ai_usage_tab,
         "show_agents_tab": show_agents_tab,
     }
@@ -703,9 +711,10 @@ async def issue_detail(
     # Resolve which KEY-123 references in the rendered text are issues the
     # reader may see (anonymous visitors by the anonymous rules), so the
     # markdown filter links only those; any other renders like an unknown key.
-    known_issue_refs = await _issue_svc.resolve_known_issue_refs(
-        db, user, issue.description, *[j.notes for j in journals]
-    )
+    # Likewise where [[KEY:Page]] links go: a wiki the reader may not read looks like a missing page.
+    texts = [issue.description, *[j.notes for j in journals]]
+    known_issue_refs = await _issue_svc.resolve_known_issue_refs(db, user, *texts)
+    wiki_link_keys = await resolve_wiki_link_keys(db, user, *texts)
 
     # Bare filenames in the description and comments resolve against this
     # issue's own attachments that the reader may open (none for anonymous).
@@ -733,6 +742,8 @@ async def issue_detail(
         else await metadata_value_names(db, user, sidebar["issue_schemas"], issue.issue_metadata, members=members)
     )
     development = await _issue_development(db, user, project, issue)
+    decisions = await decision_detail.item_context(db, user, project, (ISSUE, issue.id))
+    schedule = await schedule_notice_context(db, user, issue, can_edit=flags["can_edit_issue"])
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -759,6 +770,8 @@ async def issue_detail(
             "current_sprint": sidebar["current_sprint"],
             "relations": relations,
             **flags,
+            **schedule,
+            **decisions,
             "ai_usage_count": counts.ai_usage,
             "agent_session_count": counts.agent_blocks,
             "issue_tags": sidebar["issue_tags"],
@@ -769,6 +782,7 @@ async def issue_detail(
             # which is not part of what an anonymous visitor may read.
             "issue_metadata": {} if anonymous else merge_computed(issue.issue_metadata, project.settings),
             "known_issue_refs": known_issue_refs,
+            "wiki_link_keys": wiki_link_keys,
             "attachment_map": attachment_map,
             "watchers": sidebar["watchers"],
             "is_watching": any(w.id == user.id for w in sidebar["watchers"]),
@@ -990,6 +1004,7 @@ async def issue_description_diff(
     prev_num = selected_num - 1 if selected_num is not None and selected_num > 1 else None
 
     known_issue_refs = await _issue_svc.resolve_known_issue_refs(db, user, old_text, new_text)
+    wiki_link_keys = await resolve_wiki_link_keys(db, user, old_text, new_text)
     attachment_map = await _attachment_svc.build_issue_attachment_map(db, issue.id, user)
 
     templates = get_templates()
@@ -1009,6 +1024,7 @@ async def issue_description_diff(
             "versions": versions,
             "diff_lines": diff_lines,
             "known_issue_refs": known_issue_refs,
+            "wiki_link_keys": wiki_link_keys,
             "attachment_map": attachment_map,
         },
     )

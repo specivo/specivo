@@ -7,7 +7,6 @@ the reader may not see is never used, and nothing in any output names it.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.issue import Issue
@@ -19,18 +18,18 @@ from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.models.wiki import WikiPage
 from specivo.services import entity_link_query
+from specivo.services.entity_link_compact import compact_graph, compact_path
 from specivo.services.entity_link_query import (
     BUDGET_EXHAUSTED,
     NO_PATH,
     apply_filter,
     cap_nodes,
-    compact_graph,
-    compact_path,
     expand_hits,
     find_path,
     parse_filter,
 )
 from specivo.services.entity_link_service import resolve_root
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.user import UserFactory
 from tests.integration.link_graph_helpers import World, build_world, comment, grant, issue, links, page, rebuild
 
@@ -79,24 +78,6 @@ async def _assignee(db: AsyncSession, project: Project, login: str, *assigned: I
         item.assigned_to_id = user.id
     await db.commit()
     return user
-
-
-class _Queries:
-    """Counts the SQL statements run while it is active."""
-
-    def __init__(self, db: AsyncSession) -> None:
-        self.engine = db.bind.sync_engine  # type: ignore[union-attr]
-        self.count = 0
-
-    def _record(self, *_args: object) -> None:
-        self.count += 1
-
-    def __enter__(self) -> _Queries:
-        event.listen(self.engine, "before_cursor_execute", self._record)
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        event.remove(self.engine, "before_cursor_execute", self._record)
 
 
 # -- path finding ---------------------------------------------------------------
@@ -233,16 +214,16 @@ async def test_a_wide_hub_exhausts_the_budget_in_a_bounded_number_of_queries(db_
     goal = await issue(db, world, world.home, "Unreachable goal")
     await db.commit()
 
-    with _Queries(db) as queries:
+    with recorded_statements(db) as queries:
         result = await find_path(db, world.reader, ("version", version.id), ("issue", goal.id))
     assert result.reason == BUDGET_EXHAUSTED
     assert result.explored <= 6 + 1
-    assert queries.count <= 40
+    assert len(queries) <= 40
 
-    with _Queries(db) as queries:
+    with recorded_statements(db) as queries:
         result = await find_path(db, world.reader, ("issue", wide.id), ("issue", goal.id))
     assert result.reason == BUDGET_EXHAUSTED
-    assert queries.count <= 40
+    assert len(queries) <= 40
 
 
 # -- filters ----------------------------------------------------------------------

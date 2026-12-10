@@ -28,6 +28,7 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.agent_session_service import AgentSessionService
 from specivo.services.hermes_receiver_service import HermesReceiverService
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.fixtures.hermes_events import payload, post_event
 from tests.integration.agent_session_world import SessionWorld, build_session_world
 
@@ -57,7 +58,9 @@ async def _events_first(client: AsyncClient, db: AsyncSession, world: SessionWor
 
 async def _audit_session_ids(db: AsyncSession) -> set[int | None]:
     rows = await db.execute(
-        select(SecurityAuditLog.agent_session_id).where(SecurityAuditLog.event_type == "agent_tool_called")
+        only_own_audit_rows(select(SecurityAuditLog.agent_session_id)).where(
+            SecurityAuditLog.event_type == "agent_tool_called"
+        )
     )
     return set(rows.scalars().all())
 

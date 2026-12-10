@@ -39,6 +39,8 @@ from specivo.services.agent_activity_service import AgentActivityService
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -516,7 +518,7 @@ async def test_on_behalf_allowed_and_audited_without_content(
     events = (
         (
             await db_session.execute(
-                select(SecurityAuditLog).where(
+                only_own_audit_rows(select(SecurityAuditLog)).where(
                     SecurityAuditLog.event_type == AuditEvent.AI_USAGE_ACTIVITY_REPORTED_FOR_OTHER.value
                 )
             )
@@ -969,29 +971,17 @@ async def test_on_behalf_the_totals_are_the_target_users(client: AsyncClient, w:
 
 
 async def test_the_totals_are_read_once_per_batch(client: AsyncClient, db_session: AsyncSession, w: World) -> None:
-    from sqlalchemy import event
-
     await push_usage(client, w, "bot", usage("u-main", tokens={"input": 100000}))
     records = [thread_record(f"q-{n}", thread=f"thr{n:04d}", models=[model(input=10)]) for n in range(40)]
     records.append(activity("q-plain"))
-    statements: list[str] = []
 
-    def _record(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
-        if "ai_usage_entries.model" in statement and "sum(" in statement.lower():
-            statements.append(statement)
+    def total_reads(statements: list[str]) -> list[str]:
+        return [s for s in statements if "ai_usage_entries.model" in s and "sum(" in s.lower()]
 
-    engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", _record)
-    try:
+    with recorded_statements(db_session) as statements:
         results = await post(client, w, "bot", *records)
-    finally:
-        event.remove(engine, "before_cursor_execute", _record)
     assert all(r["status"] == "created" for r in results)
-    assert len(statements) == 1
-    statements.clear()
-    event.listen(engine, "before_cursor_execute", _record)
-    try:
+    assert len(total_reads(statements)) == 1
+    with recorded_statements(db_session) as statements:
         await post(client, w, "bot", activity("q-plain-2"))
-    finally:
-        event.remove(engine, "before_cursor_execute", _record)
-    assert statements == []  # no record carries models: no read
+    assert total_reads(statements) == []  # no record carries models: no read

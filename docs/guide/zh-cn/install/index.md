@@ -27,6 +27,7 @@ Specivo 是自托管（私有化部署）软件：你把它运行在自己的服
 | valkey | `valkey/valkey:9-alpine` | 缓存和 Celery 消息代理。Valkey 是一个与 Redis 兼容的服务器。 |
 | celery-worker / celery-beat | `specivo/specivo` | 后台任务和定时任务。 |
 | celery-embeddings | `specivo/specivo` | 为语义搜索生成内容的向量嵌入，单独一个进程，模型只需加载一次。 |
+| celery-media | `specivo/specivo` | 用 ffprobe 读取会议录制文件的时长和编解码器，并与其他服务隔离：没有数据库，没有密钥，除 Valkey 外不能访问网络，而它在 Valkey 中的专用用户只能访问自己的队列。参见[录制文件元数据](configuration.md#recording-metadata)。 |
 
 通过 `http://your-specivo-host:9933` 访问 Specivo。默认不对外暴露其他任何端口。
 

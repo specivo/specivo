@@ -3,21 +3,38 @@
 from __future__ import annotations
 
 from fastapi import Depends, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError, PermissionDeniedError
 from specivo.core.security import get_current_user
 from specivo.models.user import User
+from specivo.services import acting_principal
 from specivo.services.api_key_scope import is_global_admin
 
 
-def require_admin_api(current_user: User = Depends(get_current_user)) -> User:
-    """Dependency: raise 403 if the current user is not an admin.
+async def require_global_admin(db: AsyncSession, user: User, message: str = "Admin access required") -> None:
+    """Raise 403 unless *user* holds instance-wide admin rights in this call (``is_global_admin``).
+
+    An administrator agent working for a person who is not an administrator
+    is refused with 403 ``on_behalf_of_not_permitted``, audited
+    (``acting_principal.refuse_held_back_admin``); anyone else who is not a
+    global admin with a plain 403.
+    """
+    if is_global_admin(user):
+        return
+    await acting_principal.refuse_held_back_admin(db, user)
+    raise PermissionDeniedError(message)
+
+
+async def require_admin_api(current_user: User = Depends(get_current_user), db: AsyncSession = DB_SESSION) -> User:
+    """Dependency: raise 403 if the current user is not an admin (:func:`require_global_admin`).
 
     An admin authenticated with a project-limited API key is refused: the
     admin API reaches the whole instance (``specivo.services.api_key_scope``).
+    So is an administrator agent working for a non-admin person.
     """
-    if not is_global_admin(current_user):
-        raise PermissionDeniedError("Admin access required")
+    await require_global_admin(db, current_user)
     return current_user
 
 

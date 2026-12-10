@@ -110,8 +110,8 @@ def test_sidebar_date_inputs(admin_page: Page, issue_ref: str) -> None:
     """Start date and due date inputs exist in the sidebar."""
     admin_page.goto(f"/issue/{issue_ref}/")
     admin_page.wait_for_load_state("networkidle")
-    start_date = admin_page.locator("input[type='date'][\\@change*='start_date']").first
-    due_date = admin_page.locator("input[type='date'][\\@change*='due_date']").first
+    start_date = admin_page.get_by_test_id("issue-start-date")
+    due_date = admin_page.get_by_test_id("issue-due-date")
     expect(start_date).to_be_visible(timeout=5000)
     expect(due_date).to_be_visible(timeout=5000)
 

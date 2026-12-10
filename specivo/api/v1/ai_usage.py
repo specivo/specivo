@@ -442,7 +442,8 @@ async def update_ai_usage(
     ``comments`` and the billing override. Changing the usage re-prices the
     entry. ``billing_account_id`` / ``payer`` set or clear the billing
     override (422 ``ai_usage_billing_account_unknown`` for an account the
-    entry's user may not use or the caller may not see). An edit by someone
+    entry's user may not use or the caller may not see; an agent working for
+    a person sees what the person sees). An edit by someone
     else than the entry's user is audited, and so is every override.
     """
     entry = await _service.get_visible(db, entry_id, current_user)

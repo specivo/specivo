@@ -61,7 +61,7 @@ class PermissionGroup:
     """A heading in the role editor.
 
     ``module`` names the project module the group's permissions depend on
-    (``issue_tracking``, ``wiki``, ``time_tracking``), or None when they apply
+    (``issue_tracking``, ``wiki``, ``time_tracking``, ``meetings``), or None when they apply
     whatever modules a project has enabled.
     """
 
@@ -96,6 +96,15 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
                 P.MANAGE_ISSUE_RELATIONS,
                 _l("Manage issue relations"),
                 _l("Add and remove links between issues, such as blocks or relates to."),
+            ),
+            PermissionInfo(
+                P.MANAGE_DECISIONS,
+                _l("Manage decisions"),
+                _l(
+                    "Record, edit, supersede and delete the project's decisions and link them to issues and pages "
+                    "(needs issue tracking). Anyone who can view the project's issues or wiki reads them, "
+                    "text included."
+                ),
             ),
             PermissionInfo(
                 P.MANAGE_SUBTASKS,
@@ -152,6 +161,35 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
                 _l("Create, edit, move and tag wiki pages and their attachments."),
             ),
             PermissionInfo(P.DELETE_WIKI_PAGES, _l("Delete wiki pages"), _l("Delete wiki pages.")),
+            PermissionInfo(
+                P.MANAGE_GLOSSARY,
+                _l("Manage the glossary"),
+                _l(
+                    "Create, edit, archive, promote and merge the project's glossary concepts and their aliases. "
+                    "Anyone who can view the project's issues or wiki reads the glossary."
+                ),
+            ),
+        ),
+    ),
+    PermissionGroup(
+        key="meetings",
+        label=_l("Meetings"),
+        module="meetings",
+        permissions=(
+            PermissionInfo(
+                P.VIEW_MEETINGS,
+                _l("View meetings"),
+                _l(
+                    "Open the project's meetings. A meeting visible to its participants only stays hidden "
+                    "from everyone but its participants, its author and administrators."
+                ),
+            ),
+            PermissionInfo(
+                P.MANAGE_MEETINGS,
+                _l("Create and edit meetings"),
+                _l("Create and edit meetings, their participants and what they are attached to."),
+            ),
+            PermissionInfo(P.DELETE_MEETINGS, _l("Delete meetings"), _l("Delete meetings permanently.")),
         ),
     ),
     PermissionGroup(
@@ -231,6 +269,28 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
 #: Every permission in catalogue order.
 CATALOGUE_ORDER: tuple[Permission, ...] = tuple(info.key for group in PERMISSION_GROUPS for info in group.permissions)
 
+#: The project module each permission depends on: its group's ``module``, or
+#: None for a permission that applies whatever modules a project has enabled.
+PERMISSION_MODULES: Mapping[str, str | None] = MappingProxyType(
+    {info.key.value: group.module for group in PERMISSION_GROUPS for info in group.permissions}
+)
+
+
+def permission_module(permission: str) -> str | None:
+    """Return the project module *permission* depends on, or None when it depends on none.
+
+    Read from the permission's catalogue group, so a permission added to a
+    group with a module is gated by that module everywhere the module-aware
+    checks (``permission_service.check_module_permission``,
+    ``projects_granting(..., module=True)``) are used. An unknown key raises
+    ``ValueError``: a typo must not turn a module-gated check into an ungated one.
+    """
+    try:
+        return PERMISSION_MODULES[str(permission)]
+    except KeyError:
+        raise ValueError(f"Unknown permission: {permission}") from None
+
+
 #: The keys of the permissions some code checks (``enforced``). Role summaries
 #: ("13 of 25") count only these: holding a "Not used yet" permission grants nothing.
 ENFORCED_KEYS: frozenset[str] = frozenset(
@@ -247,6 +307,7 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
         P.DELETE_ISSUES: frozenset({P.VIEW_ISSUES}),
         P.SET_ISSUES_PRIVATE: frozenset({P.VIEW_ISSUES}),
         P.MANAGE_ISSUE_RELATIONS: frozenset({P.VIEW_ISSUES}),
+        P.MANAGE_DECISIONS: frozenset({P.VIEW_ISSUES}),
         P.MANAGE_SUBTASKS: frozenset({P.VIEW_ISSUES}),
         P.ADD_ISSUE_NOTES: frozenset({P.VIEW_ISSUES}),
         P.EDIT_NOTES: frozenset({P.VIEW_ISSUES}),
@@ -261,6 +322,9 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
         P.MANAGE_RECURRING_TASKS: frozenset({P.ADD_ISSUES}),
         P.MANAGE_WIKI: frozenset({P.VIEW_WIKI}),
         P.DELETE_WIKI_PAGES: frozenset({P.MANAGE_WIKI}),
+        P.MANAGE_GLOSSARY: frozenset({P.VIEW_WIKI}),
+        P.MANAGE_MEETINGS: frozenset({P.VIEW_MEETINGS}),
+        P.DELETE_MEETINGS: frozenset({P.MANAGE_MEETINGS}),
         # Logging time one cannot read back is the trap migration 0036 fixed.
         P.LOG_TIME: frozenset({P.VIEW_TIME_ENTRIES}),
         P.MANAGE_TIME_ENTRIES: frozenset({P.VIEW_TIME_ENTRIES}),
@@ -273,7 +337,8 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
 #: a permission added later stays out until someone adds it here on purpose.
 #: Rule of thumb: no Full access, no project or member management, no delete,
 #: nothing that edits other people's data and nothing that exposes private
-#: content to every signed-in user.
+#: content to every signed-in user. Meetings stay out: what is said in a
+#: meeting is for the project's members.
 NON_MEMBER_ALLOWED: frozenset[Permission] = frozenset(
     {
         P.VIEW_ISSUES,

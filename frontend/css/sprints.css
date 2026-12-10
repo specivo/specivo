@@ -6,7 +6,7 @@
 .board-column-header { font-weight: 600; font-size: var(--sp-font-size-sm); padding: var(--sp-space-sm); margin-bottom: var(--sp-space-sm); display: flex; justify-content: space-between; align-items: center; }
 .board-card { display: block; background: var(--sp-bg-surface); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); padding: var(--sp-space-sm) var(--sp-space-md); margin-bottom: var(--sp-space-sm); transition: box-shadow 0.15s; }
 .board-card:hover { box-shadow: var(--sp-shadow-sm, 0 1px 3px rgba(0,0,0,0.08)); }
-.board-card .issue-key { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); color: var(--sp-accent); }
+.board-card .issue-key { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); color: var(--sp-text-accent); }
 
 /* ============================================================
    SPRINT BACKLOG PAGE
@@ -49,14 +49,14 @@
 .backlog-issue-subject { flex: 1; font-size: var(--sp-font-size-sm); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .backlog-issue-actions { display: flex; align-items: center; gap: var(--sp-space-sm); flex-shrink: 0; }
 .backlog-assign-btn { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); background: none; border: 1px dashed var(--sp-border); border-radius: var(--sp-border-radius); padding: 3px 8px; cursor: pointer; transition: all 0.15s; }
-.backlog-assign-btn:hover { border-color: var(--sp-accent); color: var(--sp-accent); background: var(--sp-accent-subtle); }
+.backlog-assign-btn:hover { border-color: var(--sp-accent); color: var(--sp-text-accent); background: var(--sp-accent-subtle); }
 
 /* Assignee column */
 .backlog-issue-assignee { flex-shrink: 0; width: 28px; display: flex; align-items: center; justify-content: center; }
 
 /* Unassigned button */
 .unassigned-btn { width: 22px; height: 22px; border-radius: 50%; border: 1.5px dashed var(--sp-border-strong); background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; color: var(--sp-text-muted); transition: all 0.15s; padding: 0; }
-.unassigned-btn:hover { border-color: var(--sp-accent); color: var(--sp-accent); background: var(--sp-accent-subtle); border-style: solid; }
+.unassigned-btn:hover { border-color: var(--sp-accent); color: var(--sp-text-accent); background: var(--sp-accent-subtle); border-style: solid; }
 
 /* Assignee picker dropdown */
 .assignee-picker { position: relative; }
@@ -81,7 +81,7 @@
 .backlog-issue.just-assigned { animation: flash-assigned 0.8s ease-out; }
 
 /* Sprint assigned badge */
-.sprint-assigned-badge { font-size: var(--sp-font-size-xs); color: var(--sp-success); background: #F0FDF4; padding: 2px 8px; border-radius: 10px; font-weight: 500; display: inline-flex; align-items: center; gap: 3px; }
+.sprint-assigned-badge { font-size: var(--sp-font-size-xs); color: var(--sp-success-text); background: #F0FDF4; padding: 2px 8px; border-radius: 10px; font-weight: 500; display: inline-flex; align-items: center; gap: 3px; }
 .sprint-assigned-badge svg { width: 10px; height: 10px; }
 
 /* No active sprint banner */
@@ -94,7 +94,7 @@
 .sprint-list-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: var(--sp-space-lg); }
 .sprint-list-card { background: var(--sp-bg-surface); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg); padding: var(--sp-space-xl); transition: border-color 0.15s, box-shadow 0.15s; }
 .sprint-list-card:hover { border-color: var(--sp-border-strong); box-shadow: var(--sp-shadow-md); }
-.sprint-list-active { border-color: var(--sp-accent); border-width: 2px; }
+.sprint-list-active { border-color: var(--sp-accent-strong); border-width: 2px; }
 .sprint-list-empty { border-style: dashed; opacity: 0.7; }
 .sprint-list-empty:hover { opacity: 1; }
 .sprint-list-card-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: var(--sp-space-md); }
@@ -177,11 +177,11 @@ textarea.form-input { resize: vertical; min-height: 100px; line-height: 1.6; }
 .sprint-issue-key:hover { text-decoration: underline; }
 .sprint-issue-subject { flex: 1; color: var(--sp-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sprint-issue-remove { color: var(--sp-text-muted); cursor: pointer; flex-shrink: 0; padding: 2px; border-radius: 3px; transition: all 0.1s; background: none; border: none; }
-.sprint-issue-remove:hover { color: var(--sp-danger); background: #FEF2F2; }
+.sprint-issue-remove:hover { color: var(--sp-danger-text); background: #FEF2F2; }
 
 /* Danger zone card */
 .danger-zone { border-color: #FCA5A5; }
-.danger-zone h2 { color: var(--sp-danger); }
+.danger-zone h2 { color: var(--sp-danger-text); }
 .danger-text { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-bottom: var(--sp-space-lg); line-height: 1.6; }
 
 /* Status transition actions */
@@ -224,7 +224,7 @@ textarea.form-input { resize: vertical; min-height: 100px; line-height: 1.6; }
 
 /* Average velocity line */
 .velocity-chart-avg { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--sp-accent); pointer-events: none; }
-.velocity-chart-avg-label { position: absolute; right: 0; top: -16px; font-size: 10px; font-weight: 600; color: var(--sp-accent); background: var(--sp-bg-surface); padding: 0 var(--sp-space-xs); }
+.velocity-chart-avg-label { position: absolute; right: 0; top: -16px; font-size: 10px; font-weight: 600; color: var(--sp-text-accent); background: var(--sp-bg-surface); padding: 0 var(--sp-space-xs); }
 
 /* Chart legend */
 .velocity-chart-legend { display: flex; gap: var(--sp-space-lg); justify-content: center; margin-top: var(--sp-space-md); }

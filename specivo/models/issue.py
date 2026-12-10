@@ -63,10 +63,9 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
     __table_args__ = (
         # Display key must be unique: no two issues in the same project share a number
         UniqueConstraint("project_key", "sequence_number", name="uq_issue_display_key"),
-        # Composite index for fast "ACME-42" lookups (used in every GET /issues/{ref})
-        Index("idx_issue_display_key", "project_key", "sequence_number"),
-        # Additional FK indexes (I2 fix: PostgreSQL does NOT auto-index FK columns)
-        Index("ix_issues_project_id", "project_id"),
+        # It also serves the "ACME-42" lookups (used in every GET /issues/{ref}).
+        # Additional FK indexes (PostgreSQL does NOT auto-index FK columns);
+        # project_id is led by ix_issues_project_created.
         Index("ix_issues_status_id", "status_id"),
         Index("ix_issues_assigned_to_id", "assigned_to_id"),
         Index("ix_issues_parent_id", "parent_id"),
@@ -75,9 +74,12 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
         Index("ix_issues_tracker_id", "tracker_id"),
         Index("ix_issues_priority_id", "priority_id"),
         Index("ix_issues_author_id", "author_id"),
+        # Partial: only issues an agent created for a person hold one.
+        Index("ix_issues_on_behalf_of_id", "on_behalf_of_id", postgresql_where=text("on_behalf_of_id IS NOT NULL")),
         Index("ix_issues_category_id", "category_id"),
         Index("ix_issues_sprint_id", "sprint_id"),
         Index("ix_issues_updated_at", "updated_at"),
+        Index("ix_issues_project_created", "project_id", "created_at"),
         # GIN index on metadata JSONB for key/value queries
         Index("ix_issues_metadata_gin", "issue_metadata", postgresql_using="gin"),
         Index("ix_issues_recurring_pattern_id", "recurring_pattern_id"),
@@ -147,6 +149,15 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
     )
 
     assigned_to_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    # The person an agent created the issue for, copied from the acting
+    # principal when the issue is created (``IssueService.create``) and never
+    # changed afterwards. Under the ``own`` issue visibility the issue counts as
+    # that person's own, like one they authored (``IssueService._own_clause``).
+    on_behalf_of_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )

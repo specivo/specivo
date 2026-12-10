@@ -110,7 +110,7 @@ The lower half of the form defines what each generated issue looks like.
 | **Tracker** | The issue type (Bug, Feature, Task, etc.) |
 | **Status** | The starting status; leave as "Tracker default" to use the tracker's configured default |
 | **Priority** | The starting priority |
-| **Default assignee** | Who the issue is assigned to when created |
+| **Default assignee** | Who the issue is assigned to when created. If that person has been deactivated or has left the project since, the issue is created unassigned |
 | **Description template** | The issue body — also supports date macros |
 
 ### Carry over and reset
@@ -132,6 +132,19 @@ Instead of assigning every instance to the same person, you can **rotate** acros
 members. Select the members to rotate through; Specivo assigns each new occurrence to the next
 person in the list, cycling back to the beginning. Rotation overrides the default assignee when
 both are set.
+
+The default assignee and the people in the rotation must be active members of the project; anyone else
+is refused (default assignee) or left out (rotation) when you save. If the default assignee has been
+deactivated or has left the project by the time an occurrence is created, that occurrence is created
+unassigned.
+
+If the next person in the rotation can no longer be assigned when an occurrence is created (deactivated,
+removed from the project, or no longer visible to the pattern's author or, for an agent's pattern, to
+the person the agent works for), Specivo gives the occurrence to the next person in the list who can be.
+The skipped person loses that turn: the rotation carries on from whoever got the occurrence, and the
+skipped person takes their usual place again once they can be assigned. If nobody in the rotation can be
+assigned, the occurrence is created unassigned. An occurrence whose assignee you changed still uses up a
+rotation turn.
 
 ## Date macros
 
@@ -202,12 +215,84 @@ ask a project manager or use an AI agent to perform a **this-and-future split** 
 terminates the old series just before the chosen occurrence and starts a fresh pattern from that
 point forward.
 
+## When the author leaves
+
+Every issue a pattern generates is created as the pattern's **author**: the person or agent who
+created it. A this-and-future split makes whoever splits the series the author of the new series
+(see [Splits and edits by someone else](#splits-and-edits-by-someone-else)). Saving a pattern
+needs its author to have **Add issues** in the project, and before each generation run Specivo checks that the author is still
+active and still has it. For a pattern whose privacy differs from its tracker's default (read at each
+run), the author also needs **Make issues private**. A Specivo administrator passes without being a
+member of the project, as everywhere else; an administrator agent that works for a person counts as
+one only while that person is an active administrator.
+
+If the author was deactivated or locked, or no longer has a role with those permissions in the
+project (they were removed from it, or their roles changed), no issue is created. A person removed
+from a public project whose non-member role grants **Add issues** still has it. Each occurrence
+whose date has passed is skipped and listed under **Skipped occurrences** with the reason "The
+pattern's author is not active", "The pattern's author may not add issues" or "The pattern's author
+may not make issues private" (codes `author_inactive` and `author_not_permitted`), and the
+[audit log](../install/audit-log.md#recurring-patterns) records `recurring_author_refused` once per
+run that skipped something. The pattern stays enabled and unchanged, so generation resumes as soon as
+the author is active and has the permission again; the occurrences skipped in the meantime are not
+created after the fact. This applies to people, to agents that work for a person, and to agents that
+work for nobody alike.
+
+To hand a series over, someone who has **Manage recurring tasks** and **Add issues** in the project
+takes it over: they become the author, and the next due occurrence is created as them. Use the MCP
+tool `specivo_take_over_recurring_pattern` or the REST endpoint
+`POST /api/v1/projects/{key}/recurring-patterns/{id}/take-over/` with the pattern's current
+`lock_version`. A pattern whose privacy differs from its tracker's default also needs **Make issues
+private**. An agent that works for a person can take a series over only if that person has the same
+permissions. An agent that authors a series and has since been made to work for another person can
+take its own series over to have it run for that person, and the author of a series stopped because
+the agent that edited it last was moved to another person can take it over to clear that. Taking a
+series over works whether or not its author is still active, so it can also hand over a series of
+someone who stays; the change and the previous author are recorded in the
+[audit log](../install/audit-log.md#recurring-patterns) as `recurring_pattern_taken_over`. The
+default assignee and the rotation are then judged for the new author at every run: someone they may
+not assign issues to is left out. There is no take-over on the web page yet; there,
+delete the pattern and create it again under your name.
+
+### Splits and edits by someone else
+
+A **this-and-future split** makes the person or agent who splits the series the author of the new
+series, so splitting needs the same **Add issues** (and, for a pattern whose privacy differs from its
+tracker's default, **Make issues private**) as creating a pattern. The new series is then checked at
+every run like any other: for its author, and, when an agent split it, for the person that agent
+works for. The original series up to the split keeps its author and runs as before.
+
+A plain edit keeps the author. Specivo records who saved the pattern last (`last_written_by_id` in the
+REST API); overriding one occurrence counts as saving the pattern, skipping one does not. When that
+is an agent and is not the author, each run also checks that the agent still works for the person it
+worked for when it saved the pattern (else the due occurrences are skipped with the reason
+`on_behalf_of_reassigned`), and, if that is a person, checks them as for an agent's own pattern (see
+[Through an AI agent](#through-an-ai-agent)): they must be active, have **Add issues** in the project
+and, for a pattern whose privacy differs from its tracker's default, **Make issues private**. If not, the due occurrences are skipped with the reason
+`on_behalf_of_inactive` or `on_behalf_of_not_permitted`, and the
+[audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused` for the agent
+that made the edit. Only the person counts; whether that agent itself is still active does not, as
+the issues are created as the author. When the author or another person saves the pattern again, or
+someone takes it over, they become the last writer and this extra check no longer applies.
+
 ## Skipping a single occurrence
 
 From the pattern detail page, the **Upcoming occurrences** list shows each scheduled date with a
 **Skip** button. Skipping removes that one date from the series — the issue is never created. If an
 untouched issue was already generated for that occurrence (still in an open status with no progress
 recorded), it is removed. Skipped occurrences do not count as completions in flexible mode.
+
+The REST API can also override one occurrence's subject, description, assignee, priority, estimated
+hours or metadata. Each field is checked when the override is saved, as on an issue: a blank
+subject, an unknown or inactive priority, a negative estimate, metadata that breaks the project's
+metadata schemas, a field sent as null (leave it out instead) or any other field is refused with 422
+and nothing is saved. If the occurrence's issue was already generated, the override is applied to it
+at once.
+
+A skip or override only acts on an issue already generated for the occurrence if you can see that
+issue (for an agent, the agent's own roles count, as well as its person's). If you cannot, for
+example because the issue is private, the skip or override is still recorded for the series, but the
+issue is left as it is and its id is not returned.
 
 ## Disabling and deleting a pattern
 
@@ -221,3 +306,53 @@ recorded), it is removed. Skipped occurrences do not count as completions in fle
 Recurring patterns can also be created, updated, and inspected by a connected AI agent. See
 [AI agents & MCP](../ai-agents/index.md) and the [tool catalog](../ai-agents/capabilities.md) for
 the available tools.
+
+An agent that [works for a person](../ai-agents/api-keys.md) never does more than that person could.
+To create, edit, delete or split a pattern, or to skip or override one of its occurrences, the person
+needs **Manage recurring tasks** in the project as well as the agent. If the occurrence already has
+an issue, skipping it (which removes an untouched issue) also needs the person's **Delete issues**,
+and overriding it needs the person's **Edit issues** and their workflow rules; in both cases the
+person must be able to see the issue. Saving a privacy other than the tracker's default (making a
+pattern private, or public on a tracker whose issues are private by default) also needs the
+person's **Make issues private**. Otherwise the request is refused with 403
+`on_behalf_of_not_permitted` and nothing is saved. A default assignee, a rotation or an override
+may only name people the person could assign issues to.
+
+A pattern an agent created acts, at each generation run, for the person the agent worked for when it
+saved the pattern (for nobody, if it worked for nobody then). Specivo records that person with every
+edit, so an agent's own later edit of the pattern records the person it works for at that time (an
+override of one occurrence does not change it). If an administrator
+has since made the agent work for somebody else, or for nobody, or given an agent that worked for
+nobody a person, no issue is created: each occurrence whose date has passed is skipped with the reason
+`on_behalf_of_reassigned`, and the [audit log](../install/audit-log.md#what-is-recorded) records
+`on_behalf_of_refused` for the agent (throttled like its other rows, at most one a minute) with the
+person it works for now. The issues the series would create were written for the first person, so
+they are never created for the second. The series resumes when the agent works for that person
+again, when the agent edits the pattern again (this needs the same rights as taking it over and is
+recorded as `recurring_pattern_taken_over`), or when someone takes the series over
+([When the author leaves](#when-the-author-leaves)); the occurrences skipped in the meantime are not
+created after the fact.
+
+Each run also checks that the person can still add issues in the project and is still active, and, for a pattern whose privacy
+differs from its tracker's default, still holds **Make issues private** there. The default is read
+at each run, so changing a tracker's **Private by default** setting, or somebody else changing the
+pattern's privacy, can make such a series need that permission. If not, no issue is created: each
+occurrence whose date has passed is skipped (it no longer shows under **Upcoming occurrences**), and
+the [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused` for the
+agent. The pattern itself stays enabled and unchanged. Once the person gets access back, later
+occurrences are generated again, and the occurrences skipped in the meantime are not created after
+the fact. The author's own check ([When the author leaves](#when-the-author-leaves)) runs as well.
+The same person check runs for a series an agent split, which it authors, and for someone else's pattern an agent
+saved last (see [Splits and edits by someone else](#splits-and-edits-by-someone-else)).
+
+The pattern page lists the latest skipped occurrences under **Skipped occurrences**, each with the
+reason: skipped by a person or agent, the pattern's author is not active or lacks a permission (see
+[When the author leaves](#when-the-author-leaves)), the person the agent works for is not active,
+that person may not add issues or may not make issues private, or the agent now works for another
+person than the one it saved the pattern for. The MCP tool
+`specivo_list_recurrence_occurrences` and the `skipped` list of the REST occurrences endpoint give the
+same reason as a code (`author_inactive`, `author_not_permitted` with `missing_permission` set to
+`add_issues` or `set_issues_private`, `on_behalf_of_inactive`, `on_behalf_of_not_permitted` with
+`missing_permission` set to `add_issues` or `set_issues_private`, or `on_behalf_of_reassigned`). Only
+people and agents who may manage the project's recurring tasks see why the generator skipped an occurrence; others see that the generator skipped it (code
+`generator`).

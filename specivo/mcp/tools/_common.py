@@ -2,23 +2,28 @@
 
 The ``_*`` tool functions in this package accept an explicit ``session`` and
 ``user``, delegate to the service layer, and return a formatted string. The
-MCP ``@mcp.tool()`` wrappers in ``server.py`` resolve auth and session, then
-call them.
+MCP ``@mcp.tool()`` wrappers in ``specivo.mcp.register`` resolve auth and
+session, then call them.
 """
 
 from __future__ import annotations
 
-import unicodedata
+import re
+from dataclasses import dataclass
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import NotFoundError, PermissionDeniedError
+from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.mcp.client_context import agent_session_id_var
+from specivo.mcp.untrusted import content, one_line
 from specivo.models.agent_session import AgentSession
 from specivo.models.project import Project
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
+from specivo.services.entity_link_refs import RefError
 from specivo.services.entity_link_service import EntityLinkService
+from specivo.services.entity_link_types import MEETING, meeting_ref, parse_item_ref
 from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
 from specivo.services.permission_service import Permission, check_permission
@@ -62,28 +67,17 @@ async def _log_tool(
 
     The row names the agent session of the call (``agent_session_id_var``),
     and that session's ``tool_call_count`` goes up by one in the same
-    transaction, so a tool call that rolls back is neither logged nor counted.
+    transaction, so a tool call that rolls back is neither logged nor counted
+    (a refusal that should show anyway rolls back first and then logs, as ``specivo_reschedule`` does).
     """
-    log_details = {"tool": tool_name, "source": "mcp"}
-    if details:
-        log_details.update(details)
+    log_details = {"tool": tool_name, "source": "mcp", **(details or {})}
     if project_id is None and isinstance(log_details.get("project_key"), str):
         # A call in a project names it on the row, so the project's agent session timeline shows it.
         project_id = await session.scalar(
             select(Project.id).where(func.upper(Project.key) == log_details["project_key"].strip().upper())
         )
+    session.add(_tool_row(user, event_type, log_details, project_id))
     agent_session_id = agent_session_id_var.get()
-    log = bounded_log(
-        {
-            "event_type": str(event_type),
-            "user_id": user.id,
-            "project_id": project_id,
-            "agent_session_id": agent_session_id,
-            "details": log_details,
-            **current_request_info(),
-        }
-    )
-    session.add(log)
     if agent_session_id is not None:
         await session.execute(
             update(AgentSession)
@@ -94,14 +88,74 @@ async def _log_tool(
     await session.flush()
 
 
-def _one_line(text: str) -> str:
-    """*text* with control characters and line breaks replaced by spaces.
+def _tool_row(user: User, event_type: str | AuditEvent, details: dict, project_id: int | None) -> SecurityAuditLog:
+    return bounded_log(
+        {
+            "event_type": str(event_type),
+            "user_id": user.id,
+            "project_id": project_id,
+            "agent_session_id": agent_session_id_var.get(),
+            "details": details,
+            **current_request_info(),
+        }
+    )
 
-    Names and titles are stored as people typed them (file names, display
-    names, status names); one holding a line break could otherwise forge
-    further lines of a tool's listing.
+
+#: The longest ref a message echoes back.
+_REF_ECHO_MAX = 80
+
+
+@dataclass(frozen=True, slots=True)
+class MeetingRef:
+    """A parsed ``meeting:KEY/<n>`` ref, with the passage of a ``#p<number>`` anchor when there is one."""
+
+    project_key: str
+    number: int
+    passage: int | None = None
+
+    @property
+    def text(self) -> str:
+        """The ref without its anchor, as the tools print it."""
+        return meeting_ref(self.project_key, self.number)
+
+
+def _echo(ref: str) -> str:
+    """*ref* as an error message may repeat it: one line, cut short."""
+    text = one_line(ref.strip())
+    return text if len(text) <= _REF_ECHO_MAX else text[: _REF_ECHO_MAX - 3] + "..."
+
+
+def _invalid_ref(ref: str) -> ValidationError:
+    return ValidationError(
+        message=f"Invalid meeting ref '{_echo(ref or '')}'. Use meeting:KEY/<number>, e.g. meeting:ACME/12 "
+        "(a passage: meeting:ACME/12#p34)",
+        field="ref",
+    )
+
+
+def _parse_meeting_ref(ref: str, *, anchor_allowed: bool = False) -> MeetingRef:
+    """``meeting:ACME/12``, or with *anchor_allowed* ``meeting:ACME/12#p34`` (any case); else ``ValidationError``.
+
+    Read by the item-type registry's grammar (``entity_link_types.parse_item_ref``).
     """
-    return "".join(" " if unicodedata.category(ch) in ("Cc", "Zl", "Zp") else ch for ch in text)
+    if not anchor_allowed and "#" in (ref or ""):
+        raise ValidationError(
+            message=f"A passage anchor has no meaning here: give the meeting alone, meeting:KEY/<number> "
+            f"(not '{_echo(ref)}')",
+            field="ref",
+        )
+    try:
+        parsed = parse_item_ref(ref or "")
+    except RefError:
+        raise _invalid_ref(ref) from None
+    if parsed.type != MEETING or parsed.project_key is None:
+        raise _invalid_ref(ref)
+    return MeetingRef(parsed.project_key, parsed.key, parsed.anchor.number if parsed.anchor is not None else None)
+
+
+def _meeting_not_found(ref: str) -> NotFoundError:
+    """The one answer for a meeting the caller may not open, or that does not exist: names only the ref given."""
+    return NotFoundError(f"Meeting '{_echo(ref)}' not found")
 
 
 async def _get_project(session: AsyncSession, user: User, key: str) -> Project:
@@ -156,7 +210,6 @@ def _extract_section(text: str, search: str) -> str | None:
         return None
 
     # Split into sections by markdown headings or double newlines
-    import re
 
     # Split on lines that start with ## (markdown heading) keeping the delimiter
     parts = re.split(r"(?=^## )", text, flags=re.MULTILINE)
@@ -169,3 +222,15 @@ def _extract_section(text: str, search: str) -> str | None:
             return part.strip()
 
     return None
+
+
+def _matched_text_lines(text: str, search: str | None, heading: str, label: str) -> list[str]:
+    """*text* (or its section matching *search*) as a content block *label*, after a *heading* line."""
+    shown = text
+    if search and text:
+        section = _extract_section(text, search)
+        if section is not None:
+            shown, heading = section, f"{heading} (section matching '{one_line(search)}')"
+        else:
+            heading = f"{heading} ('{one_line(search)}' not found in text)"
+    return ["", f"{heading}:", *(content(shown, label) or ["(empty)"])]

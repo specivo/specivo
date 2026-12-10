@@ -21,6 +21,8 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.role import Role, RoleBuiltin
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
+from specivo.services.permission_catalogue import CATALOGUE_ORDER, ENFORCED_KEYS
+from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent
 from tests.factories.project import ProjectFactory
 from tests.factories.user import UserFactory
@@ -163,9 +165,15 @@ async def test_catalogue(admin_client: AsyncClient) -> None:
     resp = await admin_client.get(f"{URL}permissions/")
     assert resp.status_code == 200
     body = resp.json()
-    # Every permission is listed; the total counts only the enforced ones.
-    assert sum(len(g["permissions"]) for g in body["groups"]) == 28
-    assert body["total"] == 25
+    # Every permission is listed once; the total counts only the enforced ones.
+    listed = [p["key"] for g in body["groups"] for p in g["permissions"]]
+    assert listed == [p.value for p in CATALOGUE_ORDER]
+    # Independent of the catalogue: every permission the code defines is listed, once.
+    assert sorted(listed) == sorted(p.value for p in Permission)
+    assert body["total"] == len(ENFORCED_KEYS)
+    not_enforced = {p["key"] for g in body["groups"] for p in g["permissions"] if not p["enforced"]}
+    assert body["total"] == len(listed) - len(not_enforced)
+    assert {"manage_subtasks", "delete_own_notes"} <= not_enforced
     wiki = next(g for g in body["groups"] if g["key"] == "wiki")
     delete = next(p for p in wiki["permissions"] if p["key"] == "delete_wiki_pages")
     assert delete["requires"] == ["view_wiki", "manage_wiki"]

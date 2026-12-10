@@ -1,8 +1,11 @@
-"""Search models — pgvector embeddings, chunking, and multi-model support."""
+"""Search models: embedding models, search sources and chunks.
+
+The vectors themselves are in :mod:`specivo.models.vectors`, reached through
+:mod:`specivo.search.vectors` only.
+"""
 
 from __future__ import annotations
 
-from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -66,7 +69,8 @@ class ProjectEmbeddingConfig(Base, TimestampMixin):
     __table_args__ = (UniqueConstraint("project_id", "model_id", name="uq_project_embedding_config"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Led by uq_project_embedding_config (project_id, model_id).
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
     model_id: Mapped[int] = mapped_column(ForeignKey("embedding_models.id", ondelete="CASCADE"), nullable=False)
 
     model: Mapped[EmbeddingModel] = relationship("EmbeddingModel", lazy="raise")
@@ -80,14 +84,12 @@ class SearchSource(Base, TimestampMixin):
 
     __tablename__ = "search_sources"
 
-    __table_args__ = (
-        UniqueConstraint("source_type", "entity_id", name="uq_search_source"),
-        Index("ix_search_sources_type_entity", "source_type", "entity_id"),
-    )
+    __table_args__ = (UniqueConstraint("source_type", "entity_id", name="uq_search_source"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     source_type: Mapped[str] = mapped_column(String(30), nullable=False)  # issue, wiki_page, journal
-    entity_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    # BIGINT: a journal source holds a journal id.
+    entity_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
 
     chunks: Mapped[list[SearchChunk]] = relationship(
@@ -107,12 +109,14 @@ class SearchChunk(Base, TimestampMixin):
 
     __tablename__ = "search_chunks"
 
-    __table_args__ = (UniqueConstraint("source_id", "chunk_index", name="uq_search_chunk"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    source_id: Mapped[int] = mapped_column(
-        ForeignKey("search_sources.id", ondelete="CASCADE"), nullable=False, index=True
+    __table_args__ = (
+        UniqueConstraint("source_id", "chunk_index", name="uq_search_chunk"),
+        Index("ix_search_chunks_fts", "search_vector", postgresql_using="gin"),
     )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Led by uq_search_chunk (source_id, chunk_index).
+    source_id: Mapped[int] = mapped_column(ForeignKey("search_sources.id", ondelete="CASCADE"), nullable=False)
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     # Maintained by the trg_search_chunks_search_vector trigger using the
@@ -122,36 +126,6 @@ class SearchChunk(Base, TimestampMixin):
     metadata_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
 
     source: Mapped[SearchSource] = relationship("SearchSource", back_populates="chunks", lazy="raise")
-    embeddings: Mapped[list[ChunkEmbedding]] = relationship(
-        "ChunkEmbedding",
-        back_populates="chunk",
-        lazy="raise",
-        cascade="all, delete-orphan",
-        passive_deletes=True,
-    )
 
     def __repr__(self) -> str:
         return f"<SearchChunk id={self.id} source_id={self.source_id} index={self.chunk_index}>"
-
-
-class ChunkEmbedding(Base, TimestampMixin):
-    """Vector embedding for a chunk, from a specific model."""
-
-    __tablename__ = "chunk_embeddings"
-
-    __table_args__ = (UniqueConstraint("chunk_id", "model_id", name="uq_chunk_embedding"),)
-
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    chunk_id: Mapped[int] = mapped_column(
-        ForeignKey("search_chunks.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    model_id: Mapped[int] = mapped_column(
-        ForeignKey("embedding_models.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    embedding = mapped_column(Vector(), nullable=False)
-
-    chunk: Mapped[SearchChunk] = relationship("SearchChunk", back_populates="embeddings", lazy="raise")
-    model: Mapped[EmbeddingModel] = relationship("EmbeddingModel", lazy="raise")
-
-    def __repr__(self) -> str:
-        return f"<ChunkEmbedding id={self.id} chunk_id={self.chunk_id} model_id={self.model_id}>"

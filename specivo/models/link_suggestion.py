@@ -1,9 +1,10 @@
 """Suggested links: one document vector per issue and wiki page, and the pairs they suggest.
 
-``entity_vectors`` holds, per search source (an issue or a wiki page) and
-embedding model, the mean of the source's chunk embeddings, L2-normalised. It
-is derived data: recomputed whenever the source's chunks are embedded again
-(``link_suggestion_service.refresh_vectors``) and dropped with its source.
+The document vectors (``entity_vectors``: per search source of an issue or a
+wiki page and per embedding model, the mean of the source's chunk embeddings,
+L2-normalised) live in :mod:`specivo.models.vectors`. They are derived data:
+recomputed whenever the source's chunks are embedded again
+(``link_suggestion_service.refresh_vectors``) and dropped with their source.
 
 ``entity_suggestions`` holds the pairs whose vectors are close: an issue or
 page and its nearest neighbours in the same project, scored by cosine
@@ -17,8 +18,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pgvector.sqlalchemy import Vector
-from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, func
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
@@ -36,25 +36,6 @@ ITEM_TYPES = (ITEM_ISSUE, ITEM_WIKI_PAGE)
 def pair_key(a: tuple[str, int], b: tuple[str, int]) -> tuple[tuple[str, int], tuple[str, int]]:
     """The stored order of a pair of items: ``("issue", id)`` before ``("wiki_page", id)``, then by id."""
     return (a, b) if a <= b else (b, a)
-
-
-class EntityVector(Base):
-    """The document vector of one issue or wiki page for one embedding model."""
-
-    __tablename__ = "entity_vectors"
-    __table_args__ = (
-        Index("uq_entity_vectors_source_model", "search_source_id", "model_id", unique=True),
-        Index("ix_entity_vectors_model_id", "model_id"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    search_source_id: Mapped[int] = mapped_column(ForeignKey("search_sources.id", ondelete="CASCADE"), nullable=False)
-    model_id: Mapped[int] = mapped_column(ForeignKey("embedding_models.id", ondelete="CASCADE"), nullable=False)
-    vector = mapped_column(Vector(), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-
-    def __repr__(self) -> str:
-        return f"<EntityVector source={self.search_source_id} model={self.model_id}>"
 
 
 class EntitySuggestion(Base):
@@ -90,8 +71,17 @@ class EntitySuggestion(Base):
         Index("ix_entity_suggestions_source_wiki_page_id", "source_wiki_page_id"),
         Index("ix_entity_suggestions_target_issue_id", "target_issue_id"),
         Index("ix_entity_suggestions_target_wiki_page_id", "target_wiki_page_id"),
-        Index("ix_entity_suggestions_model_id", "model_id"),
         Index("ix_entity_suggestions_decided_by_id", "decided_by_id"),
+        Index(
+            "ix_entity_suggestions_decided_via_api_key_id",
+            "decided_via_api_key_id",
+            postgresql_where=text("decided_via_api_key_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_entity_suggestions_decided_on_behalf_of_id",
+            "decided_on_behalf_of_id",
+            postgresql_where=text("decided_on_behalf_of_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -109,6 +99,13 @@ class EntitySuggestion(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default=STATUS_SUGGESTED)
     decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Set when the decision came through an API key or MCP, and the person the agent acted for.
+    decided_via_api_key_id: Mapped[int | None] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_on_behalf_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     @property

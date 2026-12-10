@@ -61,6 +61,8 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import false, or_, select
 
+from specivo.services.acting_principal import admin_held_back
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
     from sqlalchemy.sql.elements import ColumnElement
@@ -137,18 +139,30 @@ def scope_project_ids(project_id: int | None, project_ids: list[int] | None) -> 
     return None, sorted(scope.project_ids)
 
 
+def acts_as_admin(user: User) -> bool:
+    """Return whether *user* holds admin rights in this call, before any project limit.
+
+    An administrator service account working for a person who is not an
+    administrator does not (``acting_principal.admin_held_back``). For code
+    that applies the key's project limit itself; else use
+    :func:`is_global_admin` or :func:`admin_reaches`.
+    """
+    return user.is_admin and admin_held_back(user) is None
+
+
 def is_global_admin(user: User) -> bool:
     """Return whether *user* holds instance-wide admin rights in this call.
 
     An admin authenticated with a project-limited key does not: its admin
-    rights stop at the key's projects (``admin_reaches``).
+    rights stop at the key's projects (``admin_reaches``). Nor does an admin
+    agent working for a non-admin person (:func:`acts_as_admin`).
     """
-    return user.is_admin and _current_scope.get() is None
+    return _current_scope.get() is None and acts_as_admin(user)
 
 
 def admin_reaches(user: User, project_id: int | None) -> bool:
-    """Return whether *user*'s admin bypass applies to *project_id* in this call."""
-    return user.is_admin and project_in_scope(project_id)
+    """Return whether *user*'s admin bypass applies to *project_id* in this call (:func:`acts_as_admin`)."""
+    return project_in_scope(project_id) and acts_as_admin(user)
 
 
 def is_limited_key() -> bool:

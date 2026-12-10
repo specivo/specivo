@@ -18,8 +18,21 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.mcp import server
+from specivo.mcp import app as mcp_app
 from specivo.mcp.auth import mcp_raw_key_var
+from specivo.mcp.register.comments import specivo_add_comment, specivo_list_comments
+from specivo.mcp.register.issues import (
+    specivo_create_issue,
+    specivo_list_issues,
+    specivo_move_issue,
+    specivo_show_issue,
+    specivo_update_issue,
+)
+from specivo.mcp.register.lookups import specivo_list_members, specivo_list_projects
+from specivo.mcp.register.relations import specivo_add_relation, specivo_list_relations
+from specivo.mcp.register.search import specivo_search
+from specivo.mcp.register.time_tracking import specivo_log_time, specivo_timer
+from specivo.mcp.register.wiki import specivo_create_wiki, specivo_read_wiki
 from specivo.models.time_entry import ActiveTimer, TimeEntry
 from specivo.services.api_key_scope import current_project_scope
 from tests.integration.test_api_key_project_scope import World, build_world
@@ -35,7 +48,7 @@ def use_test_session(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) 
     async def _session():
         yield db_session
 
-    monkeypatch.setattr(server, "get_session_factory", lambda: _session)
+    monkeypatch.setattr(mcp_app, "get_session_factory", lambda: _session)
     token = mcp_raw_key_var.set(None)
     yield
     mcp_raw_key_var.reset(token)
@@ -66,32 +79,32 @@ async def test_reads_outside_the_limit_are_not_found(
     _as(w.limited_raw)
 
     for ref in (w.b_issue["key"], w.c_issue["key"]):
-        assert "not found" in await _refused(server.specivo_show_issue(issue_ref=ref))
-        assert "not found" in await _refused(server.specivo_list_comments(issue_ref=ref))
-        assert "not found" in await _refused(server.specivo_list_relations(issue_ref=ref))
+        assert "not found" in await _refused(specivo_show_issue(issue_ref=ref))
+        assert "not found" in await _refused(specivo_list_comments(issue_ref=ref))
+        assert "not found" in await _refused(specivo_list_relations(issue_ref=ref))
     for project_key in (b_key, c_key):
-        assert "not found" in await _refused(server.specivo_list_issues(project_key=project_key))
-        assert "not found" in await _refused(server.specivo_read_wiki(project_key=project_key, slug="handbook"))
-        assert "not found" in await _refused(server.specivo_list_members(project_key=project_key))
-    assert "not found" in await _refused(server.specivo_search(query="quokka", project_key=b_key))
+        assert "not found" in await _refused(specivo_list_issues(project_key=project_key))
+        assert "not found" in await _refused(specivo_read_wiki(project_key=project_key, slug="handbook"))
+        assert "not found" in await _refused(specivo_list_members(project_key=project_key))
+    assert "not found" in await _refused(specivo_search(query="quokka", project_key=b_key))
 
-    projects = await server.specivo_list_projects()
+    projects = await specivo_list_projects()
     assert a_key in projects
     assert b_key not in projects and c_key not in projects
 
-    found = await server.specivo_search(query="quokka", mode="keyword")
+    found = await specivo_search(query="quokka", mode="keyword")
     assert w.a_issue["key"] in found or "alpha quokka" in found
     assert "beta quokka" not in found and "gamma quokka" not in found
 
-    relations = await server.specivo_list_relations(issue_ref=w.a_issue["key"])
+    relations = await specivo_list_relations(issue_ref=w.a_issue["key"])
     assert w.b_issue["key"] not in relations
 
-    history = await server.specivo_list_comments(issue_ref=w.a_issue["key"], include_changes=True)
+    history = await specivo_list_comments(issue_ref=w.a_issue["key"], include_changes=True)
     assert w.b_version_name not in history
     assert w.b_issue["key"] not in history
 
-    assert "alpha quokka" in await server.specivo_show_issue(issue_ref=w.a_issue["key"])
-    assert "handbook" in (await server.specivo_read_wiki(project_key=a_key, slug="handbook")).lower()
+    assert "alpha quokka" in await specivo_show_issue(issue_ref=w.a_issue["key"])
+    assert "handbook" in (await specivo_read_wiki(project_key=a_key, slug="handbook")).lower()
     assert current_project_scope() is None
 
 
@@ -104,25 +117,21 @@ async def test_writes_outside_the_limit_are_refused_and_inside_succeed(
     _as(w.limited_raw)
 
     assert "not found" in await _refused(
-        server.specivo_create_issue(project_key=b_key, tracker_id=w.tracker_id, subject="nope")
+        specivo_create_issue(project_key=b_key, tracker_id=w.tracker_id, subject="nope")
     )
-    assert "not found" in await _refused(server.specivo_add_comment(issue_ref=w.b_issue["key"], notes="nope"))
-    assert "not found" in await _refused(server.specivo_update_issue(issue_ref=w.b_issue["key"], subject="nope"))
+    assert "not found" in await _refused(specivo_add_comment(issue_ref=w.b_issue["key"], notes="nope"))
+    assert "not found" in await _refused(specivo_update_issue(issue_ref=w.b_issue["key"], subject="nope"))
+    assert "not found" in await _refused(specivo_log_time(project_key=b_key, hours=1.0, activity_id=w.activity_id))
+    assert "not found" in await _refused(specivo_create_wiki(project_key=b_key, title="Injected", text="nope"))
     assert "not found" in await _refused(
-        server.specivo_log_time(project_key=b_key, hours=1.0, activity_id=w.activity_id)
+        specivo_add_relation(issue_ref=w.a_issue["key"], issue_to_key=w.b_issue["key"], relation_type="relates")
     )
-    assert "not found" in await _refused(server.specivo_create_wiki(project_key=b_key, title="Injected", text="nope"))
-    assert "not found" in await _refused(
-        server.specivo_add_relation(issue_ref=w.a_issue["key"], issue_to_key=w.b_issue["key"], relation_type="relates")
-    )
-    assert "not found" in await _refused(
-        server.specivo_move_issue(issue_ref=w.a_issue["key"], target_project_key=b_key)
-    )
+    assert "not found" in await _refused(specivo_move_issue(issue_ref=w.a_issue["key"], target_project_key=b_key))
 
-    created = await server.specivo_create_issue(project_key=a_key, tracker_id=w.tracker_id, subject="KMW new")
+    created = await specivo_create_issue(project_key=a_key, tracker_id=w.tracker_id, subject="KMW new")
     assert f"{a_key}-" in created
-    assert "Added comment" in await server.specivo_add_comment(issue_ref=w.a_issue["key"], notes="fine")
-    logged = await server.specivo_log_time(project_key=a_key, hours=1.0, activity_id=w.activity_id)
+    assert "Added comment" in await specivo_add_comment(issue_ref=w.a_issue["key"], notes="fine")
+    logged = await specivo_log_time(project_key=a_key, hours=1.0, activity_id=w.activity_id)
     assert logged.startswith("Logged ")
     assert current_project_scope() is None
 
@@ -133,12 +142,12 @@ async def test_an_unlimited_key_is_unaffected(use_test_session, client: AsyncCli
     a_key, b_key, c_key = w.a.key, w.b.key, w.c.key
     _as(w.open_raw)
 
-    assert "beta quokka" in await server.specivo_show_issue(issue_ref=w.b_issue["key"])
-    projects = await server.specivo_list_projects()
+    assert "beta quokka" in await specivo_show_issue(issue_ref=w.b_issue["key"])
+    projects = await specivo_list_projects()
     assert a_key in projects and b_key in projects
-    relations = await server.specivo_list_relations(issue_ref=w.a_issue["key"])
+    relations = await specivo_list_relations(issue_ref=w.a_issue["key"])
     assert w.b_issue["key"] in relations
-    history = await server.specivo_list_comments(issue_ref=w.a_issue["key"], include_changes=True)
+    history = await specivo_list_comments(issue_ref=w.a_issue["key"], include_changes=True)
     assert w.b_version_name in history
 
 
@@ -150,11 +159,11 @@ async def test_an_admin_key_limited_to_a_project_stops_at_it(
     a_key, b_key, c_key = w.a.key, w.b.key, w.c.key
     _as(w.limited_raw)
 
-    assert "not found" in await _refused(server.specivo_show_issue(issue_ref=w.b_issue["key"]))
-    assert "not found" in await _refused(server.specivo_show_issue(issue_ref=w.c_issue["key"]))
-    projects = await server.specivo_list_projects()
+    assert "not found" in await _refused(specivo_show_issue(issue_ref=w.b_issue["key"]))
+    assert "not found" in await _refused(specivo_show_issue(issue_ref=w.c_issue["key"]))
+    projects = await specivo_list_projects()
     assert b_key not in projects and c_key not in projects
-    assert "alpha quokka" in await server.specivo_show_issue(issue_ref=w.a_issue["key"])
+    assert "alpha quokka" in await specivo_show_issue(issue_ref=w.a_issue["key"])
 
 
 async def test_search_refuses_every_unreachable_project_like_a_missing_one(
@@ -173,7 +182,7 @@ async def test_search_refuses_every_unreachable_project_like_a_missing_one(
 
     async def refusal(raw: str, project_key: str) -> str:
         _as(raw)
-        message = await _refused(server.specivo_search(query="quokka", project_key=project_key, mode="keyword"))
+        message = await _refused(specivo_search(query="quokka", project_key=project_key, mode="keyword"))
         return message.replace(project_key, "<KEY>")
 
     missing = await refusal(b_only_raw, "KMUNONE")
@@ -199,11 +208,11 @@ async def test_the_timer_outside_the_limit_is_out_of_reach(
     await db_session.commit()
     _as(w.limited_raw)
 
-    assert "No timer is running" in await server.specivo_timer(op="get")
-    assert "No active timer" in await _refused(server.specivo_timer(op="stop"))
-    assert "No active timer" in await _refused(server.specivo_timer(op="discard"))
-    assert "not found" in (await _refused(server.specivo_timer(op="start", issue_ref=w.b_issue["key"]))).lower()
-    assert "cannot reach" in await _refused(server.specivo_timer(op="start", issue_ref=w.a_issue["key"]))
+    assert "No timer is running" in await specivo_timer(op="get")
+    assert "No active timer" in await _refused(specivo_timer(op="stop"))
+    assert "No active timer" in await _refused(specivo_timer(op="discard"))
+    assert "not found" in (await _refused(specivo_timer(op="start", issue_ref=w.b_issue["key"]))).lower()
+    assert "cannot reach" in await _refused(specivo_timer(op="start", issue_ref=w.a_issue["key"]))
 
     timer = (await db_session.execute(select(ActiveTimer).where(ActiveTimer.user_id == owner_id))).scalar_one()
     assert timer.project_id == b_id

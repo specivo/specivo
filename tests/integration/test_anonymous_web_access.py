@@ -816,10 +816,13 @@ async def test_rendering_a_page_writes_no_rows(
     """A GET by a reader must never write — no audit row, no auto-created page."""
     from specivo.models.security_audit import SecurityAuditLog
     from specivo.models.wiki import WikiPage
+    from specivo.testing.conftest_base import only_own_audit_rows
 
     async def counts() -> tuple[int, int, int]:
         return (
-            (await db_session.execute(select(func.count()).select_from(SecurityAuditLog))).scalar_one(),
+            (
+                await db_session.execute(only_own_audit_rows(select(func.count()).select_from(SecurityAuditLog)))
+            ).scalar_one(),
             (await db_session.execute(select(func.count()).select_from(WikiPage))).scalar_one(),
             (await db_session.execute(select(func.count()).select_from(Journal))).scalar_one(),
         )

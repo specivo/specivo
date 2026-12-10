@@ -46,8 +46,10 @@ from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedErr
 from specivo.core.i18n import gettext as _
 from specivo.core.money import Money, format_decimal_plain
 from specivo.mcp.tools._common import _log_tool
+from specivo.mcp.untrusted import one_line
 from specivo.models.ai_subscription import AiSubscription, AiSubscriptionMember, AiTool
 from specivo.models.user import User
+from specivo.services import acting_principal
 from specivo.services.ai_subscription_service import AiSubscriptionService, SubscriptionInput
 from specivo.services.ai_usage_service import AiUsageService
 from specivo.services.api_key_scope import is_global_admin, is_limited_key
@@ -186,6 +188,7 @@ async def _owner(session: AsyncSession, caller: User, login: str | None) -> User
     if login is None or not login.strip() or login.strip().lower() == caller.login.lower():
         return caller
     if not is_global_admin(caller):
+        await acting_principal.refuse_held_back_admin(session, caller)
         raise PermissionDeniedError(_("Only administrators manage other people's AI subscriptions."))
     owner = await AiUsageService.user_by_login(session, login)
     if owner is None:
@@ -193,7 +196,7 @@ async def _owner(session: AsyncSession, caller: User, login: str | None) -> User
     if not _service.can_hold(owner):
         raise AppError(
             code="ai_subscription_owner_invalid",
-            message=f"{owner.login} is a service or system account; they hold no AI subscriptions",
+            message=f"{one_line(owner.login)} is a service or system account; they hold no AI subscriptions",
             status_code=422,
             field="user",
         )
@@ -225,11 +228,11 @@ async def _tools(session: AsyncSession) -> _Tools:
 
 def _covers(tools: _Tools, provider: str, tool_slugs: Sequence[str]) -> str:
     if tool_slugs:
-        return ", ".join(tools.names(tool_slugs))
-    names = tools.of_provider(provider)
+        return ", ".join(map(one_line, tools.names(tool_slugs)))
+    names = [one_line(n) for n in tools.of_provider(provider)]
     if not names:
-        return f"the tools of {provider} (none known yet)"
-    return f"{', '.join(names)} (the tools of {provider})"
+        return f"the tools of {one_line(provider)} (none known yet)"
+    return f"{', '.join(names)} (the tools of {one_line(provider)})"
 
 
 def _money(amount: Any, currency: str) -> str:
@@ -247,20 +250,20 @@ def _dates(starts_on: date, ends_on: date | None) -> str:
 def _line(sub: AiSubscription, tools: _Tools) -> str:
     seats = f"company plan, {sub.seat_count} seat(s), " if sub.user_id is None else ""
     text = (
-        f"#{sub.id} {sub.plan_name} [{sub.plan_key}] {sub.provider}, {seats}"
+        f"#{sub.id} {one_line(sub.plan_name)} [{one_line(sub.plan_key)}] {one_line(sub.provider)}, {seats}"
         f"{_money(sub.amount, sub.currency_code)} {_period(sub.billing_period)}, "
         f"{_dates(sub.starts_on, sub.ends_on)}; covers: {_covers(tools, sub.provider, sub.tool_slugs or [])}"
     )
     if sub.billing_account_id is not None:
         text += f"; billing account #{sub.billing_account_id}"
     if sub.notes:
-        text += f"; notes: {sub.notes}"
+        text += f"; notes: {one_line(sub.notes)}"
     return text
 
 
 def _preset_line(preset: PlanPreset, tools: _Tools) -> str:
     return (
-        f"{preset.key}: {preset.name}, {preset.provider}, {_money(preset.amount, preset.currency)} "
+        f"{preset.key}: {one_line(preset.name)}, {one_line(preset.provider)}, {_money(preset.amount, preset.currency)} "
         f"{_period(preset.billing_period)}; covers: {_covers(tools, preset.provider, preset.tool_slugs)}"
     )
 
@@ -281,7 +284,7 @@ def _family_label(key: tuple[str, tuple[str, ...]]) -> str:
 
 
 def _short(sub: AiSubscription) -> str:
-    return f"#{sub.id} {sub.plan_name} ({_dates(sub.starts_on, sub.ends_on)})"
+    return f"#{sub.id} {one_line(sub.plan_name)} ({_dates(sub.starts_on, sub.ends_on)})"
 
 
 def period_warnings(
@@ -337,7 +340,7 @@ async def _warnings_block(
 
 
 def _whose(owner: User, caller: User) -> str:
-    return "your" if owner.id == caller.id else f"{owner.login}'s"
+    return "your" if owner.id == caller.id else f"{one_line(owner.login)}'s"
 
 
 # ---------------------------------------------------------------------------
@@ -370,7 +373,7 @@ async def _ai_subscriptions(  # noqa: PLR0913
     if op == "presets":
         return await _presets(session, caller)
     if company or op in MEMBER_OPS:
-        _require_company_admin(caller)
+        await _require_company_admin(session, caller)
     else:
         _require_person_key(caller)
     if op == "list":
@@ -390,7 +393,7 @@ async def _ai_subscriptions(  # noqa: PLR0913
             session, caller, op, sub, user_login=user_login, member_id=member_id, starts_on=starts_on, ends_on=ends_on
         )
     if sub.user_id is None:
-        _require_company_admin(caller)
+        await _require_company_admin(session, caller)
     owner = sub.user_id
     family = family_key(sub)
     if op == "delete":
@@ -553,19 +556,20 @@ async def _add(session: AsyncSession, caller: User, user_login: str | None, peri
 # ---------------------------------------------------------------------------
 
 
-def _require_company_admin(user: User) -> None:
+async def _require_company_admin(session: AsyncSession, user: User) -> None:
     """Company plans: an unlimited key of an administrator."""
     if is_limited_key():
         raise PermissionDeniedError(
             _("Company AI plans belong to the instance, not to a project: connect with an unlimited API key.")
         )
     if not is_global_admin(user):
+        await acting_principal.refuse_held_back_admin(session, user)
         raise PermissionDeniedError(_("Only administrators manage company AI plans."))
 
 
 def _member_line(member: AiSubscriptionMember, logins: dict[int, str]) -> str:
     login = logins.get(member.user_id, str(member.user_id))
-    return f"member #{member.id} {login}, {_dates(member.starts_on, member.ends_on)}"
+    return f"member #{member.id} {one_line(login)}, {_dates(member.starts_on, member.ends_on)}"
 
 
 async def _member_block(session: AsyncSession, sub: AiSubscription) -> list[str]:
@@ -673,7 +677,7 @@ async def _member_op(
             ends_on=_parse_date(ends_on, "ends_on"),
             actor=caller,
         )
-        verb = f"Gave {person.login} a seat"
+        verb = f"Gave {one_line(person.login)} a seat"
     else:
         member = await _find_member(session, sub, member_id, user_login)
         if op == "end_member":
@@ -696,7 +700,7 @@ async def _member_op(
         "ai_subscriptions",
         {"op": op, "subscription_ids": [sub.id], "member_id": member.id},
     )
-    return "\n".join([f"{verb} on #{sub.id} {sub.plan_name}.", *await _member_block(session, sub)])
+    return "\n".join([f"{verb} on #{sub.id} {one_line(sub.plan_name)}.", *await _member_block(session, sub)])
 
 
 async def _find_member(

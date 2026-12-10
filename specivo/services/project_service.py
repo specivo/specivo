@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.core.constants import MEETING_MEDIA_RETENTION_SETTING
 from specivo.core.exceptions import (
     AnonymousAccessDeniedError,
     AppError,
@@ -31,12 +32,15 @@ from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.realtime.control import access_changed
+from specivo.schemas.knowledge_health import KNOWLEDGE_HEALTH_SETTING
 from specivo.schemas.project import KNOWN_MODULES, ProjectCreate, ProjectUpdate
+from specivo.services import agent_write_guard
 from specivo.services.anonymous_user_service import real_users_clause, refuse_anonymous_user
-from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
+from specivo.services.api_key_scope import acts_as_admin, is_global_admin, project_in_scope, scope_clause
 from specivo.services.branch_name import BRANCH_NAME_SETTINGS_KEY
 from specivo.services.computed_metadata_service import COMPUTED_METADATA_SETTINGS_KEY
 from specivo.services.entity_link_nodes import GRAPH_METADATA_KEYS_SETTING
+from specivo.services.entity_link_people import PEOPLE_EDGES_SETTING
 from specivo.services.permission_service import (
     Permission,
     anonymous_role,
@@ -46,6 +50,7 @@ from specivo.services.permission_service import (
     membership_roles,
     projects_granting,
 )
+from specivo.services.project_privacy_settings import apply_audited_settings, refuse_key_privilege_settings
 from specivo.services.similar_issues import SIMILAR_ISSUES_PROJECT_KEY
 
 logger = logging.getLogger(__name__)
@@ -56,7 +61,7 @@ _UPDATABLE_STATUSES = frozenset({1, 5})
 _PROJECT_STATUS_ARCHIVED = 9
 
 # Default modules enabled for every new project
-_DEFAULT_MODULES = ("issue_tracking", "wiki", "time_tracking")
+_DEFAULT_MODULES = ("issue_tracking", "wiki", "time_tracking", "meetings")
 
 PrincipalKind = Literal["user", "group"]
 
@@ -149,29 +154,33 @@ class Principal:
         return Member.group_id == self.id
 
 
+def _plain_settings() -> tuple[tuple[str, str], ...]:
+    """(``ProjectUpdate`` field, ``project.settings`` key) of the settings stored as given."""
+    from specivo.services.concept_extraction import RUN_LIMIT_SETTING
+    from specivo.services.concept_extraction import THRESHOLD_SETTING as CONCEPT_THRESHOLD_SETTING
+    from specivo.services.link_suggestion_service import THRESHOLD_SETTING
+    from specivo.services.provenance import AGENT_CONFIRM_SETTING
+
+    return (
+        ("computed_metadata", COMPUTED_METADATA_SETTINGS_KEY),
+        ("similar_issues", SIMILAR_ISSUES_PROJECT_KEY),
+        ("graph_metadata_keys", GRAPH_METADATA_KEYS_SETTING),
+        ("similar_links_threshold", THRESHOLD_SETTING),
+        ("concept_confidence_threshold", CONCEPT_THRESHOLD_SETTING),
+        ("concept_extraction_run_limit", RUN_LIMIT_SETTING),
+        ("meeting_media_retention_days", MEETING_MEDIA_RETENTION_SETTING),
+        ("ai_agent_confirm", AGENT_CONFIRM_SETTING),
+        ("graph_people_edges", PEOPLE_EDGES_SETTING),
+    )
+
+
 def _settings_changes(data: ProjectUpdate) -> dict[str, Any]:
     """The ``project.settings`` entries a partial update replaces."""
-    changes: dict[str, Any] = {}
-    if data.computed_metadata is not None:
-        changes[COMPUTED_METADATA_SETTINGS_KEY] = data.computed_metadata
+    changes = {key: getattr(data, field) for field, key in _plain_settings() if getattr(data, field) is not None}
     if data.branch_name is not None:
         changes[BRANCH_NAME_SETTINGS_KEY] = data.branch_name.model_dump()
-    if data.similar_issues is not None:
-        changes[SIMILAR_ISSUES_PROJECT_KEY] = data.similar_issues
-    if data.graph_metadata_keys is not None:
-        changes[GRAPH_METADATA_KEYS_SETTING] = data.graph_metadata_keys
-    if data.similar_links_threshold is not None:
-        from specivo.services.link_suggestion_service import THRESHOLD_SETTING
-
-        changes[THRESHOLD_SETTING] = data.similar_links_threshold
-    if data.concept_confidence_threshold is not None:
-        from specivo.services.concept_extraction import THRESHOLD_SETTING as CONCEPT_THRESHOLD_SETTING
-
-        changes[CONCEPT_THRESHOLD_SETTING] = data.concept_confidence_threshold
-    if data.concept_extraction_run_limit is not None:
-        from specivo.services.concept_extraction import RUN_LIMIT_SETTING
-
-        changes[RUN_LIMIT_SETTING] = data.concept_extraction_run_limit
+    if data.knowledge_health is not None:
+        changes[KNOWLEDGE_HEALTH_SETTING] = data.knowledge_health.model_dump()
     return changes
 
 
@@ -221,19 +230,16 @@ class ProjectService:
         return label
 
     async def _get_by_key(self, session: AsyncSession, key: str) -> Project | None:
-        """Look up a project by key, falling back to retired key aliases.
+        """Look up a project by key, falling back to retired key aliases (``project_keys``, current key first).
 
-        Uses a single query with LEFT JOIN to avoid two round-trips. A
+        One query. A
         project outside the authenticating API key's project limit is not
         found (``specivo.services.api_key_scope``).
         """
-        upper_key = key.upper()
-        stmt = (
-            select(Project)
-            .outerjoin(ProjectKeyAlias, ProjectKeyAlias.project_id == Project.id)
-            .where(or_(Project.key == upper_key, ProjectKeyAlias.old_key == upper_key))
-            .limit(1)
-        )
+        from specivo.services.project_keys import key_matches
+
+        matches = key_matches([key])
+        stmt = select(Project).join(matches, matches.c.project_id == Project.id).order_by(matches.c.rank).limit(1)
         result = await session.execute(stmt)
         project = result.scalar_one_or_none()
         if project is not None and not project_in_scope(project.id):
@@ -363,7 +369,7 @@ class ProjectService:
         """
         if not project_in_scope(project.id):
             raise NotFoundError(f"Project '{project.key}' not found")
-        if user.is_admin:
+        if acts_as_admin(user):
             return
         if user.is_anonymous:
             if await anonymous_role(session, project) is None:
@@ -478,7 +484,7 @@ class ProjectService:
 
     async def _accessible_projects_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
         """``accessible_projects_clause`` before the API key project limit is applied."""
-        if user.is_admin:
+        if acts_as_admin(user):
             return None
         if user.is_anonymous:
             from specivo.services.anonymous_access_service import is_anonymous_access_enabled
@@ -519,8 +525,12 @@ class ProjectService:
 
         When ``parent_id`` is present in the request payload (detected via
         ``model_fields_set``), the project is reparented.  A value of ``None``
-        moves the project to root; an integer value sets a new parent.
+        moves the project to root; an integer value sets a new parent. The new
+        parent is checked before anything changes.
         """
+        # Before anything changes: an API key may not let agents confirm links, nor make the graph name people.
+        refuse_key_privilege_settings(actor, project, data)
+        await self._require_new_parent_manageable(session, data, actor)
         if data.name is not None:
             project.name = data.name
         if data.description is not None:
@@ -551,8 +561,7 @@ class ProjectService:
             project.color = data.color
         settings_changes = _settings_changes(data) | await _concept_extraction_changes(session, project, data, actor)
         if settings_changes:
-            # Reassign a new dict so SQLAlchemy marks the JSONB column dirty.
-            project.settings = {**(project.settings or {}), **settings_changes}
+            await apply_audited_settings(session, project, settings_changes, actor, request)
         if "reporting_currency_code" in data.model_fields_set:
             from specivo.services.currency_service import CurrencyService
 
@@ -568,8 +577,6 @@ class ProjectService:
             )
 
         if "parent_id" in data.model_fields_set:
-            if data.parent_id is not None and actor is not None:
-                await self._require_parent_manageable(session, data.parent_id, actor)
             project = await self._reparent(session, project, data.parent_id)
             return project  # noqa: RET504
 
@@ -577,6 +584,13 @@ class ProjectService:
         await session.flush()
         await session.refresh(project)
         return project
+
+    async def _require_new_parent_manageable(
+        self, session: AsyncSession, data: ProjectUpdate, actor: User | None
+    ) -> None:
+        """Check the new parent *data* names, if any, before :meth:`update` changes anything."""
+        if "parent_id" in data.model_fields_set and data.parent_id is not None and actor is not None:
+            await self._require_parent_manageable(session, data.parent_id, actor)
 
     async def _require_parent_manageable(self, session: AsyncSession, parent_id: int, actor: User) -> None:
         """Raise unless *actor* may put a project under project *parent_id*.
@@ -595,6 +609,7 @@ class ProjectService:
             raise not_found from None
         if not await check_permission(actor, parent.id, Permission.MANAGE_PROJECT, session):
             raise PermissionDeniedError("You do not have the 'manage_project' permission in the new parent project")
+        await agent_write_guard.project_setup_write(session, actor, Permission.MANAGE_PROJECT, parent.id)
 
     async def _reparent(
         self,
@@ -751,7 +766,7 @@ class ProjectService:
         return project, issues_rekeyed
 
     async def delete(self, session: AsyncSession, project: Project) -> None:
-        """Delete *project* with its issues, wiki pages and time entries (database CASCADE).
+        """Delete *project* with its issues, wiki pages, time entries and meetings (cascade) and its conversations.
 
         Subprojects are not deleted along with it: ``projects.parent_id`` is
         ``RESTRICT``, so a project that has any raises ``ConflictError`` and
@@ -763,6 +778,15 @@ class ProjectService:
                 message=f"Project '{project.key}' has subprojects; delete or move them before deleting it"
             )
         access_changed(session, project_id=project.id)
+        # Meeting recordings are attachments without a foreign key to their meeting: removed
+        # here (files after the commit), or the cascade would leave them on disk for good.
+        from specivo.services.meeting_media_store import remove_project_media
+
+        await remove_project_media(session, project.id)
+        # Meeting transcripts are in schema ``conv``, which no cascade reaches: deleted here.
+        from specivo.services.meeting_conversation import delete_project_transcripts
+
+        await delete_project_transcripts(session, project.id)
         await session.delete(project)
         await session.flush()
         clear_role_cache(session)
@@ -1003,6 +1027,10 @@ class ProjectService:
                     "avatar_url": user.avatar_url,
                     "avatar_color": (user.preferences or {}).get("avatar_color", ""),
                     "is_service_account": bool(user.is_service_account),
+                    # An inactive member stays listed but cannot be made an assignee
+                    # (``issue_assignees.check_assignee``); pickers offer them only as
+                    # the current value.
+                    "is_active": user.status == "active",
                     "_last_login_at": user.last_login_at,
                     "roles": role_names,
                     "role_ids": role_ids,
@@ -1037,13 +1065,18 @@ class ProjectService:
         query: str | None = None,
         offset: int = 0,
         limit: int = 20,
+        *,
+        people_only: bool = False,
     ) -> list[User]:
         """Page through the people issues of *project* can be assigned to.
 
         A non-empty *query* is a case-insensitive substring match on login or
         display name. Ordered by display name, then login, so pages are stable.
+        *people_only* keeps active accounts that are no service accounts.
         """
         stmt = select(User).where(self.assignable_users_clause(project))
+        if people_only:
+            stmt = stmt.where(User.status == "active", User.is_service_account.is_(False))
         q = (query or "").strip()
         if q:
             pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -1176,7 +1209,7 @@ class ProjectService:
           may see (``IssueService.visible_issues_clause``)
         - member_count — distinct **people** with access, direct or via a group
         - group_count — how many of the memberships are held by a group
-        - wiki_page_count — 0 where *reader* may not read the wiki (``view_wiki``);
+        - wiki_page_count — 0 where *reader* may not read the wiki (``view_wiki``, module on);
           pages in the trash are not counted
         - modules (dict of module_name -> bool)
         - members (list of dicts with user_id, display_name, avatar_url)
@@ -1291,9 +1324,9 @@ class ProjectService:
         for group_row in (await session.execute(group_stmt)).all():
             stats[group_row.project_id]["group_count"] = group_row.group_count
 
-        # --- Wiki page counts, where *reader* may read the wiki ---
+        # --- Wiki page counts, where *reader* may read the wiki and its module is on ---
         listed = (await session.execute(select(Project).where(Project.id.in_(project_ids)))).scalars().all()
-        wiki_readable = await projects_granting(session, reader, listed, Permission.VIEW_WIKI)
+        wiki_readable = await projects_granting(session, reader, listed, Permission.VIEW_WIKI, module=True)
         wiki_stmt = (
             select(Wiki.project_id, func.count(WikiPage.id).label("page_count"))
             .join(WikiPage, Wiki.id == WikiPage.wiki_id)

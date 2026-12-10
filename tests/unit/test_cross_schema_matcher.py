@@ -1,0 +1,112 @@
+"""The statement matcher of the conversations boundary test: which schemas a statement names, and what is allowed."""
+
+from __future__ import annotations
+
+import pytest
+
+from specivo.conversations.cross_schema_allowlist import ALLOWED, comment
+from specivo.testing.cross_schema import tables_in, tags_in, violation
+
+pytestmark = pytest.mark.unit
+
+CORE = frozenset({"issues", "meetings", "passage_links", "external_participants", "users", "projects"})
+
+
+@pytest.mark.parametrize(
+    ("sql", "conv", "core"),
+    [
+        ("SELECT conv.passages.id FROM conv.passages WHERE conv.passages.kind = $1", {"passages"}, set()),
+        ('SELECT "conv"."passages"."id" FROM "conv"."passages"', {"passages"}, set()),
+        ("SELECT issues.id FROM issues JOIN conv.passages ON true", {"passages"}, {"issues"}),
+        ("SELECT 1 FROM public.issues, conv.speakers AS s", {"speakers"}, {"issues"}),
+        ('SELECT 1 FROM "issues" i, meetings m WHERE i.id = m.id', set(), {"issues", "meetings"}),
+        # A bare name in a table position that is not a core table is not counted.
+        ("SELECT * FROM generate_series(1, 3) AS g JOIN somewhere ON true", set(), set()),
+        # A CTE that shadows a core table's name is not the table.
+        (
+            "WITH issues AS (SELECT conv.passages.id FROM conv.passages) SELECT * FROM issues",
+            {"passages"},
+            set(),
+        ),
+        (
+            "WITH x (a) AS MATERIALIZED (SELECT 1) SELECT * FROM x JOIN meetings ON true",
+            set(),
+            {"meetings"},
+        ),
+        # A quoted name keeps its case: "Issues" is not issues.
+        ('SELECT 1 FROM "Issues"', set(), set()),
+        # Names in strings and comments are not tables.
+        ("SELECT 'FROM issues' AS t /* JOIN meetings */ FROM conv.passages -- , users", {"passages"}, set()),
+        ("UPDATE passage_links SET span_start = 1 FROM conv.passages WHERE true", {"passages"}, {"passage_links"}),
+        ("DELETE FROM passage_links USING conv.passages WHERE true", {"passages"}, {"passage_links"}),
+        ("INSERT INTO conv.speakers (label) SELECT login FROM users", {"speakers"}, {"users"}),
+        # A subquery's FROM list and the outer one each count.
+        (
+            "SELECT * FROM (SELECT 1 FROM issues, projects) AS a, conv.passages WHERE a.x IN (SELECT 1 FROM users)",
+            {"passages"},
+            {"issues", "projects", "users"},
+        ),
+        # After JOIN ... ON ..., a comma still lists a table of the FROM.
+        (
+            "SELECT 1 FROM conv.passages JOIN conv.speakers ON conv.speakers.id = conv.passages.speaker_id, issues "
+            "WHERE issues.id = 1",
+            {"passages", "speakers"},
+            {"issues"},
+        ),
+        # Columns named like a table are not tables.
+        ("SELECT conv.passages.id AS issues FROM conv.passages ORDER BY issues", {"passages"}, set()),
+    ],
+)
+def test_tables_in(sql: str, conv: set[str], core: set[str]) -> None:
+    assert tables_in(sql, CORE) == (conv, core)
+
+
+def test_tags_are_read_from_comments() -> None:
+    sql = f"SELECT {comment('passage_link_order')} 1 FROM passage_links JOIN conv.passages ON true"
+    assert tags_in(sql) == {"passage_link_order"}
+
+
+def test_a_join_of_both_schemas_needs_a_listed_tag() -> None:
+    plain = "SELECT 1 FROM conv.passages JOIN issues ON issues.id = 1"
+    assert violation(plain, CORE) is not None
+    assert violation("SELECT /* conv-join:made_up */ 1 FROM conv.passages JOIN issues ON true", CORE) is not None
+
+
+def test_a_tag_allows_only_its_own_conv_tables_and_core_partner() -> None:
+    tag = comment("passage_link_order")
+    links = "(SELECT passage_links.excerpt_id FROM passage_links) AS links"
+    assert violation(f"SELECT {tag} 1 FROM {links} JOIN conv.passages ON true", CORE) is None
+    # Another conv table than the entry allows.
+    assert violation(f"SELECT {tag} 1 FROM {links} JOIN conv.speakers ON true", CORE) is not None
+    # The tag copied onto a statement that joins passages to issues instead of links.
+    issues = "(SELECT issues.id FROM issues) AS links"
+    assert violation(f"SELECT {tag} 1 FROM {issues} JOIN conv.passages ON true", CORE) is not None
+
+
+def test_a_tag_does_not_allow_a_core_table_joined_in_its_own_select() -> None:
+    tag = comment("passage_link_order")
+    links = "(SELECT passage_links.id, passage_links.excerpt_id FROM passage_links JOIN meetings ON true) AS links"
+    allowed = f"SELECT {tag} links.id FROM {links} JOIN conv.passages ON conv.passages.id = links.excerpt_id"
+    assert violation(allowed, CORE) is None
+    # The review's case: a tag at the top, and another core table joined beside the conv one.
+    joined = f"SELECT {tag} 1 FROM passage_links JOIN conv.passages ON true JOIN issues ON true"
+    assert violation(joined, CORE) is not None
+    # A conv table outside the tagged select is not covered by the tag.
+    outside = f"SELECT * FROM ({allowed}) AS q JOIN conv.speakers ON true JOIN issues ON true"
+    assert violation(outside, CORE) is not None
+    # A wrapper that counts the tagged select is fine.
+    assert violation(f"SELECT count(*) FROM ({allowed}) AS anon_1", CORE) is None
+
+
+def test_one_schema_alone_is_fine() -> None:
+    assert violation("SELECT 1 FROM conv.passages JOIN conv.speakers ON true", CORE) is None
+    assert violation("SELECT 1 FROM issues JOIN meetings ON true", CORE) is None
+
+
+def test_the_allow_list_is_short_and_every_entry_says_why_and_its_later_form() -> None:
+    assert len(ALLOWED) <= 3
+    for name, entry in ALLOWED.items():
+        assert entry.conv_tables and entry.core_tables, name
+        assert entry.reason.strip() and entry.later.strip(), name
+    with pytest.raises(KeyError):
+        comment("not_listed")

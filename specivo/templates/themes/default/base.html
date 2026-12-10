@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sp-base" content="{{ base }}">
+  {#- A Back to a page htmx has no snapshot of (one marked hx-history="false", or one the cache dropped)
+      reloads it, instead of swapping the full answer into the body and running its scripts again. -#}
+  <meta name="htmx-config" content='{"refreshOnHistoryMiss": true}'>
   {# Live updates (frontend/js/lib/realtime.js): signed-in users only, so an
      anonymous visitor never asks for a ticket or opens a socket. "0" when the
      instance has them switched off: the client then only polls. #}

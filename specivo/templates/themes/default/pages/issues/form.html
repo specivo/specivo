@@ -48,6 +48,7 @@
        projectKey: {{ project.key | tojson }},
        displayKey: {{ (issue.display_key if issue else "") | tojson }},
        lockVersion: {{ issue.lock_version if issue else 0 }},
+       staleText: {{ _("Someone else changed this issue meanwhile. Nothing more was saved: reload the page and make your changes again.") | tojson }},
        tags: {{ (issue_tags if issue_tags is defined else []) | tojson }},
        similarEnabled: {{ "true" if (mode == 'create' and similar_issues_enabled) else "false" }},
        canManageRelations: {{ "true" if can_manage_relations else "false" }},
@@ -147,7 +148,7 @@
           <label class="modal-label" for="assignee">{% trans %}Assignee{% endtrans %}</label>
           <select id="assignee" class="modal-input" x-model="assigned_to_id">
             <option value="">{% trans %}Unassigned{% endtrans %}</option>
-            {% for m in members %}
+            {% for m in members if m.is_active is not false or (issue and issue.assigned_to_id == m.user_id) %}
             <option value="{{ m.user_id if m.user_id is defined else m.id }}">{{ m.user.login if m.user is defined else m.login }}{% if m.is_service_account %} · {{ _('agent') }}{% endif %}</option>
             {% endfor %}
           </select>
@@ -165,11 +166,11 @@
         </div>
         <div class="form-group">
           <label class="modal-label" for="start_date">{% trans %}Start Date{% endtrans %}</label>
-          <input type="date" id="start_date" class="modal-input" x-model="start_date">
+          <input type="date" id="start_date" class="modal-input" x-model="start_date" x-ref="startDate">
         </div>
         <div class="form-group">
           <label class="modal-label" for="due_date">{% trans %}Due Date{% endtrans %}</label>
-          <input type="date" id="due_date" class="modal-input" x-model="due_date">
+          <input type="date" id="due_date" class="modal-input" x-model="due_date" x-ref="dueDate">
         </div>
         <div class="form-group">
           <label class="modal-label">{% trans %}Estimated{% endtrans %}</label>
@@ -373,7 +374,7 @@
         <div style="display:flex;align-items:center;gap:var(--sp-space-sm);margin-bottom:var(--sp-space-xs);font-size:var(--sp-font-size-sm);">
           <span x-text="rel.type_label"></span>
           <strong x-text="rel.issue_key"></strong>
-          <a @click="pendingRelations.splice(i, 1)" style="color:var(--sp-danger);cursor:pointer;font-size:var(--sp-font-size-xs);">{% trans %}Remove{% endtrans %}</a>
+          <a @click="pendingRelations.splice(i, 1)" style="color: var(--sp-danger-text);cursor:pointer;font-size:var(--sp-font-size-xs);">{% trans %}Remove{% endtrans %}</a>
         </div>
       </template>
       <template x-if="showRelationForm">
@@ -425,11 +426,14 @@
         <div style="display:flex;align-items:center;gap:var(--sp-space-sm);margin-top:var(--sp-space-xs);font-size:var(--sp-font-size-sm);">
           <span x-text="f.name"></span>
           <span style="color:var(--sp-text-muted);" x-text="fileSizeKB(f)"></span>
-          <a @click="files.splice(i, 1)" style="color:var(--sp-danger);cursor:pointer;font-size:var(--sp-font-size-xs);">{% trans %}Remove{% endtrans %}</a>
+          <a @click="files.splice(i, 1)" style="color: var(--sp-danger-text);cursor:pointer;font-size:var(--sp-font-size-xs);">{% trans %}Remove{% endtrans %}</a>
         </div>
       </template>
     </div>
 
+    {% if mode == 'edit' %}
+    <p class="form-error sp-form-stale" role="alert" data-testid="issue-form-stale" x-text="staleNotice"></p>
+    {% endif %}
     {# Actions #}
     <div class="form-actions">
       <button class="sp-btn sp-btn-primary"
@@ -445,4 +449,6 @@
     </div>
   </form>
 </div>
+{# Saving changed dates asks the reschedule preview first (issueForm._submitEdit). #}
+{% if mode == 'edit' %}{% include "pages/_reschedule_preview.html" %}{% endif %}
 {% endblock %}

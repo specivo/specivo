@@ -16,7 +16,7 @@ from specivo.tasks import link_suggestions as tasks
 from tests.integration.link_graph_helpers import World, build_world, comment, issue, page
 from tests.integration.link_suggestion_helpers import _no_queued_tasks, default_model, embed, fill, key
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 assert _no_queued_tasks  # the autouse fixture, imported to be active here
 

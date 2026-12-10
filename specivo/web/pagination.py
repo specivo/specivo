@@ -129,6 +129,18 @@ def page_params(default: int = 25, maximum: int = 100, sizes: Sequence[int] = DE
     return dependency
 
 
+def fixed_page_params(size: int) -> Callable[..., Paging]:
+    """A dependency reading ``page`` (1-based) for a list whose page size the view fixes (no ``per_page``).
+
+    For "load more" blocks whose next page is the following *size* rows.
+    """
+
+    def dependency(page: int = Query(1, ge=1, le=MAX_PAGE)) -> Paging:
+        return Paging(page=page, per_page=size, default_per_page=size, sizes=(size,))
+
+    return dependency
+
+
 def _small_number(text: str) -> bool:
     """Whether *text* is a short run of ASCII digits (``"²".isdigit()`` is true, ``int("²")`` fails)."""
     return text.isascii() and text.isdecimal() and len(text) <= 7

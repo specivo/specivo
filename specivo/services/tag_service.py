@@ -9,18 +9,27 @@ recolor, delete) is gated at the API/MCP layer.
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from collections.abc import Sequence
+from typing import Any, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, literal, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError
-from specivo.models.project import EnabledModule, Project
+from specivo.models.project import Project
 from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
+from specivo.models.wiki import WikiPage
 from specivo.schemas.tag import TagCreate, TagUpdate
-from specivo.services.permission_service import Permission, check_permission
+from specivo.services import agent_write_guard
+from specivo.services.permission_service import (
+    ModuleAccess,
+    Permission,
+    check_module_permission,
+    check_permission,
+    module_access,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,27 +53,40 @@ class TagService:
         if kind == "wiki":
             await self._require_wiki(session, user, project, Permission.VIEW_WIKI, "view wiki pages")
 
-    async def require_write(self, session: AsyncSession, user: User, kind: TagTarget, project: Project) -> None:
+    async def require_write(
+        self,
+        session: AsyncSession,
+        user: User,
+        kind: TagTarget,
+        project: Project,
+        *,
+        issue_ids: Sequence[int] = (),
+    ) -> None:
         """Raise unless *user* may change the tags of a *kind* target in *project*.
 
         Tagging is editing: issues need ``edit_issues``, wiki pages the wiki
         module and ``manage_wiki``. Whoever may tag may also create a new tag
-        name on the fly, as the tag field and the MCP ``add`` op do.
+        name on the fly, as the tag field and the MCP ``add`` op do. For
+        issues, *issue_ids* are the issues tagged: an agent's person must hold
+        ``edit_issues`` and see each (``agent_write_guard.issue_tags``). For
+        wiki pages the person must hold ``manage_wiki``; the caller checks
+        the page itself once it is found (``agent_write_guard.wiki_page_tags``).
         """
         if kind == "wiki":
             await self._require_wiki(session, user, project, Permission.MANAGE_WIKI, "edit wiki pages")
-        elif not await check_permission(user, project.id, Permission.EDIT_ISSUES, session):
+            await agent_write_guard.wiki_page_tags(session, user, project.id, ())
+            return
+        if not await check_permission(user, project.id, Permission.EDIT_ISSUES, session):
             raise PermissionDeniedError("You do not have permission to edit issues in this project")
+        await agent_write_guard.issue_tags(session, user, project.id, issue_ids)
 
     async def _require_wiki(
         self, session: AsyncSession, user: User, project: Project, permission: Permission, action: str
     ) -> None:
-        enabled = await session.scalar(
-            select(EnabledModule.id).where(EnabledModule.project_id == project.id, EnabledModule.name == "wiki")
-        )
-        if enabled is None:
+        answer = await module_access(session, user, project.id, permission)
+        if answer is ModuleAccess.MODULE_DISABLED:
             raise PermissionDeniedError("Wiki module is not enabled for this project")
-        if not await check_permission(user, project.id, permission, session):
+        if answer is ModuleAccess.DENIED:
             raise PermissionDeniedError(f"You do not have permission to {action} in this project")
 
     # -----------------------------------------------------------------------
@@ -95,13 +117,21 @@ class TagService:
         result = await session.execute(stmt)
         return list(result.scalars().all())
 
-    async def list_with_usage(self, session: AsyncSession, project_id: int) -> list[tuple[Tag, int, int]]:
-        """List tags with (issue_count, wiki_count) usage, ordered by name."""
+    async def list_with_usage(self, session: AsyncSession, project_id: int, reader: User) -> list[tuple[Tag, int, int]]:
+        """List tags with (issue_count, wiki_count) usage, ordered by name.
+
+        ``wiki_count`` counts wiki pages outside the trash, and is 0 unless
+        *reader* may read the project's wiki with its module on (admins too).
+        """
+        wiki_count: Any = literal(0)
+        if await check_module_permission(session, reader, project_id, Permission.VIEW_WIKI):
+            live_page = select(WikiPage.id).where(WikiPage.id == TagLink.wiki_page_id, WikiPage.deleted_at.is_(None))
+            wiki_count = func.count().filter(and_(TagLink.wiki_page_id.is_not(None), live_page.exists()))
         stmt = (
             select(
                 Tag,
                 func.count(TagLink.issue_id).label("issue_count"),
-                func.count(TagLink.wiki_page_id).label("wiki_count"),
+                wiki_count.label("wiki_count"),
             )
             .outerjoin(TagLink, TagLink.tag_id == Tag.id)
             .where(Tag.project_id == project_id)

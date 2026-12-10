@@ -85,6 +85,173 @@ The bundle includes:
 - `Makefile` (`make help`; the `download-model`, `backfill-embeddings`, `reindex-fts` and
   `import-data` targets work against the bundle's compose file)
 - Installation guide (`docs/INSTALL.md`)
+- Software bill of materials and its signature, in `sbom/` (release bundles of 0.18.0 and later; see [Software bill of materials and signatures](#software-bill-of-materials-and-signatures))
+
+## Software bill of materials and signatures
+
+Each release publishes a software bill of materials (SBOM) for the image, and
+signs the image, the SBOM and the offline bundle with Sigstore (keyless: the
+signing identity is the release workflow of this repository, on a `vX.Y.Z`
+tag). Use it to know what is inside the image, to check new advisories against
+it yourself, and to confirm that a file or image really comes from the release
+workflow.
+
+**Available from 0.18.0 on.** Releases up to and including 0.17.x have no SBOM
+file, no SBOM attestation and no signatures, and at most the minimal build
+provenance that BuildKit adds by default. The commands below fail for them:
+`cosign verify` fails with a non-zero exit because the image has no signature,
+`docker buildx imagetools inspect` shows no SBOM, and the release assets and
+bundles have no `.cdx.json` or `.sigstore.json` files. This does not
+mean an older image was tampered with; it was released before signing started.
+To get an inventory of an older image, generate one yourself (it is not signed,
+so it tells you what is inside, not where it came from):
+
+```bash
+trivy image --platform linux/amd64 --format cyclonedx --scanners license --output specivo-X.Y.Z.cdx.json specivo/specivo:X.Y.Z
+```
+
+Upgrading to 0.18.0 or later is the way to get signed images and SBOMs.
+
+### What you get
+
+| Where | File or attestation | What it is |
+|---|---|---|
+| GitHub Release assets, and `sbom/` in the offline bundle | `specivo-X.Y.Z.cdx.json` | CycloneDX (JSON) SBOM of the release image, linux/amd64. Lists the OS packages and Python packages in the image. It is an inventory only: it has no vulnerability data, so it does not go stale. |
+| Same | `specivo-X.Y.Z.cdx.json.sigstore.json` | Sigstore bundle for the SBOM file: signature, signing certificate and transparency log proof. |
+| GitHub Release assets | `specivo-X.Y.Z-bundle.tar.gz` and `specivo-X.Y.Z-bundle.tar.gz.sigstore.json` | The offline bundle and its Sigstore bundle. Verify the tarball before you extract it. |
+| Docker Hub and GHCR, attached to the image index | SBOM attestation (SPDX) | Made by BuildKit at build time, for both platforms. |
+| Docker Hub and GHCR, attached to the image index | Provenance attestation (SLSA) | Build provenance of the image, at maximum detail (source, build inputs, builder). |
+| Docker Hub and GHCR, in the registry | Image signature | Keyless signature on the image digest. |
+
+Tags: `X.Y.Z` is the exact version on both registries. `X.Y` and `latest` move
+only for final releases: a pre-release such as `0.19.0-rc1` gets its own tag and
+leaves `latest` on the last final release.
+
+The SBOM file describes the linux/amd64 image. The arm64 image is built from
+the same Dockerfile and lockfile, but its package list is not in the file. For
+an arm64 inventory, run Trivy on that platform:
+`trivy image --platform linux/arm64 --format cyclonedx --scanners license --output sbom-arm64.cdx.json specivo/specivo:X.Y.Z`.
+
+### Scan the SBOM for vulnerabilities
+
+The SBOM is an inventory. Scan it when you want to, including after the
+release, as new advisories are published. You don't need a new release for
+that.
+
+```bash
+trivy sbom specivo-X.Y.Z.cdx.json      # vulnerabilities, from Trivy's advisory database
+grype sbom:specivo-X.Y.Z.cdx.json      # the same check with Grype
+```
+
+To keep the components in Dependency-Track, upload the file (Projects, then
+Upload BOM, in the UI) or use the API:
+
+```bash
+curl -X POST "https://dtrack.example.com/api/v1/bom" \
+  -H "X-Api-Key: $DTRACK_API_KEY" \
+  -F "autoCreate=true" \
+  -F "projectName=Specivo" \
+  -F "projectVersion=X.Y.Z" \
+  -F "bom=@specivo-X.Y.Z.cdx.json"
+```
+
+### Read the attestations
+
+Attestations are attached to the image index. With Docker Buildx:
+
+```bash
+docker buildx imagetools inspect specivo/specivo:X.Y.Z --format '{{ json .SBOM }}'
+docker buildx imagetools inspect specivo/specivo:X.Y.Z --format '{{ json .Provenance }}'
+```
+
+### Verify the signatures
+
+You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
+The release is signed with cosign v3.1.6. The checks below accept only the
+release workflow of this repository, run on the `vX.Y.Z` tag of this version
+(set `IDENTITY` to that tag), through the GitHub OIDC issuer:
+
+```bash
+IDENTITY='https://github.com/specivo/specivo/.github/workflows/release.yml@refs/tags/vX.Y.Z'
+ISSUER=https://token.actions.githubusercontent.com
+REPO=specivo/specivo
+
+# The image, by digest. The signature is on the digest, not on the tag. The
+# tag resolves to the signed digest; the template prints that digest.
+DIGEST=$(docker buildx imagetools inspect specivo/specivo:X.Y.Z --format '{{.Manifest.Digest}}')
+cosign verify "specivo/specivo@${DIGEST}" \
+  --certificate-identity "$IDENTITY" \
+  --certificate-oidc-issuer "$ISSUER" \
+  --certificate-github-workflow-repository "$REPO" \
+  --certificate-github-workflow-trigger push
+
+# The GHCR copy: the same digest, signed separately on that registry
+cosign verify "ghcr.io/specivo/specivo@${DIGEST}" \
+  --certificate-identity "$IDENTITY" \
+  --certificate-oidc-issuer "$ISSUER" \
+  --certificate-github-workflow-repository "$REPO" \
+  --certificate-github-workflow-trigger push
+
+# The SBOM file, with its bundle
+cosign verify-blob specivo-X.Y.Z.cdx.json \
+  --bundle specivo-X.Y.Z.cdx.json.sigstore.json \
+  --certificate-identity "$IDENTITY" \
+  --certificate-oidc-issuer "$ISSUER" \
+  --certificate-github-workflow-repository "$REPO" \
+  --certificate-github-workflow-trigger push
+```
+
+To run exactly the image that was signed, pin the image reference by digest in
+your compose override for each Specivo service (`image: specivo/specivo@${DIGEST}`) instead of the tag.
+A tag can be moved; a digest cannot.
+
+A successful check exits with 0. If it fails, don't use the file or the image.
+
+### Verify offline (air-gapped)
+
+The image signature is stored in the registry, so it cannot be checked
+without access to the registry. The offline bundle and the SBOM can be checked
+without it, with a copy of the Sigstore trusted root:
+
+1. While online, download the public Sigstore trusted root, `trusted_root.json`,
+   from the [sigstore/root-signing](https://github.com/sigstore/root-signing)
+   repository (`targets/trusted_root.json`). Keep it with the bundle. Check it
+   against your own trust policy before you rely on it.
+2. Download `specivo-X.Y.Z-bundle.tar.gz.sigstore.json` next to the bundle, and
+   transfer both files together.
+3. On the air-gapped host, before you extract or load anything:
+
+```bash
+IDENTITY='https://github.com/specivo/specivo/.github/workflows/release.yml@refs/tags/vX.Y.Z'
+ISSUER=https://token.actions.githubusercontent.com
+REPO=specivo/specivo
+
+cosign verify-blob specivo-X.Y.Z-bundle.tar.gz \
+  --bundle specivo-X.Y.Z-bundle.tar.gz.sigstore.json \
+  --trusted-root trusted_root.json \
+  --certificate-identity "$IDENTITY" \
+  --certificate-oidc-issuer "$ISSUER" \
+  --certificate-github-workflow-repository "$REPO" \
+  --certificate-github-workflow-trigger push
+```
+
+After extracting, the SBOM in `sbom/` is checked the same way:
+
+```bash
+cosign verify-blob sbom/specivo-X.Y.Z.cdx.json \
+  --bundle sbom/specivo-X.Y.Z.cdx.json.sigstore.json \
+  --trusted-root trusted_root.json \
+  --certificate-identity "$IDENTITY" \
+  --certificate-oidc-issuer "$ISSUER" \
+  --certificate-github-workflow-repository "$REPO" \
+  --certificate-github-workflow-trigger push
+```
+
+The bundle includes the transparency log entry that cosign writes at signing,
+so the log is not queried for these checks. Don't add `--insecure-ignore-tlog`:
+it skips the log check. Whether cosign 3.1.6 makes no network request with
+`--trusted-root` is not verified yet; test it on an isolated host before you
+rely on it.
 
 ## Architecture
 
@@ -105,6 +272,7 @@ The bundle includes:
 | **api** | specivo/specivo | FastAPI application server |
 | **celery-worker** | specivo/specivo | Async task processing (emails, webhooks, search reindex) |
 | **celery-embeddings** | specivo/specivo | Embedding jobs for semantic search, on the `embeddings` queue; one process, so one copy of the model in memory |
+| **celery-media** | specivo/specivo | Reads meeting recordings' metadata with ffprobe (uploads it cannot read are deleted), on the `media` queue, one task at a time in PID 1 (`--pool=solo`); isolated: no `.env`, database or secret key, the `media` network to Valkey only as the ACL user `specivo-media` (its queue and `media:*` keys), the recordings read-only, read-only root, no capabilities, CPU/memory/process limits |
 | **celery-beat** | specivo/specivo | Scheduled task runner |
 | **db** | pgvector/pgvector:pg19 (or `SPECIVO_PG_IMAGE`) | PostgreSQL with pgvector (optional — use external) |
 | **valkey** | valkey/valkey:9-alpine | Cache, task broker, pub/sub (optional — use external) |
@@ -123,7 +291,16 @@ All configuration is via environment variables. Set them in `.env` (gitignored; 
 | `DATABASE_URL` | No | built from `POSTGRES_PASSWORD` | PostgreSQL connection string. Set it to use your own database; it then wins over the bundled default |
 | `VALKEY_PASSWORD` | Yes | — | Password of the bundled Valkey; Compose builds `REDIS_URL` from it and starts Valkey with it |
 | `REDIS_URL` | No | `redis://:<VALKEY_PASSWORD>@valkey:6379/0` | Cache and Celery broker (Redis protocol); the default is the bundled Valkey. Set it in `.env` to use your own server |
+| `VALKEY_MEMORY_WARN_MB` | No | `512` | Valkey memory (MiB) past which `/health/` reports `redis_memory: high` and the worker logs a warning every 5 minutes; see [Valkey memory](#valkey-memory). `0`: only a server `maxmemory` warns |
 | `SPECIVO_PORT` | No | `9933` | External port (nginx) |
+| `MEETING_MEDIA_MAX_SIZE_MB` | No | `500` | Largest meeting recording in MB (413 above it; at most `2000`). The bundled nginx lets this route through up to 2 GB and leaves the limit to the app; a proxy of your own needs a body limit at least this large for `.../meetings/<n>/media/` |
+| `FFPROBE_PATH` | No | empty (`ffprobe` on `PATH`) | ffprobe binary for recording metadata; the image bundles Debian's `ffmpeg`. Missing: metadata is `unavailable`, everything else works |
+| `FFPROBE_TIMEOUT_SECONDS` | No | `30` | Seconds one probe may run before its process group is killed |
+| `MEDIA_TOOL_MEMORY_MB` | No | `1024` | Address space one ffprobe run may use |
+| `MEDIA_VALKEY_PASSWORD` | Yes | — | Password of `specivo-media`, the Valkey ACL user of `celery-media` (its queue and `media:*` keys only); the bundled Valkey creates it at every start |
+| `MEDIA_REDIS_URL` | No | built from `MEDIA_VALKEY_PASSWORD` | Broker URL of `celery-media`; set it with your own Valkey, for a user created there with the same rules |
+| `MEDIA_QUEUE` | No | `media` | Celery queue of the media tool tasks, read by `celery-media`; `celery` runs them in `celery-worker`, only with `MEDIA_ALLOW_UNISOLATED=true` |
+| `MEDIA_WORKER_MEMORY` / `MEDIA_WORKER_CPUS` | No | `1536m` / `1` | Limits of the `celery-media` container |
 | `SPECIVO_VERSION` | No | `latest` | Docker image tag |
 | `SPECIVO_DATA_DIR` | No | `./specivo-data` | Persistent data directory |
 | `DEBUG` | No | `false` | Enable debug mode |
@@ -245,6 +422,10 @@ the app user's home (`/home/specivo/.local/state/specivo/`, mode 0700).
 - **Health check.** The image has a `HEALTHCHECK` that requests `/health/` (behind
   `STEALTH_PREFIX` when set) in the container that runs the web server; in the Celery containers it
   passes without probing.
+- **Stopping.** On `docker compose stop` uvicorn finishes the requests it can, cancels those still
+  open after 5 s (`--timeout-graceful-shutdown 5`: open live-update sockets and MCP streams), gives
+  their audit rows 3 s more and shuts down. The api service has `stop_grace_period: 20s` for that. If
+  you start uvicorn yourself, pass the same option.
 
 ### Using External Database
 
@@ -284,6 +465,38 @@ Set it in `.env`, like `DATABASE_URL`, with the password in it if the server has
 (`redis://:password@your-redis-host:6379/0`). Turn the `valkey` service off in
 `docker-compose.override.yml` (`profiles: [bundled-valkey]`). Like `db`, it is an optional dependency
 of the `api` container. Compose still asks for a `VALKEY_PASSWORD` (any generated value).
+
+### Valkey memory
+
+Valkey holds the Celery queue, the rate-limit counters, the audit throttle's counts and caches. The
+bundled server runs with no `maxmemory` and no eviction policy on purpose: evicting keys would drop
+queued tasks, rate-limit counters and counts of throttled audit events. Do not add an eviction policy
+(`maxmemory-policy allkeys-lru` and the like). With your own server, keep its policy at
+`noeviction`. Memory is watched instead:
+
+- `/health/` reports `redis_memory`: `ok`, `high` once Valkey uses more than `VALKEY_MEMORY_WARN_MB`
+  (default 512 MiB; with a `maxmemory` set on the server, 80 % of it when that is lower), or `unknown`
+  when the server refuses `INFO`. While it is `high`, `status` is `degraded`. The answer stays HTTP
+  200, so the container health check does not restart anything. The reading is taken at most every
+  10 s. The bundled nginx answers `/health/` only to private networks (the Docker networks and
+  localhost), so poll it from the host or your monitoring network, not from the internet.
+- The `check-valkey-memory` beat task logs a warning in the `celery-worker` log every 5 minutes while
+  the memory is high: `Valkey uses N MiB of memory, past the warning threshold ...`.
+
+A small install uses a few MiB. The audit throttle's waiting counts are bounded (at most 50,000
+per-address keys and 10,000 claims) and the sweep drains them every two minutes; each address also
+holds a one-minute window key. A heavy spray of refused credentials from many addresses stays in the
+order of 100 MiB, so the default threshold leaves room for it and warns about anything larger.
+
+**Recommended alert.** Poll `/health/` (behind `STEALTH_PREFIX` when set) from the host every minute
+and alert when
+`redis_memory` is `high` for 10 minutes, or alert on the warning line in the worker log. To see what
+grows: `docker compose exec valkey sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --no-auth-warning --bigkeys'`
+and `INFO keyspace`. Without a limit, Valkey grows until the host runs out of memory and the kernel
+stops it. It restarts with its data, kept in its append-only file; if that data is what filled the
+memory, it can be stopped again while loading it. With a `maxmemory` and `noeviction`, Valkey refuses
+writes instead: new tasks are not queued, and every throttled audit event is written as a row of its
+own, so no audit row is lost, but the throttle no longer holds back a flood of rows.
 
 ## Multiple instances on one host
 
@@ -444,6 +657,36 @@ Browsers keep a WebSocket open at `/ws/` (after `STEALTH_PREFIX`) for live updat
 you use must let it upgrade, keep it open well past the 25 second heartbeat, and either pass `Host`
 on unchanged or have `APP_URL` set to the public address. See "Live updates (WebSockets)" in the
 [configuration guide](guide/en/install/configuration.md#live-updates-websockets).
+
+#### Calendar feed URLs in your proxy's logs
+
+A calendar feed URL carries its secret in the path: `/calendar/feeds/<token>.ics` (after
+`STEALTH_PREFIX`). Anyone who reads the token from a log can read the feed. The bundled nginx cuts
+the token to its first 8 characters in its access log and writes only critical errors for that path.
+Specivo's own logs do the same. A proxy in front of it logs the whole path by default, so do the
+same there. For nginx:
+
+```nginx
+# In the http block: the feed token cut to its first 8 characters
+map $request_uri $specivo_log_uri {
+    "~^(?<feed>[^?]*/calendar/feeds/[A-Za-z0-9_-]{0,8})" "${feed}...";
+    default $request_uri;
+}
+log_format specivo '$remote_addr - [$time_local] "$request_method $specivo_log_uri" $status';
+
+# In the server block
+access_log /var/log/nginx/specivo.log specivo;
+location /calendar/feeds/ {
+    error_log /var/log/nginx/error.log crit;
+    proxy_pass http://localhost:9933;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+In Caddy (2.8 or later), leave those requests out of the access log with `log_skip /calendar/feeds/*`
+in the site block.
 
 ### Option 2: Caddy (auto-HTTPS)
 

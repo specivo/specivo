@@ -58,23 +58,23 @@ _EXPECTED: dict[str, Any] = {
             ("issue", 3, 0.015625, None, 4, "s3"),
         ],
         8,
-        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "all": 8},
+        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "decisions": 0, "all": 8},
     ),
     "wiki": (
         [("wiki", 5, 0.016129032, 2, None, "s5"), ("wiki_page", 6, 0.015873016, None, 3, "s6")],
         2,
-        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "all": 8},
+        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "decisions": 0, "all": 8},
     ),
     "comments": (
         [("journal", 7, 0.016129032, None, 2, "s7"), ("comment", 7, 0.015873016, 3, None, "s7")],
         2,
-        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "all": 8},
+        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "decisions": 0, "all": 8},
     ),
-    "bogus": ([], 0, {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "all": 8}),
+    "bogus": ([], 0, {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "decisions": 0, "all": 8}),
     "page": (
         [("attachment", 9, 0.030769231, 5, 5, "s9"), ("wiki", 5, 0.016129032, 2, None, "s5")],
         8,
-        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "all": 8},
+        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "decisions": 0, "all": 8},
     ),
     "pinned": (
         [
@@ -83,7 +83,7 @@ _EXPECTED: dict[str, Any] = {
             ("attachment", 9, 0.03125, 4, 4, "s9"),
         ],
         8,
-        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "all": 8},
+        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "decisions": 0, "all": 8},
     ),
     "pinned_page2": (
         [
@@ -92,12 +92,12 @@ _EXPECTED: dict[str, Any] = {
             ("wiki_page", 6, 0.016129032, None, 2, "s6"),
         ],
         8,
-        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "all": 8},
+        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "decisions": 0, "all": 8},
     ),
     "pinned_wiki": (
         [("wiki", 5, 0.016129032, 2, None, "s5"), ("wiki_page", 6, 0.015873016, None, 3, "s6")],
         2,
-        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "all": 8},
+        {"issues": 3, "wiki": 2, "comments": 2, "attachments": 1, "decisions": 0, "all": 8},
     ),
 }
 
@@ -132,5 +132,5 @@ async def test_nothing_found_on_either_side() -> None:
         assert await svc.hybrid_search(AsyncMock(), "login", AsyncMock()) == (
             [],
             0,
-            {"issues": 0, "wiki": 0, "comments": 0, "attachments": 0, "all": 0},
+            {"issues": 0, "wiki": 0, "comments": 0, "attachments": 0, "decisions": 0, "all": 0},
         )

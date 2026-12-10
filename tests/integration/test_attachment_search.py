@@ -32,11 +32,13 @@ from specivo.models.role import Role
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, AdminUserFactory, UserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.vector_storage]
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -127,6 +129,7 @@ async def _create_mock_model(db: AsyncSession) -> EmbeddingModel:
     )
     db.add(model)
     await db.commit()
+    await ensure_storage(db, model)
     await db.refresh(model)
     return model
 
@@ -745,10 +748,12 @@ async def test_attachment_upload_audit_logged(
     )
 
     result = await db_session.execute(
-        select(SecurityAuditLog).where(
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(
             SecurityAuditLog.event_type == "attachment_uploaded",
             SecurityAuditLog.resource_type == "Attachment",
         )
+        .order_by(SecurityAuditLog.id)
     )
     audit_logs = result.scalars().all()
     assert audit_logs
@@ -791,10 +796,12 @@ async def test_attachment_description_update_audit_logged(
 
     # Check for audit event
     result = await db_session.execute(
-        select(SecurityAuditLog).where(
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(
             SecurityAuditLog.event_type == "attachment_description_updated",
             SecurityAuditLog.resource_type == "Attachment",
         )
+        .order_by(SecurityAuditLog.id)
     )
     audit_logs = result.scalars().all()
     assert audit_logs

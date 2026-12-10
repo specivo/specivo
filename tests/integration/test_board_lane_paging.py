@@ -19,7 +19,7 @@ from html import unescape
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import event, insert
+from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
@@ -34,12 +34,17 @@ from specivo.models.user import User
 from specivo.services.anonymous_access_service import set_anonymous_access_enabled, set_anonymous_permissions
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import Permission, clear_role_cache
+from specivo.testing.sql_recorder import recorded_statements
 from specivo.web.boards import parse_lane_pages
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [
+    pytest.mark.asyncio(loop_scope="function"),
+    pytest.mark.integration,
+    pytest.mark.usefixtures("pinned_lookup_cache"),
+]
 
 KEY = "BLP"
 
@@ -322,18 +327,8 @@ async def test_parse_lane_pages() -> None:
 async def _count_board_queries(client: AsyncClient, db: AsyncSession, user: User) -> int:
     url = f"/projects/{KEY}/issues/?view=board&status=all"
     await client.get(url, cookies=_cookie(user))
-    statements: list[str] = []
-
-    def _record(conn, cursor, statement, *args) -> None:
-        if not statement.lstrip().upper().startswith(("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")):
-            statements.append(statement)
-
-    engine = db.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", _record)
-    try:
+    with recorded_statements(db) as statements:
         resp = await client.get(url, cookies=_cookie(user))
-    finally:
-        event.remove(engine, "before_cursor_execute", _record)
     assert resp.status_code == 200
     return len(statements)
 

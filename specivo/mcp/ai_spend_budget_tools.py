@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.mcp.tools._common import _log_tool
+from specivo.mcp.untrusted import one_line
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_spend_budget import AiSpendBudget
 from specivo.models.user import User
@@ -55,7 +56,7 @@ def _require_unlimited_key() -> None:
 def _line(budget: AiSpendBudget, account: AiBillingAccount | None, progress: BudgetProgress | None) -> str:
     if account is not None:
         whose = "company account" if account.owner_user_id is None else "personal account"
-        target = f"{account.name} [{account.slug}] ({whose} #{account.id})"
+        target = f"{one_line(account.name)} [{one_line(account.slug)}] ({whose} #{account.id})"
     else:
         target = f"{PAYER_BUDGET_NAMES.get(budget.payer or '', budget.payer)} (payer {budget.payer})"
     parts = [

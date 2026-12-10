@@ -26,6 +26,7 @@ from specivo.models.sso import SsoProvider
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from specivo.testing.oidc_mock import MockIdP
 from specivo.testing.sso import SsoLoginDriver, link_identity
 from tests.factories.user import TEST_PASSWORD, AdminUserFactory, ServiceAccountFactory, UserFactory
@@ -255,7 +256,11 @@ class TestAdminPage:
 
 
 async def _audit_rows(db: AsyncSession, event: AuditEvent) -> list[SecurityAuditLog]:
-    stmt = select(SecurityAuditLog).where(SecurityAuditLog.event_type == event.value).order_by(SecurityAuditLog.id)
+    stmt = (
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(SecurityAuditLog.event_type == event.value)
+        .order_by(SecurityAuditLog.id)
+    )
     return list((await db.execute(stmt)).scalars().all())
 
 

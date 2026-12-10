@@ -624,3 +624,19 @@ class TestWaitingLinks:
         store = LinksStore.open(tmp_path / "links.sqlite", SYSTEM, INSTANCE, writable=True, key=KEY_A)
         assert store.is_trusted(replace(row, signature=store.sign(row))) is False
         store.rollback()
+
+
+class TestRowIdRange:
+    """Journals and their details have BIGINT ids; issues and wiki versions INTEGER ones."""
+
+    @pytest.mark.parametrize(
+        ("entity", "column"), [("journal", "notes"), ("journal_detail", "old_value"), ("journal_detail", "new_value")]
+    )
+    def test_a_journal_row_past_integer_is_well_formed(self, entity, column):
+        assert links_file.well_formed(_text(2**31, entity=entity, column=column))
+        assert not links_file.well_formed(_text(2**63, entity=entity, column=column))
+
+    @pytest.mark.parametrize(("entity", "column"), [("issue", "description"), ("wiki_version", "text")])
+    def test_an_integer_row_past_integer_is_refused(self, entity, column):
+        assert links_file.well_formed(_text(2**31 - 1, entity=entity, column=column))
+        assert not links_file.well_formed(_text(2**31, entity=entity, column=column))

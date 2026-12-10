@@ -15,7 +15,8 @@ Pipeline:
       -> markdown.markdown(...)    with fenced_code, tables, toc, codehilite
            + mermaid fences: ```mermaid -> <pre class="sp-mermaid">source</pre>
              (the browser draws the diagram, see frontend/js/modules/mermaid.js)
-           + wiki link inline pattern: [[Page]] -> <a href="/projects/X/wiki/page/">
+           + wiki link inline patterns (markdown_wiki_links): [[Page]] -> <a href="/projects/X/wiki/page/">,
+             [[KEY:Page]] -> KEY's wiki, wiki:KEY/slug -> the page
            + issue ref inline pattern: PROJ-123 -> <a href="/issue/PROJ-123/">
            + bare URL inline pattern: https://x.example/a -> <a href="https://x.example/a">
              (all three on parsed text only, so code and raw HTML blocks are
@@ -36,6 +37,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 from urllib.parse import unquote, urlsplit
@@ -57,12 +59,19 @@ from markdown.util import HTML_PLACEHOLDER_RE, AtomicString
 from specivo.core.app_url import base_path, prefixed, strip_base
 from specivo.core.i18n import gettext as _
 from specivo.services import markdown_budget
+from specivo.services.entity_link_refs import split_project_prefix
 from specivo.services.markdown_budget import (
     RenderDeadline,
     RenderDeadlineError,
     charge_render,
     render_allowance,
     render_hazard,
+)
+from specivo.services.markdown_wiki_links import WIKI_MENTION_PATTERN as _WIKI_MENTION_PATTERN
+from specivo.services.markdown_wiki_links import (
+    WikiLinkExtension,
+    WikiMentionExtension,
+    parse_wiki_mention,
 )
 from specivo.services.wiki_utils import WIKI_LINK_RE as _WIKI_LINK_RE
 from specivo.services.wiki_utils import slugify as _wiki_slugify
@@ -364,8 +373,7 @@ _URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
 # label, a link target, a URL path). Prose in parentheses, "(PROJ-123)", is linked.
 _ISSUE_REF_PATTERN = r"(?<!\[)(?<!\]\()(?<!/)\b([A-Z][A-Z0-9]+-\d+)\b"
 _ISSUE_REF_RE = re.compile(_ISSUE_REF_PATTERN)
-# What Python-Markdown leaves in text for a backslash escape it has read.
-_ESCAPED_CHAR_RE = re.compile("\x02(\\d+)\x03")
+_WIKI_MENTION_RE = re.compile(_WIKI_MENTION_PATTERN)
 
 
 def count_issue_ref_candidates(text: str) -> int:
@@ -548,73 +556,6 @@ class _IssueRefExtension(Extension):
         md.inlinePatterns.register(_IssueRefInlineProcessor(md, self.known_issue_refs), "issue_refs", 5)
 
 
-class _WikiLinkInlineProcessor(InlineProcessor):
-    """Link ``[[Page]]`` and ``[[Page|label]]`` in parsed text to ``/projects/KEY/wiki/<slug>/``.
-
-    An inline pattern only sees text Python-Markdown parses as Markdown, so
-    code spans, fenced and indented code blocks and raw HTML blocks (stashed
-    before inline parsing) keep their brackets as written. The link reads the
-    label, or else the target, as Markdown link text does: emphasis in it is
-    rendered, ``<`` and ``>`` are shown as written, and backslash escapes hold.
-    The slug is made from the target as the author wrote it.
-    """
-
-    def __init__(
-        self,
-        md: _md.Markdown,
-        project_key: str,
-        found: list[tuple[str, str | None]] | None = None,
-        made: set[int] | None = None,
-    ) -> None:
-        super().__init__(_WIKI_LINK_RE.pattern, md)
-        self.project_key = project_key
-        self.found = found
-        self.made = made
-
-    def _written(self, text: str) -> str:
-        """Return *text* with its escapes and code spans read back as the author typed them."""
-        return _ESCAPED_CHAR_RE.sub(lambda e: "\\" + chr(int(e.group(1))), self.unescape(text))
-
-    def handleMatch(  # type: ignore[override]  # as in the stubs  # noqa: N802
-        self,
-        m: re.Match[str],
-        data: str,  # noqa: ARG002
-    ) -> tuple[Element | None, int | None, int | None]:
-        target = m.group(1).strip()
-        label = (m.group(2) or "").strip() or target
-        written = self._written(target)
-        if self.found is not None:
-            self.found.append((written, self._written(m.group(2)).strip() if m.group(2) else None))
-        element = Element("a", {"href": f"/projects/{self.project_key}/wiki/{_wiki_slugify(written)}/"})
-        # As entities, so the entity pattern shows them as written rather than
-        # the inline HTML pattern reading a tag.
-        element.text = label.replace("<", "&lt;").replace(">", "&gt;")
-        if self.made is not None:
-            self.made.add(id(element))
-        return element, m.start(0), m.end(0)
-
-
-class _WikiLinkExtension(Extension):
-    def __init__(
-        self,
-        project_key: str,
-        found: list[tuple[str, str | None]] | None = None,
-        made: set[int] | None = None,
-    ) -> None:
-        super().__init__()
-        self.project_key = project_key
-        self.found = found
-        self.made = made
-
-    def extendMarkdown(self, md: _md.Markdown) -> None:  # Python-Markdown API  # noqa: N802
-        # Below backticks (190) and escapes (180), so code spans and escaped
-        # brackets are settled first; above references (170) and links (160),
-        # which would otherwise read ``[[Page]]`` as bracketed text.
-        md.inlinePatterns.register(
-            _WikiLinkInlineProcessor(md, self.project_key, self.found, self.made), "wiki_links", 175
-        )
-
-
 @dataclass(frozen=True, slots=True)
 class FoundLink:
     """A link :func:`extract_links` found in a text.
@@ -623,12 +564,29 @@ class FoundLink:
     wiki, or the text's own wiki when ``project_key`` is None), ``"issue"``
     (``target`` is ``KEY-123``), ``"file"`` (``target`` is a bare attachment
     filename) or ``"attachment"`` (``target`` is an attachment id).
+
+    A ``[[KEY:Page]]`` link has ``prefixed`` = ``("KEY", "page")`` beside its
+    ``target`` (the slug of the whole text, ``key-page`` in the own wiki): it
+    goes to ``KEY``'s wiki when a project has that key, else to ``target``.
     """
 
     kind: str
     target: str
     label: str | None = None
     project_key: str | None = None
+    prefixed: tuple[str, str] | None = None
+
+
+def _bracket_link(written: str, label: str | None) -> FoundLink:
+    """The :class:`FoundLink` of a ``[[written|label]]`` link, with its ``KEY:`` reading when it has one."""
+    prefix = split_project_prefix(written)
+    prefixed = (prefix[0], _wiki_slugify(prefix[1])) if prefix is not None else None
+    return FoundLink("wiki", _wiki_slugify(written), label=label, prefixed=prefixed)
+
+
+def _is_mention_text(label: str, link: FoundLink) -> bool:
+    """Whether a link's text is the ``wiki:KEY/slug`` mention it was made of (then it carries no label)."""
+    return link.kind == "wiki" and parse_wiki_mention(label) == (link.project_key, link.target)
 
 
 # Paths of this instance a link may point at. The wiki route's literal
@@ -696,11 +654,17 @@ class _LinkCollector(Treeprocessor):
             link = classify_link_target(target, self.instance_origin)
             if link is None:
                 continue
-            label = element.get("alt") if element.tag == "img" else "".join(element.itertext())
-            label = (label or "").strip() or None
-            if label in (link.target, target):
-                label = None
+            label = _element_label(element, link, target)
             self.found.append(FoundLink(link.kind, link.target, label=label, project_key=link.project_key))
+
+
+def _element_label(element: Element, link: FoundLink, target: str) -> str | None:
+    """The text of a link (an image's alt text), or None when it only repeats the target or the mention."""
+    label = element.get("alt") if element.tag == "img" else "".join(element.itertext())
+    label = (label or "").strip() or None
+    if label in (link.target, target) or (label and _is_mention_text(label, link)):
+        return None
+    return label
 
 
 class _LinkCollectorExtension(Extension):
@@ -721,7 +685,9 @@ def extract_links(text: str | None, instance_origin: str | None = None) -> list[
     Parsed with the renderer's own wiki-link and issue-ref patterns, so a link
     in a code span or block, in a raw HTML block or (for issue refs) in link
     text is not one, exactly as on the page. ``[[Page]]`` targets come back as
-    slugs, ``KEY-123`` tokens and links to ``/issue/KEY-123/`` as issue refs,
+    slugs (``[[KEY:Page]]`` with its ``prefixed`` reading too, decided when
+    the link is stored), bare ``wiki:KEY/slug`` mentions as links to that page,
+    ``KEY-123`` tokens and links to ``/issue/KEY-123/`` as issue refs,
     links to a wiki page or an attachment of this instance (relative, or
     absolute on *instance_origin*) as such, and bare-filename link and image
     targets as attachment filenames. A bare URL counts as the link the
@@ -730,7 +696,8 @@ def extract_links(text: str | None, instance_origin: str | None = None) -> list[
 
     Text the renderer would show as plain text (over the render budget, see
     :func:`render_hazard`), or whose parse runs out of time, is scanned as
-    written instead for ``[[...]]`` links and ``KEY-123`` tokens, code and all.
+    written instead for ``[[...]]`` links, ``wiki:KEY/slug`` mentions and
+    ``KEY-123`` tokens, code and all.
     """
     if not text:
         return []
@@ -745,7 +712,8 @@ def extract_links(text: str | None, instance_origin: str | None = None) -> list[
                 extensions=[
                     "fenced_code",
                     _WikiTableExtension(),
-                    _WikiLinkExtension("", wiki_found, made),
+                    WikiLinkExtension("", None, wiki_found, made),
+                    WikiMentionExtension(None),
                     _IssueRefExtension(None),
                     _BareUrlExtension(),
                     _LinkCollectorExtension(found, made, instance_origin),
@@ -755,18 +723,21 @@ def extract_links(text: str | None, instance_origin: str | None = None) -> list[
         except RenderDeadlineError, RecursionError:
             pass
         else:
-            wiki = [FoundLink("wiki", _wiki_slugify(target), label=label) for target, label in wiki_found]
+            wiki = [_bracket_link(target, label) for target, label in wiki_found]
             return wiki + found
         finally:
             charge_render(markdown_budget._cpu_clock() - started)
+    return _scan_as_written(text)
+
+
+def _scan_as_written(text: str) -> list[FoundLink]:
+    """The ``[[...]]`` links, ``wiki:KEY/slug`` mentions and ``KEY-123`` tokens of *text*, code and all."""
     links = [
-        FoundLink(
-            "wiki",
-            _wiki_slugify(m.group(1).strip()),
-            label=m.group(2).strip() if m.group(2) else None,
-        )
+        _bracket_link(m.group(1).strip(), m.group(2).strip() if m.group(2) else None)
         for m in _WIKI_LINK_RE.finditer(text)
     ]
+    mentions = (parse_wiki_mention(m.group(0)) for m in _WIKI_MENTION_RE.finditer(text))
+    links.extend(FoundLink("wiki", m[1], project_key=m[0]) for m in mentions if m is not None)
     links.extend(FoundLink("issue", m.group(1)) for m in _ISSUE_REF_RE.finditer(text))
     return links
 
@@ -776,6 +747,7 @@ def render_wiki_markdown(
     project_key: str = "",
     attachment_map: dict | None = None,
     known_issue_refs: set[str] | None = None,
+    wiki_link_keys: Mapping[str, str] | None = None,
 ) -> markupsafe.Markup:
     """Render markdown with wiki ``[[Page Name]]`` links and ``KEY-123`` autolinks.
 
@@ -799,6 +771,13 @@ def render_wiki_markdown(
     plain text. When ``None`` (the default), every matching token is linked —
     the original behaviour, kept so callers that cannot resolve refs (e.g. the
     editor preview without context) are unaffected.
+
+    ``wiki_link_keys``: the project keys ``[[KEY:Page]]`` links and
+    ``wiki:KEY/slug`` mentions in *text* name, as written (upper case), each
+    with the key its link uses (``resolve_wiki_link_keys``, for the reader).
+    A ``KEY`` it does not hold is part of a page title of the own wiki. When
+    ``None``, every ``[[KEY:Page]]`` is read that way (see
+    :mod:`specivo.services.markdown_wiki_links`).
     """
     if not text:
         return markupsafe.Markup("")
@@ -806,7 +785,12 @@ def render_wiki_markdown(
     # Wiki links and issue refs are linked, and bare-filename image and link
     # targets resolved to attachment URLs, on the parsed text, not by
     # rewriting the source.
-    extensions: list = [*_MD_EXTENSIONS, _WikiLinkExtension(project_key), _IssueRefExtension(known_issue_refs)]
+    extensions: list = [
+        *_MD_EXTENSIONS,
+        WikiLinkExtension(project_key, wiki_link_keys),
+        WikiMentionExtension(wiki_link_keys),
+        _IssueRefExtension(known_issue_refs),
+    ]
     if attachment_map:
         extensions.append(_AttachmentRefExtension(attachment_map))
     return _render_markdown(text, extensions, count_issue_ref_candidates(text))

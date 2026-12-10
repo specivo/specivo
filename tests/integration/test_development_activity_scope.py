@@ -14,7 +14,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.mcp import server
+from specivo.mcp.register.issues import specivo_issue_development
 from specivo.models.project import Project
 from specivo.services.repository_hooks import process_delivery
 from tests.fixtures import forge_activity as fa
@@ -60,8 +60,8 @@ async def test_limited_key_reads_no_activity_of_another_project(
     client.headers.pop("Authorization", None)
 
     _as(w.limited_raw)
-    assert "not found" in await _refused(server.specivo_issue_development(issue_ref=b_ref))
-    assert json.loads(await server.specivo_issue_development(issue_ref=a_ref))["ci_runs"] == []
+    assert "not found" in await _refused(specivo_issue_development(issue_ref=b_ref))
+    assert json.loads(await specivo_issue_development(issue_ref=a_ref))["ci_runs"] == []
 
 
 def _commit(message: str) -> dict:

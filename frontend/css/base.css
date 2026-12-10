@@ -39,28 +39,17 @@ body {
 .btn-close { filter: none; opacity: 0.5; }
 .btn-close:hover { opacity: 1; }
 
-/* ============================================================
-   FONT SIZE TOGGLE
-   ============================================================ */
-.font-toggle {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--sp-border-radius);
-  background: rgba(255, 255, 255, 0.06);
+/* Focus: one visible ring for anything focusable that has no rule of its own
+   (WCAG 2.4.7, 1.4.11). :where() keeps it at zero specificity, so a
+   component's own focus rule wins. On the dark header and sidebar it is the plain accent. */
+:where(:focus-visible) { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
+:where(.header, .sidebar) :focus-visible { outline-color: var(--sp-border-focus-inverse); }
+/* The header's dropdown panels are white: back to the light ring, drawn inside
+   the item because the panels clip their overflow. */
+:where(.header .dropdown-menu) :focus-visible { outline-color: var(--sp-border-focus); outline-offset: -2px; }
+@media (forced-colors: active) {
+  :where(:focus-visible) { outline-color: Highlight; }
 }
-.font-toggle button {
-  background: none;
-  border: none;
-  cursor: pointer;
-  color: #9b99b0;
-  padding: 4px 6px;
-  border-radius: 4px;
-  font-family: var(--sp-font-body);
-  font-weight: 600;
-  line-height: 1;
-  transition: all 0.15s;
-}
-.font-toggle button:hover { color: #e8e4f0; }
-.font-toggle button.active { background: rgba(196, 154, 60, 0.2); color: var(--sp-accent); }
+
+/* Titles: the same face as the body, set apart by weight and tracking. */
+h1 { font-weight: var(--sp-title-weight); letter-spacing: var(--sp-title-tracking); }

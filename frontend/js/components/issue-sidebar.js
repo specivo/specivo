@@ -1,6 +1,29 @@
+import {dateChange, requestReschedule} from '../lib/reschedule';
+
+/* The sidebar's date edit: each date input that differs from the page's value
+   ({start_date, due_date}, a cleared date as null); null when nothing changed. */
+export function editedDates(startInput, dueInput) {
+    var out = {};
+    var any = false;
+    [['start_date', startInput], ['due_date', dueInput]].forEach(function (pair) {
+        var input = pair[1];
+        if (input && input.value !== input.defaultValue) {
+            out[pair[0]] = input.value || null;
+            any = true;
+        }
+    });
+    return any ? out : null;
+}
+
+/* True when *edit* clears a date (that moves no one, so it saves directly). */
+function clearsDate(edit) {
+    return Object.keys(edit).some(function (k) { return edit[k] === null; });
+}
+
 export function issueSidebar(initial) {
         return {
             updating: false,
+            _datesPending: false,
             displayKey: initial.displayKey || '',
             lockVersion: initial.lockVersion || 0,
 
@@ -13,6 +36,51 @@ export function issueSidebar(initial) {
             },
             onInputChange(fieldName, event) {
                 this.updateField(fieldName, event.target.value || null);
+            },
+
+            /* A start or due date change, committed with Enter or by leaving the field
+               (not on every "change": a date input fires one for each complete date
+               while the year is typed). Both dates go in one request, so one preview
+               shows the whole move. Nothing else moving saves as before; otherwise the
+               dialog applies the cascade, or the person changes only this issue, or
+               cancels (the fields go back). Clearing a date moves no one, so it saves
+               directly. Moving from one date to the other waits for the second. */
+            commitDates(event) {
+                if (event.type === 'keydown') event.preventDefault();
+                var next = event.relatedTarget;
+                if (event.type === 'blur' && next && next.hasAttribute && next.hasAttribute('data-sp-date-field')) return;
+                this._rescheduleDates(event.target);
+            },
+
+            async _rescheduleDates(source) {
+                var start = this.$refs.startDate;
+                var due = this.$refs.dueDate;
+                var edit = editedDates(start, due);
+                if (!edit || this._datesPending) return;
+                if (clearsDate(edit)) {
+                    await this.updateFields(edit);
+                    return;
+                }
+                this._datesPending = true;
+                var change = dateChange(this.displayKey, edit.start_date, edit.due_date);
+                var result = await requestReschedule(source, {changes: [change], allowOnly: true, skipWhenSimple: true});
+                this._datesPending = false;
+                if (result.action === 'applied') {
+                    window.location.reload();
+                } else if (result.action === 'only' || result.action === 'simple') {
+                    await this.updateFields(edit);
+                } else {
+                    start.value = start.defaultValue;
+                    due.value = due.defaultValue;
+                    this._say(this.$refs.dateLive, 'reverted');
+                }
+            },
+
+            /* Read out the text in *region*'s data-<key> attribute. */
+            _say(region, key) {
+                if (!region) return;
+                region.textContent = '';
+                setTimeout(function () { region.textContent = region.getAttribute('data-' + key) || ''; }, 50);
             },
 
             /* Save an hours field from its "<ref>H" and "<ref>M" inputs; the button
@@ -32,9 +100,15 @@ export function issueSidebar(initial) {
             },
 
             async updateField(fieldName, value) {
+                var values = {};
+                values[fieldName] = value;
+                await this.updateFields(values);
+            },
+
+            /* Save *values* ({field: value}) in one PATCH; the page reloads once saved. */
+            async updateFields(values) {
                 this.updating = true;
-                var payload = {lock_version: this.lockVersion};
-                payload[fieldName] = value;
+                var payload = Object.assign({lock_version: this.lockVersion}, values);
                 try {
                     var res = await spFetch('/api/v1/issues/' + this.displayKey + '/', {
                         method: 'PATCH',

@@ -20,11 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import ValidationError
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
-from specivo.models.member import Member
+from specivo.models.member import Member, MemberRole
 from specivo.models.project import Project
 from specivo.models.recurrence_exception import RecurrenceException
+from specivo.models.role import Role
 from specivo.models.user import User
-from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
+from specivo.schemas.recurring_pattern import OccurrenceOverride, RecurringPatternCreate, RecurringPatternUpdate
 from specivo.services.recurring_pattern_service import RecurringPatternService
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -83,9 +84,16 @@ async def priority(db_session: AsyncSession) -> IssuePriority:
 
 
 @pytest_asyncio.fixture
-async def author(db_session: AsyncSession) -> User:
+async def author(db_session: AsyncSession, project: Project) -> User:
+    """The patterns' author: generation needs them to add issues in the project."""
     user = UserFactory.build(login="rec_author", status="active")
     db_session.add(user)
+    await db_session.flush()
+    role = Role(name="rec_author role", permissions=["view_issues", "add_issues"], builtin=0)
+    member = Member(project_id=project.id, user_id=user.id)
+    db_session.add_all([role, member])
+    await db_session.flush()
+    db_session.add(MemberRole(member_id=member.id, role_id=role.id))
     await db_session.commit()
     await db_session.refresh(user)
     return user
@@ -168,10 +176,10 @@ async def test_create_happy_path(
     assert pattern.author_id == author.id
     assert pattern.freq == "daily"
 
-    fetched = await service.get_by_id(db_session, pattern.id)
+    fetched = await service.get_visible(db_session, project, pattern.id, author)
     assert fetched.id == pattern.id
 
-    listed = await service.list_for_project(db_session, project.id)
+    listed = await service.list_for_project(db_session, project, author)
     assert [p.id for p in listed] == [pattern.id]
 
 
@@ -666,7 +674,7 @@ async def test_skip_occurrence_excludes_and_deletes_untouched(
     target_issue = next(i for i in created if i.original_occurrence_at == target)
     target_id = target_issue.id
 
-    await service.skip_occurrence(db_session, pattern, target)
+    await service.skip_occurrence(db_session, pattern, target, author)
     await db_session.commit()
 
     # The untouched issue was deleted.
@@ -711,7 +719,7 @@ async def test_skip_keeps_touched_issue(
     await db_session.commit()
     issue_id = created[0].id
 
-    await service.skip_occurrence(db_session, pattern, target)
+    await service.skip_occurrence(db_session, pattern, target, author)
     await db_session.commit()
 
     # The touched issue survives.
@@ -736,7 +744,7 @@ async def test_override_occurrence_applies_payload(
     await db_session.commit()
 
     await service.override_occurrence(
-        db_session, pattern, dtstart, {"subject": "Special edition", "description": "override body"}
+        db_session, pattern, dtstart, OccurrenceOverride(subject="Special edition", description="override body"), author
     )
     await db_session.commit()
 
@@ -778,7 +786,9 @@ async def test_override_after_materialization_updates_issue(
     await db_session.commit()
     issue_id = created[0].id
 
-    await service.override_occurrence(db_session, pattern, dtstart, {"subject": "Patched subject"})
+    await service.override_occurrence(
+        db_session, pattern, dtstart, OccurrenceOverride(subject="Patched subject"), author
+    )
     await db_session.commit()
 
     refreshed = await db_session.get(Issue, issue_id)

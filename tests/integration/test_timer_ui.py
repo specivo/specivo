@@ -31,6 +31,7 @@ from specivo.models.user import User
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.time_entry_service import TimeEntryService
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -371,7 +372,6 @@ async def test_stop_writes_the_comment_given(
 
 async def test_the_summary_stays_cheap_with_a_timer_on_an_issue(db_session: AsyncSession, world: dict) -> None:
     """One query for the timer, issue and project together, plus the role lookup the visibility check needs."""
-    from sqlalchemy import event
 
     user_id = world["logger"].id
     await _start(db_session, world["logger"], world["project"], world["issue"])
@@ -380,17 +380,8 @@ async def test_the_summary_stays_cheap_with_a_timer_on_an_issue(db_session: Asyn
     user = await db_session.get(User, user_id)
     assert user is not None
 
-    statements: list[str] = []
-
-    def _count(conn, cursor, statement, *args) -> None:
-        statements.append(statement)
-
-    engine = db_session.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", _count)
-    try:
+    with recorded_statements(db_session) as statements:
         summary = await _svc.timer_summary(db_session, user)
-    finally:
-        event.remove(engine, "before_cursor_execute", _count)
 
     assert summary is not None and summary.subject == "Tui calibrate the flux sensor"
     assert len(statements) <= 2, statements

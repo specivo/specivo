@@ -14,10 +14,12 @@ from specivo.core.constants import (
     CONCEPT_MIN_CONFIDENCE_THRESHOLD,
     GRAPH_METADATA_KEY_MAX_LENGTH,
     GRAPH_METADATA_KEYS_MAX,
+    MEETING_MEDIA_RETENTION_MAX_DAYS,
     SIMILAR_LINKS_DEFAULT_THRESHOLD,
     SIMILAR_LINKS_MAX_THRESHOLD,
     SIMILAR_LINKS_MIN_THRESHOLD,
 )
+from specivo.schemas.knowledge_health import KnowledgeHealthConfig
 from specivo.services.branch_name import (
     DEFAULT_BRANCH_FORMAT,
     DEFAULT_BRANCH_TYPE,
@@ -148,6 +150,15 @@ class ProjectUpdate(BaseModel):
     branch_name: BranchNameConfig | None = None
     # Suggest similar issues on the new issue form (on unless set to false).
     similar_issues: bool | None = None
+    # The knowledge health rule parameters; replaces the stored object (what it leaves out takes the defaults).
+    knowledge_health: KnowledgeHealthConfig | None = Field(
+        default=None,
+        description=(
+            "Parameters of the knowledge health rules: stale_page.grace_days (1), resolved_without_docs.trackers "
+            "(['Feature']) and .closed_within_days (90), decision_without_issue.older_than_days (14). Replaces the "
+            "stored object; what it leaves out takes the defaults."
+        ),
+    )
     # Issue metadata keys whose values become link graph nodes; replaces the stored list.
     graph_metadata_keys: list[str] | None = Field(
         default=None,
@@ -194,6 +205,33 @@ class ProjectUpdate(BaseModel):
         ge=1,
         le=CONCEPT_EXTRACTION_MAX_RUN_LIMIT,
         description="How many changed issues and pages one extraction run sends to the provider. 50 when never set.",
+    )
+    ai_agent_confirm: bool | None = Field(
+        default=None,
+        description=(
+            "Let agents (API keys, MCP) confirm links a rule or a model made; their confirmation is shown as "
+            "agent_confirmed, never as a person's. Off when never set. Only a person signed in may switch it on: "
+            "through an API key it is 403 api_key_not_allowed."
+        ),
+    )
+    graph_people_edges: list[str] | None = Field(
+        default=None,
+        description=(
+            "People edges the link graph shows, from issues and wiki pages to the people who worked on them: "
+            "author (authored), commenter (commented), wiki_editor (edited), time_logger (logged_time); "
+            "meeting_speaker is accepted and has no edge yet. Replaces the stored list; an empty list turns them "
+            "off, the default. Only a person signed in may add a value: through an API key it is 403 "
+            "api_key_not_allowed."
+        ),
+    )
+    meeting_media_retention_days: int | None = Field(
+        default=None,
+        ge=0,
+        le=MEETING_MEDIA_RETENTION_MAX_DAYS,
+        description=(
+            "Days after a meeting was held (its end, else its start) that its uploaded recording is deleted, "
+            "once a day; the transcript stays. 0 keeps recordings, the default."
+        ),
     )
     # Currency the project's money reports use. Only applied when present in
     # the payload: a code sets the override (it must be an enabled currency),
@@ -260,6 +298,21 @@ class ProjectUpdate(BaseModel):
                 raise ValueError(f"A graph metadata key is at most {GRAPH_METADATA_KEY_MAX_LENGTH} characters")
         return keys
 
+    @field_validator("graph_people_edges")
+    @classmethod
+    def validate_graph_people_edges(cls, v: list[str] | None) -> list[str] | None:
+        from specivo.services.entity_link_people import PEOPLE_EDGE_VALUES
+
+        if v is None:
+            return None
+        values = {value.strip() for value in v}
+        unknown = sorted(values - set(PEOPLE_EDGE_VALUES))
+        if unknown:
+            raise ValueError(
+                f"Unknown graph_people_edges value(s): {', '.join(unknown)}; use {', '.join(PEOPLE_EDGE_VALUES)}"
+            )
+        return [value for value in PEOPLE_EDGE_VALUES if value in values]
+
     @field_validator("status")
     @classmethod
     def validate_status(cls, v: int | None) -> int | None:
@@ -314,6 +367,8 @@ class ProjectOut(BaseModel):
     # Whether the project suggests similar issues on the new issue form (the
     # instance switch can still turn it off). ``None`` in list responses.
     similar_issues: bool | None = None
+    # Detail only: the knowledge health rule parameters in effect (defaults filled in).
+    knowledge_health: KnowledgeHealthConfig | None = None
     # The issue metadata keys that become link graph nodes (default ["component"]). ``None`` in list responses.
     graph_metadata_keys: list[str] | None = None
     # Detail only: the centred cosine similarity a suggested link needs in the project.
@@ -322,6 +377,12 @@ class ProjectOut(BaseModel):
     concept_extraction: bool | None = None
     concept_confidence_threshold: float | None = None
     concept_extraction_run_limit: int | None = None
+    # Detail only: whether agents may confirm links a rule or a model made.
+    ai_agent_confirm: bool | None = None
+    # Detail only: the people edges the link graph shows (default none).
+    graph_people_edges: list[str] | None = None
+    # Detail only: days after which meeting recordings are deleted (0 keeps them).
+    meeting_media_retention_days: int | None = None
     # The project's own reporting currency; ``None`` means it follows the
     # instance setting. Left ``None`` for anonymous visitors.
     reporting_currency_code: str | None = None
@@ -481,7 +542,7 @@ class MemberOut(BaseModel):
 # Module schemas
 # ---------------------------------------------------------------------------
 
-KNOWN_MODULES = frozenset({"issue_tracking", "wiki", "time_tracking"})
+KNOWN_MODULES = frozenset({"issue_tracking", "wiki", "time_tracking", "meetings"})
 
 
 class ModuleToggle(BaseModel):

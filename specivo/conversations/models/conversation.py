@@ -1,0 +1,184 @@
+"""Conversations: the one container of numbered passages, and who may open one.
+
+All tables of this package live in the PostgreSQL schema ``conv``. Ids of
+core rows (``project_id``, ``user_id``) are plain columns: no foreign key
+crosses between ``conv`` and ``public``, in either direction.
+
+``conversations``
+    One container per meeting today (chats and mail later). ``number`` is per
+    project and kind; a meeting's conversation takes the meeting's number, so
+    ``meeting:ACME/12`` is conversation 12 of kind ``meeting``.
+    ``passage_sequence`` is the last passage number handed out (numbers are
+    never reused). ``access`` is ``project`` or ``members``.
+``conversation_members``
+    Who may open a ``members`` conversation. For a meeting it mirrors the user
+    participants (``member``) and the author (``owner``), origin
+    ``meeting_roster``, written in the same transaction as every roster or
+    visibility change (``MeetingService.sync_conversation_access``).
+``project_counters``
+    The next number per project and kind, for kinds without a core row.
+``threads``
+    A topic, a reply thread or a mail thread (used by chats, later).
+``message_keys``
+    The idempotency ledger of external message ids (used by chat ingest,
+    later); hash partitioned by ``conversation_id`` into 16 parts.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from specivo.models.base import Base, LockVersionMixin, TimestampMixin
+
+SCHEMA = "conv"
+
+KIND_MEETING = "meeting"
+KIND_CHAT = "chat"
+KIND_EMAIL = "email"
+KINDS: tuple[str, ...] = (KIND_MEETING, KIND_CHAT, KIND_EMAIL)
+
+ACCESS_PROJECT = "project"
+ACCESS_MEMBERS = "members"
+ACCESSES: tuple[str, ...] = (ACCESS_PROJECT, ACCESS_MEMBERS)
+
+STATUSES: tuple[str, ...] = ("pending", "active", "paused", "archived")
+
+ROLE_OWNER = "owner"
+ROLE_MEMBER = "member"
+MEMBER_ROLES: tuple[str, ...] = (ROLE_OWNER, ROLE_MEMBER)
+
+ORIGIN_PERSON = "person"
+ORIGIN_VERIFIED_IDENTITY = "verified_identity"
+ORIGIN_MEETING_ROSTER = "meeting_roster"
+MEMBER_ORIGINS: tuple[str, ...] = (ORIGIN_PERSON, ORIGIN_VERIFIED_IDENTITY, ORIGIN_MEETING_ROSTER)
+
+#: Hash partitions of ``message_keys``.
+MESSAGE_KEY_PARTS = 16
+
+
+def in_list(column: str, values: tuple[str, ...]) -> str:
+    """``column IN ('a', 'b')``: check constraint SQL shared by the models and the migrations."""
+    return f"{column} IN (" + ", ".join(f"'{v}'" for v in values) + ")"
+
+
+class Conversation(Base, TimestampMixin, LockVersionMixin):
+    """One conversation; see the module docstring."""
+
+    __tablename__ = "conversations"
+    __table_args__ = (
+        UniqueConstraint("project_id", "kind", "number", name="uq_conversations_project_kind_number"),
+        # The target of the (conversation_id, kind) foreign keys of the passage tables.
+        UniqueConstraint("id", "kind", name="uq_conversations_id_kind"),
+        CheckConstraint(in_list("kind", KINDS), name="ck_conversations_kind"),
+        CheckConstraint(in_list("access", ACCESSES), name="ck_conversations_access"),
+        CheckConstraint(in_list("status", STATUSES), name="ck_conversations_status"),
+        CheckConstraint("number > 0", name="ck_conversations_number"),
+        CheckConstraint("passage_sequence >= 0", name="ck_conversations_passage_sequence"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    # NULL for a meeting: its title stays on the meeting.
+    title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    access: Mapped[str] = mapped_column(
+        String(8), nullable=False, default=ACCESS_PROJECT, server_default=text(f"'{ACCESS_PROJECT}'")
+    )
+    status: Mapped[str] = mapped_column(String(8), nullable=False, default="active", server_default=text("'active'"))
+    author_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    passage_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    last_message_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<Conversation id={self.id} kind={self.kind} project_id={self.project_id} number={self.number}>"
+
+
+class ConversationMember(Base):
+    """One person who may open a ``members`` conversation."""
+
+    __tablename__ = "conversation_members"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "user_id", name="uq_conversation_members_conversation_user"),
+        Index("ix_conversation_members_user_id", "user_id"),
+        CheckConstraint(in_list("role", MEMBER_ROLES), name="ck_conversation_members_role"),
+        CheckConstraint(in_list("origin", MEMBER_ORIGINS), name="ck_conversation_members_origin"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.conversations.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(String(8), nullable=False)
+    origin: Mapped[str] = mapped_column(String(20), nullable=False)
+    added_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class ProjectCounter(Base):
+    """The last conversation number handed out per project and kind (kinds without a core row)."""
+
+    __tablename__ = "project_counters"
+    __table_args__ = (
+        CheckConstraint(in_list("kind", KINDS), name="ck_project_counters_kind"),
+        CheckConstraint("last_number >= 0", name="ck_project_counters_last_number"),
+        {"schema": SCHEMA},
+    )
+
+    project_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    last_number: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+
+
+class Thread(Base, TimestampMixin):
+    """A topic, reply thread or mail thread of a conversation."""
+
+    __tablename__ = "threads"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "external_thread_id", name="uq_threads_conversation_external"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.conversations.id", ondelete="CASCADE"), nullable=False
+    )
+    external_thread_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    root_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class MessageKey(Base):
+    """One external message id of a conversation; hash partitioned by ``conversation_id``."""
+
+    __tablename__ = "message_keys"
+    __table_args__ = ({"schema": SCHEMA, "postgresql_partition_by": "HASH (conversation_id)"},)
+
+    conversation_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.conversations.id", ondelete="CASCADE"), primary_key=True
+    )
+    external_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    passage_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    state: Mapped[str] = mapped_column(String(8), nullable=False, default="live", server_default=text("'live'"))

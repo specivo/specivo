@@ -20,6 +20,7 @@ from specivo.models.issue import Issue
 from specivo.models.journal import (
     ATTACHMENT_DETAIL,
     FIELD_DETAILS,
+    RECURRING_DETAIL,
     SPRINT_DETAIL,
     SPRINT_EVENTS,
     Journal,
@@ -27,7 +28,8 @@ from specivo.models.journal import (
 )
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
-from specivo.services import domain_events
+from specivo.services import agent_write_guard, domain_events
+from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.permission_service import Permission, check_permission
 
@@ -288,14 +290,19 @@ class JournalService:
     ) -> Journal:
         """Record a relation add or remove in the issue journal.
 
-        Parameters
-        ----------
-        relation_type:
-            User-facing relation label (e.g. ``blocks``, ``blocked``).
-        other_issue_key:
-            Display key of the other issue (e.g. ``ACME-45``).
-        added:
-            ``True`` when the relation was created, ``False`` when removed.
+        *relation_type* is the user-facing label (``blocks``, ``blocked``),
+        *other_issue_key* the other issue's display key, *added* False for a removal.
+        """
+        old, new = (None, other_issue_key) if added else (other_issue_key, None)
+        return await self.record_relation_detail(session, issue, user, ("relation", relation_type, old, new))
+
+    async def record_relation_detail(
+        self, session: AsyncSession, issue: Issue, user: User, detail: tuple[str, str, str | None, str | None]
+    ) -> Journal:
+        """A history entry of *issue* by *user* holding one relation *detail*: (property, prop_key, old, new).
+
+        For a relation added or removed (``relation``) and a ``precedes``
+        relation's delay changed (``relation_delay``).
         """
         sequence = await self._next_sequence(session, issue.id)
         journal = Journal(
@@ -309,25 +316,13 @@ class JournalService:
         )
         session.add(journal)
         await session.flush()
-
-        detail = JournalDetail(
-            journal_id=journal.id,
-            property="relation",
-            prop_key=relation_type,
-            old_value=None if added else other_issue_key,
-            new_value=other_issue_key if added else None,
+        prop, prop_key, old_value, new_value = detail
+        session.add(
+            JournalDetail(
+                journal_id=journal.id, property=prop, prop_key=prop_key, old_value=old_value, new_value=new_value
+            )
         )
-        session.add(detail)
-
-        logger.debug(
-            "Recorded relation %s journal %d (seq=%d) for issue %s: %s %s",
-            "add" if added else "remove",
-            journal.id,
-            sequence,
-            issue.display_key,
-            relation_type,
-            other_issue_key,
-        )
+        logger.debug("Recorded %s journal %d (seq=%d) for issue %s", prop, journal.id, sequence, issue.display_key)
         await domain_events.issue_history_added(session, issue, journal, user, "relation")
         return journal
 
@@ -450,8 +445,8 @@ class JournalService:
         """Record that *issue* was generated from a recurring pattern.
 
         Renders in the activity feed as a "Created from recurring pattern"
-        system line linking back to the pattern. ``old_value`` carries the
-        pattern id (for the link) and ``new_value`` its display name.
+        system line. ``old_value`` is the pattern id, ``new_value`` its name
+        then, never shown (``activity_lookups`` names the visible pattern).
         """
         sequence = await self._next_sequence(session, issue.id)
         journal = Journal(
@@ -468,7 +463,7 @@ class JournalService:
 
         detail = JournalDetail(
             journal_id=journal.id,
-            property="recurring",
+            property=RECURRING_DETAIL,
             prop_key="pattern",
             old_value=str(pattern_id),
             new_value=pattern_name,
@@ -541,6 +536,7 @@ class JournalService:
         Returns the created ``Journal``.
         """
         check_markdown_length(notes, "notes")
+        await agent_write_guard.comment_add(session, user, issue)
         if reply_to_id is not None:
             result = await session.execute(select(Journal).where(Journal.id == reply_to_id))
             parent_journal = result.scalar_one_or_none()
@@ -551,7 +547,7 @@ class JournalService:
             # Flatten reply-to-reply: redirect to the root parent (2-level max)
             if parent_journal.reply_to_id is not None:
                 reply_to_id = parent_journal.reply_to_id
-            if parent_journal.is_private and not user.is_admin:
+            if parent_journal.is_private and not acts_as_admin(user):
                 raise ValidationError("Cannot reply to a private note")
 
         sequence = await self._next_sequence(session, issue.id)

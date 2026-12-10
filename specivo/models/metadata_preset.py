@@ -24,7 +24,6 @@ class MetadataPreset(Base, TimestampMixin):
     __tablename__ = "metadata_presets"
 
     __table_args__ = (
-        Index("ix_metadata_presets_slug", "slug", unique=True),
         # Case-insensitive uniqueness guarantee at the DB level, even if a write
         # path skips slug normalization.
         Index("ix_metadata_presets_slug_lower", text("lower(slug)"), unique=True),
@@ -32,44 +31,44 @@ class MetadataPreset(Base, TimestampMixin):
 
     id: Mapped[int] = mapped_column(primary_key=True)
 
+    # URL-safe identifier (e.g. 'software-development').
     slug: Mapped[str] = mapped_column(
         String(100),
         nullable=False,
         unique=True,
-        comment="URL-safe identifier (e.g. 'software-development')",
     )
 
+    # Human-readable name shown in the UI.
     name: Mapped[str] = mapped_column(
         String(255),
         nullable=False,
-        comment="Human-readable name shown in the UI",
     )
 
+    # What this preset is for.
     description: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
-        comment="What this preset is for",
     )
 
+    # Icon identifier for the UI (e.g. 'code', 'bug', 'megaphone').
     icon: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
         default="default",
-        comment="Icon identifier for the UI (e.g. 'code', 'bug', 'megaphone')",
     )
 
+    # JSON Schema defining the metadata fields.
     schema_definition: Mapped[dict] = mapped_column(
         JSONB,
         nullable=False,
-        comment="JSON Schema defining the metadata fields",
     )
 
+    # True for presets shipped with Specivo (not deletable by admins).
     is_builtin: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
         default=False,
         server_default="false",
-        comment="True for presets shipped with Specivo (not deletable by admins)",
     )
 
     def __repr__(self) -> str:

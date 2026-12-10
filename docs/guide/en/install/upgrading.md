@@ -118,6 +118,11 @@ Set `SPECIVO_PG_IMAGE` back and run `docker compose up -d` to start as before, t
 
 ### Run the upgrade
 
+Offline bundles of releases before 0.18.0 do not include `scripts/pg-upgrade.sh`. If your bundle
+is older, take the script from a clone of the repository at your release's tag (for 0.17.0:
+`git show v0.17.0:scripts/pg-upgrade.sh > scripts/pg-upgrade.sh && chmod +x scripts/pg-upgrade.sh`),
+or use the bundle of 0.18.0 or later, which contains it.
+
 From the Specivo directory (the one with `docker-compose.yml` and `.env`), with the stack
 running on the old major:
 
@@ -175,6 +180,96 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 ```
 
 After that there is no way back except your backup.
+
+## Upgrading to 0.18.0
+
+### Relation history shows each side again
+
+From 0.14.0 to 0.17.x, a relation created as `follows`, `blocked`, `duplicated` or `copied_from`
+was written to both issues' history with the type turned round ("A follows B" read "precedes B" on
+A). Migration `0107` corrects these entries for every relation that still exists. You don't need
+to do anything: it runs on its own when the `api` container starts.
+
+Entries of relations deleted since can't be told apart from correct ones and keep the turned type.
+
+### Recording metadata and the `celery-media` worker
+
+0.18.0 reads the duration and codecs of meeting recordings with ffprobe, in a new, isolated
+`celery-media` container (see [Recording metadata](configuration.md#recording-metadata)).
+
+1. Add a `MEDIA_VALKEY_PASSWORD` to `.env` (run `make configure` again, or add a random value of
+   letters, digits and `-._~`). Compose stops with "MEDIA_VALKEY_PASSWORD is not set" until it is
+   there. The bundled Valkey creates the `specivo-media` user with it.
+2. Take the new `docker-compose.yml`: it adds the service and an internal `media` network that
+   Valkey joins. If `REDIS_URL` names your own server, create the user there and set
+   `MEDIA_REDIS_URL` (see the configuration page).
+3. `docker compose up -d` as usual.
+
+The image now includes Debian's `ffmpeg` package, so it is about 585 MB larger on disk. Migration
+`0110` adds the metadata columns and marks recordings already stored as pending; the worker probes
+them within the hour. New recordings are stored under `attachments/meeting-media/`, the only
+directory the media worker sees. An upload that ffprobe cannot read as a recording with sound is
+deleted, and the meeting says why (see
+[Unreadable uploads are deleted](configuration.md#rejected-recordings)). This includes recordings
+already stored when the worker probes them, so take a backup of the data directory first. The `celery-media` worker now runs one task at a time
+in its own process (`--pool=solo`); take the new `docker-compose.yml`.
+
+Recordings are played from `GET /api/v1/projects/<key>/meetings/<n>/media/stream/` and downloaded
+from `.../media/download/` (`media.url` and `media.download_url` in the meeting). A recording whose
+probe crashed ffprobe is download only: `media.download_only` is true, `media.url` is null and the
+stream route answers `409 media_download_only`. The general
+attachment routes answer `404` for a recording, to administrators too. Take the new
+`nginx/default.conf`: it adds a location for these routes. Behind a proxy of your own, make sure it
+forwards the `Range` header for them and does not cache the answers.
+
+### Issues remember whom an agent created them for
+
+Migration `0119` adds `issues.on_behalf_of_id` and fills it from each issue's creation history
+(see [Use a dedicated service account](../ai-agents/api-keys.md#use-a-dedicated-service-account)).
+It runs on its own; you don't need to do anything. Issues an agent created without a description
+before this release have no such history entry and stay unmarked.
+
+An agent's own issues now follow the person it works for (see
+[Issues an agent creates for a person](../ai-agents/api-keys.md#issues-an-agent-creates-for-a-person)).
+An agent that works for a person no longer counts an unmarked issue it created as its own: where
+its role shows only its own issues it stops seeing such issues, it stops seeing the private ones
+under any role, and it loses the rights it held only as their author (resolving threads, adding
+files with *Create issues* alone). To count them, run as the database owner:
+
+```sql
+SELECT i.id, i.subject, u.login
+  FROM issues i JOIN users u ON u.id = i.author_id
+ WHERE u.is_service_account AND u.works_for_id IS NOT NULL AND i.on_behalf_of_id IS NULL;
+```
+
+If an agent still needs some of them, assign them to it or give it a role that shows all issues.
+Only for an agent that has always worked for the same person, you may mark its issues for that
+person yourself:
+`UPDATE issues SET on_behalf_of_id = <person id> WHERE author_id = <agent id> AND on_behalf_of_id IS NULL;`
+
+### Schema clean-up
+
+Migration `0108` brings the database in line with the models: two API key columns become `BIGINT`,
+`external_systems.is_active` becomes `NOT NULL`, and three unused indexes are dropped. Migration
+`0109` makes the reporter API key columns of `ai_usage_entries` and `agent_work_activities`
+`BIGINT` too. Both run on their own; you don't need to do anything. Changing a column type
+rewrites the table under an exclusive lock (`journals` and `agent_sessions` in `0108`,
+`ai_usage_entries` and `agent_work_activities` in `0109`), so on a large instance the upgrade can
+take a few minutes of downtime.
+
+Migration `0114` makes the ids of comments, history entries and search chunks `BIGINT`, drops
+indexes that other indexes already cover, and indexes foreign keys that had none. It runs on its
+own. It rewrites `journals`, `journal_details`, `search_sources`, `search_chunks`,
+`chunk_embeddings`, `attachments`, `import_id_map` and the tables that point at `journals`, so this
+upgrade takes longer than usual; rebuilding the vector index of `chunk_embeddings` takes most of
+it. Its downgrade refuses once an id has gone past the `INTEGER` range.
+
+Migration `0115` stores embeddings as half-precision vectors (`halfvec`) in one partition per
+embedding model, each with its own vector index. It runs on its own: it copies the stored vectors
+(nothing is embedded again) and rebuilds the vector index, which takes most of its time; the
+embeddings then take about half the disk space. The old table is dropped only when the migration
+finishes, so it needs free disk for the old and the new copy at once. Its downgrade gives back the
+old tables, with the vectors rounded to half precision.
 
 ## Upgrading to 0.17.0
 

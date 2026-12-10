@@ -19,6 +19,7 @@ import pytest
 import pytest_asyncio
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import Select
 from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
@@ -88,6 +89,71 @@ _test_app = _create_test_app()
 # ---------------------------------------------------------------------------
 
 
+_active_audit_rows: _AuditRowTracker | None = None
+
+
+def own_audit_row_ids() -> list[int]:
+    """Ids of the audit rows the running test has inserted so far.
+
+    Rows of other xdist workers, and rows an earlier or killed run left in the table, are not in it.
+    Only rows inserted through the ORM are seen (every production write path is); a Core or bulk
+    insert is not. Raises outside a test that uses ``db_engine`` (``db_session`` and the clients do).
+    """
+    if _active_audit_rows is None:
+        raise RuntimeError("own audit rows are only tracked in a test that uses the db_engine fixture")
+    return list(_active_audit_rows.ids)
+
+
+def only_own_audit_rows[T: Select](stmt: T) -> T:
+    """Restrict a ``select`` on ``SecurityAuditLog`` to the rows the running test inserted.
+
+    Use it for every audit read that is not already pinned to something the test made up (its own
+    user, project or resource). A read of *all* rows of an event type, or a before/after count of the
+    table, sees the rows other workers write at the same time. The id list is taken when the
+    statement is built, so flush a row the test just added before building the query.
+    """
+    from specivo.models.security_audit import SecurityAuditLog
+
+    return stmt.where(SecurityAuditLog.id.in_(own_audit_row_ids()))
+
+
+class _AuditRowTracker:
+    """Record the id of every security audit row a test inserts, so it can delete exactly those.
+
+    Audit rows are committed on connections of their own, so the test's rollback does not remove
+    them. Deleting *all* audit rows would also wipe the rows of a test running at that moment on
+    another xdist worker. The listener is process-wide; tests of one worker run one at a time.
+    """
+
+    def __init__(self) -> None:
+        from specivo.models.security_audit import SecurityAuditLog
+
+        global _active_audit_rows
+        self._model = SecurityAuditLog
+        self.ids: list[int] = []
+        sa_event.listen(self._model, "after_insert", self._record)
+        _active_audit_rows = self
+
+    def _record(self, _mapper, _connection, target) -> None:
+        self.ids.append(target.id)
+
+    async def delete(self, engine: AsyncEngine) -> None:
+        """Detach the listener and delete the recorded rows (and nothing else)."""
+        from sqlalchemy import text as _text
+
+        global _active_audit_rows
+        sa_event.remove(self._model, "after_insert", self._record)
+        if _active_audit_rows is self:
+            _active_audit_rows = None
+        if not self.ids:
+            return
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(_text("DELETE FROM security_audit_logs WHERE id = ANY(:ids)"), {"ids": self.ids})
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+
 @pytest_asyncio.fixture
 async def db_engine() -> AsyncGenerator[AsyncEngine]:
     """Per-test async engine on pytest's event loop."""
@@ -99,7 +165,11 @@ async def db_engine() -> AsyncGenerator[AsyncEngine]:
     def _on_connect(dbapi_connection, connection_record):  # noqa: ARG001
         dbapi_connection.run_async(_register_ltree_codec)
 
-    yield engine
+    audit_rows = _AuditRowTracker()
+    try:
+        yield engine
+    finally:
+        await audit_rows.delete(engine)
     await engine.dispose()
 
 
@@ -128,6 +198,30 @@ def global_engine_on(engine: AsyncEngine) -> Iterator[None]:
         reset_mcp_session_store()
         database._engine = saved
         database._session_factory = None
+
+
+@pytest.fixture
+def pinned_lookup_cache(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep the process-local lookup cache from expiring in the middle of a test.
+
+    ``specivo.core.lookup_cache`` keeps its copy for ``TTL_SECONDS`` and a worker
+    carries it from test to test. When it runs out between a warm-up request and a
+    counted one, the counted request reads the four lookup tables again (four extra
+    statements), so a test comparing statement counts of a page flakes. Use it
+    (``pytest.mark.usefixtures("pinned_lookup_cache")``) in any test that counts or
+    compares the SQL statements of a request path reading cached lookups. The cache
+    starts empty, so the warm-up fills it, and never expires; a test that changes a
+    lookup table still calls ``invalidate_lookups()`` itself. It is emptied again at
+    teardown, so no copy leaks into the next test.
+    """
+    from specivo.core import lookup_cache
+
+    lookup_cache.invalidate_lookups()
+    monkeypatch.setattr(lookup_cache, "TTL_SECONDS", float("inf"))
+    try:
+        yield
+    finally:
+        lookup_cache.invalidate_lookups()
 
 
 @pytest.fixture
@@ -162,7 +256,7 @@ async def _test_connection(db_engine: AsyncEngine) -> AsyncGenerator[AsyncConnec
 
 
 @pytest_asyncio.fixture
-async def db_session(db_engine: AsyncEngine, _test_connection: AsyncConnection) -> AsyncGenerator[AsyncSession]:
+async def db_session(_test_connection: AsyncConnection) -> AsyncGenerator[AsyncSession]:
     """Per-test session bound to the rollback connection.
 
     The connection is already inside a savepoint, so the session (in the
@@ -180,16 +274,8 @@ async def db_session(db_engine: AsyncEngine, _test_connection: AsyncConnection) 
     yield session
     await session.close()
 
-    # Clean up security audit logs committed via separate sessions
-    # (error-path audit logs use independent connections for persistence,
-    # bypassing the test's rollback-based isolation).
-    try:
-        from sqlalchemy import text as _text
-
-        async with db_engine.begin() as _cleanup_conn:
-            await _cleanup_conn.execute(_text("DELETE FROM security_audit_logs"))
-    except Exception:  # noqa: BLE001, S110
-        pass
+    # Security audit rows committed on independent connections are deleted by the
+    # ``db_engine`` fixture, and only the ones this test wrote.
 
     # Read windows of the REST request audit live in the process; drop them with the rows.
     try:
@@ -287,6 +373,21 @@ def _no_agent_session_rebuild_queue():
             wait_for_hand_offs()
 
 
+@pytest.fixture(autouse=True)
+def _no_glossary_rematch_queue():
+    """Keep glossary rematches off the Celery broker (autouse where imported).
+
+    A glossary write queues ``rematch_glossary`` after commit. The task's
+    ``apply_async`` is a ``MagicMock`` for the test (yielded, so a test can
+    read the projects it was queued for).
+    """
+    from unittest.mock import MagicMock, patch
+
+    mock = MagicMock()
+    with patch("specivo.tasks.glossary.rematch_glossary.apply_async", mock):
+        yield mock
+
+
 @pytest.fixture
 def realtime_recorder():
     """Record live events instead of publishing them to Redis.
@@ -358,8 +459,13 @@ async def client(
 
 
 @pytest_asyncio.fixture
-async def unauth_client() -> AsyncGenerator[AsyncClient]:
-    """HTTP client with no DB override — for testing public endpoints."""
+async def unauth_client(db_engine: AsyncEngine) -> AsyncGenerator[AsyncClient]:  # noqa: ARG001
+    """HTTP client with no DB override — for testing public endpoints.
+
+    ``db_engine`` is requested only for its audit-row tracking: the app still writes
+    audit rows (failed logins, reset requests) through its own engine, and those must
+    be deleted after the test like any other test's rows.
+    """
     transport = ASGITransport(app=_test_app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac

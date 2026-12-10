@@ -25,6 +25,7 @@ from specivo.testing.conftest_base import (  # noqa: F401
     _create_test_app,
     _make_test_get_db,
     _no_agent_session_rebuild_queue,
+    _no_glossary_rematch_queue,
     _no_notification_mail_queue,
     _no_realtime_redis,
     _test_connection,
@@ -35,10 +36,12 @@ from specivo.testing.conftest_base import (  # noqa: F401
     client,
     db_engine,
     db_session,
+    pinned_lookup_cache,
     realtime_recorder,
     tool_engine,
     unauth_client,
 )
+from specivo.testing.no_ai import no_ai_instance  # noqa: F401
 from specivo.testing.oidc_mock import mock_idp  # noqa: F401
 from specivo.testing.sso import sso_login, sso_provider  # noqa: F401
 
@@ -66,7 +69,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     """Skip tests whose dependencies are absent, and queue the AI usage tests.
 
     ``sso_idp`` needs the disposable IdP, which is started on demand. The AI
-    usage tests get ``_ai_tests_lock`` first (see below).
+    usage tests get ``_ai_tests_lock`` first, and the ``vector_storage`` tests
+    ``_vector_tests_lock`` (see below).
     """
     has_sso_idp = any(item.get_closest_marker("sso_idp") for item in items) and _issuer_is_up(_SSO_TEST_ISSUER)
     skip_sso_idp = pytest.mark.skip(
@@ -78,6 +82,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         names = getattr(item, "fixturenames", None)
         if names is not None and _AI_TEST_MODULE.match(item.path.name) and "db_session" in names:
             names.insert(0, "_ai_tests_lock")
+        if names is not None and item.get_closest_marker("vector_storage") and "db_session" in names:
+            names.insert(0, "_vector_tests_lock")
 
 
 @pytest.fixture(autouse=True)
@@ -118,3 +124,22 @@ async def _ai_tests_lock(db_session) -> None:  # noqa: F811 - the re-exported fi
     from sqlalchemy import text
 
     await db_session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _AI_TESTS_LOCK})
+
+
+# ---------------------------------------------------------------------------
+# Tests that create vector storage
+# ---------------------------------------------------------------------------
+#
+# Creating a model's partitions locks the tables their foreign keys point at
+# against writes until the test's transaction ends (tests/integration/vector_storage.py).
+# The tests of modules marked ``vector_storage`` take this lock before any
+# fixture writes, so they queue behind each other instead of deadlocking.
+
+
+@pytest_asyncio.fixture
+async def _vector_tests_lock(db_session) -> None:  # noqa: F811 - the re-exported fixture
+    from sqlalchemy import text
+
+    from tests.integration.vector_storage import VECTOR_TESTS_LOCK
+
+    await db_session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": VECTOR_TESTS_LOCK})

@@ -113,7 +113,8 @@ async def test_activity_shows_started_and_completed_lines_with_a_sprint_link(
     assert resp.status_code == 200, resp.text
     text = _flat(resp.text)
 
-    link = f'«<a href="/projects/{b.w.p.key}/sprints/{b.gamma.id}/" style="color:var(--sp-accent);">Sprint Gamma</a>»'
+    href = f"/projects/{b.w.p.key}/sprints/{b.gamma.id}/"
+    link = f'«<a href="{href}" style="color: var(--sp-text-accent);">Sprint Gamma</a>»'
     assert f'<span class="sp-journal-sprint" data-sprint-event="started"> Sprint {link} started </span>' in text
     assert f'<span class="sp-journal-sprint" data-sprint-event="completed"> Sprint {link} completed </span>' in text
 

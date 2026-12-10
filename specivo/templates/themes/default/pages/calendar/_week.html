@@ -1,0 +1,54 @@
+{#- The week: seven day columns with the all-day items in lanes, then the hour grid of timed items.
+
+    week is a WeekGrid (specivo.web.calendar_grid): every lane is shown, bars of sprints and issue
+    spans run across the days. The hour grid is drawn only when the week has timed items (meetings):
+    each block is placed by its rows (--sp-cal-row, --sp-cal-rows, half hours from the first hour
+    shown) and shares the day's width with the blocks it overlaps (--sp-cal-lane of --sp-cal-lanes).
+
+    At 768px and below the week becomes a one-day pager: the selected day's list with Previous day
+    and Next day (_daylist.html); the seven columns are hidden.
+-#}
+{% from "pages/calendar/_grid.html" import day_label, grid_slot with context %}
+
+<div class="sp-cal-week" data-testid="cal-week">
+  <div class="sp-cal-wgrid{% if week.timed %} sp-cal-wgrid-timed{% endif %}">
+    {% for cell in week.row.days %}
+    {% set iso = cell.day.isoformat() %}
+    <section class="sp-cal-wcol{% if cell.day == period.today %} sp-cal-cell-today{% endif %}{% if cell.day == period.selected %} sp-cal-cell-selected{% endif %}" aria-labelledby="sp-cal-wcol-{{ iso }}" data-testid="cal-cell" data-date="{{ iso }}" data-count="{{ cell.count }}">
+      <h3 class="sp-cal-wcol-h" id="sp-cal-wcol-{{ iso }}">
+        <span class="sp-cal-wcol-wd" aria-hidden="true">{{ weekdays[loop.index0].short }}</span>
+        <span class="sp-cal-wcol-num" aria-hidden="true">{{ cell.day | localdate('d') }}</span>
+        <span class="sp-visually-hidden">{{ day_label(cell.day, cell.count, period.today) }}</span>
+      </h3>
+      {% if cell.slots %}
+      <ul class="sp-cal-slots">
+        {% for slot in cell.slots %}{{ grid_slot(slot) }}{% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+    {% endfor %}
+  </div>
+
+  {% if week.timed %}
+  <div class="sp-cal-hours" style="--sp-cal-slots: {{ week.slots }}" data-testid="cal-hours">
+    <div class="sp-cal-hours-gutter" aria-hidden="true">
+      {% for hour in week.hours %}<span class="sp-cal-hour">{{ '%02d:00' | format(hour) }}</span>{% endfor %}
+    </div>
+    {% for cell in week.row.days %}
+    <ol class="sp-cal-hours-day" aria-label="{{ cell.day | localdate('yEEEEMMMMd') }}" data-date="{{ cell.day.isoformat() }}">
+      {% for block in cell.timed %}
+      {% set item = block.item %}
+      <li class="sp-cal-block sp-cal-kind-{{ item.kind | replace('_', '-') }}" style="--sp-cal-row: {{ block.row }}; --sp-cal-rows: {{ block.rows }}; --sp-cal-lane: {{ block.lane }}; --sp-cal-lanes: {{ block.lanes }}" data-testid="cal-block" data-kind="{{ item.kind }}">
+        <a class="sp-cal-block-link" href="{{ item.url | prefixed }}" hx-boost="false">
+          <time datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time>
+          <span class="sp-cal-block-title">{{ item.title }}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ol>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+{% include "pages/calendar/_daylist.html" %}

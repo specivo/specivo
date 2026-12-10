@@ -22,19 +22,29 @@ import { avatarIconClass, avatarInitials } from '../lib/avatar';
                 without JS), and picking a suggestion fills it in instead of
                 submitting the form. Used by the issue picker.
      value      the text field's starting text (freeText: the field's current value)
+     minChars   ask the endpoint only once this many letters are typed (default 0),
+                for endpoints that refuse a shorter query
      scopeField name of another field of the same form whose value is sent as
                 `project`, so the suggestions follow e.g. a project select.
      scopeParam the query parameter the scopeField value is sent as (default
                 `project`), e.g. `category` for the audit event type filter
      valueKey   for kind 'user': the user field submitted as the value (default
                 `id`), e.g. `login` for a filter that keeps logins in the URL
+     groups     for kind 'person': the name of each suggestion group, shown beside
+                the person ({participant, member, guest, new})
      pickEvent  for a field that adds to a list kept by an enclosing component
                 (e.g. "Add project"): picking a suggestion dispatches this
                 event with {value, label, secondary}, clears the text and never
                 submits the form.
 
+   Kind 'person' rows come from a people search answering [{value, label,
+   group}] (the meeting speaker screen): the value is a token such as `u:12`.
+
    Kind 'issue' rows come from an issue search answering
-   [{key, subject, project_key, status}]: the key is the value. */
+   [{key, subject, project_key, status}]: the key is the value.
+
+   Kind 'decision' rows come from a project's decision list ({items: [{number,
+   title, status}]}): the number is the value. */
 export function filterCombobox(config) {
     var cfg = config || {};
     return {
@@ -45,10 +55,12 @@ export function filterCombobox(config) {
         projectKey: cfg.projectKey || '',
         pageSize: cfg.pageSize || 20,
         freeText: !!cfg.freeText,
+        minChars: Number(cfg.minChars) || 0,
         scopeField: cfg.scopeField || '',
         scopeParam: cfg.scopeParam || 'project',
         valueKey: cfg.valueKey || 'id',
         pickEvent: cfg.pickEvent || '',
+        groups: cfg.groups || {},
 
         // A free-text field starts with the value the server rendered into it.
         // A filter field can also start with text (what was typed and matched nothing).
@@ -149,12 +161,24 @@ export function filterCombobox(config) {
             };
         },
 
+        /* The row of a kind whose value is a text key (see _keyedRow); null for the other kinds. */
+        _keyedKindRow(item) {
+            switch (this.kind) {
+            // GET /api/v1/projects/?q=: the key is the value, the name the label.
+            case 'project': return this._keyedRow(item.key, item.name, item.key);
+            case 'issue': return this._keyedRow(item.key, item.key, item.subject);
+            case 'event': return this._keyedRow(item.value, item.value, item.category);
+            case 'person': return this._keyedRow(item.value, item.label, this.groups[item.group] || '');
+            // GET /api/v1/projects/{key}/decisions/?q=: the number is the value, "#12 title" the label.
+            case 'decision': return this._keyedRow(item.number, '#' + item.number + ' ' + item.title, item.status);
+            default: return null;
+            }
+        },
+
         _row(item) {
             if (this.kind === 'user') return this._userRow(item, item[this.valueKey], '');
-            // GET /api/v1/projects/?q=: the key is the value, the name the label.
-            if (this.kind === 'project') return this._keyedRow(item.key, item.name, item.key);
-            if (this.kind === 'issue') return this._keyedRow(item.key, item.key, item.subject);
-            if (this.kind === 'event') return this._keyedRow(item.value, item.value, item.category);
+            var keyed = this._keyedKindRow(item);
+            if (keyed) return keyed;
             var row = {
                 key: 'v-' + item.id,
                 value: String(item.id),
@@ -255,6 +279,14 @@ export function filterCombobox(config) {
             if (key === this._lastQuery) return;
             this._lastQuery = key;
             clearTimeout(this.debounceTimer);
+            if (q.length < this.minChars) {
+                // An endpoint that needs a few letters (issues/autocomplete/) is not asked with fewer.
+                this.requestSeq++;
+                this.items = [];
+                this.hasMore = false;
+                this.loading = false;
+                return;
+            }
             var self = this;
             this.debounceTimer = setTimeout(function () { self.fetchPage(false); }, q ? 200 : 0);
         },

@@ -46,6 +46,15 @@ cross-project form both entry kinds share.
 ``check_permission`` additionally denies the anonymous user anything outside
 the ceiling before it looks at a single role.
 
+Modules
+-------
+``check_permission`` ignores project modules. A permission whose catalogue
+group names a module (``permission_catalogue``: ``view_wiki`` needs ``wiki``)
+is decided together with that module by ``check_module_permission`` (one
+project), ``module_access`` (the same, telling a switched-off module from a
+missing permission) and ``projects_granting(..., module=True)`` (many
+projects). A switched-off module binds admins too.
+
 Caching
 -------
 Cached in ``session.info``, so the cache lives exactly as long as the
@@ -54,17 +63,19 @@ concurrent requests:
 
 - every membership of the user (their own and their groups'), with its
   roles, read in one query for all projects (``_memberships``); it answers
-  ``check_permission``, ``require_project_access`` and ``sees_all_users``;
+  ``check_permission``, ``projects_granting``, ``require_project_access`` and ``sees_all_users``;
+- which projects have a module enabled (``enabled_module_cache``);
 - the Non member role;
 - the issue visibility filter built from those
   (``IssueService.visible_issues_clause``), which also read the anonymous
   access switch when it was built.
 
-``clear_role_cache`` forgets all of it; the services that add, change or
-remove memberships and group members call it, so a session that changes
-access and asks again sees the change. What stays live: the anonymous role
-of a project is resolved on every call from the project and the instance
-switch, so a change to either applies to the next ``check_permission``.
+``clear_role_cache`` (and any rollback) forgets the roles and memberships;
+the services that add, change or remove memberships and group members call
+it, so a session that changes access and asks again sees the change. What
+stays live: a project's anonymous role is resolved on every call from the
+project and the instance switch (read by ``projects_granting`` only for a
+project opting in), so a change to either applies to the next check.
 """
 
 from __future__ import annotations
@@ -76,12 +87,13 @@ from enum import StrEnum
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import and_, exists, false, or_, select, union
+from sqlalchemy import and_, event, exists, false, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.models.member import Member, MemberRole
-from specivo.models.project import PROJECT_STATUS_ACTIVE, Project
+from specivo.models.project import PROJECT_STATUS_ACTIVE, EnabledModule, Project
 from specivo.models.role import (
     AI_USAGE_VISIBILITY_ALL,
     AI_USAGE_VISIBILITY_OWN,
@@ -94,7 +106,8 @@ from specivo.models.role import (
 )
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
-from specivo.services.api_key_scope import admin_reaches, is_limited_key, project_in_scope
+from specivo.services.api_key_scope import acts_as_admin, admin_reaches, is_limited_key, project_in_scope
+from specivo.services.enabled_module_cache import projects_with_module
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +143,7 @@ class Permission(StrEnum):
     VIEW_ISSUES = "view_issues"
     VIEW_PRIVATE_NOTES = "view_private_notes"
     SET_ISSUES_PRIVATE = "set_issues_private"
+    MANAGE_DECISIONS = "manage_decisions"
     # --- Project management ---
     MANAGE_MEMBERS = "manage_members"
     MANAGE_VERSIONS = "manage_versions"
@@ -138,6 +152,11 @@ class Permission(StrEnum):
     VIEW_WIKI = "view_wiki"
     MANAGE_WIKI = "manage_wiki"
     DELETE_WIKI_PAGES = "delete_wiki_pages"
+    MANAGE_GLOSSARY = "manage_glossary"
+    # --- Meetings ---
+    VIEW_MEETINGS = "view_meetings"
+    MANAGE_MEETINGS = "manage_meetings"
+    DELETE_MEETINGS = "delete_meetings"
     # --- Time tracking ---
     VIEW_TIME_ENTRIES = "view_time_entries"
     LOG_TIME = "log_time"
@@ -179,7 +198,7 @@ def member_principal_clause(user_id: int) -> ColumnElement[bool]:
     group.  A row reaches *user_id* when it is the user's own row, or when it
     belongs to a group the user is in.  The ``OR`` keeps this to a single
     join-free predicate over ``members``, so the planner can still use
-    ``ix_members_user_id`` / ``ix_members_group_id``.
+    ``uq_members_user_project`` / ``uq_members_group_project``.
 
     This is the one definition of "is this user a member"; use it for every
     membership read that feeds an access decision.  Membership rows looked up
@@ -253,6 +272,12 @@ def clear_role_cache(session: AsyncSession) -> None:
     again; each request and MCP tool call starts with a fresh session and so
     with an empty cache.
     """
+    session.info.pop(_ROLE_CACHE_KEY, None)
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _forget_roles_on_rollback(session: Session, _previous_transaction: Any) -> None:
+    """A rolled-back transaction or savepoint may have added the memberships the cache holds."""
     session.info.pop(_ROLE_CACHE_KEY, None)
 
 
@@ -422,7 +447,7 @@ async def time_entries_visibility(session: AsyncSession, user: User, project: Pr
     """
     if not project_in_scope(project.id):
         return None
-    if user.is_admin:
+    if acts_as_admin(user):
         return TIME_ENTRIES_VISIBILITY_ALL
     if user.is_anonymous:
         return None
@@ -441,7 +466,7 @@ async def ai_usage_visibility(session: AsyncSession, user: User, project: Projec
     """
     if not project_in_scope(project.id):
         return None
-    if user.is_admin:
+    if acts_as_admin(user):
         return AI_USAGE_VISIBILITY_ALL
     if user.is_anonymous:
         return None
@@ -540,7 +565,7 @@ async def sees_all_users(session: AsyncSession, user: User) -> bool:
     """
     if is_limited_key():
         return False
-    if user.is_admin:
+    if acts_as_admin(user):
         return True
     if user.is_anonymous:
         return False
@@ -657,6 +682,8 @@ async def projects_granting(
     user: User,
     projects: Iterable[Project],
     permission: str | Permission,
+    *,
+    module: str | bool = False,
 ) -> set[int]:
     """Return the ids of *projects* in which ``check_permission`` would grant *permission* to *user*.
 
@@ -664,50 +691,165 @@ async def projects_granting(
     otherwise check project by project: the same rules (anonymous ceiling,
     API key project limit, admin bypass, membership roles, else the Non member
     and anonymous roles of a public project) in one membership query.
+
+    *module* additionally keeps only the projects with a module enabled, the
+    set-based form of ``check_module_permission``: ``True`` names the module
+    of the permission's catalogue group (``permission_module``; a permission
+    without one is not narrowed), a string names a module outright, and
+    ``False`` (the default) ignores modules, as ``check_permission`` does.
+    The module gate applies to admins too: an admin reads no wiki page of a
+    project whose wiki is switched off.
     """
+    granted = await _projects_granting(session, user, projects, permission)
+    wanted = _wanted_module(permission, module) if module is not False else None
+    if wanted is None or not granted:
+        return granted
+    return granted & await projects_with_module(session, granted, wanted)
+
+
+async def _projects_granting(
+    session: AsyncSession,
+    user: User,
+    projects: Iterable[Project],
+    permission: str | Permission,
+) -> set[int]:
     projects = list(projects)
     if user.is_anonymous and permission not in ANONYMOUS_PERMISSION_CEILING:
         return set()
     reachable = [p for p in projects if project_in_scope(p.id)]
-    if user.is_admin:
+    if acts_as_admin(user):
         return {p.id for p in reachable if admin_reaches(user, p.id)}
     if not reachable:
         return set()
 
-    from specivo.services.anonymous_access_service import is_anonymous_access_enabled
+    switch = _AnonymousSwitch(session)
+    if user.is_anonymous:
+        return {p.id for p in reachable if await switch.grants(p, permission)}
 
-    switch_on = await is_anonymous_access_enabled(session)
+    # The session's cached memberships, the rows ``check_permission`` reads too.
+    memberships = await _memberships(session, user)
+    granted = {p.id for p in reachable if any(role.grants(permission) for role in memberships.get(p.id, ()))}
+    non_member: ResolvedRole | None = None
+    for project in reachable:
+        if project.id in memberships or not project.is_public:
+            continue
+        if non_member is None:
+            non_member = await get_non_member_role(session)
+        if (non_member is not None and non_member.grants(permission)) or await switch.grants(project, permission):
+            granted.add(project.id)
+    return granted
 
-    def anonymous_grants(project: Project) -> bool:
-        return (
-            switch_on
-            and project.is_public
+
+class _AnonymousSwitch:
+    """The anonymous access switch, read at most once, and only for a public, active project opting in."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+        self._on: bool | None = None
+
+    async def grants(self, project: Project, permission: str | Permission) -> bool:
+        opted_in = (
+            project.is_public
             and project.status == PROJECT_STATUS_ACTIVE
             and str(permission) in (frozenset(project.anonymous_permissions or ()) & _CEILING_VALUES)
         )
+        if not opted_in:
+            return False
+        if self._on is None:
+            from specivo.services.anonymous_access_service import is_anonymous_access_enabled
 
-    if user.is_anonymous:
-        return {p.id for p in reachable if anonymous_grants(p)}
+            self._on = await is_anonymous_access_enabled(self._session)
+        return self._on
 
-    rows = await session.execute(
-        select(Member.project_id, Role.permissions)
-        .select_from(Member)
-        .outerjoin(MemberRole, MemberRole.member_id == Member.id)
-        .outerjoin(Role, Role.id == MemberRole.role_id)
-        .where(Member.project_id.in_([p.id for p in reachable]), member_principal_clause(user.id))
+
+# ---------------------------------------------------------------------------
+# Module-aware checks
+# ---------------------------------------------------------------------------
+
+
+def permission_module(permission: str | Permission) -> str | None:
+    """Return the project module *permission* depends on (its catalogue group's), or None.
+
+    See ``permission_catalogue.permission_module``; an unknown key raises ``ValueError``.
+    """
+    from specivo.services.permission_catalogue import permission_module as catalogue_module
+
+    return catalogue_module(str(permission))
+
+
+def _wanted_module(permission: str | Permission, module: str | bool) -> str | None:
+    """The module to check: *module* when named, else (``True``) the permission's catalogue module.
+
+    An empty name raises ``ValueError``: it would match no project, and a
+    caller meaning "derive it" must say ``True`` (or leave it out).
+    """
+    if module is True:
+        return permission_module(permission)
+    if not module:
+        raise ValueError("A module name must not be empty")
+    return str(module)
+
+
+async def is_module_enabled(session: AsyncSession, project_id: int, module: str) -> bool:
+    """Return True if *module* is enabled in the project (False for a project that does not exist)."""
+    found = await session.scalar(
+        select(EnabledModule.id).where(EnabledModule.project_id == project_id, EnabledModule.name == module)
     )
-    members: set[int] = set()
-    granted: set[int] = set()
-    for project_id, permissions in rows:
-        members.add(project_id)
-        if permissions is not None and role_grants(permissions, permission):
-            granted.add(project_id)
+    return found is not None
 
-    non_member = await get_non_member_role(session)
-    non_member_grants = non_member is not None and non_member.grants(permission)
-    for project in reachable:
-        if project.id in members or not project.is_public:
-            continue
-        if non_member_grants or anonymous_grants(project):
-            granted.add(project.id)
-    return granted
+
+class ModuleAccess(StrEnum):
+    """The answer of ``module_access``: granted, or why not."""
+
+    GRANTED = "granted"
+    MODULE_DISABLED = "module_disabled"
+    DENIED = "denied"
+
+
+async def module_access(
+    session: AsyncSession,
+    user: User,
+    project_id: int,
+    permission: str | Permission,
+    *,
+    module: str | None = None,
+    request: Request | None = None,
+) -> ModuleAccess:
+    """Decide *permission* in a project together with the module it depends on.
+
+    The module is *module*, or else the one of the permission's catalogue
+    group (``permission_module``). It is checked first and binds everyone,
+    admins and the anonymous user included: a switched-off module is
+    ``MODULE_DISABLED`` whatever the roles say. Then ``check_permission``
+    decides, with its usual rules (anonymous ceiling, API key project limit,
+    admin bypass, roles). A permission without a module is ``check_permission``
+    alone.
+
+    Callers that answer a switched-off module differently from a missing
+    permission (a 404 against a 403, or another message) branch on the
+    result; the rest use ``check_module_permission``.
+    """
+    wanted = _wanted_module(permission, True if module is None else module)
+    if wanted is not None and not await is_module_enabled(session, project_id, wanted):
+        return ModuleAccess.MODULE_DISABLED
+    if not await check_permission(user, project_id, permission, session, request):
+        return ModuleAccess.DENIED
+    return ModuleAccess.GRANTED
+
+
+async def check_module_permission(
+    session: AsyncSession,
+    user: User,
+    project_id: int,
+    permission: str | Permission,
+    *,
+    module: str | None = None,
+    request: Request | None = None,
+) -> bool:
+    """Return True if the permission's module is enabled in the project and *user* holds *permission* there.
+
+    The single-project form of ``projects_granting(..., module=True)``; see
+    ``module_access`` for the rules.
+    """
+    answer = await module_access(session, user, project_id, permission, module=module, request=request)
+    return answer is ModuleAccess.GRANTED

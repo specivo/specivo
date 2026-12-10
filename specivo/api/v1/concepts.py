@@ -17,7 +17,9 @@ from specivo.core.i18n import gettext as _
 from specivo.core.security import get_current_user
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services import acting_principal, agent_write_guard
 from specivo.services.ai_provider_service import AiProviderService, ProviderInput
+from specivo.services.api_key_scope import is_global_admin
 from specivo.services.concept_extraction import dispatch_extract, extraction_enabled, project_status
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
@@ -82,10 +84,18 @@ async def _project(db: AsyncSession, key: str, user: User) -> Project:
         raise NotFoundError(f"Project '{key.upper()}' not found") from None
 
 
-async def _require_manage(db: AsyncSession, project: Project, user: User) -> None:
-    if user.is_admin or await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
-        return
-    raise PermissionDeniedError(f"Permission '{Permission.MANAGE_PROJECT}' denied for this project")
+async def _require_manage(db: AsyncSession, project: Project, user: User, *, write: bool = False) -> None:
+    """Raise 403 unless *user* holds ``manage_project`` (admins do); for a *write*, its person too (an agent).
+
+    An administrator agent working for a non-admin person holds no admin
+    rights: refused with 403 ``on_behalf_of_not_permitted``, audited, unless
+    its own roles grant the permission.
+    """
+    if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
+        await acting_principal.refuse_held_back_admin(db, user)
+        raise PermissionDeniedError(f"Permission '{Permission.MANAGE_PROJECT}' denied for this project")
+    if write:
+        await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project.id)
 
 
 @router.get("/{key}/concept-extraction/", response_model=ConceptExtractionOut)
@@ -102,7 +112,9 @@ async def get_concept_extraction(
     """
     project = await _project(db, key, current_user)
     await _require_manage(db, project, current_user)
-    return ConceptExtractionOut.model_validate(await project_status(db, project, full_url=current_user.is_admin))
+    return ConceptExtractionOut.model_validate(
+        await project_status(db, project, full_url=is_global_admin(current_user))
+    )
 
 
 @router.post("/{key}/concept-extraction/run/", response_model=ConceptRunOut, status_code=status.HTTP_202_ACCEPTED)
@@ -117,7 +129,7 @@ async def run_concept_extraction(
     every ``CONCEPT_EXTRACTION_RUN_COOLDOWN_SECONDS`` (429 with ``Retry-After``).
     """
     project = await _project(db, key, current_user)
-    await _require_manage(db, project, current_user)
+    await _require_manage(db, project, current_user, write=True)
     if not extraction_enabled(project.settings):
         raise ValidationError(_("Concept extraction is off for this project"), field="concept_extraction")
     if await _providers.get(db, project.id) is None:

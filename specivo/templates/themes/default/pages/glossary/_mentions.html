@@ -1,0 +1,30 @@
+{# Where a concept is mentioned: issues, then wiki pages, only sources the reader may see and only
+   at or above the project's confidence threshold, so each group's rows add up to its count. Reject
+   swaps this block (closest .sp-glossary-mentions). #}
+{% from "pages/glossary/_macros.html" import swap_message %}
+<section class="sp-glossary-mentions" aria-labelledby="sp-glossary-mentions-heading" data-testid="glossary-mentions">
+  <h2 class="sp-glossary-section-title" id="sp-glossary-mentions-heading">
+    {% trans %}Where it is mentioned{% endtrans %}
+    <span class="sp-glossary-pill" data-testid="glossary-mention-total">{{ mention_total }}</span>
+  </h2>
+  {{ swap_message(mentions_done if mentions_done is defined else none, "done", "glossary-mentions-done") }}
+  {{ swap_message(mentions_error if mentions_error is defined else none, "error", "glossary-mentions-error") }}
+  {% if mention_total == 0 %}
+  <p class="sp-glossary-none" data-testid="glossary-no-mentions">
+    {% if concept.archived %}{% trans %}An archived concept is not matched.{% endtrans %}
+    {% else %}{% trans %}No issue or wiki page you can see mentions it yet.{% endtrans %}{% endif %}
+  </p>
+  {% else %}
+  {% for group in groups if group.total %}
+  <div class="sp-glossary-mention-group" data-testid="glossary-mention-group" data-source="{{ group.source_type }}">
+    <h3 class="sp-glossary-group-title">
+      {% if group.source_type == "issue" %}{% trans %}Issues{% endtrans %}{% elif group.source_type == "passage" %}{% trans %}Meetings{% endtrans %}{% else %}{% trans %}Wiki pages{% endtrans %}{% endif %}
+      <span class="sp-glossary-pill" data-testid="glossary-group-count">{{ group.total }}</span>
+    </h3>
+    <ul class="sp-glossary-mention-list">
+      {% include "pages/glossary/_mention_rows.html" %}
+    </ul>
+  </div>
+  {% endfor %}
+  {% endif %}
+</section>

@@ -1,0 +1,33 @@
+{# Pieces the decision pages share. #}
+
+{# A decision's status as a stamp: the word itself, a colour by status (never the only cue). #}
+{% macro status_stamp(status, labels) %}
+<span class="sp-decision-status sp-decision-status-{{ status }}" data-testid="decision-status" data-status="{{ status }}">{{ labels.get(status, status) }}</span>
+{% endmacro %}
+
+{# "Recorded by ..." / "Added by ..." / "Accepted by ...": the words, an icon for a person or an agent,
+   the state in data-recorded-state, and a sentence for screen readers that tells the four states apart. #}
+{% macro recorded_line(rec, testid="decision-recorded") %}
+{% if rec %}
+<span class="sp-decision-recorded sp-decision-recorded-{{ rec.state }}" data-testid="{{ testid }}" data-recorded-state="{{ rec.state }}">
+  {% if rec.state == "person" %}
+  <svg class="sp-decision-recorded-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/></svg>
+  {% else %}
+  <svg class="sp-decision-recorded-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 13h.01M15 13h.01"/></svg>
+  {% endif %}
+  <span>{{ rec.text }}</span><span class="sp-visually-hidden">. {{ rec.explain }}</span>
+</span>
+{% endif %}
+{% endmacro %}
+
+{# One labelled field of the decision form. #}
+{% macro field_error(name, errors, prefix) %}
+{% if errors.get(name) %}<p class="form-error" id="{{ prefix }}-{{ name }}-error" data-testid="decision-error-{{ name }}">{{ errors[name] }}</p>{% endif %}
+{% endmacro %}
+
+{% macro invalid(name, errors, prefix, hint=false) %}
+{%- set ids = [] -%}
+{%- if hint %}{% set _ = ids.append(prefix ~ "-" ~ name ~ "-hint") %}{% endif -%}
+{%- if errors.get(name) %}{% set _ = ids.append(prefix ~ "-" ~ name ~ "-error") %}{% endif -%}
+{%- if ids %} aria-describedby="{{ ids | join(' ') }}"{% endif %}{% if errors.get(name) %} aria-invalid="true"{% endif -%}
+{% endmacro %}

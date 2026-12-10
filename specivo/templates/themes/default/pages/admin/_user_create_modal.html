@@ -29,7 +29,7 @@
         </div>
         <div style="margin-bottom: var(--sp-space-md);">
           <label style="display: flex; align-items: center; gap: var(--sp-space-xs); cursor: pointer; font-size: var(--sp-font-size-sm);">
-            <input type="checkbox" x-model="newUser.is_service_account" style="accent-color: var(--sp-accent);"> {% trans %}Service Account{% endtrans %}
+            <input type="checkbox" x-model="newUser.is_service_account" style="accent-color: var(--sp-accent-strong);"> {% trans %}Service Account{% endtrans %}
           </label>
           <span x-show="newUser.is_service_account" style="display:block;font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);margin-top:var(--sp-space-xs)">{% trans %}Service accounts authenticate via API keys only and cannot log in via UI.{% endtrans %}</span>
         </div>
@@ -45,7 +45,7 @@
         </div>
         <div style="margin-bottom: var(--sp-space-md);" x-show="!newUser.is_service_account">
           <label style="display: flex; align-items: center; gap: var(--sp-space-xs); cursor: pointer; font-size: var(--sp-font-size-sm);">
-            <input type="checkbox" x-model="newUser.must_change_password" style="accent-color: var(--sp-accent);"> {% trans %}Require a password change at first sign-in{% endtrans %}
+            <input type="checkbox" x-model="newUser.must_change_password" style="accent-color: var(--sp-accent-strong);"> {% trans %}Require a password change at first sign-in{% endtrans %}
           </label>
           <span style="display:block;font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);margin-top:var(--sp-space-xs)">{% trans %}You know this password. Leave this on so the account replaces it with one only its owner knows.{% endtrans %}</span>
         </div>
@@ -56,7 +56,7 @@
             <option value="true">{% trans %}Admin{% endtrans %}</option>
           </select>
         </div>
-        <div x-show="createError" style="color: var(--sp-danger); font-size: var(--sp-font-size-sm); margin-bottom: var(--sp-space-sm); white-space: pre-line;" x-text="createError"></div>
+        <div x-show="createError" style="color: var(--sp-danger-text); font-size: var(--sp-font-size-sm); margin-bottom: var(--sp-space-sm); white-space: pre-line;" x-text="createError"></div>
       </div>
       <div class="sp-modal-footer">
         <button class="sp-btn" @click="showCreate = false">{% trans %}Cancel{% endtrans %}</button>

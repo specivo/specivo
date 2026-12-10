@@ -4,7 +4,7 @@ FastAPI application entry point.
 """
 
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -20,7 +20,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from specivo.api.v1.router import api_router
 from specivo.core.api_audit import ApiRequestAuditMiddleware, flush_open_windows
 from specivo.core.app_url import base_path
+from specivo.core.audit_batch import AuditBatchMiddleware
+from specivo.core.audit_batch import drain as drain_audit_batches
 from specivo.core.config import get_settings
+from specivo.core.constants import MEETING_MEDIA_SUBDIR
 from specivo.core.database import DB_SESSION, get_engine
 from specivo.core.exceptions import (
     AppError,
@@ -33,7 +36,6 @@ from specivo.core.logging import setup_logging
 from specivo.core.middleware import (
     AnonymousResponseHeadersMiddleware,
     ApiKeyScopeMiddleware,
-    AuditBatchMiddleware,
     CSRFMiddleware,
     LocaleMiddleware,
     MarkdownRenderBudgetMiddleware,
@@ -44,12 +46,22 @@ from specivo.core.middleware import (
 )
 from specivo.core.plugin_manager import PluginManager, bootstrap
 from specivo.core.redis import close_redis, get_redis
+from specivo.core.valkey_memory import recent_valkey_memory
 from specivo.hooks.router import hooks_router
 from specivo.schemas.common import HealthResponse
 from specivo.scim.router import scim_error_handler, scim_router
+from specivo.services.conversation_partitions import recent_status as recent_partition_status
 from specivo.services.scim.errors import ScimError
 from specivo.web.assets import load_asset_manifests, warn_if_bundles_missing
 from specivo.web.router import web_router
+
+
+async def _drain_audit_rows() -> None:
+    """Wait (a short grace) for the audit rows of cancelled requests and of finished MCP tool calls."""
+    from specivo.mcp.audit_hold import drain as drain_held_tool_audit
+
+    await drain_audit_batches()
+    await drain_held_tool_audit()
 
 
 @asynccontextmanager
@@ -60,6 +72,11 @@ async def lifespan(app: FastAPI):
     # Frontend bundles are generated, not committed. Start anyway, but say so
     # loudly: without them pages render with no Specivo CSS/JS.
     warn_if_bundles_missing()
+
+    # What conversations ask core (ports), the meeting policy and the passage link hooks.
+    from specivo.services import conversation_ports
+
+    conversation_ports.install()
 
     # Security-relevant SSO settings (insecure http identity providers).
     from specivo.services.sso.log import log_startup_warnings
@@ -151,7 +168,9 @@ async def lifespan(app: FastAPI):
         app.state.realtime = None
         if realtime is not None:
             await realtime.stop()
-        # Write the read windows that are still open, so a restart loses no row.
+        # Let cancelled requests and MCP tool calls finish writing their audit rows (a short grace), then write
+        # the read windows that are still open, so a restart loses no row.
+        await _drain_audit_rows()
         await flush_open_windows()
 
     await close_redis()
@@ -383,6 +402,10 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     # Serve user avatar photos from the external data mount (prefixed too).
     _avatar_dir = Path(settings.avatar_upload_dir)
     _avatar_dir.mkdir(parents=True, exist_ok=True)
+    # Meeting recordings' directory exists before the isolated media worker mounts it (else Docker
+    # would create it as root, and the app could not write to it).
+    with suppress(OSError):
+        (Path(settings.attachment_upload_dir) / MEETING_MEDIA_SUBDIR).mkdir(parents=True, exist_ok=True)
     application.mount(f"{sp}/data/avatars", StaticFiles(directory=str(_avatar_dir)), name="avatars")
 
     # MCP server — Streamable HTTP + SSE transports, behind stealth prefix.
@@ -398,19 +421,32 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     # Returns minimal info publicly; detailed diagnostics require admin auth.
     @application.get(f"{sp}/health/", response_model=HealthResponse, tags=["system"])
     async def health_check():
-        """Check database and Redis connectivity.
+        """Check database and Redis connectivity, and Valkey's memory.
 
-        The public (unauthenticated) response only contains ``{"status": "ok"}``.
-        Detailed fields (version, database/redis status) are included
-        only for admin users to prevent information disclosure.
+        The status of each part (``ok``/``error``) and of Valkey's memory
+        (``redis_memory``: ``ok``, ``high`` past ``VALKEY_MEMORY_WARN_MB``, or
+        ``unknown``), never the version or numbers. The bundled nginx serves
+        this route only to internal networks.
+        ``partitions``: ``missing`` when a conversation kind in use lacks next
+        month's partition (the daily task or a worker start creates it),
+        ``ok``, or ``unknown`` when the database could not be asked.
+        Overall ``degraded`` when a part fails, the memory is high or a
+        partition is missing; the answer is 200 either way, so the container
+        health check does not restart anything for it.
         """
         db_status = "ok"
         redis_status = "ok"
+        memory_status = "unknown"
+
+        partitions_status = "unknown"
 
         try:
             engine = get_engine()
             async with engine.connect() as conn:
                 await conn.execute(text("SELECT 1"))
+                with suppress(Exception):  # a failed read leaves it unknown; the database itself answered
+                    async with AsyncSession(bind=conn) as session:
+                        partitions_status = await recent_partition_status(session)
         except Exception as exc:  # noqa: BLE001
             logging.getLogger(__name__).error("Health check DB error: %s", exc)
             db_status = "error"
@@ -421,14 +457,22 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         except Exception as exc:  # noqa: BLE001
             logging.getLogger(__name__).error("Health check Redis error: %s", exc)
             redis_status = "error"
+        else:
+            with suppress(Exception):  # a server that refuses INFO is still up: memory unknown
+                memory_status = (await recent_valkey_memory(r, settings.valkey_memory_warn_mb)).status
 
-        overall = "ok" if db_status == "ok" and redis_status == "ok" else "degraded"
+        healthy = (
+            db_status == "ok" and redis_status == "ok" and memory_status != "high" and partitions_status != "missing"
+        )
+        overall = "ok" if healthy else "degraded"
 
-        # Public response: only status field (no version/component details)
+        # Statuses only: no version, no numbers.
         return HealthResponse(
             status=overall,
             database=db_status,
             redis=redis_status,
+            redis_memory=memory_status,
+            partitions=partitions_status,
             version="",
         )
 
@@ -452,7 +496,9 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
             user = await _get_user(request, db_dep)
         except Exception:  # noqa: BLE001
             return False
-        return bool(user.is_admin)
+        from specivo.services.api_key_scope import is_global_admin
+
+        return is_global_admin(user)
 
     @application.get(_openapi_url, include_in_schema=False)
     async def openapi_schema(request: Request, db: AsyncSession = DB_SESSION):

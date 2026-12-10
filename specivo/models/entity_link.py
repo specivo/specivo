@@ -8,6 +8,7 @@ from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, St
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
+from specivo.models.provenance import ProvenanceMixin, provenance_table_args
 
 # Source types: the text a link is written in.
 SOURCE_ISSUE = "issue"
@@ -34,7 +35,7 @@ KIND_TYPED_LINK = "typed_link"
 TYPED_LINK_TYPES = ("documents", "implements", "decided_in", "supersedes", "see_also")
 
 
-class EntityLink(Base):
+class EntityLink(Base, ProvenanceMixin):
     """One link from a source text to an issue, wiki page or attachment.
 
     Text links are derived data: ``EntityLinkService.rebuild_source`` replaces
@@ -49,6 +50,11 @@ class EntityLink(Base):
     into unresolved ones (SET NULL). ``target_ref`` keeps the target as written
     (a slug, ``KEY-N`` or a filename), so an unresolved link resolves when the
     target is created or renamed to match.
+
+    Provenance (``ProvenanceMixin``): text links have origin ``text``; a
+    typed link the origin of whoever made it (``similarity`` when it came from
+    an accepted suggestion). A rebuild keeps the rows of links still in the
+    text, so ``created_at`` is when the link first appeared in its source.
 
     Structured connections (relations, parent/child, attachments, commits and
     pull requests) live in their own tables and are merged at read time.
@@ -90,7 +96,6 @@ class EntityLink(Base):
             unique=True,
             postgresql_nulls_not_distinct=True,
         ),
-        Index("ix_entity_links_source_issue_id", "source_issue_id"),
         Index("ix_entity_links_source_journal_id", "source_journal_id"),
         Index("ix_entity_links_source_wiki_page_id", "source_wiki_page_id"),
         Index("ix_entity_links_source_project_id", "source_project_id"),
@@ -98,6 +103,11 @@ class EntityLink(Base):
         Index("ix_entity_links_target_wiki_page_id", "target_wiki_page_id"),
         Index("ix_entity_links_target_attachment_id", "target_attachment_id"),
         Index("ix_entity_links_target_project_id", "target_project_id"),
+        Index(
+            "ix_entity_links_prefix_project_id",
+            "prefix_project_id",
+            postgresql_where=text("prefix_project_id IS NOT NULL"),
+        ),
         Index(
             "ix_entity_links_unresolved",
             "target_type",
@@ -107,6 +117,7 @@ class EntityLink(Base):
                 "target_issue_id IS NULL AND target_wiki_page_id IS NULL AND target_attachment_id IS NULL"
             ),
         ),
+        *provenance_table_args("entity_links"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -129,6 +140,11 @@ class EntityLink(Base):
     target_project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=True)
     target_ref: Mapped[str] = mapped_column(String(255), nullable=False)
     display_text: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # The own-wiki reading of ``[[KEY:rest]]`` when ``KEY`` names this project: shown only to a
+    # reader who may not read that project's wiki, who sees the link as a title of the own wiki
+    # (see ``wiki_link_rows``). NULL for every other row; the key's project going away (SET NULL)
+    # leaves the row a plain own-wiki title, as the key now names no project.
+    prefix_project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True)
     # Only for ``typed_link``: one of ``TYPED_LINK_TYPES``.
     link_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

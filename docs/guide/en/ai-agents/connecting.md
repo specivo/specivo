@@ -69,6 +69,8 @@ the ones it asks for:
 | `recurring` | Recurring task patterns and their occurrences. |
 | `admin` | Creating, changing and deleting metadata schemas and tags. |
 | `ai-spend` | AI usage logging and reports, AI subscriptions, billing accounts, reimbursement claims and spend budgets. |
+| `meetings` | Meetings and their transcripts: list, show, read a transcript in pages, create, update, import a transcript, map speakers, correct passages and link them to issues and pages. |
+| `knowledge` | Who knows about an issue, a page or a topic (`specivo_who_knows`). |
 
 Add the `toolsets` parameter to the server URL, with the names separated by commas, or `all` for
 every tool:

@@ -28,13 +28,11 @@ from specivo.core.config import get_settings
 from specivo.core.constants import (
     MAX_PAGE_LIMIT,
     MAX_SEARCH_OFFSET,
-    PGVECTOR_ITERATIVE_SCAN_VERSION,
     RRF_K,
     SEARCH_FTS_HEADLINE_OPTIONS,
     SEARCH_HYBRID_PREFETCH_LIMIT,
     SEARCH_SNIPPET_MAX_CHARS,
     SEMANTIC_CANDIDATE_GROWTH,
-    SEMANTIC_INDEX_DIMENSIONS,
     SEMANTIC_MAX_INDEX_CANDIDATES,
 )
 from specivo.models.project import PROJECT_STATUS_ACTIVE
@@ -48,8 +46,11 @@ from specivo.schemas.search import (
     SearchResultType,
     SearchSourceType,
 )
-from specivo.services.api_key_scope import scope_project_ids
+from specivo.search import vectors
+from specivo.services import issue_ownership, search_decisions
+from specivo.services.api_key_scope import acts_as_admin, scope_project_ids
 from specivo.services.permission_service import Permission
+from specivo.services.search_module_gate import WIKI_GATE
 from specivo.services.similarity_threshold import min_similarity_for
 from specivo.services.wiki_utils import WIKI_LINK_RE
 
@@ -65,27 +66,20 @@ _SST_ISSUE = SearchSourceType.ISSUE.value
 _SST_WIKI_PAGE = SearchSourceType.WIKI_PAGE.value
 _SST_JOURNAL = SearchSourceType.JOURNAL.value
 _SST_ATTACHMENT = SearchSourceType.ATTACHMENT.value
+#: The attachment containers an administrator's search reaches (an allow-list: never a meeting's recording).
+_ADMIN_ATTACHMENT_CONTAINERS = "'Issue', 'Journal', 'WikiPage'"
 
 logger = logging.getLogger(__name__)
 
 # Which branches of the semantic query each search scope keeps.
 _SEMANTIC_SCOPES: dict[str, frozenset[str]] = {
-    "all": frozenset({"issue", "wiki", "comment", "att"}),
+    "all": frozenset({"issue", "wiki", "comment", "att", "decision"}),
     "issues": frozenset({"issue"}),
     "wiki": frozenset({"wiki"}),
     "comments": frozenset({"comment"}),
     "attachments": frozenset({"att"}),
+    "decisions": frozenset({"decision"}),
 }
-
-# Whether the database's pgvector supports iterative index scans, read once per
-# process by ``_prepare_index_scan`` (None until then).
-_pgvector_iterative_scan: bool | None = None
-
-
-def _parse_extversion(version: str) -> tuple[int, ...]:
-    """Turn an extension version such as ``0.8.2`` into ``(0, 8, 2)``; unknown parts become 0."""
-    return tuple(int(part) if part.isdigit() else 0 for part in version.split("."))
-
 
 # ---------------------------------------------------------------------------
 # Shared visibility SQL fragments
@@ -365,6 +359,7 @@ def _empty_type_counts(*, include_all: bool = False) -> dict[str, int]:
         "wiki": 0,
         "comments": 0,
         "attachments": 0,
+        "decisions": 0,
     }
     if include_all:
         counts["all"] = 0
@@ -372,9 +367,9 @@ def _empty_type_counts(*, include_all: bool = False) -> dict[str, int]:
 
 
 #: Keyword-search result types, in the order their parts are joined.
-_FTS_TYPES: tuple[str, ...] = ("issues", "wiki", "comments", "attachments")
+_FTS_TYPES: tuple[str, ...] = ("issues", "wiki", "comments", "attachments", "decisions")
 #: Types that cannot carry tags: left out while a tag filter is on.
-_UNTAGGABLE_TYPES = frozenset({"comments", "attachments"})
+_UNTAGGABLE_TYPES = frozenset({"comments", "attachments", "decisions"})
 
 
 @dataclass
@@ -396,6 +391,8 @@ class _FtsQuery:
     pinned_exclusion: str = ""
     wiki_tag_filter: str = ""
     tags_active: bool = False
+    decision_project_filter: str = ""
+    tsq_d: str = ""
 
 
 def _fts_result(row: Any) -> SearchResult:
@@ -455,10 +452,18 @@ class SearchService:
         """Return the bind parameters the visibility CTE and clauses expect.
 
         ``current_user_id`` is NULL for the anonymous user: it holds no
-        membership, and must never match an issue's author or assignee.
+        membership, and must never match an issue's author or assignee. The
+        module gates' parameters and those of the own-issue rule
+        (``issue_ownership.own_sql_params``) are there for everyone, admins
+        included.
         """
-        if user.is_admin:
-            return {"current_user_id": user.id}
+        gates = {
+            **await WIKI_GATE.params(session),
+            **await search_decisions.ISSUE_GATE.params(session),
+            **issue_ownership.own_sql_params(user),
+        }
+        if acts_as_admin(user):
+            return {"current_user_id": user.id, **gates}
 
         from specivo.services.anonymous_access_service import is_anonymous_access_enabled
 
@@ -466,6 +471,7 @@ class SearchService:
             "current_user_id": None if user.is_anonymous else user.id,
             "viewer_is_anonymous": user.is_anonymous,
             "anonymous_access_enabled": await is_anonymous_access_enabled(session),
+            **gates,
         }
 
     def _visibility_cte_sql(self, user: User) -> str:
@@ -473,7 +479,7 @@ class SearchService:
 
         Needs the parameters from :meth:`_visibility_params`.
         """
-        if user.is_admin:
+        if acts_as_admin(user):
             return ""
 
         grants_issues = _role_grants(Permission.VIEW_ISSUES, "r")
@@ -531,34 +537,42 @@ class SearchService:
     def _issue_visible_sql(alias: str) -> str:
         """Return a predicate, without a leading AND, admitting issue row *alias* through ``user_visibility``.
 
-        Level 2 admits non-private issues and private ones the user authored
-        or is assigned to; level 1 admits only the latter; level 0 or no row
-        admits nothing.
+        Level 2 admits non-private issues and private ones that are the
+        user's own (``issue_ownership``: assigned to them, created for them by
+        an agent, or authored by them, an agent's authorship only for the
+        person it works for now); level 1 admits only the latter;
+        level 0 or no row admits nothing.
         """
-        own = f"({alias}.author_id = :current_user_id OR {alias}.assigned_to_id = :current_user_id)"
+        own = issue_ownership.own_sql(alias)
         return f"""EXISTS (SELECT 1 FROM user_visibility uv
                     WHERE uv.project_id = {alias}.project_id
                     AND ((uv.visibility_level >= 2 AND ({alias}.is_private = false OR {own}))
                          OR (uv.visibility_level = 1 AND {own})))"""  # noqa: S608
 
     @staticmethod
-    def _wiki_visible_sql(project_id_column: str) -> str:
-        """Return a predicate, without a leading AND, admitting the wiki of the project in *project_id_column*."""
+    def _wiki_visible_sql(user: User, project_id_column: str) -> str:
+        """Return a predicate, without a leading AND, admitting the wiki of the project in *project_id_column*.
+
+        The wiki module must be on in the project (``WIKI_GATE``), for admins
+        too; a non-admin also needs ``view_wiki`` there (``user_visibility``).
+        """
+        gate = WIKI_GATE.sql(project_id_column)
+        if acts_as_admin(user):
+            return gate
         return (
             f"EXISTS (SELECT 1 FROM user_visibility uv WHERE uv.project_id = {project_id_column} AND uv.can_view_wiki)"  # noqa: S608
+            f" AND {gate}"
         )
 
     def _issue_visibility_cte_clause(self, user: User, alias: str = "i") -> str:
         """SQL AND clause for issue visibility. Needs the ``_visibility_cte_sql()`` prefix."""
-        if user.is_admin:
+        if acts_as_admin(user):
             return ""
         return f"AND {self._issue_visible_sql(alias)}"
 
     def _wiki_visibility_cte_clause(self, user: User, alias: str = "w") -> str:
-        """SQL AND clause for wiki visibility. Needs the ``_visibility_cte_sql()`` prefix."""
-        if user.is_admin:
-            return ""
-        return f"AND {self._wiki_visible_sql(f'{alias}.project_id')}"
+        """SQL AND clause for wiki visibility. Needs the ``_visibility_cte_sql()`` prefix (none for admins)."""
+        return f"AND {self._wiki_visible_sql(user, f'{alias}.project_id')}"
 
     def _comment_visibility_clause(self, user: User, journal_alias: str = "j", issue_alias: str = "ci") -> str:
         """SQL AND clause for comment visibility. Needs the ``_visibility_cte_sql()`` prefix.
@@ -566,7 +580,7 @@ class SearchService:
         A comment is visible when its issue is, and private notes only to
         admins — the same rule the issue page and the issues API apply.
         """
-        if user.is_admin:
+        if acts_as_admin(user):
             return ""
         return f"AND {journal_alias}.is_private = false AND {self._issue_visible_sql(issue_alias)}"
 
@@ -579,11 +593,20 @@ class SearchService:
 
         *attachment* aliases ``attachments``; *issue*, *wiki_page* and *wiki*
         alias the LEFT JOINed container rows. The anonymous user never sees
-        attachments. An attachment on a wiki page in the trash is hidden from
-        everyone, administrators included, like the page itself.
+        attachments. An attachment on a wiki page in the trash, or in a project
+        whose wiki module is off, is hidden from everyone, administrators
+        included, like the page itself. Administrators get the attachments of
+        issues, comments and pages only: a meeting's recording is never a hit
+        (its file is served by the meeting alone, to its readers), and a
+        container type added later stays out until it is listed here.
         """
-        if user.is_admin:
-            return f"AND ({attachment}.container_type <> 'WikiPage' OR {wiki_page}.deleted_at IS NULL)"
+        if acts_as_admin(user):
+            wiki_visible = self._wiki_visible_sql(user, f"{wiki}.project_id")
+            live_wiki_page = f"({wiki_page}.deleted_at IS NULL AND {wiki_visible})"
+            return (
+                f"AND {attachment}.container_type IN ({_ADMIN_ATTACHMENT_CONTAINERS})"
+                f" AND ({attachment}.container_type <> 'WikiPage' OR {live_wiki_page})"
+            )
         if user.is_anonymous:
             return "AND 1=0"
 
@@ -594,7 +617,7 @@ class SearchService:
                 OR
                 ({attachment}.container_type = 'WikiPage' AND {wiki_page}.id IS NOT NULL
                  AND {wiki_page}.deleted_at IS NULL
-                 AND {self._wiki_visible_sql(f"{wiki}.project_id")})
+                 AND {self._wiki_visible_sql(user, f"{wiki}.project_id")})
             )
         """
 
@@ -984,7 +1007,7 @@ class SearchService:
             user: Authenticated user for visibility filtering.
             project_id: Optional single project ID to scope the search.
             project_ids: Optional list of project IDs for multi-project.
-            scope: "all", "issues", or "wiki".
+            scope: "all", "issues", "wiki", "comments", "attachments" or "decisions".
             offset: Pagination offset.
             limit: Pagination limit.
             filters: Optional metadata filters for issues.
@@ -995,7 +1018,7 @@ class SearchService:
 
         Returns:
             Tuple of (results, total count for current scope, per-type counts dict).
-            The type_counts dict has keys: issues, wiki, comments, attachments, all.
+            The type_counts dict has keys: issues, wiki, comments, attachments, decisions, all.
         """
         # Narrow to the authenticating API key's project limit, if any.
         project_id, project_ids = scope_project_ids(project_id, project_ids)
@@ -1059,6 +1082,7 @@ class SearchService:
 
         result = await session.execute(text(full_sql), params)
         results = [_fts_result(row) for row in result]
+        await search_decisions.fill_statuses(session, results)
         if pinned:
             results = self._rank_pinned_first(pinned[pinned_slice], results)
 
@@ -1082,7 +1106,7 @@ class SearchService:
         filters: SearchFilters | None,
     ) -> _FtsQuery:
         """The SQL fragments every keyword-search part shares; binds the project and issue filter parameters."""
-        project_filters = {"i": "", "w": "", "ci": ""}
+        project_filters = {"i": "", "w": "", "ci": "", "d": ""}
         if project_ids is not None:
             # Multi-project: use IN clause
             project_filters = {alias: f"AND {alias}.project_id = ANY(:project_ids)" for alias in project_filters}
@@ -1103,6 +1127,8 @@ class SearchService:
             tsq_i=parsed.tsquery_from_sql("specivo_fts_config(i.project_id)"),
             tsq_w=parsed.tsquery_from_sql("specivo_fts_config(w.project_id)"),
             tsq_ci=parsed.tsquery_from_sql("specivo_fts_config(ci.project_id)"),
+            decision_project_filter=project_filters["d"],
+            tsq_d=parsed.tsquery_from_sql("specivo_fts_config(d.project_id)"),
         )
 
     def _fts_part(self, q: _FtsQuery, type_name: str, scope: str) -> str | None:
@@ -1116,6 +1142,7 @@ class SearchService:
             "wiki": self._fts_part_wiki,
             "comments": self._fts_part_comment,
             "attachments": self._fts_part_attachment,
+            "decisions": self._fts_part_decision,
         }
         return builders[type_name](q)
 
@@ -1207,6 +1234,11 @@ class SearchService:
         """Attachments: search_chunks of source_type ``attachment`` (the issue project filter, re-aliased)."""
         return self._attachment_fts_sql(q.user, q.issue_project_filter, q.parsed)
 
+    @staticmethod
+    def _fts_part_decision(q: _FtsQuery) -> str:
+        """Decisions: search_chunks of source_type ``decision`` (``search_decisions``)."""
+        return search_decisions.fts_part(q.user, q.tsq_d, q.decision_project_filter)
+
     def _fts_count_parts(self, q: _FtsQuery) -> dict[str, str]:
         """COUNT SQL of every type, whatever the scope, so one query gives the filter tabs their totals."""
         counts = {
@@ -1239,9 +1271,10 @@ class SearchService:
         """,  # noqa: S608
         }
         if q.tags_active:
-            # Comments/attachments cannot carry tags — report zero for their tabs.
+            # Comments, attachments and decisions cannot carry tags — report zero for their tabs.
             counts["comments"] = "SELECT 0 as cnt"
             counts["attachments"] = "SELECT 0 as cnt"
+            counts["decisions"] = "SELECT 0 as cnt"
             return counts
         counts["comments"] = f"""
                 SELECT COUNT(*) as cnt
@@ -1256,6 +1289,7 @@ class SearchService:
                 {q.comment_visibility}
             """  # noqa: S608
         counts["attachments"] = self._attachment_fts_count_sql(q.user, q.issue_project_filter, q.parsed)
+        counts["decisions"] = search_decisions.fts_count(q.user, q.tsq_d, q.decision_project_filter)
         return counts
 
     @staticmethod
@@ -1503,37 +1537,6 @@ class SearchService:
         ]
         return results, total, type_counts
 
-    async def _prepare_index_scan(self, session: AsyncSession) -> bool:
-        """Set up this transaction for HNSW index scans; False when they cannot be used.
-
-        Needs pgvector 0.8 or later: its iterative scans let one index scan
-        return more rows than ``hnsw.ef_search``, which is what the candidate
-        rounds in :meth:`semantic_search` rely on. The settings are
-        transaction-local (``set_config(..., true)``).
-        """
-        global _pgvector_iterative_scan
-        if _pgvector_iterative_scan is None:
-            version = await session.scalar(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'"))
-            _pgvector_iterative_scan = (
-                version is not None and _parse_extversion(version) >= PGVECTOR_ITERATIVE_SCAN_VERSION
-            )
-            if not _pgvector_iterative_scan:
-                logger.warning(
-                    "pgvector %s does not support iterative index scans (0.8 or later needed); "
-                    "semantic search ranks every embedding without the vector index",
-                    version,
-                )
-        if not _pgvector_iterative_scan:
-            return False
-        await session.execute(
-            text(
-                "SELECT set_config('hnsw.ef_search', :ef_search, true), "
-                "set_config('hnsw.iterative_scan', 'relaxed_order', true)"
-            ),
-            {"ef_search": str(get_settings().search_hnsw_ef_search)},
-        )
-        return True
-
     async def semantic_search(  # noqa: PLR0913 - the same parameters as search()
         self,
         session: AsyncSession,
@@ -1586,7 +1589,7 @@ class SearchService:
         if model is None or vec_literal is None:
             return pinned[pinned_slice], len(pinned)
 
-        params: dict[str, Any] = {"model_id": model.id, "query_vector": vec_literal}
+        params: dict[str, Any] = {"query_vector": vec_literal}
         # Nearest neighbours exist for any query, related or not: only chunks at
         # least this similar count as hits (see similarity_threshold).
         min_similarity = min_similarity_for(model.model_name)
@@ -1595,7 +1598,7 @@ class SearchService:
         if min_similarity is not None:
             params["min_similarity"] = min_similarity
             score_filter = "AND n.score >= :min_similarity"
-            exact_score_filter = "AND (1 - (ce.embedding <=> CAST(:query_vector AS vector))) >= :min_similarity"
+            exact_score_filter = "AND ce.score >= :min_similarity"
         project_filter = _semantic_project_filter(project_id, project_ids, params)
 
         params.update(await self._visibility_params(session, user))
@@ -1614,7 +1617,7 @@ class SearchService:
         # That narrowing stays out of the index rounds: there it makes the
         # planner drop the index for a join plan (see _nearest_cte).
         exact_scope = project_filter.replace("ss.", "ss0.")
-        if not user.is_admin:
+        if not acts_as_admin(user):
             exact_scope += """
                   AND ss0.project_id IN (SELECT uv0.project_id FROM user_visibility uv0
                                          WHERE uv0.visibility_level > 0 OR uv0.can_view_wiki)"""
@@ -1625,7 +1628,7 @@ class SearchService:
         # read and the lowest score among them, even when none is visible.
         def semantic_sql(candidates: int | None) -> str:
             return f"""
-            {_nearest_cte(cte_prefix, exact_scope, exact_score_filter, candidates)}
+            {_nearest_cte(model, cte_prefix, exact_scope, exact_score_filter, candidates)}
             SELECT fetched.n AS candidate_count, fetched.lowest AS lowest_score, page.*
             FROM (SELECT count(*) AS n, min(score) AS lowest FROM nearest) fetched
             LEFT JOIN ({ranked_sql}) page ON true
@@ -1636,9 +1639,10 @@ class SearchService:
         params["needed"] = needed
         rows: list[Any] = []
         if needed > 0:
-            rows = await self._run_semantic_rounds(session, model, params, needed, min_similarity, semantic_sql)
+            rows = await self._run_semantic_rounds(session, params, needed, min_similarity, semantic_sql)
 
         results = [_semantic_result(row) for row in rows[ranked_offset:]]
+        await search_decisions.fill_statuses(session, results)
         if pinned:
             results = self._rank_pinned_first(pinned[pinned_slice], results)
 
@@ -1648,14 +1652,14 @@ class SearchService:
             count_sql = f"""
                 {cte_prefix}
                 SELECT COUNT(DISTINCT (ss.source_type, ss.entity_id))
-                FROM chunk_embeddings ce
+                FROM ({vectors.scored_sql(model)}) ce
                 JOIN search_chunks sc ON sc.id = ce.chunk_id
                 JOIN search_sources ss ON ss.id = sc.source_id
                 LEFT JOIN attachments att_c ON ss.source_type = '{_SST_ATTACHMENT}' AND att_c.id = ss.entity_id
                 LEFT JOIN issues att_c_iss ON att_c.container_type = 'Issue' AND att_c_iss.id = att_c.container_id
                 LEFT JOIN wiki_pages att_c_wp ON att_c.container_type = 'WikiPage' AND att_c_wp.id = att_c.container_id
                 LEFT JOIN wikis att_c_w ON att_c_w.id = att_c_wp.wiki_id
-                WHERE ce.model_id = :model_id
+                WHERE true
                 {project_filter}
                 {exact_score_filter}
                 AND {count_where_or}
@@ -1764,12 +1768,11 @@ class SearchService:
         _result_branches = [b for kind, b in (("issue", issue_branch), ("wiki", wiki_branch)) if kind in in_scope]
         _count_branches = list(_result_branches)
         if not tags_active:
-            _result_branches += [
-                b for kind, b in (("comment", comment_branch), ("att", att_branch)) if kind in in_scope
-            ]
-            _count_branches += [
-                b for kind, b in (("comment", comment_branch), ("att", att_count_branch)) if kind in in_scope
-            ]
+            decision = ("decision", search_decisions.semantic_branch(user))
+            branches = (("comment", comment_branch), ("att", att_branch), decision)
+            counted = (("comment", comment_branch), ("att", att_count_branch), decision)
+            _result_branches += [b for kind, b in branches if kind in in_scope]
+            _count_branches += [b for kind, b in counted if kind in in_scope]
         if not _result_branches:
             return None
         sem_where_or = "(\n                    " + _or_join.join(_result_branches) + "\n                )"
@@ -1779,7 +1782,6 @@ class SearchService:
     async def _run_semantic_rounds(
         self,
         session: AsyncSession,
-        model: EmbeddingModel,
         params: dict[str, Any],
         needed: int,
         min_similarity: float | None,
@@ -1795,7 +1797,7 @@ class SearchService:
         ranking is used straight away.
         """
         candidates: int | None = None
-        if model.dimensions == SEMANTIC_INDEX_DIMENSIONS and await self._prepare_index_scan(session):
+        if await vectors.prepare_index_scan(session):
             candidates = needed * get_settings().search_semantic_overfetch
         while True:
             if candidates is not None and candidates > SEMANTIC_MAX_INDEX_CANDIDATES:
@@ -1925,6 +1927,7 @@ _COUNT_KEY_OF_TYPE: dict[str, str] = {
     SearchResultType.WIKI: "wiki",
     SearchResultType.COMMENT: "comments",
     SearchResultType.ATTACHMENT: "attachments",
+    SearchResultType.DECISION: search_decisions.SCOPE,
 }
 
 
@@ -1996,6 +1999,7 @@ class _Fused:
             project_key=r.project_key,
             fts_rank=self.fts_ranks.get(key),
             sem_rank=self.sem_ranks.get(key),
+            status=r.status,
         )
 
 
@@ -2035,38 +2039,32 @@ def _semantic_project_filter(project_id: int | None, project_ids: list[int] | No
     return ""
 
 
-def _nearest_cte(cte_prefix: str, exact_scope: str, exact_score_filter: str, candidates: int | None) -> str:
+def _nearest_cte(
+    model: EmbeddingModel, cte_prefix: str, exact_scope: str, exact_score_filter: str, candidates: int | None
+) -> str:
     """The ``WITH`` clause whose ``nearest`` CTE picks the candidate chunks by cosine distance alone.
 
     Two phases: ``nearest`` picks candidates, then the outer query joins them
     to their entities, applies visibility, keeps the best chunk per entity and
     ranks. With *candidates*, ``nearest`` holds the closest ``candidates``
-    chunks through the HNSW index (a partial index on the cast expression, so
-    the query repeats that expression); with ``None`` it ranks every embedding
-    exactly, narrowed by *exact_scope*.
+    chunks through the model's HNSW index (:func:`vectors.nearest_sql`); with
+    ``None`` it ranks every embedding of the model exactly
+    (:func:`vectors.scored_sql`), narrowed by *exact_scope*.
     """
     if candidates is None:
         body = f"""nearest AS MATERIALIZED (
-                SELECT ce.chunk_id,
-                       (1 - (ce.embedding <=> CAST(:query_vector AS vector))) AS score
-                FROM chunk_embeddings ce
+                SELECT ce.chunk_id, ce.score
+                FROM ({vectors.scored_sql(model)}) ce
                 JOIN search_chunks sc0 ON sc0.id = ce.chunk_id
                 JOIN search_sources ss0 ON ss0.id = sc0.source_id
-                WHERE ce.model_id = :model_id
+                WHERE true
                 {exact_scope}
                 {exact_score_filter}
             )"""  # noqa: S608
     else:
-        dims = SEMANTIC_INDEX_DIMENSIONS
-        distance = f"ce.embedding::vector({dims}) <=> CAST(:query_vector AS vector({dims}))"
         body = f"""nearest AS MATERIALIZED (
-                SELECT ce.chunk_id, (1 - ({distance})) AS score
-                FROM chunk_embeddings ce
-                WHERE ce.model_id = :model_id
-                  AND vector_dims(ce.embedding) = {dims}
-                ORDER BY {distance}
-                LIMIT :candidates
-            )"""  # noqa: S608
+                {vectors.nearest_sql(model)}
+            )"""
     # cte_prefix is "WITH user_visibility AS (...)" or empty (admins).
     return f"{cte_prefix},\n            {body}" if cte_prefix else f"WITH {body}"
 
@@ -2097,6 +2095,7 @@ def _semantic_ranked_sql(project_filter: str, score_filter: str, sem_where_or: s
                                 WHEN att.container_type = 'WikiPage' THEN att_wp.title
                                 ELSE CAST(att.container_id AS text)
                             END
+                        {search_decisions.SEMANTIC_TITLE}
                         ELSE CAST(ss.entity_id AS text)
                     END as title,
                     CASE
@@ -2108,6 +2107,7 @@ def _semantic_ranked_sql(project_filter: str, score_filter: str, sem_where_or: s
                             left(sc.content, {SEARCH_SNIPPET_MAX_CHARS})
                         WHEN ss.source_type = '{_SST_ATTACHMENT}' THEN
                             att.filename
+                        {search_decisions.SEMANTIC_SUBTITLE}
                         ELSE NULL
                     END as subtitle,
                     left(sc.content, {SEARCH_SNIPPET_MAX_CHARS}) as snippet,
@@ -2121,6 +2121,7 @@ def _semantic_ranked_sql(project_filter: str, score_filter: str, sem_where_or: s
                             cmt_iss.project_key
                         WHEN ss.source_type = '{_SST_ATTACHMENT}' THEN
                             COALESCE(att_iss_p.key, att_wp_p.key)
+                        {search_decisions.SEMANTIC_PROJECT_KEY}
                         ELSE ''
                     END as project_key
                 FROM nearest n
@@ -2138,6 +2139,7 @@ def _semantic_ranked_sql(project_filter: str, score_filter: str, sem_where_or: s
                 LEFT JOIN wiki_pages att_wp ON att.container_type = 'WikiPage' AND att_wp.id = att.container_id
                 LEFT JOIN wikis att_w ON att_w.id = att_wp.wiki_id
                 LEFT JOIN projects att_wp_p ON att_wp_p.id = att_w.project_id
+                {search_decisions.SEMANTIC_JOINS}
                 WHERE 1=1
                 {project_filter}
                 {score_filter}

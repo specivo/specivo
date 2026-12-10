@@ -1,0 +1,8 @@
+{
+  "text": " Welcome back. Next item.",
+  "segments": [
+    {"id": 0, "seek": 0, "start": 0.0, "end": 1.5, "text": " Welcome back.", "tokens": [1, 2], "temperature": 0.0},
+    {"id": 1, "seek": 0, "start": 1.5, "end": 3.25, "text": " Next item.", "tokens": [3], "temperature": 0.0}
+  ],
+  "language": "en"
+}

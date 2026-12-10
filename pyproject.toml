@@ -1,6 +1,6 @@
 [project]
 name = "specivo"
-version = "0.17.0"
+version = "0.18.0"
 description = "Your team's knowledge, finally findable. Self-hosted project tracking, wiki, and search that understands what you wrote."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -35,6 +35,7 @@ dependencies = [
     "tokenizers>=0.19",
     "python-dateutil>=2.9",
     "tzdata>=2024.1",
+    "icalendar>=7",
 ]
 
 [project.optional-dependencies]
@@ -82,6 +83,7 @@ markers = [
     "serial: Tests that cannot run under xdist (shared state like Redis rate limits)",
     "e2e: End-to-end browser tests (requires running server)",
     "sso_idp: Tests against the disposable IdP (make sso-idp-up)",
+    "vector_storage: Tests that create embedding model partitions (queued behind each other, see tests/conftest.py)",
 ]
 # loadfile, not worksteal: test modules define fixtures that insert rows with
 # fixed unique keys (logins, project keys). Spreading one module's tests across
@@ -220,6 +222,71 @@ source_modules = [
 ]
 # Producers use specivo.realtime.publisher (publish, publish_now) only.
 forbidden_modules = ["specivo.realtime.hub", "specivo.realtime.broker", "specivo.realtime.topics"]
+
+# The vector store (wiki database-design, "Vectors"): only specivo.search.vectors touches the vector tables;
+# tests/unit/test_vector_sql_boundary.py also keeps raw SQL naming them out of other modules.
+[[tool.importlinter.contracts]]
+name = "Only the vector module uses the vector tables"
+type = "protected"
+protected_modules = ["specivo.models.vectors"]
+allowed_importers = ["specivo.search.vectors"]
+# models/__init__ imports the module to register the tables with the metadata; do not add to this list.
+ignore_imports = ["specivo.models -> specivo.models.vectors"]
+
+[[tool.importlinter.contracts]]
+name = "Transcript parsers stay pure (no ORM, no database)"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["specivo.conversations.transcripts"]
+forbidden_modules = ["specivo.models", "specivo.core.database"]
+
+# The conversations boundary (wiki conversations-design-storage-and-scaling, "What option B enforces now").
+# Core reaches conversations through the facade and the schemas only; tests/unit/test_conversations_import_contracts.py
+# checks that every other module of the package is listed here, and runs these contracts on deliberately bad modules.
+[[tool.importlinter.contracts]]
+name = "Core reaches conversations only through its facade and schemas"
+type = "protected"
+protected_modules = [
+    "specivo.conversations.cross_schema_allowlist",
+    "specivo.conversations.ids",
+    "specivo.conversations.models",
+    "specivo.conversations.policy",
+    "specivo.conversations.ports",
+    "specivo.conversations.services",
+    "specivo.conversations.transcripts",
+]
+allowed_importers = ["specivo.conversations", "specivo.testing"]
+# models/__init__ imports the conv models to register them with the metadata (Alembic, create_all); do not add to this list.
+ignore_imports = ["specivo.models -> specivo.conversations.models"]
+
+[[tool.importlinter.contracts]]
+name = "Conversations do not depend on core services, core models or entry points"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["specivo.conversations"]
+forbidden_modules = [
+    "specivo.models", "specivo.schemas", "specivo.services", "specivo.tasks", "specivo.importers",
+    "specivo.api", "specivo.web", "specivo.mcp", "specivo.scim", "specivo.cli", "specivo.main",
+    "specivo.hooks", "specivo.ops", "specivo.realtime", "specivo.testing",
+]
+# The shared model base; and User as the actor type, imported under TYPE_CHECKING only
+# (tests/unit/test_conversations_import_contracts.py fails on a runtime import of it). Do not add to this list.
+ignore_imports = [
+    "specivo.conversations.models.** -> specivo.models.base",
+    "specivo.conversations.** -> specivo.models.user",
+]
+
+[[tool.importlinter.contracts]]
+name = "Application code does not import the test support"
+type = "forbidden"
+allow_indirect_imports = true
+# specivo.testing may reach conversations internals (factories); nothing may re-export them through it.
+source_modules = [
+    "specivo.api", "specivo.cli", "specivo.conversations", "specivo.core", "specivo.hooks", "specivo.importers",
+    "specivo.main", "specivo.mcp", "specivo.models", "specivo.ops", "specivo.realtime", "specivo.schemas",
+    "specivo.scim", "specivo.services", "specivo.tasks", "specivo.web",
+]
+forbidden_modules = ["specivo.testing"]
 
 [[tool.importlinter.contracts]]
 name = "Core does not depend on entry points"

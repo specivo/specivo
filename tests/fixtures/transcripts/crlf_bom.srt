@@ -1,0 +1,12 @@
+﻿1
+00:00:01,000 --> 00:00:02,500
+[Alex Kim] <i>Morning</i>, everyone.
+
+2
+00:00:02,600 --> 00:00:04,000 X1:100 X2:200 Y1:10 Y2:20
+{\an8}[Priya Nair] Two items today:
+budget and hiring.
+
+3
+00:00:04,000 --> 00:00:05,000
+<font color="#ffffff">[Alex Kim] Let us start.</font>

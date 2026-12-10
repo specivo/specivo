@@ -70,7 +70,6 @@ from specivo.core.constants import (
     CONCEPT_EXTRACTION_MAX_CONSECUTIVE_FAILURES,
     CONCEPT_EXTRACTION_MAX_INPUT_CHARS,
     CONCEPT_EXTRACTION_MAX_OUTPUT_TOKENS,
-    CONCEPT_EXTRACTION_MAX_PER_PROJECT,
     CONCEPT_EXTRACTION_MAX_PER_SOURCE,
     CONCEPT_EXTRACTION_MAX_RUN_LIMIT,
     CONCEPT_EXTRACTION_MAX_RUN_SECONDS,
@@ -89,10 +88,15 @@ from specivo.models.concept import (
     EntityConcept,
 )
 from specivo.models.issue import Issue
-from specivo.models.project import EnabledModule, Project
+from specivo.models.project import Project
+from specivo.models.provenance import ORIGIN_LLM
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
+from specivo.services import acting_principal
+from specivo.services.concept_store import drop_orphan_concepts, source_columns, store_source
+from specivo.services.glossary_terms import TERM_MAX
 from specivo.services.llm_client import ChatClient, LLMError
+from specivo.services.provenance import stamp
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +114,8 @@ PROMPT_VERSION = "1"
 USAGE_TOOL = "specivo-concepts"
 USAGE_CLIENT = "specivo-concept-extraction"
 
-NAME_MAX = 120
+#: A glossary term's limit, so a curated term of any length can be found (stored names all stay valid).
+NAME_MAX = TERM_MAX
 PASSAGE_MAX = 300
 _ITEMS_MAX = 50
 _BATCH = 500
@@ -176,7 +181,8 @@ def confidence_threshold(settings: dict[str, Any] | None) -> float:
     raw = (settings or {}).get(THRESHOLD_SETTING)
     if isinstance(raw, bool) or not isinstance(raw, int | float):
         return CONCEPT_DEFAULT_CONFIDENCE_THRESHOLD
-    return min(max(float(raw), CONCEPT_MIN_CONFIDENCE_THRESHOLD), CONCEPT_MAX_CONFIDENCE_THRESHOLD)
+    # Clamped before the float conversion: a huge integer would not convert.
+    return float(min(max(raw, CONCEPT_MIN_CONFIDENCE_THRESHOLD), CONCEPT_MAX_CONFIDENCE_THRESHOLD))
 
 
 def run_limit(settings: dict[str, Any] | None) -> int:
@@ -192,23 +198,27 @@ def run_limit(settings: dict[str, Any] | None) -> int:
 # ---------------------------------------------------------------------------
 
 
-def clean_name(value: str) -> str | None:
-    """The display name: no control or format characters, single spaces, at most ``NAME_MAX`` characters."""
+def clean_name(value: str, limit: int = NAME_MAX) -> str | None:
+    """The display name: no control or format characters, single spaces, at most *limit* characters."""
     text = "".join(ch for ch in value if unicodedata.category(ch)[0] != "C" or ch in " \t\n")
     text = _SPACE.sub(" ", text).strip().strip(_EDGE_PUNCT + " ")
-    return text[:NAME_MAX] or None
+    return text[:limit] or None
 
 
-def normalize_name(value: str) -> str | None:
-    """The key duplicates merge on: NFKC, case-folded, single spaces, no edge punctuation or leading article."""
-    cleaned = clean_name(value)
+def normalize_name(value: str, limit: int = NAME_MAX) -> str | None:
+    """The key duplicates merge on: NFKC, case-folded, single spaces, no edge punctuation or leading article.
+
+    The glossary normalises its terms the same way (with its own *limit*), so
+    a name the model finds and a term people wrote meet on this key.
+    """
+    cleaned = clean_name(value, limit)
     if cleaned is None:
         return None
     text = _SPACE.sub(" ", unicodedata.normalize("NFKC", cleaned).casefold()).strip(_EDGE_PUNCT + " ")
     text = _LEADING_ARTICLE.sub("", text).strip(_EDGE_PUNCT + " ")
     if not any(ch.isalnum() for ch in text):
         return None
-    return text[:NAME_MAX]
+    return text[:limit]
 
 
 # ---------------------------------------------------------------------------
@@ -313,26 +323,6 @@ class _Source:
     hash: str
 
 
-def _source_columns(item: Item) -> dict[str, int | None]:
-    return {
-        "source_issue_id": item[1] if item[0] == "issue" else None,
-        "source_wiki_page_id": item[1] if item[0] == "wiki_page" else None,
-    }
-
-
-def _source_match(model: Any, item: Item) -> Any:
-    if item[0] == "issue":
-        return model.source_issue_id == item[1]
-    return model.source_wiki_page_id == item[1]
-
-
-async def _wiki_enabled(session: AsyncSession, project_id: int) -> bool:
-    found = await session.scalar(
-        select(EnabledModule.id).where(EnabledModule.project_id == project_id, EnabledModule.name == "wiki")
-    )
-    return found is not None
-
-
 async def _settled_hashes(session: AsyncSession, project_id: int) -> dict[Item, str]:
     """The hash of each source that needs no call while it stays unchanged.
 
@@ -396,7 +386,9 @@ async def _changed_sources(
             break
         last_id = rows[-1][0]
 
-    if await _wiki_enabled(session, project_id):
+    from specivo.services.permission_service import is_module_enabled
+
+    if await is_module_enabled(session, project_id, "wiki"):
         latest = (
             select(WikiContent.page_id, func.max(WikiContent.version).label("version"))
             .group_by(WikiContent.page_id)
@@ -462,111 +454,11 @@ async def _forget_departed_sources(session: AsyncSession, project_id: int) -> No
     )
 
 
-async def _drop_orphan_concepts(session: AsyncSession, project_id: int) -> None:
-    mentioned = exists(select(ConceptMention.id).where(ConceptMention.concept_id == EntityConcept.id))
-    await session.execute(
-        delete(EntityConcept)
-        .where(EntityConcept.project_id == project_id, ~mentioned)
-        .execution_options(synchronize_session=False)
-    )
-
-
-# ---------------------------------------------------------------------------
-# Storing
-# ---------------------------------------------------------------------------
-
-
-async def _concept_ids(session: AsyncSession, project_id: int, found: list[ExtractedConcept]) -> dict[str, int]:
-    """The id of each found concept, adding the new ones while the project is under its concept cap."""
-    if not found:
-        return {}
-    names = [c.normalized for c in found]
-    ids = {
-        normalized: concept_id
-        for concept_id, normalized in await session.execute(
-            select(EntityConcept.id, EntityConcept.normalized).where(
-                EntityConcept.project_id == project_id, EntityConcept.normalized.in_(names)
-            )
-        )
-    }
-    new = [c for c in found if c.normalized not in ids]
-    if new:
-        total = await session.scalar(
-            select(func.count()).select_from(EntityConcept).where(EntityConcept.project_id == project_id)
-        )
-        room = max(0, CONCEPT_EXTRACTION_MAX_PER_PROJECT - int(total or 0))
-        if room < len(new):
-            logger.warning("Project %d reached its concept limit; %d new concept(s) left out", project_id, len(new))
-        rows = [
-            {"project_id": project_id, "name": c.name, "normalized": c.normalized, "kind": c.kind} for c in new[:room]
-        ]
-        if rows:
-            await session.execute(
-                pg_insert(EntityConcept)
-                .values(rows)
-                .on_conflict_do_nothing(index_elements=["project_id", "normalized"])
-            )
-            added = await session.execute(
-                select(EntityConcept.normalized, EntityConcept.id).where(
-                    EntityConcept.project_id == project_id,
-                    EntityConcept.normalized.in_([r["normalized"] for r in rows]),
-                )
-            )
-            ids.update({normalized: concept_id for normalized, concept_id in added})
-    return ids
-
-
-async def _store_source(
-    session: AsyncSession, project_id: int, source: _Source, found: list[ExtractedConcept] | None
-) -> int:
-    """Replace the mentions of *source* with *found* (None: the answer was rejected); record its hash."""
-    await session.execute(
-        delete(ConceptMention)
-        .where(_source_match(ConceptMention, source.item))
-        .execution_options(synchronize_session=False)
-    )
-    stored = 0
-    if found:
-        ids = await _concept_ids(session, project_id, found)
-        rows = [
-            {
-                "concept_id": ids[c.normalized],
-                **_source_columns(source.item),
-                "passage": c.passage,
-                "span_start": c.span_start,
-                "span_end": c.span_end,
-                "confidence": c.confidence,
-            }
-            for c in found
-            if c.normalized in ids
-        ]
-        if rows:
-            await session.execute(pg_insert(ConceptMention).values(rows).on_conflict_do_nothing())
-            stored = len(rows)
-    status = SOURCE_STATUS_DONE if found is not None else SOURCE_STATUS_REJECTED
-    insert = pg_insert(ConceptExtractionSource).values(
-        project_id=project_id, **_source_columns(source.item), content_hash=source.hash, status=status
-    )
-    await session.execute(
-        insert.on_conflict_do_update(
-            index_elements=["source_issue_id", "source_wiki_page_id"],
-            set_={
-                "project_id": project_id,
-                "content_hash": source.hash,
-                "status": status,
-                "failures": 0,
-                "extracted_at": func.now(),
-            },
-        )
-    )
-    return stored
-
-
 async def _record_failure(session: AsyncSession, project_id: int, source: _Source) -> None:
     """Count a failed call for this content; after a few, the source waits until its content changes."""
     insert = pg_insert(ConceptExtractionSource).values(
         project_id=project_id,
-        **_source_columns(source.item),
+        **source_columns(source.item),
         content_hash=source.hash,
         status=SOURCE_STATUS_FAILED,
         failures=1,
@@ -666,9 +558,11 @@ async def _owner(session: AsyncSession, project: Project, owner_id: int | None) 
     """Whose AI usage the run is: *owner_id* (who asked for this run), else who switched the extraction on.
 
     Only an active person who may still manage the project (or an
-    administrator) pays for a run; anyone else means no run.
+    administrator) pays for a run; anyone else means no run. An agent that
+    works for a person counts only while that person may manage it too
+    (``acting_principal.account_holds``).
     """
-    from specivo.services.permission_service import Permission, check_permission
+    from specivo.services.permission_service import Permission
 
     raw: Any = owner_id if owner_id is not None else (project.settings or {}).get(ENABLED_BY_SETTING)
     if isinstance(raw, bool) or not isinstance(raw, int):
@@ -676,7 +570,7 @@ async def _owner(session: AsyncSession, project: Project, owner_id: int | None) 
     user = await session.get(User, raw)
     if user is None or user.status != "active" or user.is_anonymous:
         return None
-    if not (user.is_admin or await check_permission(user, project.id, Permission.MANAGE_PROJECT, session)):
+    if not await acting_principal.account_holds(session, user, Permission.MANAGE_PROJECT, project.id):
         return None
     return user
 
@@ -696,6 +590,9 @@ async def extract_project(
     run: who asked for it; otherwise who switched the extraction on). Network
     calls are made with no transaction open, and a run stops after
     ``CONCEPT_EXTRACTION_MAX_RUN_SECONDS``, well within its lock.
+
+    The mentions it stores act on behalf of *owner_id* when a person asked
+    for the run, and are autonomous otherwise (the sweep, the CLI).
     """
     from specivo.services.ai_provider_service import AiProviderService
 
@@ -709,18 +606,19 @@ async def extract_project(
     if owner is None:
         logger.warning("Concept extraction of project %d has nobody to log its AI usage for; skipped", project_id)
         return RunResult(STATUS_NO_OWNER)
-    run = _Run(session, project_id, owner, provider, client or AiProviderService.client_for(provider))
+    with acting_principal.for_user(owner.works_for_id or owner.id) if owner_id else acting_principal.autonomous():
+        run = _Run(session, project_id, owner, provider, client or AiProviderService.client_for(provider))
 
-    await _forget_departed_sources(session, project_id)
-    changed, run.result.waiting, run.result.unchanged = await _changed_sources(
-        session, project_id, provider.model, limit if limit is not None else run_limit(project.settings)
-    )
-    await session.commit()
-    await run.send(changed)
-    await _drop_orphan_concepts(session, project_id)
-    await session.commit()
-    logger.info("Concept extraction of project %d: %s", project_id, run.result.as_dict())
-    return run.result
+        await _forget_departed_sources(session, project_id)
+        changed, run.result.waiting, run.result.unchanged = await _changed_sources(
+            session, project_id, provider.model, limit if limit is not None else run_limit(project.settings)
+        )
+        await session.commit()
+        await run.send(changed)
+        await drop_orphan_concepts(session, project_id)
+        await session.commit()
+        logger.info("Concept extraction of project %d: %s", project_id, run.result.as_dict())
+        return run.result
 
 
 @dataclass(slots=True)
@@ -772,9 +670,18 @@ class _Run:
             logger.info("Concept extraction answer for %s rejected: %s", source.item, exc)
         else:
             result.extracted += 1
+        # Usage first, so the glossary lock the store takes is held no longer than the store.
+        await self._usage(answer.input_tokens, answer.output_tokens)
         savepoint = await session.begin_nested()
         try:
-            result.mentions += await _store_source(session, self.project_id, source, found)
+            result.mentions += await store_source(
+                session,
+                self.project_id,
+                source.item,
+                source.hash,
+                found,
+                stamp(None, ORIGIN_LLM, self.provider.model[:64]),
+            )
         except IntegrityError:
             # The source was deleted while the model was answering: nothing to store.
             await savepoint.rollback()
@@ -782,7 +689,6 @@ class _Run:
         else:
             if savepoint.is_active:
                 await savepoint.commit()
-        await self._usage(answer.input_tokens, answer.output_tokens)
         await session.commit()
         return True
 

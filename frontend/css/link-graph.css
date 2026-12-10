@@ -7,6 +7,8 @@
   --sp-graph-wiki: var(--sp-chart-3, #16A34A);
   --sp-graph-development: var(--sp-chart-4, #7C3AED);
   --sp-graph-attachment: var(--sp-chart-6, #0891B2);
+  --sp-graph-decision: var(--sp-chart-7, #DB2777);
+  --sp-graph-meeting: #0D9488;
   --sp-graph-hub: var(--sp-chart-1, #c49a3c);
   --sp-graph-broken: var(--sp-danger, #DC2626);
   --sp-graph-edge: var(--sp-border-strong, #b8b5ad);
@@ -54,12 +56,37 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.sp-graph-check input { margin: 0; accent-color: var(--sp-text-link); }
+.sp-graph-check input { margin: 0; accent-color: var(--sp-accent-strong); }
 .sp-graph-suggest {
   padding: var(--sp-space-xs) var(--sp-space-sm);
   border: 1px dashed var(--sp-graph-suggested);
   border-radius: var(--sp-border-radius);
   align-self: flex-end;
+}
+.sp-graph-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-space-xs) var(--sp-space-md);
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  flex: 1 1 100%;
+}
+.sp-graph-date {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--sp-font-size-sm);
+  color: var(--sp-text-secondary);
+}
+.sp-graph-date input { width: auto; min-width: 9.5rem; }
+.sp-graph-dates-hint {
+  width: 100%;
+  margin: 0;
+  font-size: var(--sp-font-size-xs);
+  color: var(--sp-text-muted);
 }
 
 .sp-graph-status {
@@ -67,7 +94,7 @@
   font-size: var(--sp-font-size-sm);
   color: var(--sp-text-muted);
 }
-.sp-graph-status--error { color: var(--sp-danger); }
+.sp-graph-status--error { color: var(--sp-danger-text); }
 
 .sp-graph-canvas {
   height: 440px;
@@ -111,7 +138,7 @@
 }
 .sp-graph-zoom-btn + .sp-graph-zoom-btn { border-top: 1px solid var(--sp-border); }
 .sp-graph-zoom-btn:hover { background: var(--sp-bg-hover, var(--sp-bg-input)); color: var(--sp-text); }
-.sp-graph-zoom-btn:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: -2px; }
+.sp-graph-zoom-btn:focus-visible { outline: var(--sp-focus-ring); outline-offset: -2px; }
 .sp-graph-zoom-btn svg { width: 16px; height: 16px; }
 
 .sp-graph-legend {
@@ -130,6 +157,8 @@
 .sp-graph-swatch--wiki_page { background: var(--sp-graph-wiki); }
 .sp-graph-swatch--development { background: var(--sp-graph-development); }
 .sp-graph-swatch--attachment { background: var(--sp-graph-attachment); }
+.sp-graph-swatch--decision { background: var(--sp-graph-decision); }
+.sp-graph-swatch--meeting { background: var(--sp-graph-meeting); border-radius: 2px; }
 .sp-graph-swatch--hub { background: var(--sp-graph-hub); border-radius: 1px; transform: rotate(45deg) scale(0.8); }
 .sp-graph-swatch--broken { background: var(--sp-graph-broken); }
 .sp-graph-swatch--suggested {
@@ -184,6 +213,8 @@
 .sp-graph-item-type--issue::before { background: var(--sp-graph-issue); }
 .sp-graph-item-type--wiki_page::before { background: var(--sp-graph-wiki); }
 .sp-graph-item-type--attachment::before { background: var(--sp-graph-attachment); }
+.sp-graph-item-type--decision::before { background: var(--sp-graph-decision); }
+.sp-graph-item-type--meeting::before { background: var(--sp-graph-meeting); border-radius: 2px; }
 .sp-graph-item-type--hub::before { background: var(--sp-graph-hub); border-radius: 1px; }
 .sp-graph-item-type--broken::before { background: var(--sp-graph-broken); }
 .sp-graph-item-name { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; color: var(--sp-text-primary); }

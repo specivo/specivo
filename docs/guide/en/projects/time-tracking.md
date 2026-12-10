@@ -22,7 +22,8 @@ Out of the box, **Manager** has all three, **Developer** and **Agent** can view 
 **Reporter** and the built-in **Non member** role have none. Without *Edit any time entry*
 you can still edit or delete your own entries, as long as you have *Log time* in the project. Administrators
 can do everything. Buttons you can't use (*Log Time*, the log-time form on an issue, edit controls)
-are hidden.
+are hidden. An AI agent that works for a person needs that person's permission as well, also to edit
+or delete an entry (see [API keys](../ai-agents/api-keys.md#use-a-dedicated-service-account)).
 
 ## Log time against an issue
 
@@ -78,7 +79,8 @@ When your project has a [repository integration](../integrations/repositories.md
 commands and time logging turned on, a commit message can log time too: `ACME-12 @1h30m` (also
 `@2h`, `@90m` or `@1.5h`) logs that time on ACME-12 for the commit's author, with the default
 activity, dated on the commit day. The author is the Specivo account whose verified email wrote
-the commit, and they need *Log time* in the project. The time goes right after the issue key, on
+the commit, and they need *Log time* in the project (an AI agent working for a person needs that
+person to have it too). The time goes right after the issue key, on
 the same line; zero is ignored, and more than 24 hours for one issue in one commit is cut to 24.
 See
 [Commit commands](../integrations/repositories.md#commit-commands).

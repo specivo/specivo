@@ -34,6 +34,43 @@ that shows up on the other issue automatically — nine named links in all.
     Specivo prevents circular **blocks** and **precedes** chains. If `A` blocks `B` and `B` blocks `C`,
     you can't then make `C` block `A` — the loop would be impossible to satisfy, so Specivo refuses it.
 
+## Rescheduling along precedes
+
+When you change an issue's start or due date and other issues **follow** it, Specivo shows the plan
+before it saves anything. The **Check the new dates** dialog lists every issue that would move, with
+its old and new start and due dates and why it moves (**Your change**, **Follows ACME-10, 2 days
+gap**, **Moves with its parent**). Each follower keeps its duration and its delay.
+
+- **Apply to N issues** saves your change and moves every follower, all at once.
+- **Change only this issue** saves your dates and leaves the followers where they are.
+- **Cancel** changes nothing and puts the field back.
+
+A change that moves no other issue saves straight away, without the dialog.
+
+The cascade is all or nothing. If it would have to move an issue you can't edit, the dialog lists that
+issue under **Blocked** with the reason, and **Apply** stays disabled.
+
+Issues you can't see are never named or counted, and the dialog shows nothing that depends on their
+dates:
+
+- An issue you can see whose dates depend on issues you can't see is listed under **May move**,
+  without dates.
+- When issues you can't see follow your change, the dialog says so: "Issues you cannot see follow
+  this change. If one of them would have to move, nothing will be changed."
+- If one of them would really have to move, **Apply** is refused ("Some of these issues cannot be
+  moved, so nothing was changed.") and stays off until you open the dialog again. **Change only
+  this issue** and **Cancel** still work.
+
+If someone changes one of the dates while the dialog is open, hidden issues included, applying
+shows **Dates changed meanwhile** and a fresh preview.
+
+### When an issue starts too early
+
+An issue that starts before one of its predecessors ends shows a notice in the dates card of its
+sidebar, for example **Starts before ACME-12 ends, 2 days short**. **Fix dates** opens the same dialog
+with the smallest move that ends the conflict: the issue starts on the first allowed day and keeps
+its duration, and its own followers move with it if they have to.
+
 ## Add a relation
 
 1. Open the issue and find the **Relations** section.
@@ -60,6 +97,10 @@ comment row opens the issue at that comment. The list is loaded when you open th
 shows what you can open yourself: mentions in a private issue, a private note or a wiki you can't read
 are left out. Unlike relations, mentions come from the text, so to remove one, edit the text that
 contains it.
+
+Each row also says where the link came from (**written in the text**, **added by alex**, ...), and
+the section lists the **Concepts** the issue mentions, which you can **Confirm** or **Reject**. See
+[Where a link came from](../wiki/history-linking.md#where-a-link-came-from).
 
 To see the links of an issue as a picture, open its **Graph** tab. See
 [Seeing the graph](../wiki/history-linking.md#seeing-the-graph).

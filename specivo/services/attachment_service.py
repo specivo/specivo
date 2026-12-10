@@ -20,14 +20,16 @@ from sqlalchemy.sql.elements import ColumnElement
 from specivo.core.after_commit import AfterCommitQueue
 from specivo.core.config import get_settings
 from specivo.core.exceptions import NotFoundError
-from specivo.models.attachment import Attachment
+from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.journal import Journal
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services import issue_ownership
+from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Awaitable, Callable, Collection, Iterable
 
     from specivo.models.issue import Issue
 
@@ -150,6 +152,11 @@ class AttachmentService:
         """Generate a UUID-based disk filename, preserving the original extension."""
         ext = Path(original_filename).suffix.lower()
         return f"{uuid.uuid4()}{ext}"
+
+    @staticmethod
+    def upload_dir() -> Path:
+        """The directory attachment files are stored in (``ATTACHMENT_UPLOAD_DIR``)."""
+        return _get_upload_dir()
 
     def _file_path(self, disk_filename: str) -> Path:
         """Return the absolute path for a given disk_filename."""
@@ -423,6 +430,10 @@ class AttachmentService:
 
         return AttachmentUpload(attachment=attachment, journal=history)
 
+    def stored_path(self, attachment: Attachment) -> Path:
+        """Where *attachment*'s file is on disk (it may be gone; callers check)."""
+        return self._file_path(attachment.disk_filename)
+
     async def download(self, attachment_id: int, session: AsyncSession) -> tuple[Path, str]:
         """Return ``(file_path, content_type)`` for streaming response.
 
@@ -482,7 +493,10 @@ class AttachmentService:
         # committed; a rolled-back delete keeps them (see _unlink_committed).
         unlink_after_commit(session, [file_path, thumb_path])
 
-        logger.info("Deleted attachment id=%d filename=%r", att_id, att_filename)
+        if att_container_type == MEETING_CONTAINER:  # a recording's name stays out of logs, as out of the audit
+            logger.info("Deleted attachment id=%d (meeting recording)", att_id)
+        else:
+            logger.info("Deleted attachment id=%d filename=%r", att_id, att_filename)
 
         # Audit log
         try:
@@ -494,8 +508,9 @@ class AttachmentService:
                 resource_type="Attachment",
                 resource_id=att_id,
                 project_id=project_id,
+                # A meeting's recording is audited on the meeting, never by its name.
                 details={
-                    "filename": att_filename,
+                    **({} if att_container_type == MEETING_CONTAINER else {"filename": att_filename}),
                     "container_type": att_container_type,
                     "container_id": att_container_id,
                 },
@@ -624,7 +639,7 @@ class AttachmentService:
         example to a single container) before executing it.
 
         - Wiki-page attachments take part only when *reader* holds
-          ``view_wiki`` in the project.
+          ``view_wiki`` in the project and its wiki module is on.
         - Issue attachments take part only for issues *reader* may see,
           judged by ``IssueService.project_visible_issues_clause`` — the
           predicate behind the project issue list.
@@ -636,7 +651,7 @@ class AttachmentService:
         from specivo.models.issue import Issue
         from specivo.models.wiki import Wiki, WikiPage
         from specivo.services.issue_service import IssueService
-        from specivo.services.permission_service import Permission, check_permission
+        from specivo.services.permission_service import Permission, check_module_permission
 
         if reader.is_anonymous:
             return None
@@ -649,7 +664,7 @@ class AttachmentService:
             issue_branch = and_(issue_branch, issue_visibility)
         branches.append(issue_branch)
 
-        if await check_permission(reader, project.id, Permission.VIEW_WIKI, session):
+        if await check_module_permission(session, reader, project.id, Permission.VIEW_WIKI):
             branches.append(and_(Attachment.container_type == "WikiPage", Wiki.project_id == project.id))
 
         return (
@@ -712,7 +727,7 @@ class AttachmentService:
             return {}
 
         journal_ids = select(Journal.id).where(Journal.issue_id == issue_id)
-        if not reader.is_admin:
+        if not acts_as_admin(reader):
             journal_ids = journal_ids.where(Journal.is_private.is_(False))
 
         rows = await session.execute(
@@ -727,7 +742,7 @@ class AttachmentService:
         )
         return {filename: self.download_url(att_id) for att_id, filename in rows.all()}
 
-    async def can_view_container(  # noqa: PLR0911
+    async def can_view_container(
         self,
         session: AsyncSession,
         user: User,
@@ -744,42 +759,40 @@ class AttachmentService:
           not a private note (private notes are shown to admins only).
           Comments on wiki pages carry no attachments outside admin access,
           as before.
-        - ``WikiPage``: *user* holds ``view_wiki`` in the page's project.
+        - ``WikiPage``: the page's project has the wiki module on and *user*
+          holds ``view_wiki`` there (``check_module_permission``; the module
+          binds admins too).
+        - ``Meeting`` (a meeting's recording): never, administrators
+          included. A recording is served only by the meeting's own routes
+          (``.../meetings/{n}/media/stream/`` and ``.../download/``), which
+          check the meeting and write its audit rows. Without this rule a
+          global administrator would pass below.
 
-        Admins may open everything, the anonymous user nothing. A missing
+        Admins may open everything else, the anonymous user nothing. A missing
         container or an unknown type answers False. With a project-limited API
         key, an admin's reach stops at the key's projects
         (``specivo.services.api_key_scope``).
         """
         from specivo.models.issue import Issue
         from specivo.models.journal import Journal
-        from specivo.models.wiki import Wiki, WikiPage
         from specivo.services.api_key_scope import is_global_admin
         from specivo.services.issue_service import IssueService
-        from specivo.services.permission_service import Permission, check_permission
 
-        if is_global_admin(user):
-            return True
         if user.is_anonymous:
             return False
 
-        if container_type == "WikiPage":
-            project_id = (
-                await session.execute(
-                    select(Wiki.project_id)
-                    .join(WikiPage, WikiPage.wiki_id == Wiki.id)
-                    .where(WikiPage.id == container_id)
-                )
-            ).scalar_one_or_none()
-            if project_id is None:
-                return False
-            return await check_permission(user, project_id, Permission.VIEW_WIKI, session)
+        own_rule = _OWN_VIEW_RULES.get(container_type)
+        if own_rule is not None:
+            return await own_rule(session, user, container_id)
+
+        if is_global_admin(user):
+            return True
 
         if container_type == "Journal":
             row = (
                 await session.execute(select(Journal.issue_id, Journal.is_private).where(Journal.id == container_id))
             ).one_or_none()
-            if row is None or row.issue_id is None or (row.is_private and not user.is_admin):
+            if row is None or row.issue_id is None or (row.is_private and not acts_as_admin(user)):
                 return False
             issue_id = row.issue_id
         elif container_type == "Issue":
@@ -805,6 +818,8 @@ class AttachmentService:
         user: User,
         container_type: str,
         container_id: int,
+        *,
+        own_ids: Collection[int] = (),
     ) -> bool:
         """Return whether *user* may add files to a container they can already open.
 
@@ -813,33 +828,38 @@ class AttachmentService:
 
         - ``Issue``: ``edit_issues`` or ``add_issue_notes`` (a file is sent
           with an edit or a comment), or ``add_issues`` on an issue *user*
-          created, so a new issue's files can follow it in.
+          created or an agent created for them (``issue_ownership.created``),
+          so a new issue's files can follow it in.
         - ``WikiPage``: ``manage_wiki``, the permission that edits pages.
         - ``Journal``: ``edit_notes``, or ``edit_own_notes`` on *user*'s own
           comment.
+        - ``Meeting``: ``manage_meetings``. Only the meeting media route
+          (``POST .../meetings/{n}/media/``) adds such a file; the generic
+          upload route does not take this container.
 
         Callers check :meth:`can_view_container` first and answer 404 when it
         fails, so a hidden container is not disclosed. Admins pass (within an
         API key's project limit); the anonymous user never does, since none of
-        these permissions is under its ceiling.
+        these permissions is under its ceiling. *own_ids* are more users whose
+        comments count as *user*'s own (an agent's, for the person it works
+        for: ``agent_write_guard``). They do not reach issues: an agent's issue
+        is its person's only through the person it records.
         """
         from specivo.models.issue import Issue
         from specivo.models.journal import Journal
-        from specivo.models.wiki import Wiki, WikiPage
         from specivo.services.permission_service import Permission, check_permission
+
+        own = {user.id, *own_ids}
 
         async def holds(project_id: int, permission: Permission) -> bool:
             return await check_permission(user, project_id, permission, session)
 
-        if container_type == "WikiPage":
-            project_id = (
-                await session.execute(
-                    select(Wiki.project_id)
-                    .join(WikiPage, WikiPage.wiki_id == Wiki.id)
-                    .where(WikiPage.id == container_id)
-                )
-            ).scalar_one_or_none()
-            return project_id is not None and await holds(project_id, Permission.MANAGE_WIKI)
+        managed = {"WikiPage": Permission.MANAGE_WIKI, MEETING_CONTAINER: Permission.MANAGE_MEETINGS}.get(
+            container_type
+        )
+        if managed is not None:
+            project_id = await self._resolve_project_id(session, container_type, container_id)
+            return project_id is not None and await holds(project_id, managed)
 
         if container_type == "Journal":
             journal = (
@@ -853,22 +873,27 @@ class AttachmentService:
                 return False
             if await holds(journal.project_id, Permission.EDIT_NOTES):
                 return True
-            return journal.user_id == user.id and await holds(journal.project_id, Permission.EDIT_OWN_NOTES)
+            return journal.user_id in own and await holds(journal.project_id, Permission.EDIT_OWN_NOTES)
 
         if container_type == "Issue":
             issue = (
-                await session.execute(select(Issue.project_id, Issue.author_id).where(Issue.id == container_id))
+                await session.execute(
+                    select(Issue.project_id, Issue.author_id, Issue.on_behalf_of_id).where(Issue.id == container_id)
+                )
             ).one_or_none()
             if issue is None:
                 return False
             for permission in (Permission.EDIT_ISSUES, Permission.ADD_ISSUE_NOTES):
                 if await holds(issue.project_id, permission):
                     return True
-            return issue.author_id == user.id and await holds(issue.project_id, Permission.ADD_ISSUES)
+            created = issue_ownership.created(user, author_id=issue.author_id, on_behalf_of_id=issue.on_behalf_of_id)
+            return created and await holds(issue.project_id, Permission.ADD_ISSUES)
 
         return False
 
-    async def can_change_attachment(self, session: AsyncSession, user: User, attachment: Attachment) -> bool:
+    async def can_change_attachment(
+        self, session: AsyncSession, user: User, attachment: Attachment, *, own_ids: Collection[int] = ()
+    ) -> bool:
         """Return whether *user* may delete *attachment* or edit its description and metadata.
 
         The upload rules (:meth:`can_attach_to_container`) apply: the file's
@@ -878,13 +903,19 @@ class AttachmentService:
         wiki page, ``edit_notes`` on a comment. Administrators pass, within an
         API key's project limit.
 
+        A meeting's media file is changed only through the meeting
+        (``.../meetings/{n}/media/``), which records the deletion on the
+        meeting and keeps its transcript: refused here for everyone.
+
         Callers check :meth:`get_visible` first, which answers 404 for a file
-        *user* may not open.
+        *user* may not open. *own_ids*: see :meth:`can_attach_to_container`.
         """
-        if user.is_anonymous:
+        if user.is_anonymous or attachment.container_type == MEETING_CONTAINER:
             return False
-        if attachment.author_id == user.id:
-            return await self.can_attach_to_container(session, user, attachment.container_type, attachment.container_id)
+        if attachment.author_id in {user.id, *own_ids}:
+            return await self.can_attach_to_container(
+                session, user, attachment.container_type, attachment.container_id, own_ids=own_ids
+            )
 
         from specivo.services.permission_service import Permission, check_permission
 
@@ -904,9 +935,17 @@ class AttachmentService:
         Raises ``NotFoundError`` — the same error as for a missing id — when
         the attachment does not exist or its container is hidden from *user*,
         so ids of hidden files cannot be probed.
+
+        A meeting's recording is never one: every generic route built on this
+        (metadata, download, thumbnail, change, delete) answers 404 for it, to
+        administrators too, exactly as for a missing id, so none of them
+        serves a recording around the meeting's own routes and their audit,
+        or tells that one exists.
         """
         attachment = await self.get_by_id(session, attachment_id)
-        if not await self.can_view_container(session, user, attachment.container_type, attachment.container_id):
+        if attachment.container_type == MEETING_CONTAINER or not await self.can_view_container(
+            session, user, attachment.container_type, attachment.container_id
+        ):
             raise NotFoundError(f"Attachment {attachment_id} not found")
         return attachment
 
@@ -1035,7 +1074,7 @@ class AttachmentService:
         """
         if reader.is_anonymous:
             return {}
-        ids = [j.id for j in journals if reader.is_admin or not j.is_private]
+        ids = [j.id for j in journals if acts_as_admin(reader) or not j.is_private]
         if not ids:
             return {}
         rows = await session.execute(
@@ -1086,6 +1125,32 @@ def _render_thumbnail(source: Path, target: Path) -> None:
             os.replace(partial, target)
         finally:
             partial.unlink(missing_ok=True)
+
+
+async def _can_view_wiki_page_files(session: AsyncSession, user: User, page_id: int) -> bool:
+    """The page's project has the wiki module on and *user* holds ``view_wiki`` there (binds admins too)."""
+    from specivo.models.wiki import Wiki, WikiPage
+    from specivo.services.permission_service import Permission, check_module_permission
+
+    project_id = await session.scalar(
+        select(Wiki.project_id).join(WikiPage, WikiPage.wiki_id == Wiki.id).where(WikiPage.id == page_id)
+    )
+    if project_id is None:
+        return False
+    return await check_module_permission(session, user, project_id, Permission.VIEW_WIKI)
+
+
+async def _meeting_media_never(session: AsyncSession, user: User, meeting_id: int) -> bool:
+    """A meeting's recording is never opened through the generic attachment routes (see ``can_view_container``)."""
+    del session, user, meeting_id
+    return False
+
+
+#: Containers whose files follow a rule of their own, which binds administrators as well.
+_OWN_VIEW_RULES: dict[str, Callable[[AsyncSession, User, int], Awaitable[bool]]] = {
+    "WikiPage": _can_view_wiki_page_files,
+    MEETING_CONTAINER: _meeting_media_never,
+}
 
 
 def unlink_after_commit(session: AsyncSession, paths: Iterable[Path]) -> None:

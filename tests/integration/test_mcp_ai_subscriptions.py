@@ -22,9 +22,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.mcp import app as mcp_app
 from specivo.mcp import server
+from specivo.mcp.ai_subscription_tools import SubscriptionPeriod
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.docs import generate_setup_guide
+from specivo.mcp.register.ai_spend import specivo_ai_subscriptions
 from specivo.models.ai_subscription import AiSubscription
 from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
@@ -33,6 +36,7 @@ from specivo.services.ai_subscription_service import SELF_SERVICE_SETTING_KEY
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.settings_service import SettingsService
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, ServiceAccountFactory, UserFactory
 
@@ -56,7 +60,7 @@ def use_test_session(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) 
     async def _session():
         yield db_session
 
-    monkeypatch.setattr(server, "get_session_factory", lambda: _session)
+    monkeypatch.setattr(mcp_app, "get_session_factory", lambda: _session)
     token = mcp_raw_key_var.set(None)
     yield
     mcp_raw_key_var.reset(token)
@@ -93,7 +97,7 @@ async def w(db_session: AsyncSession) -> World:
 
 async def _call(w: World, who: str, op: str, **kw: Any) -> str:
     mcp_raw_key_var.set(w.keys[who])
-    return await server.specivo_ai_subscriptions(op=op, **kw)
+    return await specivo_ai_subscriptions(op=op, **kw)
 
 
 async def _refused(w: World, who: str, op: str, **kw: Any) -> str:
@@ -102,8 +106,8 @@ async def _refused(w: World, who: str, op: str, **kw: Any) -> str:
     return str(exc.value)
 
 
-def _periods(*rows: dict[str, Any]) -> list[server.SubscriptionPeriod]:
-    return [server.SubscriptionPeriod(**row) for row in rows]
+def _periods(*rows: dict[str, Any]) -> list[SubscriptionPeriod]:
+    return [SubscriptionPeriod(**row) for row in rows]
 
 
 async def _subs(db: AsyncSession, user_id: int) -> list[AiSubscription]:
@@ -115,7 +119,9 @@ async def _subs(db: AsyncSession, user_id: int) -> list[AiSubscription]:
 
 async def _audit(db: AsyncSession, event: AuditEvent) -> list[SecurityAuditLog]:
     rows = await db.execute(
-        select(SecurityAuditLog).where(SecurityAuditLog.event_type == event.value).order_by(SecurityAuditLog.id)
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(SecurityAuditLog.event_type == event.value)
+        .order_by(SecurityAuditLog.id)
     )
     return list(rows.scalars().all())
 

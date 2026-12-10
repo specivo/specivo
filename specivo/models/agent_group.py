@@ -23,7 +23,8 @@ class AgentGroupMembership(Base, TimestampMixin):
     __tablename__ = "agent_group_memberships"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    group_id: Mapped[int] = mapped_column(ForeignKey("agent_groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Led by uq_agent_group_member (group_id, user_id).
+    group_id: Mapped[int] = mapped_column(ForeignKey("agent_groups.id", ondelete="CASCADE"), nullable=False)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
 
     __table_args__ = (UniqueConstraint("group_id", "user_id", name="uq_agent_group_member"),)

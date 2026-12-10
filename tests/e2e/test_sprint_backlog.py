@@ -7,6 +7,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from specivo.testing.e2e_base import create_issue, create_project, unique_key
+from tests.e2e.pages.calendar_page import join_as_developer
 
 pytestmark = [pytest.mark.e2e]
 
@@ -187,22 +188,6 @@ def test_start_sprint(admin_page: Page, api_client: httpx.Client) -> None:
     expect(active_section.locator(".badge-status.active")).to_be_visible()
 
 
-def _add_admin_as_member(api: httpx.Client, project_key: str) -> None:
-    """Ensure admin user is a project member (needed for assignee picker)."""
-    # Get members list — if empty, add admin
-    members_resp = api.get(f"/api/v1/projects/{project_key}/members/")
-    if members_resp.status_code == 200 and len(members_resp.json()) == 0:
-        # Add admin (user_id=1 in E2E seed) with Developer role
-        roles_resp = api.get("/api/v1/projects/roles/")
-        if roles_resp.status_code == 200:
-            roles = roles_resp.json()
-            role_id = roles[0]["id"] if roles else 1
-            api.post(
-                f"/api/v1/projects/{project_key}/members/",
-                json={"user_id": 1, "role_ids": [role_id]},
-            )
-
-
 def test_assign_issue_to_person(admin_page: Page, api_client: httpx.Client) -> None:
     """Verify the assignee picker dropdown opens when clicking unassigned button."""
     project = _create_project(api_client)
@@ -236,13 +221,14 @@ def test_reassign_issue(admin_page: Page, api_client: httpx.Client) -> None:
     project = _create_project(api_client)
     subject = f"Assigned {unique_key()}"
 
-    # Create an issue and self-assign via API PATCH
+    # Create an issue and assign it to its author (the admin): only a member is assignable.
     issue = _create_issue_in_project(api_client, project["key"], subject)
-    # Use the issue's author_id (which is the admin user who created it)
-    api_client.patch(
+    join_as_developer(api_client, project["key"], issue["author"]["id"])
+    resp = api_client.patch(
         f"/api/v1/issues/{issue['key']}/",
         json={"assigned_to_id": issue["author"]["id"], "lock_version": issue["lock_version"]},
     )
+    assert resp.status_code == 200, resp.text
 
     admin_page.goto(f"/projects/{project['key']}/backlog/")
     admin_page.wait_for_load_state("networkidle")

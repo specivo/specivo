@@ -136,8 +136,10 @@
    required     whether the field must be filled before the form submits
    described_by id of an error message for the field: marks it invalid too
 #}
-{% macro issue_combobox(name, input_id, label, placeholder, endpoint, scope_field='', testid='', maxlength=50, value='', input_class='filter-input', kind='issue', required=false, described_by='') %}
+{% macro issue_combobox(name, input_id, label, placeholder, endpoint, scope_field='', testid='', maxlength=50, value='', input_class='filter-input', kind='issue', required=false, described_by='', min_chars=0) %}
 {% set list_id = "sp-issue-" ~ input_id ~ "-list" %}
+{# The issue autocomplete refuses a query under two letters (422): never ask it with fewer, whatever the caller passed. #}
+{% set min_chars = [min_chars, 2] | max if endpoint.endswith("issues/autocomplete/") else min_chars %}
 <div class="sp-filter-combo sp-issue-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
      data-issue-combo="{{ name }}"
      x-data='filterCombobox({
@@ -146,7 +148,8 @@
        listId: {{ list_id | tojson }},
        freeText: true,
        value: {{ value | tojson }},
-       scopeField: {{ scope_field | tojson }}
+       scopeField: {{ scope_field | tojson }},
+       minChars: {{ min_chars | tojson }}
      })'>
   <input type="text"
          id="{{ input_id }}"
@@ -219,6 +222,54 @@
          @keydown.up.prevent="moveUp()"
          @keydown.enter="onEnter($event)"
          @keydown.escape.prevent="onEscape()">
+  {{ _combo_menu(list_id, label) }}
+</div>
+{% endmacro %}
+
+{# --- Person picker that saves its form (filterCombobox, kind "person") ---
+   A field whose pick fills the hidden input `name` and submits the enclosing
+   form at once (an htmx form saves just that row). Suggestions come from
+   `endpoint` as [{value, label, group}]; `groups` names each group beside the
+   person ({"participant": "Participant", ...}); `specials` are fixed options
+   listed first ([{value, label}], e.g. "Nobody").
+
+   name         form field the pick is posted as
+   input_id     id of the text input, for the <label for>
+   label        accessible name of the field and its list
+#}
+{% macro person_combobox(name, input_id, label, placeholder, endpoint, groups, specials=[], testid='') %}
+{% set list_id = "sp-person-" ~ input_id ~ "-list" %}
+<div class="sp-filter-combo sp-person-combo"
+     x-data='filterCombobox({
+       endpoint: {{ endpoint | tojson }},
+       kind: "person",
+       listId: {{ list_id | tojson }},
+       specials: {{ specials | tojson }},
+       groups: {{ groups | tojson }}
+     })'>
+  <input type="text"
+         id="{{ input_id }}"
+         class="filter-input sp-filter-combo-input"
+         role="combobox"
+         aria-autocomplete="list"
+         aria-haspopup="listbox"
+         aria-expanded="false"
+         :aria-expanded="expanded()"
+         aria-controls="{{ list_id }}"
+         :aria-activedescendant="activeId()"
+         placeholder="{{ placeholder }}"
+         maxlength="200"
+         autocomplete="off"
+         spellcheck="false"
+         {% if testid %}data-testid="{{ testid }}"{% endif %}
+         x-model="query"
+         @focus="onFocus()"
+         @blur="onBlur()"
+         @keydown.down.prevent="moveDown()"
+         @keydown.up.prevent="moveUp()"
+         @keydown.enter="onEnter($event)"
+         @keydown.escape.prevent="onEscape()">
+  <input type="hidden" name="{{ name }}" value="" disabled x-ref="value">
   {{ _combo_menu(list_id, label) }}
 </div>
 {% endmacro %}

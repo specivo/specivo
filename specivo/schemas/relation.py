@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
+
+from specivo.schemas.scheduling import ScheduleConflictOut
 
 # All 9 user-facing relation type labels
 VALID_RELATION_TYPES = frozenset(
@@ -20,6 +22,10 @@ VALID_RELATION_TYPES = frozenset(
 )
 
 
+#: The largest delay, in days either way, a relation may hold (dates stay within the calendar).
+MAX_DELAY_DAYS = 3650
+
+
 class RelationCreate(BaseModel):
     """Payload for creating a new issue relation.
 
@@ -31,7 +37,7 @@ class RelationCreate(BaseModel):
 
     issue_to_key: str
     relation_type: str
-    delay: int | None = None
+    delay: int | None = Field(default=None, ge=-MAX_DELAY_DAYS, le=MAX_DELAY_DAYS)
 
     @field_validator("relation_type")
     @classmethod
@@ -56,3 +62,19 @@ class RelationOut(BaseModel):
     delay: int | None
 
     model_config = {"from_attributes": True}
+
+
+class RelationDelayUpdate(BaseModel):
+    """Payload for changing the delay of a ``precedes`` relation, in days (null for none; negative overlaps)."""
+
+    delay: int | None = Field(ge=-MAX_DELAY_DAYS, le=MAX_DELAY_DAYS)
+
+
+class RelationUpdateOut(RelationOut):
+    """A relation after its delay changed, seen from its ``issue_from`` side, with the conflicts it leaves.
+
+    Changing the delay moves nothing: ``schedule_conflicts`` lists the
+    ``precedes`` constraints of its two issues the dates now break.
+    """
+
+    schedule_conflicts: list[ScheduleConflictOut] = Field(default_factory=list)

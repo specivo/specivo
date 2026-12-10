@@ -46,8 +46,9 @@ from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, AdminUserFactory, UserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.vector_storage]
 
 SEARCH_URL = "/api/v1/search/"
 
@@ -180,6 +181,7 @@ async def _create_mock_model(db: AsyncSession) -> EmbeddingModel:
     )
     db.add(model)
     await db.commit()
+    await ensure_storage(db, model)
     await db.refresh(model)
     return model
 
@@ -709,15 +711,22 @@ async def test_role_permission_edits_through_a_group_apply_to_visibility(
 async def test_admin_clauses_are_empty(admin: User):
     """Admins bypass every permission clause, so the builders return nothing to append.
 
-    The one exception is the trash: attachments of a wiki page in it stay hidden.
+    The exceptions bind admins too: the wiki module gate (a project whose wiki
+    is off shows no wiki page or wiki attachment), the trash (attachments of a
+    wiki page in it stay hidden), and the allow-list of attachment containers
+    (never a meeting's recording or any other container type).
     """
     assert _service._visibility_cte_sql(admin) == ""
     assert _service._comment_visibility_clause(admin) == ""
     assert _service._issue_visibility_cte_clause(admin) == ""
-    assert _service._wiki_visibility_cte_clause(admin) == ""
+    assert _service._wiki_visibility_cte_clause(admin) == "AND w.project_id = ANY(:gate_wiki_project_ids)"
     assert _service._attachment_semantic_vis(admin) == (
-        "AND (att.container_type <> 'WikiPage' OR att_wp.deleted_at IS NULL)"
+        "AND att.container_type IN ('Issue', 'Journal', 'WikiPage')"
+        " AND (att.container_type <> 'WikiPage'"
+        " OR (att_wp.deleted_at IS NULL AND att_w.project_id = ANY(:gate_wiki_project_ids)))"
     )
     assert _service._attachment_visibility_cte_clause(admin) == (
-        "AND (att.container_type <> 'WikiPage' OR awp.deleted_at IS NULL)"
+        "AND att.container_type IN ('Issue', 'Journal', 'WikiPage')"
+        " AND (att.container_type <> 'WikiPage'"
+        " OR (awp.deleted_at IS NULL AND aw.project_id = ANY(:gate_wiki_project_ids)))"
     )

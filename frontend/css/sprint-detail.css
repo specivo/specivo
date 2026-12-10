@@ -75,8 +75,8 @@
   font-weight: 600;
   margin-top: var(--sp-space-xs);
 }
-.sp-sprint-stat-trend.up { color: var(--sp-success); }
-.sp-sprint-stat-trend.down { color: var(--sp-danger); }
+.sp-sprint-stat-trend.up { color: var(--sp-success-text); }
+.sp-sprint-stat-trend.down { color: var(--sp-danger-text); }
 .sp-sprint-stat-trend.flat { color: var(--sp-text-muted); font-weight: 500; }
 
 .sp-sprint-progress-thin {
@@ -305,8 +305,8 @@
 }
 .sp-client-tab:hover { color: var(--sp-text-primary); }
 .sp-client-tab:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--sp-accent-subtle);
+  outline: var(--sp-focus-ring);
+  outline-offset: var(--sp-focus-ring-offset);
 }
 .sp-client-tab-active,
 .sp-client-tab-active:hover {

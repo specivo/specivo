@@ -19,11 +19,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.app_url import prefixed
 from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION
+from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.models.user import User as UserModel
+from specivo.services import conversation_partitions
+from specivo.services.acting_principal import account_holds_admin
 from specivo.services.api_key_scope import is_global_admin, project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.db_preflight import PreflightReport, run_preflight
+from specivo.services.media_tools_status import media_tools_status
+from specivo.services.meeting_media_probe import recent_rejections, rejection_alarm
 from specivo.services.security_audit_service import (
     EVENT_CATEGORIES,
     AuditCategory,
@@ -78,11 +83,12 @@ async def require_admin_session(
 ) -> User:
     """An admin signed in with a session; an admin API key sent as a Bearer header is refused.
 
-    The web layer also accepts ``Authorization: Bearer spv_...``, and a request
-    without a session cookie is not CSRF-checked, so a form that hands out a
-    way to sign in (reactivating an account, the sign-in settings) would
-    otherwise be a side door around the session-only admin API routes
-    (``specivo.api.v1.admin.require_admin_session_api``).
+    Web pages no longer accept ``Authorization: Bearer spv_...`` at all
+    (``specivo.core.security.presents_api_key``), so the key check below is
+    defence in depth: a request without a session cookie is not
+    CSRF-checked, and a form that hands out a way to sign in (reactivating an
+    account, the sign-in settings) must never become a side door around the
+    session-only admin API routes (``specivo.api.v1.admin.require_admin_session_api``).
     """
     from fastapi import HTTPException
 
@@ -115,11 +121,23 @@ async def admin_dashboard(
     """Render the admin dashboard."""
     stats = await _settings_svc.get_dashboard_stats(db)
     database = await _database_report(db)
+    media_tools = await media_tools_status()
+    rejections = await recent_rejections(db, utcnow())
+    partitions = await conversation_partitions.overview(db)
     templates = get_templates()
     return templates.TemplateResponse(
         request,
         "pages/admin/dashboard.html",
-        context={"user": user, "active_page": "admin", "stats": stats, "database": database},
+        context={
+            "user": user,
+            "active_page": "admin",
+            "stats": stats,
+            "database": database,
+            "media_tools": media_tools,
+            "media_rejections": rejections,
+            "media_rejection_alarm": rejection_alarm(rejections),
+            "conversation_partitions": partitions,
+        },
     )
 
 
@@ -243,6 +261,7 @@ async def admin_user_detail(
 
     identities = [] if target_user.is_service_account else await IdentityService().list_for_user(db, target_user.id)
     works_for = await db.get(UserModel, target_user.works_for_id) if target_user.works_for_id is not None else None
+    admin_held_back = await _admin_held_back(db, target_user)
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -256,11 +275,17 @@ async def admin_user_detail(
             "identities": identities,
             "is_self": target_user.id == user.id,
             "works_for": works_for,
+            "admin_held_back": admin_held_back,
             "account_code": account or "",
             "account_message": _account_messages().get(account),
             "account_error": _account_errors().get(account),
         },
     )
+
+
+async def _admin_held_back(db: AsyncSession, target: User) -> bool:
+    """Whether administrator agent *target* acts with its own roles only: its person is not an active administrator."""
+    return target.is_admin and target.works_for_id is not None and not await account_holds_admin(db, target)
 
 
 def _account_messages() -> dict[str, str]:
@@ -294,6 +319,7 @@ def _account_errors() -> dict[str, str]:
         "email_taken": _("A user with this email already exists"),
         "email_system": _("This system account is reserved and cannot be changed."),
         "works_for_invalid": _("Choose an active person (not a service account) for the agent to work for."),
+        "works_for_admin_agent": _("An administrator agent can work only for an administrator."),
     }
 
 
@@ -379,7 +405,7 @@ async def admin_change_user_email(
 async def admin_set_works_for(
     user_id: int,
     request: Request,
-    user: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_admin_session)],
     db: AsyncSession = DB_SESSION,
     works_for_id: Annotated[str, Form(max_length=20)] = "",
     works_for_login: Annotated[str, Form(max_length=100)] = "",
@@ -402,8 +428,9 @@ async def admin_set_works_for(
             return _user_page_redirect(user_id, "works_for_invalid")
     try:
         await AgentOwnerService().set_works_for(db, target, owner_id, actor=user, request=request)
-    except AppError:
-        return _user_page_redirect(user_id, "works_for_invalid")
+    except AppError as exc:
+        code = "works_for_admin_agent" if exc.code == "works_for_admin_agent" else "works_for_invalid"
+        return _user_page_redirect(user_id, code)
     await db.commit()
     return _user_page_redirect(user_id, "works_for_cleared" if owner_id is None else "works_for_set")
 

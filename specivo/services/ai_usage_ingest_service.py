@@ -119,8 +119,9 @@ from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.repository import IssueCommitLink, RepositoryCommit, RepositoryIntegration
 from specivo.models.user import User
+from specivo.services import ai_usage_write_guard
 from specivo.services.ai_usage_service import ON_BEHALF_REFUSED, AiUsageInput, AiUsageService
-from specivo.services.api_key_scope import is_global_admin
+from specivo.services.api_key_scope import acts_as_admin, is_global_admin
 from specivo.services.unattended_attribution import METHOD as CREATED_METHOD
 from specivo.services.unattended_attribution import unattended_created_issue
 
@@ -461,7 +462,7 @@ class AiUsageIngestService:
         )
         # A reporter logging for someone else learns nothing about that person's own accounts:
         # neither the name of the one used nor whether a slug it sent exists among them.
-        sees_personal = actor.id == target.id or actor.is_admin
+        sees_personal = actor.id == target.id or acts_as_admin(actor)
         if account is not None and (account.owner_user_id is None or sees_personal):
             result.billing_account = account.slug
         else:
@@ -493,6 +494,9 @@ class AiUsageIngestService:
         anything else.
         """
         actor = batch.actor
+        person = await ai_usage_write_guard.ai_usage_person_target(session, actor, login)
+        if person is not None:
+            return person, True
         if batch.for_others_anywhere is None:
             batch.for_others_anywhere = await _usage.may_log_for_others_anywhere(session, actor)
         if not batch.for_others_anywhere:
@@ -746,7 +750,10 @@ class AiUsageIngestService:
             reason = f"it is not in project {only_project.key}"
         else:
             try:
-                await _usage.require_can_log(session, batch.actor, target, project, issue.id if issue else None)
+                # An agent_log hint is the sender's word, so its refusal is audited; a hint found here is not.
+                await _usage.require_can_log(
+                    session, batch.actor, target, project, issue.id if issue else None, audit=method == "agent_log"
+                )
             except AppError:
                 reason = "the usage cannot be logged there"
         if reason is None:

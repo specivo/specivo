@@ -10,14 +10,13 @@ import logging
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.api.v1.admin import require_admin_api, require_admin_session_api
+from specivo.api.v1.admin import require_admin_api, require_admin_session_api, require_global_admin
 from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import AppError, PermissionDeniedError
+from specivo.core.exceptions import AppError
 from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.schemas.kill_switch import KillEventOut, KillRequest
-from specivo.services.api_key_scope import is_global_admin
 from specivo.services.kill_switch_service import KillSwitchService
 
 logger = logging.getLogger(__name__)
@@ -60,8 +59,7 @@ async def _resolve_kill_actor(request: Request, db: AsyncSession = DB_SESSION) -
             status_code=401,
         )
 
-    if not is_global_admin(user):
-        raise PermissionDeniedError("Admin access required")
+    await require_global_admin(db, user)
 
     return f"admin:{user.login}"
 

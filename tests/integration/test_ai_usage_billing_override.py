@@ -27,6 +27,7 @@ from specivo.models.user import User
 from specivo.services.ai_billing_account_service import AiBillingAccountService, BillingAccountInput
 from specivo.services.ai_usage_service import BILLING_OVERRIDE, AiUsageService, BillingOverride
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration.test_ai_usage_api import World, build_world
 from tests.integration.test_ai_usage_web import _get, _post
 
@@ -124,7 +125,9 @@ async def _patch(client: AsyncClient, w: World, who: str, entry_id: int, body: d
 
 async def _events(db: AsyncSession, event: AuditEvent) -> list[SecurityAuditLog]:
     rows = await db.execute(
-        select(SecurityAuditLog).where(SecurityAuditLog.event_type == event.value).order_by(SecurityAuditLog.id)
+        only_own_audit_rows(select(SecurityAuditLog))
+        .where(SecurityAuditLog.event_type == event.value)
+        .order_by(SecurityAuditLog.id)
     )
     return list(rows.scalars().all())
 
@@ -284,6 +287,31 @@ async def test_who_may_not_override(client: AsyncClient, db_session: AsyncSessio
     assert refused.status_code == 403
     assert _billing(await _entry(db_session, entry.id)) == ("instance_route", gateway.id, "employer", "api")
     assert await _events(db_session, AuditEvent.AI_USAGE_BILLING_OVERRIDDEN) == []
+
+
+async def test_a_reader_who_may_not_edit_learns_nothing_about_accounts(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    """carol reads alice's entry but may not edit it: a known and an unknown account get the same 403."""
+    entry = await _reported(client, db_session, w)
+    own = await _account(db_session, "alice-key", w.users["alice"])
+    known = await _patch(client, w, "carol", entry.id, {"billing_account_id": own.id})
+    unknown = await _patch(client, w, "carol", entry.id, {"billing_account_id": 999_999})
+    assert known.status_code == unknown.status_code == 403
+    assert known.json() == unknown.json()
+
+
+async def test_an_editor_gets_422_for_an_unknown_account_and_sets_a_known_one(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    entry = await _reported(client, db_session, w)
+    own = await _account(db_session, "alice-key", w.users["alice"])
+    unknown = await _patch(client, w, "alice", entry.id, {"billing_account_id": 999_999})
+    assert unknown.status_code == 422
+    assert unknown.json()["errors"][0]["code"] == "ai_usage_billing_account_unknown"
+    known = await _patch(client, w, "alice", entry.id, {"billing_account_id": own.id})
+    assert known.status_code == 200, known.text
+    assert _billing(await _entry(db_session, entry.id))[:2] == ("manual", own.id)
 
 
 async def test_a_manager_overrides_with_company_accounts_only(

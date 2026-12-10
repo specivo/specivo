@@ -30,6 +30,7 @@ from specivo.services.api_key_service import ApiKeyService
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService, audit_scope, record_event
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import TEST_PASSWORD, AdminUserFactory, ServiceAccountFactory, UserFactory
 from tests.integration.test_issue_visibility_listings import World, build_world, go_live
 from tests.integration.test_mcp_transport import mcp_key  # noqa: F401
@@ -46,14 +47,15 @@ _LONG_USER_AGENT = "Agent/" + "x" * 3000
 
 
 async def _rows(db: AsyncSession, event: AuditEvent | None = None) -> list[SecurityAuditLog]:
-    stmt = select(SecurityAuditLog).order_by(SecurityAuditLog.id)
+    """The audit rows this test wrote (never rows of other workers or of an earlier run)."""
+    stmt = only_own_audit_rows(select(SecurityAuditLog)).order_by(SecurityAuditLog.id)
     if event is not None:
         stmt = stmt.where(SecurityAuditLog.event_type == event.value)
     return list((await db.execute(stmt)).scalars().all())
 
 
 async def _count(db: AsyncSession) -> int:
-    return int(await db.scalar(select(func.count()).select_from(SecurityAuditLog)) or 0)
+    return int(await db.scalar(only_own_audit_rows(select(func.count()).select_from(SecurityAuditLog))) or 0)
 
 
 async def _user(db: AsyncSession, factory: Any = UserFactory, **fields: Any) -> User:
@@ -368,7 +370,9 @@ async def test_nul_characters_do_not_break_the_audit_write(db_session: AsyncSess
 
 
 async def test_admin_can_list_audit_logs_api(admin_client: AsyncClient, db_session: AsyncSession) -> None:
-    resp = await admin_client.get("/api/v1/admin/audit-logs/", params={"event_type": "login_success"})
+    resp = await admin_client.get(
+        "/api/v1/admin/audit-logs/", params={"event_type": "login_success", "login": "admin_fixture_user"}
+    )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["total_count"] >= 1
@@ -388,8 +392,10 @@ async def test_audit_logs_api_refused_for_project_limited_admin_key(
     raw = await _limited_admin_key(db_session, world.admin, world.p.key)
     resp = await client.get("/api/v1/admin/audit-logs/", headers=_bearer(raw))
     assert resp.status_code == 403
+    # Web pages never accept an API key: the page asks to sign in instead.
     page = await client.get("/admin/audit-log/", headers=_bearer(raw))
-    assert page.status_code == 403
+    assert page.status_code == 307
+    assert "/login/" in page.headers["location"]
 
 
 async def test_audit_logs_api_rejects_unknown_values(admin_client: AsyncClient) -> None:
@@ -403,7 +409,8 @@ async def test_deleted_user_shows_as_id(admin_client: AsyncClient, db_session: A
     await db_session.commit()
 
     resp = await admin_client.get("/api/v1/admin/audit-logs/", params={"event_type": "sessions_revoked"})
-    [item] = resp.json()["items"]
+    # Other tests may have written sessions_revoked rows too: pick the one with this test's user id.
+    [item] = [i for i in resp.json()["items"] if i["user_id"] == 987654]
     assert item["user_id"] == 987654
     assert item["user_login"] is None
     assert item["project_key"] is None
@@ -426,7 +433,9 @@ async def test_audit_log_page_renders_for_admin(client: AsyncClient, db_session:
     await db_session.commit()
     token = await _token(client, admin.login)
 
-    page = await client.get("/admin/audit-log/", cookies={"access_token": token, "specivo_lang": "th"})
+    page = await client.get(
+        "/admin/audit-log/", params={"login": admin.login}, cookies={"access_token": token, "specivo_lang": "th"}
+    )
     assert page.status_code == 200, page.text
     assert 'lang="th"' in page.text
     assert "sso_logout" in page.text
@@ -559,12 +568,12 @@ async def test_repeated_bad_token_from_one_ip_writes_one_row(client: AsyncClient
 async def test_auth_failure_is_written_when_redis_is_down(
     client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import specivo.core.redis as redis_module
+    from specivo.services import audit_throttle
 
     async def _down() -> None:
         raise ConnectionError("redis is down")
 
-    monkeypatch.setattr(redis_module, "get_redis", _down)
+    monkeypatch.setattr(audit_throttle, "get_redis", _down)
     for _ in range(2):
         assert (await client.get("/api/v1/my/api-keys/", headers=_bearer("not-a-jwt"))).status_code == 401
 
@@ -627,7 +636,9 @@ async def test_mcp_tool_call_over_http_records_where_it_came_from(mcp_key, db_en
 
 async def _refused_mcp_rows(db_engine) -> list[Any]:
     async with db_engine.connect() as conn:
-        stmt = select(SecurityAuditLog.details, SecurityAuditLog.ip_address, SecurityAuditLog.user_agent).where(
+        stmt = only_own_audit_rows(
+            select(SecurityAuditLog.details, SecurityAuditLog.ip_address, SecurityAuditLog.user_agent)
+        ).where(
             SecurityAuditLog.event_type == AuditEvent.AUTH_FAILURE.value,
             SecurityAuditLog.details["source"].astext == "mcp",
         )
@@ -651,7 +662,7 @@ async def _mcp_http(db_engine):
         assert manager is not None
         # The throttle remembers refusals for a minute, across tests.
         redis = await get_redis()
-        async for key in redis.scan_iter(match="audit:auth_failure:*"):
+        async for key in redis.scan_iter(match="audit:throttle:auth_failure:*"):
             await redis.delete(key)
         try:
             async with manager.run():
@@ -765,11 +776,18 @@ async def test_repeated_mcp_refusals_write_one_row(db_engine) -> None:
 @pytest.mark.serial
 async def test_mcp_refusal_does_not_hide_a_rest_refusal(db_engine) -> None:
     """The two paths throttle apart: one from each in a minute means two rows."""
-    from specivo.core.security import first_auth_failure_in_window
-
     async with _mcp_http(db_engine) as http:
         await _mcp_initialize(http, "not-a-specivo-key")
-        assert await first_auth_failure_in_window("127.0.0.1", "api_key_invalid") is True
+        refused = await http.get("/api/v1/my/api-keys/", headers=_bearer("spv_" + "w" * 40))
+        assert refused.status_code == 401
+
+        async with db_engine.connect() as conn:
+            stmt = only_own_audit_rows(select(SecurityAuditLog.details)).where(
+                SecurityAuditLog.event_type == AuditEvent.AUTH_FAILURE.value,
+                SecurityAuditLog.ip_address == "127.0.0.1",
+            )
+            details = sorted((await conn.execute(stmt)).scalars(), key=len)
+        assert details == [{"reason": "api_key_invalid"}, {"reason": "api_key_invalid", "source": "mcp"}]
 
 
 @pytest.mark.serial
@@ -790,4 +808,4 @@ async def test_key_deactivated_mid_session_writes_auth_failure(mcp_key, db_engin
         assert (await _mcp_whoami(http, raw_key, session))["isError"] is True
 
         [row] = await _refused_mcp_rows(db_engine)
-        assert row.details == {"reason": "api_key_inactive", "source": "mcp"}
+        assert row.details == {"reason": "api_key_inactive", "source": "mcp", "api_key_id": key_id}

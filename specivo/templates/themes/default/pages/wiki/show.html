@@ -43,6 +43,12 @@
           {% trans %}Edit{% endtrans %}
         </a>
         {% endif %}
+        {% if can_record_decision %}
+        <a href="{{ base }}/projects/{{ project.key }}/decisions/new/?source={{ ('wiki:' ~ project.key ~ '/' ~ wiki_page.slug) | urlencode }}" class="sp-btn sp-btn-ghost" data-testid="wiki-record-decision">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+          {% trans %}Record decision{% endtrans %}
+        </a>
+        {% endif %}
         {% if can_delete_page %}
         <button type="button" class="sp-btn sp-btn-danger" @click="deleteOpen = true" data-testid="wiki-delete-button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
@@ -132,6 +138,12 @@
     <div class="wiki-content">
       {{ content.text | wiki_markdown(project.key, attachment_map) }}
     </div>
+
+    {# Meetings: quotes of the meeting passages linked to this page, loaded after the page; nothing at all
+       when the reader may open none of those meetings (web/partials/meeting_quotes.py). #}
+    {% if not anonymous %}
+    <div class="sp-quotes-slot" hx-get="{{ base }}/partials/projects/{{ project.key }}/wiki/{{ wiki_page.slug | urlencode }}/meeting-quotes/" hx-trigger="load" hx-swap="outerHTML" data-testid="meeting-quotes-slot"></div>
+    {% endif %}
 
     {# Attachments section. Outside the anonymous scope altogether: the endpoint
        that serves a file is on neither allowlist, so the list could only offer
@@ -327,6 +339,23 @@
         </template>
       </nav>
     </div>
+
+    {# Context: what to read before working on the page, best first (the context pack). Collapsed by
+       default and loaded on first opening, so reading a page runs no pack; a signed-in reader only. #}
+    {% if not anonymous %}
+    <details class="sp-context-block" data-testid="wiki-context-block">
+      <summary class="sp-linked-from-summary">{% trans %}Context{% endtrans %}</summary>
+      <div class="sp-context-scroll" id="wiki-context" role="region" aria-label="{{ _('Context') }}"
+           hx-get="{{ base }}/partials/projects/{{ project.key }}/context/?ref={{ ('wiki:' ~ project.key ~ '/' ~ wiki_page.slug) | urlencode }}"
+           hx-trigger="toggle from:closest details once"
+           hx-swap="innerHTML">
+        <div class="sp-context-loading">{% trans %}Loading context…{% endtrans %}</div>
+      </div>
+    </details>
+    {% endif %}
+
+    {# Decisions tied to the page (hidden when there are none). #}
+    {% include "pages/decisions/_item_block.html" %}
 
     {# Pages button — opens slide-out panel #}
     {% if page_tree %}

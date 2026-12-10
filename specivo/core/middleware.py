@@ -1,4 +1,6 @@
-"""Pure ASGI middleware for request ID propagation, security headers, CSRF, and audit batching.
+"""Pure ASGI middleware for request ID propagation, security headers and CSRF.
+
+Audit batching is in :mod:`specivo.core.audit_batch`.
 
 Uses a raw ASGI middleware instead of BaseHTTPMiddleware to avoid
 the extra task group that BaseHTTPMiddleware creates, which causes
@@ -19,8 +21,6 @@ import uuid
 from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
-
-from specivo.core.client_ip import client_ip_from_scope
 
 logger = logging.getLogger(__name__)
 
@@ -45,11 +45,14 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     # CSP Level 3 makes 'self' match ws: and wss: on the page's own host and
     # port; Chromium, Firefox and WebKit (Safari 16 and later) follow it. Older
     # Safari refuses the socket, and the realtime client then polls instead.
+    #
+    # media-src is spelled out for the same reason: meeting recordings play in
+    # <audio>/<video> from the meeting media stream route, same origin only.
     (
         b"content-security-policy",
         b"default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline';"
         b" style-src 'self' 'unsafe-inline';"
-        b" img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+        b" img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; frame-ancestors 'none'",
     ),
 ]
 
@@ -57,6 +60,32 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
 # ---------------------------------------------------------------------------
 # CSRF Protection (Double-Submit Cookie)
 # ---------------------------------------------------------------------------
+
+
+async def _read_bounded(receive: Receive, headers: dict[bytes, bytes], bound: int) -> bytes | None:
+    """The whole request body, or None (and nothing more read) once it is declared or found larger than *bound*."""
+    declared = headers.get(b"content-length", b"").decode("latin-1")
+    if declared.isdigit() and int(declared) > bound:
+        return None
+    parts: list[bytes] = []
+    size = 0
+    while True:
+        message = await receive()
+        chunk = message.get("body", b"")
+        size += len(chunk)
+        if size > bound:
+            return None
+        parts.append(chunk)
+        if not message.get("more_body", False):
+            return b"".join(parts)
+
+
+def _form_token_bound() -> int:
+    """The largest form body read for its ``csrf_token`` field: the attachment limit plus 1 MiB."""
+    from specivo.core.config import get_settings
+
+    return (get_settings().attachment_max_size_mb + 1) * 1024 * 1024
+
 
 _CSRF_COOKIE = "csrf_token"
 _CSRF_HEADER = b"x-csrf-token"
@@ -270,15 +299,14 @@ class CSRFMiddleware:
         if not is_urlencoded and not is_multipart:
             return "", receive
 
-        # Buffer the body
-        body_parts: list[bytes] = []
-        while True:
-            message = await receive()
-            body_parts.append(message.get("body", b""))
-            if not message.get("more_body", False):
-                break
-
-        body = b"".join(body_parts)
+        # Buffer the body, at most as much as an ordinary attachment upload: a
+        # larger form (a meeting recording) must send the X-CSRF-Token header.
+        # Past the bound nothing more is read and the request is refused, so a
+        # cookie alone (unchecked until after this) cannot make the process hold
+        # an unbounded body in memory.
+        body = await _read_bounded(receive, headers, _form_token_bound())
+        if body is None:
+            return "", receive
         token = ""
 
         if is_urlencoded:
@@ -487,8 +515,8 @@ class RequestIDMiddleware:
     the ``X-Request-ID`` response header.
 
     Security headers (``X-Content-Type-Options``, ``X-Frame-Options``, etc.)
-    are appended to every response to harden the API against common web
-    vulnerabilities, and so is ``X-Robots-Tag``, decided per response by
+    are appended to every response that does not set the same header itself,
+    to harden the API against common web vulnerabilities, and so is ``X-Robots-Tag``, decided per response by
     :func:`robots_tag_for`.
     """
 
@@ -515,7 +543,10 @@ class RequestIDMiddleware:
             if message["type"] == "http.response.start":
                 resp_headers = list(message.get("headers", []))
                 resp_headers.append((b"x-request-id", request_id.encode()))
-                resp_headers.extend(_SECURITY_HEADERS)
+                # A response that sets one of these itself (an attachment download's
+                # sandbox CSP) keeps its own; the rest are added.
+                present = {name.lower() for name, _value in resp_headers}
+                resp_headers.extend(header for header in _SECURITY_HEADERS if header[0] not in present)
                 resp_headers.append((b"x-robots-tag", robots_tag_for(scope, int(message.get("status", 200)))))
                 message["headers"] = resp_headers
             await send(message)
@@ -524,7 +555,7 @@ class RequestIDMiddleware:
 
 
 class ApiKeyScopeMiddleware:
-    """Give each request a fresh API key project limit and drop it afterwards.
+    """Give each request a fresh API key project limit and acting principal, and drop them afterwards.
 
     Authentication sets the limit of a project-limited key for the rest of
     the request (``specivo.services.api_key_scope``); this middleware starts
@@ -541,12 +572,15 @@ class ApiKeyScopeMiddleware:
             await self.app(scope, receive, send)
             return
 
+        from specivo.services import acting_principal
         from specivo.services.api_key_scope import end_scope_context, start_scope_context
 
         token = start_scope_context()
+        principal_token = acting_principal.start_context()
         try:
             await self.app(scope, receive, send)
         finally:
+            acting_principal.end_context(principal_token)
             end_scope_context(token)
 
 
@@ -671,75 +705,6 @@ class LocaleMiddleware:
                 return prefix
 
         return None
-
-
-class AuditBatchMiddleware:
-    """Collect audit events during a request and flush them in a single batch INSERT.
-
-    On request start, initialises ``scope["state"]["audit_events"]`` as an empty list.
-    Endpoint code (via SecurityAuditService) appends event dicts to this list instead
-    of issuing individual INSERTs.
-
-    After the response is produced, the middleware flushes all collected events in a
-    single DB round-trip in a session of its own (from the ``get_db`` dependency, so a
-    test's override applies).
-
-    Errors during flush are logged as warnings but never fail the response.
-    """
-
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-
-        from specivo.services.security_audit_service import bind_audit_context, reset_audit_context
-
-        # Initialise the per-request audit event buffer. The same list is bound
-        # to the context, so code without the request (record_event) fills it too.
-        state = scope.setdefault("state", {})
-        buffer: list[dict] = []
-        state["audit_events"] = buffer
-        user_agent = dict(scope.get("headers") or []).get(b"user-agent", b"").decode("latin-1") or None
-        token = bind_audit_context(
-            buffer,
-            ip_address=client_ip_from_scope(scope),
-            user_agent=user_agent,
-            state=state,
-        )
-        try:
-            await self.app(scope, receive, send)
-        finally:
-            reset_audit_context(token)
-
-        # Flush collected audit events after the response.
-        events = scope["state"].get("audit_events", [])
-        if events:
-            await self._flush_events(events, scope.get("app"))
-
-    async def _flush_events(self, events: list[dict], app: object = None) -> None:
-        """Batch INSERT all collected audit events in a session of their own.
-
-        The session comes from the ``get_db`` dependency, honouring the app's
-        ``dependency_overrides`` like every endpoint does: in production a new
-        session that commits on its own (so the events survive a request whose
-        transaction rolled back), in tests a session on the test's rolled-back
-        connection (so the rows stay inside the test).
-        """
-        try:
-            from contextlib import asynccontextmanager
-
-            from specivo.core.database import get_db
-            from specivo.services.security_audit_service import bounded_log
-
-            overrides = getattr(app, "dependency_overrides", None) or {}
-            provider = overrides.get(get_db, get_db)
-            async with asynccontextmanager(provider)() as session:
-                session.add_all(bounded_log(event_data) for event_data in events)
-        except Exception:
-            logger.warning("Batch audit flush failed", exc_info=True)
 
 
 class TokenRefreshMiddleware:

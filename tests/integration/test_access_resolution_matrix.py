@@ -56,8 +56,9 @@ from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 TERM = "armillary"
 
@@ -228,6 +229,7 @@ async def build_world(db: AsyncSession, viewer: str, switch: bool) -> World:
     model = EmbeddingModel(name="arm-mock", provider="mock", model_name="mock-1536", dimensions=1536, is_default=True)
     db.add_all([tracker, priority, model])
     await db.flush()
+    await ensure_storage(db, model)
     lookups = (tracker, status, priority)
 
     roles: dict[str, Role] = {}

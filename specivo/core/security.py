@@ -51,6 +51,7 @@ from fastapi import Depends, Request, Response
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.account_status import require_session_account
 from specivo.core.client_ip import get_client_ip
 from specivo.core.config import get_settings
 from specivo.core.constants import API_KEY_PREFIX, JWT_ALGORITHM
@@ -61,7 +62,7 @@ from specivo.core.rate_limit import enforce_rate_limit
 from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.services.agent_session_service import AgentSessionService
-from specivo.services.api_key_service import ApiKeyService
+from specivo.services.api_key_service import ApiKeyService, refused_api_key_id
 
 logger = logging.getLogger(__name__)
 
@@ -373,36 +374,9 @@ async def _authenticate_jwt(token: str, db: AsyncSession) -> User:
             status_code=401,
         )
 
-    # Nobody signs in as the anonymous user or another ``$`` system account
-    # such as ``$git``, so no genuine token names one. Refused explicitly
-    # rather than through the anonymous user's deactivated status below,
-    # which this check must not depend on.
-    if user.is_system_principal:
-        raise AppError(
-            code="auth_token_invalid",
-            message="Invalid access token",
-            status_code=401,
-        )
-
-    # Locked accounts cannot use JWT auth (per spec: locking blocks JWT, not API keys)
-    if user.status == "locked":
-        raise AppError(
-            code="auth_account_locked",
-            message="Account is locked. Contact an administrator.",
-            status_code=401,
-        )
-
-    if user.status != "active":
-        _status_codes = {
-            "deactivated": "auth_account_deactivated",
-            "pending_verification": "auth_email_not_verified",
-        }
-        code = _status_codes.get(user.status, "auth_token_invalid")
-        raise AppError(
-            code=code,
-            message=f"Account is not active (status: {user.status})",
-            status_code=401,
-        )
+    # Nobody signs in as a ``$`` system account; locked and unverified accounts
+    # cannot use a session (locking blocks JWT, not API keys).
+    require_session_account(user)
 
     return user
 
@@ -572,9 +546,12 @@ async def authenticate_request(
          refresh using the ``refresh_token`` cookie.
     3. Neither → 401 Unauthorized
 
-    Returns the authenticated ``User`` model instance.
+    Returns the authenticated ``User`` model instance; a session or login
+    token also marks it signed in for the request (``acting_principal.sign_in``).
     Raises ``AppError(401)`` on any auth failure.
     """
+    from specivo.services import acting_principal
+
     auth_header = request.headers.get("Authorization", "")
     token: str | None = None
     use_api_key = False
@@ -597,7 +574,7 @@ async def authenticate_request(
             if refreshed is not None:
                 if enforce_password_change:
                     _enforce_password_change(refreshed, request)
-                return refreshed
+                return acting_principal.sign_in(refreshed)
         # Not audited: a request without credentials is routine (a signed-out
         # tab, a probe), and would be one row per request.
         raise AppError(
@@ -615,14 +592,14 @@ async def authenticate_request(
                 client_ip=client_ip,
             )
         except AppError as exc:
-            await _log_auth_failure(db, exc.code, request)
+            await _log_auth_failure(db, exc.code, request, refused_api_key_id(exc))
             raise
         # No API key can name the anonymous row or another ``$`` system
         # account: ApiKeyService refuses to create or accept one. Refused again
         # here so that "get_current_user never returns a system principal"
         # does not quietly depend on that staying true.
         if user.is_system_principal:
-            await _log_auth_failure(db, "api_key_invalid", request)
+            await _log_auth_failure(db, "api_key_invalid", request, api_key.id)
             raise AppError(code="api_key_invalid", message="Invalid API key", status_code=401)
 
         # A project-limited key reaches only its projects for the rest of the
@@ -641,6 +618,10 @@ async def authenticate_request(
         }
 
         await _track_agent_session(request, db, api_key.id, user.id)
+        # Who acts, and for whom (specivo.services.acting_principal), dropped with the scope above;
+        # an agent whose person is not active is refused here (403), on every route.
+        agent_session_id = getattr(request.state, "agent_session_id", None)
+        await acting_principal.activate_checked(db, user, api_key, agent_session_id)
 
         # No forced password-change check here, deliberately: an API key is not
         # a password, and an agent holding a valid one must not start failing
@@ -658,7 +639,7 @@ async def authenticate_request(
             if refreshed is not None:
                 if enforce_password_change:
                     _enforce_password_change(refreshed, request)
-                return refreshed
+                return acting_principal.sign_in(refreshed)
             # Not audited: a browser session that ran out is routine.
             raise
         await _log_auth_failure(db, "invalid_jwt", request)
@@ -670,7 +651,7 @@ async def authenticate_request(
 
     if enforce_password_change:
         _enforce_password_change(user, request)
-    return user
+    return acting_principal.sign_in(user)
 
 
 # ---------------------------------------------------------------------------
@@ -716,6 +697,22 @@ ANONYMOUS_STATEMENT_TIMEOUT_MS = 2000
 # whatever the form put in the URL.
 ANONYMOUS_SEARCH_MAX_LIMIT = 25
 ANONYMOUS_SEARCH_MAX_OFFSET = 500
+
+
+def presents_api_key(request: Request) -> bool:
+    """Whether *request* authenticates with an API key, parsed as :func:`authenticate_request` does.
+
+    Web pages are for browser sessions and never accept one
+    (``specivo.web.deps.get_current_user_optional`` answers "not signed in"
+    without resolving it): no page renders with the key's user, project limit
+    or acting principal, and an agent's key refused on behalf of its person
+    writes no audit row there. It still counts in :func:`has_credentials`, so
+    such a request is never served as the anonymous visitor either. Never
+    fall back to the session cookie for it: a request with a Bearer header
+    is not CSRF-checked.
+    """
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    return scheme == "Bearer" and token.startswith(API_KEY_PREFIX)
 
 
 def has_credentials(request: Request) -> bool:
@@ -838,59 +835,18 @@ async def get_reader(
 # ---------------------------------------------------------------------------
 
 
-#: One ``auth_failure`` row per client address and reason in this many seconds.
-AUTH_FAILURE_AUDIT_WINDOW_SECONDS = 60
+async def _log_auth_failure(db: AsyncSession, reason: str, request: Request, api_key_id: int | None = None) -> None:
+    """Log a refused credential (a bad API key or token) presented to the REST API or a page.
 
-
-async def first_auth_failure_in_window(ip: str | None, reason: str) -> bool:
-    """Whether this is the first refusal for *ip* and *reason* in the window.
-
-    A ``SET NX EX`` in Redis, so a script retrying a bad token or key writes
-    one row a minute, not one per request. When Redis cannot be asked the
-    answer is yes: losing the throttle is better than losing the row.
+    Only credentials that were presented and refused are recorded (see
+    ``specivo.core.refused_credential.audit_refused_credential``); a request with no credentials and an
+    expired browser session are routine and are not. *api_key_id* names a
+    real key that was refused.
     """
-    try:
-        from specivo.core.redis import get_redis
+    from specivo.core.refused_credential import audit_refused_credential
+    from specivo.services.security_audit_service import SecurityAuditService
 
-        redis = await get_redis()
-        key = f"audit:auth_failure:{ip or '-'}:{reason}"
-        return bool(await redis.set(key, "1", nx=True, ex=AUTH_FAILURE_AUDIT_WINDOW_SECONDS))
-    except Exception:
-        logger.debug("Auth failure audit throttle unavailable", exc_info=True)
-        return True
-
-
-async def _log_auth_failure(db: AsyncSession, reason: str, request: Request) -> None:
-    """Log a refused credential (a bad API key or token) to the security audit trail.
-
-    Only credentials that were presented and refused are recorded, at most
-    once a minute per client address and reason; a request with no
-    credentials and an expired browser session are routine and are not.
-
-    Non-critical — swallows exceptions to never block auth flow.
-    Uses batch mode (request.state.audit_events) when available so the
-    AuditBatchMiddleware flushes the event in its own session after the
-    response, surviving the outer transaction rollback caused by the 401 error.
-    """
-    try:
-        from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
-
-        audit = SecurityAuditService()
-        info = audit.request_info(request)
-        if not await first_auth_failure_in_window(info["ip_address"], reason):
-            return
-        await audit.log_event(
-            session=db,
-            event_type=AuditEvent.AUTH_FAILURE,
-            user_id=None,
-            ip_address=info["ip_address"],
-            request_id=info["request_id"],
-            user_agent=info["user_agent"],
-            details={"reason": reason},
-            request=request,
-        )
-    except Exception:
-        logger.warning("Security audit logging failed for auth failure", exc_info=True)
+    await audit_refused_credential(db, reason, api_key_id=api_key_id, **SecurityAuditService.request_info(request))
 
 
 def token_remaining_ttl(exp: int) -> int:

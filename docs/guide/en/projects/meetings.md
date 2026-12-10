@@ -1,0 +1,338 @@
+---
+description: Meetings in Specivo — plan a meeting, import its transcript from WebVTT, SRT, WhisperX JSON or plain text, map speakers to people, play the recording next to the text, and keep restricted meetings to their participants.
+---
+
+# Meetings
+
+A **meeting** keeps what a project talked about: its date and time, its participants, the issues
+and pages it concerns, an agenda, and once it is held, the **transcript** and the **recording**. The
+transcript is stored as numbered passages, each with its speaker and time, so you can search it,
+play the recording from any passage, link passages to issues and pages, and record decisions and
+action items from what was said.
+
+**Specivo does not record or transcribe speech.** The transcript comes from the tool that held the
+meeting (Teams, Zoom, Google Meet), from a speech-to-text program such as WhisperX, or from someone
+who typed it, and you import the file. The recording is an optional file you upload to play next to
+the text.
+
+Each meeting has a number in its project. AI agents and links write it as `meeting:ACME/12`, and a
+single passage as `meeting:ACME/12#p34`.
+
+Open the meetings from **Meetings** in the project's sidebar (it shows on the project overview and
+on the meeting pages), or go to `/projects/ACME/meetings/`.
+
+!!! note "The Meetings module"
+    Meetings are a project [module](index.md#modules), on by default. Switched off in a project, its
+    meetings are hidden from everyone, administrators included, until it is switched on again.
+
+## Who can do what
+
+| You can | With |
+|---|---|
+| See the meetings list, open a meeting, read its transcript, play the recording, see the speakers and the History tab | *View meetings* |
+| Create and edit meetings, import transcripts, map speakers, upload or delete the recording, attach issues and pages, review the transcript, link passages and add action items | *Create and edit meetings* |
+| Delete a meeting (through the API) | *Delete meetings* |
+| Create an issue from passages | *Create issues* (and *View meetings*) |
+| Record a decision from passages | *Manage decisions* |
+
+The three meeting permissions are in the **Meetings** group of the [role editor](../install/roles.md).
+Visitors who are not members of a public project, and signed-out visitors, never see meetings.
+
+Without *Create and edit meetings*, the buttons that change something are not shown, and the server
+refuses the change anyway.
+
+### Restricted meetings
+
+**Who can open it**, on the meeting form, has two choices:
+
+- **Everyone in the project**: every member whose role has *View meetings*.
+- **Only its participants**: the participants who have an account, the person who created the
+  meeting, and administrators. They still need *View meetings* in the project. A project manager who
+  is not a participant does not see it. Add yourself as a participant to keep access.
+
+A restricted meeting carries a **Restricted** badge. For everyone else it does not exist: it is
+missing from the list, from search, from the calendar and from feeds, and its address answers "not
+found". The same goes for everything that comes from it: quotes on issues and pages, links in the
+graph, decisions' sources, action items, glossary mentions and notifications. Guests who appear only
+in restricted meetings are hidden too.
+
+An AI agent that works for a person sees a meeting only when both the agent's account and that
+person may open it.
+
+## The meetings list
+
+The list has two parts: **Upcoming** meetings, soonest first, and **Past** meetings, newest first,
+with a pager. Each row shows the date, the time, the location and badges: **Restricted**,
+**Held** or **Cancelled**, and the transcript state (**Not verified** or **Verified**).
+
+Times are shown in your own time zone (your profile setting), and the page says which. When a
+meeting was planned in another zone, its own time follows in brackets, for example
+"03:00–04:00 UTC (10:00–11:00 Asia/Bangkok)".
+
+Filters:
+
+- **Period**: **Within 7 days** of today (or 30, 90 or 365 days, before and after), or **Any time**.
+- **Transcript**: **With a transcript** or **Without a transcript**.
+- **Series**: the meetings of one [series](meeting-series.md).
+
+**Series** opens the list of meeting series; **New meeting** creates a meeting.
+
+![The meetings list of a project](../../assets/img/meetings-list.webp)
+
+## Create a meeting
+
+**New meeting** opens the form:
+
+- **Title**.
+- **Date**, **Starts** and **Ends (optional)**. An end time before the start time is on the next day.
+- **Time zone**: the zone the date and times are written in. Everyone sees them in their own zone.
+- **Location (optional)**: a room, or a link to the call.
+- **Who can open it**: everyone in the project, or only its participants (see
+  [Restricted meetings](#restricted-meetings)).
+- **Participants (optional)**: **Add a member** of the project, **Add a guest without an account**
+  from the guests the project already has, or **Or add a new guest by name**. Guests are listed by
+  name only and get no access to anything.
+- **Version (optional)** and **Sprint (optional)**: the release or sprint the meeting is about.
+- **Agenda (optional)**, in [Markdown](../reference/markdown.md).
+
+**Create meeting** saves it with the project's next number and opens it. **Edit** on the meeting
+page opens the same form with **Status** added: **Scheduled**, **Held** or **Cancelled**. A meeting
+is marked **Held** when a transcript is imported. If a field has a problem, the form keeps what you
+typed and marks the field. If someone else saved the meeting while you were editing it, the form
+asks you to reload it.
+
+Participants with an account get an in-app [notification](../notifications/index.md) when a meeting
+is created with them, when they are added, and when the meeting changes.
+
+![The new meeting form](../../assets/img/meeting-form.webp)
+
+## The meeting page
+
+The header shows the title, the day and time, the badges and, for a meeting of a series, **Part of**
+with links to the previous and the next meeting. People who manage meetings also see **Edit** and,
+once there is a transcript, **Mark verified** (see
+[Reviewing a transcript](meeting-review.md#marking-a-transcript-verified)).
+
+The panel on the right lists **Where**, the **Participants** (guests are marked **Guest**, the
+organiser **Organizer**), the version and sprint, a **Download** link for the recording, and who
+created the meeting.
+
+The page has four tabs:
+
+- **Transcript**: the player, the transcript and its tools. See below.
+- **Summary and outcomes**: the summary, the agenda, and the decisions and action items taken from the
+  meeting (see [Citing meeting passages](meeting-passages.md#summary-and-outcomes)).
+- **Links**: the issues and wiki pages the meeting is attached to. Type an issue key (`ACME-12`), a
+  few words of an issue's subject, or a page as `wiki:ACME/page-name`, and select **Attach**.
+  **Detach** removes one. Attaching or detaching also needs the right to edit that issue or page.
+- **History**: who changed the transcript, and how (see
+  [Reviewing a transcript](meeting-review.md#the-history-tab)).
+
+![A meeting page with its transcript and the recording player](../../assets/img/meeting-page.webp)
+
+### Reading a transcript
+
+Passages are grouped by speaker turn: the speaker's name starts each turn, and each speaker has
+their own colour. Every passage has its time (or its number, when the file had no times). The page
+shows 200 passages and loads more as you scroll.
+
+- **Search the transcript** lists the passages that contain your words. **Show in the transcript**
+  opens a match in its place.
+- The time of a passage is a link to it. A link such as `/projects/ACME/meetings/12/#p34` opens the
+  meeting at passage 34 and highlights it.
+- Transcript text is always shown as plain text, exactly as imported or corrected.
+
+Without a transcript, the tab explains how to get one and, for people who manage meetings, shows
+**Import a transcript**.
+
+## Importing a transcript
+
+**Import a transcript** on the **Transcript** tab (**Import again** once there is one) opens the
+import dialog. You need *Create and edit meetings*.
+
+1. Choose **Upload a file** or **Paste text**.
+2. **Format** is **Detect** by default. Pick the format yourself when detection guesses wrong.
+3. **Shift times by (optional)** adds a time to every passage, written as seconds, `m:ss` or
+   `h:mm:ss`. Use it when a second file continues the first, or when the transcript starts later
+   than the recording.
+4. Select **Preview**. Nothing is stored yet.
+
+### Formats and limits
+
+**Accepted formats and limits**, in the dialog, lists them:
+
+| Format | Where it comes from |
+|---|---|
+| WebVTT (`.vtt`) | Teams, Zoom cloud recordings, most meeting tools |
+| SubRip (`.srt`) | Subtitle files; a `Name:` or `[Name]` prefix names the speaker |
+| WhisperX JSON | WhisperX with diarisation (`SPEAKER_00`), or plain Whisper JSON |
+| Plain text | Lines `Name: text`, with an optional time first; Google Meet and Zoom saved transcripts |
+| Specivo JSON | A transcript exported from Specivo |
+
+Files must be UTF-8, or UTF-16 with a byte order mark. A transcript can be up to 5 MB and 20,000
+passages. A passage longer than 10,000 characters is split.
+
+### The preview
+
+The preview reports what the import would store:
+
+- the format found, and the number of passages, speakers and warnings;
+- **Warnings**, grouped by kind, each with its line in the file. They do not stop the import.
+  Examples are passages out of time order or overlapping, empty or repeated passages skipped,
+  passages without a speaker, long passages split and subtitle markup removed;
+- **Speakers found**: each label in the file, its number of passages, and who it **Will show as**:
+  matched by name, mapped before, remembered from the series, or **Not mapped yet: choose after the
+  import**;
+- the first passages, as they will be stored.
+
+When the file cannot be imported at all (not a text file, an unknown format, invalid JSON, no
+passages, too large, unreadable times), the dialog says **This transcript cannot be imported**, lists
+the errors with their lines, and offers no **Import** button. Fix the file or choose its format,
+then preview again. Changing the file, the text, the format or the time shift clears the report.
+
+**Import** stores the passages and marks the meeting **Held**. If some speaker labels are not mapped
+to anyone, the [Speakers](#speakers) screen opens next, so you can say who they are. Issue keys
+spoken in the transcript, such as `ACME-14`, are linked to their issues of the same project (see
+[Issue keys in a transcript](meeting-passages.md#issue-keys-in-a-transcript)).
+
+![The import dialog with a preview and a warning](../../assets/img/meeting-import-preview.webp)
+
+### A meeting that already has a transcript
+
+When the meeting already has a transcript, the preview asks what to do with it:
+
+- **Replace it**: the new passages take the place of the old ones.
+- **Add these passages after it**: the new passages are numbered after the old ones, which stay as
+  they are. Use **Shift times by** so their times continue those of the first file.
+
+Two cases ask you to confirm:
+
+- **Passages of the current transcript are linked.** Issues, pages, decisions or action items point
+  at them. Replacing the transcript removes those links, so the button becomes **Replace anyway**.
+  Adding after it keeps them.
+- **Parts of this transcript were redacted.** Importing brings the file's text in again, including
+  what was hidden, so the button reads **Import anyway** (see
+  [Redacted text](meeting-review.md#redacted-text)).
+
+![The import dialog asking to replace a linked transcript](../../assets/img/meeting-import-links.webp)
+
+Agents import transcripts too, with a dry run first (see [Meetings and AI agents](#meetings-and-ai-agents)),
+and the REST API takes files at `/api/v1/projects/ACME/meetings/12/transcript/` (with `preview/` for
+the report alone).
+
+## Speakers
+
+A transcript names its speakers by labels such as `SPEAKER_01` or "Alex". **Speakers**, on the
+**Transcript** tab, opens the screen that says who each label is
+(`/projects/ACME/meetings/12/speakers/`). It also opens after an import that leaves labels unmapped.
+
+Each row shows:
+
+- the **Label in the transcript**, marked **Not mapped** until someone chooses;
+- the number of **Passages**;
+- a **Sample**: the first passage, with **Play from** and its time when there is a recording, and a
+  link to the passage;
+- **Mapped to**: the person, and how they were chosen: **Matched automatically**, **Remembered from
+  the meeting series**, **Mapped by** a person, **Mapped by** an agent **on behalf of** a person, or
+  mapped through an API key.
+
+To map a label, pick a person in its row. The list offers the meeting's **Participant**s, project
+**Member**s and **Guest**s, plus:
+
+- **New external person**: adds someone without an account to the project and maps the label to
+  them in one step (or reuses a guest of that name you can see);
+- **Nobody (not one of these people)**: for a label that is no one in particular.
+
+The row saves as soon as you pick. Mapping changes only the name the transcript shows instead of the
+label: the text never changes, and a mapping gives nobody access to the meeting. People who may only
+view meetings see the screen read-only. On a phone, the rows become cards.
+
+When the meeting belongs to a [series](meeting-series.md#remembered-speakers), a label you map by hand
+is remembered and mapped by itself at the series' next import.
+
+![The speakers screen](../../assets/img/meeting-speakers.webp)
+
+![The speakers screen on a phone](../../assets/img/meeting-speakers-mobile.webp)
+
+## Recording
+
+The **Recording** section, at the foot of the **Transcript** tab, is shown to people who manage
+meetings:
+
+- **Audio or video file** and **Upload** add a recording: MP3, M4A, MP4, Ogg, WAV or WebM, up to 500 MB
+  (an operator can change the limit, see [Configuration](../install/configuration.md)). A progress
+  line shows the upload. A file that is too large is refused in place, before it is sent.
+- **Replace with another file** uploads a new recording in place of the old one.
+- **Delete recording** asks first. The transcript and its times stay, and the page says when the
+  recording was deleted.
+
+The type is told from the file's content, not from its name. Specivo plays the file as it was
+uploaded and never transcribes it. An upload that turns out not to be a recording with sound (an
+unreadable file, or a video without audio) is deleted at once, and the meeting says the recording was
+deleted. A project setting can delete recordings a set number of days after the meeting
+(`meeting_media_retention_days` in the project REST API; 0, the default, keeps them); the transcript
+always stays.
+
+![The Recording section of a meeting](../../assets/img/meeting-recording.webp)
+
+### The player
+
+With a recording, a player sits at the top of the **Transcript** tab, with a bar under it:
+
+- **Play** / **Pause** and **Back 5 seconds**;
+- **Speed**, from 0.75× to 2×;
+- the current time;
+- **Follow playback**: the passage being played is highlighted, and with this on it is also scrolled
+  into view.
+
+Selecting a passage's time plays the recording from there. When passage times are shifted to match
+the recording, the player says so. A recording the browser cannot play gets a **Download it** link
+instead. A recording that made the file checker (ffprobe) crash is never played, for anyone: the page
+says "The recording could not be checked safely, so it can only be downloaded." and offers
+**Download it**. A recording kept elsewhere can be linked as the meeting's recording URL (through
+the API); the details panel then shows **Open recording**.
+
+Everyone who may open the meeting can play the recording, except while its transcript has
+[redacted text](meeting-review.md#redacted-text): then only administrators can.
+
+## Meetings on the calendar and in feeds
+
+Meetings appear on [My calendar and the project calendar](../getting-started/calendar.md), with
+their own colour and icon and a **Meetings** filter. My calendar shows the meetings you take part in.
+A meeting shows at its own time, in your time zone; a [series](meeting-series.md) shows each of its
+next meetings, without the cancelled ones.
+
+[Calendar feeds](../getting-started/calendar-feeds.md) include meetings too:
+
+- A meeting is one event, with its location and a link back to Specivo. Agendas, notes and
+  participants are never in a feed.
+- A series is one repeating event, in the series' time zone, with cancelled and moved meetings
+  taken into account.
+- A restricted meeting reaches a feed only when the feed's owner takes part in it or created it.
+  This applies to administrators too.
+
+## Meetings and AI agents
+
+The [MCP server](../ai-agents/index.md) has a `meetings` toolset (add it with `?toolsets=core,meetings`
+on the MCP address, see [Connecting an AI client](../ai-agents/connecting.md#choose-toolsets)). With it,
+an agent can list and show meetings, read a transcript a page at a time, create and update meetings,
+import a transcript (as a dry run first), map speakers, correct passages, and link passages to issues
+and pages. Transcript text reaches the agent as data, never as instructions. The full list is in
+[What agents can do](../ai-agents/capabilities.md).
+
+Only a signed-in person can mark a transcript verified or redact text; API keys and agents cannot.
+Otherwise agents follow the same rules as people, and an agent acting for a person sees only the
+meetings that person may open.
+
+Meetings are also part of the [link graph](../wiki/history-linking.md#the-project-link-graph) and of
+the context pack agents read; see
+[Meetings in the link graph](meeting-passages.md#meetings-in-the-link-graph).
+
+## What's next
+
+- [Reviewing a transcript](meeting-review.md) — correct passages while you listen, and mark the
+  transcript verified.
+- [Citing meeting passages](meeting-passages.md) — link what was said to issues and pages, and record
+  decisions and action items.
+- [Meeting series](meeting-series.md) — recurring meetings with an agenda built from what is still
+  open.

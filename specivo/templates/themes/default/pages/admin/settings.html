@@ -105,6 +105,22 @@
   </form>
 </div>
 
+<section class="card" id="meeting-media" aria-labelledby="meeting-media-title" style="padding: var(--sp-space-lg); margin-bottom: var(--sp-space-xl); max-width: 720px;" data-testid="meeting-media-card">
+  <h2 id="meeting-media-title" style="font-size: var(--sp-font-size-md); font-weight: 600; margin-bottom: var(--sp-space-xs);">{% trans %}Meeting recordings{% endtrans %}</h2>
+  <p style="font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); margin-bottom: var(--sp-space-md);">
+    {% trans %}Uploaded recordings are played as they were uploaded. Uploads that the media worker cannot read as a recording with sound are deleted, and the meeting says why.{% endtrans %}
+  </p>
+  <div class="sp-media-risks" data-testid="meeting-media-risks">
+    {% trans %}Playing uploads as they are means:{% endtrans %}
+    <ul>
+      <li>{% trans %}A crafted file can target bugs in the browser's media decoder on the computer of anyone who plays it.{% endtrans %}</li>
+      <li>{% trans %}Recordings can carry personal metadata, such as a location, a device or an owner's name, and every reader can download it.{% endtrans %}</li>
+      <li>{% trans %}Specivo's file headers stop a file from running as a web page on this site, but they do not protect the decoder.{% endtrans %}</li>
+    </ul>
+    {% trans %}Only let people you trust upload recordings to projects whose readers you cannot vouch for, or convert recordings before you upload them.{% endtrans %}
+  </div>
+</section>
+
 <div class="card" id="authentication" style="padding: var(--sp-space-lg); margin-bottom: var(--sp-space-xl); max-width: 720px;">
   <h2 style="font-size: var(--sp-font-size-md); font-weight: 600; margin-bottom: var(--sp-space-xs);">{% trans %}Authentication{% endtrans %}</h2>
   <p style="font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); margin-bottom: var(--sp-space-md);">

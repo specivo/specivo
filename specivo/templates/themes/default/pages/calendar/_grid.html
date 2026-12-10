@@ -1,0 +1,50 @@
+{#- Macros shared by the month and week grids (specivo.web.calendar_grid lays the items out).
+
+    day_label(day, count, today)   a day's accessible name: its date, "today", and how many items
+    grid_slot(slot)                one lane of one day: a bar part, or an empty lane
+    day_items(cell, show_project)  every item of a day as the agenda lists them
+
+    A bar that covers several days is drawn by each of its cells; the first cell of the bar in its
+    row (slot.head) holds the link with the title, which runs over the next cells
+    (sp-cal-span-N). The other cells repeat the link for the mouse only (aria-hidden, no tab stop)
+    and say "continued" to a screen reader. Links are not boosted: they leave the calendar.
+-#}
+{% from "pages/calendar/_item.html" import calendar_item, kind_icon, kind_label, marker_text with context %}
+
+{% macro day_label(day, count, today) -%}
+{{ day | localdate('yEEEEMMMMd') }}{% if day == today %}, {% trans %}today{% endtrans %}{% endif %}, {% if count %}{% trans count=count %}{{ count }} item{% pluralize %}{{ count }} items{% endtrans %}{% else %}{% trans %}no items{% endtrans %}{% endif %}
+{%- endmacro %}
+
+{% macro slot_flags(item) -%}
+{%- if item.at_risk %}<svg class="sp-cal-bar-flag sp-cal-bar-risk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 3L2 20h20z"/><path d="M12 10v4M12 17v.5"/></svg>{% endif -%}
+{%- for marker in item.markers %}<span class="sp-visually-hidden">, {% if marker.at_risk %}{% trans %}At risk:{% endtrans %} {% endif %}{{ marker_text(marker) }}</span>{% endfor -%}
+{%- endmacro %}
+
+{% macro grid_slot(slot) -%}
+{%- if slot is none -%}
+<li class="sp-cal-slot sp-cal-slot-empty" aria-hidden="true"></li>
+{%- else -%}
+{%- set item = slot.item -%}
+{%- set overdue = item.markers | selectattr('code', 'equalto', 'overdue') | list -%}
+<li class="sp-cal-slot sp-cal-bar sp-cal-kind-{{ item.kind | replace('_', '-') }}{% if not slot.starts %} sp-cal-bar-cont{% endif %}{% if not slot.ends %} sp-cal-bar-on{% endif %}{% if slot.head %} sp-cal-bar-head sp-cal-span-{{ slot.span }}{% endif %}{% if item.closed %} sp-cal-bar-closed{% endif %}{% if overdue %} sp-cal-bar-late{% endif %}" data-testid="cal-bar" data-kind="{{ item.kind }}"{% if item.ref %} data-ref="{{ item.ref }}"{% endif %}{% if slot.head %} data-head{% endif %}>
+  {%- if slot.head -%}
+  <a class="sp-cal-bar-link" href="{{ item.url | prefixed }}" hx-boost="false" title="{{ kind_label(item.kind) }}: {% if item.ref %}{{ item.ref }} {% endif %}{{ item.title }}">
+    {{- kind_icon(item.kind) -}}
+    {%- if not item.all_day %}<time class="sp-cal-bar-time" datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time> {% endif -%}
+    <span class="sp-visually-hidden">{{ kind_label(item.kind) }}: </span>
+    {%- if item.ref %}<span class="sp-cal-bar-ref">{{ item.ref }}</span> {% endif -%}
+    <span class="sp-cal-bar-title">{{ item.title }}</span>{{ slot_flags(item) }}
+  </a>
+  {%- else -%}
+  <a class="sp-cal-bar-link" href="{{ item.url | prefixed }}" hx-boost="false" tabindex="-1" aria-hidden="true"></a>
+  <span class="sp-visually-hidden">{% trans title=item.title %}%(title)s, continued{% endtrans %}</span>
+  {%- endif -%}
+</li>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro day_items(cell, show_project) -%}
+<ul class="sp-cal-list">
+  {% for item in cell.items %}{{ calendar_item(item, show_project) }}{% endfor %}
+</ul>
+{%- endmacro %}

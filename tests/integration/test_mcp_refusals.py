@@ -17,12 +17,14 @@ from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import delete, func, select
 
 from specivo.core.exceptions import ValidationError
-from specivo.mcp import server as mcp_server_module
+from specivo.mcp import app as mcp_app
+from specivo.mcp.app import _get_session_and_user
 from specivo.mcp.auth import mcp_raw_key_var
-from specivo.mcp.server import _get_session_and_user, mcp
+from specivo.mcp.server import mcp
 from specivo.mcp.tools import _log_tool
 from specivo.models.agent_session import AgentSession
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration.test_mcp_transport import mcp_key  # noqa: F401
 
 pytestmark = [
@@ -37,7 +39,7 @@ async def _audit_rows(db_engine, tool: str) -> int:
     async with db_engine.connect() as conn:
         return int(
             await conn.scalar(
-                select(func.count())
+                only_own_audit_rows(select(func.count()))
                 .select_from(SecurityAuditLog)
                 .where(SecurityAuditLog.details["tool"].astext == tool)
             )
@@ -82,7 +84,7 @@ async def test_a_refusal_reaches_the_client_as_a_tool_error(
 ) -> None:
     """Over the protocol a refusal is ``isError``, with the message, and the call leaves nothing behind."""
     raw_key, _user_id, key_id = mcp_key
-    real_authenticate = mcp_server_module.authenticate_mcp_tool
+    real_authenticate = mcp_app.authenticate_mcp_tool
 
     async def authenticate(session: Any) -> Any:
         # The in-memory client has no HTTP layer to stash the key.
@@ -92,7 +94,7 @@ async def test_a_refusal_reaches_the_client_as_a_tool_error(
         finally:
             mcp_raw_key_var.reset(token)
 
-    monkeypatch.setattr(mcp_server_module, "authenticate_mcp_tool", authenticate)
+    monkeypatch.setattr(mcp_app, "authenticate_mcp_tool", authenticate)
 
     async with Client(mcp) as client:
         refused = await client.call_tool("specivo_metadata", {"target_ref": "NOPE-1", "key": "commits", "op": "get"})

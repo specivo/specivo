@@ -49,6 +49,7 @@ from specivo.services.anonymous_access_service import (
 from specivo.services.auth_service import _make_access_token
 from specivo.services.project_service import ProjectService
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
 
@@ -118,7 +119,7 @@ async def _set_raw(db: AsyncSession, value: str | None) -> None:
 
 async def _audit_rows(db: AsyncSession) -> list[SecurityAuditLog]:
     result = await db.execute(
-        select(SecurityAuditLog)
+        only_own_audit_rows(select(SecurityAuditLog))
         .where(SecurityAuditLog.event_type == AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED)
         .order_by(SecurityAuditLog.id)
     )

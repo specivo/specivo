@@ -25,6 +25,7 @@ from specivo.services.ai_usage_service import AiUsageInput, AiUsageService
 from specivo.services.auth_service import _make_access_token
 from specivo.services.security_audit_service import AuditEvent
 from specivo.tasks import ai_usage as ai_usage_tasks
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import AdminUserFactory, UserFactory
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -228,7 +229,7 @@ async def test_task_recomputes_and_audits(
     events = (
         (
             await db_session.execute(
-                select(SecurityAuditLog).where(
+                only_own_audit_rows(select(SecurityAuditLog)).where(
                     SecurityAuditLog.event_type == AuditEvent.AI_USAGE_COSTS_RECOMPUTED.value
                 )
             )

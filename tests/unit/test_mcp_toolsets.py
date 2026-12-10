@@ -18,6 +18,8 @@ from specivo.mcp.toolsets import (
     AI_SPEND,
     CORE,
     DEFAULT_TOOLSETS,
+    KNOWLEDGE,
+    MEETINGS,
     PLANNING,
     RECURRING,
     TOOLSETS,
@@ -53,7 +55,7 @@ def test_every_registered_tool_is_in_exactly_one_toolset() -> None:
 
 
 def test_the_toolsets_are_the_documented_ones() -> None:
-    assert list(TOOLSETS) == [CORE, PLANNING, RECURRING, ADMIN, AI_SPEND]
+    assert list(TOOLSETS) == [CORE, PLANNING, RECURRING, ADMIN, AI_SPEND, MEETINGS, KNOWLEDGE]
     assert DEFAULT_TOOLSETS == {CORE}
 
 
@@ -79,6 +81,8 @@ def test_the_toolsets_are_the_documented_ones() -> None:
         ("specivo_delete_metadata_schema", ADMIN),
         ("specivo_log_ai_usage", AI_SPEND),
         ("specivo_ai_usage_report", AI_SPEND),
+        ("specivo_list_meetings", MEETINGS),
+        ("specivo_import_transcript", MEETINGS),
     ],
 )
 def test_toolset_of(tool: str, toolset: str) -> None:
@@ -242,3 +246,29 @@ def test_the_setup_guide_explains_toolsets() -> None:
     for name in TOOLSETS:
         assert f"**{name}**" in guide
     assert "`specivo_create_sprint`" in guide.split("## Toolsets", 1)[1].split("## Standard workflows", 1)[0]
+
+
+def test_read_only_keeps_the_tools_marked_read_only() -> None:
+    from specivo.mcp.annotations import TOOL_ANNOTATIONS
+    from specivo.mcp.toolsets import read_only, tools_in
+
+    core = tools_in({CORE})
+    kept = read_only(core)
+    assert kept == {t for t in core if TOOL_ANNOTATIONS[t].read_only_hint is True}
+    assert {"specivo_show_issue", "specivo_read_wiki", "specivo_search"} <= kept
+    assert not kept & {"specivo_create_issue", "specivo_update_issue", "specivo_notifications"}
+    # A briefing toolset is a filter over others, not a list kept by hand.
+    briefing = read_only(tools_in({CORE, MEETINGS}))
+    assert {"specivo_read_transcript", "specivo_show_meeting"} <= briefing
+    assert "specivo_create_meeting" not in briefing
+    # A tool with no annotation entry counts as a write.
+    assert read_only(["specivo_not_a_tool"]) == frozenset()
+
+
+def test_every_registered_tool_has_an_explicit_read_only_hint() -> None:
+    missing = [
+        tool.name
+        for tool in mcp._tool_manager.list_tools()
+        if tool.annotations is None or not isinstance(tool.annotations.read_only_hint, bool)
+    ]
+    assert missing == []

@@ -233,6 +233,7 @@ async def test_counts(auth_client: AsyncClient, db_session: AsyncSession, world:
         "comment": 1,
         "status_change": 0,
         "issue_change": 0,
+        "meeting": 0,
         "system": 0,
     }
 

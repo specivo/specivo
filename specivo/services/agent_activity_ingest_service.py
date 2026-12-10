@@ -19,7 +19,9 @@ Authorization
 The account needs what it would need to report the anchor entry's usage now:
 ``require_can_log`` in the anchor's project (``log_ai_usage``, or
 ``log_ai_usage_for_others`` with ``on_behalf_of``; unassigned usage for
-someone else is for administrators). Against login enumeration, an
+someone else is for administrators). An agent working for a person also
+needs what that person would need, and the person must see the anchor's
+issue (``ai_usage_write_guard.ai_usage_log``). Against login enumeration, an
 ``on_behalf_of`` record gets the one ``forbidden`` of the usage ingest when
 the account may not log for others anywhere or is refused in the anchor's
 project, and ``usage_not_found`` both for a login that does not exist and for
@@ -80,6 +82,7 @@ from specivo.models.agent_work_activity import COUNTER_COLUMNS, AgentWorkActivit
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services import ai_usage_write_guard
 from specivo.services.agent_work_session_rebuilds import queue_rebuild
 from specivo.services.ai_usage_ingest_service import contract_error
 from specivo.services.ai_usage_service import ON_BEHALF_REFUSED, AiUsageService
@@ -239,6 +242,8 @@ class AgentActivityIngestService:
         project = await session.get(Project, anchor.project_id) if anchor.project_id is not None else None
         try:
             await _usage.require_can_log(session, actor, target, project, None, request=batch.request)
+            # An agent's person must also still see the anchor's issue (the actor's rule leaves it out).
+            await ai_usage_write_guard.ai_usage_log(session, actor, target, anchor.project_id, anchor.issue_id)
         except AppError:
             if on_behalf:
                 raise _refused() from None
@@ -310,6 +315,9 @@ class AgentActivityIngestService:
 
     async def _target_user(self, session: AsyncSession, batch: _Batch, login: str) -> User:
         """The ``on_behalf_of`` user; refused or "not found" alike for every login (see the module docstring)."""
+        person = await ai_usage_write_guard.ai_usage_person_target(session, batch.actor, login)
+        if person is not None:
+            return person
         if batch.for_others_anywhere is None:
             batch.for_others_anywhere = await _usage.may_log_for_others_anywhere(session, batch.actor)
         if not batch.for_others_anywhere:

@@ -19,7 +19,7 @@ from httpx import ASGITransport, AsyncClient
 from mcp import Client
 
 from specivo.core.exceptions import NotFoundError
-from specivo.mcp import server as mcp_server_module
+from specivo.mcp import app as mcp_app
 from specivo.mcp.server import mcp
 from tests.integration.test_mcp_transport import _INIT_PARAMS, mcp_key  # noqa: F401
 
@@ -168,15 +168,20 @@ async def test_tool_call_records_the_client_from_the_handshake(mcp_key, db_engin
 @pytest.mark.asyncio(loop_scope="function")
 async def test_unexpected_tool_error_does_not_leak_details(monkeypatch: pytest.MonkeyPatch) -> None:
     secret = "password=hunter2 at /srv/specivo/secrets.env"
+    calls = 0
 
     async def boom(_session: Any) -> Any:
+        nonlocal calls
+        calls += 1
         raise RuntimeError(secret)
 
-    monkeypatch.setattr(mcp_server_module, "authenticate_mcp_tool", boom)
+    monkeypatch.setattr(mcp_app, "authenticate_mcp_tool", boom)
 
     async with Client(mcp) as client:
         result = await client.call_tool("specivo_whoami", {})
 
+    # The tool failed in the patched authentication, not somewhere else.
+    assert calls == 1
     assert result.is_error is True
     text = result.content[0].text  # type: ignore[union-attr]
     assert "Internal error while executing tool" in text
@@ -189,7 +194,7 @@ async def test_app_error_message_reaches_client(monkeypatch: pytest.MonkeyPatch)
     async def not_found(_session: Any) -> Any:
         raise NotFoundError("Wiki page 'missing-page' not found")
 
-    monkeypatch.setattr(mcp_server_module, "authenticate_mcp_tool", not_found)
+    monkeypatch.setattr(mcp_app, "authenticate_mcp_tool", not_found)
 
     async with Client(mcp) as client:
         result = await client.call_tool("specivo_whoami", {})

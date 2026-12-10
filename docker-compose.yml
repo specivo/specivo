@@ -76,6 +76,9 @@ services:
       retries: 5
       start_period: 30s
     restart: unless-stopped
+    # uvicorn cancels requests still open 5 s after SIGTERM, their audit rows get 3 s more, then the
+    # app shuts down: give it time before Docker kills it.
+    stop_grace_period: 20s
 
   celery-worker:
     image: ${SPECIVO_IMAGE:-specivo/specivo}:${SPECIVO_VERSION:-latest}
@@ -120,6 +123,57 @@ services:
       SECRET_KEY: "${SECRET_KEY:?SECRET_KEY is not set. Put it in .env (run make configure, or keep the key you already use).}"
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}:/app/data
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Runs only the tasks that parse uploaded media with a native tool (ffprobe;
+  # the `media` queue). A crafted recording may exploit a decoder bug, so this
+  # worker holds as little as possible: no .env, no database URL, no secret
+  # key; the `media` network, which reaches Valkey and nothing else (no
+  # database, no internet); in Valkey an ACL user of its own that may touch only
+  # the `media` queue and `media:*` keys (it cannot read sessions or tokens, nor
+  # queue work for the other workers); the meeting recordings read-only and no
+  # other file of the data directory; a read-only root file system; no
+  # capabilities; CPU, memory and process limits. Each tool run gets its own
+  # time, CPU and memory limits on top (specivo/core/media_tools.py).
+  # One task at a time, in the worker process itself (--pool=solo), which is PID 1:
+  # a taken-over tool can neither kill nor stop it, and everything a tool leaves
+  # behind is handed to it and killed after the run. Celery's time limits do not
+  # apply under solo; each tool run has its own wall-clock limit.
+  # With REDIS_URL pointing at your own server, create the same ACL user there
+  # and set MEDIA_REDIS_URL, and attach this service to a network that reaches
+  # it (an override file). With MEDIA_QUEUE=celery, scale it to 0.
+  celery-media:
+    image: ${SPECIVO_IMAGE:-specivo/specivo}:${SPECIVO_VERSION:-latest}
+    command: >-
+      celery -A specivo.tasks worker --loglevel=info
+      --queues=media
+      --pool=solo
+      --hostname=media@%h
+      --without-gossip --without-mingle --without-heartbeat
+    entrypoint: []
+    environment:
+      REDIS_URL: "${MEDIA_REDIS_URL:-redis://specivo-media:${MEDIA_VALKEY_PASSWORD:?MEDIA_VALKEY_PASSWORD is not set. Put it in .env (run make configure).}@valkey:6379/0}"
+      SPECIVO_MEDIA_WORKER: "1"
+      FFPROBE_PATH: "${FFPROBE_PATH:-}"
+      FFPROBE_TIMEOUT_SECONDS: "${FFPROBE_TIMEOUT_SECONDS:-30}"
+      MEDIA_TOOL_MEMORY_MB: "${MEDIA_TOOL_MEMORY_MB:-1024}"
+    volumes:
+      - ${SPECIVO_DATA_DIR:-./specivo-data}/attachments/meeting-media:/app/data/attachments/meeting-media:ro
+    networks:
+      - media
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${MEDIA_WORKER_MEMORY:-1536m}
+    cpus: ${MEDIA_WORKER_CPUS:-1}
+    pids_limit: 64
     depends_on:
       api:
         condition: service_healthy
@@ -219,9 +273,12 @@ services:
     image: valkey/valkey:9-alpine
     environment:
       VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is not set. Put it in .env (run make configure).}
-    # The password is read from the environment and written to a config file that only the
+      MEDIA_VALKEY_PASSWORD: ${MEDIA_VALKEY_PASSWORD:?MEDIA_VALKEY_PASSWORD is not set. Put it in .env (run make configure).}
+    # The passwords are read from the environment and written to a config file that only the
     # valkey user can read (inside the container, never on a mounted volume), which is the
-    # first argument of the server. It is on no command line: `ps` and /proc/<pid>/cmdline
+    # first argument of the server. MEDIA_VALKEY_PASSWORD is for `specivo-media`, the ACL user
+    # of the isolated celery-media worker: its own queue list and media:* keys only (the rules are
+    # specivo.core.media_tools.media_acl_rules("media")). It is on no command line: `ps` and /proc/<pid>/cmdline
     # show the file name. The entrypoint script is called by hand so it still drops to the
     # unprivileged valkey user. The script stops when no password reaches the file, so the
     # server never starts open.
@@ -232,11 +289,19 @@ services:
         case "$$VALKEY_PASSWORD" in
           ""|*[!A-Za-z0-9._~-]*) echo "VALKEY_PASSWORD must be set and hold only letters, digits and -._~" >&2; exit 1 ;;
         esac
+        case "$$MEDIA_VALKEY_PASSWORD" in
+          ""|*[!A-Za-z0-9._~-]*) echo "MEDIA_VALKEY_PASSWORD must be set and hold only letters, digits and -._~" >&2; exit 1 ;;
+        esac
         umask 077
         printf 'requirepass "%s"\nprotected-mode yes\n' "$$VALKEY_PASSWORD" > /tmp/valkey-auth.conf
+        printf 'user specivo-media on >%s resetkeys ~media ~media:* resetchannels -@all +@connection -@dangerous +brpop +lpush +rpush +llen +get +set +setex +getdel +del +exists +expire\n' "$$MEDIA_VALKEY_PASSWORD" >> /tmp/valkey-auth.conf
         chown valkey:valkey /tmp/valkey-auth.conf
         grep -q '^requirepass "[^"][^"]*"$$' /tmp/valkey-auth.conf || exit 1
         exec docker-entrypoint.sh valkey-server /tmp/valkey-auth.conf --appendonly yes
+    # Also on `media`, the only network of the isolated celery-media worker.
+    networks:
+      - default
+      - media
     volumes:
       - ${SPECIVO_DATA_DIR:-./specivo-data}/valkey:/data
     healthcheck:
@@ -249,6 +314,9 @@ services:
     restart: unless-stopped
 
 networks:
+  # Valkey and the celery-media worker only. Internal: no route out of the host.
+  media:
+    internal: true
   # nginx and the api only. Change SPECIVO_PROXY_SUBNET, SPECIVO_PROXY_IP_RANGE
   # and SPECIVO_NGINX_IP together if the range is taken on your host.
   # Automatic addresses come from ip_range only, so the api, which starts

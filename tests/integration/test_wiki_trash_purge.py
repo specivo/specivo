@@ -202,7 +202,7 @@ async def test_a_subpage_still_in_the_trash_outlives_its_purged_parent(
     child = await _page(db_session, project, actor, "Young Child", parent=parent.slug)
     await _trash(db_session, parent, actor, days_ago=120, cascade=True)
     # The child comes back on its own (still pointing at its trashed parent), then is deleted again.
-    await _svc.restore_page(db_session, child.id, project_id=project.id, cascade=False)
+    await _svc.restore_page(db_session, child.id, project_id=project.id, actor=actor, cascade=False)
     await db_session.commit()
     await _trash(db_session, child, actor, days_ago=5)
     assert (await db_session.scalar(select(WikiPage.parent_id).where(WikiPage.id == child.id))) == parent.id

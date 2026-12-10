@@ -7,31 +7,31 @@
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-space-xl); }
 .form-hint { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-top: var(--sp-space-xs); }
 .form-label { display: block; font-size: var(--sp-font-size-sm); font-weight: 500; color: var(--sp-text-primary); margin-bottom: var(--sp-space-xs); }
-.form-input { width: 100%; min-height: var(--sp-control-height); padding: 6px var(--sp-control-padding-x); line-height: 1.5; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); font-family: var(--sp-font-body); font-size: var(--sp-font-size-base); color: var(--sp-text-primary); outline: none; transition: border-color 0.15s, box-shadow 0.15s; }
-.form-input:focus { border-color: var(--sp-border-focus); box-shadow: 0 0 0 3px rgba(196, 154, 60, 0.2); }
+.form-input { width: 100%; min-height: var(--sp-control-height); padding: 6px var(--sp-control-padding-x); line-height: 1.5; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface); font-family: var(--sp-font-body); font-size: var(--sp-font-size-base); color: var(--sp-text-primary); outline: none; transition: border-color 0.15s, box-shadow 0.15s; }
+.form-input:focus { border-color: var(--sp-border-focus); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
 .form-input::placeholder { color: var(--sp-text-muted); }
 /* A field that failed validation: aria-invalid="true" is the one switch, so
    assistive tech and the red border never disagree. The message under it uses
    .form-error and is linked to the field with aria-describedby. */
 .form-input[aria-invalid="true"] { border-color: var(--sp-danger); }
-.form-input[aria-invalid="true"]:focus { border-color: var(--sp-danger); box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.2); }
-.form-error { display: flex; align-items: center; gap: var(--sp-space-xs); margin-top: var(--sp-space-xs); font-size: var(--sp-font-size-xs); color: var(--sp-danger); }
+.form-input[aria-invalid="true"]:focus { border-color: var(--sp-danger); outline-color: var(--sp-danger-text); box-shadow: none; }
+.form-error { display: flex; align-items: center; gap: var(--sp-space-xs); margin-top: var(--sp-space-xs); font-size: var(--sp-font-size-xs); color: var(--sp-danger-text); }
 .form-error svg { width: 14px; height: 14px; flex-shrink: 0; }
 .form-checkbox { display: flex; align-items: center; gap: var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); cursor: pointer; }
-.form-checkbox input { accent-color: var(--sp-accent); width: 15px; height: 15px; }
+.form-checkbox input { accent-color: var(--sp-accent-strong); width: 15px; height: 15px; }
 .form-link { font-size: var(--sp-font-size-sm); color: var(--sp-text-link); }
-.input-subject { width: 100%; padding: 12px 16px; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); font-family: var(--sp-font-body); font-size: var(--sp-font-size-lg); font-weight: 500; background: var(--sp-bg-input); color: var(--sp-text-primary); outline: none; transition: border-color 0.15s, box-shadow 0.15s; }
-.input-subject:focus { border-color: var(--sp-accent); box-shadow: 0 0 0 3px rgba(196, 154, 60, 0.2); }
+.input-subject { width: 100%; padding: 12px 16px; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); font-family: var(--sp-font-body); font-size: var(--sp-font-size-lg); font-weight: 500; background: var(--sp-bg-input); color: var(--sp-text-primary); outline: none; transition: border-color 0.15s, box-shadow 0.15s; }
+.input-subject:focus { border-color: var(--sp-border-focus); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
 .input-subject::placeholder { color: var(--sp-text-muted); font-weight: 400; }
-.input-description { width: 100%; min-height: 200px; padding: 12px 16px; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); line-height: 1.7; background: var(--sp-bg-input); color: var(--sp-text-primary); outline: none; resize: vertical; transition: border-color 0.15s, box-shadow 0.15s; }
-.input-description:focus { border-color: var(--sp-accent); box-shadow: 0 0 0 3px rgba(196, 154, 60, 0.2); }
+.input-description { width: 100%; min-height: 200px; padding: 12px 16px; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); line-height: 1.7; background: var(--sp-bg-input); color: var(--sp-text-primary); outline: none; resize: vertical; transition: border-color 0.15s, box-shadow 0.15s; }
+.input-description:focus { border-color: var(--sp-border-focus); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
 .input-description::placeholder { color: var(--sp-text-muted); }
 .drop-zone { border: 2px dashed var(--sp-border); border-radius: var(--sp-border-radius); padding: var(--sp-space-xl) var(--sp-space-lg); text-align: center; cursor: pointer; transition: border-color 0.15s, background 0.15s; background: var(--sp-bg-input); }
 .drop-zone:hover, .drop-zone.dragover { border-color: var(--sp-accent); background: var(--sp-accent-subtle); }
 .drop-zone-icon { color: var(--sp-text-muted); margin-bottom: var(--sp-space-sm); }
 .drop-zone-icon svg { width: 32px; height: 32px; }
 .drop-zone-text { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
-.drop-zone-text strong { color: var(--sp-accent); font-weight: 600; }
+.drop-zone-text strong { color: var(--sp-text-accent); font-weight: 600; }
 .drop-zone-hint { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-top: var(--sp-space-xs); }
 .form-actions { display: flex; align-items: center; gap: var(--sp-space-md); margin-top: var(--sp-space-2xl); padding-top: var(--sp-space-xl); border-top: 1px solid var(--sp-border); }
 .form-actions .cancel-link { margin-left: auto; font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); }
@@ -47,7 +47,7 @@
 .sp-similar-issues-row:first-child { border-top: none; }
 .sp-similar-issues-link { flex: 1 1 16rem; min-width: 0; color: var(--sp-text-primary); text-decoration: none; overflow-wrap: anywhere; }
 .sp-similar-issues-link:hover .sp-similar-issues-subject { text-decoration: underline; }
-.sp-similar-issues-link:focus-visible, .sp-similar-issues-mark:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.sp-similar-issues-link:focus-visible, .sp-similar-issues-mark:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 .sp-similar-issues-key { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); color: var(--sp-text-link); margin-right: var(--sp-space-xs); white-space: nowrap; }
 .sp-similar-issues-status { font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); padding: 0 var(--sp-space-xs); white-space: nowrap; }
 .sp-similar-issues-status-closed { color: var(--sp-status-closed); border-style: dashed; }

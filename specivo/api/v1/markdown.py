@@ -23,8 +23,9 @@ from specivo.services.attachment_service import AttachmentService
 from specivo.services.issue_service import IssueService
 from specivo.services.markdown_budget import MAX_MARKDOWN_CHARS
 from specivo.services.markdown_service import render_wiki_markdown
-from specivo.services.permission_service import Permission, check_permission
+from specivo.services.permission_service import Permission, check_module_permission
 from specivo.services.project_service import ProjectService
+from specivo.services.wiki_link_keys import resolve_wiki_link_keys
 
 _attachment_svc = AttachmentService()
 _issue_svc = IssueService()
@@ -68,12 +69,14 @@ async def preview_markdown(
         )
 
     known_issue_refs = await _issue_svc.resolve_known_issue_refs(db, current_user, data.text)
+    wiki_link_keys = await resolve_wiki_link_keys(db, current_user, data.text)
     project_key, attachment_map = await _preview_attachment_context(db, data, current_user)
     html = render_wiki_markdown(
         data.text,
         project_key,
         attachment_map,
         known_issue_refs=known_issue_refs,
+        wiki_link_keys=wiki_link_keys,
     )
     return MarkdownPreviewResponse(html=str(html))
 
@@ -98,7 +101,7 @@ async def _preview_attachment_context(
             project = await _project_svc.get_by_key(db, data.project_key)
         except NotFoundError:
             return "", {}
-        if not await check_permission(user, project.id, Permission.VIEW_WIKI, db):
+        if not await check_module_permission(db, user, project.id, Permission.VIEW_WIKI):
             return "", {}
         return project.key, await _attachment_svc.build_project_attachment_map(db, project, user)
 

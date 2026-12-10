@@ -289,22 +289,33 @@ class AgentWorksFor(BaseModel):
 @router.put(
     "/admin/users/{user_id}/works-for/",
     response_model=UserOut,
-    summary="Set the person a service account works for (admin only)",
+    summary="Set the person a service account works for (admin signed in only)",
     responses={
+        403: {"description": "Called with an API key (api_key_not_allowed)"},
         404: {"description": "No such user"},
-        422: {"description": "Not a service account, or the owner is not an active person"},
+        422: {
+            "description": (
+                "Not a service account, the owner is not an active person, "
+                "or an administrator agent for a non-admin (works_for_admin_agent)"
+            )
+        },
     },
 )
 async def set_works_for(
     user_id: int,
     body: AgentWorksFor,
     request: Request,
-    admin: Annotated[User, Depends(require_admin_api)],
+    admin: Annotated[User, Depends(require_admin_session_api)],
     db: AsyncSession = DB_SESSION,
 ) -> UserOut:
     """The AI usage the agent reports is billed through that person's billing accounts and plans.
 
-    Its entries are resolved again at once; the change is audited.
+    Its entries are resolved again at once; the change is audited. Needs an
+    administrator signed in: an API key, whoever it belongs to, gets 403
+    ``api_key_not_allowed``. The person decides what an administrator agent
+    may do (``acting_principal.admin_held_back``), so an agent that could
+    clear its own link, or another agent's, would keep its admin rights after
+    its person lost theirs.
     """
     from specivo.services.agent_owner_service import AgentOwnerService
 

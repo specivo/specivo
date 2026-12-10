@@ -39,6 +39,7 @@ from specivo.services.ai_model_price_service import AiModelPriceService, PriceIn
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -205,7 +206,9 @@ def error(resp: Response) -> dict[str, Any]:
 
 
 async def _events(db: AsyncSession, event: AuditEvent) -> list[SecurityAuditLog]:
-    rows = await db.execute(select(SecurityAuditLog).where(SecurityAuditLog.event_type == event.value))
+    rows = await db.execute(
+        only_own_audit_rows(select(SecurityAuditLog)).where(SecurityAuditLog.event_type == event.value)
+    )
     return list(rows.scalars().all())
 
 

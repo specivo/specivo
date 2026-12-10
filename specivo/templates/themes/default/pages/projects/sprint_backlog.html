@@ -102,11 +102,11 @@
     </div>
     <div class="sprint-meta-item">
       <span class="sprint-meta-label">{% trans %}Completed{% endtrans %}</span>
-      <span class="sprint-meta-value" style="color:var(--sp-success)">{% trans completed=completed_count, total=total_count %}%(completed)s of %(total)s{% endtrans %}</span>
+      <span class="sprint-meta-value" style="color: var(--sp-success-text)">{% trans completed=completed_count, total=total_count %}%(completed)s of %(total)s{% endtrans %}</span>
     </div>
     <div class="sprint-meta-item">
       <span class="sprint-meta-label">{% trans %}Days left{% endtrans %}</span>
-      <span class="sprint-meta-value" {% if days_left <= 5 %}style="color:var(--sp-warning)"{% endif %}>
+      <span class="sprint-meta-value" {% if days_left <= 5 %}style="color: var(--sp-warning-text)"{% endif %}>
         {% if active_sprint.end_date %}{% trans count=days_left %}%(count)s day{% pluralize %}%(count)s days{% endtrans %}{% else %}{% trans %}No end date{% endtrans %}{% endif %}
       </span>
     </div>
@@ -250,7 +250,7 @@
         <div class="assignee-dropdown" :class="{ 'open': open }">
           <input type="text" class="assignee-search" placeholder="{{ _('Search members...') }}" x-model="search" @click.stop>
           <div class="assignee-list">
-            {% for m in members %}
+            {% for m in members if m.is_active is not false %}
             <div class="assignee-option"
                  x-show="matchesSearch('{{ m.login }}')"
                  hx-patch="{{ base }}/api/v1/issues/{{ issue.display_key }}/"

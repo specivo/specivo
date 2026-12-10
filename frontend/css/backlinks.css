@@ -38,6 +38,18 @@
 .sp-backlinks-status { font-size: var(--sp-font-size-xs); }
 .sp-backlinks-label { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); font-style: italic; overflow-wrap: anywhere; }
 .sp-backlinks-project { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-left: auto; }
+/* Where a link came from ("written in the text", "LLM, not confirmed"), and Confirm / Reject on a concept. */
+.sp-backlinks-origin { flex-basis: 100%; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); overflow-wrap: anywhere; }
+.sp-backlinks-review { display: flex; gap: var(--sp-space-xs); margin: 0; }
+.sp-backlinks-score { color: var(--sp-text-secondary); }
+[data-sp-swap-focus]:focus { outline: var(--sp-focus-ring); outline-offset: 2px; }
+/* Typed links (documents, implements, ...) both ways, and the "Add link" form under them. */
+.sp-typed-links { margin-bottom: var(--sp-space-md); }
+.sp-typed-link-type { font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-muted); white-space: nowrap; }
+.sp-typed-link-form { margin-top: var(--sp-space-sm); }
+.sp-typed-link-target { flex: 1 1 16rem; min-width: 0; }
+.sp-typed-link-target .sp-filter-combo,
+.sp-typed-link-target .sp-filter-combo-input { width: 100%; }
 .sp-backlinks-empty,
 .sp-backlinks-more { padding: var(--sp-space-md); color: var(--sp-text-muted); font-size: var(--sp-font-size-sm); text-align: center; }
 
@@ -112,7 +124,7 @@
   white-space: nowrap;
 }
 .sp-suggestions-row--issue .sp-suggestions-kind { background: var(--sp-info-subtle); color: var(--sp-info); }
-.sp-suggestions-row--wiki_page .sp-suggestions-kind { background: var(--sp-success-subtle); color: var(--sp-success); }
+.sp-suggestions-row--wiki_page .sp-suggestions-kind { background: var(--sp-success-subtle); color: var(--sp-success-text); }
 .sp-suggestions-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-space-xs) var(--sp-space-md); }
 .sp-suggestions-preview {
   margin: 0;
@@ -126,7 +138,7 @@
 }
 .sp-suggestions-score { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-left: auto; }
 .sp-suggestions-message { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
-.sp-suggestions-error { color: var(--sp-danger); }
+.sp-suggestions-error { color: var(--sp-danger-text); }
 @media (max-width: 768px) {
   .sp-suggestions-row { padding: var(--sp-space-sm); }
   .sp-suggestions-score { margin-left: 0; }

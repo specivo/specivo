@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
+from specivo.models.member import Member
 from specivo.models.project import EnabledModule, Project
 from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
@@ -32,6 +33,7 @@ from specivo.services.journal_service import JournalService
 from specivo.services.relation_service import RelationService
 from specivo.services.sprint_service import SprintService
 from specivo.services.webhook_events import suppress_webhook_events
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.lookups import DoneStatusFactory, PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -74,6 +76,14 @@ async def w(db_session: AsyncSession) -> World:
     db.add_all([tracker, priority, project, other, actor, author, assignee])
     await db.flush()
     db.add_all([EnabledModule(project_id=p.id, name="issue_tracking") for p in (project, other)])
+    # Issues are assigned only to members: the assignee in both projects, the actor where it reassigns.
+    db.add_all(
+        [
+            Member(user_id=assignee.id, project_id=project.id),
+            Member(user_id=assignee.id, project_id=other.id),
+            Member(user_id=actor.id, project_id=project.id),
+        ]
+    )
     await db.commit()
     return World(project, other, tracker.id, new, doing, done, actor, author, assignee)
 
@@ -128,7 +138,7 @@ class TestCreated:
             "actor_id": w.author.id,
         }
         assert event.audience == Audience(
-            project_id=w.project.id, is_private=False, user_ids=(w.author.id, w.assignee.id)
+            project_id=w.project.id, is_private=False, user_ids=(w.assignee.id,), authored_by=(w.author.id, None)
         )
         assert event.audience.was_user_ids is None and event.audience.was_private is None
         assert [c.kind for c in hook_calls] == ["created"]
@@ -168,7 +178,8 @@ class TestUpdated:
         assert isinstance(event.payload["journal_id"], int)
         assert event.audience is not None
         assert event.audience.was_private is False
-        assert event.audience.was_user_ids == (w.author.id,)
+        assert event.audience.was_user_ids == ()
+        assert event.audience.was_authored_by == (w.author.id, None)
 
         (call,) = hook_calls
         assert call.kind == "updated"
@@ -231,7 +242,8 @@ class TestDeleted:
         event = _only(realtime_recorder.flush(), MessageType.ISSUE_DELETED)
         assert event.topics == (project_topic(w.project.id), issue_topic(issue_id))
         assert event.payload == {"issue_id": issue_id, "issue_ref": ref, "actor_id": w.actor.id}
-        assert event.audience is not None and event.audience.user_ids == tuple(sorted((w.author.id, w.assignee.id)))
+        assert event.audience is not None and event.audience.user_ids == (w.assignee.id,)
+        assert event.audience.authored_by == (w.author.id, None)
 
 
 class TestMoved:
@@ -319,26 +331,15 @@ class TestHistoryEntries:
 
 class TestQueryCost:
     async def _complete_counting(self, db: AsyncSession, w: World, name: str, issues: int) -> list[str]:
-        from sqlalchemy import event as sa_event
-
         sprint = await _sprints.create(db, w.project, SprintCreate(name=name))
         for _ in range(issues):
             await _issue(db, w, sprint_id=sprint.id)
         await _sprints.start_sprint(db, sprint, w.actor)
         await db.commit()
 
-        statements: list[str] = []
-
-        def count(conn, cursor, statement, parameters, context, executemany):
-            statements.append(statement)
-
-        engine = (await db.connection()).sync_connection.engine
-        sa_event.listen(engine, "before_cursor_execute", count)
-        try:
+        with recorded_statements(db) as statements:
             await _sprints.complete_sprint(db, sprint, w.actor)
             await db.commit()
-        finally:
-            sa_event.remove(engine, "before_cursor_execute", count)
         return statements
 
     async def test_sprint_completion_reads_no_journal_details(self, db_session, w, realtime_recorder):
@@ -378,8 +379,10 @@ class TestAudiences:
             project_id=w.project.id,
             is_private=False,
             was_private=False,
-            user_ids=(w.author.id,),
-            was_user_ids=(w.author.id,),
+            user_ids=(),
+            was_user_ids=(),
+            authored_by=(w.author.id, None),
+            was_authored_by=(w.author.id, None),
         )
 
     async def test_private_issue(self, db_session, w, realtime_recorder):
@@ -389,7 +392,7 @@ class TestAudiences:
         audience = _only(realtime_recorder.flush(), MessageType.ISSUE_UPDATED).audience
         assert audience is not None
         assert audience.is_private is True and audience.was_private is True
-        assert set(audience.user_ids) == {w.actor.id, w.assignee.id}
+        assert audience.user_ids == (w.assignee.id,) and audience.authored_by == (w.actor.id, None)
 
     async def test_issue_that_becomes_private(self, db_session, w, realtime_recorder):
         issue = await _issue(db_session, w)
@@ -406,8 +409,8 @@ class TestAudiences:
         await _update(db_session, issue, w.actor, assigned_to_id=w.actor.id)
         audience = _only(realtime_recorder.flush(), MessageType.ISSUE_UPDATED).audience
         assert audience is not None
-        assert set(audience.user_ids) == {w.author.id, w.actor.id}
-        assert set(audience.was_user_ids or ()) == {w.author.id, w.assignee.id}
+        assert audience.user_ids == (w.actor.id,) and audience.was_user_ids == (w.assignee.id,)
+        assert audience.authored_by == audience.was_authored_by == (w.author.id, None)
 
     async def test_private_note(self, db_session, w, realtime_recorder):
         issue = await _issue(db_session, w)
@@ -431,7 +434,8 @@ class TestAudiences:
         old, new = (e.audience for e in realtime_recorder.flush())
         assert old is not None and new is not None
         assert (old.project_id, new.project_id) == (w.project.id, w.other_project.id)
-        assert set(old.user_ids) == set(new.user_ids) == {w.author.id, w.assignee.id}
+        assert old.user_ids == new.user_ids == (w.assignee.id,)
+        assert old.authored_by == new.authored_by == (w.author.id, None)
 
 
 # ---------------------------------------------------------------------------

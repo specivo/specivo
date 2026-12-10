@@ -25,6 +25,7 @@
 // property and method names, so it works with the Alpine CSP build. The
 // client holds no issue text: every sentence comes from the server.
 
+import {plural} from '../lib/plural';
 import { readI18n } from './header-timer';
 import { normaliseTopic } from '../lib/realtime';
 
@@ -84,22 +85,6 @@ export function isRelevant(event, ctx) {
     if (!ctx.sprintId) return true;
     // The sprint board: the issue is on it now, or enters or leaves it with this change.
     return ctx.hasCard(p.issue_id) || touchesSprint(event, ctx.sprintId);
-}
-
-/**
- * The pattern for *count* from *forms* (CLDR plural category -> text with
- * "%(num)s", rendered by the server in the page's language), filled in.
- */
-export function plural(count, forms, lang) {
-    forms = forms || {};
-    var category;
-    try {
-        category = new Intl.PluralRules(lang || undefined).select(count);
-    } catch (_e) {
-        category = count === 1 ? 'one' : 'other';
-    }
-    var pattern = forms[category] || forms.other || '';
-    return String(pattern).replace('%(num)s', String(count));
 }
 
 /** The live region's text: up to three sentences, then "and N more". */

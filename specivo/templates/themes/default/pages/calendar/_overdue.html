@@ -1,0 +1,28 @@
+{#- Above every view: the "not every item is shown" banner and the Overdue group (open issues due
+    before the period). In the agenda the group is open; above the grids it is folded into a
+    <details>, so the month keeps its place on the screen.
+-#}
+{% from "pages/calendar/_item.html" import calendar_item with context %}
+{% set show_project = project is none %}
+
+{% if result.truncated %}
+<div class="sp-cal-banner" role="status" data-testid="cal-truncated">
+  {% trans %}This period has more items than one page shows. Untick some kinds or go to a shorter period to see them all.{% endtrans %}
+</div>
+{% endif %}
+
+{% if result.overdue %}
+{% if state.view != 'agenda' %}<details class="sp-cal-overdue-fold" data-testid="cal-overdue-fold"><summary class="sp-cal-overdue-sum">{% trans %}Overdue{% endtrans %} <span class="sp-cal-count">{% set n_overdue = result.overdue | length %}{% trans count=n_overdue %}{{ count }} open issue{% pluralize %}{{ count }} open issues{% endtrans %}</span></summary>{% endif %}
+<section class="sp-cal-overdue" aria-labelledby="sp-cal-overdue-h" data-testid="cal-overdue">
+  <h3 class="sp-cal-overdue-h{% if state.view != 'agenda' %} sp-visually-hidden{% endif %}" id="sp-cal-overdue-h">{% trans %}Overdue{% endtrans %}
+    <span class="sp-cal-count">{% set n_overdue = result.overdue | length %}{% trans count=n_overdue %}{{ count }} open issue{% pluralize %}{{ count }} open issues{% endtrans %}</span></h3>
+  <ul class="sp-cal-list">
+    {% for item in result.overdue %}{{ calendar_item(item, show_project, overdue_group=true) }}{% endfor %}
+  </ul>
+  {% if result.overdue_truncated %}
+  <p class="sp-cal-note">{% trans count=n_overdue %}Showing the {{ count }} oldest overdue issues.{% endtrans %}</p>
+  {% endif %}
+</section>
+{% if state.view != 'agenda' %}</details>{% endif %}
+{% endif %}
+

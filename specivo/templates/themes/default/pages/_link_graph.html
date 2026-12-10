@@ -8,10 +8,12 @@
    - scope: "item" (an issue or a page: two hops) or "project" (no root, one hop from the most linked items).
    - opened: true when the graph is drawn on load (the project page); otherwise the tab or block that holds
      it sets data-sp-graph-open when it is first opened (modules/link-graph-loader.js), which loads the bundle.
+   - dates: show the From / To / As of date inputs (the project page); the script sends them as since, until
+     and as_of, which the server reads in the reader's time zone.
 
    Every text the script shows is rendered here, translated, in data-msg-* attributes or <template>s: the
    script never builds HTML from strings, and node titles only ever reach the page as text. #}
-{% macro link_graph(endpoint, scope="item", testid="link-graph", opened=false) %}
+{% macro link_graph(endpoint, scope="item", testid="link-graph", opened=false, dates=false) %}
 {% set kinds = [
   ("wiki_link", _("Wiki links"), true),
   ("mention", _("Mentions"), true),
@@ -19,6 +21,8 @@
   ("parent,child", _("Parent and children"), true),
   ("attachment_link", _("Links to files"), true),
   ("typed_link", _("Accepted suggestions"), true),
+  ("decision_link,decided_in,supersedes", _("Decisions"), true),
+  ("discussed_in,held_for", _("Meetings"), true),
   ("attachment", _("Attachments"), true),
   ("commit", _("Commits"), true),
   ("pull_request", _("Pull requests"), true),
@@ -42,6 +46,8 @@
   "sprint": _("Sprint"),
   "user": _("Assignee"),
   "concept": _("Concept"),
+  "decision": _("Decision"),
+  "meeting": _("Meeting"),
   "broken": _("Missing target"),
 } %}
 {% set kind_labels = {
@@ -63,6 +69,29 @@
   "typed_link": _("accepted suggestion"),
   "similar": _("suggested: similar content"),
   "mentions": _("mentions concept"),
+  "decision_link": _("decision link"),
+  "decided_in": _("decided in"),
+  "supersedes": _("supersedes"),
+  "discussed_in": _("discussed in"),
+  "held_for": _("meeting for"),
+  "spoke_in": _("spoke in"),
+} %}
+{% set origin_labels = {
+  "person": _("added by a person"),
+  "agent": _("added by an agent"),
+  "text": _("written in the text"),
+  "rule": _("by a rule"),
+  "similarity": _("suggested by similarity"),
+  "llm": _("LLM"),
+  "import": _("imported"),
+  "unknown": _("origin unknown"),
+} %}
+{% set confirmation_labels = {
+  "confirmed": _("confirmed by a person"),
+  "agent_confirmed": _("accepted by an agent"),
+  "confirmed_channel_unknown": _("accepted"),
+  "unconfirmed": _("not confirmed"),
+  "rejected": _("rejected"),
 } %}
 <div class="sp-graph"
      data-sp-link-graph
@@ -74,8 +103,17 @@
      {% if opened %}data-sp-graph-open{% endif %}
      data-type-labels='{{ type_labels | tojson }}'
      data-kind-labels='{{ kind_labels | tojson }}'
+     data-origin-labels='{{ origin_labels | tojson }}'
+     data-confirmation-labels='{{ confirmation_labels | tojson }}'
+     data-msg-by="{{ _('by %(name)s') }}"
+     data-msg-agent="{{ _('agent: %(name)s') }}"
+     data-msg-on-behalf-of="{{ _('on behalf of %(name)s') }}"
+     data-msg-on-behalf-unknown="{{ _('on behalf of: unknown') }}"
+     data-msg-autonomous="{{ _('autonomous') }}"
+     data-msg-confirmed-by="{{ _('confirmed by %(name)s') }}"
      data-msg-loading="{{ _('Loading the graph…') }}"
      data-msg-error="{{ _('The graph could not be loaded.') }}"
+     data-msg-dates="{{ _('Check the dates: From must not be after To.') }}"
      data-msg-empty="{{ _('No links to show. Links appear here when issues, wiki pages and comments link to each other, or when issues are related.') if scope == 'project' else _('No links to show with these filters.') }}"
      data-msg-truncated="{{ _('Not every link is shown: the graph stops at %(count)s items.') }}"
      data-msg-cap="{{ _('The graph is full: open an item to explore from there.') }}"
@@ -96,6 +134,15 @@
       {% endfor %}
     </fieldset>
     <label class="sp-graph-check sp-graph-suggest"><input type="checkbox" data-graph-suggestions data-testid="{{ testid }}-suggestions"> {% trans %}Show suggestions{% endtrans %}</label>
+    {% if dates %}
+    <fieldset class="sp-graph-dates" data-testid="{{ testid }}-dates" aria-describedby="{{ testid }}-dates-hint">
+      <legend class="sp-graph-controls-label">{% trans %}Time{% endtrans %}</legend>
+      <label class="sp-graph-date"><span>{% trans %}From{% endtrans %}</span><input type="date" class="form-control form-control-sm" name="since" data-graph-date data-testid="{{ testid }}-since"></label>
+      <label class="sp-graph-date"><span>{% trans %}To{% endtrans %}</span><input type="date" class="form-control form-control-sm" name="until" data-graph-date data-testid="{{ testid }}-until"></label>
+      <label class="sp-graph-date"><span>{% trans %}As of{% endtrans %}</span><input type="date" class="form-control form-control-sm" name="as_of" data-graph-date data-testid="{{ testid }}-as-of"></label>
+      <p class="sp-graph-dates-hint" id="{{ testid }}-dates-hint">{% trans %}From and To show the links made in that period. As of shows the graph as it was at the start of that day, with the statuses of that day; links removed since are not shown.{% endtrans %}</p>
+    </fieldset>
+    {% endif %}
   </div>
 
   <p class="sp-graph-status" data-graph-status role="status" aria-live="polite">{% trans %}Loading the graph…{% endtrans %}</p>
@@ -116,7 +163,7 @@
   </div>
 
   <ul class="sp-graph-legend" aria-label="{{ _('Legend') }}">
-    {% for type, label in [("issue", _("Issue")), ("wiki_page", _("Wiki page")), ("development", _("Commit or pull request")), ("attachment", _("Attachment")), ("hub", _("Tag, component, version, sprint or assignee")), ("broken", _("Missing target"))] %}
+    {% for type, label in [("issue", _("Issue")), ("wiki_page", _("Wiki page")), ("development", _("Commit or pull request")), ("attachment", _("Attachment")), ("decision", _("Decision")), ("meeting", _("Meeting")), ("hub", _("Tag, component, version, sprint or assignee")), ("broken", _("Missing target"))] %}
     <li><span class="sp-graph-swatch sp-graph-swatch--{{ type }}" aria-hidden="true"></span>{{ label }}</li>
     {% endfor %}
     <li><span class="sp-graph-swatch sp-graph-swatch--suggested" aria-hidden="true"></span>{% trans %}Suggested link{% endtrans %}</li>

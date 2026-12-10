@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -20,7 +20,7 @@ class ExternalSystem(Base, TimestampMixin):
     system_type: Mapped[str] = mapped_column(String(30), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     config: Mapped[dict] = mapped_column(JSONB, nullable=False)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
 
 
 class IssuedCredential(Base, TimestampMixin):
@@ -43,6 +43,17 @@ class CredentialAuditLog(Base):
     """Immutable audit trail for credential operations."""
 
     __tablename__ = "credential_audit_logs"
+
+    __table_args__ = (
+        # Deleting a credential, a system or an agent user looks rows up by these.
+        Index(
+            "ix_credential_audit_logs_credential_id",
+            "credential_id",
+            postgresql_where=text("credential_id IS NOT NULL"),
+        ),
+        Index("ix_credential_audit_logs_system_id", "system_id"),
+        Index("ix_credential_audit_logs_agent_user_id", "agent_user_id"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     credential_id: Mapped[int | None] = mapped_column(

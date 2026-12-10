@@ -14,6 +14,9 @@ export function projectGeneralSettings(initial) {
             availableParents: initial.availableParents || [],
             similarIssues: initial.similarIssues !== false,
             graphMetadataKeys: (initial.graphMetadataKeys || []).join(', '),
+            agentConfirm: initial.agentConfirm === true,
+            // Values the form has no box for (meeting_speaker) stay in the list and are saved back.
+            peopleEdges: Array.isArray(initial.peopleEdges) ? initial.peopleEdges.slice() : [],
             reportingCurrency: initial.reportingCurrency || '',
             payerDefault: initial.payerDefault || 'none',
             saving: false,
@@ -31,6 +34,8 @@ export function projectGeneralSettings(initial) {
                         graph_metadata_keys: this.graphMetadataKeys.split(',')
                             .map(function (k) { return k.trim(); })
                             .filter(function (k) { return k.length > 0; }),
+                        ai_agent_confirm: this.agentConfirm,
+                        graph_people_edges: this.peopleEdges,
                         reporting_currency_code: this.reportingCurrency || null,
                         ai_usage_payer_default: this.payerDefault || 'none'
                     };

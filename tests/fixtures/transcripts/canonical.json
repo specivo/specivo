@@ -1,0 +1,9 @@
+{
+  "format": "specivo_json",
+  "version": 1,
+  "passages": [
+    {"speaker": "Alex Kim", "start_ms": 5000, "end_ms": 8500, "text": "We ship on Friday."},
+    {"speaker": "สมชาย ใจดี", "start_ms": 9000, "end_ms": null, "text": "สวัสดีครับ ทุกคน"},
+    {"speaker": null, "start_ms": null, "end_ms": null, "text": "<script>alert(1)</script> is data"}
+  ]
+}

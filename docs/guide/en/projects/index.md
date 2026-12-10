@@ -34,6 +34,16 @@ re-keyed, so `OLD-12` becomes `ACME-12`. Old references keep working and lead to
 new key: links to `/issue/OLD-12/`, `OLD-12` written in descriptions and comments, and `OLD-12` in
 commit messages. The old key stays reserved for this project, so no other project can take it.
 
+### Modules
+
+The **Modules** tab of the project settings switches the project's areas on and off, such as the
+wiki. Switching a module off hides its content from everyone, administrators included, wherever it
+would show. For the wiki that means its pages, their attachments, snippets and counts leave
+[search](../issues/finding.md) (keyword, semantic and the `specivo_search` MCP tool), the
+dashboard, the project list, the link graph and the unresolved-links report, and the wiki pages
+answer *Permission denied*. Nothing is deleted: switch the module back on and the pages show again
+at once, with no reindexing. The **meetings** module works the same way for [meetings](meetings.md).
+
 ## Member roles
 
 People join a project with a **role** that decides what they can do there. Specivo ships with four:
@@ -135,6 +145,31 @@ The **General** tab also has **Metadata keys in the link graph**, a comma-separa
 node in the project's link graph, so an AI agent can list everything in one component (see
 [Navigating the link graph](../ai-agents/capabilities.md#navigating-the-link-graph)). You can list
 up to 10 keys; leave the field empty for none. Only people who can manage the project see it.
+
+### People in the link graph
+
+By default the only person in the link graph is an issue's assignee. **People in the link graph**,
+also on the **General** tab, adds more, one box each, all off by default:
+
+- **Issue authors**: the person who created an issue;
+- **People who commented on an issue**;
+- **Wiki page editors**: everyone who saved a version of a page;
+- **People who logged time on an issue**.
+
+Each box you tick connects people to the issues and pages they worked on, with the number of
+comments, versions or time entries. AI agents can then list what a person worked on and ask who
+knows about an issue, a page or a topic (see
+[Who knows about it](../ai-agents/capabilities.md#who-knows-about-it)). People only ever see what
+they could open anyway: a private note counts only for those who may read it, time entries only for
+those who may view them, and signed-out visitors see no people at all.
+
+Only a person who can manage the project can switch a box on; an API key may only switch boxes
+off. Every change is recorded in the security audit log.
+
+A fifth kind, **meeting speakers** (`meeting_speaker`), connects the people who spoke in a meeting's
+transcript to the meeting. It has no box on this tab yet: set it through the REST API, in the
+project's `graph_people_edges` (see
+[Meetings in the link graph](meeting-passages.md#meetings-in-the-link-graph)).
 
 ### Concept extraction (AI)
 

@@ -20,8 +20,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import MAX_HIERARCHY_DEPTH
 from specivo.core.exceptions import NotFoundError, ValidationError
-from specivo.mcp import server
+from specivo.mcp import app as mcp_app
 from specivo.mcp.auth import mcp_raw_key_var
+from specivo.mcp.register.issues import (
+    specivo_create_issue,
+    specivo_list_issues,
+    specivo_show_issue,
+    specivo_update_issue,
+)
 from specivo.mcp.tools import _create_issue, _list_issues, _show_issue, _update_issue
 from specivo.models.issue import Issue
 from specivo.models.member import Member, MemberRole
@@ -361,7 +367,7 @@ def use_test_session(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) 
     async def _session():
         yield db_session
 
-    monkeypatch.setattr(server, "get_session_factory", lambda: _session)
+    monkeypatch.setattr(mcp_app, "get_session_factory", lambda: _session)
     token = mcp_raw_key_var.set(None)
     yield
     mcp_raw_key_var.reset(token)
@@ -379,13 +385,11 @@ async def test_a_parent_outside_the_key_limit_reads_as_unknown(
     for ref in (b_ref, missing):
         expected = f"^parent issue '{ref}' not found$"
         with pytest.raises(ToolError, match=expected):
-            await server.specivo_create_issue(
-                project_key=a_key, tracker_id=w.tracker_id, subject="KMP child", parent_ref=ref
-            )
+            await specivo_create_issue(project_key=a_key, tracker_id=w.tracker_id, subject="KMP child", parent_ref=ref)
         with pytest.raises(ToolError, match=expected):
-            await server.specivo_update_issue(issue_ref=a_ref, parent_ref=ref)
+            await specivo_update_issue(issue_ref=a_ref, parent_ref=ref)
         with pytest.raises(ToolError, match=expected):
-            await server.specivo_list_issues(project_key=a_key, parent_ref=ref)
+            await specivo_list_issues(project_key=a_key, parent_ref=ref)
     assert await db_session.scalar(select(func.count()).where(Issue.subject == "KMP child")) == 0
 
 
@@ -400,11 +404,9 @@ async def test_a_parent_in_another_project_reads_as_unknown(
 
     expected = f"^parent issue '{b_ref}' not found$"
     with pytest.raises(ToolError, match=expected):
-        await server.specivo_create_issue(
-            project_key=a_key, tracker_id=w.tracker_id, subject="KMX child", parent_ref=b_ref
-        )
+        await specivo_create_issue(project_key=a_key, tracker_id=w.tracker_id, subject="KMX child", parent_ref=b_ref)
     with pytest.raises(ToolError, match=expected):
-        await server.specivo_update_issue(issue_ref=a_ref, parent_ref=b_ref)
+        await specivo_update_issue(issue_ref=a_ref, parent_ref=b_ref)
     assert await db_session.scalar(select(func.count()).where(Issue.subject == "KMX child")) == 0
     a_issue = await db_session.get(Issue, w.a_issue["id"])
     await db_session.refresh(a_issue)
@@ -425,13 +427,13 @@ async def test_show_issue_hides_relatives_outside_the_key_limit(
     await db_session.commit()
     mcp_raw_key_var.set(w.open_raw)
     a_child = _created_ref(
-        await server.specivo_create_issue(
+        await specivo_create_issue(
             project_key=w.a.key, tracker_id=w.tracker_id, subject="KMS a child", parent_ref=a_ref
         )
     )
-    assert f"Children: {b_ref}, {a_child}" in await server.specivo_show_issue(issue_ref=a_ref)
+    assert f"Children: {b_ref}, {a_child}" in await specivo_show_issue(issue_ref=a_ref)
 
     mcp_raw_key_var.set(w.limited_raw)
-    shown = await server.specivo_show_issue(issue_ref=a_ref)
+    shown = await specivo_show_issue(issue_ref=a_ref)
     assert f"Children: {a_child}" in shown.splitlines()
     assert b_ref not in shown

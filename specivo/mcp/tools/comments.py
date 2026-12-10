@@ -7,9 +7,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.app_url import prefixed, public_url
 from specivo.core.exceptions import ValidationError
 from specivo.mcp.client_context import mcp_api_key_id_var
-from specivo.mcp.tools._common import _issue_svc, _journal_svc, _log_tool, _one_line, _require_permission
+from specivo.mcp.tools._common import _issue_svc, _journal_svc, _log_tool, _require_permission
+from specivo.mcp.untrusted import content, one_line
 from specivo.models.attachment import Attachment
-from specivo.models.journal import ATTACHMENT_DETAIL, SPRINT_DETAIL, JournalDetail
+from specivo.models.journal import (
+    ATTACHMENT_DETAIL,
+    RECURRING_DETAIL,
+    RELATION_DELAY_DETAIL,
+    SCHEDULE_DETAIL,
+    SPRINT_DETAIL,
+    JournalDetail,
+)
 from specivo.models.user import User
 from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps
 from specivo.services.attachment_service import AttachmentService
@@ -27,7 +35,7 @@ async def _add_comment(
     journal = await _journal_svc.add_comment(session, issue, user, notes, api_key_id=mcp_api_key_id_var.get())
     await session.flush()
     await _log_tool(session, user, AuditEvent.COMMENT_ADDED, "add_comment", {"issue_ref": issue_ref})
-    return f"Added comment to {issue.display_key} (journal #{journal.sequence}).\nNotes: {notes[:100]}"
+    return f"Added comment to {issue.display_key} (journal #{journal.sequence}).\nNotes: {one_line(notes[:100])}"
 
 
 async def _list_comments(
@@ -74,15 +82,13 @@ async def _list_comments(
         lines.append("  (none)")
     else:
         for j in comments:
-            author = j.user.display_name if j.user else "(unknown)"
+            author = one_line(j.user.display_name) if j.user else "(unknown)"
             lines.append(f"[#{j.id}] {author}  {j.created_at}")
             if names is not None:
                 shown = [d for d in j.details if not names.hides(d, anonymous=user.is_anonymous)]
-                lines.extend(f"  * {_change_line(d, names)}" for d in shown)
-            body = j.notes or ""
-            if body or names is None:
-                for body_line in body.splitlines() or [""]:
-                    lines.append(f"  {body_line}")  # noqa: PERF401
+                lines.extend(f"  * {one_line(_change_line(d, names))}" for d in shown)
+            # Each comment its own block, so no comment can pass for the header of another.
+            lines.extend(content(j.notes, f"comment #{j.id}"))
             if j.edited_at is not None:
                 lines.append(f"  (edited {j.edited_at})")
             if j.id in files:
@@ -108,8 +114,8 @@ def _file_line(attachment: Attachment) -> str:
     """One file of a comment: name, size, type, id and where to download it."""
     url = AttachmentService.download_url(attachment.id)
     where = public_url(url) or prefixed(url)
-    kind = _one_line(attachment.content_type or "application/octet-stream")
-    name = _one_line(attachment.filename)
+    kind = one_line(attachment.content_type or "application/octet-stream")
+    name = one_line(attachment.filename)
     return f"{name} ({_size(attachment.filesize)}, {kind}) id {attachment.id}: {where}"
 
 
@@ -121,13 +127,50 @@ def _size(num_bytes: int) -> str:
     return f"{num_bytes / (1024 * 1024):.1f} MB"
 
 
+def _schedule_line(detail: JournalDetail, names: ActivityLookups) -> str:
+    """A move of a scheduling cascade: what it followed, by key only when the user may see that issue."""
+    ref = names.schedule_ref(detail, anonymous=False)
+    if detail.prop_key == "parent":
+        return f"rescheduled with its parent {ref}" if ref else "rescheduled with its parent issue"
+    days = detail.old_value or ""
+    delay = f" (delay {days} day{'' if days in ('1', '-1') else 's'})" if days else ""
+    return f"rescheduled: follows {ref}{delay}" if ref else f"rescheduled: follows a preceding issue{delay}"
+
+
+def _relation_delay_line(detail: JournalDetail, _names: ActivityLookups) -> str:
+    """A precedes relation's delay changed; shown only to readers who may see the other issue (``hides``)."""
+    return f"relation delay to {detail.prop_key}: {detail.old_value or '(none)'} -> {detail.new_value or '(none)'} days"
+
+
+def _sprint_line(detail: JournalDetail, names: ActivityLookups) -> str:
+    return f"sprint {names.sprint_name(detail)} (id {detail.old_value}) {detail.prop_key}"
+
+
+def _recurring_line(detail: JournalDetail, names: ActivityLookups) -> str:
+    """Generated from a recurring pattern: named only when the user may see the pattern."""
+    name = names.pattern_name(detail)
+    return (
+        f"created from recurring pattern {name} (id {detail.old_value})" if name else "created from a recurring pattern"
+    )
+
+
+#: Changes that are no field change, by ``JournalDetail.property``.
+_SPECIAL_LINES = {
+    RECURRING_DETAIL: _recurring_line,
+    SPRINT_DETAIL: _sprint_line,
+    SCHEDULE_DETAIL: _schedule_line,
+    RELATION_DELAY_DETAIL: _relation_delay_line,
+}
+
+
 def _change_line(detail: JournalDetail, names: ActivityLookups) -> str:
     """One field change as text: a value naming a record shows its name and id, when the user may see it."""
     if detail.property == "relation":
         verb = "added" if detail.new_value and not detail.old_value else "removed"
         return f"relation {detail.prop_key} {verb}: {detail.new_value or detail.old_value}"
-    if detail.property == SPRINT_DETAIL:
-        return f"sprint {names.sprint_name(detail)} (id {detail.old_value}) {detail.prop_key}"
+    special = _SPECIAL_LINES.get(detail.property)
+    if special is not None:
+        return special(detail, names)
     if detail.property == ATTACHMENT_DETAIL:
         removed = detail.old_value is not None and detail.new_value is None
         name = names.attachment_name(detail)

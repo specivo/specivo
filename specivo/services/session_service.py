@@ -31,6 +31,7 @@ from typing import cast
 from sqlalchemy import ColumnElement, CursorResult, delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.models.auth import RefreshToken
 from specivo.services.security_audit_service import AuditEvent, record_event
 
@@ -39,7 +40,7 @@ logger = logging.getLogger("specivo.auth.sessions")
 # First key of the two-key advisory locks taken per session (the second is
 # hashtext(session_id)). Two-key locks never collide with the single-bigint
 # advisory locks used elsewhere.
-SESSION_LOCK_NAMESPACE = 0x5E55
+SESSION_LOCK_NAMESPACE = int(LockNamespace.SESSION)
 
 
 class SessionService:

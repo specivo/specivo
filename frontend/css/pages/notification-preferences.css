@@ -37,7 +37,7 @@
 .sp-np-project-list { list-style: none; margin: 0 0 var(--sp-space-md); padding: 0; }
 .sp-np-project { border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); margin-bottom: var(--sp-space-sm); }
 .sp-np-project-summary { padding: var(--sp-space-sm) var(--sp-space-md); cursor: pointer; font-size: var(--sp-font-size-sm); font-weight: 600; color: var(--sp-text-primary); overflow-wrap: anywhere; }
-.sp-np-project-summary:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
+.sp-np-project-summary:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 .sp-np-project-body { padding: 0 var(--sp-space-md) var(--sp-space-md); }
 .sp-np-project-body .sp-np-grid { margin-bottom: var(--sp-space-md); }
 .sp-np-empty { font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); margin: 0 0 var(--sp-space-md); }

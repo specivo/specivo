@@ -10,6 +10,16 @@ materialised issue:
   differ from the template. ``override_payload`` carries the per-field changes applied
   on top of the template at generation time.
 
+A skip the generator records itself carries why in ``reason``: the pattern's
+author is not active (``author_inactive``) or may no longer add issues in the
+project (``author_not_permitted``), or the person a pattern's agent (or the
+agent that saved it last) works for was refused (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``),
+or that agent now works for another person than when it saved the pattern
+(``on_behalf_of_reassigned``). With
+a ``*_not_permitted`` reason, ``missing_permission`` names the permission that
+was lacking (``add_issues`` or ``set_issues_private``); a skip or override a
+person or agent saves has neither.
+
 Once an (overridden) instance is materialised, ``materialized_issue_id`` records it, so
 the table doubles as the dedupe ledger for overrides.
 """
@@ -24,11 +34,36 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from specivo.models.base import Base, TimestampMixin
+
+#: The generator's skip reason when the pattern's author is not active (deactivated, locked, a system account).
+REASON_AUTHOR_INACTIVE = "author_inactive"
+#: The generator's skip reason when the pattern's author may not add issues in the project.
+REASON_AUTHOR_NOT_PERMITTED = "author_not_permitted"
+#: The generator's skip reason when an agent (the author or the last writer) now works for another person
+#: (or for nobody, or for somebody after working for nobody) than when it saved the pattern.
+REASON_ON_BEHALF_OF_REASSIGNED = "on_behalf_of_reassigned"
+
+#: A reason is a refusal code, and only on a skip (migration 0123 holds a copy).
+REASON_CHECK_SQL = (
+    "reason IS NULL OR (kind = 'skip' AND reason IN ('on_behalf_of_not_permitted', 'on_behalf_of_inactive',"
+    " 'on_behalf_of_reassigned', 'author_not_permitted', 'author_inactive'))"
+)
+
+
+#: A missing permission goes only with a ``*_not_permitted`` reason: ``add_issues`` or
+#: ``set_issues_private``, of the person or of the author (``IS NOT NULL``: a CHECK passes on NULL, so
+#: ``reason = ...`` alone would let a permission through without a reason). Migration 0121 holds a copy.
+MISSING_PERMISSION_CHECK_SQL = (
+    "missing_permission IS NULL OR (reason IS NOT NULL AND ("
+    "(reason = 'on_behalf_of_not_permitted' AND missing_permission IN ('add_issues', 'set_issues_private'))"
+    " OR (reason = 'author_not_permitted' AND missing_permission IN ('add_issues', 'set_issues_private'))))"
+)
 
 
 class RecurrenceException(Base, TimestampMixin):
@@ -42,11 +77,18 @@ class RecurrenceException(Base, TimestampMixin):
             "occurrence_at",
             name="uq_recurrence_exception",
         ),
-        Index("ix_recurrence_exceptions_pattern_id", "recurring_pattern_id"),
+        # Deleting an issue clears the link; most exceptions have none.
+        Index(
+            "ix_recurrence_exceptions_materialized_issue_id",
+            "materialized_issue_id",
+            postgresql_where=text("materialized_issue_id IS NOT NULL"),
+        ),
         CheckConstraint(
             "kind IN ('skip','override')",
             name="ck_recurrence_exceptions_kind",
         ),
+        CheckConstraint(REASON_CHECK_SQL, name="ck_recurrence_exceptions_reason"),
+        CheckConstraint(MISSING_PERMISSION_CHECK_SQL, name="ck_recurrence_exceptions_missing_permission"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -62,6 +104,12 @@ class RecurrenceException(Base, TimestampMixin):
     kind: Mapped[str] = mapped_column(String(10), nullable=False)
 
     override_payload: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+    # Why the generator skipped the occurrence itself (a refusal code); None for a saved skip or override.
+    reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+    # The permission lacking, with a ``*_not_permitted`` reason; None otherwise or when unknown.
+    missing_permission: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     materialized_issue_id: Mapped[int | None] = mapped_column(
         ForeignKey("issues.id", ondelete="SET NULL"),

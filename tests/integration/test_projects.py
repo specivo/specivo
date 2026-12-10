@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.role import Role
 from specivo.models.user import User
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import AdminUserFactory, UserFactory
 
 # ---------------------------------------------------------------------------
@@ -300,7 +301,11 @@ async def test_project_deletion_is_audited(
     assert (await client.delete("/api/v1/projects/AUD/", headers=auth)).status_code == 204
 
     rows = (
-        (await db_session.execute(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "project_deleted")))
+        (
+            await db_session.execute(
+                only_own_audit_rows(select(SecurityAuditLog)).where(SecurityAuditLog.event_type == "project_deleted")
+            )
+        )
         .scalars()
         .all()
     )

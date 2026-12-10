@@ -1,4 +1,4 @@
-"""Rebuild the search index: chunk every issue, wiki page, comment and attachment, then embed the chunks.
+"""Rebuild the search index: chunk every issue, wiki page, comment, attachment and decision, then embed the chunks.
 
 Chunks are what keyword search reads, and they need no model. Embeddings are
 what semantic search reads, and they need the embedding model files in
@@ -7,7 +7,7 @@ and exits 0; ``--require-model`` makes that an error instead.
 
 Each source is brought in line with the database as it is now:
 
-* issues and wiki pages get their chunks rewritten when the text changed;
+* issues, wiki pages and decisions get their chunks rewritten when the text changed;
 * every attachment is indexed (its filename alone is enough), whatever it is
   attached to: an issue, a comment or a wiki page;
 * comments follow the current ``SEARCH_INDEX_COMMENTS``,
@@ -47,11 +47,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
 from specivo.models.attachment import Attachment
+from specivo.models.decision import Decision
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
-from specivo.models.search import ChunkEmbedding, EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.wiki import WikiPage
 from specivo.schemas.search import SearchSourceType
+from specivo.search import vectors
 from specivo.services.search_index_service import describe_error
 
 logger = logging.getLogger("specivo.cli.backfill_embeddings")
@@ -68,12 +70,14 @@ _SOURCE_TYPES = (
     SearchSourceType.WIKI_PAGE.value,
     SearchSourceType.JOURNAL.value,
     SearchSourceType.ATTACHMENT.value,
+    SearchSourceType.DECISION.value,
 )
 _LABELS = {
     SearchSourceType.ISSUE.value: "issues",
     SearchSourceType.WIKI_PAGE.value: "wiki pages",
     SearchSourceType.JOURNAL.value: "comments",
     SearchSourceType.ATTACHMENT.value: "attachments",
+    SearchSourceType.DECISION.value: "decisions",
 }
 
 
@@ -105,6 +109,8 @@ def _candidate_ids(source_type: str) -> Select[Any]:
         entities = select(WikiPage.id.label("id"))
     elif source_type == SearchSourceType.JOURNAL.value:
         entities = select(Journal.id.label("id")).where(Journal.notes.isnot(None), Journal.notes != "")
+    elif source_type == SearchSourceType.DECISION.value:
+        entities = select(Decision.id.label("id"))
     else:
         entities = select(Attachment.id.label("id"))
     indexed = select(SearchSource.entity_id.label("id")).where(SearchSource.source_type == source_type)
@@ -142,12 +148,22 @@ async def _coverage(session: AsyncSession, model_id: int | None) -> tuple[int, i
     total = (await session.execute(select(func.count()).select_from(SearchChunk))).scalar_one()
     if model_id is None:
         return total, 0
-    embedded = (
-        await session.execute(
-            select(func.count()).select_from(ChunkEmbedding).where(ChunkEmbedding.model_id == model_id)
-        )
-    ).scalar_one()
-    return total, embedded
+    return total, await vectors.count_embeddings(session, model_id)
+
+
+async def _prepare_model(session: AsyncSession, embedder: Any, report: BackfillReport) -> int | None:
+    """The default model's id, noted in *report*; its vector storage created (and committed) if missing."""
+    model = await _default_model(session)
+    if model is None:
+        return None
+    report.model_name = model.name
+    report.model_usable = embedder.is_model_usable(model)
+    if report.model_usable:
+        # Repairs a model registered without its storage; nothing when it exists. Committed at
+        # once: creating it stops content writes until its transaction ends.
+        await vectors.ensure_model_storage(session, model)
+        await session.commit()
+    return model.id
 
 
 async def run_backfill(
@@ -163,10 +179,7 @@ async def run_backfill(
     report = BackfillReport(reembed=reembed)
 
     async with factory() as session:
-        model = await _default_model(session)
-        model_id = model.id if model is not None else None
-        report.model_name = model.name if model is not None else None
-        report.model_usable = model is not None and embedder.is_model_usable(model)
+        model_id = await _prepare_model(session, embedder, report)
         totals = {
             source_type: (
                 await session.execute(select(func.count()).select_from(_candidate_ids(source_type).subquery()))

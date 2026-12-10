@@ -1,4 +1,8 @@
-"""Reaction service — add, remove, toggle, and bulk-list emoji reactions."""
+"""Reaction service — add, remove, toggle, and bulk-list emoji reactions.
+
+The callers check that the user sees the issue and may read the comment; an
+agent's person is held to the same (``agent_write_guard.reaction``).
+"""
 
 from __future__ import annotations
 
@@ -14,6 +18,7 @@ from sqlalchemy.orm import selectinload
 from specivo.core.constants import REACTION_EMOJI
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.models.reaction import Reaction
+from specivo.services import agent_write_guard
 
 if TYPE_CHECKING:
     from specivo.models.user import User
@@ -59,6 +64,7 @@ class ReactionService:
         """
         if emoji not in REACTION_EMOJI:
             raise ValidationError(f"Invalid emoji: {emoji}. Allowed: {', '.join(REACTION_EMOJI.keys())}")
+        await agent_write_guard.reaction(session, user.id, journal_id)
 
         stmt = (
             insert(Reaction)
@@ -94,6 +100,7 @@ class ReactionService:
         emoji: str,
     ) -> None:
         """Remove a reaction."""
+        await agent_write_guard.reaction(session, user.id, journal_id)
         result = await session.execute(
             delete(Reaction).where(
                 Reaction.journal_id == journal_id,
@@ -143,6 +150,7 @@ class ReactionService:
         """
         if emoji not in REACTION_EMOJI:
             raise ValidationError(f"Invalid emoji: {emoji}. Allowed: {', '.join(REACTION_EMOJI.keys())}")
+        await agent_write_guard.reaction(session, user_id, journal_id)
 
         result = await session.execute(
             delete(Reaction).where(

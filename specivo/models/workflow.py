@@ -26,12 +26,12 @@ class WorkflowTransition(Base):
             "new_status_id",
             name="uq_workflow_transition",
         ),
-        Index(
-            "ix_wf_transitions_lookup",
-            "tracker_id",
-            "role_id",
-            "old_status_id",
-        ),
+        # The lookup by (tracker, role, old status) is led by the unique
+        # constraint. The other foreign keys get an index each, so deleting a
+        # role or a status does not scan the table.
+        Index("ix_workflow_transitions_role_id", "role_id"),
+        Index("ix_workflow_transitions_old_status_id", "old_status_id"),
+        Index("ix_workflow_transitions_new_status_id", "new_status_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -77,6 +77,10 @@ class WorkflowFieldRule(Base):
             "field_name",
             name="uq_workflow_field_rule",
         ),
+        # Deleting a role or a status looks rules up by these (the unique
+        # constraint is led by the tracker).
+        Index("ix_workflow_field_rules_role_id", "role_id"),
+        Index("ix_workflow_field_rules_status_id", "status_id"),
         CheckConstraint(
             "rule IN ('required', 'readonly')",
             name="ck_workflow_field_rule_type",

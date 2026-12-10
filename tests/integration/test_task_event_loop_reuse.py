@@ -42,9 +42,11 @@ from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.project import Project
-from specivo.models.search import ChunkEmbedding, EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.user import User
+from specivo.models.vectors import ChunkEmbedding
 from specivo.schemas.search import SearchSourceType
+from specivo.search import vectors
 from specivo.services.wiki_service import WikiService
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -116,6 +118,9 @@ async def real_db_session() -> AsyncIterator[AsyncSession]:
                 # Projects cascade to wiki, issues, and search sources/chunks/embeddings.
                 await conn.execute(delete(Project).where(Project.id.in_(tracked["projects"])))
             if tracked["embedding_models"]:
+                async with AsyncSession(bind=conn) as vector_session:
+                    for model_id in tracked["embedding_models"]:
+                        await vectors.retire_model_storage(vector_session, model_id)
                 await conn.execute(delete(EmbeddingModel).where(EmbeddingModel.id.in_(tracked["embedding_models"])))
                 # Restore the seeded default model that the mock_model fixture un-defaulted.
                 await conn.execute(
@@ -262,6 +267,9 @@ async def mock_model(real_db_session: AsyncSession) -> AsyncIterator[EmbeddingMo
         is_default=True,
     )
     real_db_session.add(model)
+    await real_db_session.commit()
+    # Committed, like the model: the test is serial, and the teardown drops it.
+    await vectors.ensure_model_storage(real_db_session, model)
     await real_db_session.commit()
     await real_db_session.refresh(model)
     # Removed (and the seeded default restored) by the real_db_session teardown.

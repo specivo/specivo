@@ -146,7 +146,7 @@
 {% elif avatar_url and not system %}
 <img src="{{ avatar_url | prefixed }}" class="avatar-{{ size }} avatar-img" alt="{{ initials }}">
 {% else %}
-<span class="avatar-{{ size }}"{% if color %} style="background:{{ color }};color:white"{% endif %}>{{ initials }}</span>
+<span class="avatar-{{ size }}"{% if color %} style="background:{{ color }};color:{{ color | text_on }}"{% endif %}>{{ initials }}</span>
 {% endif %}
 {% endmacro %}
 
@@ -193,7 +193,7 @@
   {% if paging.sizes | length > 1 %}
   <div class="sp-pagination-size">
     <label for="sp-pagination-per-page">{% trans %}Show{% endtrans %}</label>
-    <select id="sp-pagination-per-page" data-pagination-per-page data-base-url="{{ paging.size_base(base_url, query) | prefixed }}" aria-label="{{ _('Rows per page') }}" style="accent-color:var(--sp-accent);">
+    <select id="sp-pagination-per-page" data-pagination-per-page data-base-url="{{ paging.size_base(base_url, query) | prefixed }}" aria-label="{{ _('Rows per page') }}" style="accent-color: var(--sp-accent-strong);">
       {% if paging.per_page not in paging.sizes %}<option value="{{ paging.per_page }}" selected>{{ paging.per_page }}</option>{% endif %}
       {% for size in paging.sizes %}
       <option value="{{ size }}" {{ 'selected' if paging.per_page == size else '' }}>{{ size }}</option>

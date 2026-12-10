@@ -14,6 +14,8 @@ from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
 from specivo.services.issue_service import IssueService
+from specivo.testing.conftest_base import only_own_audit_rows
+from specivo.testing.untrusted import block_lines
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -404,7 +406,7 @@ class TestMetadataGet:
 
         await _metadata(db_session, admin, issue.display_key, "owner", "set", "alice")
         result = await _metadata(db_session, admin, issue.display_key, "owner", "get")
-        assert result == '"alice"'
+        assert block_lines(result, "metadata value") == ['"alice"']
 
     async def test_metadata_get_returns_not_set_when_missing(self, db_session, admin, issue):
         from specivo.mcp.tools import _metadata
@@ -422,8 +424,8 @@ class TestMetadataGet:
 
         list_result = await _metadata(db_session, admin, issue.display_key, "tags", "get")
         dict_result = await _metadata(db_session, admin, issue.display_key, "obj", "get")
-        assert json.loads(list_result) == ["a", "b"]
-        assert json.loads(dict_result) == {"x": 1}
+        assert json.loads("\n".join(block_lines(list_result))) == ["a", "b"]
+        assert json.loads("\n".join(block_lines(dict_result))) == {"x": 1}
 
     async def test_metadata_get_uses_read_permission_not_edit(
         self, db_session, admin, limited_user, role_view_only, project, issue
@@ -444,7 +446,7 @@ class TestMetadataGet:
 
         # But they MUST be able to get.
         result = await _metadata(db_session, limited_user, issue.display_key, "owner", "get")
-        assert result == '"alice"'
+        assert block_lines(result, "metadata value") == ['"alice"']
 
     async def test_metadata_get_does_not_bump_lock_version(self, db_session, admin, issue):
         from specivo.mcp.tools import _metadata
@@ -466,12 +468,16 @@ class TestMetadataGet:
         await _metadata(db_session, admin, issue.display_key, "k", "set", "v")
         await db_session.flush()
 
-        before = (await db_session.execute(select(func.count()).select_from(SecurityAuditLog))).scalar_one()
+        before = (
+            await db_session.execute(only_own_audit_rows(select(func.count()).select_from(SecurityAuditLog)))
+        ).scalar_one()
 
         await _metadata(db_session, admin, issue.display_key, "k", "get")
         await db_session.flush()
 
-        after = (await db_session.execute(select(func.count()).select_from(SecurityAuditLog))).scalar_one()
+        after = (
+            await db_session.execute(only_own_audit_rows(select(func.count()).select_from(SecurityAuditLog)))
+        ).scalar_one()
         assert after == before
 
 

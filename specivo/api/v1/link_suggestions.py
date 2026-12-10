@@ -13,7 +13,7 @@ from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.schemas.links import LinkSuggestionDecisionIn, LinkSuggestionDecisionOut
 from specivo.services.entity_link_service import resolve_root
-from specivo.services.link_suggestion_service import OP_ACCEPT, OP_DISMISS, decide
+from specivo.services.link_suggestion_decisions import OP_ACCEPT, OP_DISMISS, decide
 
 router = APIRouter(prefix="/link-suggestions", tags=["links"])
 

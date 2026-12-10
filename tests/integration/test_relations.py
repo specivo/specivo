@@ -226,7 +226,7 @@ async def test_create_precedes_with_delay_reschedules(
     project: Project,
     admin_user: User,
 ) -> None:
-    """Creating a 'precedes' relation with delay reschedules successor start_date."""
+    """Creating a 'precedes' relation moves the successor's start and due date, keeping its duration."""
     token = await _login(admin_client, admin_user.login)
     a = await _create_issue(
         admin_client,
@@ -238,7 +238,17 @@ async def test_create_precedes_with_delay_reschedules(
         "Predecessor",
         due_date="2026-04-04",
     )
-    b = await _create_issue(admin_client, token, "REL", tracker.id, open_status.id, priority.id, "Successor")
+    b = await _create_issue(
+        admin_client,
+        token,
+        "REL",
+        tracker.id,
+        open_status.id,
+        priority.id,
+        "Successor",
+        start_date="2026-04-01",
+        due_date="2026-04-03",
+    )
 
     status_code, data = await _create_relation(admin_client, token, a["key"], b["key"], "precedes", delay=0)
 
@@ -246,13 +256,13 @@ async def test_create_precedes_with_delay_reschedules(
     assert data["relation_type"] == "precedes"
     assert data["delay"] == 0
 
-    # Verify successor was rescheduled: 2026-04-04 + 0 + 1 = 2026-04-05
+    # The successor starts on 2026-04-04 + 0 + 1 = 2026-04-05 and keeps its three days.
     resp = await admin_client.get(
         f"/api/v1/issues/{b['key']}/",
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 200
-    assert resp.json()["start_date"] == "2026-04-05"
+    assert (resp.json()["start_date"], resp.json()["due_date"]) == ("2026-04-05", "2026-04-07")
 
 
 @pytest.mark.asyncio

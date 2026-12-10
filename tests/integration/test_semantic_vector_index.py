@@ -1,6 +1,7 @@
-"""Semantic search through the HNSW vector index on ``chunk_embeddings``.
+"""Semantic search through the HNSW vector index of the model's partition of ``chunk_embeddings``.
 
-The index (migration 0038) covers 384-dimensional embeddings. Semantic search
+Every embedding model has its own partition and HNSW index, on the vector cast
+to the model's size (``specivo.search.vectors``). Semantic search
 reads the nearest chunks from it in rounds and applies visibility afterwards,
 widening the round until enough visible results are found, and ranks every
 embedding exactly when the index cannot supply them. These tests check that:
@@ -10,16 +11,16 @@ embedding exactly when the index cannot supply them. These tests check that:
 - visible results are not lost when many hidden chunks rank ahead of them,
   whether found by a wider index round or by the exact fallback;
 - an older pgvector without iterative scans gets the exact ranking;
+- a model of another size (768) is indexed and searched through its own index;
 - hybrid search still fuses keyword and semantic hits through the index.
 
 Rows are inserted with plain SQL so that no indexing events fire, and query
 embeddings are fixed vectors, so distances are known in advance.
 
-The index is approximate, and the graph of the shared test database is crowded
-with dead entries from rolled-back tests and with rows other workers have not
-committed. The tests that assert on what an index scan returns therefore run
-against a freshly built index (``private_index_scans``), which needs the table
-to themselves and so runs in the serial pass.
+The model each test registers gets its partition and index in the test's own
+transaction, so the graph holds that test's rows only. The index is still
+approximate, so the tests that compare it with the exact ranking run against a
+freshly built index with sequential scans off (``private_index_scans``).
 """
 
 from __future__ import annotations
@@ -36,23 +37,25 @@ import pytest_asyncio
 from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.constants import SEMANTIC_INDEX_DIMENSIONS
+from specivo.core.postgres_support import MIN_PGVECTOR_VERSION, parse_version
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import Project
 from specivo.models.role import Role
 from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
+from specivo.search import vectors as vectors_module
 from specivo.services import search_service as search_module
 from specivo.services.embedding_service import EmbeddingService
 from specivo.services.search_service import SearchService
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
-from tests.integration.vector_index_helpers import INDEX_NAME, private_index_scans
+from tests.integration.vector_index_helpers import index_name, private_index_scans
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
-DIMS = SEMANTIC_INDEX_DIMENSIONS
+DIMS = 384
 
 
 # ---------------------------------------------------------------------------
@@ -65,8 +68,8 @@ def _unit(values: list[float]) -> list[float]:
     return [v / norm for v in values]
 
 
-def _axis(i: int) -> list[float]:
-    vec = [0.0] * DIMS
+def _axis(i: int, dims: int = DIMS) -> list[float]:
+    vec = [0.0] * dims
     vec[i] = 1.0
     return vec
 
@@ -123,6 +126,7 @@ async def world(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> As
     model = EmbeddingModel(name="vecidx-mock", provider="mock", model_name="mock-384", dimensions=DIMS, is_default=True)
     db_session.add(model)
     await db_session.commit()
+    await ensure_storage(db_session, model)
 
     query = {"vector": _axis(0)}
 
@@ -187,7 +191,7 @@ async def _add_issues(
             )
         ).scalar_one()
         await db.execute(
-            text("INSERT INTO chunk_embeddings (chunk_id, model_id, embedding) VALUES (:c, :m, CAST(:v AS vector))"),
+            text("INSERT INTO chunk_embeddings (chunk_id, model_id, embedding) VALUES (:c, :m, CAST(:v AS halfvec))"),
             {"c": chunk_id, "m": world.model.id, "v": _literal(vec)},
         )
         ids.append(issue_id)
@@ -225,7 +229,8 @@ async def _bulk_random_issues(db: AsyncSession, world: World, project: Project, 
     await db.execute(
         text(
             "INSERT INTO chunk_embeddings (chunk_id, model_id, embedding) "
-            "SELECT sc.id, :m, (SELECT array_agg(random() - 0.5) FROM generate_series(1, 384) WHERE sc.id > 0)::vector "
+            "SELECT sc.id, :m, "
+            "(SELECT array_agg(random() - 0.5) FROM generate_series(1, 384) WHERE sc.id > 0)::real[]::halfvec "
             "FROM search_chunks sc JOIN search_sources ss ON ss.id = sc.source_id WHERE ss.project_id = :p "
             "AND NOT EXISTS (SELECT 1 FROM chunk_embeddings ce WHERE ce.chunk_id = sc.id)"
         ),
@@ -246,11 +251,11 @@ async def _exact(
 ) -> list[tuple[str, int, float]]:
     """The same search ranked exactly, without the index."""
 
-    async def no_index(self: SearchService, session: AsyncSession) -> bool:
+    async def no_index(session: AsyncSession) -> bool:
         return False
 
     with monkeypatch.context() as patch:
-        patch.setattr(SearchService, "_prepare_index_scan", no_index)
+        patch.setattr(vectors_module, "prepare_index_scan", no_index)
         return await _search(db, user, limit=limit, **kwargs)
 
 
@@ -263,20 +268,20 @@ def _rounds(caplog: pytest.LogCaptureFixture) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-async def test_index_exists_and_is_valid(db_session: AsyncSession) -> None:
+async def test_index_exists_and_is_valid(db_session: AsyncSession, world: World) -> None:
     row = (
         await db_session.execute(
             text(
-                "SELECT i.indisvalid, pg_get_indexdef(i.indexrelid) FROM pg_index i "
+                "SELECT i.indisvalid, pg_get_indexdef(i.indexrelid), i.indrelid::regclass::text FROM pg_index i "
                 "WHERE i.indexrelid = to_regclass(:name)"
             ),
-            {"name": INDEX_NAME},
+            {"name": index_name(world.model)},
         )
     ).one()
     assert row[0] is True
-    assert "hnsw" in row[1]
-    assert "vector_cosine_ops" in row[1]
-    assert "vector_dims(embedding) = 384" in row[1]
+    assert "USING hnsw (((embedding)::halfvec(384)) halfvec_cosine_ops)" in row[1]
+    assert "WHERE" not in row[1]
+    assert row[2] == f"chunk_embeddings_m{world.model.id}"
 
 
 @pytest.mark.serial
@@ -289,13 +294,14 @@ async def test_semantic_query_plans_an_hnsw_index_scan(
     (building is far quicker than 20,000 single inserts into the graph), which
     locks ``chunk_embeddings`` until the test's transaction rolls back.
     """
+    name = index_name(world.model)
     index_def = (
-        await db_session.execute(text("SELECT pg_get_indexdef(to_regclass(:name))"), {"name": INDEX_NAME})
+        await db_session.execute(text("SELECT pg_get_indexdef(to_regclass(:name))"), {"name": name})
     ).scalar_one()
-    await db_session.execute(text(f"DROP INDEX {INDEX_NAME}"))
+    await db_session.execute(text(f"DROP INDEX {name}"))
     await _bulk_random_issues(db_session, world, world.visible, 20_000)
     await db_session.execute(text(index_def))
-    await db_session.execute(text("ANALYZE chunk_embeddings"))
+    await db_session.execute(text(f"ANALYZE chunk_embeddings_m{world.model.id}"))
 
     captured: list[tuple[str, dict[str, Any]]] = []
     original = db_session.execute
@@ -314,23 +320,41 @@ async def test_semantic_query_plans_an_hnsw_index_scan(
     sql, params = captured[0]
     assert params["candidates"] is not None, "the first round must go through the index"
     plan = "\n".join((await original(text("EXPLAIN " + sql), params)).scalars().all())
-    assert f"Index Scan using {INDEX_NAME}" in plan, plan
+    assert f"Index Scan using {name}" in plan, plan
 
 
-async def test_exact_ranking_does_not_use_the_index(
-    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+async def test_a_768_dimension_model_is_searched_through_its_index(
+    db_session: AsyncSession, world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A model of another size has no index: one exact round, still correct."""
-    world.model.dimensions = 8
+    """A model of another size gets its own index, and the candidate round scans it."""
+    await db_session.execute(update(EmbeddingModel).values(is_default=False))
+    wide = EmbeddingModel(name="vecidx-768", provider="mock", model_name="mock-768", dimensions=768, is_default=True)
+    db_session.add(wide)
     await db_session.commit()
-    world.query["vector"] = _unit([1.0] + [0.0] * 7)
+    await ensure_storage(db_session, wide)
+    world.model = wide
+    world.query["vector"] = _axis(0, 768)
     rng = random.Random(3)
-    await _add_issues(db_session, world, world.visible, [_near(world.query["vector"], 0.3, rng) for _ in range(5)])
+    await _add_issues(
+        db_session, world, world.visible, [_near(_axis(0, 768), 0.05, rng) for _ in range(30)], subject="Wide"
+    )
+
+    plans: list[str] = []
+    original = db_session.execute
+
+    async def spy(statement: Any, params: Any = None, *args: Any, **kwargs: Any) -> Any:
+        if "candidate_count" in str(statement) and params and params.get("candidates"):
+            plans.extend((await original(text("EXPLAIN " + str(statement)), params)).scalars().all())
+        return await original(statement, params, *args, **kwargs)
 
     with caplog.at_level(logging.DEBUG, logger=search_module.__name__):
-        results = await _search(db_session, world.admin, limit=10)
-    assert len(results) == 5
-    assert _rounds(caplog) == ["Semantic search round: all candidates, 5 of 10 results"]
+        async with private_index_scans(db_session, wide):
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(db_session, "execute", spy)
+                results = await _search(db_session, world.admin, limit=10)
+    assert len(results) == 10
+    assert _rounds(caplog)[0].startswith("Semantic search round: 40 candidates")
+    assert any(f"Index Scan using {index_name(wide)}" in line for line in plans), "\n".join(plans)
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +373,7 @@ async def test_index_results_equal_exact_ranking(
     for user in (world.admin, world.viewer):
         caplog.clear()
         with caplog.at_level(logging.DEBUG, logger=search_module.__name__):
-            async with private_index_scans(db_session):
+            async with private_index_scans(db_session, world.model):
                 via_index = await _search(db_session, user, limit=25)
         assert _rounds(caplog)[0].startswith("Semantic search round: 100 candidates")
         assert "all candidates" not in _rounds(caplog)[-1]
@@ -374,7 +398,7 @@ async def test_deeper_pages_and_project_scope_match_exact_ranking(
     await _add_issues(db_session, world, world.visible, [_near(_axis(0), 0.08, rng) for _ in range(120)])
     await _add_issues(db_session, world, world.hidden, [_near(_axis(0), 0.08, rng) for _ in range(120)])
 
-    async with private_index_scans(db_session):
+    async with private_index_scans(db_session, world.model):
         page_two = await _search(db_session, world.admin, limit=10, offset=10)
         scoped = await _search(db_session, world.admin, limit=10, project_id=world.hidden.id)
     assert page_two == await _exact(db_session, monkeypatch, world.admin, limit=10, offset=10)
@@ -402,7 +426,7 @@ async def test_wider_index_round_finds_visible_results_behind_hidden_ones(
     visible_ids = await _add_issues(db_session, world, world.visible, [_near(_axis(0), 0.08, rng) for _ in range(400)])
 
     with caplog.at_level(logging.DEBUG, logger=search_module.__name__):
-        async with private_index_scans(db_session):
+        async with private_index_scans(db_session, world.model):
             via_index = await _search(db_session, world.viewer, limit=10)
 
     assert _rounds(caplog) == [
@@ -426,7 +450,7 @@ async def test_exact_fallback_finds_visible_results_when_the_index_runs_out(
     visible_ids = await _add_issues(db_session, world, world.visible, [_near(_axis(0), 0.08, rng) for _ in range(6)])
 
     with caplog.at_level(logging.DEBUG, logger=search_module.__name__):
-        async with private_index_scans(db_session):
+        async with private_index_scans(db_session, world.model):
             results = await _search(db_session, world.viewer, limit=10)
 
     rounds = _rounds(caplog)
@@ -446,7 +470,7 @@ async def test_candidate_cap_switches_to_exact_ranking(
     visible_ids = await _add_issues(db_session, world, world.visible, [_near(_axis(0), 0.08, rng) for _ in range(300)])
 
     with caplog.at_level(logging.DEBUG, logger=search_module.__name__):
-        async with private_index_scans(db_session):
+        async with private_index_scans(db_session, world.model):
             results = await _search(db_session, world.viewer, limit=10)
 
     assert _rounds(caplog) == [
@@ -480,7 +504,7 @@ async def test_old_pgvector_ranks_exactly(
     db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Without iterative scans the index cannot feed the rounds, so the ranking is exact."""
-    monkeypatch.setattr(search_module, "_pgvector_iterative_scan", False)
+    monkeypatch.setattr(vectors_module, "_iterative_scan", False)
     rng = random.Random(23)
     await _add_issues(db_session, world, world.visible, [_near(_axis(0), 0.08, rng) for _ in range(30)])
 
@@ -495,9 +519,7 @@ async def test_old_pgvector_ranks_exactly(
     [("0.8.0", True), ("0.8.2", True), ("0.10.1", True), ("0.7.4", False), ("0.5.1", False)],
 )
 async def test_pgvector_version_gate(version: str, supported: bool) -> None:
-    from specivo.core.constants import PGVECTOR_ITERATIVE_SCAN_VERSION
-
-    assert (search_module._parse_extversion(version) >= PGVECTOR_ITERATIVE_SCAN_VERSION) is supported
+    assert (parse_version(version) >= MIN_PGVECTOR_VERSION) is supported
 
 
 # ---------------------------------------------------------------------------
@@ -520,7 +542,7 @@ async def test_hybrid_search_fuses_index_hits_with_keyword_hits(
         db_session, world, world.visible, [_near(_axis(1), 0.08, rng) for _ in range(3)], subject="Gearbox"
     )
 
-    async with private_index_scans(db_session):
+    async with private_index_scans(db_session, world.model):
         results, total, _ = await SearchService().hybrid_search(db_session, "gearbox", world.viewer, limit=25)
 
     ids = [r.id for r in results]

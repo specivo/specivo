@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs, pagination %}
+{% from "pages/meetings/_macros.html" import restricted_badge, time_range %}
+
+{% block title %}{% trans %}Meeting series{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Meetings"), "url": base ~ "/projects/" ~ project.key ~ "/meetings/"},
+  {"label": _("Series")}
+]) }}
+
+<div class="page-header sp-meeting-header">
+  <div>
+    <h1>{% trans %}Meeting series{% endtrans %}</h1>
+    <p class="sp-meeting-lead">{% trans zone=zone %}Recurring meetings. Next meetings are shown in your time zone, %(zone)s.{% endtrans %}</p>
+  </div>
+  {% if can_manage %}
+  <div class="page-header-actions">
+    <a class="sp-btn sp-btn-primary" href="{{ base }}/projects/{{ project.key }}/meeting-series/new/" data-testid="series-new">{% trans %}New series{% endtrans %}</a>
+  </div>
+  {% endif %}
+</div>
+
+{% if not rows %}
+<div class="sp-meeting-empty" data-testid="series-empty">
+  <h2>{% trans %}No meeting series yet{% endtrans %}</h2>
+  <p>{% trans %}A series is a meeting that repeats, such as a weekly planning. Its meetings are created when you prepare one, each with an agenda built from the series' standing topics and what is still open from the meetings before it.{% endtrans %}</p>
+  {% if can_manage %}<a class="sp-btn sp-btn-primary" href="{{ base }}/projects/{{ project.key }}/meeting-series/new/">{% trans %}New series{% endtrans %}</a>{% endif %}
+</div>
+{% else %}
+<ul class="sp-meeting-list sp-series-list" data-testid="series-list">
+  {% for row in rows %}
+  {% set s = row.out %}
+  <li class="sp-series-row{% if not s.enabled %} sp-series-row-paused{% endif %}" data-testid="series-row" data-id="{{ s.id }}">
+    <div class="sp-meeting-row-main">
+      <a class="sp-meeting-row-title" href="{{ base }}/projects/{{ project.key }}/meeting-series/{{ s.id }}/">{{ s.name }}</a>
+      <p class="sp-series-rule-text" data-testid="series-rule">{{ row.rule }}</p>
+    </div>
+    <div class="sp-series-next" data-testid="series-next">
+      {% if row.next %}
+      <span class="sp-series-next-label">{% trans %}Next{% endtrans %}</span>
+      <span class="sp-meeting-day">{{ row.next.day }}</span>
+      {{ time_range(row.next, "series-next-when") }}
+      {% elif not s.enabled %}
+      <span class="sp-meeting-badge sp-meeting-badge-held" data-testid="series-paused">{% trans %}Paused{% endtrans %}</span>
+      {% else %}
+      <span class="sp-meeting-none">{% trans %}No next meeting{% endtrans %}</span>
+      {% endif %}
+    </div>
+    <div class="sp-meeting-row-badges">{{ restricted_badge(s.visibility) }}</div>
+  </li>
+  {% endfor %}
+</ul>
+{{ pagination(total, paging, list_url) }}
+{% endif %}
+{% endblock %}

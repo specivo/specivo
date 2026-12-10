@@ -314,6 +314,10 @@ class Settings(BaseSettings):
     redis_url: str = Field(repr=False)
     # Celery broker — defaults to redis_url. Override to isolate Celery from cache.
     celery_broker_url: str = Field(default="", repr=False)
+    # MiB of Valkey memory past which the health endpoint reports redis_memory
+    # "high" and the check-valkey-memory task logs a warning (specivo.core.valkey_memory).
+    # 0: only a maxmemory set on the server warns (at 80% of it).
+    valkey_memory_warn_mb: int = Field(default=512, ge=0)
 
     # Auth — no default for secret_key, MUST be set. It signs tokens and derives
     # the key that encrypts stored secrets. Known public keys are refused unless
@@ -408,6 +412,17 @@ class Settings(BaseSettings):
     # Attachments
     attachment_upload_dir: str = "data/attachments"
     attachment_max_size_mb: int = 50
+
+    # Meeting transcripts: the largest file a preview or an import accepts
+    # (413 above it). The parsers' own limit is 5 MiB (``TRANSCRIPT_MAX_BYTES``),
+    # so this can only lower it.
+    meeting_transcript_max_size_mb: int = Field(default=5, ge=1, le=5)
+
+    # Meeting media: the largest audio or video file one meeting holds (413
+    # ``media_too_large`` above it). Separate from ATTACHMENT_MAX_SIZE_MB; the
+    # bundled nginx passes the media route through unbuffered under a fixed 2g
+    # ceiling and lets the app enforce this limit (``nginx/default.conf``).
+    meeting_media_max_size_mb: int = Field(default=500, ge=1, le=2000)
 
     # Avatar photos
     avatar_upload_dir: str = "data/avatars"

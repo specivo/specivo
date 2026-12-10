@@ -16,4 +16,4 @@ def test_health_response_has_no_tier():
 
     assert "tier" not in HealthResponse.model_fields
     body = HealthResponse(status="ok", database="ok", redis="ok", version="").model_dump()
-    assert set(body) == {"status", "database", "redis", "version"}
+    assert set(body) == {"status", "database", "redis", "redis_memory", "partitions", "version"}

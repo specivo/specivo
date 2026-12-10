@@ -84,7 +84,7 @@
                 {% trans %}Password{% endtrans %}
               </button>
               <template x-if="u.status === 'locked'">
-                <button class="sp-btn-sm" @click="toggleLock(u)" style="display: inline-flex; align-items: center; gap: 4px; color: var(--sp-success);">
+                <button class="sp-btn-sm" @click="toggleLock(u)" style="display: inline-flex; align-items: center; gap: 4px; color: var(--sp-success-text);">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 12px; height: 12px;"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
                   {% trans %}Unlock{% endtrans %}
                 </button>
@@ -128,12 +128,12 @@
         </div>
         <div style="margin-bottom: var(--sp-space-md);" x-show="!resetUser?.is_service_account">
           <label style="display: flex; align-items: center; gap: var(--sp-space-xs); cursor: pointer; font-size: var(--sp-font-size-sm);">
-            <input type="checkbox" x-model="resetMustChange" style="accent-color: var(--sp-accent);"> {% trans %}Require a password change at first sign-in{% endtrans %}
+            <input type="checkbox" x-model="resetMustChange" style="accent-color: var(--sp-accent-strong);"> {% trans %}Require a password change at first sign-in{% endtrans %}
           </label>
           <span style="display:block;font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);margin-top:var(--sp-space-xs)">{% trans %}You know this password. Leave this on so the account replaces it with one only its owner knows.{% endtrans %}</span>
         </div>
-        <div x-show="resetError" style="color: var(--sp-danger); font-size: var(--sp-font-size-sm); margin-bottom: var(--sp-space-sm);" x-text="resetError"></div>
-        <div x-show="resetSuccess" style="color: var(--sp-success); font-size: var(--sp-font-size-sm); margin-bottom: var(--sp-space-sm);" x-text="resetSuccess"></div>
+        <div x-show="resetError" style="color: var(--sp-danger-text); font-size: var(--sp-font-size-sm); margin-bottom: var(--sp-space-sm);" x-text="resetError"></div>
+        <div x-show="resetSuccess" style="color: var(--sp-success-text); font-size: var(--sp-font-size-sm); margin-bottom: var(--sp-space-sm);" x-text="resetSuccess"></div>
       </div>
       <div class="sp-modal-footer">
         <button class="sp-btn" @click="showReset = false">{% trans %}Cancel{% endtrans %}</button>

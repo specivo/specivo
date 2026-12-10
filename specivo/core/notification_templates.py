@@ -108,7 +108,14 @@ STATUS_CHANGE_SINGLE = _l("{actor} changed the status to {status}")
 # A status change whose new status the reader cannot be shown by name.
 STATUS_CHANGE_SINGLE_UNNAMED = _l("{actor} changed the status")
 ISSUE_CHANGE_SINGLE = _l("{actor} updated the issue")
+# One row standing for a scheduling cascade: this issue and others moved together.
+RESCHEDULED_WITH_OTHERS = ngettext_lazy(
+    "{actor} rescheduled this and {count} other issue", "{actor} rescheduled this and {count} other issues"
+)
 SYSTEM_SINGLE = _l("System notice")
+# A meeting the reader takes part in: they were added to it (or it was created with them), or it changed.
+MEETING_ADDED_SINGLE = _l("{actor} added you to a meeting")
+MEETING_CHANGED_SINGLE = _l("{actor} updated a meeting")
 
 # ---------------------------------------------------------------------------
 # In-app sentences: several events merged into one row
@@ -125,6 +132,7 @@ REPLY_GROUPED = ngettext_lazy(
 STATUS_CHANGE_GROUPED = ngettext_lazy("{count} status change by {actors}", "{count} status changes by {actors}")
 ISSUE_CHANGE_GROUPED = ngettext_lazy("{count} change by {actors}", "{count} changes by {actors}")
 SYSTEM_GROUPED = ngettext_lazy("{count} system notice", "{count} system notices")
+MEETING_GROUPED = ngettext_lazy("{count} meeting update by {actors}", "{count} meeting updates by {actors}")
 
 # ---------------------------------------------------------------------------
 # People
@@ -155,6 +163,7 @@ KIND_LABELS: dict[str, LazyString] = {
     "comment": _l("Comment"),
     "status_change": _l("Status change"),
     "issue_change": _l("Issue change"),
+    "meeting": _l("Meeting"),
     "system": _l("System"),
 }
 
@@ -164,6 +173,7 @@ REASON_LABELS: dict[str, LazyString] = {
     "reply": _l("Reply to your comment"),
     "author": _l("You created it"),
     "watching": _l("You are watching"),
+    "participant": _l("You take part"),
 }
 
 # ---------------------------------------------------------------------------
@@ -189,6 +199,22 @@ FIELD_LABELS: dict[str, LazyString] = {
     "estimated_hours": _l("Estimated time"),
 }
 
+#: Names of the meeting fields a ``meeting`` row lists as changed.
+MEETING_FIELD_LABELS: dict[str, LazyString] = {
+    "title": _l("Title"),
+    "starts_at": _l("Start"),
+    "ends_at": _l("End"),
+    "timezone": _l("Time zone"),
+    "location": _l("Location"),
+    "visibility": _l("Visibility"),
+    "status": _l("Status"),
+    "fixed_version_id": _l("Version"),
+    "sprint_id": _l("Sprint"),
+    "agenda": _l("Agenda"),
+    "notes": _l("Notes"),
+    "participants": _l("Participants"),
+}
+
 #: The one-event sentence of each kind.
 SINGLE: dict[str, LazyString] = {
     "mention": MENTION_SINGLE,
@@ -196,6 +222,7 @@ SINGLE: dict[str, LazyString] = {
     "comment": COMMENT_SINGLE,
     "status_change": STATUS_CHANGE_SINGLE,
     "issue_change": ISSUE_CHANGE_SINGLE,
+    "meeting": MEETING_CHANGED_SINGLE,
     "system": SYSTEM_SINGLE,
 }
 
@@ -206,5 +233,6 @@ GROUPED: dict[str, LazyPlural] = {
     "comment": COMMENT_GROUPED,
     "status_change": STATUS_CHANGE_GROUPED,
     "issue_change": ISSUE_CHANGE_GROUPED,
+    "meeting": MEETING_GROUPED,
     "system": SYSTEM_GROUPED,
 }

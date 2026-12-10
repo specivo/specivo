@@ -1,0 +1,34 @@
+/**
+ * Keeps keyboard focus after a block that swaps itself (htmx outerHTML) on a button press.
+ *
+ * The Links block (Confirm / Reject a concept), the Possibly related block (Accept / Dismiss a
+ * suggestion) and the Context panel (Accept / Dismiss, Show more) replace themselves, and the pressed
+ * button with them. Focus would fall back to the
+ * page. Instead it moves to the block's message ("Confirmed.", a refusal), marked
+ * data-sp-swap-focus with tabindex="-1", which a screen reader then reads (the Context panel marks
+ * the heading of the section "Show more" grew); without one, to the block itself. The glossary's
+ * concept page does the same for its aliases (focus back on the alias field), its mentions
+ * (Reject), its merge panel and the concept itself (Promote, Merge).
+ */
+
+const BLOCKS = '.sp-backlinks-block, .sp-suggestions, .sp-context-panel, '
+    + '.sp-glossary-aliases, .sp-glossary-mentions, .sp-glossary-merge, .sp-glossary-concept';
+
+export function initSwapFocus() {
+    let scope = null;
+    document.addEventListener('htmx:beforeRequest', (event) => {
+        const elt = event.detail && event.detail.elt;
+        const block = elt && elt.closest ? elt.closest(BLOCKS) : null;
+        scope = block && elt.tagName === 'FORM' ? block.parentElement : null;
+    });
+    document.addEventListener('htmx:afterSettle', () => {
+        if (!scope) return;
+        const container = scope;
+        scope = null;
+        const block = container.querySelector(BLOCKS);
+        if (!block) return;
+        const target = block.querySelector('[data-sp-swap-focus]') || block;
+        if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+        target.focus();
+    });
+}

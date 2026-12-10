@@ -1,0 +1,281 @@
+"""Serving a meeting's recording on its own routes, and their audit rows.
+
+``GET /projects/{key}/meetings/{n}/media/stream/`` plays the recording,
+inline, with range requests; ``GET .../media/download/`` sends the same file
+as a download. Both are for everyone who may open the meeting. Which file,
+and for whom, is decided by ``meeting_media_access.media_file`` alone; this
+module finds the meeting, finds the file and writes the audit rows. The
+routes build the response (``specivo.api.file_responses``).
+
+The meeting is found as every meetings read finds it
+(``meeting_lookup.find_meeting``): the module and ``view_meetings`` (404),
+then a meeting the reader may open (404; for an agent acting for a person,
+both may). An agent's 404 that only its person caused is audited
+(``on_behalf_of_refused`` with ``view_meetings``; section 7, rule 8 of the
+meetings design). The file is then found in one query, by the meeting's
+recording id and only as an attachment of this meeting. A meeting without a
+recording, a file that is not the meeting's, and a file missing on disk are
+all the same 404 as a meeting that does not exist.
+
+Audit, ids only (never the file name), only for a ``GET`` (``HEAD`` sends no
+file). Rows are decided and written before the response starts, never held
+for the end of the transfer: a long download or a paused player must not
+delay its row, and a worker killed mid-transfer must not lose it.
+
+- ``meeting_media_played``: one row per caller (user and API key; ``-`` for
+  a browser session, so a key counts apart from its owner's session),
+  recording, client address (``rate_limit_subject``: an IPv6 /64 is one)
+  and UTC hour, for any ``GET`` of the stream. A player fetches a recording
+  in many range requests, so the rows go through the shared audit throttle
+  (``audit_throttle``) with :data:`PLAYED_POLICY`: the requests left out are
+  not counted. A second address in the same hour is a row of its own, so
+  playing from somewhere else leaves a trace. While Valkey cannot be asked,
+  each worker keeps the hour's window itself (``local_fallback``): at most
+  one row per worker and key, never none.
+- ``meeting_media_downloaded``: one row per download. A download manager or
+  a resumed download sends several range requests; the request whose
+  answer carries the file's first byte is the download. Which request that
+  is, is decided by the parser that serves the bytes
+  (``core.http_ranges.bytes_sent``, Starlette's own): no ``Range``,
+  an ``If-Range``, or resolved ranges that include byte 0 (a suffix range
+  reaching the start, byte 0 in any part of a multi-range header, more
+  ranges than are served apart). Repeats of a key within a minute
+  (:data:`DOWNLOAD_POLICY`: user, API key, recording, address group) are
+  counted into the next row (``details.suppressed``) instead of written, so
+  a loop of one-byte downloads cannot flood the table.
+
+  Every other ``GET`` of the download route (a range that starts past byte
+  0: the rest of a split download, or almost all of the file without its
+  first byte) writes a row too, with ``details.partial`` set, throttled per
+  key and hour (:data:`PARTIAL_POLICY`), its repeats counted. So no part of
+  the file leaves the download route without a row.
+
+A header answered 400 or 416 sends nothing; it writes a played row (any
+``GET`` of a stream that plays) but no download row. Both events are besides the
+generic ``api_request`` / ``api_key_used`` rows an API key's requests get.
+
+A recording that is download only (``meeting_media_access.download_only``:
+its probe crashed ffprobe) is never played: the stream route answers 409
+``media_download_only`` for every ``GET`` and ``HEAD``, a ``Range`` request
+included, and writes no played row; the download route sends it as
+``application/octet-stream``, ``attachment``, audited as any download.
+"""
+
+from __future__ import annotations
+
+import stat
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+import anyio
+from sqlalchemy import select
+
+from specivo.core.client_ip import rate_limit_subject
+from specivo.core.exceptions import AppError
+from specivo.core.http_ranges import Sent, bytes_sent
+from specivo.core.utils import utcnow
+from specivo.models.attachment import MEETING_CONTAINER, Attachment
+from specivo.services import acting_principal, audit_throttle
+from specivo.services.attachment_service import AttachmentService
+from specivo.services.meeting_access import meeting_not_found
+from specivo.services.meeting_lookup import find_meeting
+from specivo.services.meeting_media_access import download_only_reason, media_file
+from specivo.services.meeting_media_types import served_as
+from specivo.services.meeting_service import principal_details
+from specivo.services.security_audit_service import AuditEvent, current_request_info
+
+if TYPE_CHECKING:
+    from fastapi import Request
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from specivo.models.meeting import Meeting
+    from specivo.models.user import User
+
+_attachments = AttachmentService()
+
+#: ``meeting_media_played``: one row per key and hour; the range requests between are not counted. While
+#: Valkey is down each worker keeps the window itself.
+PLAYED_POLICY = audit_throttle.Policy(window=3600, count=False, local_fallback=True)
+#: ``meeting_media_downloaded`` for a request answered with byte 0: one row a minute per key, repeats counted.
+DOWNLOAD_POLICY = audit_throttle.Policy(window=60)
+#: ``meeting_media_downloaded`` with ``partial`` for any other range: one row an hour per key, repeats counted.
+PARTIAL_POLICY = audit_throttle.Policy(window=3600)
+
+Disposition = Literal["inline", "attachment"]
+
+#: The type a download-only recording is sent as, so nothing decodes it on the way.
+OPAQUE_TYPE = "application/octet-stream"
+DOWNLOAD_ONLY_CODE = "media_download_only"
+
+
+def download_only_refused() -> AppError:
+    """The stream route's answer for a recording that is only downloaded (its probe crashed ffprobe)."""
+    return AppError(
+        code=DOWNLOAD_ONLY_CODE,
+        message=download_only_reason(),
+        status_code=409,
+    )
+
+
+@dataclass(frozen=True)
+class Fetch:
+    """What the audit needs of a request for a recording."""
+
+    #: ``HEAD``: no file is sent, nothing is audited.
+    head: bool
+    #: Its ``Range`` and ``If-Range`` headers, as sent.
+    range: str | None = None
+    if_range: str | None = None
+
+    def sent(self, file_size: int) -> Sent:
+        """Which bytes the answer carries, by the parser that serves them (``core.http_ranges.bytes_sent``)."""
+        return bytes_sent(self.range, self.if_range, file_size)
+
+
+@dataclass(frozen=True)
+class ServedFile:
+    """A recording file to send: where it is, how it is sent, and which attachment it is."""
+
+    path: Path
+    content_type: str
+    filename: str
+    disposition: Disposition
+    attachment_id: int
+    size: int
+    #: Never inline: only the download route sends it, as :data:`OPAQUE_TYPE`.
+    download_only: bool = False
+
+
+async def stream(
+    session: AsyncSession, project_key: str, number: int, user: User, request: Request, fetch: Fetch
+) -> ServedFile:
+    """The meeting's recording to play, for *user*; 404 when there is none they may play. Audited, throttled."""
+    meeting = await _meeting(session, project_key, number, user, request)
+    served = await _file(session, user, meeting, download=False)
+    if served.download_only:
+        raise download_only_refused()
+    if not fetch.head:
+        await _audit(session, AuditEvent.MEETING_MEDIA_PLAYED, meeting, user, served.attachment_id, PLAYED_POLICY)
+    return served
+
+
+async def download(
+    session: AsyncSession, project_key: str, number: int, user: User, request: Request, fetch: Fetch
+) -> ServedFile:
+    """The meeting's recording as a download, for *user*; 404 when there is none. Audited once per download."""
+    meeting = await _meeting(session, project_key, number, user, request)
+    served = await _file(session, user, meeting, download=True)
+    sent = "nothing" if fetch.head else fetch.sent(served.size)
+    if sent != "nothing":
+        whole = sent == "from_start"
+        await _audit(
+            session,
+            AuditEvent.MEETING_MEDIA_DOWNLOADED,
+            meeting,
+            user,
+            served.attachment_id,
+            DOWNLOAD_POLICY if whole else PARTIAL_POLICY,
+            partial=not whole,
+        )
+    return served
+
+
+async def _meeting(session: AsyncSession, project_key: str, number: int, user: User, request: Request) -> Meeting:
+    _, meeting = await find_meeting(session, project_key, number, user, request=request, audit_reads=True)
+    return meeting
+
+
+async def _file(session: AsyncSession, user: User, meeting: Meeting, *, download: bool) -> ServedFile:
+    """The meeting's recording on disk; the meeting's 404 for anything that is not there to serve."""
+    attachment_id = meeting.media_attachment_id
+    chosen = None if attachment_id is None else await media_file(session, user, meeting, attachment_id)
+    if chosen is None:
+        raise meeting_not_found()
+    attachment = await session.scalar(
+        select(Attachment).where(
+            Attachment.id == chosen.attachment_id,
+            Attachment.container_type == MEETING_CONTAINER,
+            Attachment.container_id == meeting.id,
+        )
+    )
+    if attachment is None:
+        raise meeting_not_found()
+    path = _attachments.stored_path(attachment)
+    try:
+        found = await anyio.to_thread.run_sync(path.stat)
+    except OSError:
+        found = None
+    if found is None or not stat.S_ISREG(found.st_mode):
+        raise meeting_not_found()
+    content_type, disposition = _sent_as(attachment, chosen.download_only, download=download)
+    return ServedFile(
+        path, content_type, attachment.filename, disposition, attachment.id, found.st_size, chosen.download_only
+    )
+
+
+def _sent_as(attachment: Attachment, download_only: bool, *, download: bool) -> tuple[str, Disposition]:
+    """The ``Content-Type`` and disposition of the recording: opaque and ``attachment`` when download only."""
+    if download_only:
+        return OPAQUE_TYPE, "attachment"
+    content_type, kind = served_as(MEETING_CONTAINER, attachment.content_type or OPAQUE_TYPE)
+    return content_type, "inline" if kind == "inline" and not download else "attachment"
+
+
+def _details(meeting: Meeting, user: User, attachment_id: int) -> dict[str, Any]:
+    principal = acting_principal.principal_for(user.id)
+    return {
+        "number": meeting.number,
+        "attachment_id": attachment_id,
+        "api_key_id": principal.api_key_id if principal is not None else None,
+        **principal_details(user),
+    }
+
+
+def audit_key(
+    event: AuditEvent,
+    user_id: int,
+    api_key_id: int | None,
+    attachment_id: int,
+    ip: str | None,
+    *,
+    partial: bool = False,
+) -> str:
+    """The throttle key of a recording event: user, API key (``-``: a browser session), file, address group.
+
+    A played or partial key ends with the UTC hour, so its window is the
+    clock hour; a download's key does not (its window is a minute).
+    """
+    subject = rate_limit_subject(ip) if ip else "-"
+    key = f"{event}:{user_id}:{api_key_id or '-'}:{attachment_id}:{subject}"
+    if event is AuditEvent.MEETING_MEDIA_PLAYED or partial:
+        key = f"{key}:{'partial:' if partial else ''}{utcnow().strftime('%Y%m%d%H')}"
+    return key
+
+
+async def _audit(
+    session: AsyncSession,
+    event: AuditEvent,
+    meeting: Meeting,
+    user: User,
+    attachment_id: int,
+    policy: audit_throttle.Policy,
+    *,
+    partial: bool = False,
+) -> None:
+    details = _details(meeting, user, attachment_id)
+    if partial:
+        details["partial"] = True
+    ip = current_request_info()["ip_address"]
+    await audit_throttle.write(
+        session,
+        audit_key(event, user.id, details["api_key_id"], attachment_id, ip, partial=partial),
+        event,
+        policy=policy,
+        hold=False,
+        user_id=user.id,
+        resource_type="meeting",
+        resource_id=meeting.id,
+        project_id=meeting.project_id,
+        details=details,
+    )

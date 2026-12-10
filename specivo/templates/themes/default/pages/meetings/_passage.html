@@ -1,0 +1,59 @@
+{# One passage of the transcript (a PassageRow `r`). The text and the speaker are plain text, always escaped.
+   The speaker is shown where a turn starts and kept for screen readers on the other passages of the turn.
+   The time links to the passage (#pN); with a player, transcript.js also seeks to `data-seek` seconds.
+   For people who manage meetings the row carries its review tools (shown in review mode only,
+   transcript-review.js) and what an edit sends back: the speaker, the times and the lock version.
+   A passage an excerpt takes in is marked cited; where a part of one starts, a marker expands a panel under
+   the text that lists what cites it (links, decisions, action items; _citations.html). People offered a
+   selection action get the passage's menu button (transcript-select.js moves the one shared menu under the
+   passage's text). Both open in the flow and push the next passages down, never over their text. #}
+{% set c = citations.at(r.position) if citations is defined else none %}
+{% set selectable = actions is defined and actions.any %}
+<li id="p{{ r.number }}" class="sp-transcript-passage sp-transcript-hue-{{ r.hue }}{% if r.turn_start %} sp-transcript-turn{% endif %}{% if c and c.cited %} sp-transcript-cited{% endif %}" data-passage="{{ r.number }}" data-speaker-key="{{ r.speaker_key }}"{% if r.seek %} data-seek="{{ r.seek }}"{% endif %}{% if r.end_ms is not none and r.start_ms is not none %} data-seek-end="{{ '%.3f' | format((r.end_ms + (meeting.media_offset_ms or 0)) / 1000) }}"{% endif %}{% if can_manage %} data-lock="{{ r.lock_version }}" data-speaker-id="{{ r.speaker_id if r.speaker_id is not none else '' }}"{% if r.start_ms is not none %} data-start-ms="{{ r.start_ms }}"{% endif %}{% if r.end_ms is not none %} data-end-ms="{{ r.end_ms }}"{% endif %}{% endif %} tabindex="-1" data-testid="transcript-passage">
+  <div class="sp-transcript-meta">
+    {% if r.speaker %}<span class="sp-transcript-speaker{% if not r.turn_start %} sp-visually-hidden{% endif %}" data-testid="transcript-speaker">{{ r.speaker }}</span>{% endif %}
+    {% if r.time %}
+    <a class="sp-transcript-time" href="#p{{ r.number }}"{% if r.seek %} data-seek="{{ r.seek }}"{% endif %} data-testid="transcript-time"
+       aria-label="{% if has_player and r.seek %}{% trans time=r.time %}Play from %(time)s{% endtrans %}{% else %}{% trans time=r.time %}Passage at %(time)s{% endtrans %}{% endif %}">{{ r.time }}</a>
+    {% else %}
+    <a class="sp-transcript-time sp-transcript-time-none" href="#p{{ r.number }}" aria-label="{% trans number=r.number %}Passage %(number)s{% endtrans %}">#{{ r.number }}</a>
+    {% endif %}
+    {% if selectable or (c and c.markers) %}
+    <div class="sp-passage-tools" data-sp-passage-tools>
+      {% if selectable %}
+      <button type="button" class="sp-passage-menu-toggle" aria-expanded="false" aria-controls="sp-select-menu"
+              aria-label="{% trans number=r.number %}Select, link or record passage %(number)s{% endtrans %}" data-sp-select-menu data-testid="passage-menu">
+        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+      </button>
+      {% endif %}
+      {% if c and c.markers %}
+      <button type="button" class="sp-cite-marker" aria-expanded="false" aria-controls="p{{ r.number }}-cites"
+              data-sp-cite-toggle data-testid="passage-marker">
+        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        <span aria-hidden="true">{{ c.markers | length }}</span>
+        <span class="sp-visually-hidden">{% trans count=c.markers | length, number=r.number %}%(count)s item cites passage %(number)s{% pluralize %}%(count)s items cite passage %(number)s{% endtrans %}</span>
+      </button>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+  <p class="sp-transcript-text" data-testid="transcript-text">{{ r.text }}</p>
+  {% if c and c.markers %}{% include "pages/meetings/_citations.html" %}{% endif %}
+  {% if transcript.query %}
+  <a class="sp-transcript-context" href="{{ base }}{{ meeting_url }}#p{{ r.number }}" data-sp-transcript-context="{{ r.number }}">{% trans %}Show in the transcript{% endtrans %}</a>
+  {% endif %}
+  {% if can_manage %}
+  <div class="sp-review-tools" data-sp-review-tools>
+    <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost sp-review-menu-toggle" aria-expanded="false" aria-controls="p{{ r.number }}-tools"
+            aria-label="{% trans number=r.number %}Actions for passage %(number)s{% endtrans %}" data-sp-review-menu data-testid="review-menu">
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+    </button>
+    <div class="sp-review-actions" id="p{{ r.number }}-tools" role="group" aria-label="{% trans number=r.number %}Review passage %(number)s{% endtrans %}">
+      <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-review-action="edit" data-testid="review-edit">{% trans %}Edit{% endtrans %}<span class="sp-visually-hidden">, {% trans number=r.number %}passage %(number)s{% endtrans %}</span></button>
+      <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-review-action="merge" data-testid="review-merge">{% trans %}Merge with next{% endtrans %}<span class="sp-visually-hidden">, {% trans number=r.number %}passage %(number)s{% endtrans %}</span></button>
+      <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost sp-review-delete" data-sp-review-action="delete" data-testid="review-delete">{% trans %}Delete{% endtrans %}<span class="sp-visually-hidden">, {% trans number=r.number %}passage %(number)s{% endtrans %}</span></button>
+      <a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ base }}{{ meeting_url }}?tab=history&amp;passage={{ r.number }}" data-testid="review-history">{% trans %}History{% endtrans %}<span class="sp-visually-hidden">, {% trans number=r.number %}passage %(number)s{% endtrans %}</span></a>
+    </div>
+  </div>
+  {% endif %}
+</li>

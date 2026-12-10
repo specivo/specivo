@@ -62,7 +62,7 @@
             </p>
             <form x-data="sprintComplete">
               <label style="font-size:var(--sp-font-size-sm);color:var(--sp-text-muted);display:block;margin-bottom:var(--sp-space-xs);">{% trans %}Move incomplete issues to{% endtrans %}</label>
-              <select x-model="moveToSprint" style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);margin-bottom:var(--sp-space-lg);">
+              <select x-model="moveToSprint" style="width:100%;padding:var(--sp-space-xs) var(--sp-space-sm);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-sm);background:var(--sp-bg-surface);color:var(--sp-text-primary);margin-bottom:var(--sp-space-lg);">
                 <option value="">{% trans %}Backlog (no sprint){% endtrans %}</option>
                 {% for s in other_sprints %}
                 <option value="{{ s.id }}">{{ s.name }}</option>

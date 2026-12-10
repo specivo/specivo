@@ -1,6 +1,11 @@
 """Common Pydantic schemas used across the API."""
 
+from decimal import Decimal
+
 from pydantic import BaseModel
+
+#: The largest number of hours an hour column stores (``Numeric(10, 2)``): estimates of issues and templates.
+MAX_HOURS = Decimal("99999999.99")
 
 
 class IdName(BaseModel):
@@ -57,4 +62,8 @@ class HealthResponse(BaseModel):
     status: str
     database: str
     redis: str
+    #: Valkey's memory against VALKEY_MEMORY_WARN_MB: ok, high or unknown (specivo.core.valkey_memory).
+    redis_memory: str = "unknown"
+    #: Next month's conversation partitions: ok, missing or unknown (specivo.services.conversation_partitions).
+    partitions: str = "unknown"
     version: str

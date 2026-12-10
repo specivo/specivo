@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+{% from "components/filter_combobox.html" import pick_combobox %}
+{% from "pages/_markdown_editor_i18n.html" import markdown_editor_i18n %}
+
+{% set editing = meeting is not none %}
+{% block title %}{% if editing %}{% trans %}Edit meeting{% endtrans %}{% else %}{% trans %}New meeting{% endtrans %}{% endif %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% macro field_error(name) %}
+{% if errors.get(name) %}<p class="form-error" id="sp-mf-{{ name }}-error" data-testid="meeting-error-{{ name }}">{{ errors[name] }}</p>{% endif %}
+{% endmacro %}
+{% macro invalid(name) %}{% if errors.get(name) %} aria-invalid="true" aria-describedby="sp-mf-{{ name }}-error"{% endif %}{% endmacro %}
+
+{% block content %}
+{% set list_url = base ~ "/projects/" ~ project.key ~ "/meetings/" %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Meetings"), "url": list_url},
+  {"label": meeting.title if editing else _("New meeting")}
+]) }}
+
+<div class="page-header">
+  <h1>{% if editing %}{% trans %}Edit meeting{% endtrans %}{% else %}{% trans %}New meeting{% endtrans %}{% endif %}</h1>
+</div>
+
+<form method="post" action="{{ base }}{{ action }}" class="sp-meeting-form card" data-testid="meeting-form" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if editing %}<input type="hidden" name="lock_version" value="{{ form.lock_version }}">{% endif %}
+
+  {% if errors %}
+  <div class="flash flash-error" role="alert" data-testid="meeting-form-errors">
+    {% if errors.get("") %}{{ errors[""] }}{% else %}{% trans %}The meeting was not saved. Correct the fields marked below.{% endtrans %}{% endif %}
+  </div>
+  {% endif %}
+
+  <div class="form-group">
+    <label class="form-label" for="sp-mf-title">{% trans %}Title{% endtrans %}</label>
+    <input id="sp-mf-title" name="title" class="form-input" maxlength="255" required value="{{ form.title }}"{{ invalid("title") }}>
+    {{ field_error("title") }}
+  </div>
+
+  <div class="sp-meeting-form-when">
+    <div class="form-group">
+      <label class="form-label" for="sp-mf-date">{% trans %}Date{% endtrans %}</label>
+      <input id="sp-mf-date" name="date" type="date" class="form-input" required value="{{ form.date }}"{{ invalid("date") }}>
+      {{ field_error("date") }}
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="sp-mf-start">{% trans %}Starts{% endtrans %}</label>
+      <input id="sp-mf-start" name="start_time" type="time" class="form-input" required value="{{ form.start_time }}"{{ invalid("start_time") }}>
+      {{ field_error("start_time") }}
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="sp-mf-end">{% trans %}Ends (optional){% endtrans %}</label>
+      <input id="sp-mf-end" name="end_time" type="time" class="form-input" value="{{ form.end_time }}" aria-describedby="sp-mf-end-hint{% if errors.get('end_time') %} sp-mf-end_time-error{% endif %}"{% if errors.get('end_time') %} aria-invalid="true"{% endif %}>
+      <span class="form-hint" id="sp-mf-end-hint">{% trans %}A time before the start is on the next day.{% endtrans %}</span>
+      {{ field_error("end_time") }}
+    </div>
+    <div class="form-group sp-meeting-form-zone">
+      <label class="form-label" for="sp-mf-timezone">{% trans %}Time zone{% endtrans %}</label>
+      <input id="sp-mf-timezone" name="timezone" class="form-input" list="sp-mf-timezones" autocomplete="off" spellcheck="false" required value="{{ form.timezone }}" aria-describedby="sp-mf-timezone-hint{% if errors.get('timezone') %} sp-mf-timezone-error{% endif %}"{% if errors.get("timezone") %} aria-invalid="true"{% endif %}>
+      <datalist id="sp-mf-timezones">{% for zone in timezones %}<option value="{{ zone }}">{% endfor %}</datalist>
+      <p class="form-hint" id="sp-mf-timezone-hint">{% trans %}The date and times are in this zone. Everyone sees them in their own.{% endtrans %}</p>
+      {{ field_error("timezone") }}
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label class="form-label" for="sp-mf-location">{% trans %}Location (optional){% endtrans %}</label>
+    <input id="sp-mf-location" name="location" class="form-input" maxlength="500" value="{{ form.location }}" placeholder="{{ _('A room, or a link to the call') }}"{{ invalid("location") }}>
+    {{ field_error("location") }}
+  </div>
+
+  <fieldset class="form-group sp-fieldset-plain sp-meeting-visibility">
+    <legend class="form-label">{% trans %}Who can open it{% endtrans %}</legend>
+    <label class="sp-meeting-choice">
+      <input type="radio" name="visibility" value="project" {{ 'checked' if form.visibility != 'participants' else '' }}>
+      <span><strong>{% trans %}Everyone in the project{% endtrans %}</strong>
+        <span class="form-hint">{% trans %}Members whose role lets them see meetings.{% endtrans %}</span></span>
+    </label>
+    <label class="sp-meeting-choice">
+      <input type="radio" name="visibility" value="participants" {{ 'checked' if form.visibility == 'participants' else '' }} data-testid="meeting-visibility-restricted">
+      <span><strong>{% trans %}Only its participants{% endtrans %}</strong>
+        <span class="form-hint">{% trans %}The participants with an account, the person who created it, and administrators. Others do not see it in lists or search. Add yourself to keep access.{% endtrans %}</span></span>
+    </label>
+    {{ field_error("visibility") }}
+  </fieldset>
+
+  {% if editing %}
+  <div class="form-group">
+    <label class="form-label" for="sp-mf-status">{% trans %}Status{% endtrans %}</label>
+    <select id="sp-mf-status" name="status" class="form-input">
+      <option value="scheduled" {{ 'selected' if form.status == 'scheduled' else '' }}>{% trans %}Scheduled{% endtrans %}</option>
+      <option value="held" {{ 'selected' if form.status == 'held' else '' }}>{% trans %}Held{% endtrans %}</option>
+      <option value="cancelled" {{ 'selected' if form.status == 'cancelled' else '' }}>{% trans %}Cancelled{% endtrans %}</option>
+    </select>
+    {{ field_error("status") }}
+  </div>
+  {% endif %}
+
+  {% set allow_new_guest = true %}
+  {% include "pages/meetings/_participants_field.html" %}
+
+  <div class="sp-meeting-form-plan">
+    <div class="form-group">
+      <label class="form-label" for="sp-mf-version">{% trans %}Version (optional){% endtrans %}</label>
+      <select id="sp-mf-version" name="fixed_version_id" class="form-input"{{ invalid("fixed_version_id") }}>
+        <option value="">{% trans %}None{% endtrans %}</option>
+        {% for v in versions %}<option value="{{ v.id }}" {{ 'selected' if form.fixed_version_id == v.id | string else '' }}>{{ v.name }}</option>{% endfor %}
+      </select>
+      {{ field_error("fixed_version_id") }}
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="sp-mf-sprint">{% trans %}Sprint (optional){% endtrans %}</label>
+      <select id="sp-mf-sprint" name="sprint_id" class="form-input"{{ invalid("sprint_id") }}>
+        <option value="">{% trans %}None{% endtrans %}</option>
+        {% for s in sprints %}<option value="{{ s.id }}" {{ 'selected' if form.sprint_id == s.id | string else '' }}>{{ s.name }}</option>{% endfor %}
+      </select>
+      {{ field_error("sprint_id") }}
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label class="form-label" for="sp-mf-agenda-text">{% trans %}Agenda (optional){% endtrans %}</label>
+    <div class="sp-meeting-agenda"
+         x-data='markdownEditor({ initial: {{ form.agenda | tojson }}, previewUrl: "{{ base }}/api/v1/markdown/preview/", i18n: {{ markdown_editor_i18n() }} })'>
+      <textarea id="sp-mf-agenda-text" name="agenda" x-ref="textarea" class="form-input" rows="8">{{ form.agenda }}</textarea>
+    </div>
+    <p class="form-hint">{% trans %}Supports Markdown.{% endtrans %}</p>
+    {{ field_error("agenda") }}
+  </div>
+
+  <div class="sp-meeting-form-actions">
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="meeting-save">{% if editing %}{% trans %}Save changes{% endtrans %}{% else %}{% trans %}Create meeting{% endtrans %}{% endif %}</button>
+    <a class="sp-btn sp-btn-ghost" href="{{ base }}{% if editing %}/projects/{{ project.key }}/meetings/{{ meeting.number }}/{% else %}/projects/{{ project.key }}/meetings/{% endif %}">{% trans %}Cancel{% endtrans %}</a>
+  </div>
+</form>
+{% endblock %}

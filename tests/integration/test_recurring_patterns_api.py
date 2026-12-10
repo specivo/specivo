@@ -20,6 +20,7 @@ import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.config import get_settings
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import Project
@@ -645,3 +646,89 @@ async def test_split_creates_new_pattern_and_terminates_old(
     )
     assert old.status_code == 200
     assert old.json()["until"] is not None
+
+
+# ---------------------------------------------------------------------------
+# Occurrences preview pinned to a fixed "now"
+# ---------------------------------------------------------------------------
+
+# A Wednesday, so the first weekly-on-Monday occurrence after it is 2026-03-09.
+_PINNED_NOW = datetime.datetime(2026, 3, 4, 12, 0, tzinfo=datetime.UTC)
+
+
+def _weekly_from(first: datetime.datetime, window_end: datetime.datetime) -> list[datetime.datetime]:
+    """Every instant ``first + 7k days`` up to and including *window_end*."""
+    out = []
+    occ = first
+    while occ <= window_end:
+        out.append(occ)
+        occ += datetime.timedelta(days=7)
+    return out
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("days", "window_days"),
+    [(None, 60), (30, 30), (365, None)],
+    ids=["lead-time-default", "explicit-days", "capped-at-max"],
+)
+async def test_occurrences_preview_pinned(
+    client: AsyncClient,
+    admin_token: str,
+    project: Project,
+    tracker: Tracker,
+    monkeypatch: pytest.MonkeyPatch,
+    days: int | None,
+    window_days: int | None,
+) -> None:
+    """The preview lists exactly the occurrences in ``[now, now + window]``, capped at the maximum."""
+    if window_days is None:
+        window_days = get_settings().recurring_tasks_max_lead_time_days
+    monkeypatch.setattr("specivo.api.v1.recurring_patterns.utcnow", lambda: _PINNED_NOW)
+    created = await _create_pattern(client, project, admin_token, tracker.id)
+
+    params = {} if days is None else {"days": days}
+    resp = await client.get(
+        f"/api/v1/projects/{project.key}/recurring-patterns/{created['id']}/occurrences/",
+        params=params,
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    expected = _weekly_from(
+        datetime.datetime(2026, 3, 9, 9, 0, tzinfo=datetime.UTC),
+        _PINNED_NOW + datetime.timedelta(days=window_days),
+    )
+    assert [datetime.datetime.fromisoformat(o) for o in body["occurrences"]] == expected
+    assert body["count"] == len(expected)
+
+
+@pytest.mark.asyncio
+async def test_occurrences_preview_pinned_bangkok(
+    client: AsyncClient,
+    admin_token: str,
+    project: Project,
+    tracker: Tracker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pattern in Asia/Bangkok yields its local 09:00 as 02:00 UTC."""
+    monkeypatch.setattr("specivo.api.v1.recurring_patterns.utcnow", lambda: _PINNED_NOW)
+    created = await _create_pattern(
+        client,
+        project,
+        admin_token,
+        tracker.id,
+        dtstart="2026-01-05T09:00:00+07:00",
+        timezone="Asia/Bangkok",
+    )
+    resp = await client.get(
+        f"/api/v1/projects/{project.key}/recurring-patterns/{created['id']}/occurrences/",
+        params={"days": 21},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert [datetime.datetime.fromisoformat(o) for o in resp.json()["occurrences"]] == [
+        datetime.datetime(2026, 3, 9, 2, 0, tzinfo=datetime.UTC),
+        datetime.datetime(2026, 3, 16, 2, 0, tzinfo=datetime.UTC),
+        datetime.datetime(2026, 3, 23, 2, 0, tzinfo=datetime.UTC),
+    ]

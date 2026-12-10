@@ -3,7 +3,7 @@
 Async code writes events with :meth:`SecurityAuditService.log_event`. Code
 that cannot await (the SSO event functions, the session revocation primitive)
 calls :func:`record_event`, which appends the event to the audit buffer of
-the current request: :class:`specivo.core.middleware.AuditBatchMiddleware`
+the current request: :class:`specivo.core.audit_batch.AuditBatchMiddleware`
 binds that buffer (:func:`bind_audit_context`) and flushes it after the
 response. Outside a request, :func:`audit_scope` binds a buffer and writes it
 through a DB session.
@@ -39,6 +39,7 @@ from specivo.models.security_audit import SecurityAuditLog
 if TYPE_CHECKING:
     from specivo.models.project import Project
     from specivo.models.user import User
+    from specivo.services.audit_throttle import HeldEvent
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,8 @@ class AuditEvent(StrEnum):
     WIKI_RESTORED = "wiki_restored"
     MEMBERS_LISTED = "members_listed"
     LOOKUPS_READ = "lookups_read"
+    # Refs checked for whether the caller may still open them (``resolve_refs``).
+    REFS_RESOLVED = "refs_resolved"
     TIME_LOGGED = "time_logged"
     TIMER_STARTED = "timer_started"
     TIMER_DISCARDED = "timer_discarded"
@@ -104,6 +107,72 @@ class AuditEvent(StrEnum):
     SPRINT_UPDATED = "sprint_updated"
     SPRINT_STARTED = "sprint_started"
     SPRINT_COMPLETED = "sprint_completed"
+    # A scheduling cascade was applied (``SchedulingService.apply``): ``mode``, ``moved`` (the
+    # count), ``requested`` (issue ids), and ``on_behalf_of`` (a person's id) or ``autonomous``
+    # for an agent; never issue subjects.
+    SCHEDULE_APPLIED = "schedule_applied"
+    # A meeting was created, changed or deleted. Details hold its ``number``, ``visibility``,
+    # the names of the ``changed`` fields and, through a key, ``on_behalf_of`` (a person's id)
+    # or ``autonomous``; never its title or any text of it.
+    # A decision of the decision log was recorded, changed, superseded or deleted. Details hold its
+    # ``number``, the ``changed`` field names (``links`` for a link added or removed, with ``link_type``
+    # and ``target`` as ``issue:<id>`` / ``wiki_page:<id>``), ``by`` (the superseding number),
+    # ``source`` (``api``, ``mcp`` or ``web``) and, through a key, ``on_behalf_of`` or ``autonomous``;
+    # never its title, statement or a decider's name.
+    DECISION_CREATED = "decision_created"
+    DECISION_UPDATED = "decision_updated"
+    DECISION_SUPERSEDED = "decision_superseded"
+    DECISION_DELETED = "decision_deleted"
+    # A glossary concept was created, changed (fields or aliases), archived or restored (``archived``
+    # true/false), merged into another (``into``, the concept that remains) or promoted from an extracted
+    # one. Details hold the concept id, the ``changed`` field names, ``source`` (``api``, ``mcp`` or ``web``)
+    # and, through a key, ``agent_session`` and ``on_behalf_of`` or ``autonomous``; never a name or alias.
+    GLOSSARY_CONCEPT_CREATED = "glossary_concept_created"
+    GLOSSARY_CONCEPT_UPDATED = "glossary_concept_updated"
+    GLOSSARY_CONCEPT_ARCHIVED = "glossary_concept_archived"
+    GLOSSARY_CONCEPT_MERGED = "glossary_concept_merged"
+    GLOSSARY_CONCEPT_PROMOTED = "glossary_concept_promoted"
+    MEETING_CREATED = "meeting_created"
+    MEETING_UPDATED = "meeting_updated"
+    MEETING_DELETED = "meeting_deleted"
+    # A meeting series was created, changed or deleted. Details hold the ``series_id``,
+    # ``visibility``, the names of the ``changed`` fields and, through a key, ``on_behalf_of`` or
+    # ``autonomous``; never its name, title or any text of it.
+    MEETING_SERIES_CREATED = "meeting_series_created"
+    MEETING_SERIES_UPDATED = "meeting_series_updated"
+    MEETING_SERIES_DELETED = "meeting_series_deleted"
+    MEETING_TRANSCRIPT_IMPORTED = "meeting_transcript_imported"
+    MEETING_SPEAKER_MAPPED = "meeting_speaker_mapped"
+    # A transcript was marked verified, or stopped being so (``reason``: ``request`` or ``edited``).
+    MEETING_TRANSCRIPT_VERIFIED = "meeting_transcript_verified"
+    MEETING_TRANSCRIPT_UNVERIFIED = "meeting_transcript_unverified"
+    # Transcript text was redacted: ``number``, ``passage_number``, ``revision_id`` (the ``redact`` row),
+    # ``redaction_id``, ``whole`` / ``history_only`` and ``hidden_revisions`` (a count); never the text.
+    MEETING_TRANSCRIPT_REDACTED = "meeting_transcript_redacted"
+    # A redaction's hidden text was deleted for good by a signed-in administrator: ``number``,
+    # ``passage_number``, ``redaction_id``, ``revision_id`` (the ``redact`` row) and ``purged_revisions``
+    # (a count of history rows whose kept originals were emptied); never the text, an offset or a length.
+    MEETING_TRANSCRIPT_REDACTION_PURGED = "meeting_transcript_redaction_purged"
+    # A passage delete or a transcript replace removed held passage links whose target is dead (a wiki
+    # page in the trash, an item of a project whose module is off), which nobody could unlink: the
+    # meeting's ``number`` and ``conversation_id``, ``trigger`` (``delete`` or ``replace``), ``links``
+    # (each link's ``id``, the target's ``kind``, ``target_id`` and ``project_id``; at most 200 a row,
+    # more rows for more) and ``on_behalf_of`` / ``autonomous``. Never in the passage revision: meeting
+    # readers see that, and it would tell them hidden targets exist.
+    MEETING_PASSAGE_LINKS_DROPPED = "meeting_passage_links_dropped"
+    # A meeting's recording was uploaded (``replaced``), deleted by hand, or deleted by the
+    # project's retention (``retention_days``, no user). ``number``, ``content_type``,
+    # ``filesize`` and ``on_behalf_of`` / ``autonomous``; never the file name.
+    MEETING_MEDIA_UPLOADED = "meeting_media_uploaded"
+    MEETING_MEDIA_DELETED = "meeting_media_deleted"
+    MEETING_MEDIA_EXPIRED = "meeting_media_expired"
+    MEETING_MEDIA_REJECTED = "meeting_media_rejected"
+    # A meeting's recording was played (once per caller, recording, address and hour; throttled) or
+    # downloaded (once per download: the request answered with the file's first byte; other ranges of the
+    # download route once an hour with ``partial``; repeats counted). ``number``, ``attachment_id``,
+    # ``api_key_id`` and ``on_behalf_of`` / ``autonomous``; never the file name.
+    MEETING_MEDIA_PLAYED = "meeting_media_played"
+    MEETING_MEDIA_DOWNLOADED = "meeting_media_downloaded"
     RECURRING_PATTERNS_LISTED = "recurring_patterns_listed"
     RECURRING_PATTERN_CREATED = "recurring_pattern_created"
     RECURRING_PATTERN_UPDATED = "recurring_pattern_updated"
@@ -124,6 +193,17 @@ class AuditEvent(StrEnum):
     RELATION_REMOVED = "relation_removed"
     LINK_SUGGESTION_ACCEPTED = "link_suggestion_accepted"
     LINK_SUGGESTION_DISMISSED = "link_suggestion_dismissed"
+    # A typed link (documents, implements, ...) added or removed by hand (details: edge, ref, other_ref,
+    # link_type, source = web, api or mcp, the key and person).
+    TYPED_LINK_ADDED = "typed_link_added"
+    TYPED_LINK_REMOVED = "typed_link_removed"
+    # A rule's or model's link confirmed or rejected (details: edge, the new confirmation, the key and person).
+    LINK_CONFIRMED = "link_confirmed"
+    LINK_REJECTED = "link_rejected"
+    # A project's ``ai_agent_confirm`` switched (details: ``project_key``, ``old``, ``new``).
+    PROJECT_AGENT_CONFIRM_CHANGED = "project_agent_confirm_changed"
+    # A project's ``graph_people_edges`` changed (details: ``project_key``, ``old``, ``new``).
+    PROJECT_PEOPLE_EDGES_CHANGED = "project_people_edges_changed"
     PASSWORD_RESET_REQUESTED = "password_reset_requested"  # noqa: S105
     PASSWORD_RESET_COMPLETED = "password_reset_completed"  # noqa: S105
     PASSWORD_RESET_FAILED = "password_reset_failed"  # noqa: S105
@@ -330,11 +410,46 @@ class AuditEvent(StrEnum):
     HERMES_RECEIVER_CREATED = "hermes_receiver_created"
     HERMES_RECEIVER_UPDATED = "hermes_receiver_updated"
     HERMES_RECEIVER_DELETED = "hermes_receiver_deleted"
+    # An administrator switched an external system of the credential broker off
+    # or on again (details: ``system_id``, ``name``, ``system_type``). While it is
+    # off, no credential is issued for it and the ones issued earlier do not validate.
+    EXTERNAL_SYSTEM_DEACTIVATED = "external_system_deactivated"
+    EXTERNAL_SYSTEM_REACTIVATED = "external_system_reactivated"
+    # The nightly conversations orphan sweep (``specivo.tasks.conversations``).
+    CONVERSATION_ORPHAN_FOUND = "conversation_orphan_found"
+    CONVERSATION_ACCESS_REPAIRED = "conversation_access_repaired"
+    # The daily partition task created month partitions of a conversation kind (details: ``kind``,
+    # ``created``: the partition names, ``autonomous``). Rows moved out of the default partition are logged.
+    CONVERSATION_PARTITIONS_CREATED = "conversation_partitions_created"
     # An event a receiver refused (``reason``: ``unknown_receiver``,
     # ``missing_signature``, ``invalid_signature``, ``secret_unreadable``,
     # ``stale``; ``receiver_id`` when the receiver is known). Unknown receivers
     # are written at most once a minute per client address.
     HERMES_EVENT_REJECTED = "hermes_event_rejected"
+    # A write by a service account refused because the person it works for may
+    # not make it, or is not active (``reason``: ``on_behalf_of_not_permitted``,
+    # ``on_behalf_of_inactive``; ``on_behalf_of``: that person's id;
+    # ``api_key_id``). The permission is in ``permission``; the items are never named.
+    # The recurring generator also writes it with ``on_behalf_of_reassigned`` (no permission) when
+    # the agent that authored or last saved a pattern now works for another person than the one it
+    # saved it for (``on_behalf_of``); ``works_for`` is the person it works for now.
+    ON_BEHALF_OF_REFUSED = "on_behalf_of_refused"
+    # A run of the recurring generator created nothing for a pattern because its author is not
+    # active or lacks a permission in the project; written once per run that skipped occurrences.
+    # ``user_id`` is the author, ``resource_id`` the pattern, ``permission`` the one lacking for
+    # ``author_not_permitted`` (``add_issues`` or ``set_issues_private``); ``details``: ``reason``
+    # (``author_inactive``, ``author_not_permitted``) and ``skipped`` (how many occurrences this run
+    # recorded as skipped).
+    RECURRING_AUTHOR_REFUSED = "recurring_author_refused"
+    # Someone made themselves a recurring pattern's author (REST or MCP take-over): ``user_id`` the new
+    # author, ``resource_id`` the pattern; ``details``: ``previous_author_id``, ``previous_author_person_id``.
+    # Also written when an agent author updates its series for another person than the recorded one.
+    RECURRING_PATTERN_TAKEN_OVER = "recurring_pattern_taken_over"
+    # An upgrade (migration 0136) dropped fields of a stored occurrence override that no longer pass
+    # the override checks: no ``user_id``; ``resource_type`` ``recurrence_exception``, ``resource_id``
+    # the exception; ``details``: ``pattern_id``, ``occurrence_at``, ``dropped`` (field names, and
+    # ``metadata.<key>`` for metadata keys; never values), ``reason``, ``migration``.
+    RECURRING_OVERRIDE_CLEANED = "recurring_override_cleaned"
     # A write (POST, PUT, PATCH, DELETE) made through the REST API with an API key or a
     # bearer token, refused ones included: ``method``, the route template (never the raw
     # path or query), ``status``, the key's id and name. Written by
@@ -343,6 +458,12 @@ class AuditEvent(StrEnum):
     # The reads (GET, HEAD) a key or token made in one five-minute window, as one row:
     # ``reads`` and the ``routes`` it read, with how often.
     API_KEY_USED = "api_key_used"
+    # A calendar feed (a secret ICS URL, a long-lived read credential) was created, given a new URL, or
+    # revoked by its owner: ``user_id`` the owner, ``resource_id`` the feed, ``project_id`` for a project
+    # feed; ``details``: ``scope`` and ``token_prefix`` (the first 8 characters, never the token).
+    CALENDAR_FEED_CREATED = "calendar_feed_created"
+    CALENDAR_FEED_ROTATED = "calendar_feed_rotated"
+    CALENDAR_FEED_REVOKED = "calendar_feed_revoked"
 
 
 _VALID_EVENTS = frozenset(e.value for e in AuditEvent)
@@ -482,6 +603,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
         [
             AuditEvent.ACCESS_GRANTED,
             AuditEvent.ACCESS_DENIED,
+            AuditEvent.RECURRING_AUTHOR_REFUSED,
             AuditEvent.RESOURCE_ACCESS,
             AuditEvent.SEARCH_QUERY,
             AuditEvent.MEMBER_CHANGE,
@@ -490,7 +612,11 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.ROLE_UPDATED,
             AuditEvent.ROLE_DELETED,
             AuditEvent.PROJECT_ANONYMOUS_PERMISSIONS_CHANGED,
+            AuditEvent.PROJECT_PEOPLE_EDGES_CHANGED,
             AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED,
+            AuditEvent.CALENDAR_FEED_CREATED,
+            AuditEvent.CALENDAR_FEED_ROTATED,
+            AuditEvent.CALENDAR_FEED_REVOKED,
         ],
         AuditCategory.ACCESS,
     ),
@@ -508,6 +634,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.PROJECTS_LISTED,
             AuditEvent.MEMBERS_LISTED,
             AuditEvent.LOOKUPS_READ,
+            AuditEvent.REFS_RESOLVED,
             AuditEvent.TIME_LOGGED,
             AuditEvent.TIMER_STARTED,
             AuditEvent.AGENT_SESSION_LINKED,
@@ -528,6 +655,9 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.RELATION_REMOVED,
             AuditEvent.LINK_SUGGESTION_ACCEPTED,
             AuditEvent.LINK_SUGGESTION_DISMISSED,
+            AuditEvent.LINK_CONFIRMED,
+            AuditEvent.LINK_REJECTED,
+            AuditEvent.PROJECT_AGENT_CONFIRM_CHANGED,
             AuditEvent.AI_SUBSCRIPTIONS_CHANGED,
             AuditEvent.AI_BILLING_ACCOUNTS_CHANGED,
             AuditEvent.AI_REIMBURSEMENT_CLAIMS_CHANGED,
@@ -540,6 +670,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.AGENT_SUBAGENT_STOPPED,
             AuditEvent.AGENT_SESSION_ENDED,
             AuditEvent.HERMES_EVENT_REJECTED,
+            AuditEvent.ON_BEHALF_OF_REFUSED,
         ],
         AuditCategory.AGENTS,
     ),
@@ -555,13 +686,46 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.SPRINT_UPDATED,
             AuditEvent.SPRINT_STARTED,
             AuditEvent.SPRINT_COMPLETED,
+            AuditEvent.SCHEDULE_APPLIED,
+            AuditEvent.DECISION_CREATED,
+            AuditEvent.DECISION_UPDATED,
+            AuditEvent.DECISION_SUPERSEDED,
+            AuditEvent.DECISION_DELETED,
+            AuditEvent.GLOSSARY_CONCEPT_CREATED,
+            AuditEvent.GLOSSARY_CONCEPT_UPDATED,
+            AuditEvent.GLOSSARY_CONCEPT_ARCHIVED,
+            AuditEvent.GLOSSARY_CONCEPT_MERGED,
+            AuditEvent.GLOSSARY_CONCEPT_PROMOTED,
+            AuditEvent.MEETING_CREATED,
+            AuditEvent.MEETING_UPDATED,
+            AuditEvent.MEETING_DELETED,
+            AuditEvent.MEETING_SERIES_CREATED,
+            AuditEvent.MEETING_SERIES_UPDATED,
+            AuditEvent.MEETING_SERIES_DELETED,
+            AuditEvent.MEETING_TRANSCRIPT_IMPORTED,
+            AuditEvent.MEETING_SPEAKER_MAPPED,
+            AuditEvent.MEETING_TRANSCRIPT_VERIFIED,
+            AuditEvent.MEETING_TRANSCRIPT_UNVERIFIED,
+            AuditEvent.MEETING_TRANSCRIPT_REDACTED,
+            AuditEvent.MEETING_TRANSCRIPT_REDACTION_PURGED,
+            AuditEvent.MEETING_PASSAGE_LINKS_DROPPED,
+            AuditEvent.MEETING_MEDIA_UPLOADED,
+            AuditEvent.MEETING_MEDIA_DELETED,
+            AuditEvent.MEETING_MEDIA_EXPIRED,
+            AuditEvent.MEETING_MEDIA_REJECTED,
+            AuditEvent.MEETING_MEDIA_PLAYED,
+            AuditEvent.MEETING_MEDIA_DOWNLOADED,
             AuditEvent.TAG_CREATED,
             AuditEvent.TAG_UPDATED,
             AuditEvent.TAG_DELETED,
             AuditEvent.TAG_ADDED,
             AuditEvent.TAG_REMOVED,
+            AuditEvent.TYPED_LINK_ADDED,
+            AuditEvent.TYPED_LINK_REMOVED,
             AuditEvent.DEVELOPMENT_LINK_DETACHED,
             AuditEvent.DEVELOPMENT_LINK_MOVED,
+            AuditEvent.RECURRING_PATTERN_TAKEN_OVER,
+            AuditEvent.RECURRING_OVERRIDE_CLEANED,
         ],
         AuditCategory.ISSUES_AND_WIKI,
     ),
@@ -604,6 +768,11 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.HERMES_RECEIVER_CREATED,
             AuditEvent.HERMES_RECEIVER_UPDATED,
             AuditEvent.HERMES_RECEIVER_DELETED,
+            AuditEvent.EXTERNAL_SYSTEM_DEACTIVATED,
+            AuditEvent.EXTERNAL_SYSTEM_REACTIVATED,
+            AuditEvent.CONVERSATION_ORPHAN_FOUND,
+            AuditEvent.CONVERSATION_ACCESS_REPAIRED,
+            AuditEvent.CONVERSATION_PARTITIONS_CREATED,
         ],
         AuditCategory.ADMINISTRATION,
     ),
@@ -752,6 +921,9 @@ class _AuditContext:
     # The ASGI scope state: the request id is set there by an inner middleware,
     # so it is read when an event is recorded, not when the context is bound.
     state: Mapping[str, Any] = field(default_factory=dict)
+    # Throttled events kept back until the request is done, ``(key, event, policy)``; None when nothing
+    # writes them after the work (``audit_scope``, or the request is done): written at once then.
+    held: list[HeldEvent] | None = None
 
     @property
     def request_id(self) -> str | None:
@@ -767,9 +939,12 @@ def bind_audit_context(
     ip_address: str | None = None,
     user_agent: str | None = None,
     state: Mapping[str, Any] | None = None,
+    hold_throttled: bool = False,
 ) -> Token[_AuditContext | None]:
     """Make ``events`` the buffer :func:`record_event` appends to in this context.
 
+    With *hold_throttled* (a request, whose buffer is written after the
+    response) throttled events are kept back too, for :func:`release_audit_context`.
     Returns the token for :func:`reset_audit_context`.
     """
     return _audit_context.set(
@@ -778,6 +953,7 @@ def bind_audit_context(
             ip_address=ip_address,
             user_agent=_cut(user_agent, _USER_AGENT_MAX),
             state=state if state is not None else {},
+            held=[] if hold_throttled else None,
         )
     )
 
@@ -785,6 +961,26 @@ def bind_audit_context(
 def reset_audit_context(token: Token[_AuditContext | None]) -> None:
     """Undo :func:`bind_audit_context`."""
     _audit_context.reset(token)
+
+
+def release_audit_context(token: Token[_AuditContext | None]) -> list[HeldEvent]:
+    """Undo :func:`bind_audit_context` and return the throttled events held back in it.
+
+    The context then holds nothing more: a task that still runs in it (a tool
+    call answered on another stream) has its throttled events written at once.
+    """
+    context = _audit_context.get()
+    held = context.held if context is not None else None
+    if context is not None:
+        context.held = None
+    _audit_context.reset(token)
+    return held or []
+
+
+def held_throttled_events() -> list[HeldEvent] | None:
+    """Where this request holds throttled events back (``specivo.services.audit_throttle``); None outside one."""
+    context = _audit_context.get()
+    return context.held if context is not None else None
 
 
 def current_request_id() -> str | None:
@@ -1073,39 +1269,6 @@ class SecurityAuditService:
             user_agent=info["user_agent"],
             details=details,
             request=request,
-        )
-
-    async def log_auth_failure(
-        self,
-        session: AsyncSession,
-        reason: str,
-        ip_address: str | None = None,
-        request_id: str | None = None,
-        details: dict[str, Any] | None = None,
-    ) -> SecurityAuditLog:
-        """Log an authentication failure (user_id is NULL)."""
-        merged_details: dict[str, Any] = {"reason": reason}
-        if details:
-            merged_details.update(details)
-        return await self.log_event(
-            session=session,
-            event_type=AuditEvent.AUTH_FAILURE,
-            user_id=None,
-            ip_address=ip_address,
-            request_id=request_id,
-            details=merged_details,
-        )
-
-    async def log_refused_mcp_key(self, session: AsyncSession, reason: str) -> SecurityAuditLog:
-        """Log an API key the MCP endpoint refused, written now with where the request came from."""
-        info = current_request_info()
-        return await self._persist(
-            session,
-            event_type=AuditEvent.AUTH_FAILURE,
-            ip_address=info["ip_address"],
-            request_id=info["request_id"],
-            user_agent=info["user_agent"],
-            details={"reason": reason, "source": "mcp"},
         )
 
     async def log_login_success(

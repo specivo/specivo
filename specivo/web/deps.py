@@ -19,6 +19,7 @@ from jinja2 import ChoiceLoader, FileSystemLoader, pass_context
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.app_url import base_path, is_under_base, prefixed, strip_base
+from specivo.core.colour_contrast import readable_text_on
 from specivo.core.database import DB_SESSION
 from specivo.core.middleware import (
     ANONYMOUS_READER_STATE_KEY,
@@ -76,6 +77,7 @@ _versioned_assets: dict[str, str] = {
     "app.min.js": "app.min.js",
     "spend-chart.min.js": "spend-chart.min.js",
     "link-graph.min.js": "link-graph.min.js",
+    "timeline.min.js": "timeline.min.js",
 }
 
 # Brand name — populated from DB setting at startup, updated via admin.
@@ -430,7 +432,7 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
     # Likewise, without an explicit ``attachment_map`` argument the filter uses
     # the ``attachment_map`` in the context: the filenames the reader may open
     # on the page's issue or project (AttachmentService.build_*_attachment_map).
-    # With neither, no bare filename is resolved.
+    # With neither, no bare filename is resolved. ``wiki_link_keys``: see resolve_wiki_link_keys.
     from jinja2 import pass_context
 
     @pass_context
@@ -440,6 +442,7 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
             project_key,
             attachment_map if attachment_map is not None else ctx.get("attachment_map"),
             known_issue_refs=ctx.get("known_issue_refs"),
+            wiki_link_keys=ctx.get("wiki_link_keys"),
         )
 
     templates.env.filters["wiki_markdown"] = _wiki_markdown_filter
@@ -460,6 +463,9 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
 
     # Timeago filter for relative timestamps
     templates.env.filters["timeago"] = _timeago
+
+    # Text colour (dark or white) that reads best on a user-chosen fill
+    templates.env.filters["text_on"] = readable_text_on
 
     # Timezone-aware datetime filters
     templates.env.filters["localtime"] = _localtime
@@ -630,6 +636,7 @@ async def get_current_user_optional(
 
     Returns the User model if authenticated, None otherwise.
     Used by web pages that work for both logged-in and anonymous visitors.
+    A request with an API key is never signed in here (``specivo.core.security.presents_api_key``).
 
     Raises a 302 ``HTTPException`` — the redirect the web layer already uses —
     when the resolved user must change their password and the request is not
@@ -643,8 +650,10 @@ async def get_current_user_optional(
     ``TokenRefreshMiddleware`` can set the cookies on the response.
     """
     from specivo.core.exceptions import AppError
-    from specivo.core.security import authenticate_request
+    from specivo.core.security import authenticate_request, presents_api_key
 
+    if presents_api_key(request):
+        return None
     try:
         # The forced password-change gate is off here on purpose. It answers
         # with 403, which this function would read as "not signed in" and turn
@@ -737,7 +746,8 @@ async def load_header_notifications(request: Request, db: AsyncSession, user: ob
 
     The same guard as ``load_active_timer``: only a ``GET`` that is not an htmx
     request renders the header, so everything else skips the query (one
-    ``count`` on the user's own rows). The bell's badge is therefore right
+    grouped ``count`` on the user's own rows; the meetings rule costs more only
+    when some unread row is about a meeting, ``NotificationStore.counts``). The bell's badge is therefore right
     without JavaScript on every signed-in page; the component keeps it current
     from there.
     """

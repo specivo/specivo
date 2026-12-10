@@ -65,7 +65,7 @@ Attachments also work on issues and comments — see [Attachments](../issues/att
 ## What's next
 
 - [History & linking](history-linking.md) — view past versions, revert, restore from trash, and
-  cross-link with `[[Page Name]]`.
+  cross-link with `[[Page Name]]` (another project's page: `[[KEY:Page Name]]`).
 - [Markdown reference](../reference/markdown.md) — the full set of formatting you can use.
 - [Tags](../projects/tags.md) — attach colored labels to wiki pages and filter by them across your
   projects.

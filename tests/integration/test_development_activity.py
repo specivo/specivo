@@ -35,6 +35,7 @@ from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.repository_hooks import process_delivery
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -637,7 +638,9 @@ class TestDetachAndMove:
         assert await _count(db_session, IssueCommitLink) == 0
         audit = (
             await db_session.execute(
-                select(SecurityAuditLog).where(SecurityAuditLog.event_type == "development_link_detached")
+                only_own_audit_rows(select(SecurityAuditLog)).where(
+                    SecurityAuditLog.event_type == "development_link_detached"
+                )
             )
         ).scalar_one()
         assert audit.user_id == world.editor.id
@@ -676,7 +679,9 @@ class TestDetachAndMove:
         assert (link.issue_id, link.source) == (world.issues["DEV-2"].id, "manual")
         audit = (
             await db_session.execute(
-                select(SecurityAuditLog).where(SecurityAuditLog.event_type == "development_link_moved")
+                only_own_audit_rows(select(SecurityAuditLog)).where(
+                    SecurityAuditLog.event_type == "development_link_moved"
+                )
             )
         ).scalar_one()
         assert audit.details["target_issue"] == "DEV-2"

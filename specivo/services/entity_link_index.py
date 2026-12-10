@@ -53,7 +53,8 @@ ISSUE_COMMENTS = "issue_comments"
 #: A new attachment: the sources with an unresolved link naming its filename.
 ATTACHMENT = "attachment"
 
-_ISSUE_ATTRS = ("description", "project_id", "project_key", "sequence_number")
+# The subject too: the glossary matcher (run with the rebuild) reads it.
+_ISSUE_ATTRS = ("subject", "description", "project_id", "project_key", "sequence_number")
 _JOURNAL_ATTRS = ("notes", "issue_id", "wiki_page_id")
 _WIKI_PAGE_ATTRS = ("slug", "title", "deleted_at", "wiki_id")
 

@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+
+{% block title %}{% if errors %}{% trans %}Error{% endtrans %}: {% elif reveal %}{% if reveal.rotated %}{% trans %}New address{% endtrans %}{% else %}{% trans %}Feed created{% endtrans %}{% endif %} - {% endif %}{% trans %}Calendar feeds{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{#- Labels of the feed kinds and issue spans; an unknown kind shows its name. -#}
+{% macro kind_label(kind) -%}
+{%- if kind == 'issues' -%}{% trans %}Issues{% endtrans %}
+{%- elif kind == 'versions' -%}{% trans %}Versions{% endtrans %}
+{%- elif kind == 'sprints' -%}{% trans %}Sprints{% endtrans %}
+{%- elif kind == 'recurring' -%}{% trans %}Recurring tasks{% endtrans %}
+{%- elif kind == 'meetings' -%}{% trans %}Meetings{% endtrans %}
+{%- else -%}{{ kind }}{%- endif -%}
+{%- endmacro %}
+
+{% macro error_text(code) -%}
+{%- if code == 'name_required' -%}{% trans %}Give the feed a name, for example the calendar it goes into.{% endtrans %}
+{%- elif code == 'name_too_long' -%}{% trans count=name_max %}Use at most %(count)d characters.{% endtrans %}
+{%- elif code == 'project_required' -%}{% trans %}Choose the project whose dates the feed shows.{% endtrans %}
+{%- elif code == 'project_not_found' -%}{% trans %}No project with this key that you can read. Pick one from the suggestions.{% endtrans %}
+{%- elif code == 'kinds_required' -%}{% trans %}Tick at least one kind of item.{% endtrans %}
+{%- elif code == 'kinds_unknown' -%}{% trans %}Tick only the kinds of items listed here.{% endtrans %}
+{%- elif code == 'calendar_feed_limit' -%}{% trans count=max_feeds %}You have %(count)d calendar feeds, the most allowed. Revoke one first.{% endtrans %}
+{%- elif code == 'calendar_feeds_disabled' -%}{% trans %}Calendar feeds are turned off on this instance.{% endtrans %}
+{%- else -%}{% trans %}The feed could not be saved. Check the form and try again.{% endtrans %}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro field_error(name) -%}
+{%- if errors[name] %}<p class="form-error" id="calfeed-{{ name }}-error">{{ error_text(errors[name]) }}</p>{% endif -%}
+{%- endmacro %}
+
+{% block content %}
+{% from "components/filter_combobox.html" import issue_combobox %}
+<div class="breadcrumbs">
+  <a href="{{ base }}/">{% trans %}Home{% endtrans %}</a>
+  <span class="sep">/</span>
+  <a href="{{ base }}/my/profile/">{% trans %}Profile{% endtrans %}</a>
+  <span class="sep">/</span>
+  <span class="current">{% trans %}Calendar feeds{% endtrans %}</span>
+</div>
+
+<div class="sp-calfeed-page" data-sp-calfeed-page="{{ base }}{{ page_path }}">
+<h1 class="sp-page-h1">{% trans %}Calendar feeds{% endtrans %}</h1>
+<p class="sp-calfeed-intro">{% trans %}Show your Specivo dates in a calendar application such as Google Calendar, Apple Calendar, Outlook or Thunderbird. Each feed has a secret address that the application checks for changes. It works one way: nothing you do in the calendar application comes back to Specivo.{% endtrans %}</p>
+
+{% if notice == "revoked" %}
+<div class="flash flash-success" role="status" tabindex="-1" data-sp-calfeed-notice data-testid="calfeed-notice">{% trans %}Feed revoked. Its address no longer works.{% endtrans %}</div>
+{% endif %}
+{% if errors.form %}
+<div class="flash flash-error" role="alert" data-testid="calfeed-error">{{ error_text(errors.form) }}</div>
+{% endif %}
+{% if not enabled %}
+<div class="flash flash-info" role="status" data-testid="calfeed-disabled">{% trans %}An administrator has turned calendar feeds off on this instance. Feed addresses do not answer, and no feed can be created or given a new address. You can still revoke your feeds.{% endtrans %}</div>
+{% endif %}
+
+{% if reveal %}
+<section class="sp-calfeed-reveal" data-sp-calfeed-reveal aria-labelledby="calfeed-reveal-title" data-testid="calfeed-reveal">
+  <svg class="sp-calfeed-reveal-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.78 7.78 5.5 5.5 0 017.78-7.78zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+  <div class="sp-calfeed-reveal-body">
+    <h2 class="sp-calfeed-reveal-title" id="calfeed-reveal-title" tabindex="-1" data-sp-calfeed-reveal-heading>
+      {%- if reveal.rotated -%}
+      {% trans name=reveal.name %}New address for “%(name)s”{% endtrans %}
+      {%- else -%}
+      {% trans name=reveal.name %}Feed “%(name)s” created{% endtrans %}
+      {%- endif -%}
+    </h2>
+    <p class="sp-calfeed-reveal-lead">{% trans %}Copy the address now: this is the only time it is shown in full. In your calendar application, add a calendar by URL (it may be called “From URL”, “Subscribe to calendar” or “Add internet calendar”) and paste it there.{% endtrans %}</p>
+    <label class="form-label" for="calfeed-url">{% trans %}Feed address{% endtrans %}</label>
+    <div class="sp-calfeed-url-row">
+      <input id="calfeed-url" class="form-input sp-calfeed-url" type="text" readonly
+             value="{{ reveal.url }}" autocomplete="off" spellcheck="false" autocapitalize="off"
+             aria-describedby="calfeed-reveal-warning" data-sp-calfeed-url data-testid="calfeed-url">
+      <button type="button" class="sp-btn sp-btn-primary sp-calfeed-copy" data-sp-calfeed-copy
+              data-msg-copied="{{ _('Address copied.') }}"
+              data-msg-manual="{{ _('The address is selected. Copy it with your device’s copy command.') }}"
+              data-testid="calfeed-copy">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+        {% trans %}Copy{% endtrans %}
+      </button>
+    </div>
+    <p class="sp-calfeed-copy-status" role="status" aria-live="polite" data-sp-calfeed-copy-status></p>
+    <p class="sp-calfeed-warning" id="calfeed-reveal-warning">
+      <strong>{% trans %}Anyone with this address can read these items.{% endtrans %}</strong>
+      {% trans %}Keep it private. If it gets out, give the feed a new address or revoke it.{% endtrans %}
+      {%- if reveal.rotated %} {% trans %}The old address has stopped working: update it in your calendar application.{% endtrans %}{% endif %}
+      {% trans %}When you leave this page, the address is hidden for good.{% endtrans %}
+    </p>
+  </div>
+</section>
+{% endif %}
+
+<section class="card sp-calfeed-card" aria-labelledby="calfeed-list-title" data-testid="calfeed-list">
+  <div class="sp-calfeed-card-head">
+    <h2 class="sp-calfeed-h2" id="calfeed-list-title">{% trans %}Your feeds{% endtrans %}</h2>
+    {% if feeds %}<span class="sp-calfeed-count">{% trans count=feeds|length, max=max_feeds %}%(count)d of %(max)d feeds{% endtrans %}</span>{% endif %}
+  </div>
+  {% if feeds %}
+  <ul class="sp-calfeed-list">
+    {% for feed in feeds %}
+    <li class="sp-calfeed-row" data-feed-id="{{ feed.id }}" data-testid="calfeed-row">
+      <div class="sp-calfeed-row-main">
+        <h3 class="sp-calfeed-name">{{ feed.name }}</h3>
+        <p class="sp-calfeed-scope">
+          {%- if feed.scope == 'project' -%}
+          {% trans %}Project{% endtrans %} <a href="{{ base }}/projects/{{ feed.project | urlencode }}/">{{ feed.project }}</a>
+          {%- else -%}
+          {% trans %}My items{% endtrans %}
+          {%- endif -%}
+        </p>
+      </div>
+      <dl class="sp-calfeed-meta">
+        <div><dt>{% trans %}Includes{% endtrans %}</dt>
+          <dd>{% for kind in feed.kinds %}{{ kind_label(kind) }}{% if kind == 'issues' %} ({% if feed.issue_span == 'span' %}{% trans %}start to due date{% endtrans %}{% else %}{% trans %}on the due date{% endtrans %}{% endif %}){% endif %}{% if not loop.last %}, {% endif %}{% else %}{% trans %}Nothing{% endtrans %}{% endfor %}</dd></div>
+        <div><dt>{% trans %}Created{% endtrans %}</dt><dd>{{ feed.created_at | localdt(user.timezone) }}</dd></div>
+        <div><dt>{% trans %}Last used{% endtrans %}</dt><dd>{% if feed.last_accessed_at %}{{ feed.last_accessed_at | localdt(user.timezone) }}{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd></div>
+        <div><dt>{% trans %}Address{% endtrans %}</dt><dd><span class="sp-visually-hidden">{% trans %}Starts with{% endtrans %} </span><code class="sp-calfeed-prefix" data-testid="calfeed-prefix"><span aria-hidden="true">…/</span>{{ feed.token_prefix }}<span aria-hidden="true">…</span></code></dd></div>
+      </dl>
+      <div class="sp-calfeed-actions">
+        {% if enabled %}
+        <form method="post" action="{{ base }}{{ page_path }}{{ feed.id }}/rotate/">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="sp-btn-sm" data-testid="calfeed-rotate"
+                  data-confirm="{% trans name=feed.name %}Give “%(name)s” a new address? The current address stops working at once, so calendar applications that use it stop getting updates until you paste the new one.{% endtrans %}">
+            {% trans %}Rotate{% endtrans %}<span class="sp-visually-hidden"> {{ feed.name }}</span>
+          </button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ base }}{{ page_path }}{{ feed.id }}/revoke/">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="sp-btn-sm danger" data-testid="calfeed-revoke"
+                  data-confirm="{% trans name=feed.name %}Revoke “%(name)s”? Its address stops working at once and the feed is removed. This cannot be undone.{% endtrans %}">
+            {% trans %}Revoke{% endtrans %}<span class="sp-visually-hidden"> {{ feed.name }}</span>
+          </button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="sp-calfeed-empty" data-testid="calfeed-empty">
+    <p>{% trans %}You have no calendar feeds yet.{% endtrans %}</p>
+    <p>{% trans %}A feed lists your meetings and the due dates of your issues, versions, sprints and recurring tasks, from 30 days back to a year ahead. Your calendar application shows them and refreshes them on its own; edits made there do not change anything in Specivo.{% endtrans %}</p>
+  </div>
+  {% endif %}
+</section>
+
+{% if enabled %}
+<section class="card sp-calfeed-card" id="new-feed" aria-labelledby="calfeed-new-title" data-testid="calfeed-new">
+  <div class="sp-calfeed-card-head">
+    <h2 class="sp-calfeed-h2" id="calfeed-new-title">{% trans %}New feed{% endtrans %}</h2>
+  </div>
+  {% if limit_reached %}
+  <p class="sp-calfeed-limit" data-testid="calfeed-limit">{% trans count=max_feeds %}You have %(count)d feeds, the most allowed. Revoke one you no longer use to create another.{% endtrans %}</p>
+  {% else %}
+  <form method="post" action="{{ base }}{{ page_path }}new/" class="sp-calfeed-form" data-testid="calfeed-form" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="form-group">
+      <label class="form-label" for="calfeed-name">{% trans %}Name{% endtrans %}</label>
+      <input id="calfeed-name" name="name" class="form-input sp-calfeed-name-input" type="text" required
+             maxlength="{{ name_max }}" value="{{ form.name }}" autocomplete="off"
+             aria-describedby="{% if errors.name %}calfeed-name-error {% endif %}calfeed-name-hint"
+             {% if errors.name %}aria-invalid="true"{% endif %}>
+      <p class="form-hint sp-calfeed-hint" id="calfeed-name-hint">{% trans %}For you to tell feeds apart, for example “Work phone”.{% endtrans %}</p>
+      {{ field_error('name') }}
+    </div>
+
+    <fieldset class="form-group sp-fieldset-plain">
+      <legend class="form-label">{% trans %}Items{% endtrans %}</legend>
+      <label class="sp-calfeed-choice">
+        <input type="radio" name="scope" value="me" aria-describedby="calfeed-scope-me-hint" {{ 'checked' if form.scope != 'project' else '' }}>
+        <span><span class="sp-calfeed-choice-title">{% trans %}My items{% endtrans %}</span>
+          <span class="sp-calfeed-choice-hint" id="calfeed-scope-me-hint" aria-hidden="true">{% trans %}Open issues and recurring tasks assigned to you, meetings you take part in, and the versions and sprints of their projects.{% endtrans %}</span></span>
+      </label>
+      <label class="sp-calfeed-choice">
+        <input type="radio" name="scope" value="project" aria-describedby="calfeed-scope-project-hint" {{ 'checked' if form.scope == 'project' else '' }} data-testid="calfeed-scope-project">
+        <span><span class="sp-calfeed-choice-title">{% trans %}One project{% endtrans %}</span>
+          <span class="sp-calfeed-choice-hint" id="calfeed-scope-project-hint" aria-hidden="true">{% trans %}Everything in the project that you can see.{% endtrans %}</span></span>
+      </label>
+    </fieldset>
+
+    <div class="form-group sp-calfeed-project">
+      <label class="form-label" for="calfeed-project">{% trans %}Project{% endtrans %}</label>
+      {{ issue_combobox("project", "calfeed-project", _("Projects"), _("Project name or key"), base ~ "/api/v1/projects/", testid="calfeed-project", input_class="form-input", kind="project", value=form.project, maxlength=100, described_by='calfeed-project-error' if errors.project else '') }}
+      {{ field_error('project') }}
+    </div>
+
+    <fieldset class="form-group sp-fieldset-plain">
+      <legend class="form-label">{% trans %}Include{% endtrans %}</legend>
+      <div class="sp-calfeed-checks">
+        {% for kind in kind_choices %}
+        <label class="sp-calfeed-check">
+          <input type="checkbox" name="kinds" value="{{ kind }}" {{ 'checked' if kind in form.kinds else '' }}{% if errors.kinds %} aria-invalid="true" aria-describedby="calfeed-kinds-error"{% endif %}>
+          {{ kind_label(kind) }}
+        </label>
+        {% endfor %}
+      </div>
+      {{ field_error('kinds') }}
+    </fieldset>
+
+    <fieldset class="form-group sp-fieldset-plain">
+      <legend class="form-label">{% trans %}Show issues{% endtrans %}</legend>
+      <label class="sp-calfeed-choice">
+        <input type="radio" name="issue_span" value="due" {{ 'checked' if form.issue_span != 'span' else '' }}>
+        <span class="sp-calfeed-choice-title">{% trans %}On the due date{% endtrans %}</span>
+      </label>
+      <label class="sp-calfeed-choice">
+        <input type="radio" name="issue_span" value="span" {{ 'checked' if form.issue_span == 'span' else '' }}>
+        <span class="sp-calfeed-choice-title">{% trans %}From the start date to the due date{% endtrans %}</span>
+      </label>
+    </fieldset>
+
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="calfeed-create">{% trans %}Create feed{% endtrans %}</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+</div>
+{% endblock %}

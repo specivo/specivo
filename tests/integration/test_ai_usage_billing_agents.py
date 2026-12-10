@@ -12,13 +12,22 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, Response
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.models.ai_usage_entry import AiUsageEntry
+from specivo.models.issue import Issue
+from specivo.models.member import Member, MemberRole
+from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
+from specivo.services.permission_service import clear_role_cache
+from tests.factories.issue import IssueFactory
+from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.user import ServiceAccountFactory, UserFactory
-from tests.integration.test_ai_usage_billing import World, billing, build_world, gateway, one, record, stored
+from tests.integration.test_ai_usage_billing import URL, World, billing, build_world, gateway, one, record, stored
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -41,10 +50,14 @@ async def _agent(db: AsyncSession, w: World) -> User:
 
 
 async def _works_for(client: AsyncClient, w: World, agent: User, owner: User | None) -> Response:
+    """Set it as the administrator signed in: the route refuses every API key."""
+    from specivo.core.config import get_settings
+    from specivo.services.auth_service import _make_access_token
+
     return await client.put(
         f"/api/v1/admin/users/{agent.id}/works-for/",
         json={"works_for_id": owner.id if owner else None},
-        headers=w.auth("admin"),
+        headers={"Authorization": f"Bearer {_make_access_token(w.admin, get_settings())}"},
     )
 
 
@@ -166,6 +179,7 @@ async def test_the_admin_page_sets_and_clears_works_for(
 async def test_a_deactivated_owner_no_longer_pays_for_the_agent(
     client: AsyncClient, db_session: AsyncSession, w: World
 ) -> None:
+    """Nor does the agent push usage for them: the push is refused, nothing is stored or billed."""
     agent = await _agent(db_session, w)
     assert (await _works_for(client, w, agent, w.alice)).status_code == 200
     covered = await one(client, w, "agent", record("k-agent-before"))
@@ -173,5 +187,105 @@ async def test_a_deactivated_owner_no_longer_pays_for_the_agent(
 
     w.alice.status = "deactivated"
     await db_session.commit()
-    after = await one(client, w, "agent", record("k-agent-after"))
-    assert billing(after) == ("unknown", None)
+    resp = await client.post(URL, json=_batch(record("k-agent-after")), headers=w.auth("agent"))
+    assert resp.status_code == 403 and resp.json()["errors"][0]["code"] == "on_behalf_of_inactive"
+    assert await _entries(db_session, "k-agent-after") == 0
+
+
+# ---------------------------------------------------------------------------
+# An agent whose person is gone pushes nothing on their behalf
+# ---------------------------------------------------------------------------
+
+
+def _batch(*records: dict[str, Any]) -> dict[str, Any]:
+    return {"schema": "specivo.ai-usage.v1", "client": {"name": "billing-tests"}, "records": list(records)}
+
+
+async def _entries(db: AsyncSession, *keys: str) -> int:
+    stmt = select(func.count()).select_from(AiUsageEntry).where(AiUsageEntry.idempotency_key.in_(keys))
+    return int(await db.scalar(stmt) or 0)
+
+
+async def _logging_agent(db: AsyncSession, w: World, person: User) -> tuple[User, str]:
+    """The agent, a logger in ``BILR`` working for *person*, and an issue of ``BILR`` both may see."""
+    agent = await _agent(db, w)
+    role = (await db.execute(select(Role).where(Role.name == "Bilr Logger"))).scalar_one()
+    for user in {agent.id: agent, person.id: person}.values():
+        if await db.scalar(select(Member.id).where(Member.project_id == w.p.id, Member.user_id == user.id)) is None:
+            member = Member(project_id=w.p.id, user_id=user.id)
+            db.add(member)
+            await db.flush()
+            db.add(MemberRole(member_id=member.id, role_id=role.id))
+    status = StatusFactory.build(name="Bilr New", position=1, category="backlog")
+    db.add(status)
+    await db.flush()
+    tracker = TrackerFactory.build(name="Bilr Task", default_status_id=status.id)
+    priority = PriorityFactory.build(name="Bilr Normal", position=1, is_default=True)
+    db.add_all([tracker, priority])
+    await db.flush()
+    issue = IssueFactory.build(
+        project_id=w.p.id,
+        project_key=w.p.key,
+        sequence_number=1,
+        tracker_id=tracker.id,
+        status_id=status.id,
+        priority_id=priority.id,
+        author_id=w.admin.id,
+        subject="Bilr roadmap",
+    )
+    db.add(issue)
+    await db.flush()
+    issue.root_id = issue.id
+    w.p.issue_sequence = 1
+    agent.works_for_id = person.id
+    await db.commit()
+    clear_role_cache(db)
+    return agent, f"{w.p.key}-1"
+
+
+def _attributed(key: str, issue_ref: str) -> dict[str, Any]:
+    return record(key, attribution={"project_key": "BILR", "issue_ref": issue_ref})
+
+
+async def test_an_agent_whose_person_is_deactivated_pushes_no_usage_on_their_behalf(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    _agent_user, issue_ref = await _logging_agent(db_session, w, w.alice)
+    before = await one(client, w, "agent", _attributed("k-gone-before", issue_ref))
+    entry = await stored(db_session, before["entry_id"])
+    assert (entry.project_id, entry.issue_id) == (w.p.id, await _issue_id(db_session, w))
+
+    resp = await client.post(f"/api/v1/admin/users/{w.alice.id}/deactivate/", headers=w.auth("admin"))
+    assert resp.status_code == 200, resp.text
+    totals = await _entries(db_session, "k-gone-before")
+    for method, kw in (("POST", {"json": _batch(_attributed("k-gone-after", issue_ref))}), ("GET", {})):
+        resp = await client.request(method, URL + "/", headers=w.auth("agent"), **kw)  # type: ignore[arg-type]
+        assert resp.status_code == 403, (method, resp.text)
+        assert resp.json()["errors"][0]["code"] == "on_behalf_of_inactive"
+        assert "Bilr roadmap" not in resp.text
+    assert await _entries(db_session, "k-gone-after") == 0
+    assert await _entries(db_session, "k-gone-before") == totals == 1
+
+
+async def test_an_agents_person_cannot_be_deleted_so_its_usage_stays_on_their_behalf(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    carol: User = UserFactory.build(login="bilr_carol", status="active")
+    db_session.add(carol)
+    await db_session.flush()
+    agent, issue_ref = await _logging_agent(db_session, w, carol)
+    carol_id, agent_id = carol.id, agent.id
+
+    with pytest.raises(IntegrityError, match="fk_users_works_for_id"):
+        await db_session.execute(delete(User).where(User.id == carol_id))
+    await db_session.rollback()
+
+    reloaded = await db_session.get(User, agent_id, populate_existing=True)
+    assert reloaded is not None and reloaded.works_for_id == carol_id
+    result = await one(client, w, "agent", _attributed("k-carol", issue_ref))
+    entry = await stored(db_session, result["entry_id"])
+    assert entry.user_id == agent_id and entry.project_id is not None and entry.issue_id is not None
+
+
+async def _issue_id(db: AsyncSession, w: World) -> int:
+    return int(await db.scalar(select(Issue.id).where(Issue.project_id == w.p.id, Issue.sequence_number == 1)))

@@ -50,12 +50,14 @@ from specivo.services.embedding_service import EmbeddingService
 from specivo.services.journal_service import JournalService
 from specivo.services.permission_service import Permission
 from specivo.services.wiki_service import WikiService
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
+from tests.integration.vector_storage import ensure_storage
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 # A term that appears only in rows this module creates, so a search for it
 # cannot pick up another module's fixtures.
@@ -177,6 +179,7 @@ async def world(db_session: AsyncSession) -> World:
     )
     db_session.add(model)
     await db_session.commit()
+    await ensure_storage(db_session, model)
 
     journals = JournalService()
     public_comment = await journals.add_comment(
@@ -656,10 +659,14 @@ async def test_anonymous_reads_write_no_audit_rows(
     client: AsyncClient, db_session: AsyncSession, live: World, route: str
 ) -> None:
     """A crawler must not be able to fill the audit log one row per request."""
-    before = (await db_session.execute(select(func.count()).select_from(SecurityAuditLog))).scalar_one()
+    before = (
+        await db_session.execute(only_own_audit_rows(select(func.count()).select_from(SecurityAuditLog)))
+    ).scalar_one()
 
     resp = await client.get(_allowlisted(live)[route])
     assert resp.status_code == 200
 
-    after = (await db_session.execute(select(func.count()).select_from(SecurityAuditLog))).scalar_one()
+    after = (
+        await db_session.execute(only_own_audit_rows(select(func.count()).select_from(SecurityAuditLog)))
+    ).scalar_one()
     assert after == before

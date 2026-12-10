@@ -20,9 +20,11 @@ from specivo.models.attachment import Attachment
 from specivo.models.auth import ApiKey, RefreshToken
 from specivo.models.base import Base, LockVersionMixin, TimestampMixin
 from specivo.models.billing_rate import BillingRate
-from specivo.models.concept import ConceptExtractionSource, ConceptMention, EntityConcept
+from specivo.models.calendar_feed import CalendarFeed
+from specivo.models.concept import ConceptExtractionSource, ConceptMention, ConceptTerm, EntityConcept
 from specivo.models.credential import CredentialAuditLog, ExternalSystem, IssuedCredential
 from specivo.models.currency import Currency
+from specivo.models.decision import Decision, DecisionDecider, DecisionLink
 from specivo.models.entity_link import EntityLink
 from specivo.models.exchange_rate import ExchangeRate
 from specivo.models.hermes_receiver import HermesDelivery, HermesReceiver
@@ -31,11 +33,22 @@ from specivo.models.issue import Issue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.kill_switch import KillEvent, KillTriggerConfig
-from specivo.models.link_suggestion import EntitySuggestion, EntityVector
+from specivo.models.knowledge_health import KnowledgeFindingDismissal
+from specivo.models.link_suggestion import EntitySuggestion
 from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
+from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, MeetingParticipant
+from specivo.models.meeting_action_item import MeetingActionItem
+from specivo.models.meeting_series import (
+    MeetingSeries,
+    MeetingSeriesParticipant,
+    MeetingSeriesSpeaker,
+    MeetingSeriesTopic,
+)
 from specivo.models.member import Member, MemberRole
+from specivo.models.metadata_preset import MetadataPreset
 from specivo.models.metadata_schema import MetadataSchema
 from specivo.models.notification import Notification, NotificationPreference
+from specivo.models.passage_link import PassageLink
 from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
 from specivo.models.reaction import Mention, Reaction
 from specivo.models.recurrence_exception import RecurrenceException
@@ -58,7 +71,7 @@ from specivo.models.repository import (
 from specivo.models.role import Role
 from specivo.models.saved_filter import SavedFilter
 from specivo.models.scim import ScimResource
-from specivo.models.search import ChunkEmbedding, EmbeddingModel, ProjectEmbeddingConfig, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, ProjectEmbeddingConfig, SearchChunk, SearchSource
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.setting import Setting
 from specivo.models.sprint import Sprint
@@ -74,6 +87,8 @@ from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
 from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
 
 __all__ = [
+    "KnowledgeFindingDismissal",
+    "MeetingActionItem",
     "AgentGroup",
     "AgentGroupMembership",
     "AgentSession",
@@ -93,6 +108,7 @@ __all__ = [
     "AgentWorkSessionConnection",
     "AgentWorkSessionIssue",
     "BillingRate",
+    "CalendarFeed",
     "Base",
     "HermesDelivery",
     "HermesReceiver",
@@ -128,12 +144,12 @@ __all__ = [
     "Reaction",
     "RecurrenceException",
     "RecurringPattern",
+    "MetadataPreset",
     "MetadataSchema",
     "Notification",
     "NotificationPreference",
     "SavedFilter",
     "ScimResource",
-    "ChunkEmbedding",
     "EmbeddingModel",
     "ProjectEmbeddingConfig",
     "SearchChunk",
@@ -148,11 +164,23 @@ __all__ = [
     "EntitySuggestion",
     "EntityConcept",
     "ConceptMention",
+    "ConceptTerm",
     "ConceptExtractionSource",
     "ProjectAiProvider",
-    "EntityVector",
     "ExchangeRate",
+    "ExternalParticipant",
     "ProjectKeyAlias",
+    "Decision",
+    "DecisionDecider",
+    "DecisionLink",
+    "Meeting",
+    "MeetingLink",
+    "MeetingParticipant",
+    "MeetingSeries",
+    "MeetingSeriesParticipant",
+    "MeetingSeriesSpeaker",
+    "MeetingSeriesTopic",
+    "PassageLink",
     "Member",
     "MemberRole",
     "Project",
@@ -187,5 +215,10 @@ __all__ = [
 # Registers the session events that keep search chunks and the entity link
 # graph in step with content. Imported here, after every model, so that any
 # process that loads the models (api, worker, CLI, tests) indexes the same way.
+# The conversation models (schema ``conv``) join the metadata here, so Alembic and the
+# drift check see them; they are imported from their own package, never through this module.
+# The vector tables join it the same way: only specivo.search.vectors may use them.
+import specivo.conversations.models
+import specivo.models.vectors
 import specivo.services.entity_link_index
 import specivo.services.search_index_service  # noqa: F401

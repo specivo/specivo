@@ -121,7 +121,7 @@
     <template x-if="!targetUser.is_service_account">
       <div class="sp-info-row">
         <span class="sp-info-label">{% trans %}Password{% endtrans %}</span>
-        <span class="sp-info-value" :style="targetUser.must_change_password ? 'color: var(--sp-warning)' : ''"
+        <span class="sp-info-value" :style="targetUser.must_change_password ? 'color: var(--sp-warning-text)' : ''"
               x-text="targetUser.must_change_password
                 ? i18n.passwordTemporary
                 : i18n.passwordOwn"></span>
@@ -147,6 +147,9 @@
       <span class="sp-info-value" data-testid="works-for-current"><strong>{{ works_for.display_name or works_for.login }}</strong> <span style="color: var(--sp-text-muted); font-family: var(--sp-font-mono);">{{ works_for.login }}</span></span>
       <button type="submit" class="sp-btn sp-btn-ghost">{% trans %}Remove{% endtrans %}</button>
     </form>
+    {% if admin_held_back %}
+    <p class="flash flash-warning" role="status" data-testid="admin-held-back">{% trans %}Administrator rights held back: the person it works for is not an active administrator, so this agent acts with its own roles only.{% endtrans %}</p>
+    {% endif %}
     {% else %}
     <p style="font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); margin-bottom: var(--sp-space-md);" data-testid="works-for-none">{% trans %}Nobody: the agent's usage is billed through its own accounts.{% endtrans %}</p>
     {% endif %}
@@ -261,7 +264,7 @@
       </form>
       {% include "pages/auth/_api_key_project_picker.html" %}
     </div>
-    <div x-show="createError" style="color: var(--sp-danger); font-size: var(--sp-font-size-sm); margin-bottom: var(--sp-space-md);" x-text="createError"></div>
+    <div x-show="createError" style="color: var(--sp-danger-text); font-size: var(--sp-font-size-sm); margin-bottom: var(--sp-space-md);" x-text="createError"></div>
 
     {# Keys table #}
     <table class="issue-table">

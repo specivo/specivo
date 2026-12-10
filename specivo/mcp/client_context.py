@@ -10,7 +10,7 @@ publishes the connection the request came on, its transport session id, in
 (the same id after the session is restored from Redis), the ``session_id``
 query parameter of a legacy SSE message post.
 
-``_get_session_and_user`` in ``specivo.mcp.server`` passes that client and
+``_get_session_and_user`` in ``specivo.mcp.app`` passes that client and
 connection to ``AgentSessionService.get_or_create_session`` (one agent session
 per connection) and publishes the resulting
 agent session id in ``agent_session_id_var`` for the duration of the tool

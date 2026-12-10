@@ -123,7 +123,7 @@ ai-usage hooks install --tool all
 ## 技术栈
 
 - Python 3.14、FastAPI、SQLAlchemy 2.0 async、Pydantic V2
-- PostgreSQL 19 或 18（含 ltree 和 pgvector）、Valkey（Redis 协议）
+- PostgreSQL，含 ltree 和 pgvector（在 18 和 19 上经过测试并受支持；15 到 17 可能可以工作，但未经测试；低于 15 无法工作）、Valkey（Redis 协议）
 - Celery 处理后台任务
 - 前端使用 Jinja2、Alpine.js、htmx
 

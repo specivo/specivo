@@ -31,3 +31,29 @@ def test_graph_metadata_keys_are_saved_from_the_general_tab(admin_page: Page, ap
     field.fill("bad/key")
     admin_page.get_by_test_id("project-general-save").click()
     expect(admin_page.get_by_test_id("project-general-message")).to_contain_text("cannot contain '/'")
+
+
+def test_people_edges_are_off_by_default_and_saved_from_the_general_tab(
+    admin_page: Page, api_client: httpx.Client
+) -> None:
+    key = create_project(api_client)["key"]
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    admin_page.goto(f"/projects/{key}/settings/")
+    group = admin_page.get_by_test_id("project-people-edges")
+    expect(group).to_be_visible()
+    for box in ("Issue authors", "People who commented on an issue", "Wiki page editors"):
+        expect(admin_page.get_by_label(box)).not_to_be_checked()
+
+    admin_page.get_by_label("Issue authors").check()
+    admin_page.get_by_label("People who commented on an issue").check()
+    admin_page.get_by_test_id("project-general-save").click()
+    expect(admin_page.get_by_test_id("project-general-message")).to_contain_text("Saved successfully.")
+    assert api_client.get(f"/api/v1/projects/{key}/").json()["graph_people_edges"] == ["author", "commenter"]
+
+    admin_page.reload()
+    expect(admin_page.get_by_label("Issue authors")).to_be_checked()
+    admin_page.get_by_label("Issue authors").uncheck()
+    admin_page.get_by_test_id("project-general-save").click()
+    expect(admin_page.get_by_test_id("project-general-message")).to_contain_text("Saved successfully.")
+    assert api_client.get(f"/api/v1/projects/{key}/").json()["graph_people_edges"] == ["commenter"]
+    tracker.assert_no_errors()

@@ -7,7 +7,7 @@ A client treats anything but an explicit ``readOnlyHint: true`` as a write, so a
 tool without hints costs an approval.
 
 The table is the one place the classification lives. Each ``@mcp.tool`` in
-``specivo.mcp.server`` passes ``annotations=TOOL_ANNOTATIONS["<name>"]``, and
+``specivo.mcp.register`` passes ``annotations=TOOL_ANNOTATIONS["<name>"]``, and
 ``tests/unit/test_mcp_tool_annotations.py`` fails when a registered tool has no entry.
 
 Rules:
@@ -46,6 +46,7 @@ def _write(*, destructive: bool = False, idempotent: bool = False) -> ToolAnnota
 
 _READ_ONLY = (
     "specivo_whoami",
+    "specivo_agenda",
     "specivo_setup_guide",
     "specivo_list_projects",
     "specivo_list_issues",
@@ -66,9 +67,16 @@ _READ_ONLY = (
     "specivo_issue_development",
     "specivo_search",
     "specivo_get_links",
+    "specivo_context_pack",
+    "specivo_resolve_refs",
+    "specivo_who_knows",
+    "specivo_knowledge_report",
     "specivo_read_wiki",
     "specivo_read_wiki_section",
     "specivo_ai_usage_report",
+    "specivo_list_meetings",
+    "specivo_show_meeting",
+    "specivo_read_transcript",
 )
 
 # Deletes, and changes that cannot be undone through the tools. Repeating one has no
@@ -80,6 +88,11 @@ _DESTRUCTIVE = (
     "specivo_delete_tag",
     "specivo_delete_recurring_pattern",
     "specivo_remove_relation",
+    # Ops add, remove, confirm, reject: a repeated add answers "already linked", a repeated remove finds
+    # nothing, confirming or rejecting again changes nothing; remove deletes a link.
+    "specivo_link",
+    # Ops list, get, create, update, archive, restore, promote, merge: merge removes the merged concept for good.
+    "specivo_glossary",
     "specivo_complete_sprint",
     # Removes an untouched issue already generated for the skipped occurrence.
     "specivo_skip_recurrence_occurrence",
@@ -97,6 +110,7 @@ _IDEMPOTENT = (
     "specivo_update_sprint",
     "specivo_start_sprint",
     "specivo_update_recurring_pattern",
+    "specivo_take_over_recurring_pattern",
     "specivo_update_metadata_schema",
     "specivo_add_relation",
     # Ops accept, dismiss: a decided suggestion is refused when decided again.
@@ -109,6 +123,11 @@ _IDEMPOTENT = (
     "specivo_agent_session",
     # Ops list, count, read, done, read_all: marking read or done again changes nothing more.
     "specivo_notifications",
+    "specivo_update_meeting",
+    # Ops list, map: mapping a label to the same person again changes nothing.
+    "specivo_meeting_speakers",
+    # Dismissing the same finding again stores the same fingerprint (only the time moves).
+    "specivo_dismiss_finding",
 )
 
 # Writes that add something or apply a relative change each time they run.
@@ -120,8 +139,17 @@ _ADDITIVE = (
     "specivo_create_sprint",
     "specivo_create_metadata_schema",
     "specivo_create_recurring_pattern",
+    "specivo_create_meeting",
+    # Ops list, get, create, update, supersede, link, unlink: create adds a decision every time; an
+    # unlinked link can be made again and a superseded decision set back, so nothing is lost for good.
+    "specivo_decisions",
+    # Ops link, unlink, create_issue, decision, action_item: a repeated link answers "already
+    # linked", but create_issue adds an issue every time. An unlinked link can be made again.
+    "specivo_link_passage",
     "specivo_add_comment",
     "specivo_append_wiki",
+    # dry_run=false moves issues by a plan; a repeat finds the dates changed and is refused (plan_changed).
+    "specivo_reschedule",
     # Search-and-replace of the first occurrence: a repeat can hit the next one.
     "specivo_edit_description",
     "specivo_edit_wiki",
@@ -145,7 +173,12 @@ _ADDITIVE = (
 # create adds a claim, and delete removes a draft or rejected one for good.
 # Ops list, create, update, delete: create sets a budget, and delete removes it with its
 # alert history for good.
+# A transcript import (dry_run=false) adds passages; mode='replace' deletes the transcript it replaces.
+# Ops edit, split, merge, delete: a split adds a passage each time, and delete and merge
+# remove one (its text stays only in the transcript's history).
 _ADDITIVE_AND_DESTRUCTIVE = (
+    "specivo_import_transcript",
+    "specivo_edit_passage",
     "specivo_ai_subscriptions",
     "specivo_ai_reimbursement_claims",
     "specivo_ai_spend_budgets",

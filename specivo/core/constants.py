@@ -34,20 +34,12 @@ SEARCH_FTS_HEADLINE_OPTIONS = "MaxWords=35, MinWords=15, StartSel=<mark>, StopSe
 # Delay before a queued embedding task runs, so a burst of edits to one source
 # is embedded once, from its latest text.
 SEARCH_EMBED_DEBOUNCE_SECONDS = 5
-# Vector size covered by the HNSW index on chunk_embeddings (migration 0038):
-# the local multilingual-e5-small model. Embeddings of another size are
-# searched exactly, without the index.
-SEMANTIC_INDEX_DIMENSIONS = 384
 # Semantic search reads candidates from the index in widening rounds (times
 # this factor) until enough of them are visible to the user. Past this many
 # candidates it ranks every embedding exactly instead, so a user who can see
 # only a sliver of the instance never loses a match that ranks behind hidden ones.
 SEMANTIC_CANDIDATE_GROWTH = 4
 SEMANTIC_MAX_INDEX_CANDIDATES = 10_000
-# pgvector release that added iterative index scans (hnsw.iterative_scan), which
-# let an index scan return more rows than hnsw.ef_search. Older releases are
-# searched exactly.
-PGVECTOR_ITERATIVE_SCAN_VERSION = (0, 8)
 
 # Hierarchy
 MAX_HIERARCHY_DEPTH = 10  # Issue nesting (parent/child issues)
@@ -152,7 +144,8 @@ DEVELOPMENT_TIMELINE_MAX_LIMIT = 200
 DEVELOPMENT_TIMELINE_MAX_OFFSET = 10_000
 
 # Entity link graph (links written in issue descriptions, comments and wiki pages)
-# Links stored per source text; anything beyond is dropped with a warning.
+# Links per source text, counted as written (distinct links, whether they name anything or not), not as
+# stored rows, which may be up to twice as many; links beyond are dropped with a warning.
 ENTITY_LINKS_MAX_PER_SOURCE = 500
 # Neighbours a link graph read returns by default, and at most.
 ENTITY_LINKS_DEFAULT_LIMIT = 50
@@ -160,6 +153,8 @@ ENTITY_LINKS_MAX_LIMIT = 200
 # Edges a link graph read returns at most (more are cut, and the read says it was truncated),
 # so a densely linked project cannot send the browser thousands of edges to lay out.
 ENTITY_LINKS_MAX_EDGES = 1000
+# Refs one ``resolve_refs`` call (REST, MCP specivo_resolve_refs) checks at most.
+RESOLVE_REFS_MAX = 100
 # Neighbours of the first hop expanded when depth=2.
 ENTITY_LINKS_MAX_EXPANDED = 50
 # Linked items listed inline by specivo_show_issue / specivo_read_wiki per direction.
@@ -171,6 +166,54 @@ ENTITY_LINKS_PATH_MAX_HOPS = 4
 ENTITY_LINKS_PATH_NODE_BUDGET = 500
 # Hubs (tags, versions, ...) whose members one hop of path finding reads at most.
 ENTITY_LINKS_PATH_MAX_HUBS = 20
+# Context pack (``services/context_pack``): what to read before working on an issue or page.
+# Token budget: default and bounds (tokens are estimated as characters / 4, rounded up).
+CONTEXT_PACK_DEFAULT_BUDGET = 4000
+CONTEXT_PACK_MIN_BUDGET = 500
+CONTEXT_PACK_MAX_BUDGET = 20_000
+# Neighbours each graph read gathers at most: the first hop over every kind, the second over the
+# typed links, decisions and parent/child only. Both reads filter for the reader before the cap.
+CONTEXT_PACK_HOP1_LIMIT = 200
+CONTEXT_PACK_HOP2_LIMIT = 100
+# Items one section lists at most (more are counted in its ``omitted``).
+CONTEXT_PACK_SECTION_MAX_ITEMS = 25
+# Characters of plain text in one excerpt at most.
+CONTEXT_PACK_EXCERPT_CHARS = 480
+# People ranked for the people section at most.
+CONTEXT_PACK_PEOPLE_MAX = 10
+# kind_weight of the ranking, by the edge that reaches the item (see ``context_pack_score``).
+CONTEXT_PACK_KIND_WEIGHTS: dict[str, float] = {
+    "typed_link:documents": 1.0,
+    "typed_link:implements": 1.0,
+    "decision": 1.0,
+    "parent": 0.8,
+    "child": 0.8,
+    "relation:blocks": 0.8,
+    "relation:precedes": 0.8,
+    "relation:relates": 0.6,
+    "relation": 0.5,
+    "typed_link": 0.5,
+    "passage": 0.7,
+    "text_link": 0.6,
+    "concept": 0.3,
+}
+# confidence of the ranking, by the link's confirmation; an unconfirmed LLM link counts its own
+# confidence (a concept mention's), or this when it records none.
+CONTEXT_PACK_CONFIDENCE: dict[str, float] = {
+    "explicit": 1.0,
+    "confirmed": 1.0,
+    "confirmed_channel_unknown": 1.0,
+    "agent_confirmed": 0.9,
+    "unconfirmed": 0.8,
+    "rejected": 0.0,
+}
+CONTEXT_PACK_UNCONFIRMED_LLM_DEFAULT = 0.5
+# confidence of a meeting passage, by its transcript: verified by a person, or as imported.
+CONTEXT_PACK_TRANSCRIPT_CONFIDENCE: dict[str, float] = {"verified": 1.0, "unverified": 0.9}
+# hop of the ranking: one hop, two hops.
+CONTEXT_PACK_HOP_FACTORS: tuple[float, float] = (1.0, 0.5)
+# similarity_bonus of the ranking (AI level 1): this times the centred cosine to the root.
+CONTEXT_PACK_SIMILARITY_BONUS = 0.3
 # Search with expand=1: the top hits (issues and wiki pages) expanded, and neighbours listed per hit.
 SEARCH_EXPAND_HITS = 5
 SEARCH_EXPAND_NEIGHBOURS = 10
@@ -241,3 +284,60 @@ REACTION_EMOJI = {
     "eyes": "\U0001f440",
     "tada": "\U0001f389",
 }
+
+# Transcript parsers (conversations/transcripts): limits for uploaded transcript files.
+TRANSCRIPT_MAX_BYTES = 5 * 1024 * 1024
+TRANSCRIPT_MAX_PASSAGES = 20_000
+# A longer passage is split at sentence ends.
+TRANSCRIPT_MAX_PASSAGE_CHARS = 10_000
+TRANSCRIPT_MAX_SPEAKER_CHARS = 200
+# The name of an external participant of a project (also a speaker mapped to a new one).
+EXTERNAL_NAME_MAX = 200
+# A "Name:" prefix longer than this is text, not a speaker label.
+TRANSCRIPT_MAX_NAME_PREFIX_CHARS = 80
+# Passage times are stored as PostgreSQL integers (milliseconds, about 596 hours).
+TRANSCRIPT_MAX_TIME_MS = 2_147_483_647
+# Warnings and errors kept in a parse report; the counts per code cover all of them.
+TRANSCRIPT_MAX_REPORTED_ISSUES = 200
+
+# Transcript preview and import (conversations/services/transcript_service).
+# Passages a preview returns; fatal errors a 422 ``transcript_invalid`` lists.
+TRANSCRIPT_PREVIEW_PASSAGES = 20
+TRANSCRIPT_ERRORS_SHOWN = 20
+# A transcript larger than this is a "large" parse: parsing 5 MiB of JSON can
+# take about 130 MB, so one process parses one large file at a time, off the
+# event loop, and a second waits up to TRANSCRIPT_PARSE_WAIT_SECONDS (503
+# ``transcript_busy`` after that). Smaller files parse in a thread at once.
+TRANSCRIPT_LARGE_PARSE_BYTES = 1024 * 1024
+TRANSCRIPT_LARGE_PARSE_SLOTS = 1
+# Threads that parse smaller files (each takes at most about 26 MB).
+TRANSCRIPT_SMALL_PARSE_THREADS = 4
+TRANSCRIPT_PARSE_WAIT_SECONDS = 10.0
+# The longest a transcript upload body may take to arrive (408 after it).
+TRANSCRIPT_BODY_READ_SECONDS = 120.0
+# Passages one meeting holds at most (appends stop there).
+TRANSCRIPT_MAX_MEETING_PASSAGES = 100_000
+# Room for the multipart envelope and the form fields around an uploaded file.
+TRANSCRIPT_UPLOAD_OVERHEAD_BYTES = 64 * 1024
+# Passages inserted per INSERT statement (bounded statement count for 20,000 passages).
+TRANSCRIPT_INSERT_BATCH = 1000
+# Meeting media uploads (``services/meeting_media_upload.py``): the longest a
+# media body may pause between two chunks (408 after it; a 500 MB file over a
+# slow link takes minutes in total, so there is no bound on the whole), and the
+# room the multipart envelope and the ignored form fields may take besides the file.
+MEETING_MEDIA_BODY_IDLE_SECONDS = 60.0
+# After that long, a media body arriving slower than this on average is refused (408).
+MEETING_MEDIA_MIN_BYTES_PER_SECOND = 8 * 1024
+MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES = 64 * 1024
+# Project setting: days after a meeting was held that its media file is deleted (0 keeps it).
+MEETING_MEDIA_RETENTION_SETTING = "meeting_media_retention_days"
+MEETING_MEDIA_RETENTION_MAX_DAYS = 36_500
+# Meeting recordings are stored in this subdirectory of the attachments directory, so the isolated
+# media worker can be given them (read-only) and no other attachment.
+MEETING_MEDIA_SUBDIR = "meeting-media"
+# Technical metadata of a meeting's recording, read with ffprobe (``services.media_probe``).
+MEDIA_PROBE_STATUSES: tuple[str, ...] = ("pending", "ok", "failed", "unavailable")
+MEDIA_PLAYABLE_VALUES: tuple[str, ...] = ("yes", "no", "unknown")
+
+#: The largest value an INTEGER column holds; a larger id in a form or URL names nothing.
+MAX_DB_INT = 2_147_483_647

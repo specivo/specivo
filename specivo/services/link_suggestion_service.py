@@ -23,7 +23,8 @@ vectors gets none: its mean is mostly its own items. Pairs already linked by any
 or structured edge (a text link, a typed link, a relation, parent and child)
 and pairs someone accepted or dismissed are skipped, so a dismissed pair never
 comes back for that model. The neighbour search is exact (no vector index):
-one project's items at a time.
+one project's items at a time. All SQL on the vectors is in
+:mod:`specivo.search.vectors`.
 
 Reading
 -------
@@ -34,12 +35,7 @@ shown only when the reader may see both items.
 
 Deciding
 --------
-:func:`decide` accepts or dismisses one suggestion. Accepting two issues makes
-an ``IssueRelation`` (``manage_issue_relations``, as for any relation);
-accepting an issue and a page, or two pages, makes a stored ``typed_link``
-from the first item to the other (``edit_issues`` on an issue,
-``manage_wiki`` on a page, the permission that edits the source). Dismissing
-asks for the same permission as accepting would.
+Accepting and dismissing are in :mod:`specivo.services.link_suggestion_decisions`.
 """
 
 from __future__ import annotations
@@ -51,8 +47,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from pgvector.sqlalchemy import Vector
-from sqlalchemy import Integer, and_, delete, exists, false, func, literal, or_, select, text, tuple_
+from sqlalchemy import and_, delete, false, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -65,26 +60,23 @@ from specivo.core.constants import (
     SIMILAR_LINKS_MIN_THRESHOLD,
     SIMILAR_LINKS_TOP_K,
 )
-from specivo.core.i18n import gettext as _
-from specivo.models.entity_link import KIND_TYPED_LINK, TYPED_LINK_TYPES, EntityLink
+from specivo.core.lock_namespaces import LockNamespace
+from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.link_suggestion import (
     ITEM_ISSUE,
     ITEM_TYPES,
     ITEM_WIKI_PAGE,
-    STATUS_ACCEPTED,
-    STATUS_DISMISSED,
     STATUS_SUGGESTED,
     EntitySuggestion,
-    EntityVector,
     pair_key,
 )
 from specivo.models.project import Project
 from specivo.models.relation import IssueRelation
-from specivo.models.search import ChunkEmbedding, EmbeddingModel, SearchChunk, SearchSource
-from specivo.models.user import User
+from specivo.models.search import EmbeddingModel, SearchSource
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
+from specivo.search import vectors
 from specivo.services.wiki_utils import WIKI_LINK_RE
 
 logger = logging.getLogger(__name__)
@@ -96,7 +88,7 @@ Pair = tuple[Item, Item]
 THRESHOLD_SETTING = "similar_links_threshold"
 
 #: First key of the two-key advisory lock taken per project while its suggestions are computed.
-_COMPUTE_LOCK_NAMESPACE = 0x5E50
+_COMPUTE_LOCK_NAMESPACE = int(LockNamespace.LINK_SUGGESTIONS)
 
 #: Values per ``IN (...)``.
 _BATCH = 500
@@ -145,41 +137,7 @@ async def refresh_vectors(
     """
     item_list = None if items is None else list(items)
     scope = _source_scope(project_id, item_list)
-    mean = func.l2_normalize(func.avg(ChunkEmbedding.embedding), type_=Vector())
-    vectors = (
-        select(SearchSource.id, literal(model_id, Integer), mean)
-        .join(SearchChunk, SearchChunk.source_id == SearchSource.id)
-        .join(ChunkEmbedding, and_(ChunkEmbedding.chunk_id == SearchChunk.id, ChunkEmbedding.model_id == model_id))
-        .where(scope)
-        .group_by(SearchSource.id)
-    )
-    insert = pg_insert(EntityVector).from_select(["search_source_id", "model_id", "vector"], vectors)
-    upsert = insert.on_conflict_do_update(
-        index_elements=["search_source_id", "model_id"],
-        set_={"vector": insert.excluded.vector, "updated_at": func.now()},
-        where=EntityVector.vector.is_distinct_from(insert.excluded.vector),
-    ).returning(EntityVector.search_source_id)
-    changed_ids = set((await session.execute(upsert)).scalars())
-
-    has_embedding = exists(
-        select(ChunkEmbedding.id)
-        .join(SearchChunk, SearchChunk.id == ChunkEmbedding.chunk_id)
-        .where(SearchChunk.source_id == SearchSource.id, ChunkEmbedding.model_id == model_id)
-    )
-    stale = (
-        select(EntityVector.id)
-        .join(SearchSource, SearchSource.id == EntityVector.search_source_id)
-        .where(EntityVector.model_id == model_id, scope, ~has_embedding)
-    )
-    removed = (
-        await session.execute(
-            delete(EntityVector)
-            .where(EntityVector.id.in_(stale))
-            .returning(EntityVector.search_source_id)
-            .execution_options(synchronize_session=False)
-        )
-    ).scalars()
-    changed_ids |= set(removed)
+    changed_ids = await vectors.refresh_entity_vectors(session, model_id, scope)
     if not changed_ids:
         return set()
     rows = await session.execute(
@@ -353,54 +311,10 @@ async def _decided_pairs(
 # Computing suggestions
 # ---------------------------------------------------------------------------
 
-#: The centred cosine similarity of vectors *a* and *b* around the mean vector *m* (SQL, pgvector).
-CENTRED_COSINE_SQL = "1 - (({a} - {m}) <=> ({b} - {m}))"
-
 
 def passes_threshold(centred: float, threshold: float) -> bool:
     """Whether a pair with this centred cosine may be suggested (``NaN``, from a vector equal to the mean, may not)."""
     return centred >= threshold
-
-
-# For each item of the scope, its nearest issues and, apart, its nearest pages
-# in its own (current) project, with the same model, ranked by raw cosine;
-# each with its centred cosine around the project's mean vector, which the
-# threshold is checked on (computed after the LIMIT, for the candidates only).
-# Projects with too few vectors are left out. Exact: no vector index.
-_NEIGHBOURS_SQL = """
-WITH centre AS (
-    SELECT ss.project_id, avg(ev.vector) AS m
-    FROM entity_vectors ev
-    JOIN search_sources ss ON ss.id = ev.search_source_id
-    WHERE ev.model_id = :model_id
-      AND ss.source_type IN ('issue', 'wiki_page')
-      AND ss.project_id IN (SELECT ss1.project_id FROM search_sources ss1 WHERE {scope})
-    GROUP BY ss.project_id
-    HAVING count(*) >= :min_items
-)
-SELECT ss1.source_type AS item_type, ss1.entity_id AS item_id, ss1.project_id AS project_id,
-       nb.source_type AS other_type, nb.entity_id AS other_id, nb.score AS score, {centred} AS centred
-FROM entity_vectors ev1
-JOIN search_sources ss1 ON ss1.id = ev1.search_source_id
-JOIN centre c ON c.project_id = ss1.project_id
-CROSS JOIN (VALUES ('issue'), ('wiki_page')) AS kind(other_type)
-CROSS JOIN LATERAL (
-    SELECT ss2.source_type, ss2.entity_id, 1 - (ev2.vector <=> ev1.vector) AS score,
-           ev2.vector AS vector
-    FROM entity_vectors ev2
-    JOIN search_sources ss2 ON ss2.id = ev2.search_source_id
-    WHERE ev2.model_id = ev1.model_id
-      AND ev2.id <> ev1.id
-      AND ss2.project_id = ss1.project_id
-      AND ss2.source_type = kind.other_type
-    ORDER BY ev2.vector <=> ev1.vector
-    LIMIT :candidates
-) nb
-WHERE ev1.model_id = :model_id
-  AND ss1.source_type IN ('issue', 'wiki_page')
-  AND {scope}
-ORDER BY ss1.project_id, ss1.source_type, ss1.entity_id, nb.score DESC
-"""
 
 
 @dataclass(slots=True)
@@ -415,27 +329,22 @@ class _Neighbour:
 async def _neighbours(
     session: AsyncSession, model_id: int, *, project_id: int | None = None, items: Iterable[Item] | None = None
 ) -> list[_Neighbour]:
-    params: dict[str, Any] = {
-        "model_id": model_id,
-        "candidates": SIMILAR_LINKS_TOP_K + SIMILAR_LINKS_CANDIDATE_MARGIN,
-        "min_items": SIMILAR_LINKS_MIN_ITEMS,
-    }
-    if project_id is not None:
-        scope = "ss1.project_id = :project_id"
-        params["project_id"] = project_id
-    else:
+    issue_ids: list[int] = []
+    page_ids: list[int] = []
+    if project_id is None:
         item_list = sorted(set(items or []))
         issue_ids, page_ids = _ids(item_list, ITEM_ISSUE), _ids(item_list, ITEM_WIKI_PAGE)
         if not issue_ids and not page_ids:
             return []
-        scope = (
-            "((ss1.source_type = 'issue' AND ss1.entity_id = ANY(:issue_ids))"
-            " OR (ss1.source_type = 'wiki_page' AND ss1.entity_id = ANY(:page_ids)))"
-        )
-        params["issue_ids"] = issue_ids
-        params["page_ids"] = page_ids
-    centred = CENTRED_COSINE_SQL.format(a="nb.vector", b="ev1.vector", m="c.m")
-    rows = await session.execute(text(_NEIGHBOURS_SQL.format(scope=scope, centred=centred)), params)
+    rows = await vectors.entity_neighbours(
+        session,
+        model_id,
+        candidates=SIMILAR_LINKS_TOP_K + SIMILAR_LINKS_CANDIDATE_MARGIN,
+        min_items=SIMILAR_LINKS_MIN_ITEMS,
+        project_id=project_id,
+        issue_ids=issue_ids,
+        page_ids=page_ids,
+    )
     return [
         _Neighbour((r.item_type, r.item_id), r.project_id, (r.other_type, r.other_id), float(r.score), float(r.centred))
         for r in rows
@@ -566,11 +475,7 @@ async def projects_with_vectors_or_embeddings(session: AsyncSession, model_id: i
         select(SearchSource.project_id)
         .where(
             SearchSource.source_type.in_(ITEM_TYPES),
-            exists(
-                select(ChunkEmbedding.id)
-                .join(SearchChunk, SearchChunk.id == ChunkEmbedding.chunk_id)
-                .where(SearchChunk.source_id == SearchSource.id, ChunkEmbedding.model_id == model_id)
-            ),
+            vectors.source_has_embedding(model_id),
         )
         .distinct()
         .order_by(SearchSource.project_id)
@@ -683,29 +588,6 @@ async def item_previews(session: AsyncSession, items: Iterable[Item], limit: int
 # ---------------------------------------------------------------------------
 
 
-@dataclass(slots=True)
-class Decision:
-    op: str
-    status: str
-    source_ref: str
-    target_ref: str
-    link_kind: str | None = None  # "relation" or "typed_link" when accepted
-    link_type: str | None = None
-    relation_id: int | None = None
-    project_id: int | None = None
-
-    def describe(self) -> str:
-        if self.op == OP_DISMISS:
-            return (
-                f"Dismissed the suggested link {self.source_ref} ~ {self.target_ref}; it will not be suggested again."
-            )
-        if self.link_kind == "relation":
-            return (
-                f"Accepted: created relation #{self.relation_id}: {self.source_ref} {self.link_type} {self.target_ref}"
-            )
-        return f"Accepted: {self.source_ref} {self.link_type} {self.target_ref} (typed link)"
-
-
 async def _item_info(session: AsyncSession, item: Item) -> tuple[int, str]:
     """``(project id, ref)`` of an issue or page: ``ACME-12`` or ``wiki:ACME/slug``.
 
@@ -729,201 +611,9 @@ async def _item_info(session: AsyncSession, item: Item) -> tuple[int, str]:
     ).one_or_none()
     if row is None:
         raise NotFoundError("Item not found")
-    return row.project_id, f"wiki:{row.key}/{row.slug}"
+    from specivo.services.entity_link_types import wiki_ref
 
-
-async def _require_decide_permission(
-    session: AsyncSession, user: User, source: Item, target: Item, source_project_id: int, target_project_id: int
-) -> None:
-    """The permission that makes the link: a relation between issues, else an edit of the source.
-
-    When the two items are in different projects (one was moved after the
-    suggestion was made), the matching permission is needed on the target's
-    project too, so nobody decides for a project where they may not link.
-    """
-    from specivo.core.exceptions import PermissionDeniedError
-    from specivo.services.permission_service import Permission, check_permission
-
-    def needed(item: Item) -> Permission:
-        if source[0] == ITEM_ISSUE and target[0] == ITEM_ISSUE:
-            return Permission.MANAGE_ISSUE_RELATIONS
-        return Permission.EDIT_ISSUES if item[0] == ITEM_ISSUE else Permission.MANAGE_WIKI
-
-    checks = [(source_project_id, needed(source))]
-    if target_project_id != source_project_id:
-        checks.append((target_project_id, needed(target)))
-    for project_id, permission in checks:
-        if not await check_permission(user, project_id, permission, session):
-            raise PermissionDeniedError(f"Permission '{permission}' denied for this project")
-
-
-async def _require_visible(session: AsyncSession, user: User, items: Iterable[Item]) -> None:
-    """Refuse (not found) an item *user* may not see, or that does not exist (or is in the trash), alike.
-
-    Callers resolve refs first; this is the backstop.
-    """
-    from specivo.core.exceptions import NotFoundError
-    from specivo.services.entity_link_service import _Reader
-
-    reader = _Reader(session, user)
-    wanted = list(items)
-    await reader._load_issues({i for t, i in wanted if t == ITEM_ISSUE})
-    await reader._load_pages({i for t, i in wanted if t == ITEM_WIKI_PAGE})
-    if not all(reader.visible(item) for item in wanted):
-        raise NotFoundError("Item not found")
-
-
-def check_link_type(source: Item, target: Item, link_type: str | None) -> str:
-    """The link type an accept uses: a relation type for two issues, else a typed link type."""
-    from specivo.core.exceptions import ValidationError
-    from specivo.services.relation_service import RELATION_TYPES
-
-    if source[0] == ITEM_ISSUE and target[0] == ITEM_ISSUE:
-        value = link_type or "relates"
-        if value not in RELATION_TYPES:
-            raise ValidationError(
-                f"Two issues are linked by a relation: link_type must be one of {', '.join(RELATION_TYPES)}",
-                field="link_type",
-            )
-        return value
-    value = link_type or "see_also"
-    if value not in TYPED_LINK_TYPES:
-        raise ValidationError(
-            f"link_type must be one of {', '.join(TYPED_LINK_TYPES)}",
-            field="link_type",
-        )
-    return value
-
-
-async def decide(
-    session: AsyncSession,
-    user: User,
-    op: str,
-    source: Item,
-    target: Item,
-    *,
-    link_type: str | None = None,
-) -> Decision:
-    """Accept or dismiss the open suggestion between *source* and *target* (both visible to *user*).
-
-    *source* is the item the decision is made from: an accepted typed link
-    goes from it to *target*, an accepted relation reads ``source link_type
-    target``, and the permission is checked in its project.
-    """
-    from specivo.core.exceptions import NotFoundError, ValidationError
-    from specivo.core.utils import utcnow
-
-    if op not in OPS:
-        raise ValidationError(f"op must be one of {', '.join(OPS)}", field="op")
-    if source == target:
-        raise ValidationError(_("An item cannot be linked to itself"), field="other_ref")
-    if source[0] not in ITEM_TYPES or target[0] not in ITEM_TYPES:
-        raise ValidationError(_("Suggested links join issues and wiki pages only"), field="other_ref")
-    value = check_link_type(source, target, link_type) if op == OP_ACCEPT else ""
-
-    # Visibility first: a missing item and a hidden one are refused with the same error.
-    await _require_visible(session, user, [source, target])
-    source_project_id, source_ref = await _item_info(session, source)
-    target_project_id, target_ref = await _item_info(session, target)
-    await _require_decide_permission(session, user, source, target, source_project_id, target_project_id)
-
-    model_id = await default_model_id(session)
-    first, second = pair_key(source, target)
-    row = None
-    if model_id is not None:
-        row = (
-            await session.execute(
-                select(EntitySuggestion)
-                .where(
-                    EntitySuggestion.model_id == model_id,
-                    EntitySuggestion.source_issue_id == (first[1] if first[0] == ITEM_ISSUE else None),
-                    EntitySuggestion.source_wiki_page_id == (first[1] if first[0] == ITEM_WIKI_PAGE else None),
-                    EntitySuggestion.target_issue_id == (second[1] if second[0] == ITEM_ISSUE else None),
-                    EntitySuggestion.target_wiki_page_id == (second[1] if second[0] == ITEM_WIKI_PAGE else None),
-                )
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
-    if row is None or row.status != STATUS_SUGGESTED:
-        if row is not None:
-            if row.status == STATUS_ACCEPTED:
-                message = _("The suggested link between %(source)s and %(target)s was already accepted")
-            else:
-                message = _("The suggested link between %(source)s and %(target)s was already dismissed")
-            raise ValidationError(message % {"source": source_ref, "target": target_ref})
-        raise NotFoundError(
-            _("No suggested link between %(source)s and %(target)s") % {"source": source_ref, "target": target_ref}
-        )
-
-    decision = Decision(op=op, status="", source_ref=source_ref, target_ref=target_ref, project_id=source_project_id)
-    if op == OP_ACCEPT:
-        decision.link_type = value
-        if source[0] == ITEM_ISSUE and target[0] == ITEM_ISSUE:
-            from specivo.services.relation_service import RelationService
-
-            issue_from = await session.get(Issue, source[1])
-            issue_to = await session.get(Issue, target[1])
-            if issue_from is None or issue_to is None:
-                raise NotFoundError("Issue not found")
-            relation = await RelationService().create(session, issue_from, issue_to, value, actor=user)
-            decision.link_kind = "relation"
-            decision.relation_id = relation.id
-        else:
-            await _add_typed_link(session, source, target, source_project_id, value, target_ref)
-            decision.link_kind = KIND_TYPED_LINK
-        row.status = STATUS_ACCEPTED
-    else:
-        row.status = STATUS_DISMISSED
-    row.decided_by_id = user.id
-    row.decided_at = utcnow()
-    decision.status = row.status
-    await session.flush()
-    return decision
-
-
-async def _add_typed_link(
-    session: AsyncSession, source: Item, target: Item, source_project_id: int, link_type: str, target_ref: str
-) -> EntityLink:
-    from specivo.core.exceptions import ValidationError
-    from specivo.services.entity_link_service import _lock_projects
-
-    target_project_id, _target_ref = await _item_info(session, target)
-    await _lock_projects(session, [source_project_id, target_project_id])
-    # One typed link per pair, whichever way it points.
-    ends = [
-        and_(_source_column(source) == source[1], _target_column(target) == target[1]),
-        and_(_source_column(target) == target[1], _target_column(source) == source[1]),
-    ]
-    existing = await session.scalar(
-        select(EntityLink.id).where(EntityLink.kind == KIND_TYPED_LINK, or_(*ends)).limit(1)
-    )
-    if existing is not None:
-        raise ValidationError(_("A typed link between these items already exists"), field="other_ref")
-    stored_ref = target_ref.split("/", 1)[1] if target[0] == ITEM_WIKI_PAGE else target_ref
-    link = EntityLink(
-        source_type=source[0],
-        source_issue_id=source[1] if source[0] == ITEM_ISSUE else None,
-        source_wiki_page_id=source[1] if source[0] == ITEM_WIKI_PAGE else None,
-        source_project_id=source_project_id,
-        kind=KIND_TYPED_LINK,
-        target_type=target[0],
-        target_issue_id=target[1] if target[0] == ITEM_ISSUE else None,
-        target_wiki_page_id=target[1] if target[0] == ITEM_WIKI_PAGE else None,
-        target_project_id=target_project_id,
-        target_ref=stored_ref[:255],
-        link_type=link_type,
-    )
-    session.add(link)
-    await session.flush()
-    return link
-
-
-def _source_column(item: Item) -> Any:
-    return EntityLink.source_issue_id if item[0] == ITEM_ISSUE else EntityLink.source_wiki_page_id
-
-
-def _target_column(item: Item) -> Any:
-    return EntityLink.target_issue_id if item[0] == ITEM_ISSUE else EntityLink.target_wiki_page_id
+    return row.project_id, wiki_ref(row.key, row.slug)
 
 
 # ---------------------------------------------------------------------------

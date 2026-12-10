@@ -13,11 +13,13 @@ from specivo.core.exceptions import NotFoundError, PermissionDeniedError, Valida
 from specivo.mcp import server
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.docs import generate_setup_guide
+from specivo.mcp.register.links import specivo_get_links, specivo_link_suggestion
 from specivo.mcp.tools import _get_links, _link_suggestion, _read_wiki, _show_issue
 from specivo.models.link_suggestion import EntitySuggestion
 from specivo.models.search import EmbeddingModel
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.link_suggestion_service import compute_for_project, default_model_id
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import UserFactory
 from tests.integration.link_graph_helpers import World, build_world, issue, page, wiki_ref
 from tests.integration.link_suggestion_helpers import (
@@ -29,7 +31,7 @@ from tests.integration.link_suggestion_helpers import (
     fill,
 )
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
+pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
 
 assert _no_queued_tasks  # the autouse fixture, imported to be active here
 
@@ -116,7 +118,9 @@ async def test_link_suggestion_accepts_and_audits(db_session, world):
     assert row.status == "accepted"
     log = (
         await db_session.execute(
-            select(SecurityAuditLog).where(SecurityAuditLog.event_type == "link_suggestion_accepted")
+            only_own_audit_rows(select(SecurityAuditLog)).where(
+                SecurityAuditLog.event_type == "link_suggestion_accepted"
+            )
         )
     ).scalar_one()
     assert log.details["tool"] == "link_suggestion"
@@ -147,7 +151,9 @@ async def test_link_suggestion_dismisses_and_refuses_without_permission(db_sessi
     assert "will not be suggested again" in out
     assert (await db_session.execute(select(EntitySuggestion.status))).scalar_one() == "dismissed"
     logged = await db_session.scalar(
-        select(SecurityAuditLog.id).where(SecurityAuditLog.event_type == "link_suggestion_dismissed")
+        only_own_audit_rows(select(SecurityAuditLog.id)).where(
+            SecurityAuditLog.event_type == "link_suggestion_dismissed"
+        )
     )
     assert logged is not None
 
@@ -200,10 +206,10 @@ async def test_get_links_without_wiki_access_lists_no_page_suggestions(db_sessio
 
 
 async def test_the_tool_is_registered_hinted_and_documented():
-    assert server.specivo_link_suggestion.__doc__
+    assert specivo_link_suggestion.__doc__
     hints = TOOL_ANNOTATIONS["specivo_link_suggestion"]
     assert hints.read_only_hint is False and hints.destructive_hint is False
     guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
     assert "specivo_link_suggestion" in guide
     assert "Possibly related" in guide
-    assert "include_suggestions" in (server.specivo_get_links.__doc__ or "")
+    assert "include_suggestions" in (specivo_get_links.__doc__ or "")

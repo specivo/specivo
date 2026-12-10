@@ -71,6 +71,13 @@ docker compose up -d
 | `ROBOTS_TXT` | A fixed `robots.txt`, replacing the one Specivo serves. Unset by default. The admin setting `robots_txt` overrides it. See [Search engines](#search-engines). |
 | `CORS_ORIGINS` | Other browser origins allowed to call the API with a signed-in user's cookies, e.g. `["https://tools.example.com"]`. Empty by default: Specivo's own pages need no entry. List only origins you trust. |
 | `AUDIT_LOG_RETENTION_MONTHS` | Whole months of the [security audit log](audit-log.md) kept before the current month; older months are dropped daily. Default `12`. `0` keeps everything. |
+| `MEETING_MEDIA_MAX_SIZE_MB` | Largest audio or video recording one meeting holds, in MB. Default `500`, at most `2000`. A larger upload is refused with `413` and leaves nothing on disk. Other attachments keep their own 50 MB limit. A proxy of your own in front of Specivo needs a body limit at least this large for the media route, see [Meeting recordings](#meeting-recordings). How long recordings are kept is a project setting, `meeting_media_retention_days`. |
+| `FFPROBE_PATH` | The ffprobe binary that reads [recording metadata](#recording-metadata). Default: `ffprobe` on `PATH` (the image bundles it). A path that does not exist turns the metadata off. |
+| `FFPROBE_TIMEOUT_SECONDS` | Seconds one probe may run before it is killed. Default `30`. |
+| `MEDIA_TOOL_MEMORY_MB` | Address space one ffprobe run may use, in MiB. Default `1024`. |
+| `MEDIA_VALKEY_PASSWORD` | Password of `specivo-media`, the Valkey user of the isolated media worker. Required; `make configure` generates it. See [Recording metadata](#recording-metadata). |
+| `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. `celery` runs them in `celery-worker` instead, only together with `MEDIA_ALLOW_UNISOLATED=true` (then scale `celery-media` to 0). |
+| `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe. Default `false`. |
 | `WIKI_TRASH_RETENTION_DAYS` | Days a deleted wiki page stays in the [wiki trash](../wiki/history-linking.md#delete-and-restore) before the worker deletes it for good, once a day, with its history, comments and attachments. Default `90`. `0` keeps the trash forever. |
 | `NOTIFICATION_RETENTION_DAYS` | Days after their last event that read or done [notifications](../notifications/index.md#how-long-notifications-are-kept) are deleted, once a day. Unread ones are kept twice as long. Default `90`. `0` keeps everything. |
 | `TRUSTED_PROXIES` | Address of the reverse proxy allowed to name the client in `X-Forwarded-For`, as a JSON list of addresses or networks. Default `[]` (the connection's address is the client); the bundled stack sets the bundled nginx, `["10.213.47.2/32"]`. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
@@ -176,6 +183,20 @@ password's strength only when the URL names the bundled `db` or `valkey` host.
 
 Before you switch, run the [database check](#database-check) against the new database: it says
 whether Specivo can use it and, if not, what to change.
+
+### Valkey memory {#valkey-memory}
+
+Valkey holds the task queue, the rate-limit counters and the audit throttle's counts, so it runs with no
+memory limit and no eviction policy: evicting keys would drop queued tasks and counters. Keep it that way
+on your own server too (`maxmemory-policy noeviction`). Specivo watches the memory instead:
+
+| Variable | Description |
+|---|---|
+| `VALKEY_MEMORY_WARN_MB` | Valkey memory in MiB past which the health check (`/health/`) reports `redis_memory: high` and `status: degraded`, and the worker logs a warning every 5 minutes. When the server has a `maxmemory` of its own, 80 % of it counts if that is lower. Default `512`; `0` leaves only the server's `maxmemory`. |
+
+The health check still answers HTTP 200 while the memory is high, so nothing restarts. For an alert, poll
+`/health/` from the host (the bundled nginx answers it only to private networks) and alert when
+`redis_memory` stays `high`, or watch the worker log for `past the warning threshold`.
 
 ### Turning the bundled services off {#turning-the-bundled-services-off}
 
@@ -780,6 +801,50 @@ address.
 TRUSTED_PROXIES=["192.0.2.10/32"]
 ```
 
+## Calendar feeds {#calendar-feeds}
+
+People can subscribe to their Specivo dates from a calendar application through a secret feed
+address (see [Calendar feeds](../getting-started/calendar-feeds.md)). Feeds are on by default. To
+turn them off for the whole instance, set the instance setting `calendar_feeds_enabled` to `false`
+as an administrator:
+
+```bash
+curl -X PATCH https://specivo.example.com/api/v1/admin/settings/ \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"calendar_feeds_enabled": "false"}'
+```
+
+While it is `false`, every feed address answers 404 and nobody can create a feed or give one a new
+address; people can still list and revoke theirs. Set it back to `true` (or clear it with `null`) to
+turn feeds on again: the existing addresses work again.
+
+The feed's secret is part of its URL path (`/calendar/feeds/<token>.ics`, after `STEALTH_PREFIX`).
+The bundled nginx and Specivo's own logs cut it to its first 8 characters. A proxy you put in front of
+Specivo logs the whole path unless you tell it otherwise. For nginx, cut the token in the access log
+and keep error logging for that path to critical errors:
+
+```nginx
+# In the http block: the feed token cut to its first 8 characters
+map $request_uri $specivo_log_uri {
+    "~^(?<feed>[^?]*/calendar/feeds/[A-Za-z0-9_-]{0,8})" "${feed}...";
+    default $request_uri;
+}
+log_format specivo '$remote_addr - [$time_local] "$request_method $specivo_log_uri" $status';
+
+# In the server block
+access_log /var/log/nginx/specivo.log specivo;
+location /calendar/feeds/ {
+    error_log /var/log/nginx/error.log crit;
+    proxy_pass http://localhost:9933;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+In Caddy (2.8 or later), leave those requests out of the access log with `log_skip /calendar/feeds/*`
+in the site block.
+
 ## MCP sessions
 
 An AI agent connected over MCP (Streamable HTTP, at `/mcp/`) holds a session that it names in the
@@ -814,6 +879,167 @@ Traefik, a load balancer, Cloudflare) stands in front of Specivo, make sure that
   `proxy_set_header Connection "";`.
 
 A proxy that cuts a stream does not end the session: the agent reconnects and carries on.
+
+## Meeting recordings {#meeting-recordings}
+
+A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM), up to
+`MEETING_MEDIA_MAX_SIZE_MB` (default 500 MB). Other attachments stay limited to 50 MB.
+
+- **The bundled nginx** raises its 50 MB body limit for the upload route only,
+  `/api/v1/projects/<key>/meetings/<n>/media/` (after the `STEALTH_PREFIX` if you set one), to a
+  fixed ceiling of 2 GB. It passes that body to Specivo as it arrives, without buffering it to
+  disk. Specivo checks the caller before it reads the body and enforces `MEETING_MEDIA_MAX_SIZE_MB`
+  itself (at most `2000`), so you change the limit in `.env` only.
+- **A proxy of your own in front of Specivo** (nginx on the host, Caddy, Traefik, a load
+  balancer or a CDN) must accept a request body as large as `MEETING_MEDIA_MAX_SIZE_MB` plus
+  1 MB on that route. nginx: `client_max_body_size 501m;` in a `location` for it (or for the
+  whole server). Caddy and Traefik have no body limit by default. Many CDNs cap uploads at
+  100 MB; set a lower `MEETING_MEDIA_MAX_SIZE_MB` behind one. An upload over the proxy's limit is
+  refused by the proxy with its own `413` page.
+- **Playback and download** have routes of their own:
+  `/api/v1/projects/<key>/meetings/<n>/media/stream/` plays the recording with HTTP range
+  requests, so people can jump to any point, and `.../media/download/` downloads it. Both are for
+  everyone who may open the meeting and are recorded in the
+  [audit log](audit-log.md#meeting-recordings). The general attachment routes
+  (`/api/v1/attachments/<id>/...`) never serve a recording. The bundled nginx passes `Range`
+  through without buffering or caching, and allows at most 20 open connections per client address
+  on these two routes (`429` past that). Proxies pass the `Range` header on by default; do not
+  strip it or cache these responses. nginx counts connections by the address that connects to it:
+  behind a proxy of your own, or Docker's userland proxy when it publishes nginx's port, every
+  client shares one address, so raise `limit_conn` in `nginx/default.conf` if many people play
+  recordings at once.
+- **Retention:** a project manager can set `meeting_media_retention_days` (project settings,
+  `PATCH /api/v1/projects/<key>/`). Once a day the worker deletes the recordings of the project's
+  meetings that were held (ended, else started) longer ago than that. Transcripts stay. `0` (the
+  default) keeps recordings. A recording uploaded to a meeting already older than that is deleted
+  at the next run.
+- **Clients:** a browser session uploading a recording sends the `X-CSRF-Token` header, as
+  Specivo's own pages do; a `csrf_token` form field is read only from forms up to the attachment
+  limit. API keys need neither.
+
+### Recording metadata (ffprobe) {#recording-metadata}
+
+After each upload, Specivo reads the recording's real duration, container and codecs with
+`ffprobe` (part of FFmpeg), in the background. The meeting then shows how long the recording is,
+whether current browsers can play it, and whether the transcript runs past its end. Until the probe
+has run, the metadata is **pending**.
+
+- **Bundled:** the image installs Debian's `ffmpeg` package, which provides `ffprobe`; `apt-get
+  upgrade` in the image build keeps it patched. It adds about 585 MB to the image (on disk).
+- **Isolated:** ffprobe parses files people uploaded, so it runs only in the `celery-media`
+  container:
+    - no `.env`, no database URL and no `SECRET_KEY`;
+    - its only network is `media`, which reaches Valkey and nothing else (no database, no
+      internet);
+    - in Valkey it logs in as its own user, `specivo-media` (password `MEDIA_VALKEY_PASSWORD`),
+      which may use only the `media` queue and `media:*` keys. It cannot read sessions, tokens
+      or caches, cannot change where messages go, and cannot queue work for the other workers:
+      it leaves each result under `media:result:<task>`, and the main worker reads at most
+      64 KiB of it and checks it before storing anything. Results expire after an hour. The
+      remaining risk: a compromised media worker could still fill Valkey's memory through its own
+      keys until they expire; the Valkey memory warning (`redis_memory` in `/health/`,
+      `VALKEY_MEMORY_WARN_MB`) shows that;
+    - it sees only the recordings (`attachments/meeting-media`), read-only, and no other file
+      of the data directory;
+    - a read-only root file system, no Linux capabilities, uid 10001, and CPU, memory and process
+      limits (`MEDIA_WORKER_CPUS`, `MEDIA_WORKER_MEMORY`);
+    - the worker process is not dumpable, so ffprobe, though it runs as the same user, cannot
+      read its environment (the Valkey password) or memory through `/proc`. Where that cannot be
+      set, the worker does not start, and no tool runs;
+    - one task at a time in the worker process itself (`--pool=solo`), which is PID 1 of the
+      container: a taken-over ffprobe can neither kill nor stop it, and anything it leaves
+      behind, even outside its process group, is killed after the run.
+
+    Each ffprobe run also gets its own limits: `FFPROBE_TIMEOUT_SECONDS` of wall time (then its
+    process group is killed), CPU seconds, `MEDIA_TOOL_MEMORY_MB` of memory, 1 MiB of output, local
+    files only, only the demuxers of the allowed media types (no playlists or concat lists that
+    would open other files), and a clean environment. Only fixed failure codes leave the worker,
+    never ffprobe's own messages, and the metadata it returns holds no free text: stream types,
+    containers, codec and profile names come from fixed lists, the version matches a short
+    pattern, and the rest are bounded numbers. The main worker refuses any other result.
+
+    **Remaining risk:** the worker sees every recording, read-only, not only the one it probes. A
+    worker taken over through a decoder bug could read other meetings' recordings, and its only way
+    out is the metadata of the recording it probes, which the readers of that meeting see. With no
+    free text, that leaves about a kilobit (some 170 bytes) per probe in the numbers (durations, bit
+    rates, sizes, times), one probe per upload. Giving the worker only the file it probes is a planned improvement.
+- **`MEDIA_VALKEY_PASSWORD`:** `make configure` generates it. The bundled Valkey creates the
+  `specivo-media` user with it at every start; Compose stops with "MEDIA_VALKEY_PASSWORD is not
+  set" until `.env` has one.
+- **Your own Valkey:** with `REDIS_URL` pointing at a server outside the stack, create the user
+  there with the rules in `docker-compose.yml` (the `user specivo-media` line), set
+  `MEDIA_REDIS_URL=redis://specivo-media:<password>@<host>:6379/0`, and attach `celery-media` to a
+  network that reaches the server, in `docker-compose.override.yml`.
+- **Without Docker:** install FFmpeg from your distribution (`apt install ffmpeg`, `dnf install
+  ffmpeg`, `brew install ffmpeg`) or set `FFPROBE_PATH`. The best setup is a separate worker for
+  the media queue, as an unprivileged user that cannot reach your database or the internet, with
+  only `REDIS_URL` (for a Valkey user like `specivo-media`), `SPECIVO_MEDIA_WORKER=1` and the
+  variables above in its environment, read access to the recordings directory
+  (`MEDIA_INPUT_DIR`, default `data/attachments/meeting-media`), and
+  `celery -A specivo.tasks worker --queues=media --pool=solo --without-gossip --without-mingle --without-heartbeat`.
+  For a small install you may instead run probes in your main worker: set `MEDIA_QUEUE=celery`
+  and `MEDIA_ALLOW_UNISOLATED=true`. No ACL user is needed then, but ffprobe runs next to your
+  database credentials and secret key; without `MEDIA_ALLOW_UNISOLATED` that worker refuses and
+  the metadata shows as **unavailable**.
+- **Without ffprobe** (not installed, or `FFPROBE_PATH` pointing nowhere): recordings still upload
+  and play as before; their metadata is **unavailable**, and nothing is deleted.
+- **Checking it:** the admin dashboard has a **Media metadata** card with the ffprobe version the
+  media worker reported (it reports at start and every hour; the report expires after three
+  hours), or a note when it found none or none has reported. `docker compose logs celery-media`
+  shows the same line ("Media tools: ffprobe ..."). Probes are queued only while a media worker
+  has reported, so they do not pile up in a queue that nothing reads: until then recordings stay
+  pending.
+- **Retries:** an hourly job queues again the probes that were lost (a broker or worker that was
+  down) and those that failed for a reason that may pass (a missing file, a timeout, no ffprobe),
+  six hours later, up to five attempts; then the recording shows `failed` with `gave_up`.
+  Recordings stored before the upgrade are probed by the same job.
+
+### Unreadable uploads are deleted {#rejected-recordings}
+
+When ffprobe reads an upload and says it is not a recording with sound, Specivo deletes the file at
+once. The meeting shows `media_rejected` with the reason, and the transcript stays:
+
+- `unreadable`: ffprobe reports invalid data: corrupt, cut off, or not a media file at all (a text
+  file named `.mp3` that passed the type check, say);
+- `no_media_streams`: a container with neither audio nor video;
+- `no_audio_stream`: a video without sound. Meetings are kept for what was said, and transcripts
+  need audio, so a silent video is not kept.
+
+The deletion is audited as `meeting_media_rejected`, with the meeting, the file's id, the reason and
+Specivo's own check of the file's first bytes (`main_side`: `agree` when they do not look like an
+accepted media type either, `disagree` when they do). The check is recorded; it does not overrule
+the verdict. File names are never logged. Upload the file again (converted, if need be) to replace
+it.
+
+Nothing else deletes an upload: without ffprobe or a media worker, after a timeout, when ffprobe was
+killed by a limit or crashed, could not open the file (permissions), or failed in any other way
+without saying the data is invalid, the file stays and plays. Failures that may pass are retried; a
+crash is not retried, so a file built to crash the parser is not parsed again and again. A file that
+crashed ffprobe stays but is never played, for anyone, administrators included: it can only be
+downloaded (as `application/octet-stream`), and the meeting says why.
+
+**The risk accepted:** the verdict comes from the media worker, which parses untrusted files. A media
+worker taken over through a decoder bug could get the recordings it is given (new uploads and the
+retries of failed probes) deleted by calling them unreadable. **Unusual numbers** make that
+visible: more than 10 rejections across the instance in an hour log a warning, and the admin
+dashboard's **Media metadata** card says "Unusual number of rejected recordings". Keep backups of
+the data directory.
+
+### Playing uploads as they are {#playing-uploads}
+
+Specivo plays a recording as it was uploaded. Its download is served with the content type sniffed
+at upload (only allowed media types play; anything else is a download), `nosniff`, a sandbox
+Content-Security-Policy and `Cross-Origin-Resource-Policy: same-origin`. What that means:
+
+- A crafted file can target bugs in the browser's media decoder on the computer of anyone who
+  plays it.
+- Recordings can carry personal metadata, such as a location, a device or an owner's name, and
+  every reader can download it.
+- Specivo's file headers stop a file from running as a web page on this site, but they do not
+  protect the decoder.
+
+Only let people you trust upload recordings to projects whose readers you cannot vouch for, or
+convert recordings before you upload them. Admin, Settings, **Meeting recordings** says the same.
 
 ## Live updates (WebSockets)
 
@@ -1023,6 +1249,11 @@ on. Without them, keyword search and everything else work normally and hybrid se
 keyword search. Only this bundled local model is supported: there are no hosted embedding providers,
 no bring-your-own-key (BYOK) option and no way to switch to another model (see
 [Changing the model](semantic-search.md#changing-the-model)).
+
+Embeddings are stored as half-precision vectors, in a partition of their own per model with its own
+vector index; a model of up to 4,000 numbers is indexed, and deleting a model drops its vectors at
+once. See
+[Vector index](semantic-search.md#vector-index).
 
 | Variable | Purpose / default |
 |---|---|

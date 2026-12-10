@@ -78,7 +78,10 @@ activity ingest, Hermes events), and a request refused for its credentials (that
 - **Repeated refusals.** A credential that is presented and refused (a bad token, or an invalid,
   inactive or expired API key) is recorded as `auth_failure` once a minute per client address and
   reason, not once per request. API and MCP refusals are counted apart, and those from the MCP
-  endpoint are marked **MCP**.
+  endpoint are marked **MCP**. When the refused key exists (it is inactive, expired, or used from an
+  address its IP allowlist doesn't include), the row's details name it (`api_key_id`), and each key
+  is counted on its own. A key refused during an MCP session is recorded with the address and
+  request id of the refused call.
 - **Anonymous reading** of public projects.
 
 ## Reading it
@@ -317,6 +320,67 @@ Usage people log for themselves through the web or the REST API is not recorded 
 always see their own entries. Over MCP, like every agent tool call, it is (`ai_usage_logged`). Comments
 are free text and never copied into the log, and no prompt, code or file name is ever stored with
 AI usage.
+
+### Meeting recordings
+
+| Event | Who acted | Details |
+|---|---|---|
+| `meeting_media_uploaded`, `meeting_media_deleted` | the person or agent who uploaded or deleted the recording | `number` (the meeting's), for an upload `replaced`, the type and size; an agent's row adds `on_behalf_of` |
+| `meeting_media_expired` | none (the daily retention job) | `number`, `retention_days` |
+| `meeting_media_rejected` | none (the probe found the upload unreadable and deleted it) | `number`, `attachment_id`, `reason`, `main_side` |
+| `meeting_media_played` | whoever played the recording | `number`, `attachment_id`, `api_key_id` (none for a browser session); an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous` |
+| `meeting_media_downloaded` | whoever downloaded the recording | the same; `partial` for ranges that do not include the first byte; `suppressed` when repeats were counted into this row |
+
+Rows name the project and the meeting, never the file name. They are written before the file is
+sent, not when the transfer ends, so a long download or a paused player does not delay its row.
+
+A player fetches a recording in many small range requests, so `meeting_media_played` is written
+**once per account, API key, recording, client address and hour** (UTC): the first request of the
+hour writes the row and the others write nothing; they are not counted. Playing from a second
+address in the same hour writes a second row (the addresses of one IPv6 /64 count as one). A
+person's browser session and their API key count apart. Any `GET` of the stream counts, also one
+answered `416`.
+
+`meeting_media_downloaded` is written **once per download**: for the request that is answered
+with the file's first byte (no `Range` header, or ranges that include byte 0, however they are
+written). Downloads of the same recording by the same account, API key and address within a
+minute are counted into the next row (`suppressed`) instead of written one by one. Every other
+range request of the download route (the rest of a split or resumed download, or almost all of
+the file without its first byte) writes a row with `partial`, once per account, API key,
+recording, address and hour, its repeats counted. A request refused with `400` or `416` sends
+nothing and writes no download row. `HEAD` requests write neither event.
+
+The stream also sends the whole file to anyone who asks for it; such a request is recorded as
+`meeting_media_played`, not as a download. The two events say which route was used, not how much
+of the file a client kept.
+
+A request refused because the caller may not open the meeting, or the meeting has no recording,
+writes neither event. An agent refused only because the person it works for may not open the
+meeting writes `on_behalf_of_refused` (permission `view_meetings`) instead.
+
+While the cache server (Valkey) is unreachable, Specivo cannot tell repeated requests apart across
+its workers. Each worker then keeps the hour of `meeting_media_played` itself: at most one row per
+worker, account, API key, recording, address and hour, and never none. Download rows are written
+for every request while Valkey is down.
+
+### Meeting passage links
+
+| Event | Who acted | Details |
+|---|---|---|
+| `meeting_passage_links_dropped` | the person or agent who deleted the passage or replaced the transcript | `number` (the meeting's) and `conversation_id` (its transcript's), `trigger` (`delete` or `replace`), and `links`: each removed link's `id`, its target's `kind` (`issue` or `wiki_page`), `target_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous` |
+
+While a passage is linked to an issue or a wiki page, it cannot be deleted, and its transcript
+cannot be replaced without `force`. A link whose target is out of reach, a wiki
+page in the trash or an item of a project whose module is switched off, does not block either:
+nobody can remove it by hand, so the delete or the replace removes it with the passages. Because
+the page can be restored or the module switched back on, each such removal is recorded here, with
+the links it took. Links that blocked nothing anyway (rejected suggestions, unconfirmed issue-key
+links) are not listed, and a delete or replace that removes no such link writes nothing. A row
+lists at most 200 links; a replace that removes more writes several rows.
+
+The row is in the **Issues and wiki** category. It is not in the transcript's history, which
+meeting readers see.
+
 ### Agent sessions and Hermes receivers
 
 | Event | Who acted | Details |
@@ -330,6 +394,14 @@ AI usage.
 | `agent_tool_called`, `agent_approval_requested`, `agent_approval_resolved`, `agent_subagent_started`, `agent_subagent_stopped` | the receiver's account | the step: the tool name, status and the keys it named, never what was sent to a tool or what it returned |
 
 See [Hermes events](../ai-agents/hermes-events.md) and [Agent sessions](../ai-agents/capabilities.md#agent-sessions).
+
+### Recurring patterns
+
+| Event | Who acted | Details |
+|---|---|---|
+| `recurring_author_refused` | the pattern's author (the generator ran, nobody signed in) | the pattern, its project, `reason` (`author_inactive`, or `author_not_permitted` with the permission lacking, `add_issues` or `set_issues_private`) and `skipped`, how many occurrences this run skipped. One row per generation run that skipped something; see [Recurring tasks](../projects/recurring-tasks.md#when-the-author-leaves) |
+| `recurring_pattern_taken_over` | whoever took the series over (REST or MCP) and is now its author | the pattern, its project, `previous_author_id` and `previous_author_person_id` (the person recorded for the previous author, if it was an agent); not written when the caller already was the author, unless the caller is an agent that now works for another person than the one recorded for it, or the last writer is an agent stopped by a reassignment. An agent author's edit of its series after it was moved to another person is written as this event too |
+| `on_behalf_of_refused` with `reason` `on_behalf_of_reassigned` | the agent that authored or last saved the pattern (the generator ran, nobody signed in) | its project, `on_behalf_of` (the person the agent saved the pattern for) and `works_for` (the person it works for now, or none). Written by a generation run that skipped something while the agent works for somebody else, throttled like the agent's other `on_behalf_of_refused` rows; see [Recurring tasks](../projects/recurring-tasks.md#through-an-ai-agent) |
 
 ## Personal data
 

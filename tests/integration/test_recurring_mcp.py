@@ -10,12 +10,14 @@ other MCP tool test suites.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.config import get_settings
 from specivo.core.exceptions import PermissionDeniedError, ValidationError
 from specivo.models.lookups import IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
@@ -24,6 +26,7 @@ from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.lookups import StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -118,6 +121,10 @@ async def _audit_count(db: AsyncSession, event_type: str, project_id: int) -> in
 
 # A Monday, so a weekly-on-Monday rule is coherent.
 _DTSTART = "2026-01-05T09:00:00+00:00"
+
+# A Wednesday: the first weekly-on-Monday occurrence after it is _PINNED_FIRST.
+_PINNED_NOW = datetime(2026, 3, 4, 12, 0, tzinfo=UTC)
+_PINNED_FIRST = datetime(2026, 3, 9, 9, 0, tzinfo=UTC)
 
 
 async def _create(db: AsyncSession, user: User, project: Project, tracker: Tracker, **overrides):
@@ -245,7 +252,45 @@ class TestRecurrenceOccurrences:
         assert "Skipped occurrence" in out
 
         after = await _list_recurrence_occurrences(db_session, admin, project.key, pid, days=30)
-        assert first_occ not in after
+        upcoming, skipped = after.split("Skipped occurrences")
+        assert first_occ not in upcoming
+        # The skip is listed below the preview, as one a person or agent saved.
+        assert f"  {first_occ}  saved" in skipped
+
+    @pytest.mark.parametrize(
+        ("days", "window_days"),
+        [(30, 30), (365, None), (None, 60)],
+        ids=["explicit-days", "capped-at-max", "lead-time-default"],
+    )
+    async def test_list_occurrences_pinned(self, db_session, admin, project, tracker, monkeypatch, days, window_days):
+        from specivo.mcp.tools import _list_recurrence_occurrences
+
+        if window_days is None:
+            window_days = get_settings().recurring_tasks_max_lead_time_days
+        # Mondays from _PINNED_FIRST up to and including now + window_days.
+        count = (_PINNED_NOW + timedelta(days=window_days) - _PINNED_FIRST).days // 7 + 1
+
+        monkeypatch.setattr("specivo.mcp.tools.recurring.utcnow", lambda: _PINNED_NOW)
+        await _create(db_session, admin, project, tracker)
+        result = await db_session.execute(select(RecurringPattern).where(RecurringPattern.project_id == project.id))
+        pid = result.scalar_one().id
+
+        out = await _list_recurrence_occurrences(db_session, admin, project.key, pid, days=days)
+        expected = [_PINNED_FIRST + timedelta(days=7 * k) for k in range(count)]
+        assert out.splitlines() == [
+            f"Upcoming occurrences for 'Weekly standup notes' (ID: {pid}), next {window_days} days ({count} total):",
+            "",
+            *(f"  {occ.isoformat()}" for occ in expected),
+        ]
+
+    async def test_list_patterns_shows_next_occurrence(self, db_session, admin, project, tracker, monkeypatch):
+        from specivo.mcp.tools import _list_recurring_patterns
+
+        monkeypatch.setattr("specivo.mcp.tools.recurring.utcnow", lambda: _PINNED_NOW)
+        await _create(db_session, admin, project, tracker)
+
+        listing = await _list_recurring_patterns(db_session, admin, project.key)
+        assert f"next: {_PINNED_FIRST.isoformat()}" in listing
 
 
 # ---------------------------------------------------------------------------
@@ -306,14 +351,18 @@ class TestRecurringPatternAudit:
         assert after == before + 1
 
         result = await db_session.execute(
-            select(SecurityAuditLog)
+            only_own_audit_rows(select(SecurityAuditLog))
             .where(SecurityAuditLog.event_type == "recurring_pattern_created")
             .order_by(SecurityAuditLog.id.desc())
         )
         row = result.scalars().first()
         assert row is not None
         assert row.details.get("source") == "mcp"
-        assert row.details.get("name") == "Weekly standup notes"
+        # The id, never the name: a private pattern's name must not reach whoever reads the audit trail.
+        created = (
+            await db_session.execute(select(RecurringPattern.id).where(RecurringPattern.project_id == project.id))
+        ).scalar_one()
+        assert row.details.get("pattern_id") == created and "name" not in row.details
         assert row.project_id == project.id
 
     async def test_list_emits_audit_event(self, db_session, admin, project):

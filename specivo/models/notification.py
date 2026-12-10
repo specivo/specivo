@@ -1,7 +1,8 @@
 """Notification models: in-app notifications, preferences, and channel configs.
 
 A notification row stores structure, never text: what happened (``kind``),
-why this user sees it (``reason``), typed links to the issue, the latest
+why this user sees it (``reason``), typed links to the issue (or, for a
+``meeting`` row, the meeting), the latest
 history entry and the latest actor, and a small JSON document with the
 events merged into the row. The sentence a reader sees is rendered when the
 row is read, in the reader's language and under the reader's current
@@ -15,7 +16,9 @@ merge target and the unread count index.
 ``data`` holds:
 
 * ``events``: at most :data:`MAX_EVENTS` entries, oldest first,
-  ``{"journal_id", "actor_id", "at", "changes"}``; ``changes`` entries are
+  ``{"journal_id", "actor_id", "at", "changes"}``, plus ``cascade_issues``
+  when the event stands for several issues updated at once (a scheduling
+  cascade, ``notification_writer.batched``); ``changes`` entries are
   ``{"field", "old", "new"}`` with raw ids, as ``journal_details`` stores them
   (see :func:`change_entry`: free text fields keep no values);
 * ``actor_ids``: at most :data:`MAX_ACTORS` distinct actors, newest first.
@@ -56,6 +59,8 @@ class NotificationKind(StrEnum):
     COMMENT = "comment"
     STATUS_CHANGE = "status_change"
     ISSUE_CHANGE = "issue_change"
+    # A meeting the user takes part in was created, changed, or they were added to it.
+    MEETING = "meeting"
     # Reserved: not produced yet; the only kind without a project.
     SYSTEM = "system"
 
@@ -68,6 +73,7 @@ class NotificationReason(StrEnum):
     REPLY = "reply"
     AUTHOR = "author"
     WATCHING = "watching"
+    PARTICIPANT = "participant"
 
 
 class NotificationCategory(StrEnum):
@@ -91,6 +97,7 @@ _KIND_CATEGORY: dict[str, NotificationCategory] = {
     NotificationKind.COMMENT: NotificationCategory.COMMENTS,
     NotificationKind.STATUS_CHANGE: NotificationCategory.CHANGES,
     NotificationKind.ISSUE_CHANGE: NotificationCategory.CHANGES,
+    NotificationKind.MEETING: NotificationCategory.DIRECT,
     NotificationKind.SYSTEM: NotificationCategory.SYSTEM,
 }
 
@@ -117,10 +124,19 @@ GROUP_KEY_LENGTH = 80
 TEXT_FIELDS: frozenset[str] = frozenset({"subject", "description"})
 
 
-def group_key(kind: str, issue_id: int | None) -> str:
-    """``<kind>:issue:<issue_id>``, the key unread rows merge on; ``system`` rows have no issue."""
+def group_key(kind: str, issue_id: int | None, meeting_id: int | None = None) -> str:
+    """``<kind>:issue:<issue_id>`` (``<kind>:meeting:<meeting_id>``), the key unread rows merge on.
+
+    ``system`` rows have neither.
+    """
     if kind not in KINDS:
         raise ValueError(f"unknown notification kind {kind!r}")
+    if meeting_id is not None:
+        if kind != NotificationKind.MEETING or issue_id is not None:
+            raise ValueError("only meeting notifications name a meeting, and never an issue")
+        return f"{kind}:meeting:{int(meeting_id)}"
+    if kind == NotificationKind.MEETING:
+        raise ValueError("a meeting notification names its meeting")
     if issue_id is None:
         if kind != NotificationKind.SYSTEM:
             raise ValueError("only system notifications go without an issue")
@@ -140,10 +156,18 @@ def change_entry(field: str, old: Any, new: Any) -> dict[str, Any]:
 
 
 def event_entry(
-    *, journal_id: int | None, actor_id: int | None, at: datetime, changes: list[dict[str, Any]] | None = None
+    *,
+    journal_id: int | None,
+    actor_id: int | None,
+    at: datetime,
+    changes: list[dict[str, Any]] | None = None,
+    cascade_issues: int | None = None,
 ) -> dict[str, Any]:
-    """One ``data.events`` entry."""
-    return {"journal_id": journal_id, "actor_id": actor_id, "at": at.isoformat(), "changes": list(changes or [])}
+    """One ``data.events`` entry; ``cascade_issues`` when it stands for that many updates of one batch."""
+    entry = {"journal_id": journal_id, "actor_id": actor_id, "at": at.isoformat(), "changes": list(changes or [])}
+    if cascade_issues is not None:
+        entry["cascade_issues"] = cascade_issues
+    return entry
 
 
 def merge_data(older: Mapping[str, Any] | None, newer: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -225,6 +249,8 @@ class Notification(Base, TimestampMixin):
         ),
         CheckConstraint("project_id IS NOT NULL OR kind = 'system'", name="ck_notifications_project"),
         CheckConstraint("event_count >= 1", name="ck_notifications_event_count"),
+        CheckConstraint("meeting_id IS NULL OR issue_id IS NULL", name="ck_notifications_one_subject"),
+        Index("ix_notifications_meeting_id", "meeting_id", postgresql_where=text("meeting_id IS NOT NULL")),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -235,6 +261,8 @@ class Notification(Base, TimestampMixin):
         ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
     )
     issue_id: Mapped[int | None] = mapped_column(ForeignKey("issues.id", ondelete="CASCADE"), nullable=True, index=True)
+    # The meeting of a ``meeting`` row (never set together with ``issue_id``).
+    meeting_id: Mapped[int | None] = mapped_column(ForeignKey("meetings.id", ondelete="CASCADE"), nullable=True)
     # The latest history entry: the link anchor and the source of the excerpt.
     journal_id: Mapped[int | None] = mapped_column(
         ForeignKey("journals.id", ondelete="SET NULL"), nullable=True, index=True
@@ -273,10 +301,10 @@ class NotificationChannelConfig(Base, TimestampMixin):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 
+    # Led by uq_user_channel (user_id, channel_key).
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
 
     channel_key: Mapped[str] = mapped_column(String(30), nullable=False)

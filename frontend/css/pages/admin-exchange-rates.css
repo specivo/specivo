@@ -22,8 +22,8 @@
 .sp-xr-import-result,
 .sp-xr-preview { margin-top: var(--sp-space-md); }
 .sp-xr-preview-amount { font-size: var(--sp-font-size-lg, 1.125rem); margin: 0 0 var(--sp-space-xs, 4px); }
-.sp-xr-danger { color: var(--sp-danger); }
-.sp-xr-errors { margin: 0 0 var(--sp-space-md); padding-left: 1.25rem; color: var(--sp-danger); }
+.sp-xr-danger { color: var(--sp-danger-text); }
+.sp-xr-errors { margin: 0 0 var(--sp-space-md); padding-left: 1.25rem; color: var(--sp-danger-text); }
 .sp-xr-actions { display: flex; gap: var(--sp-space-xs, 4px); justify-content: flex-end; }
 .sp-xr-actions form { margin: 0; }
 .sp-xr-settings {

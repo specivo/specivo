@@ -10,6 +10,10 @@
    - Every request names the checked kinds; changing a checkbox reloads.
      "Show suggestions" adds include_suggestions=true, which a server without
      suggested links ignores. An edge with ``suggested: true`` is dashed.
+   - The date inputs (data-graph-date, the project page) are sent by their
+     name (since, until, as_of) when filled; "As of" and the From/To pair
+     exclude each other, so filling one disables the other. A refused window
+     (HTTP 422) says so in the status line.
    - Clicking an issue, page, commit or pull request opens it; clicking a hub
      shows its items. The list offers the same with links and buttons.
    - The node count is capped (MAX_NODES) across expansions; a truncated
@@ -41,6 +45,8 @@ const LIMITS = { item: 100, project: 200 };
 const HUB_LIMIT = 50;
 const HUB_TYPES = new Set(['tag', 'component', 'metadata', 'version', 'sprint', 'user', 'concept']);
 const THEME_ATTRS = ['class', 'style', 'data-theme', 'data-bs-theme'];
+/** Node shapes other than the circle: hubs are diamonds, meetings rounded squares. */
+const SYMBOLS = { hub: 'diamond', meeting: 'roundRect' };
 /** Edge kinds drawn without an arrow: they say "these two belong together", not "this points at that". */
 const UNDIRECTED = new Set(['similar']);
 
@@ -54,7 +60,7 @@ let themeWatchers = false;
 
 /** The category of a node: its colour and legend entry. */
 export function nodeCategory(type) {
-    if (type === 'issue' || type === 'wiki_page' || type === 'attachment' || type === 'broken') return type;
+    if (['issue', 'wiki_page', 'attachment', 'decision', 'meeting', 'broken'].includes(type)) return type;
     if (type === 'commit' || type === 'pull_request') return 'development';
     if (HUB_TYPES.has(type)) return 'hub';
     return 'development';
@@ -98,7 +104,9 @@ export function nodeLabel(node) {
 }
 
 function edgeKey(edge) {
-    return [edge.source, edge.target, edge.kind, edge.via || '', edge.relation_type || ''].join('\u0000');
+    // An edge with an id is its own row: two decision links of different types to one item stay apart.
+    if (edge.id) return `id\u0000${edge.id}`;
+    return [edge.source, edge.target, edge.kind, edge.via || '', edge.relation_type || '', edge.label || ''].join('\u0000');
 }
 
 /** Fill a message's %(name)s placeholders. */
@@ -164,11 +172,46 @@ export function mergeGraph(state, data, main = false) {
             via: edge.via ? String(edge.via) : '',
             broken: Boolean(edge.broken),
             suggested: edge.suggested === true,
+            provenance: provenanceOf(edge.provenance),
         });
     });
     if (data.truncated) state.truncated = true;
     if (capped) state.capped = true;
     return capped;
+}
+
+/** The provenance fields the tooltip shows, as plain strings; null when the edge has none. */
+export function provenanceOf(value) {
+    if (!value || typeof value !== 'object') return null;
+    const text = (v) => (typeof v === 'string' ? v : '');
+    const agent = value.agent && typeof value.agent === 'object' ? value.agent : {};
+    return {
+        origin: text(value.origin),
+        detail: text(value.detail),
+        by: text(value.by),
+        agent: text(agent.client) || text(agent.key),
+        onBehalfOf: text(value.on_behalf_of),
+        autonomous: value.autonomous === true,
+        confirmation: text(value.confirmation),
+        confirmedBy: text(value.confirmed_by),
+    };
+}
+
+/** The tooltip lines of an edge's provenance: origin and detail, who, for whom, and the confirmation. */
+export function provenanceLines(text, p) {
+    if (!p || !p.origin) return [];
+    const { msg, origins, confirmations } = text;
+    const lines = [[origins[p.origin] || p.origin, p.detail].filter(Boolean).join(': ')];
+    if (p.agent) lines.push(fill(msg('agent'), { name: p.agent }));
+    else if (p.by) lines.push(fill(msg('by'), { name: p.by }));
+    if (p.autonomous) lines.push(msg('autonomous'));
+    else if (p.onBehalfOf === 'unknown') lines.push(msg('on-behalf-unknown'));
+    else if (p.onBehalfOf) lines.push(fill(msg('on-behalf-of'), { name: p.onBehalfOf }));
+    if (p.confirmation && p.confirmation !== 'explicit') {
+        const state = confirmations[p.confirmation] || p.confirmation;
+        lines.push(p.confirmedBy ? `${state} (${fill(msg('confirmed-by'), { name: p.confirmedBy })})` : state);
+    }
+    return lines;
 }
 
 /** The kinds the checkboxes ask for. */
@@ -185,18 +228,42 @@ function suggestionsOn(el) {
     return Boolean(box && box.checked);
 }
 
+/** The filled, enabled date inputs as ``[name, value]`` pairs. */
+function dateParams(el) {
+    const pairs = [];
+    el.querySelectorAll('[data-graph-date]').forEach((input) => {
+        if (!input.disabled && input.value) pairs.push([input.name, input.value]);
+    });
+    return pairs;
+}
+
+/** "As of" excludes From and To: disable whichever side is not in use. */
+export function syncDates(el) {
+    const inputs = Array.from(el.querySelectorAll('[data-graph-date]'));
+    const asOf = inputs.find((input) => input.name === 'as_of');
+    const range = inputs.filter((input) => input.name !== 'as_of');
+    if (!asOf) return;
+    asOf.disabled = range.some((input) => input.value);
+    range.forEach((input) => { input.disabled = Boolean(asOf.value); });
+}
+
 /** The query of a request for the current controls. */
 export function requestParams(state, extra) {
     const params = new URLSearchParams();
     params.set('kinds', checkedKinds(state.el).join(','));
     if (suggestionsOn(state.el)) params.set('include_suggestions', 'true');
+    dateParams(state.el).forEach(([name, value]) => params.set(name, value));
     Object.keys(extra).forEach((name) => params.set(name, String(extra[name])));
     return params;
 }
 
 async function fetchGraph(url) {
     const response = await spFetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) {
+        const error = new Error(`HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
+    }
     return response.json();
 }
 
@@ -218,7 +285,7 @@ export function readTheme(el) {
     const style = getComputedStyle(el);
     return {
         text: cssVar(style, '--sp-text-primary', '#1a1a2e'),
-        muted: cssVar(style, '--sp-text-muted', '#8a8a9a'),
+        muted: cssVar(style, '--sp-text-muted', '#69697a'),
         surface: cssVar(style, '--sp-bg-elevated', '#ffffff'),
         border: cssVar(style, '--sp-border', '#e5e3dc'),
         font: cssVar(style, '--sp-font-body', 'system-ui, sans-serif'),
@@ -229,6 +296,8 @@ export function readTheme(el) {
             wiki_page: cssVar(style, '--sp-graph-wiki', '#16A34A'),
             development: cssVar(style, '--sp-graph-development', '#7C3AED'),
             attachment: cssVar(style, '--sp-graph-attachment', '#0891B2'),
+            decision: cssVar(style, '--sp-graph-decision', '#DB2777'),
+            meeting: cssVar(style, '--sp-graph-meeting', '#0D9488'),
             hub: cssVar(style, '--sp-graph-hub', '#c49a3c'),
             broken: cssVar(style, '--sp-graph-broken', '#DC2626'),
         },
@@ -237,15 +306,20 @@ export function readTheme(el) {
 
 function messages(el) {
     const msg = (name) => el.getAttribute(`data-msg-${name}`) || '';
-    let types = {};
-    let kinds = {};
-    try {
-        types = JSON.parse(el.getAttribute('data-type-labels') || '{}');
-        kinds = JSON.parse(el.getAttribute('data-kind-labels') || '{}');
-    } catch (_e) {
-        // Labels fall back to the raw type and kind names.
-    }
-    return { msg, types, kinds };
+    const labels = (name) => {
+        try {
+            return JSON.parse(el.getAttribute(name) || '{}');
+        } catch (_e) {
+            return {}; // Labels fall back to the raw names.
+        }
+    };
+    return {
+        msg,
+        types: labels('data-type-labels'),
+        kinds: labels('data-kind-labels'),
+        origins: labels('data-origin-labels'),
+        confirmations: labels('data-confirmation-labels'),
+    };
 }
 
 function tooltipLine(className, text) {
@@ -286,6 +360,7 @@ function edgeTooltip(state, edge) {
     if (edge.label) box.append(tooltipLine('sp-graph-tip-title', edge.label));
     if (edge.via) box.append(tooltipLine('sp-graph-tip-meta', edge.via));
     if (edge.suggested) box.append(tooltipLine('sp-graph-tip-hint', msg('suggested')));
+    provenanceLines(state.text, edge.provenance).forEach((line) => box.append(tooltipLine('sp-graph-tip-meta', line)));
     return box;
 }
 
@@ -309,7 +384,7 @@ export function buildOption(state, theme, width) {
         nodes.push({
             id: node.ref,
             name: node.ref,
-            symbol: hub ? 'diamond' : 'circle',
+            symbol: SYMBOLS[category] || 'circle',
             symbolSize: narrow ? Math.max(6, size * 0.8) : size,
             itemStyle: {
                 color: theme.colors[category] || theme.colors.development,
@@ -568,9 +643,9 @@ async function load(state) {
         }
         if (ticket !== state.ticket) return;
         showResult(state);
-    } catch (_e) {
+    } catch (e) {
         if (ticket !== state.ticket) return;
-        setStatus(state, state.text.msg('error'), true);
+        setStatus(state, state.text.msg(e && e.status === 422 ? 'dates' : 'error'), true);
     } finally {
         if (ticket === state.ticket) state.el.removeAttribute('aria-busy');
     }
@@ -688,7 +763,9 @@ export function mountLinkGraph(el) {
     el.addEventListener('change', (event) => {
         const target = event.target;
         if (!(target instanceof HTMLInputElement)) return;
-        if (!target.hasAttribute('data-graph-kind') && !target.hasAttribute('data-graph-suggestions')) return;
+        const isDate = target.hasAttribute('data-graph-date');
+        if (!isDate && !target.hasAttribute('data-graph-kind') && !target.hasAttribute('data-graph-suggestions')) return;
+        if (isDate) syncDates(el);
         clearTimeout(state.timer);
         state.timer = setTimeout(() => load(state), 150);
     });

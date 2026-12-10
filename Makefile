@@ -1,10 +1,10 @@
 .PHONY: configure up down logs status create-admin reset-password dev-up dev-down \
-       test test-serial test-all test-unit test-integration test-service test-cov lint format complexity coverage-diff quality \
+       test test-serial test-all test-unit test-integration test-service test-cov lint format complexity complexity-diff coverage-diff quality \
        migrate migrate-gen migrate-merge seed \
        lint-js test-db-up test-db-down test-db-reset test-ci \
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
        install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage reindex-fts import-data \
-       build bundle frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
+       build bundle bundle-check sbom frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
        sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso
 
 # Load environment from .env (if it exists). The shell environment overrides it.
@@ -52,10 +52,10 @@ SPECIVO_PORT ?= 9933
 # has docker-compose.dev.yml and talks to the dev stack; a release bundle has
 # only docker-compose.yml and talks to the production stack. PROD=1 uses the
 # production stack in a checkout too.
-# docker-compose.yml refuses to start without SECRET_KEY, POSTGRES_PASSWORD and
-# VALKEY_PASSWORD; the dev overlay sets its own, so the dev commands pass
+# docker-compose.yml refuses to start without SECRET_KEY, POSTGRES_PASSWORD,
+# VALKEY_PASSWORD and MEDIA_VALKEY_PASSWORD; the dev overlay sets its own, so the dev commands pass
 # placeholders for the substitution (no container ever gets them).
-DEV_COMPOSE = SECRET_KEY=dev POSTGRES_PASSWORD=dev VALKEY_PASSWORD=dev docker compose -f docker-compose.yml -f docker-compose.dev.yml
+DEV_COMPOSE = SECRET_KEY=dev POSTGRES_PASSWORD=dev VALKEY_PASSWORD=dev MEDIA_VALKEY_PASSWORD=dev docker compose -f docker-compose.yml -f docker-compose.dev.yml
 ifeq ($(PROD)$(wildcard docker-compose.dev.yml),docker-compose.dev.yml)
 APP_COMPOSE = $(DEV_COMPOSE)
 else
@@ -206,6 +206,7 @@ lint:
 	$(RUN) lint-imports
 	$(RUN) python scripts/check_static_rules.py
 	$(RUN) mypy specivo/
+	sh scripts/check-action-pins.sh
 
 # ESLint on the frontend sources (frontend/js and the build script). Uses host
 # Node, or a Node container when npm is absent (as frontend-build does).
@@ -228,9 +229,18 @@ complexity:
 	$(RUN) radon cc specivo -n D -s --total-average
 	$(RUN) radon mi specivo -n B -s
 
-# Coverage of the lines changed since BASE (default: the release branch this
-# branch was cut from). Needs coverage.xml: run `make test-cov` first.
+# The release branch this branch was cut from (newest local release/*).
 BASE ?= $(shell git for-each-ref --sort=-committerdate --format='%(refname:short)' 'refs/heads/release/*' | head -1)
+
+# Structure check of the current change only (committed or not) against BASE:
+# functions graded C or worse that are new or more complex, maintainability
+# drops, new complexity noqa, modules over 800 lines that grew. Run it once the
+# code and its tests are written, before the first test run. Never fails.
+complexity-diff:
+	$(RUN) python scripts/complexity_diff.py --base "$(BASE)"
+
+# Coverage of the lines changed since BASE. Needs coverage.xml: run
+# `make test-cov` first.
 coverage-diff:
 	$(RUN) diff-cover coverage.xml --compare-branch=$(BASE) --fail-under=80
 
@@ -332,27 +342,36 @@ build:
 	docker build -t specivo/specivo:dev .
 
 bundle:
-	@VERSION=$$(cat VERSION 2>/dev/null || echo "dev"); \
+	@set -e; \
+	VERSION=$$(cat VERSION 2>/dev/null || echo "dev"); \
 	echo "Building image..."; \
 	docker build -t specivo/specivo:$$VERSION .; \
 	echo "Saving image to tar..."; \
 	docker save specivo/specivo:$$VERSION -o specivo-image.tar; \
+	echo "Generating SBOM..."; \
+	$(MAKE) --no-print-directory sbom; \
 	echo "Creating bundle..."; \
-	mkdir -p _bundle/nginx _bundle/scripts _bundle/docs; \
-	cp specivo-image.tar _bundle/; \
-	cp docker-compose.yml _bundle/; \
-	cp .env.example _bundle/; \
-	cp Makefile _bundle/; \
-	cp -r nginx/* _bundle/nginx/; \
-	cp scripts/configure.py _bundle/scripts/; \
-	cp scripts/entrypoint.sh _bundle/scripts/; \
-	cp scripts/download-model.sh _bundle/scripts/; \
-	cp scripts/pg-upgrade.sh _bundle/scripts/; \
-	cp docs/INSTALL.md _bundle/docs/ 2>/dev/null || true; \
-	echo "$$VERSION" > _bundle/VERSION; \
-	tar czf specivo-$$VERSION-bundle.tar.gz -C _bundle .; \
-	rm -rf _bundle specivo-image.tar; \
+	scripts/make-bundle.sh "$$VERSION" specivo-image.tar specivo-$$VERSION.cdx.json specivo-$$VERSION-bundle.tar.gz; \
+	rm -f specivo-image.tar; \
 	echo "Bundle created: specivo-$$VERSION-bundle.tar.gz"
+
+# Builds a bundle from dummy inputs and checks its file list and executable bits.
+# The bundle's file list is defined once, in scripts/make-bundle.sh.
+bundle-check:  ## Check the offline bundle's file list with dummy inputs (no image build)
+	scripts/check-bundle.sh
+
+# CycloneDX SBOM of an image built on this machine, with the settings of the
+# release workflow (release.yml, job sbom): inventory only, no vulnerability
+# data. Scans specivo/specivo:<VERSION> unless IMAGE=... is given. Needs trivy.
+# The file is not signed; only the release's SBOM is (docs/deployment.md).
+sbom:  ## CycloneDX SBOM of the local image (IMAGE=... overrides specivo/specivo:<VERSION>)
+	@set -e; \
+	VERSION=$$(cat VERSION 2>/dev/null || echo "dev"); \
+	IMG=$${IMAGE:-specivo/specivo:$$VERSION}; \
+	rm -f specivo-$$VERSION.cdx.json; \
+	trivy image --config trivy.yaml --scanners license --format cyclonedx \
+		--output specivo-$$VERSION.cdx.json "$$IMG"; \
+	echo "SBOM written: specivo-$$VERSION.cdx.json"
 
 # ---------------------------------------------------------------------------
 # Embedding model

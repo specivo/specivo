@@ -1,0 +1,108 @@
+{# A concept's page body: its entry (name, kind, description), the names it is found by, the merge
+   panel of an extracted concept, and where it is mentioned. Promote and Merge swap this whole
+   block (htmx targets #sp-glossary-concept). Only what the reader may see; write controls only
+   with manage_glossary (can.manage). #}
+{% from "components/macros.html" import breadcrumbs %}
+{% from "components/filter_combobox.html" import filter_combobox %}
+{% from "pages/glossary/_macros.html" import concept_fields %}
+{% set list_url = glossary_path %}
+{% set page_url = list_url ~ concept.id ~ "/" %}
+{% set editable = can.manage and concept.curated and not concept.archived %}
+<div class="sp-glossary-concept" id="sp-glossary-concept" data-testid="glossary-concept" data-concept="{{ concept.id }}">
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Glossary"), "url": base ~ list_url},
+  {"label": concept.name}
+]) }}
+
+{% if body_done is defined and body_done %}<div class="flash flash-success sp-glossary-flash" role="status" tabindex="-1" autofocus data-sp-swap-focus data-testid="glossary-body-done">{{ body_done }}</div>{% endif %}
+{% if body_error is defined and body_error %}<div class="flash flash-error sp-glossary-flash" role="alert" tabindex="-1" autofocus data-sp-swap-focus data-testid="glossary-body-error">{{ body_error }}</div>{% endif %}
+{% if notice is defined %}
+{% if notice == "created" %}<div class="flash flash-success" role="status">{% trans %}Concept created. Add the other names people use for it below.{% endtrans %}</div>
+{% elif notice == "saved" %}<div class="flash flash-success" role="status">{% trans %}Changes saved.{% endtrans %}</div>
+{% elif notice == "restored" %}<div class="flash flash-success" role="status">{% trans %}Concept restored. It matches again.{% endtrans %}</div>
+{% elif notice == "restore_refused" %}<div class="flash flash-error" role="alert">{% trans %}The concept was not restored: the glossary already holds as many names as it may.{% endtrans %}</div>
+{% endif %}
+{% endif %}
+
+<header class="sp-glossary-head">
+  <div class="sp-glossary-head-main">
+    <p class="sp-glossary-head-meta">
+      <span class="sp-glossary-kind" data-testid="glossary-kind">{{ kind_labels.get(concept.kind, concept.kind) }}</span>
+      {% if not concept.curated %}<span class="sp-glossary-mark sp-glossary-mark-extracted" data-testid="glossary-extracted">{% trans %}Extracted{% endtrans %}</span>{% endif %}
+      {% if concept.archived %}<span class="sp-glossary-mark sp-glossary-mark-archived" data-testid="glossary-archived">{% trans %}Archived{% endtrans %}</span>{% endif %}
+    </p>
+    <h1 class="sp-glossary-title">{{ concept.name }}</h1>
+    {% if concept.curated and concept.curation and concept.curation.label %}
+    <p class="sp-glossary-provenance">{% trans who=concept.curation.label %}Curated by %(who)s{% endtrans %}</p>
+    {% elif not concept.curated %}
+    <p class="sp-glossary-provenance">{% trans %}Found by concept extraction. Promote it to keep it in the glossary, or merge it into a concept that is already there.{% endtrans %}</p>
+    {% endif %}
+  </div>
+  {% if can.manage %}
+  <div class="sp-glossary-head-actions">
+    {% if not concept.curated %}
+    <form hx-post="{{ base }}{{ page_url }}promote/" hx-target="#sp-glossary-concept" hx-swap="outerHTML">
+      <button type="submit" class="sp-btn sp-btn-primary" data-testid="glossary-promote">{% trans %}Promote{% endtrans %}</button>
+    </form>
+    {% elif concept.archived %}
+    <form method="post" action="{{ base }}{{ page_url }}restore/">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="sp-btn sp-btn-primary" data-testid="glossary-restore">{% trans %}Restore{% endtrans %}</button>
+    </form>
+    {% else %}
+    <form method="post" action="{{ base }}{{ page_url }}archive/">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="sp-btn sp-btn-ghost" data-testid="glossary-archive">{% trans %}Archive{% endtrans %}</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</header>
+
+{% if concept.description %}
+<div class="sp-glossary-description" data-testid="glossary-description">{{ concept.description }}</div>
+{% elif editable %}
+<p class="sp-glossary-description sp-glossary-description-none">{% trans %}No description yet. A sentence or two on what it means here helps people new to the project.{% endtrans %}</p>
+{% endif %}
+
+{% if editable %}
+<details class="sp-glossary-edit"{% if editing is defined and editing %} open{% endif %}>
+  <summary class="sp-btn sp-btn-ghost" data-testid="glossary-edit-toggle">{% trans %}Edit name, kind and description{% endtrans %}</summary>
+  {% set values = form if (form is defined and form) else {"name": concept.name, "kind": concept.kind, "description": concept.description or ""} %}
+  <form method="post" action="{{ base }}{{ page_url }}edit/" class="sp-glossary-form" data-testid="glossary-edit-form" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if errors %}<div class="flash flash-error" role="alert">{% trans %}The changes were not saved. Correct the fields marked below.{% endtrans %}</div>{% endif %}
+    {{ concept_fields("sp-ge", values, errors or {}, kinds, kind_labels) }}
+    <div class="sp-glossary-form-actions">
+      <button type="submit" class="sp-btn sp-btn-primary">{% trans %}Save changes{% endtrans %}</button>
+    </div>
+  </form>
+</details>
+{% endif %}
+
+<div class="sp-glossary-block">
+{% include "pages/glossary/_aliases.html" %}
+</div>
+
+{% if can.manage and not concept.curated %}
+<div class="sp-glossary-block">
+<section class="sp-glossary-merge" aria-labelledby="sp-glossary-merge-heading" data-testid="glossary-merge">
+  <h2 class="sp-glossary-section-title" id="sp-glossary-merge-heading">{% trans %}Merge into a glossary concept{% endtrans %}</h2>
+  <p class="sp-glossary-section-hint">{% trans %}If this is another name for a concept already in the glossary, merge it: its name becomes an alias there and its mentions move along.{% endtrans %}</p>
+  <form class="sp-form-row" hx-get="{{ base }}{{ page_url }}merge/confirm/" hx-target="#sp-glossary-merge-confirm" hx-swap="innerHTML">
+    <div class="sp-form-field sp-glossary-merge-field">
+      <label class="filter-label" for="sp-glossary-merge-into">{% trans %}Merge into{% endtrans %}</label>
+      {{ filter_combobox("into", _("Merge into"), _("Search the glossary"), base ~ "/api/v1/projects/" ~ project.key ~ "/glossary/?curated=true", "concept", input_id="sp-glossary-merge-into") }}
+    </div>
+  </form>
+  <div id="sp-glossary-merge-confirm" class="sp-glossary-merge-slot"></div>
+</section>
+</div>
+{% endif %}
+
+<div class="sp-glossary-block">
+{% include "pages/glossary/_mentions.html" %}
+</div>
+</div>

@@ -2,8 +2,8 @@
 
 The page used to run one query per widget and the Development section twice
 (summary and timeline), which made a small issue cost over fifty round trips.
-These tests count the statements of one request with a ``before_cursor_execute``
-listener and pin two things:
+These tests count the statements of one request with the shared
+``recorded_statements`` helper and pin two things:
 
 * the first page load stays under a fixed bound, with and without
   development data, because tab contents load only when the tab is opened;
@@ -24,11 +24,11 @@ from decimal import Decimal
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import event
 from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.ai_usage_entry import AiUsageEntry
+from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule
@@ -45,6 +45,7 @@ from specivo.models.repository import (
 from specivo.models.role import Role
 from specivo.models.tag import Tag, TagLink
 from specivo.models.watcher import Watcher
+from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.notification import NotificationFactory
@@ -53,12 +54,21 @@ from tests.factories.time_entry import TimeEntryActivityFactory, TimeEntryFactor
 from tests.factories.user import TEST_PASSWORD, UserFactory
 from tests.fixtures.forge_hooks import make_integration
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+pytestmark = [
+    pytest.mark.asyncio(loop_scope="function"),
+    pytest.mark.integration,
+    pytest.mark.usefixtures("pinned_lookup_cache"),
+]
 
 # The first page load, whatever the issue holds.
 PAGE_QUERY_BUDGET = 25
 # One lazily loaded tab partial.
 TAB_QUERY_BUDGET = 12
+# The mentions tab with every section filled (text links, comments, typed links both ways, concept
+# mentions): each kind of row costs a fixed few queries (visibility, description, provenance), none per row.
+# The sections share the session's memberships and module answers, so each is read once per request
+# (each module once, issue tracking included), and no section reads the anonymous switch for a member.
+LINKED_MENTIONS_QUERY_BUDGET = 36
 
 NOW = datetime.now(UTC)
 REPO_URL = "https://forge.example.com/example-org/gadgets"
@@ -256,26 +266,17 @@ async def _counted_get(
     """GET *url* and record every SQL statement the request ran, after one warm-up request.
 
     The warm-up fills the process-wide caches (lookups, the notification
-    badge) the way any earlier request on a running server would, so the
+    badge; ``_pinned_lookup_cache`` keeps the lookups from expiring) the way
+    any earlier request on a running server would, so the
     count is the steady state a reader sees. Each request gets its own
     session, as on a server, so nothing is carried over in an identity map.
     """
     await client.get(url, cookies=cookies, headers=headers)
-    statements: list[str] = []
-
-    def _record(conn, cursor, statement, *args) -> None:
-        # The test harness wraps each request in a savepoint; a server does not.
-        if not statement.lstrip().upper().startswith(("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT")):
-            statements.append(statement)
-
-    engine = db.bind.sync_engine  # type: ignore[union-attr]
-    event.listen(engine, "before_cursor_execute", _record)
     start = time.perf_counter()
-    try:
+    # The recorder leaves out the savepoints the test harness wraps each request in; a server has none.
+    with recorded_statements(db) as statements:
         resp = await client.get(url, cookies=cookies, headers=headers)
-    finally:
-        elapsed = (time.perf_counter() - start) * 1000
-        event.remove(engine, "before_cursor_execute", _record)
+    elapsed = (time.perf_counter() - start) * 1000
     return Counted(resp.status_code, resp.text, statements, elapsed)
 
 
@@ -392,6 +393,65 @@ async def test_tab_partial_count_does_not_grow_with_the_issue(
     many = await _counted_get(client, db_session, f"/partials/issues/{large.display_key}/{partial}", cookies, headers)
     assert few.status == many.status == 200
     assert many.count == few.count, f"few: {_explain(few)}\n\nmany: {_explain(many)}"
+
+
+async def _link(db: AsyncSession, w: World, issue: Issue, sources: list[Issue]) -> None:
+    """Point every issue of *sources* at *issue* in its text and a comment, and pair each with two wiki pages.
+
+    One page mentions *issue* in its text and holds a typed link to it, the
+    other is the target of a typed link from *issue*; *issue* also gets one
+    concept mention per source. Each kind has as many rows as *sources*.
+    """
+    from specivo.services.entity_link_service import EntityLinkService
+    from specivo.services.journal_service import JournalService
+    from specivo.services.typed_link_service import add_typed_link
+    from specivo.services.wiki_service import WikiService
+    from tests.integration.link_review_helpers import mention
+
+    keys: list[tuple[str, int]] = []
+    for n, source in enumerate(sources):
+        source.description = f"Depends on {issue.display_key}."
+        keys.append(("issue", source.id))
+        journal = await JournalService().add_comment(db, source, w.member, f"Blocked by {issue.display_key}.")
+        keys.append(("journal", journal.id))
+        spec, _content = await WikiService().create_page(
+            db, w.project.id, f"Spec {issue.id} {n}", f"Specifies {issue.display_key}.", w.member
+        )
+        notes, _content = await WikiService().create_page(
+            db, w.project.id, f"Notes {issue.id} {n}", "Background reading.", w.member
+        )
+        keys.append(("wiki_page", spec.id))
+        await add_typed_link(db, w.member, ("wiki_page", spec.id), ("issue", issue.id), "documents")
+        await add_typed_link(db, w.member, ("issue", issue.id), ("wiki_page", notes.id), "see_also")
+        await db.commit()
+        await mention(db, issue, f"Gadget part {issue.id}-{n}")
+    assert await EntityLinkService().rebuild_sources(db, keys) == []
+    await db.commit()
+
+
+async def test_mentions_partial_count_does_not_grow_with_links(client: AsyncClient, db_session: AsyncSession, world):
+    """Text links, comments, typed links both ways and concept mentions are read in batches, not one by one."""
+    from specivo.services.concept_extraction import ENABLED_SETTING
+
+    db_session.add(EnabledModule(project_id=world.project.id, name="wiki"))
+    world.project.settings = {**(world.project.settings or {}), ENABLED_SETTING: True}
+    await db_session.commit()
+    small, large = world.issues[0], world.issues[1]
+    await _link(db_session, world, small, world.issues[10:11])
+    await _link(db_session, world, large, world.issues[12:18])
+    cookies = await _cookies(client, MEMBER_LOGIN)
+    headers = {"HX-Request": "true"}
+    few = await _counted_get(client, db_session, f"/partials/issues/{small.display_key}/mentions/", cookies, headers)
+    many = await _counted_get(client, db_session, f"/partials/issues/{large.display_key}/mentions/", cookies, headers)
+    assert few.status == many.status == 200
+    # Every row is there: six of each, so a query per row would show.
+    for n in range(6):
+        assert f"Spec {large.id} {n}" in many.text
+        assert f"Notes {large.id} {n}" in many.text
+        assert f"Gadget part {large.id}-{n}" in many.text
+        assert world.issues[12 + n].display_key in many.text
+    assert many.count == few.count, f"few: {_explain(few)}\n\nmany: {_explain(many)}"
+    assert many.count <= LINKED_MENTIONS_QUERY_BUDGET, _explain(many)
 
 
 @pytest.mark.parametrize("partial", TAB_PARTIALS)

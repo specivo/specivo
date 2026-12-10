@@ -1,0 +1,50 @@
+{# The reschedule preview dialog, shared by every page that changes dates: the
+   issue page (sidebar dates, conflict notice), the issue edit form, the issue
+   list's bulk date change and the project timeline (drag and its date form).
+
+   Driven by frontend/js/modules/reschedule-preview.js. A page asks for it
+   with the event API (sp:reschedule-preview on any element, see the module)
+   or a button with data-sp-reschedule='{"changes": [...]}'. The body is the
+   plan from /partials/scheduling/preview/ (pages/_reschedule_preview_plan.html).
+   Include it once per page, signed-in readers only. #}
+<dialog class="sp-rsp-dialog" id="sp-reschedule-preview" data-sp-rsp-dialog
+        aria-labelledby="sp-rsp-title" aria-describedby="sp-rsp-summary"
+        data-testid="reschedule-dialog"
+        data-i18n='{{ {
+          "loading": _("Checking which issues would move…"),
+          "changed": _("Dates changed meanwhile. Check the new preview."),
+          "blocked": _("Some of these issues cannot be moved, so nothing was changed."),
+          "failed": _("Could not check the new dates. Try again."),
+          "applyFailed": _("Could not save the new dates. Nothing was changed."),
+          "rateLimited": _("Too many previews in a short time. Wait a minute and try again."),
+          "applying": _("Saving the new dates…"),
+          "applyLabel": _("Apply"),
+          "onlyOne": _("Change only this issue"),
+          "onlyMany": _("Change only the selected issues")
+        } | tojson }}'>
+  <div class="sp-rsp-frame">
+    <header class="sp-rsp-header">
+      <h2 class="sp-rsp-title" id="sp-rsp-title" tabindex="-1">{{ _('Check the new dates') }}</h2>
+      <button type="button" class="sp-rsp-close" data-sp-rsp-cancel aria-label="{{ _('Cancel') }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+    {# Always in the page, so screen readers announce what is put in them. #}
+    <div class="sp-visually-hidden" role="status" aria-live="polite" data-sp-rsp-live></div>
+    <div class="sp-visually-hidden" role="alert" data-sp-rsp-alert></div>
+    {# Focusable, so the plan scrolls from the keyboard too. #}
+    <div class="sp-rsp-body" tabindex="0" role="region" aria-labelledby="sp-rsp-title" data-sp-rsp-scroll>
+      <p class="sp-rsp-status" id="sp-rsp-status" data-sp-rsp-status data-testid="reschedule-status"></p>
+      <div data-sp-rsp-body></div>
+      <label class="sp-rsp-mode" data-sp-rsp-mode hidden>
+        <input type="checkbox" data-sp-rsp-shift data-testid="reschedule-shift">
+        <span>{{ _('Move followers by the same amount') }}</span>
+      </label>
+    </div>
+    <footer class="sp-rsp-footer">
+      <button type="button" class="sp-btn sp-btn-ghost" data-sp-rsp-cancel data-testid="reschedule-cancel">{{ _('Cancel') }}</button>
+      <button type="button" class="sp-btn sp-btn-ghost" data-sp-rsp-only hidden data-testid="reschedule-only">{{ _('Change only this issue') }}</button>
+      <button type="button" class="sp-btn sp-btn-primary" data-sp-rsp-apply aria-disabled="true" data-testid="reschedule-apply">{{ _('Apply') }}</button>
+    </footer>
+  </div>
+</dialog>

@@ -41,7 +41,7 @@ else is optional and can be filled in later.
 | **Tracker** | Bug, Feature, Task, or Support — required |
 | **Status** | Where the issue sits in its lifecycle (New, In Progress, …) |
 | **Priority** | Low, Normal, High, Urgent, or Immediate |
-| **Assignee** | The person responsible for the work |
+| **Assignee** | The person responsible for the work: an active member of the project |
 | **Category** | A project-scoped label such as "Backend" or "Frontend" |
 | **Target version** | The [version](../projects/versions.md) (milestone/release) this is aimed at |
 | **Sprint** | The [sprint](../projects/sprints.md) this issue is planned into |

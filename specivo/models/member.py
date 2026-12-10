@@ -41,8 +41,6 @@ class Member(Base, TimestampMixin):
             "num_nonnulls(user_id, group_id) = 1",
             name="ck_members_one_principal",
         ),
-        Index("ix_members_user_id", "user_id"),
-        Index("ix_members_group_id", "group_id"),
         Index("ix_members_project_id", "project_id"),
     )
 

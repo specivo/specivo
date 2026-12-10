@@ -1,0 +1,81 @@
+{#- The calendar toolbar: the period and its pager, the view switch, and the filters.
+
+    Plain links and a GET form (they work without JavaScript); with htmx they are boosted and swap
+    #sp-calendar (targets on the wrapper in _body.html). The period heading takes the focus after a
+    swap (modules/calendar-nav.js).
+-#}
+{% from "pages/calendar/_item.html" import kind_filter_label %}
+{% from "components/filter_combobox.html" import filter_combobox %}
+
+<div class="sp-cal-toolbar">
+  <h2 class="sp-cal-range" id="sp-cal-range" tabindex="-1" data-sp-calendar-focus data-testid="cal-range" data-first="{{ period.first.isoformat() }}">
+    {%- if state.view == 'month' %}
+    <time datetime="{{ period.selected.strftime('%Y-%m') }}">{{ period.selected | localdate('yMMMM') }}</time>
+    {%- else %}
+    <time datetime="{{ period.first.isoformat() }}">{{ period.first | localdate('yMMMd') }}</time>
+    <span aria-hidden="true">–</span><span class="sp-visually-hidden">{% trans %}to{% endtrans %}</span>
+    <time datetime="{{ period.last.isoformat() }}">{{ period.last | localdate('yMMMd') }}</time>
+    {%- endif %}
+  </h2>
+
+  <nav class="sp-cal-pager" aria-label="{{ _('Calendar period') }}" hx-boost="true">
+    <a class="sp-btn sp-btn-ghost sp-cal-pager-btn" href="{{ links.previous | prefixed }}" rel="prev" data-testid="cal-prev">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg>
+      <span>{% trans %}Previous{% endtrans %}</span>
+    </a>
+    <a class="sp-btn sp-btn-ghost sp-cal-pager-btn" href="{{ links.today | prefixed }}" data-testid="cal-today"{% if period.selected == period.today %} aria-current="date"{% endif %}>{% trans %}Today{% endtrans %}</a>
+    <a class="sp-btn sp-btn-ghost sp-cal-pager-btn" href="{{ links.next | prefixed }}" rel="next" data-testid="cal-next">
+      <span>{% trans %}Next{% endtrans %}</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M9 18l6-6-6-6"/></svg>
+    </a>
+  </nav>
+
+  {#- A view not in READY_VIEWS would be listed as "soon" (not a link). Switching keeps the date and filters. -#}
+  <nav class="sp-cal-views" aria-label="{{ _('Calendar view') }}" hx-boost="true" data-testid="cal-views">
+    {% for view, ready in views %}
+    {% set label %}{% if view == 'agenda' %}{% trans %}Agenda{% endtrans %}{% elif view == 'month' %}{% trans %}Month{% endtrans %}{% elif view == 'week' %}{% trans %}Week{% endtrans %}{% else %}{{ view | capitalize }}{% endif %}{% endset %}
+    {% if view == state.view %}
+    <a class="sp-cal-view sp-cal-view-current" href="{{ state.url(page_path) | prefixed }}" aria-current="page" data-view="{{ view }}">{{ label }}</a>
+    {% elif ready %}
+    <a class="sp-cal-view" href="{{ state.url(page_path, view=view, days=step_days) | prefixed }}" data-view="{{ view }}">{{ label }}</a>
+    {% else %}
+    <span class="sp-cal-view sp-cal-view-off" data-view="{{ view }}">{{ label }} <span class="sp-cal-soon">{% trans %}soon{% endtrans %}</span></span>
+    {% endif %}
+    {% endfor %}
+  </nav>
+</div>
+
+{% set filtered = state.kinds or state.assignee %}
+<form class="sp-form-row sp-cal-filters" method="get" action="{{ page_path | prefixed }}" hx-boost="true" data-testid="cal-filters">
+  {% if state.view != 'agenda' %}<input type="hidden" name="view" value="{{ state.view }}">{% endif %}
+  {% if state.start %}<input type="hidden" name="date" value="{{ state.start.isoformat() }}">{% endif %}
+  {% if state.days != step_days %}<input type="hidden" name="days" value="{{ state.days }}">{% endif %}
+  <div class="sp-form-field sp-cal-kinds" role="group" aria-labelledby="sp-cal-kinds-label">
+    <span class="filter-label" id="sp-cal-kinds-label">{% trans %}Show{% endtrans %}</span>
+    <div class="sp-cal-kinds-list">
+      {% for kind in filter_kinds %}
+      <label class="sp-cal-kind-check"><input type="checkbox" name="kinds" value="{{ kind }}"{% if state.shows(kind) %} checked{% endif %}> {{ kind_filter_label(kind) }}</label>
+      {% endfor %}
+    </div>
+  </div>
+  {% if project %}
+  <div class="sp-form-field sp-cal-assignee" data-testid="cal-assignee">
+    {% if assignee_person %}
+    <span class="filter-label" aria-hidden="true">{% trans %}Assignee{% endtrans %}</span>
+    {% set chip = {"label": _("Me") if state.assignee == 'me' else (assignee_person.display_name or assignee_person.login), "login": assignee_person.login, "display_name": assignee_person.display_name, "avatar_url": assignee_person.avatar_url or "", "avatar_color": (assignee_person.preferences or {}).get("avatar_color", ""), "value": state.assignee, "clear_url": state.url(page_path, assignee='')} %}
+    {{ filter_combobox("assignee", _("Assignee"), _("Everyone"), base ~ "/api/v1/projects/" ~ project.key ~ "/assignees/search/", "user", chip=chip) }}
+    {% else %}
+    <label class="filter-label" for="sp-cal-assignee">{% trans %}Assignee{% endtrans %}</label>
+    {% set me = {"login": user.login, "display_name": user.display_name, "avatar_url": user.avatar_url or "", "avatar_color": (user.preferences or {}).get("avatar_color", "")} %}
+    {{ filter_combobox("assignee", _("Assignee"), _("Everyone"), base ~ "/api/v1/projects/" ~ project.key ~ "/assignees/search/", "user",
+         specials=[{"value": "me", "label": _("Me"), "user": me}], text_name="assignee_text", input_id="sp-cal-assignee",
+         value_key="login", text_value=unknown_assignee, described_by="sp-cal-assignee-unknown" if unknown_assignee else "") }}
+    {% endif %}
+  </div>
+  {% endif %}
+  <button type="submit" class="sp-btn sp-btn-ghost" data-testid="cal-apply">{% trans %}Apply{% endtrans %}</button>
+  {% if filtered %}<a class="sp-cal-clear" href="{{ state.url(page_path, kinds=(), assignee='') | prefixed }}" data-testid="cal-clear">{% trans %}Clear filters{% endtrans %}</a>{% endif %}
+</form>
+{% if unknown_assignee %}
+<p class="sp-cal-notice" id="sp-cal-assignee-unknown" role="status" data-testid="cal-assignee-unknown">{% trans login=unknown_assignee %}No one called “%(login)s” among the people you can see. Showing everyone.{% endtrans %}</p>
+{% endif %}

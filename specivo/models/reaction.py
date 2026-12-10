@@ -23,10 +23,10 @@ class Reaction(Base, TimestampMixin):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 
+    # Led by the unique constraint on (journal_id, ...).
     journal_id: Mapped[int] = mapped_column(
         ForeignKey("journals.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
 
     user_id: Mapped[int] = mapped_column(
@@ -56,10 +56,10 @@ class Mention(Base, TimestampMixin):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
 
+    # Led by the unique constraint on (journal_id, ...).
     journal_id: Mapped[int] = mapped_column(
         ForeignKey("journals.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
 
     user_id: Mapped[int] = mapped_column(

@@ -15,7 +15,19 @@ Function                    Called from
 :func:`issue_moved`         ``IssueService.move``
 :func:`issue_history_added` ``JournalService`` when it records a relation or a
                             file in the history (live event only)
+:func:`meeting_created`     ``MeetingService.create``
+:func:`meeting_updated`     ``MeetingService.update``,
+                            ``MeetingService.replace_participants``
+:func:`meeting_deleted`     ``MeetingService.delete``, before the delete
+:func:`transcript_imported` ``TranscriptService.import_``
 ==========================  ===================================================
+
+Meetings have no webhooks yet. Their notifications go to user participants
+(:mod:`specivo.services.meeting_notifications`), and their live events,
+carrying ids only, to the user topics of the meeting's readers
+(``meeting_visibility.reader_ids``) before and after the change: the project
+topic's grant is ``view_issues``, which says nothing about who may open a
+meeting.
 
 Each issue function does three things, in this order:
 
@@ -52,9 +64,10 @@ from sqlalchemy.orm import Session
 
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
+from specivo.models.meeting import Meeting
 from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
-from specivo.realtime.events import Audience, LiveEvent, issue_topic, project_topic
+from specivo.realtime.events import Audience, LiveEvent, issue_topic, project_topic, user_topic
 from specivo.realtime.publisher import publish
 from specivo.services import webhook_events
 from specivo.services.webhook_events import SUPPRESS_KEY
@@ -87,6 +100,7 @@ class IssueSnapshot:
     assigned_to_id: int | None
     status_id: int | None
     sprint_id: int | None
+    on_behalf_of_id: int | None = None
     description: str | None = field(default=None, repr=False, compare=False)
 
     @classmethod
@@ -96,6 +110,7 @@ class IssueSnapshot:
             is_private=bool(issue.is_private),
             author_id=issue.author_id,
             assigned_to_id=issue.assigned_to_id,
+            on_behalf_of_id=issue.on_behalf_of_id,
             status_id=issue.status_id,
             sprint_id=issue.sprint_id,
             description=issue.description,
@@ -294,7 +309,8 @@ async def issue_moved(
         audience=Audience(
             project_id=before.project_id,
             is_private=before.is_private,
-            user_ids=_people(before.author_id, before.assigned_to_id),
+            user_ids=_people(before.assigned_to_id, before.on_behalf_of_id),
+            authored_by=_authored_by(before),
         ),
     )
     arriving = LiveEvent(
@@ -359,6 +375,132 @@ async def issue_history_added(
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# Meetings
+# ---------------------------------------------------------------------------
+
+
+async def meeting_created(session: AsyncSession, meeting: Meeting, actor: User | None) -> None:
+    """``meeting.created`` to the meeting's readers; a notification to each user participant."""
+    if is_suppressed(session):
+        return
+    from specivo.services import meeting_notifications, meeting_participants
+    from specivo.services.meeting_visibility import reader_ids
+
+    readers = await reader_ids(session, meeting)
+    participants = await meeting_participants.user_ids_of(session, meeting.id)
+    await meeting_notifications.notify(session, meeting, actor, {uid: [] for uid in participants}, readers)
+    _publish_meeting(session, MessageType.MEETING_CREATED, meeting, actor, readers)
+
+
+async def meeting_updated(
+    session: AsyncSession,
+    meeting: Meeting,
+    actor: User | None,
+    fields: Sequence[str],
+    readers_before: Iterable[int],
+    added_user_ids: Iterable[int] = (),
+) -> None:
+    """``meeting.updated`` to the readers before and after; a notification to each user participant.
+
+    *fields* are the names of what changed (``participants`` for the list);
+    the people in *added_user_ids* get the "added you" row instead.
+    """
+    if is_suppressed(session):
+        return
+    from specivo.services import meeting_notifications, meeting_participants
+    from specivo.services.meeting_visibility import reader_ids
+
+    readers = await reader_ids(session, meeting)
+    added = set(added_user_ids)
+    changes = meeting_notifications.changes_for(fields)
+    participants = await meeting_participants.user_ids_of(session, meeting.id)
+    by_user = {uid: [] if uid in added else changes for uid in participants}
+    await meeting_notifications.notify(session, meeting, actor, by_user, readers)
+    _publish_meeting(
+        session, MessageType.MEETING_UPDATED, meeting, actor, readers | set(readers_before), changed=list(fields)
+    )
+
+
+async def meeting_media_changed(session: AsyncSession, meeting: Meeting, actor: User | None) -> None:
+    """``meeting.updated`` (changed ``media``) to the readers: a recording was uploaded, replaced or deleted.
+
+    A live event only, so open pages show or drop the player; nobody gets a
+    notification row for it.
+    """
+    if is_suppressed(session):
+        return
+    from specivo.services.meeting_visibility import reader_ids
+
+    readers = await reader_ids(session, meeting)
+    _publish_meeting(session, MessageType.MEETING_UPDATED, meeting, actor, readers, changed=["media"])
+
+
+async def meeting_deleted(session: AsyncSession, meeting: Meeting, actor: User | None, readers: Iterable[int]) -> None:
+    """``meeting.deleted`` to the readers it had (taken before the delete)."""
+    if is_suppressed(session):
+        return
+    _publish_meeting(session, MessageType.MEETING_DELETED, meeting, actor, set(readers))
+
+
+async def transcript_imported(session: AsyncSession, meeting: Meeting, actor: User | None) -> None:
+    """``meeting.updated`` (changed ``transcript``) to the readers; a notification to each user participant.
+
+    Carries ids and the field name only: no passage, count or speaker label
+    goes into a row or an event.
+    """
+    await meeting_updated(session, meeting, actor, ["transcript"], ())
+
+
+async def speakers_mapped(session: AsyncSession, meeting: Meeting, actor: User | None) -> None:
+    """``meeting.updated`` (changed ``speakers``) to the readers; no notification, nobody is told by row.
+
+    Ids and the field name only: no label or name goes into the event.
+    """
+    await _announce_quietly(session, meeting, actor, ["speakers"])
+
+
+async def transcript_reviewed(session: AsyncSession, meeting: Meeting, actor: User | None, fields: list[str]) -> None:
+    """``meeting.updated`` after a transcript edit or verify (*fields*: ``transcript``, ``transcript_status``).
+
+    To the readers only, no notification row: reviewing is not news to the
+    participants. Ids and field names only, never passage text.
+    """
+    await _announce_quietly(session, meeting, actor, fields)
+
+
+async def _announce_quietly(session: AsyncSession, meeting: Meeting, actor: User | None, fields: list[str]) -> None:
+    if is_suppressed(session):
+        return
+    from specivo.services.meeting_visibility import reader_ids
+
+    _publish_meeting(
+        session, MessageType.MEETING_UPDATED, meeting, actor, await reader_ids(session, meeting), changed=fields
+    )
+
+
+def _publish_meeting(
+    session: AsyncSession,
+    kind: MessageType,
+    meeting: Meeting,
+    actor: User | None,
+    readers: set[int],
+    *,
+    changed: list[str] | None = None,
+) -> None:
+    if not readers:
+        return
+    payload: dict[str, Any] = {
+        "meeting_id": meeting.id,
+        "project_id": meeting.project_id,
+        "number": meeting.number,
+        "actor_id": _actor_id(actor),
+    }
+    if changed is not None:
+        payload["changed"] = changed
+    publish(session, LiveEvent(kind, topics=tuple(user_topic(uid) for uid in sorted(readers)), payload=payload))
+
+
 def changed_fields(changes: Sequence[Change]) -> list[str]:
     """Field names for ``changed``: an attribute's name, else the detail kind (``attachment``, ``relation``)."""
     return list(dict.fromkeys(prop_key if prop == _ATTR else prop for prop, prop_key, _old, _new in changes))
@@ -377,6 +519,11 @@ def _people(*user_ids: int | None) -> tuple[int, ...]:
     return tuple(uid for uid in user_ids if uid is not None)
 
 
+def _authored_by(issue: Issue | IssueSnapshot) -> tuple[int, int | None] | None:
+    """``(author id, on_behalf_of_id)`` for an audience; the hub decides per reader whether the author's own counts."""
+    return None if issue.author_id is None else (issue.author_id, issue.on_behalf_of_id)
+
+
 def _audience(
     issue: Issue,
     before: IssueSnapshot | None = None,
@@ -388,8 +535,10 @@ def _audience(
         project_id=issue.project_id,
         is_private=bool(issue.is_private),
         was_private=None if before is None else before.is_private,
-        user_ids=_people(issue.author_id, issue.assigned_to_id),
-        was_user_ids=None if before is None else _people(before.author_id, before.assigned_to_id),
+        user_ids=_people(issue.assigned_to_id, issue.on_behalf_of_id),
+        was_user_ids=None if before is None else _people(before.assigned_to_id, before.on_behalf_of_id),
+        authored_by=_authored_by(issue),
+        was_authored_by=None if before is None else _authored_by(before),
         private_note=private_note,
         note_author_id=note_author_id if private_note else None,
     )
