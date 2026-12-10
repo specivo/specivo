@@ -16,11 +16,23 @@ some (the leak sweeps) run for longer than the product's 10 s
 :data:`TEST_LOCK_TIMEOUT` instead (the lock fixture sets it for the whole test,
 so the seed and the backfill wait as long as :func:`ensure_storage`), and such
 a neighbour on another xdist worker delays the test rather than failing it.
+
+The lock fixture also takes the tables partition creation locks
+(:func:`lock_vector_tables`) right after the advisory lock, before the test
+writes anything. Taken later, after the fixtures wrote, two waits could close
+a cycle: a test on another worker waiting for a row this test inserted, or one
+that wrote the tables in another order (a test's transaction writes them in
+any order, unlike the product's short ones), while this test waits for its
+table lock. Postgres then aborted one of them with a deadlock error.
 """
 
 from __future__ import annotations
 
+import asyncio
+import time
+
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.search import EmbeddingModel
@@ -30,6 +42,39 @@ from specivo.search import vectors
 VECTOR_TESTS_LOCK = 0x5EC7_0823
 #: How long a test's partition creation waits for the tables a test on another worker writes to.
 TEST_LOCK_TIMEOUT = "300s"
+
+
+#: The tables partition creation locks, in the order the product locks them.
+VECTOR_TABLES = tuple(dict.fromkeys(name for table in (vectors.CHUNKS, vectors.ENTITIES) for name in table.locks_first))
+#: How long one attempt at :data:`VECTOR_TABLES` waits: below ``deadlock_timeout`` (1 s), so the
+#: attempt gives the tables it got back before a writer waiting on them is taken for a deadlock.
+_ATTEMPT_TIMEOUT = "500ms"
+
+
+async def lock_vector_tables(session: AsyncSession) -> None:
+    """Take ``SHARE ROW EXCLUSIVE`` on :data:`VECTOR_TABLES` for the rest of the test's transaction.
+
+    ``LOCK TABLE`` takes the tables one after another. Each attempt runs in a
+    savepoint with a short lock timeout; a failed one rolls back, which gives
+    back the tables it had, and tries again until :data:`TEST_LOCK_TIMEOUT`.
+    """
+    deadline = time.monotonic() + int(TEST_LOCK_TIMEOUT.removesuffix("s"))
+    previous = await session.scalar(text("SELECT current_setting('lock_timeout')"))
+    while True:
+        try:
+            async with session.begin_nested():
+                await _set_lock_timeout(session, _ATTEMPT_TIMEOUT)
+                await session.execute(text(f"LOCK TABLE {', '.join(VECTOR_TABLES)} IN SHARE ROW EXCLUSIVE MODE"))
+            break
+        except DBAPIError as exc:
+            if "lock timeout" not in str(exc) or time.monotonic() > deadline:
+                raise
+            await asyncio.sleep(0.05)
+    await _set_lock_timeout(session, previous)
+
+
+async def _set_lock_timeout(session: AsyncSession, value: str) -> None:
+    await session.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": value})
 
 
 async def _holds_lock(session: AsyncSession) -> bool:
