@@ -11,7 +11,7 @@ test if anything calls one):
 - **A project with issue tracking switched off.** ``scoped`` reads ``<P>B``. With the module on the read
   shows the issue (the control); with it off the issue's key and subject words are in no response.
 
-Covered reads (44), each a function of ``graph_sweep_reads``:
+Covered reads (45), each a function of ``graph_sweep_reads``:
 
 REST, the link graph: ``links_issue``, ``links_wiki_page``, ``links_any_node``, ``links_person_hub``,
 ``links_project``, ``links_since``, ``links_as_of``, ``links_project_window``.
@@ -22,7 +22,7 @@ REST, decisions and the knowledge report: ``decisions_list``, ``decisions_detail
 Web pages: ``page_glossary_list``, ``page_glossary_concept``, ``page_glossary_mentions``,
 ``page_glossary_match_count``, ``page_decisions_list``, ``page_decision``.
 Web partials: ``partial_issue_mentions``, ``partial_wiki_backlinks``, ``partial_issue_suggestions``,
-``partial_wiki_suggestions``, ``partial_context_issue``, ``partial_context_page``.
+``partial_wiki_suggestions``, ``partial_context_issue``, ``partial_context_page``, ``partial_link_targets``.
 MCP tools: ``mcp_get_links``, ``mcp_get_links_window``, ``mcp_get_links_as_of``, ``mcp_get_links_path``,
 ``mcp_context_pack``, ``mcp_who_knows``, ``mcp_who_knows_topic``, ``mcp_decisions_list``,
 ``mcp_decisions_get``, ``mcp_glossary_list``, ``mcp_glossary_get``, ``mcp_knowledge_report``.
@@ -74,10 +74,15 @@ async def _ctx(client: AsyncClient, sweep: Sweep, who: str, *, module: bool = Fa
 
 
 def _clean(body: str, ctx: Ctx) -> str:
-    """The body of an error without the reference the reader typed: a 404 may repeat it, and that is no leak."""
+    """An error body without the echo of the reference the reader typed ("Issue 'X' not found", "X not found")."""
     if body.startswith(("404", "403", "422", "error:")):
-        return body.replace(ctx.issue, "<ref>").replace(ctx.page, "<page>")
+        for ref, mark in ((ctx.issue, "<ref>"), (ctx.page, "<page>")):
+            body = body.replace(f"'{ref}'", f"'{mark}'").replace(f"{ref} not found", f"{mark} not found")
     return body
+
+
+#: Reads a plain member may be refused (the reason): none today, so a refusal is a failure, not a pass.
+EXPECTED_REFUSAL: dict[str, str] = {}
 
 
 def _check_control(name: str, first: str, second: str, kind: str, needles: list) -> None:
@@ -98,6 +103,10 @@ async def test_the_second_member_sees_no_private_string(client, db_session, swee
     first = await READS[name](await _ctx(client, sweep, "manager"))
     ctx = await _ctx(client, sweep, "recorder")
     second = _clean(await READS[name](ctx), ctx)
+    if name not in EXPECTED_REFUSAL:
+        assert not second.startswith(("403", "404", "422", "error:")), (
+            f"{name} refused the second member:\n{second[:500]}"
+        )
     _check_control(name, first, second, "private", sweep.needles)
     assert found(second, sweep.needles) == [], f"{name} leaks to the second member:\n{second[:3000]}"
 
@@ -112,4 +121,15 @@ async def test_issue_tracking_off_hides_the_issues_of_the_project(client, db_ses
     _check_control(name, on, off, "module", sweep.module_needles)
     assert found(off, sweep.module_needles) == [], (
         f"{name} shows an issue of a project with issue tracking off:\n{off[:3000]}"
+    )
+
+
+@pytest.mark.parametrize("name", sorted(READS))
+async def test_issue_tracking_off_binds_an_administrator_too(client, db_session, sweep, name):
+    """A global administrator, who may see every issue, still gets none of ``<P>B`` once issue tracking is off there."""
+    await set_issue_tracking(db_session, sweep, False)
+    ctx = await _ctx(client, sweep, "admin", module=True)
+    off = _clean(await READS[name](ctx), ctx)
+    assert found(off, sweep.module_needles) == [], (
+        f"{name} shows an issue of a project with issue tracking off to an administrator:\n{off[:3000]}"
     )

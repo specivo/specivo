@@ -10,7 +10,7 @@ Within the report every finding is filtered for the reader, in SQL:
   reader may see it where it is: ``view_issues`` with issue tracking on in its
   project (:attr:`ReaderAccess.issue_projects`), and the issue visibility of
   their roles, private issues and the key's project limit included
-  (:attr:`ReaderAccess.issue_clause`, ``IssueService.visible_issues_clause``);
+  (:attr:`ReaderAccess.issue_clause`, ``module_visible_issues_clause``);
 - a **wiki page** only with ``view_wiki`` and the wiki module on in the project
   (:attr:`ReaderAccess.wiki`), and never one in the trash;
 - a **decision** with the decision log's read rule (``view_issues`` or
@@ -57,7 +57,7 @@ class ReaderAccess:
     issue_projects: frozenset[int]
     #: The projects whose wiki the reader may read (module on).
     wiki_projects: frozenset[int]
-    #: ``IssueService.visible_issues_clause``: None for an administrator without a key limit.
+    #: ``module_visible_issues_clause``: ``IssueService.visible_issues_clause`` and issue tracking on.
     issue_clause: ColumnElement[bool] | None
     #: ``meeting_visibility.visible_meetings_clause``: the meetings (``Meeting``) the reader may open.
     meeting_clause: ColumnElement[bool]

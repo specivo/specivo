@@ -59,6 +59,7 @@ def _graph_get_routes() -> Iterator[tuple[str, str]]:
         "specivo.web.pages.decisions",
         "specivo.web.partials.links",
         "specivo.web.partials.context",
+        "specivo.web.partials.typed_links",
     )
     for route in walk(_test_app.routes):
         endpoint = getattr(route, "endpoint", None)

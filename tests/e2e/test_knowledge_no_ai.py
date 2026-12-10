@@ -12,7 +12,9 @@ the test needs it builds itself:
 4. A decision is recorded from the issue and gets an implementing issue.
 5. The issue's Context tab lists the documenting page first and the decision, and the REST pack says level 0.
 
-The guard's marker file must not exist at the end. Not in 0.18.0, so not here: similar-wording suggestions,
+The guard's marker file must not exist at the end, and its "installed" file must (a guard that failed to load
+would pass silently). The suite has no Celery worker, so queued AI work is covered by the integration guard
+(``no_ai_instance``), not here. Out of scope here: similar-wording suggestions,
 cross-project suggestions, the hint on resolving without docs and the Knowledge health page.
 """
 
@@ -39,14 +41,13 @@ from specivo.testing.e2e_base import (
     create_issue,
     create_project,
 )
-from tests.e2e.e2e_helpers import ConsoleErrorTracker
+from tests.e2e.e2e_helpers import ConsoleErrorTracker, rematch_project
 from tests.e2e.pages.decisions_page import DecisionForm, DecisionPage
 from tests.e2e.pages.glossary_page import ConceptPage, GlossaryList, NewConceptForm
-from tests.e2e.test_glossary import _rematch
 
 pytestmark = [pytest.mark.e2e]
 
-NO_AI_PORT = int(os.environ.get("E2E_NO_AI_SERVER_PORT", str(E2E_SERVER_PORT + 2)))
+NO_AI_PORT = int(os.environ.get("E2E_NO_AI_SERVER_PORT", str(E2E_SERVER_PORT + 3)))
 NO_AI_URL = f"http://{E2E_SERVER_HOST}:{NO_AI_PORT}"
 
 _GUARD = textwrap.dedent(
@@ -70,6 +71,7 @@ _GUARD = textwrap.dedent(
 
     embedding_service.EmbeddingService.generate_embedding = _refuse("EmbeddingService.generate_embedding")
     llm_client.OpenAICompatibleClient.__init__ = _refuse("OpenAICompatibleClient")
+    open(_MARKER + ".installed", "w").close()
     """
 )
 
@@ -95,7 +97,7 @@ def ai_calls(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return tmp_path_factory.mktemp("no-ai-marker") / "ai_calls.txt"
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def no_ai_server(
     _seed_lookups, _flush_redis, ai_calls: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> Generator[str]:
@@ -110,6 +112,7 @@ def no_ai_server(
         {"PYTHONPATH": path, "SPECIVO_NO_AI_MARKER": str(ai_calls)},
         f"{NO_AI_URL}/health/",
     )
+    assert Path(f"{ai_calls}.installed").exists(), "the AI guard (sitecustomize) did not load in the server"
     yield NO_AI_URL
     _stop_server(proc)
 
@@ -184,7 +187,7 @@ def test_the_graph_journey_with_no_ai(
     concept.type_alias("SSO")
     page.keyboard.press("Enter")
     expect(concept.term("SSO")).to_be_visible()
-    _rematch(project["id"])
+    rematch_project(project["id"])
     page.reload()
     expect(concept.mention_total).to_have_text("3")
     expect(concept.mention("SSO login fails on mobile")).to_be_visible()
@@ -244,9 +247,8 @@ def test_the_graph_journey_with_no_ai(
     panel = page.get_by_test_id("context-tab-panel")
     rows = panel.get_by_test_id("context-row")
     expect(panel.get_by_test_id("context-panel")).to_be_visible()
-    refs = [rows.nth(i).get_attribute("data-ref") for i in range(rows.count())]
-    assert refs[0] == f"wiki:{key}/{slug}", refs
-    assert f"decision:{key}/1" in refs
+    expect(rows.first).to_have_attribute("data-ref", f"wiki:{key}/{slug}")
+    expect(panel.locator(f'[data-ref="decision:{key}/1"]')).to_have_count(1)
     expect(panel).to_contain_text("documents this issue")
 
     # Nothing in the journey reached a model.

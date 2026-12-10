@@ -91,11 +91,11 @@ async def links_project(ctx: Ctx) -> str:
 
 
 async def links_since(ctx: Ctx) -> str:
-    return await _rest(ctx, "/api/v1/links/", ref=ctx.issue, depth=2, since="2000-01-01")
+    return await _rest(ctx, f"/api/v1/issues/{ctx.issue}/links/", depth=2, since="2000-01-01")
 
 
 async def links_as_of(ctx: Ctx) -> str:
-    return await _rest(ctx, "/api/v1/links/", ref=ctx.issue, depth=2, as_of="2100-01-01")
+    return await _rest(ctx, f"/api/v1/issues/{ctx.issue}/links/", depth=2, as_of="2100-01-01")
 
 
 async def links_project_window(ctx: Ctx) -> str:
@@ -136,6 +136,11 @@ async def glossary_mentions(ctx: Ctx) -> str:
 
 async def glossary_match_count(ctx: Ctx) -> str:
     return await _rest(ctx, f"{_api(ctx)}/glossary/match-count/", term="ledger")
+
+
+async def partial_link_targets(ctx: Ctx) -> str:
+    """The "Add link" autocomplete: issues by subject, for a reader who opens a page's Links block."""
+    return await _rest(ctx, "/partials/links/targets/", ref=ctx.page, q="ledger")
 
 
 async def decisions_list(ctx: Ctx) -> str:
@@ -292,6 +297,7 @@ READS: dict[str, Read] = {
         partial_wiki_suggestions,
         partial_context_issue,
         partial_context_page,
+        partial_link_targets,
         mcp_get_links,
         mcp_get_links_window,
         mcp_get_links_as_of,
@@ -369,6 +375,7 @@ ROUTES_COVERED: dict[str, tuple[str, ...]] = {
     "/partials/issues/{issue_ref}/suggestions/": ("partial_issue_suggestions",),
     "/partials/projects/{project_key}/wiki/{slug}/suggestions/": ("partial_wiki_suggestions",),
     "/partials/projects/{project_key}/context/": ("partial_context_issue", "partial_context_page"),
+    "/partials/links/targets/": ("partial_link_targets",),
 }
 
 #: Graph GET routes with no sweep entry, each with the reason.

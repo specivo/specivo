@@ -393,7 +393,7 @@ class HubReader:
     # -- project permissions -------------------------------------------------
 
     async def issue_clause(self) -> ColumnElement[bool] | None:
-        """The reader's issue visibility predicate (None: every issue), computed once."""
+        """The reader's issue visibility predicate (roles, private issues, issue tracking on), computed once."""
         if not self._clause_loaded:
             from specivo.services.issue_module_clause import module_visible_issues_clause
 
