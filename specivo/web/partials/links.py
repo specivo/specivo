@@ -112,9 +112,10 @@ async def render_links_block(
 ) -> Response:
     """The Links block of the issue or page *ref*: text backlinks, typed links (with Add and Remove), concepts."""
     from specivo.core.i18n import gettext as _
+    from specivo.models.provenance import ORIGIN_RULE
     from specivo.services.entity_link_concepts import KIND_MENTIONS
     from specivo.services.entity_link_service import TEXT_LINK_KINDS, _Reader  # the reader the three reads share
-    from specivo.services.link_review import can_review_mentions
+    from specivo.services.link_review import mention_review_rights
     from specivo.services.typed_link_service import ItemProjects
     from specivo.web.partials.typed_links import typed_rows
 
@@ -135,8 +136,10 @@ async def render_links_block(
         db, user, root, direction="out", kinds=[KIND_MENTIONS], limit=ENTITY_LINKS_MAX_LIMIT, reader=reader
     )
     project_id = await projects.project_id(root)
-    can_review = project_id is not None and await can_review_mentions(db, user, root, project_id=project_id)
-    can_review_rules = can_review and await can_review_mentions(db, user, root, rule=True, project_id=project_id)
+    can_review, can_review_rules = False, False
+    if project_id is not None and mentions.edges:
+        rules = any((edge.provenance or {}).get("origin") == ORIGIN_RULE for edge in mentions.edges)
+        can_review, can_review_rules = await mention_review_rights(db, user, root, project_id=project_id, rules=rules)
     concepts = concept_rows(mentions, can_review=can_review, can_review_rules=can_review_rules)
     if root[0] == "issue":
         empty_text = _("No wiki page, issue or comment mentions this issue yet.")

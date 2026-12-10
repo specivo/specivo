@@ -172,6 +172,13 @@ async def _find_visible(session: AsyncSession, actor: User, prefix: str, row_id:
     # Locked only once the caller may see it; read again under the lock.
     stmt = select(model).where(model.id == row_id).with_for_update().execution_options(populate_existing=True)
     found.row = (await session.execute(stmt)).scalar_one()
+    if (
+        prefix == EDGE_PREFIX_MENTION
+        and found.row.origin == ORIGIN_RULE
+        and all(permission != Permission.MANAGE_GLOSSARY for permission, _project in found.grants)
+    ):
+        # A rematch turned the row into a rule's mention between the two reads: it needs the glossary grant too.
+        found.grants.append((Permission.MANAGE_GLOSSARY, found.grants[0][1]))
     return found
 
 
@@ -295,10 +302,19 @@ async def _require_grants(session: AsyncSession, actor: User, found: _Found) -> 
     ends = (found.raw.source, found.raw.target)
     items = [end for end in ends if end is not None and end[0] in ("issue", "wiki_page")]
     for permission, project_id in found.grants:
-        if not await check_permission(actor, project_id, permission, session):
+        if not await _holds(session, actor, project_id, permission):
             raise PermissionDeniedError("You do not have permission to confirm or reject this link")
     for permission, project_id in found.grants:
         await acting_principal.require(session, actor, permission, project_id, items, check_actor=False)
+
+
+async def _holds(session: AsyncSession, user: User, project_id: int, permission: Permission) -> bool:
+    """Whether *user* holds *permission* in the project; ``manage_glossary`` as the glossary asks it (wiki on)."""
+    if permission == Permission.MANAGE_GLOSSARY:
+        from specivo.services import glossary_access
+
+        return await glossary_access.can_manage(session, user, project_id)
+    return await check_permission(user, project_id, permission, session)
 
 
 async def _require_person_sees(session: AsyncSession, actor: User, prefix: str, found: _Found) -> None:
@@ -416,26 +432,29 @@ async def _audit(session: AsyncSession, actor: User, op: str, edge: str, project
     )
 
 
-async def can_review_mentions(
-    session: AsyncSession, user: User, item: NodeKey, *, rule: bool = False, project_id: int | None = None
-) -> bool:
-    """Whether *user* may confirm or reject the concept mentions of the issue or page *item* (for the buttons).
+async def mention_review_rights(
+    session: AsyncSession, user: User, item: NodeKey, *, project_id: int | None = None, rules: bool = True
+) -> tuple[bool, bool]:
+    """Whether *user* may confirm or reject the mentions of the issue or page *item*, for the buttons.
 
-    The permission :func:`review` asks for a mention: ``edit_issues`` on an
-    issue, ``manage_wiki`` on a page, in the item's project; with *rule* (a
-    glossary rule's mention) ``manage_glossary`` there too. Never for the
+    Returns ``(a mention, a glossary rule's mention)``: the permission
+    :func:`review` asks for a mention, ``edit_issues`` on an issue or
+    ``manage_wiki`` on a page in the item's project, read once for both; a
+    rule's mention also needs ``manage_glossary`` there, which needs the
+    project's wiki module on like every glossary write. Never for the
     anonymous user. A caller that knows the item's project passes
-    *project_id*; otherwise it is read.
+    *project_id*; otherwise it is read. With *rules* False (no rule's
+    mention to show) ``manage_glossary`` is not read and the second is False.
     """
     if user.is_anonymous or item[0] not in ("issue", "wiki_page"):
-        return False
+        return False, False
     if project_id is None:
         project_id = await _project_of(session, item)
     if project_id is None:
-        return False
+        return False, False
     if not await check_permission(user, project_id, _edit_permission(item), session):
-        return False
-    return not rule or await check_permission(user, project_id, Permission.MANAGE_GLOSSARY, session)
+        return False, False
+    return True, rules and await _holds(session, user, project_id, Permission.MANAGE_GLOSSARY)
 
 
 async def audit_agent_confirm_setting(
