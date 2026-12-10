@@ -14,6 +14,7 @@ import subprocess
 import textwrap
 from dataclasses import dataclass, field
 
+import httpx
 from playwright.sync_api import Page, expect
 
 # Console messages that are not real errors (browser extensions, dev tooling)
@@ -136,3 +137,22 @@ def rematch_project(project_id: int) -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def role_id(api: httpx.Client, name: str) -> int:
+    """The id of the role called *name*, searched on every page of the admin role list.
+
+    Tests that insert roles straight into the table leave them at the default
+    position, ahead of the seeded ones, so after a full run a seeded role such
+    as Developer is no longer on the first page.
+    """
+    offset = 0
+    while True:
+        resp = api.get("/api/v1/admin/roles/", params={"limit": 200, "offset": offset})
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        for role in body["items"]:
+            if role["name"] == name:
+                return int(role["id"])
+        offset += len(body["items"])
+        assert body["items"] and offset < body["total_count"], f"no role named {name!r}"

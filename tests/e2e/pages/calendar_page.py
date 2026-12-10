@@ -5,6 +5,8 @@ from __future__ import annotations
 import httpx
 from playwright.sync_api import Locator, Page, expect
 
+from tests.e2e.e2e_helpers import role_id
+
 
 class CalendarPage:
     def __init__(self, page: Page) -> None:
@@ -49,9 +51,8 @@ class CalendarPage:
 
 def join_as_developer(api: httpx.Client, project_key: str, user_id: int) -> None:
     """Make *user_id* a Developer of *project_key* (so issues can be assigned to them); a repeat is fine."""
-    roles = api.get("/api/v1/admin/roles/", params={"limit": 100}).json()["items"]
-    role_id = next(role["id"] for role in roles if role["name"] == "Developer")
-    resp = api.post(f"/api/v1/projects/{project_key}/members/", json={"user_id": user_id, "role_ids": [role_id]})
+    developer = role_id(api, "Developer")
+    resp = api.post(f"/api/v1/projects/{project_key}/members/", json={"user_id": user_id, "role_ids": [developer]})
     assert resp.status_code in (200, 201, 409, 422), resp.text
 
 

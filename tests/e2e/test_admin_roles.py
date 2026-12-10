@@ -26,7 +26,7 @@ import pytest
 from playwright.sync_api import BrowserContext, Page, expect
 
 from specivo.testing.e2e_base import create_project, wait_for_alpine
-from tests.e2e.e2e_helpers import ConsoleErrorTracker
+from tests.e2e.e2e_helpers import ConsoleErrorTracker, role_id
 
 pytestmark = [pytest.mark.e2e]
 
@@ -60,14 +60,6 @@ def cleanup(api_client: httpx.Client) -> Generator[dict]:
         api_client.delete(f"/api/v1/projects/{created['project_key']}/")
     if created["role_id"]:
         api_client.delete(f"/api/v1/admin/roles/{created['role_id']}/")
-
-
-def _role_id(api: httpx.Client, name: str) -> int:
-    resp = api.get("/api/v1/admin/roles/", params={"limit": 100})
-    assert resp.status_code == 200, resp.text
-    matches = [r["id"] for r in resp.json()["items"] if r["name"] == name]
-    assert matches, f"no role named {name!r}"
-    return int(matches[0])
 
 
 def _user_id(api: httpx.Client, login: str) -> int:
@@ -105,7 +97,7 @@ def test_copied_role_with_delete_wiki_pages_lets_a_member_delete_a_page(
     user_id = _user_id(api_client, e2e_seed_data["user_login"])
     resp = api_client.post(
         f"/api/v1/projects/{project_key}/members/",
-        json={"user_id": user_id, "role_ids": [_role_id(api_client, "Developer")]},
+        json={"user_id": user_id, "role_ids": [role_id(api_client, "Developer")]},
     )
     assert resp.status_code == 201, resp.text
 
@@ -126,8 +118,8 @@ def test_copied_role_with_delete_wiki_pages_lets_a_member_delete_a_page(
     admin_page.wait_for_url(re.compile(r"/admin/roles/\d+/$"))
     match = re.search(r"/admin/roles/(\d+)/$", admin_page.url)
     assert match is not None
-    role_id = int(match.group(1))
-    cleanup["role_id"] = role_id
+    new_role_id = int(match.group(1))
+    cleanup["role_id"] = new_role_id
     wait_for_alpine(admin_page)
     expect(admin_page.locator("h1")).to_have_text(role_name)
     # The copy took Developer's workflow transitions, so there is no warning about them.
@@ -141,7 +133,7 @@ def test_copied_role_with_delete_wiki_pages_lets_a_member_delete_a_page(
     admin_page.get_by_role("button", name="Save", exact=True).click()
     expect(admin_page.get_by_role("status")).to_have_text("Saved.")
 
-    saved = api_client.get(f"/api/v1/admin/roles/{role_id}/").json()
+    saved = api_client.get(f"/api/v1/admin/roles/{new_role_id}/").json()
     assert "delete_wiki_pages" in saved["permissions"]
     assert "manage_wiki" in saved["permissions"]
 
@@ -152,7 +144,7 @@ def test_copied_role_with_delete_wiki_pages_lets_a_member_delete_a_page(
     tracker.assert_no_errors()
 
     # Give the member the new role instead of Developer.
-    resp = api_client.patch(f"/api/v1/projects/{project_key}/members/user/{user_id}/", json={"role_ids": [role_id]})
+    resp = api_client.patch(f"/api/v1/projects/{project_key}/members/user/{user_id}/", json={"role_ids": [new_role_id]})
     assert resp.status_code == 200, resp.text
 
     # Now the member can delete a page, and open the trash it went to.
