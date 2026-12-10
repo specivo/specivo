@@ -68,6 +68,10 @@ _E2E_SERVER_ENV = {
     # Check SSO sessions at the IdP on every renewal, so a browser test can
     # see a disabled user lose the session without waiting for the interval.
     "SSO_IDP_RECHECK_MINUTES": "0",
+    # The session-wide logins (``_admin_auth``, ``_user_auth``) reuse one access
+    # token for the whole run, which takes longer than the default 15 minutes
+    # on a slow runner. Tests of expiry start their own server with a short one.
+    "ACCESS_TOKEN_EXPIRE_MINUTES": "240",
 }
 E2E_PASSWORD = "testpassword"  # noqa: S105
 
