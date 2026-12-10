@@ -14,6 +14,9 @@ heading "8. Decision log"):
   which key, and for whom (``provenance.stamp`` reads the acting principal).
 - **Optimistic lock**: an update with a stale ``lock_version`` is 409
   ``conflict_lock_version``.
+- **Hidden deciders**: an update's ``deciders`` replace only the deciders
+  the writer (and the person an agent acts for) may see in the user
+  directory; the hidden ones stay where they were (``_replace_deciders``).
 - **Supersede and links**: ``decision_supersede`` (both rows in one
   transaction, cycles refused) and ``decision_links``.
 - **Delete**: the row goes with its deciders and links. A decision it had
@@ -48,6 +51,7 @@ from specivo.models.decision import (
 from specivo.models.journal import Journal
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.schemas.decision import MAX_DECIDERS
 from specivo.services import decision_access, provenance
 from specivo.services.decision_items import NO_SOURCE, Source, materialize, resolve_source
 from specivo.services.entity_link_people import shows_people
@@ -268,7 +272,7 @@ class DecisionService:
         )
         session.add(decision)
         await session.flush()
-        await self._replace_deciders(session, decision, data.deciders, users)
+        await self._replace_deciders(session, decision, data.deciders, users, actor)
         await log(session, AuditEvent.DECISION_CREATED, decision, actor, channel)
         return decision
 
@@ -295,7 +299,7 @@ class DecisionService:
         changed = _apply_fields(decision, data, source)
         if data.deciders is not None:
             users = await self._decider_users(session, actor, data.deciders)
-            if await self._replace_deciders(session, decision, data.deciders, users):
+            if await self._replace_deciders(session, decision, data.deciders, users, actor):
                 changed.append("deciders")
         if not changed:
             return decision
@@ -342,32 +346,80 @@ class DecisionService:
 
     @staticmethod
     async def _replace_deciders(
-        session: AsyncSession, decision: Decision, deciders: list[DeciderIn] | None, users: dict[str, int]
+        session: AsyncSession,
+        decision: Decision,
+        deciders: list[DeciderIn] | None,
+        users: dict[str, int],
+        actor: User,
     ) -> bool:
-        """Store *deciders* in order (duplicates dropped); whether the list changed."""
-        wanted: list[tuple[int | None, str | None]] = []
-        for decider in deciders or ():
-            entry = (users[decider.login.lower()], None) if decider.login else (None, decider.name)
-            if not any(_same(entry, other) for other in wanted):
-                wanted.append(entry)
-        rows = list(
-            (
-                await session.execute(
-                    select(DecisionDecider)
-                    .where(DecisionDecider.decision_id == decision.id)
-                    .order_by(DecisionDecider.position, DecisionDecider.id)
-                )
-            ).scalars()
-        )
-        if [(r.user_id, r.name) for r in rows] == wanted:
+        """Store *deciders* in order (duplicates dropped), keeping the stored ones *actor* may not see.
+
+        *actor* (and the person an agent acts for) can neither see nor name a
+        user the directory hides from them, so the list they send replaces
+        only the deciders they can see: each hidden decider stays in its
+        place. Whether the list changed (so an unchanged visible part records
+        no change). Called under the decision's row lock.
+        """
+        stored = await _stored_deciders(session, decision, actor)
+        merged = _keep_hidden(stored, _entries(deciders, users))
+        if [(row.user_id, row.name) for row, _hidden in stored] == merged:
             return False
-        for row in rows:
+        if len(merged) > MAX_DECIDERS:
+            raise ValidationError(
+                _("Name at most %(count)s deciders, counting the people you cannot see.") % {"count": MAX_DECIDERS},
+                field="deciders",
+            )
+        for row, _hidden in stored:
             await session.delete(row)
         await session.flush()
-        for position, (user_id, name) in enumerate(wanted):
+        for position, (user_id, name) in enumerate(merged):
             session.add(DecisionDecider(decision_id=decision.id, user_id=user_id, name=name, position=position))
         await session.flush()
         return True
+
+
+#: A decider as stored: ``(user_id, None)`` or ``(None, name)``.
+type _Entry = tuple[int | None, str | None]
+
+
+async def _stored_deciders(
+    session: AsyncSession, decision: Decision, actor: User
+) -> list[tuple[DecisionDecider, bool]]:
+    """The stored deciders of *decision* in order, each with whether *actor* (or their person) may not see it."""
+    clause = await viewers_users_clause(session, actor)
+    seen = clause if clause is not None else true()
+    rows = await session.execute(
+        select(DecisionDecider, seen)
+        .outerjoin(User, User.id == DecisionDecider.user_id)
+        .where(DecisionDecider.decision_id == decision.id)
+        .order_by(DecisionDecider.position, DecisionDecider.id)
+    )
+    return [(row, row.user_id is not None and not visible) for row, visible in rows]
+
+
+def _entries(deciders: list[DeciderIn] | None, users: dict[str, int]) -> list[_Entry]:
+    """*deciders* as stored entries, in order, each person or name once."""
+    wanted: list[_Entry] = []
+    for decider in deciders or ():
+        entry = (users[decider.login.lower()], None) if decider.login else (None, decider.name)
+        if not any(_same(entry, other) for other in wanted):
+            wanted.append(entry)
+    return wanted
+
+
+def _keep_hidden(stored: list[tuple[DecisionDecider, bool]], wanted: list[_Entry]) -> list[_Entry]:
+    """*wanted* in the places of the visible stored deciders, the hidden ones where they were; the rest at the end."""
+    kept = {row.user_id for row, hidden in stored if hidden}
+    # A user hidden since the names were checked is kept once, not named twice.
+    pending = iter([entry for entry in wanted if entry[0] is None or entry[0] not in kept])
+    merged: list[_Entry] = []
+    for row, hidden in stored:
+        if hidden:
+            merged.append((row.user_id, row.name))
+        elif (entry := next(pending, None)) is not None:
+            merged.append(entry)
+    merged.extend(pending)
+    return merged
 
 
 async def _decider_clause(session: AsyncSession, reader: User, decider: str) -> Any:
@@ -468,7 +520,7 @@ def _apply_fields(decision: Decision, data: DecisionUpdate, source: Source | Non
     return changed
 
 
-def _same(a: tuple[int | None, str | None], b: tuple[int | None, str | None]) -> bool:
+def _same(a: _Entry, b: _Entry) -> bool:
     if a[0] is not None:
         return a[0] == b[0]
     return b[1] is not None and (a[1] or "").lower() == b[1].lower()

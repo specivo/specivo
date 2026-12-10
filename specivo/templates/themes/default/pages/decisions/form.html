@@ -100,7 +100,7 @@
   <div class="form-group">
     <label class="form-label" for="{{ p }}-deciders">{% trans %}Who decided (optional){% endtrans %}</label>
     <input id="{{ p }}-deciders" name="deciders" class="form-input" maxlength="5000" value="{{ form.get('deciders', '') }}" autocomplete="off"{{ invalid('deciders', errors, p, hint=true) }} data-testid="decision-deciders-input">
-    <p class="form-hint" id="{{ p }}-deciders-hint">{% trans %}Logins or names, separated by commas. A login of someone you can see links to their account; anything else is kept as a name.{% endtrans %}{% if is_edit and editing.out.deciders | selectattr("hidden") | list %} {% trans %}The list also names people you cannot see; changing this field removes them.{% endtrans %}{% endif %}</p>
+    <p class="form-hint" id="{{ p }}-deciders-hint">{% trans %}Logins or names, separated by commas. A login of someone you can see links to their account; anything else is kept as a name.{% endtrans %}{% set hidden_deciders = (editing.out.deciders | selectattr("hidden") | list | length) if is_edit else 0 %}{% if hidden_deciders %} <span data-testid="decision-deciders-hidden">{% trans count=hidden_deciders %}The list also names {{ count }} person you cannot see; saving keeps them.{% pluralize %}The list also names {{ count }} people you cannot see; saving keeps them.{% endtrans %}</span>{% endif %}</p>
     {{ field_error('deciders', errors, p) }}
   </div>
 

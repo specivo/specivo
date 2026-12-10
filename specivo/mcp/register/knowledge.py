@@ -142,7 +142,7 @@ async def specivo_decisions(  # noqa: PLR0913
         Field(
             description=(
                 "Who decided: user:<login> for a user you may see, anything else is a name of someone without an "
-                "account. On update the list replaces the deciders."
+                "account. On update the list replaces the deciders you can see; hidden ones stay."
             ),
             max_length=50,
         ),
