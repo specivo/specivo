@@ -3,8 +3,9 @@
 ``test_the_sweep_docstring_lists_every_read`` compares the docstring of ``test_graph_visibility_sweep`` with
 ``READS``; ``test_every_graph_route_and_tool_has_a_sweep_entry`` compares ``READS`` with the graph routers
 (the GET routes of the link graph, glossary, decision, knowledge report, context pack and who-knows modules,
-their web pages and partials) and with the MCP tool registry. An entry is a read, or an exemption that
-names its reason.
+their web pages and partials) and with the MCP tool registry. Routes of other modules that embed graph content
+(search with ``expand=1``, the "Decisions" block of the item pages) are in ``EMBEDDED_ROUTES``, checked to exist.
+An entry is a read, or an exemption that names its reason.
 """
 
 from __future__ import annotations
@@ -18,7 +19,14 @@ from specivo.mcp.server import mcp
 from specivo.mcp.toolsets import TOOLSETS
 from specivo.testing.conftest_base import _test_app
 from tests.integration import test_graph_visibility_sweep as sweep_module
-from tests.integration.graph_sweep_reads import READS, ROUTES_COVERED, ROUTES_EXEMPT, TOOLS_COVERED, TOOLS_EXEMPT
+from tests.integration.graph_sweep_reads import (
+    EMBEDDED_ROUTES,
+    READS,
+    ROUTES_COVERED,
+    ROUTES_EXEMPT,
+    TOOLS_COVERED,
+    TOOLS_EXEMPT,
+)
 
 pytestmark = [pytest.mark.integration]
 
@@ -26,7 +34,7 @@ pytestmark = [pytest.mark.integration]
 def test_the_sweep_docstring_lists_every_read():
     listed = set(
         re.findall(
-            r"``((?:links|who_knows|context_pack|glossary|decisions|knowledge|page|partial|mcp)_\w+)``",
+            r"``((?:links|who_knows|context_pack|glossary|decisions|knowledge|search|page|partial|mcp)_\w+)``",
             sweep_module.__doc__ or "",
         )
     )
@@ -34,7 +42,8 @@ def test_the_sweep_docstring_lists_every_read():
     assert f"({len(READS)})" in (sweep_module.__doc__ or "")
 
 
-def _graph_get_routes() -> Iterator[tuple[str, str]]:
+def _get_routes() -> Iterator[tuple[str, str]]:
+    """Every GET route the app serves: (handler module, path)."""
     from fastapi.routing import _IncludedRouter
 
     def walk(routes):
@@ -44,6 +53,13 @@ def _graph_get_routes() -> Iterator[tuple[str, str]]:
             else:
                 yield route
 
+    for route in walk(_test_app.routes):
+        endpoint = getattr(route, "endpoint", None)
+        if endpoint is not None and "GET" in (getattr(route, "methods", None) or ()):
+            yield endpoint.__module__, route.path
+
+
+def _graph_get_routes() -> Iterator[tuple[str, str]]:
     modules = (
         "specivo.api.v1.links",
         "specivo.api.v1.glossary",
@@ -61,10 +77,9 @@ def _graph_get_routes() -> Iterator[tuple[str, str]]:
         "specivo.web.partials.context",
         "specivo.web.partials.typed_links",
     )
-    for route in walk(_test_app.routes):
-        endpoint = getattr(route, "endpoint", None)
-        if endpoint is not None and endpoint.__module__ in modules and "GET" in (getattr(route, "methods", None) or ()):
-            yield endpoint.__module__, route.path
+    for module, path in _get_routes():
+        if module in modules:
+            yield module, path
 
 
 def test_every_graph_route_and_tool_has_a_sweep_entry():
@@ -88,7 +103,12 @@ def test_every_graph_route_and_tool_has_a_sweep_entry():
     missing = graph_tools - set(TOOLS_COVERED) - set(TOOLS_EXEMPT)
     assert not missing, f"graph tools without a sweep entry: {sorted(missing)}"
 
-    named = {name for names in (*ROUTES_COVERED.values(), *TOOLS_COVERED.values()) for name in names}
+    served = {path for _module, path in _get_routes()}
+    gone = set(EMBEDDED_ROUTES) - served
+    assert not gone, f"embedded graph reads for routes that no longer exist: {sorted(gone)}"
+
+    covered = (*ROUTES_COVERED.values(), *EMBEDDED_ROUTES.values(), *TOOLS_COVERED.values())
+    named = {name for names in covered for name in names}
     assert named == set(READS), (
         f"reads not tied to a route or tool: {set(READS) - named}; unknown: {named - set(READS)}"
     )

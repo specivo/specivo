@@ -15,7 +15,7 @@ Meeting pages: ``web.meetings.list``, ``web.meetings.detail``, ``web.meetings.tr
 ``web.meetings.speakers``, ``web.meetings.speaker_people``, ``web.meetings.edit``, ``web.series.list``,
 ``web.series.detail``, ``web.series.edit``, ``web.series.topics``.
 Quotes on other items: ``quotes.issue``, ``quotes.wiki``, ``web.quotes.issue``, ``web.quotes.wiki``,
-``web.issue_page``, ``web.wiki_page``.
+``web.issue_page``, ``web.wiki_page``, ``web.issue_page.decisions`` (its "Decisions" block).
 Link graph, context pack, people: ``links.issue``, ``links.graph``, ``links.meeting_root``, ``links.project``,
 ``links.stats``, ``links.wiki``, ``wiki.graph``, ``web.graph``, ``web.context_panel``, ``context_pack``,
 ``who_knows``.
@@ -23,7 +23,8 @@ Glossary: ``glossary.list``, ``glossary.concept``, ``glossary.mentions``, ``glos
 ``web.glossary.list``, ``web.glossary.concept``, ``web.glossary.mentions``.
 Decisions and the knowledge report: ``decisions.list``, ``decisions.detail``, ``web.decisions.list``,
 ``web.decisions.detail``, ``knowledge_report``.
-Search: ``search.keyword``, ``search.semantic``, ``search.hybrid``, ``search.control``, ``web.search``.
+Search: ``search.keyword``, ``search.semantic``, ``search.hybrid``, ``search.control``, ``search.expand``,
+``web.search``.
 Calendar and time: ``agenda``, ``web.calendar.mine``, ``web.calendar.project``, ``ics.feed``,
 ``timeline``, ``web.timeline``.
 Notifications: ``notifications.list``, ``notifications.counts``, ``web.notifications``,
@@ -196,6 +197,14 @@ SURFACES: tuple[Surface, ...] = (
     Surface("web.quotes.wiki", "web", "/partials/projects/{key}/wiki/{wiki}/meeting-quotes/", shows=("decision",)),
     Surface("web.issue_page", "web", "/issue/{issue}/", shows=("open",)),
     Surface("web.wiki_page", "web", "/projects/{key}/wiki/{wiki}/", shows=("open",)),
+    Surface(
+        "web.issue_page.decisions",
+        "web",
+        "/issue/{issue}/",
+        shows=('lit:data-testid="item-decision"',),
+        note="the control proves the Decisions block renders; its rows carry no canary (decisions are readable by "
+        "every member), so the sweep catches the block echoing the source meeting",
+    ),
     Surface("web.issue_mentions", "web", "/partials/issues/{issue}/mentions/"),
     Surface("web.wiki_backlinks", "web", "/partials/projects/{key}/wiki/{wiki}/backlinks/"),
     # --- link graph, context pack, people ---
@@ -336,6 +345,13 @@ SURFACES: tuple[Surface, ...] = (
         "/api/v1/search/",
         params={"q": "OPENMARK-91c2", "mode": "keyword", "project_key": "{key}"},
         shows=("open",),
+    ),
+    Surface(
+        "search.expand",
+        "api",
+        "/api/v1/search/",
+        params={"q": "OPENMARK-91c2", "mode": "keyword", "project_key": "{key}", "expand": "1"},
+        shows=("open", "title"),
     ),
     Surface("web.search", "web", "/search/", params={"q": "CANARY"}, absent_for_all=True),
     # --- calendar and time ---

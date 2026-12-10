@@ -131,6 +131,12 @@ MCP_READS: tuple[McpRead, ...] = (
         ("open",),
     ),
     McpRead(
+        "search.expand",
+        "specivo_search",
+        lambda cw: {"query": "OPENMARK-91c2", "project_key": cw.key, "mode": "keyword", "expand": 1},
+        ("open", "title"),
+    ),
+    McpRead(
         "agenda",
         "specivo_agenda",
         lambda cw: {"since": "2026-11-29", "until": "2026-12-02", "kinds": ["meeting"]},

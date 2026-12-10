@@ -9,7 +9,7 @@ something private to leak:
   page ``design-notes``, the glossary concept "Ledger" (alias "tally") whose rule mentions are found in
   the private and hidden texts too, decisions sourced from the private issue and linked to the hidden one,
   people edges on, comments by ``manager``.
-- In ``<P>H``: an issue and a page, both about the ledger.
+- In ``<P>H``: an issue and a page, both about the ledger, and a decision linked to ``open`` and the page.
 - In ``<P>B`` (the module project): issue ``other``, a page, a concept, a decision sourced from the issue,
   people edges on. Its readers are ``scoped``; ``set_issue_tracking`` switches the module.
 
@@ -195,6 +195,29 @@ async def _decisions(db: AsyncSession, client: AsyncClient, world: World) -> Non
         json={"target": world.refs["hidden"], "link_type": "relates"},
     )
     assert resp.status_code == 201, resp.text
+    # A decision of the hidden project linked to the public issue and page: their "Decisions" blocks list it
+    # for ``manager`` only.
+    hidden_base = f"/api/v1/projects/{world.hidden.key}/decisions/"
+    resp = await call(
+        client,
+        world,
+        "manager",
+        "POST",
+        hidden_base,
+        json={"title": f"{HIDDEN_TOKEN.title()} retention", "statement": "Keep it."},
+    )
+    assert resp.status_code == 201, resp.text
+    hidden_number = resp.json()["number"]
+    for target in (world.refs["open"], world.page_ref):
+        resp = await call(
+            client,
+            world,
+            "manager",
+            "POST",
+            f"{hidden_base}{hidden_number}/links/",
+            json={"target": target, "link_type": "relates"},
+        )
+        assert resp.status_code == 201, resp.text
     resp = await call(
         client,
         world,
