@@ -53,6 +53,6 @@ description: "介绍如何在 Specivo 维基中创建和编辑页面：用 Markd
 
 ## 下一步 {#whats-next}
 
-- [历史记录与链接](history-linking.md)：查看历史版本、恢复旧版本、从回收站找回页面，以及用 `[[Page Name]]` 互相链接。
+- [历史记录与链接](history-linking.md)：查看历史版本、恢复旧版本、从回收站找回页面，以及用 `[[Page Name]]` 互相链接（其他项目的页面：`[[KEY:Page Name]]`）。
 - [Markdown 参考](../reference/markdown.md)：可用的全部排版格式。
 - [标签](../projects/tags.md)：给维基页面加上彩色标签，并跨项目按标签筛选。

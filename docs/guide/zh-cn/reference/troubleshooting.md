@@ -43,7 +43,7 @@ Specivo 有两种搜索模式。**关键词搜索** 开箱即用，匹配工作�
 
 ## 文件上传被拒绝 {#a-file-upload-was-rejected}
 
-Specivo 没有内置的文件类型限制，所以上传被拒几乎总是因为 **大小限制**。最大上传大小由运维人员设置（即 Web 服务器的 `client_max_body_size`）。向管理员询问具体限制，或者把文件拆分后再上传。参见[附件](../issues/attachments.md)。
+上传被拒几乎总是因为 **大小限制**。附件默认限制为 50 MB（Web 服务器的 `client_max_body_size` 和 `ATTACHMENT_MAX_SIZE_MB`）。会议录制文件有自己的限制 `MEETING_MEDIA_MAX_SIZE_MB`（默认 500 MB），并且必须是 MP3、M4A/MP4、Ogg、WAV 或 WebM 格式，格式按文件内容而不是文件名判断。向管理员询问具体限制，或者把文件拆分后再上传。参见[附件](../issues/attachments.md)。
 
 ## 注册已关闭 {#registration-is-closed}
 

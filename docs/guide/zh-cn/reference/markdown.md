@@ -125,7 +125,9 @@ flowchart LR
 See [[Release Process]] for the steps.
 ```
 
-可以按标题（`[[Release Process]]`）或按 slug（`[[release-process]]`）链接。slug 会被规范化，所以 `[[My Page]]`、`[[my-page]]` 和 `[[My_Page]]` 都解析到同一个页面。代码（代码块或 `` `inline code` ``）和原始 HTML 块中的双方括号会原样显示，不会变成链接。更多内容见[链接与历史记录](../wiki/history-linking.md)。
+可以按标题（`[[Release Process]]`）或按 slug（`[[release-process]]`）链接。slug 会被规范化，所以 `[[My Page]]`、`[[my-page]]` 和 `[[My_Page]]` 都解析到同一个页面。代码（代码块或 `` `inline code` ``）和原始 HTML 块中的双方括号会原样显示，不会变成链接。
+
+链接到其他项目维基中的页面时，在前面加上项目标识：`[[OPS:Runbook]]` 或 `[[OPS:Runbook|the runbook]]`。如果冒号前面的部分不是项目标识，整段文字就是当前维基中的页面名称（`[[Q3: Plans]]`）。以纯文本写出的引用 `wiki:OPS/runbook` 也会链接到该页面。更多内容见[链接与历史记录](../wiki/history-linking.md#link-to-another-projects-wiki)。
 
 ## 大小与复杂度限制 {#size-and-complexity-limits}
 

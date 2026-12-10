@@ -319,6 +319,14 @@ POST   /api/v1/issues/ACME-12/development/pull-requests/{id}/move/  {"target_iss
 - 改变工作项的状态需要 **编辑工作项** 权限，以及其角色允许的[工作流流转](../issues/statuses-workflow.md#customizing-the-workflow)；更改时会同时添加备注“Fixed in commit `abc1234`.”；
 - 记录工时需要 **记录工时** 权限。工时记录的日期是提交当天（按这个人的时区计算），使用默认活动，评论为提交的首行和短 SHA（见[工时记录](../projects/time-tracking.md)）。
 
+如果匹配到的账户是 **服务账户**（例如管理员已验证其 git 提交者地址的 AI 智能体），它的命令遵循与其 [API 密钥](../ai-agents/api-keys.md#use-a-dedicated-service-account)相同的规则：
+
+- **为某人工作** 的智能体，能做的永远不会超过那个人。移动工作项还需要那个人拥有 **编辑工作项** 权限、能看到该工作项，并且其角色允许相应的状态转换；记录工时还需要那个人拥有 **记录工时** 权限。否则命令不做任何更改，投递日志显示 `refused:on_behalf_of_not_permitted`，[审计日志](../install/audit-log.md#what-is-recorded)记录 `on_behalf_of_refused`。得以执行的移动会在工作项历史中记录为代表那个人所做。
+- 只要那个人处于停用、锁定或其他非在用状态，该智能体提交中本应执行的每条命令都会被拒绝，显示 `refused:on_behalf_of_inactive`。
+- **不为任何人工作**（自主）的智能体只按自己的角色行事，和普通人一样。
+
+任何有推送权限的人也都可以使用智能体的地址，所以只有当仓库中所有拥有推送权限的人都可信时，才应验证智能体的提交者地址（参见下面的警告）。
+
 默认分支以代码托管平台在每次投递中报告的为准（第一次投递到达之前为 `main`）。
 
 !!! warning "提交命令信任提交作者的邮箱"
@@ -438,6 +446,8 @@ commands_disabled`）：
 | `no_activity` | 不存在默认的工时记录活动。 |
 | `no_git_membership` | Git 在项目中没有角色；把合并自动化关闭后再重新开启。 |
 | `out_of_scope` | 建立关联之后，工作项所在的项目被移出了范围。 |
+| `refused:on_behalf_of_not_permitted` | 匹配到的账户是智能体，而它的服务对象无权做这项更改。 |
+| `refused:on_behalf_of_inactive` | 匹配到的账户是智能体，而它的服务对象不处于在用状态。 |
 | `refused:`*code* | 工作项更新或工时记录因其他原因被拒绝，例如缺少必填字段。 |
 
 ### 代码托管平台报告错误 {#the-forge-reports-an-error}
