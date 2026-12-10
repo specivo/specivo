@@ -11,7 +11,7 @@ import time
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import insert, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.decision import Decision
@@ -32,6 +32,7 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 
 ISSUES = 2000
 PAGES = 300
+_ANALYZED = ("issues", "journals", "journal_details", "entity_links", "wiki_pages", "wiki_contents", "decisions")
 
 
 async def _bulk(db: AsyncSession, world: World) -> None:
@@ -162,6 +163,12 @@ async def world(db_session: AsyncSession) -> World:
     w = await build_world(db_session, "KHP")
     await _bulk(db_session, w)
     await db_session.commit()
+    # A real database has statistics for its tables. Here the rows sit in the test's
+    # transaction, which autovacuum never sees, and late in a CI run the shared tables'
+    # statistics describe other tests' leftovers, so the planner could pick a plan
+    # no installation would get. ANALYZE counts the rows this transaction wrote.
+    for table in _ANALYZED:
+        await db_session.execute(text(f"ANALYZE {table}"))
     return w
 
 
