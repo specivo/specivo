@@ -72,6 +72,7 @@ SPECIVO_NGINX_IP=$NET.2
 SECRET_KEY=$(openssl rand -hex 32)
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 VALKEY_PASSWORD=$(openssl rand -hex 24)
+MEDIA_VALKEY_PASSWORD=$(openssl rand -hex 24)
 SPECIVO_PG_IMAGE=$OLD_PG
 EOF
 

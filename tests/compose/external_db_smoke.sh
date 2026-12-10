@@ -138,6 +138,7 @@ SPECIVO_PROXY_IP_RANGE=$NET.4/30
 SPECIVO_NGINX_IP=$NET.2
 SECRET_KEY=$(openssl rand -hex 32)
 VALKEY_PASSWORD=$(openssl rand -hex 24)
+MEDIA_VALKEY_PASSWORD=$(openssl rand -hex 24)
 DATABASE_URL=postgresql://specivo_app:$APP_PW@extdb:5432/specivo?sslmode=verify-full
 PGSSLROOTCERT=/run/specivo/db-ca.crt
 EOF
