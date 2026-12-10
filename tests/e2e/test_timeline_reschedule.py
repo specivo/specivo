@@ -32,7 +32,7 @@ from playwright.sync_api import Browser, Page, Request, expect
 
 from specivo.testing.e2e_base import create_issue, create_project
 from tests.e2e.conftest import VIEWPORTS
-from tests.e2e.e2e_helpers import ConsoleErrorTracker
+from tests.e2e.e2e_helpers import ConsoleErrorTracker, role_id
 from tests.e2e.pages.reschedule_preview import ReschedulePreview
 from tests.e2e.pages.timeline_page import TimelinePage
 
@@ -85,9 +85,7 @@ def _patch(api: httpx.Client, ref: str, **fields: object) -> None:
 
 def _join(api: httpx.Client, key: str, login: str, role: str) -> None:
     user = api.get("/api/v1/users/autocomplete/", params={"q": login}).json()[0]
-    roles = api.get("/api/v1/admin/roles/", params={"limit": 100}).json()["items"]
-    role_id = next(r["id"] for r in roles if r["name"] == role)
-    resp = api.post(f"/api/v1/projects/{key}/members/", json={"user_id": user["id"], "role_ids": [role_id]})
+    resp = api.post(f"/api/v1/projects/{key}/members/", json={"user_id": user["id"], "role_ids": [role_id(api, role)]})
     assert resp.status_code in (200, 201, 409, 422), resp.text
 
 

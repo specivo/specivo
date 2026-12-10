@@ -8,6 +8,13 @@ written content first, would deadlock. A module that registers models is
 marked ``vector_storage``: its tests take one advisory lock before anything
 else (``tests/conftest.py``) and queue behind each other; :func:`ensure_storage`
 refuses to run without it.
+
+The advisory lock does not queue the other tests: any test that writes content
+holds ``search_sources`` (``ROW EXCLUSIVE``) until its own transaction ends, and
+some (the leak sweeps) run for longer than the product's 10 s
+``LOCK_TIMEOUT``. :func:`ensure_storage` waits for the tables up to
+:data:`TEST_LOCK_TIMEOUT` instead, so such a neighbour on another xdist worker
+delays the test rather than failing its setup.
 """
 
 from __future__ import annotations
@@ -15,11 +22,14 @@ from __future__ import annotations
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core import vector_partitions
 from specivo.models.search import EmbeddingModel
 from specivo.search import vectors
 
 #: The key of the advisory lock the ``vector_storage`` tests take first; the same in every worker.
 VECTOR_TESTS_LOCK = 0x5EC7_0823
+#: How long a test's partition creation waits for the tables a test on another worker writes to.
+TEST_LOCK_TIMEOUT = "300s"
 
 
 async def _holds_lock(session: AsyncSession) -> bool:
@@ -37,8 +47,13 @@ async def _holds_lock(session: AsyncSession) -> bool:
 async def ensure_storage(session: AsyncSession, *models: EmbeddingModel) -> None:
     """Create the vector partitions of *models* in the test's transaction."""
     assert await _holds_lock(session), "mark the test module pytest.mark.vector_storage (see tests/conftest.py)"
-    for model in models:
-        await vectors.ensure_model_storage(session, model)
+    product_timeout = vector_partitions.LOCK_TIMEOUT
+    vector_partitions.LOCK_TIMEOUT = TEST_LOCK_TIMEOUT
+    try:
+        for model in models:
+            await vectors.ensure_model_storage(session, model)
+    finally:
+        vector_partitions.LOCK_TIMEOUT = product_timeout
 
 
 async def add_model(session: AsyncSession, **fields: object) -> EmbeddingModel:

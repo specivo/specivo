@@ -39,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.member import Member, MemberRole
-from specivo.models.project import Project
+from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
@@ -117,6 +117,8 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
     away = ProjectFactory.build(key=f"{prefix}A", identifier=f"{prefix.lower()}-away", is_public=False)
     db.add_all([tracker, priority, project, away])
     await db.flush()
+    # Issue tracking on, as in every project ProjectService creates: the person's issue reads follow it.
+    db.add_all([EnabledModule(project_id=p.id, name="issue_tracking") for p in (project, away)])
     roles = {
         name: Role(
             name=f"{prefix} {name}",
