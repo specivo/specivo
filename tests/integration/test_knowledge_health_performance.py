@@ -26,7 +26,9 @@ from specivo.services.knowledge_health_report import report
 from specivo.testing.sql_recorder import recorded_statements
 from tests.integration.knowledge_health_world import NOW, World, build_world
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.slow]
+# Serial: the tests time each statement against the product's timeout, which only
+# means something on a machine that other test workers are not loading.
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.slow, pytest.mark.serial]
 
 ISSUES = 2000
 PAGES = 300
