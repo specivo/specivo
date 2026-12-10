@@ -26,7 +26,7 @@ from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_subscription import AiSubscription
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.member import Member, MemberRole
-from specivo.models.project import Project
+from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
@@ -81,6 +81,8 @@ async def build_world(db: AsyncSession) -> World:
     )
     db.add_all([admin, alice, bob, p, s])
     await db.flush()
+    # Issue tracking on, as in every project ProjectService creates: an agent's person reads issues through it.
+    db.add_all([EnabledModule(project_id=project.id, name="issue_tracking") for project in (p, s)])
     role = Role(
         name="Bilr Logger",
         permissions=["view_issues", "view_ai_usage", "log_ai_usage"],
