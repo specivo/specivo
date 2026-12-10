@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import subprocess
 import textwrap
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import httpx
@@ -158,19 +159,25 @@ def role_id(api: httpx.Client, name: str) -> int:
         assert body["items"] and offset < body["total_count"], f"no role named {name!r}"
 
 
-def open_relations_tab(page: Page, ref: str) -> Locator:
-    """Open an issue's Relations tab and wait until htmx has wired up its content.
+def settle_after(page: Page, target_id: str, action: Callable[[], object]) -> None:
+    """Run ``action`` (a click that loads a block with htmx) and wait until the block settles.
 
     htmx wires up swapped-in forms only when the swap settles, a moment after
-    the content shows; a key pressed in between submits the form natively.
-    Returns the ``#issue-mentions`` block.
+    the content shows; a key pressed in between can reach a form htmx has not
+    taken over yet.
     """
-    page.goto(f"/issue/{ref}/")
     page.evaluate(
-        "window.__mentionsSettled = false;"
+        "(id) => { window.__spSettled = false;"
         " document.body.addEventListener('htmx:afterSettle', (e) => {"
-        " if (e.detail.target && e.detail.target.id === 'issue-mentions') window.__mentionsSettled = true; });"
+        " if (e.detail.target && e.detail.target.id === id) window.__spSettled = true; }); }",
+        target_id,
     )
-    page.locator(".activity-tab", has_text="Relations").click()
-    page.wait_for_function("window.__mentionsSettled === true")
+    action()
+    page.wait_for_function("window.__spSettled === true")
+
+
+def open_relations_tab(page: Page, ref: str) -> Locator:
+    """Open an issue's Relations tab, wait for it to settle and return the ``#issue-mentions`` block."""
+    page.goto(f"/issue/{ref}/")
+    settle_after(page, "issue-mentions", page.locator(".activity-tab", has_text="Relations").click)
     return page.locator("#issue-mentions")

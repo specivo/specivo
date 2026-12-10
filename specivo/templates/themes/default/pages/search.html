@@ -114,7 +114,7 @@
            @keydown.backspace="removeLast()"
            :placeholder="tags.length === 0 ? placeholder : placeholderMore">
   </div>
-  <div class="sp-ac-menu" x-show="open" x-cloak @mousedown.prevent>
+  <div class="sp-ac-menu" tabindex="-1" x-show="open" x-cloak @mousedown.prevent>
     <template x-if="loading">
       <div class="sp-ac-empty">{% trans %}Searching…{% endtrans %}</div>
     </template>

@@ -107,7 +107,7 @@
            @keydown.backspace="removeLast()"
            :placeholder="tags.length === 0 ? placeholder : placeholderMore">
   </div>
-  <div class="sp-ac-menu" x-show="open" x-cloak @mousedown.prevent>
+  <div class="sp-ac-menu" tabindex="-1" x-show="open" x-cloak @mousedown.prevent>
     <template x-if="!loading && results.length === 0 && query.trim()">
       <div class="sp-ac-row" @click="commitTyped()">
         <span class="sp-ac-name">{% trans %}Create{% endtrans %} “<span x-text="query.trim()"></span>”</span>
