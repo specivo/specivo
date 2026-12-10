@@ -160,6 +160,7 @@ async def test_from_the_last_release_up_down_and_up_and_a_transcript_reads_throu
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
     await _cleanup()
+    await _cleanup_issue_rows()
     try:
         _alembic("downgrade", _LAST_RELEASED)
         assert not await _schema_exists("conv")
@@ -168,7 +169,7 @@ async def test_from_the_last_release_up_down_and_up_and_a_transcript_reads_throu
             _alembic("upgrade", step)
             assert await _old_tables_in_public() == [], step
         assert await _conv_tables() == _CONV_TABLES
-        conversation_id = await _seed_at_0112()
+        conversation_id, seeded = await _seed_at_0112()
 
         _alembic("upgrade", "head")
         assert await _link_parts(conversation_id) == _SEEDED_LINKS
@@ -186,6 +187,12 @@ async def test_from_the_last_release_up_down_and_up_and_a_transcript_reads_throu
             c=conversation_id,
         )
         assert [tuple(r) for r in rows] == _SEEDED_LINKS
+        rows = await _execute(
+            "SELECT CAST(passage_id AS text), CAST(end_passage_id AS text), target_issue_id FROM passage_links"
+            " WHERE conversation_id = :c ORDER BY passage_number",
+            c=conversation_id,
+        )
+        assert [tuple(r) for r in rows] == seeded
         assert await _people_edges() == ["author", "meeting_speaker"]
         rows = await _execute(
             'SELECT start, "end", text FROM conv.passage_redactions WHERE conversation_id = :c', c=conversation_id
@@ -370,8 +377,10 @@ async def _cleanup_issue_rows() -> None:
 _SEEDED_LINKS = [(1, None, "discussed"), (2, 3, "action_for")]
 
 
-async def _seed_at_0112() -> int:
-    """At 0112: a meeting of three passages, a redaction of the third, links as 0112 stores them; the conversation.
+async def _seed_at_0112() -> tuple[int, list[tuple[str, str | None, int]]]:
+    """At 0112: a meeting of three passages, a redaction of the third, links as 0112 stores them.
+
+    Returns the conversation and, per link, its ``(passage id, range end id, target issue id)``.
 
     The project shows meeting speakers in its link graph, which 0134 switches off.
     """
@@ -399,6 +408,7 @@ async def _seed_at_0112() -> int:
         r=redact_id,
     )
     issue_id = await _issue(project_id)
+    seeded: list[tuple[str, str | None, int]] = []
     for (number, end_number, link_type), passage, end in zip(
         _SEEDED_LINKS, (first, second), (None, third), strict=True
     ):
@@ -413,7 +423,8 @@ async def _seed_at_0112() -> int:
             t=link_type,
             i=issue_id,
         )
-    return conversation_id
+        seeded.append((passage, end, issue_id))
+    return conversation_id, seeded
 
 
 async def _link_parts(conversation_id: int) -> list[tuple]:
@@ -435,6 +446,7 @@ async def _people_edges() -> list[str]:
 async def test_0112_down_drops_the_links_and_keeps_the_passages() -> None:
     """Seeded at 0112, where a link names its passages itself (0133 moves them into an excerpt)."""
     await _cleanup()
+    await _cleanup_issue_rows()
     try:
         _alembic("downgrade", "0112")
         conversation_id, project_id = await _seed()
