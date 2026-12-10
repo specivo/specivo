@@ -30,6 +30,7 @@ from specivo.testing.conftest_base import (  # noqa: F401
     _no_realtime_redis,
     _test_connection,
     _test_lifespan,
+    _unhurried_api_audit,
     admin_client,
     agent_client,
     auth_client,
@@ -134,12 +135,17 @@ async def _ai_tests_lock(db_session) -> None:  # noqa: F811 - the re-exported fi
 # against writes until the test's transaction ends (tests/integration/vector_storage.py).
 # The tests of modules marked ``vector_storage`` take this lock before any
 # fixture writes, so they queue behind each other instead of deadlocking.
+# Every partition they create, through the test helpers or through product code
+# (the seed, a backfill), waits for those tables up to the test lock timeout:
+# a test on another worker may write to them for longer than the product's 10 s.
 
 
 @pytest_asyncio.fixture
-async def _vector_tests_lock(db_session) -> None:  # noqa: F811 - the re-exported fixture
+async def _vector_tests_lock(db_session, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811 - the re-exported fixture
     from sqlalchemy import text
 
-    from tests.integration.vector_storage import VECTOR_TESTS_LOCK
+    from specivo.core import vector_partitions
+    from tests.integration.vector_storage import TEST_LOCK_TIMEOUT, VECTOR_TESTS_LOCK
 
     await db_session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": VECTOR_TESTS_LOCK})
+    monkeypatch.setattr(vector_partitions, "LOCK_TIMEOUT", TEST_LOCK_TIMEOUT)

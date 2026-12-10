@@ -12,9 +12,10 @@ refuses to run without it.
 The advisory lock does not queue the other tests: any test that writes content
 holds ``search_sources`` (``ROW EXCLUSIVE``) until its own transaction ends, and
 some (the leak sweeps) run for longer than the product's 10 s
-``LOCK_TIMEOUT``. :func:`ensure_storage` waits for the tables up to
-:data:`TEST_LOCK_TIMEOUT` instead, so such a neighbour on another xdist worker
-delays the test rather than failing its setup.
+``LOCK_TIMEOUT``. The ``vector_storage`` tests wait for the tables up to
+:data:`TEST_LOCK_TIMEOUT` instead (the lock fixture sets it for the whole test,
+so the seed and the backfill wait as long as :func:`ensure_storage`), and such
+a neighbour on another xdist worker delays the test rather than failing it.
 """
 
 from __future__ import annotations
@@ -22,7 +23,6 @@ from __future__ import annotations
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core import vector_partitions
 from specivo.models.search import EmbeddingModel
 from specivo.search import vectors
 
@@ -47,13 +47,8 @@ async def _holds_lock(session: AsyncSession) -> bool:
 async def ensure_storage(session: AsyncSession, *models: EmbeddingModel) -> None:
     """Create the vector partitions of *models* in the test's transaction."""
     assert await _holds_lock(session), "mark the test module pytest.mark.vector_storage (see tests/conftest.py)"
-    product_timeout = vector_partitions.LOCK_TIMEOUT
-    vector_partitions.LOCK_TIMEOUT = TEST_LOCK_TIMEOUT
-    try:
-        for model in models:
-            await vectors.ensure_model_storage(session, model)
-    finally:
-        vector_partitions.LOCK_TIMEOUT = product_timeout
+    for model in models:
+        await vectors.ensure_model_storage(session, model)
 
 
 async def add_model(session: AsyncSession, **fields: object) -> EmbeddingModel:
