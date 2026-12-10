@@ -23,7 +23,8 @@ Tables
 ``passage_redactions`` and ``passage_revision_originals``
     The text a redaction hid (:mod:`specivo.conversations.services.transcript_redaction`).
     The placeholder is what ``passages`` and ``passage_revisions`` store; the
-    hidden text lives only in these two tables.
+    hidden text lives only in these two tables. A purge removes it from them
+    too (``purged_at``, ``purged_by_id``): then nobody can read it any more.
 
 Keys and partitions
 -------------------
@@ -107,11 +108,14 @@ MEETING_POSITION_CHECK_SQL = "kind <> 'meeting' OR position IS NOT NULL"
 SPEAKER_ONE_PERSON_CHECK_SQL = "num_nonnulls(user_id, external_participant_id) <= 1"
 MAPPED_BY_CHECK_SQL = "mapped_by IS NULL OR " + in_list("mapped_by", MAPPED_BY)
 REVISION_ACTION_CHECK_SQL = in_list("action", REVISION_ACTIONS)
-#: A span redaction has both offsets and its text, in order; a history-only one has none of them.
+#: A span redaction has both offsets and its text, in order; a history-only or a purged one has none of them.
 REDACTION_SPAN_CHECK_SQL = (
     '(start IS NULL AND "end" IS NULL AND text IS NULL) OR '
-    '(start IS NOT NULL AND "end" IS NOT NULL AND text IS NOT NULL AND start >= 0 AND "end" > start)'
+    '(purged_at IS NULL AND start IS NOT NULL AND "end" IS NOT NULL AND text IS NOT NULL '
+    'AND start >= 0 AND "end" > start)'
 )
+#: A purge names who purged and when, both or neither.
+REDACTION_PURGED_CHECK_SQL = "(purged_at IS NULL) = (purged_by_id IS NULL)"
 
 #: Partitioning of the passage tables: by kind, then by month of the UUID v7 id.
 LIST_BY_KIND = "LIST (kind)"
@@ -266,7 +270,8 @@ class PassageRedaction(Base):
     ``revision_id`` is the ``redact`` row of the history, whose time the id
     shares. ``start`` / ``end`` are code point offsets of the hidden span in
     the passage's text as it was, and ``text`` that span; all three are None
-    for a redaction of a passage's history only.
+    for a redaction of a passage's history only, and after a purge
+    (``purged_at``, ``purged_by_id``: a user id, no foreign key into core).
     """
 
     __tablename__ = "passage_redactions"
@@ -278,6 +283,7 @@ class PassageRedaction(Base):
             name="fk_passage_redactions_revision",
         ),
         CheckConstraint(REDACTION_SPAN_CHECK_SQL, name="ck_passage_redactions_span"),
+        CheckConstraint(REDACTION_PURGED_CHECK_SQL, name="ck_passage_redactions_purged"),
         Index("ix_passage_redactions_conversation_id", "conversation_id"),
         Index("ix_passage_redactions_revision", "kind", "revision_id"),
         {"schema": SCHEMA, "postgresql_partition_by": LIST_BY_KIND},
@@ -293,13 +299,17 @@ class PassageRedaction(Base):
     end: Mapped[int | None] = mapped_column(Integer, nullable=True)
     text: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    purged_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class PassageRevisionOriginal(Base):
     """The text columns of one revision row as they were before a redaction hid them; see the module docstring.
 
     One row per hidden revision, partitioned by the revision's id: the first
-    redaction that hides it keeps its original values.
+    redaction that hides it keeps its original values. A purge overwrites
+    them with what the revision row itself holds (the placeholder), so the
+    row stays as the mark that its revision was hidden.
     """
 
     __tablename__ = "passage_revision_originals"

@@ -113,3 +113,16 @@ def test_the_parts_rebuild_both_texts_exactly(old: str, new: str) -> None:
     parts = word_diff(old, new)
     assert "".join(p.text for p in parts if p.op != "added") == old
     assert "".join(p.text for p in parts if p.op != "removed") == new
+
+
+def test_a_redaction_row_names_its_redaction_and_whether_it_was_purged() -> None:
+    redaction_id = str(uuid.uuid4())
+    kept = history_row(_rev(action="redact", details={"numbers": [2], "redaction_id": redaction_id}), "Someone")
+    assert (kept.redaction_id, kept.purged) == (redaction_id, False)
+    purged = history_row(
+        _rev(action="redact", details={"numbers": [2], "redaction_id": redaction_id, "purged": True}), "Someone"
+    )
+    assert (purged.redaction_id, purged.purged) == (redaction_id, True)
+    # Another action never offers a purge, whatever its details say.
+    other = history_row(_rev(action="edit_text", details={"redaction_id": redaction_id, "purged": True}), "Someone")
+    assert (other.redaction_id, other.purged) == ("", False)

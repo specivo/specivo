@@ -82,7 +82,27 @@ brings the hidden words back under new numbers.
 Span offsets go stale when the passage changes, so a span needs the
 passage's ``lock_version`` (409 when it changed); a whole passage does not.
 
-There is no hard purge: administrators can still read the hidden text.
+Purge (:func:`purge`): a signed-in administrator (the same people as
+:func:`can_see_redacted`) may delete what a redaction hid, for good, so
+nobody can read it any more, administrators included. It sets the
+redaction's ``start``, ``end`` and ``text`` to NULL (``purged_at``,
+``purged_by_id`` say when and who), overwrites the kept originals of every
+history row of the passage's lineage with what the row itself holds (the
+placeholder), whichever redaction of the lineage kept them, because an
+earlier version may hold the purged words too, and marks the ``redact``
+row (``details.purged``). The originals rows stay, emptied, as the mark
+that their revision was hidden (``redacted: true``), so a later redaction
+does not hide them again. The ``redact`` row stays in the history. One audit
+event ``meeting_transcript_redaction_purged`` with ids and a count, never
+text. A second purge of the same redaction writes nothing. Nothing else
+holds the words: ``passages`` and ``passage_revisions`` hold the placeholder
+since the redaction, glossary mentions of the passage went with it, links
+and excerpts keep no copy, and there is no passage search index or
+embedding. What a purge cannot reach: old row versions until PostgreSQL
+vacuums them, the WAL and backups (the operator guide says how to age them
+out), the meeting's recording (the audio still holds the words), and an
+issue made with "Copy the quote".
+
 Deleting the meeting deletes its conversation, and this text with it
 (``CASCADE`` inside schema ``conv``).
 
@@ -96,6 +116,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
@@ -112,9 +133,16 @@ from specivo.conversations.models.passage import (
     PassageRevision,
     PassageRevisionOriginal,
 )
-from specivo.conversations.policy import EVENT_TRANSCRIPT_REDACTED, TranscriptOwner, policy_for
+from specivo.conversations.policy import (
+    EVENT_TRANSCRIPT_REDACTED,
+    EVENT_TRANSCRIPT_REDACTION_PURGED,
+    TranscriptOwner,
+    policy_for,
+)
 from specivo.conversations.schemas.transcript_review import PassageRedactionOut
 from specivo.conversations.services import passage_revisions
+from specivo.core.exceptions import NotFoundError
+from specivo.core.i18n import gettext as _
 
 if TYPE_CHECKING:
     from specivo.models.user import User
@@ -375,11 +403,42 @@ async def apply(
     return redaction
 
 
+def _redaction_out(
+    red: PassageRedaction, rev: PassageRevision, people: dict[int, Any], *, privileged: bool
+) -> PassageRedactionOut:
+    """One redaction as a reader sees it: the span and its text only when *privileged* (none after a purge)."""
+    details = rev.details or {}
+    return PassageRedactionOut(
+        id=red.id,
+        passage_number=red.passage_number,
+        revision_id=rev.id,
+        whole=bool(details.get("whole")),
+        history_only=bool(details.get("history_only")),
+        hidden_revisions=int(details.get("hidden_revisions") or 0),
+        user=people.get(rev.user_id) if rev.user_id is not None else None,
+        created_at=red.created_at,
+        purged_at=red.purged_at,
+        purged_by=people.get(red.purged_by_id) if red.purged_by_id is not None else None,
+        **({"start": red.start, "end": red.end, "text": red.text} if privileged else {}),
+    )
+
+
 async def list_for_reader(
-    session: AsyncSession, conversation: Conversation, reader: User, *, offset: int = 0, limit: int = 50
+    session: AsyncSession,
+    conversation: Conversation,
+    reader: User,
+    *,
+    offset: int = 0,
+    limit: int = 50,
+    redaction_id: uuid.UUID | None = None,
 ) -> tuple[list[PassageRedactionOut], int]:
-    """A page of the redactions, oldest first; the span and its text only for a privileged reader."""
-    where = (PassageRedaction.kind == conversation.kind, PassageRedaction.conversation_id == conversation.id)
+    """A page of the redactions (only *redaction_id*, when given), oldest first; the text for a privileged reader."""
+    where: tuple[Any, ...] = (
+        PassageRedaction.kind == conversation.kind,
+        PassageRedaction.conversation_id == conversation.id,
+    )
+    if redaction_id is not None:
+        where = (*where, PassageRedaction.id == redaction_id)
     total = int(await session.scalar(select(func.count()).select_from(PassageRedaction).where(*where)) or 0)
     rows = (
         await session.execute(
@@ -395,23 +454,91 @@ async def list_for_reader(
         )
     ).all()
     privileged = bool(rows) and await can_see_redacted(session, reader, conversation.project_id)
-    people = await ports.people().people_out(
-        session, reader, {rev.user_id for _red, rev in rows if rev.user_id is not None}
-    )
-    items = []
-    for red, rev in rows:
-        details = rev.details or {}
-        items.append(
-            PassageRedactionOut(
-                id=red.id,
-                passage_number=red.passage_number,
-                revision_id=rev.id,
-                whole=bool(details.get("whole")),
-                history_only=bool(details.get("history_only")),
-                hidden_revisions=int(details.get("hidden_revisions") or 0),
-                user=people.get(rev.user_id) if rev.user_id is not None else None,
-                created_at=red.created_at,
-                **({"start": red.start, "end": red.end, "text": red.text} if privileged else {}),
-            )
-        )
+    user_ids = {rev.user_id for _red, rev in rows} | {red.purged_by_id for red, _rev in rows}
+    people = await ports.people().people_out(session, reader, {i for i in user_ids if i is not None})
+    items = [_redaction_out(red, rev, people, privileged=privileged) for red, rev in rows]
     return items, total
+
+
+# ----------------------------------------------------------------------
+# Purge
+# ----------------------------------------------------------------------
+
+
+async def find(session: AsyncSession, conversation: Conversation, redaction_id: uuid.UUID) -> PassageRedaction:
+    """Redaction *redaction_id* of *conversation*, row-locked; 404 when it has no such redaction."""
+    redaction = await session.scalar(
+        select(PassageRedaction)
+        .where(
+            PassageRedaction.kind == conversation.kind,
+            PassageRedaction.conversation_id == conversation.id,
+            PassageRedaction.id == redaction_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if redaction is None:
+        raise NotFoundError(_("Redaction not found"))
+    return redaction
+
+
+async def _empty_originals(session: AsyncSession, conversation: Conversation, redaction: PassageRedaction) -> int:
+    """Overwrite the kept originals of the lineage's history with what the rows hold; how many were emptied."""
+    lineage = await _lineage(session, conversation, redaction.passage_number)
+    found = await session.execute(
+        select(PassageRevisionOriginal, PassageRevision)
+        .join(
+            PassageRevision,
+            (PassageRevision.kind == PassageRevisionOriginal.kind)
+            & (PassageRevision.id == PassageRevisionOriginal.revision_id),
+        )
+        .where(
+            PassageRevisionOriginal.kind == conversation.kind,
+            PassageRevisionOriginal.conversation_id == conversation.id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    emptied = 0
+    for original, row in found.all():
+        if original.redaction_id != redaction.id and not _involves(row, lineage):
+            continue
+        original.old_text, original.new_text = row.old_text, row.new_text
+        original.details = dict(row.details) if row.details is not None else None
+        emptied += 1
+    return emptied
+
+
+async def purge(
+    session: AsyncSession,
+    conversation: Conversation,
+    owner: TranscriptOwner,
+    actor: User,
+    redaction: PassageRedaction,
+) -> bool:
+    """Delete what *redaction* hid, for good; see the module docstring. False when it was purged already.
+
+    The caller holds the meeting's row lock and has checked that *actor* may purge.
+    """
+    if redaction.purged_at is not None:
+        return False
+    emptied = await _empty_originals(session, conversation, redaction)
+    redaction.start = redaction.end = redaction.text = None
+    redaction.purged_at = datetime.now(UTC)
+    redaction.purged_by_id = actor.id
+    marker = await session.get(PassageRevision, (redaction.kind, redaction.revision_id))
+    if marker is not None:
+        marker.details = {**(marker.details or {}), "purged": True}
+    await policy_for(conversation.kind).audit(
+        session,
+        owner,
+        actor,
+        EVENT_TRANSCRIPT_REDACTION_PURGED,
+        {
+            "passage_number": redaction.passage_number,
+            "redaction_id": str(redaction.id),
+            "revision_id": str(redaction.revision_id),
+            "purged_revisions": emptied,
+        },
+    )
+    await session.flush()
+    return True

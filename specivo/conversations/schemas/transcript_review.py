@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 from specivo.conversations.schemas.people import ParticipantUserOut, TranscriptStatus
 from specivo.conversations.schemas.transcript import PassageOut
@@ -105,8 +105,19 @@ class PassageRedactIn(BaseModel):
         return self.start is None
 
 
+class PassageRedactionPurgeIn(BaseModel):
+    """``POST /{n}/redactions/{id}/purge/``: delete what a redaction hid, for good; ``confirm`` must be true."""
+
+    confirm: StrictBool = Field(
+        default=False, description="Must be true: the hidden text is deleted for everyone and cannot be restored"
+    )
+
+
 class PassageRedactionOut(BaseModel):
-    """One redaction. ``start``, ``end`` and ``text`` (what was hidden) only for a reader allowed to see it."""
+    """One redaction. ``start``, ``end`` and ``text`` (what was hidden) only for a reader allowed to see it.
+
+    After a purge (``purged_at``, ``purged_by``) nobody sees them: they are gone.
+    """
 
     id: uuid.UUID
     passage_number: int
@@ -119,6 +130,8 @@ class PassageRedactionOut(BaseModel):
     start: int | None = None
     end: int | None = None
     text: str | None = None
+    purged_at: datetime | None = Field(default=None, description="When the hidden text was deleted for good")
+    purged_by: ParticipantUserOut | None = None
 
 
 class TranscriptChangeOut(BaseModel):
