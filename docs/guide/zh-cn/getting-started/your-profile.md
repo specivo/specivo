@@ -8,6 +8,8 @@ description: 介绍个人资料页：查看账户信息、通过确认链接更�
 
 个人资料页还链接到 **我的 AI 订阅**，用于记录你付费的固定价格 AI 套餐，例如 Claude Max 或 ChatGPT Plus；参见 [AI 订阅](../install/ai-subscriptions.md)。
 
+要在 Google 日历、Apple 日历、Outlook 或其他日历应用中查看你的截止日期、版本和冲刺，请从账户菜单打开 **日历订阅**；参见[日历订阅](calendar-feeds.md)。
+
 ## 更改电子邮件地址 {#changing-your-email-address}
 
 Specivo 会把登录帮助、密码重置链接和通知发送到你的电子邮件地址，并用它来匹配已连接仓库中的提交。因此，新地址只有在你证明能收到发往该地址的邮件后才会生效。

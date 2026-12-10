@@ -44,6 +44,9 @@ description: Specivo 是自托管的项目追踪、团队维基和 AI 安全自�
 | 添加故事点、git 分支等结构化字段 | [工作项元数据](metadata/index.md) |
 | 规划发布和冲刺 | [版本与路线图](projects/versions.md)、[冲刺](projects/sprints.md) |
 | 让工作项按计划自动重复 | [重复任务](projects/recurring-tasks.md) |
+| 按天查看到期的工作，逾期和有风险的工作排在最前 | [日历](getting-started/calendar.md) |
+| 在日历应用中查看你的截止日期、版本和冲刺 | [日历订阅](getting-started/calendar-feeds.md) |
+| 以甘特图查看项目计划，以及工作项之间的关联 | [时间线](projects/timeline.md) |
 | 编写和组织文档 | [维基与知识库](wiki/index.md) |
 | 把 GitHub、GitLab、Gitea 或 Forgejo 的提交和 Pull Request 关联到工作项 | [代码仓库集成](integrations/repositories.md) |
 | 在工作项或维基页面变更时通知其他系统 | [出站 Webhook](integrations/webhooks.md) |

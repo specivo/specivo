@@ -156,11 +156,11 @@ AI 智能体（AI agent）通常以服务账户的身份运行，而服务账户
 
 ![服务账户的服务对象区域](../../assets/img/admin-user-works-for.webp)
 
-- 只有服务账户可以设置服务对象，对象必须是在用的人，且不能是它自己。
+- 只有服务账户可以设置服务对象，对象必须是在用的人，且不能是它自己。管理员账户只能为管理员工作（参见[管理员智能体跟随其服务对象](../ai-agents/api-keys.md#administrator-agents-follow-their-person)）。
 - 设置或清除服务对象时，智能体已有的条目会重新计费。之后这个人的账户或席位发生变化时也是如此。
 - 如果这个人被停用或锁定，新的使用以及重新计费的使用会回退到智能体自己的账户。已经计费的条目不会自动迁移。
 - 智能体由员工付款的使用不会出现在这个人的月度[报销申请](#reimbursement-claims)中。
-- 这项变更会记录在[审计日志](audit-log.md#agent-sessions-and-hermes-receivers)中。通过 API 设置：`PUT /api/v1/admin/users/{id}/works-for/`，请求体为 `{"works_for_id": 12}`，传 `null` 则清除。
+- 这项变更会记录在[审计日志](audit-log.md#agent-sessions-and-hermes-receivers)中。通过 API 设置：`PUT /api/v1/admin/users/{id}/works-for/`，请求体为 `{"works_for_id": 12}`，传 `null` 则清除；必须以已登录的管理员身份调用：API 密钥会得到 `403 api_key_not_allowed`。
 
 ## 通过 AI 智能体操作 {#with-your-ai-agent}
 
