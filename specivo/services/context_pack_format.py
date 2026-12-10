@@ -14,7 +14,7 @@ Example::
     1. wiki:ACME/retry-policy Retry policy; typed_link:documented_by; confirmed; 96 tokens
        Retries back off exponentially ...
     ## gaps
-    - glossary: concept_extraction_off
+    - suggested: ai_level_0
 """
 
 from __future__ import annotations

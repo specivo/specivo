@@ -98,6 +98,10 @@ are never matched.
 Everything is matched again after any change to the glossary, and an issue or page is matched again
 when its text changes.
 
+Glossary concepts are part of the link graph and of the context pack AI agents read for an issue or
+page (`specivo_context_pack`) whether concept extraction is on or off. Concepts the AI model found
+appear there only while the extraction is on.
+
 ## Where it is mentioned
 
 The concept page groups its mentions under **Issues**, **Wiki pages** and **Meetings** (passages of
@@ -123,7 +127,10 @@ people who may manage the glossary:
   finding it, and you can then edit it and add aliases.
 - **Merge into a glossary concept**: when it is another name for a concept you already have, search
   for that concept in **Merge into** and confirm. Its name and aliases become aliases of the
-  concept you chose, its mentions move there, and it leaves the glossary. A merge cannot be undone.
+  concept you chose, its mentions move there, and it leaves the glossary. Its description is kept:
+  it becomes the description of the concept you chose if that one had none, or is added below
+  its own after a separator line. Its kind is kept too when the concept you chose still has the
+  default kind, term. A merge cannot be undone.
 
 Both update the page without reloading it; after a merge it shows the concept that remains.
 

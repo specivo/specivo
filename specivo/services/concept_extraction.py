@@ -93,7 +93,8 @@ from specivo.models.provenance import ORIGIN_LLM, ORIGIN_RULE
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.services import acting_principal
-from specivo.services.concept_store import concept_ids, surest_per_concept
+from specivo.services.concept_store import concept_ids, lock_project, surest_per_concept
+from specivo.services.glossary_terms import TERM_MAX
 from specivo.services.llm_client import ChatClient, LLMError
 from specivo.services.provenance import Stamp, stamp
 
@@ -113,7 +114,8 @@ PROMPT_VERSION = "1"
 USAGE_TOOL = "specivo-concepts"
 USAGE_CLIENT = "specivo-concept-extraction"
 
-NAME_MAX = 120
+#: A glossary term's limit, so a curated term of any length can be found (stored names all stay valid).
+NAME_MAX = TERM_MAX
 PASSAGE_MAX = 300
 _ITEMS_MAX = 50
 _BATCH = 500
@@ -179,7 +181,8 @@ def confidence_threshold(settings: dict[str, Any] | None) -> float:
     raw = (settings or {}).get(THRESHOLD_SETTING)
     if isinstance(raw, bool) or not isinstance(raw, int | float):
         return CONCEPT_DEFAULT_CONFIDENCE_THRESHOLD
-    return min(max(float(raw), CONCEPT_MIN_CONFIDENCE_THRESHOLD), CONCEPT_MAX_CONFIDENCE_THRESHOLD)
+    # Clamped before the float conversion: a huge integer would not convert.
+    return float(min(max(raw, CONCEPT_MIN_CONFIDENCE_THRESHOLD), CONCEPT_MAX_CONFIDENCE_THRESHOLD))
 
 
 def run_limit(settings: dict[str, Any] | None) -> int:
@@ -466,6 +469,7 @@ async def _forget_departed_sources(session: AsyncSession, project_id: int) -> No
 
 async def _drop_orphan_concepts(session: AsyncSession, project_id: int) -> None:
     """Drop the extracted concepts nothing mentions any more; a curated or archived concept always stays."""
+    await lock_project(session, project_id)
     mentioned = exists(select(ConceptMention.id).where(ConceptMention.concept_id == EntityConcept.id))
     await session.execute(
         delete(EntityConcept)
@@ -492,7 +496,9 @@ async def _store_source(
     New mentions carry *provenance* (origin ``llm``). A mention a person
     confirmed or rejected is kept as it is, so a run never undoes that; so is
     a glossary rule's mention (the row of a concept both found is the rule's).
+    Under the project's glossary lock, taken first: a merge cannot delete a concept a name resolved to.
     """
+    await lock_project(session, project_id)
     await session.execute(
         delete(ConceptMention)
         .where(
@@ -756,6 +762,8 @@ class _Run:
             logger.info("Concept extraction answer for %s rejected: %s", source.item, exc)
         else:
             result.extracted += 1
+        # Usage first, so the glossary lock the store takes is held no longer than the store.
+        await self._usage(answer.input_tokens, answer.output_tokens)
         savepoint = await session.begin_nested()
         try:
             result.mentions += await _store_source(
@@ -768,7 +776,6 @@ class _Run:
         else:
             if savepoint.is_active:
                 await savepoint.commit()
-        await self._usage(answer.input_tokens, answer.output_tokens)
         await session.commit()
         return True
 

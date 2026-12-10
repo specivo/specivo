@@ -484,3 +484,65 @@ async def test_a_merge_is_audited_with_ids_and_counts_only(client: AsyncClient, 
     assert details["concept"] == flow_id and details["into"] == sso["id"]
     assert details["terms"] == 1 and details["mentions"] == 1
     assert "Login flow" not in str(details)
+
+
+async def test_a_merge_keeps_the_merged_concepts_description_and_kind(client: AsyncClient, world: World, db_session):
+    target = await create(client, world, name="Single sign-on", aliases=[])
+    described = await create(client, world, name="Login portal", aliases=[], kind="feature", description="Portal.")
+    url = f"{base(world)}{described['id']}/merge/"
+
+    resp = await call(client, world, "recorder", "POST", url, json={"into": target["id"]})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    # The target had no description and the default kind: both come from the merged concept.
+    assert body["description"] == "Portal." and body["kind"] == "feature"
+
+    other = await create(client, world, name="Auth gateway", aliases=[], kind="external_system", description="Edge.")
+    resp = await call(
+        client, world, "recorder", "POST", f"{base(world)}{other['id']}/merge/", json={"into": target["id"]}
+    )
+    body = resp.json()
+    # Both had a description: the merged one is appended under a separator; a chosen kind stays.
+    assert body["description"] == "Portal.\n\n---\n\nEdge." and body["kind"] == "feature"
+
+    rows = (
+        (
+            await db_session.execute(
+                only_own_audit_rows(
+                    select(SecurityAuditLog)
+                    .where(SecurityAuditLog.event_type == "glossary_concept_merged")
+                    .order_by(SecurityAuditLog.id)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [r.details["kept"] for r in rows] == [["description", "kind"], ["description"]]
+    assert "Portal" not in str([r.details for r in rows]) and "Edge" not in str([r.details for r in rows])
+
+
+async def test_a_merge_whose_description_would_pass_the_limit_changes_nothing(
+    client: AsyncClient, world: World, db_session
+):
+    from specivo.services.glossary_terms import DESCRIPTION_MAX
+
+    target = await create(client, world, name="Single sign-on", aliases=[], description="a" * (DESCRIPTION_MAX - 5))
+    source = await create(client, world, name="Login portal", aliases=[], description="b" * 10)
+    resp = await call(
+        client, world, "recorder", "POST", f"{base(world)}{source['id']}/merge/", json={"into": target["id"]}
+    )
+    assert resp.status_code == 422 and _error(resp)["code"] == "glossary_limit"
+    assert await _exists(db_session, source["id"])
+    again = (await call(client, world, "recorder", "GET", f"{base(world)}{target['id']}/")).json()
+    assert again["description"] == "a" * (DESCRIPTION_MAX - 5)
+
+
+async def test_a_merge_does_not_carry_over_the_kind_the_model_guessed(client: AsyncClient, world: World, db_session):
+    target = await create(client, world, name="Single sign-on", aliases=[])
+    found = await extracted(db_session, world, "Login flow", "login flow", {"open": 0.9}, kind="external_system")
+    found_id = found.id
+    await _extraction_on(db_session, world)
+    resp = await call(client, world, "recorder", "POST", f"{base(world)}{found_id}/merge/", json={"into": target["id"]})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["kind"] == "term"

@@ -14,7 +14,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.models.concept import ConceptMention, EntityConcept
+from specivo.models.concept import ConceptMention, ConceptTerm, EntityConcept
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.role import Role
@@ -98,6 +98,12 @@ async def mention(
         concept = EntityConcept(project_id=source.project_id, name=name, normalized=normalized, kind="feature")
         db.add(concept)
         await db.flush()
+        # Its name is its primary term, as extraction stores it.
+        db.add(
+            ConceptTerm(
+                concept_id=concept.id, project_id=source.project_id, term=name, normalized=normalized, is_primary=True
+            )
+        )
     row = ConceptMention(
         concept_id=concept.id,
         source_issue_id=source.id,

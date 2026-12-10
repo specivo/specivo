@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.models.concept import ConceptMention
+from specivo.models.concept import ConceptMention, EntityConcept
 from specivo.models.decision import Decision, DecisionLink
 from specivo.models.entity_link import KIND_TYPED_LINK, EntityLink
 from specivo.models.issue import Issue
@@ -270,16 +270,23 @@ async def test_an_unconfirmed_llm_mention_ranks_below_a_confirmed_one_and_a_reje
     assert "Vault" not in json.dumps(data)
 
 
-async def test_a_project_without_concept_extraction_has_a_glossary_gap(db_session, cast):
+async def test_with_concept_extraction_off_the_glossary_lists_curated_concepts_only(db_session, cast):
+    from specivo.core.utils import utcnow
     from specivo.services.concept_extraction import ENABLED_SETTING
 
     world, home = cast.world, cast.world.home
+    root = await issue(db_session, world, home, "Root", "Ledger and Gateway are named here.")
+    curated = await mention(db_session, root, "Ledger", confidence=0.95)
+    await mention(db_session, root, "Gateway", confidence=0.95)
+    concept = await db_session.get(EntityConcept, curated.concept_id)
+    assert concept is not None
+    concept.curated_at = utcnow()
     home.settings = {**home.settings, ENABLED_SETTING: False}
     await db_session.commit()
-    root = await issue(db_session, world, home, "Root")
+
     data = await pack(db_session, cast.priya, root.display_key)
-    assert "glossary" not in [s["name"] for s in data["sections"]]
-    assert {"section": "glossary", "code": "concept_extraction_off"} in data["gaps"]
+    assert [item["title"] for item in section(data, "glossary")["items"]] == ["Ledger"]
+    assert not [gap for gap in data["gaps"] if gap["section"] == "glossary"]
 
 
 async def test_people_rank_the_assignee_and_the_switched_on_edges(db_session, cast):
