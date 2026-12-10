@@ -12,10 +12,11 @@ from __future__ import annotations
 import os
 import subprocess
 import textwrap
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import httpx
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 # Console messages that are not real errors (browser extensions, dev tooling)
 CONSOLE_ALLOWLIST: list[str] = [
@@ -156,3 +157,27 @@ def role_id(api: httpx.Client, name: str) -> int:
                 return int(role["id"])
         offset += len(body["items"])
         assert body["items"] and offset < body["total_count"], f"no role named {name!r}"
+
+
+def settle_after(page: Page, target_id: str, action: Callable[[], object]) -> None:
+    """Run ``action`` (a click that loads a block with htmx) and wait until the block settles.
+
+    htmx wires up swapped-in forms only when the swap settles, a moment after
+    the content shows; a key pressed in between can reach a form htmx has not
+    taken over yet.
+    """
+    page.evaluate(
+        "(id) => { window.__spSettled = false;"
+        " document.body.addEventListener('htmx:afterSettle', (e) => {"
+        " if (e.detail.target && e.detail.target.id === id) window.__spSettled = true; }); }",
+        target_id,
+    )
+    action()
+    page.wait_for_function("window.__spSettled === true")
+
+
+def open_relations_tab(page: Page, ref: str) -> Locator:
+    """Open an issue's Relations tab, wait for it to settle and return the ``#issue-mentions`` block."""
+    page.goto(f"/issue/{ref}/")
+    settle_after(page, "issue-mentions", page.locator(".activity-tab", has_text="Relations").click)
+    return page.locator("#issue-mentions")

@@ -140,7 +140,7 @@
                @keydown.escape.prevent="cancel()"
                @blur="onBlur()"
                placeholder="{{ _('-- No version --') }}">
-        <div class="sp-ac-menu" x-show="open" x-cloak @mousedown.prevent>
+        <div class="sp-ac-menu" tabindex="-1" x-show="open" x-cloak @mousedown.prevent>
           <template x-if="!loading && results.length === 0">
             <div class="sp-ac-empty">{% trans %}No matches{% endtrans %}</div>
           </template>
@@ -185,7 +185,7 @@
                @keydown.escape.prevent="cancel()"
                @blur="onBlur()"
                placeholder="{{ _('-- No sprint --') }}">
-        <div class="sp-ac-menu" x-show="open" x-cloak @mousedown.prevent>
+        <div class="sp-ac-menu" tabindex="-1" x-show="open" x-cloak @mousedown.prevent>
           <template x-if="!loading && results.length === 0">
             <div class="sp-ac-empty">{% trans %}No matches{% endtrans %}</div>
           </template>

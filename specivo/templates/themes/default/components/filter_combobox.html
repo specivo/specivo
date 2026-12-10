@@ -2,8 +2,10 @@
 
 {# The suggestion list both comboboxes below share (filterCombobox rows). #}
 {% macro _combo_menu(list_id, label) %}
+  {# tabindex="-1": the menu scrolls, and the browser would make it a Tab stop; the field's
+     arrow keys move through the options. #}
   <ul class="sp-ac-menu sp-filter-combo-menu" id="{{ list_id }}" role="listbox" aria-label="{{ label }}"
-      x-show="open" x-cloak @mousedown.prevent @scroll="onScroll($event)">
+      tabindex="-1" x-show="open" x-cloak @mousedown.prevent @scroll="onScroll($event)">
     <template x-for="(item, idx) in items" :key="item.key">
       <li class="sp-ac-row" role="option"
           :id="optionId(idx)"

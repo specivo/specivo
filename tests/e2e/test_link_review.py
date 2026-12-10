@@ -19,7 +19,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from specivo.testing.e2e_base import create_issue, create_project
-from tests.e2e.e2e_helpers import ConsoleErrorTracker
+from tests.e2e.e2e_helpers import ConsoleErrorTracker, open_relations_tab
 
 pytestmark = [pytest.mark.e2e]
 
@@ -76,18 +76,8 @@ def mentioned(api_client: httpx.Client) -> dict:
 
 
 def _open_links(page: Page, ref: str):
-    page.goto(f"/issue/{ref}/")
-    # htmx wires up swapped-in forms only when the swap settles, a moment after
-    # the content shows; a key pressed in between submits the form natively.
-    page.evaluate(
-        "window.__mentionsSettled = false;"
-        " document.body.addEventListener('htmx:afterSettle', (e) => {"
-        " if (e.detail.target && e.detail.target.id === 'issue-mentions') window.__mentionsSettled = true; });"
-    )
-    page.locator(".activity-tab", has_text="Relations").click()
-    concepts = page.locator("#issue-mentions").get_by_test_id("link-concepts")
+    concepts = open_relations_tab(page, ref).get_by_test_id("link-concepts")
     expect(concepts).to_be_visible()
-    page.wait_for_function("window.__mentionsSettled === true")
     return concepts
 
 
