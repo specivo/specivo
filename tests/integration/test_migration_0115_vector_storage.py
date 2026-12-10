@@ -6,8 +6,9 @@ models of the same size (committed, so Alembic's own connection sees them):
 - the upgrade gives each model a ``halfvec`` partition of both tables with its
   own HNSW index, copies every row (the document vectors with their project
   and type), and drops the old index and statistics object;
-- semantic search over the seeded corpus returns, for a fixed set of queries,
-  the top 10 the old schema ranked (ties allowed: ``halfvec`` rounds);
+- semantic search over the seeded corpus (at head, since the search code reads
+  tables later revisions add) returns, for a fixed set of queries, the top 10
+  the old schema ranked (ties allowed: ``halfvec`` rounds);
 - the downgrade gives back the unpartitioned ``vector`` tables, the 384 index
   and the statistics object, the rows of each model, and vectors equal to the
   originals up to ``halfvec`` rounding; a second upgrade gives the 0115 shape
@@ -276,6 +277,8 @@ async def test_upgrade_downgrade_upgrade_keeps_the_rows_and_the_ranking() -> Non
         await _assert_at_0115(models)
         assert await _execute(_COUNTS) == counts
         assert await _max_rounding(models) < 1e-3
+        # Search runs today's code, which reads tables later revisions add: compare the ranking at head.
+        _alembic_ok("upgrade", "head")
         for (name, query), ranking in old.items():
             _assert_same_top(ranking, await _new_ranking(models[name], query))
 
