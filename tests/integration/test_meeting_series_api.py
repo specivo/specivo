@@ -11,6 +11,7 @@ open it gets 404 too, audited on a write.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -437,7 +438,8 @@ async def test_an_agent_is_bound_by_its_person(client: AsyncClient, world: World
         )
     )
     assert refusal is not None
-    assert str(series["id"]) not in str(refusal.details)
+    # As a whole number: the digits may also turn up inside another id (18 in 14187).
+    assert re.search(rf"\b{series['id']}\b", str(refusal.details)) is None
     meetings = await db_session.scalar(select(Meeting.id).where(Meeting.series_id == series["id"]))
     assert meetings is None
 
