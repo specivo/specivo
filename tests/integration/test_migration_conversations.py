@@ -4,10 +4,15 @@
   transcript table in ``public``, and every step changes one schema only
   (``public`` or ``conv``, never both). At head the ``conv`` tables are there.
 - From the last released revision (0102, v0.17.0) on the test database: up to
-  head, down to 0102 (schema ``conv`` and the meeting tables are gone), and up
-  again; then a meeting with passages, mapped speakers, split and merge
-  history, a redaction and passage links, made afterwards, reads correctly
-  through the API.
+  0112 one revision at a time, where a meeting with passages, a redaction and
+  passage links is seeded as that revision stores them; up to head (0133
+  moves the links into excerpts, 0134 switches meeting speakers off, 0137
+  adds the purge), the redaction purged; down to 0112 (each link back on its
+  passages, the project's setting restored, the purged text still gone); down
+  to 0102 (schema ``conv`` and the meeting tables are gone), and up again.
+  Then a meeting with passages, mapped speakers, split and merge history, a
+  redaction and passage links, made afterwards, reads correctly through the
+  API.
 - 0105 keeps a passage's kind equal to its conversation's and a meeting
   passage in order; 0111 down keeps only the placeholder; 0112 down drops the
   links and keeps the passages.
@@ -154,6 +159,8 @@ async def test_from_an_empty_database_each_step_touches_one_schema_and_none_make
 async def test_from_the_last_release_up_down_and_up_and_a_transcript_reads_through_the_api(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
+    await _cleanup()
+    await _cleanup_issue_rows()
     try:
         _alembic("downgrade", _LAST_RELEASED)
         assert not await _schema_exists("conv")
@@ -162,11 +169,43 @@ async def test_from_the_last_release_up_down_and_up_and_a_transcript_reads_throu
             _alembic("upgrade", step)
             assert await _old_tables_in_public() == [], step
         assert await _conv_tables() == _CONV_TABLES
+        conversation_id, seeded = await _seed_at_0112()
+
+        _alembic("upgrade", "head")
+        assert await _link_parts(conversation_id) == _SEEDED_LINKS
+        assert await _people_edges() == ["author"]
+        await _execute(
+            'UPDATE conv.passage_redactions SET start = NULL, "end" = NULL, text = NULL, purged_at = now(),'
+            " purged_by_id = (SELECT id FROM users WHERE login = 'mcv_author') WHERE conversation_id = :c",
+            c=conversation_id,
+        )
+
+        _alembic("downgrade", "0112")
+        rows = await _execute(
+            "SELECT passage_number, end_passage_number, link_type FROM passage_links WHERE conversation_id = :c"
+            " ORDER BY passage_number",
+            c=conversation_id,
+        )
+        assert [tuple(r) for r in rows] == _SEEDED_LINKS
+        rows = await _execute(
+            "SELECT CAST(passage_id AS text), CAST(end_passage_id AS text), target_issue_id FROM passage_links"
+            " WHERE conversation_id = :c ORDER BY passage_number",
+            c=conversation_id,
+        )
+        assert [tuple(r) for r in rows] == seeded
+        assert await _people_edges() == ["author", "meeting_speaker"]
+        rows = await _execute(
+            'SELECT start, "end", text FROM conv.passage_redactions WHERE conversation_id = :c', c=conversation_id
+        )
+        assert [tuple(r) for r in rows] == [(None, None, None)]
+
         _alembic("downgrade", _LAST_RELEASED)
         assert not await _schema_exists("conv")
         _alembic("upgrade", "head")
     finally:
         _alembic("upgrade", "head")
+        await _cleanup()
+        await _cleanup_issue_rows()
 
     world = await build_world(db_session, "MCH")
     meeting = await full_transcript(client, world, db_session)
@@ -181,7 +220,9 @@ async def test_from_the_last_release_up_down_and_up_and_a_transcript_reads_throu
     redactions = (await call(client, world, "participant", "GET", f"{base}/redactions/")).json()
     assert redactions["total_count"] == 1 and not redactions["items"][0].get("text")
     links = (await call(client, world, "participant", "GET", f"{base}/passage-links/")).json()["items"]
-    assert [(link["passage_number"], link["link_type"]) for link in links] == [(2, "discussed")]
+    assert [([(p["from"], p["to"]) for p in link["parts"]], link["link_type"]) for link in links] == [
+        ([(2, None)], "discussed")
+    ]
     speakers = (await call(client, world, "participant", "GET", f"{base}/speakers/")).json()["items"]
     assert {s["label"]: s["mapped_by"] for s in speakers}["Alex Kim"] == "agent"
 
@@ -230,6 +271,11 @@ async def _passage(conversation_id: int, project_id: int, number: int, text_: st
 
 
 async def _cleanup() -> None:
+    await _execute(
+        "DELETE FROM security_audit_logs WHERE event_type = 'project_people_edges_changed'"
+        " AND details ->> 'project_key' = :key",
+        key=_KEY,
+    )
     await _execute("DELETE FROM projects WHERE key = :key", key=_KEY)
     if await _schema_exists("conv"):
         await _execute(
@@ -321,9 +367,88 @@ async def _issue(project_id: int) -> int:
     return int(rows[0][0])
 
 
+async def _cleanup_issue_rows() -> None:
+    for table in ("trackers", "issue_statuses", "issue_priorities"):
+        await _execute(f"DELETE FROM {table} WHERE name = 'MCV lookup'")
+    await _execute("DELETE FROM users WHERE login = 'mcv_author'")
+
+
+#: The links seeded at 0112: ``(passage number, range end number, type)``.
+_SEEDED_LINKS = [(1, None, "discussed"), (2, 3, "action_for")]
+
+
+async def _seed_at_0112() -> tuple[int, list[tuple[str, str | None, int]]]:
+    """At 0112: a meeting of three passages, a redaction of the third, links as 0112 stores them.
+
+    Returns the conversation and, per link, its ``(passage id, range end id, target issue id)``.
+
+    The project shows meeting speakers in its link graph, which 0134 switches off.
+    """
+    conversation_id, project_id = await _seed()
+    await _execute(
+        "UPDATE projects SET settings = CAST(:s AS jsonb) WHERE id = :p",
+        s='{"graph_people_edges": ["author", "meeting_speaker"]}',
+        p=project_id,
+    )
+    first = await _passage(conversation_id, project_id, 1, "Close MCV-1 first.")
+    second = await _passage(conversation_id, project_id, 2, "The vendor sends the keys.")
+    third = await _passage(conversation_id, project_id, 3, "Code [redacted].")
+    redact_id, redaction_id = (str(uuid7_at(datetime(2026, 12, 3, 3, 0, tzinfo=UTC))) for _ in range(2))
+    await _execute(
+        "INSERT INTO conv.passage_revisions (kind, id, conversation_id, passage_number, action)"
+        " VALUES ('meeting', :r, :c, 3, 'redact')",
+        r=redact_id,
+        c=conversation_id,
+    )
+    await _execute(
+        'INSERT INTO conv.passage_redactions (kind, id, conversation_id, passage_number, revision_id, start, "end",'
+        " text) VALUES ('meeting', :id, :c, 3, :r, 5, 9, '4417')",
+        id=redaction_id,
+        c=conversation_id,
+        r=redact_id,
+    )
+    issue_id = await _issue(project_id)
+    seeded: list[tuple[str, str | None, int]] = []
+    for (number, end_number, link_type), passage, end in zip(
+        _SEEDED_LINKS, (first, second), (None, third), strict=True
+    ):
+        await _execute(
+            "INSERT INTO passage_links (conversation_id, passage_id, passage_number, end_passage_id,"
+            " end_passage_number, link_type, target_issue_id, origin) VALUES (:c, :p, :n, :e, :en, :t, :i, 'person')",
+            c=conversation_id,
+            p=passage,
+            n=number,
+            e=end,
+            en=end_number,
+            t=link_type,
+            i=issue_id,
+        )
+        seeded.append((passage, end, issue_id))
+    return conversation_id, seeded
+
+
+async def _link_parts(conversation_id: int) -> list[tuple]:
+    """At head: each link of the conversation as its excerpt's parts, ``(first, last, type)`` per part."""
+    rows = await _execute(
+        "SELECT x.passage_number, x.end_passage_number, l.link_type FROM passage_links l"
+        " JOIN conv.excerpt_parts x ON x.excerpt_id = l.excerpt_id"
+        " WHERE l.conversation_id = :c ORDER BY x.passage_number, x.position",
+        c=conversation_id,
+    )
+    return [tuple(r) for r in rows]
+
+
+async def _people_edges() -> list[str]:
+    rows = await _execute("SELECT settings -> 'graph_people_edges' FROM projects WHERE key = :key", key=_KEY)
+    return list(rows[0][0])
+
+
 async def test_0112_down_drops_the_links_and_keeps_the_passages() -> None:
+    """Seeded at 0112, where a link names its passages itself (0133 moves them into an excerpt)."""
     await _cleanup()
+    await _cleanup_issue_rows()
     try:
+        _alembic("downgrade", "0112")
         conversation_id, project_id = await _seed()
         first = await _passage(conversation_id, project_id, 1, "Close MCV-1 first.")
         second = await _passage(conversation_id, project_id, 2, "And then MCV-1 again.")
@@ -353,9 +478,7 @@ async def test_0112_down_drops_the_links_and_keeps_the_passages() -> None:
     finally:
         _alembic("upgrade", "head")
         await _cleanup()
-        for table in ("trackers", "issue_statuses", "issue_priorities"):
-            await _execute(f"DELETE FROM {table} WHERE name = 'MCV lookup'")
-        await _execute("DELETE FROM users WHERE login = 'mcv_author'")
+        await _cleanup_issue_rows()
 
 
 async def test_0105_gives_a_meeting_that_exists_its_conversation_back() -> None:
