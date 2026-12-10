@@ -153,7 +153,7 @@ async function search(box, form) {
     const input = form.querySelector('input[name="q"]');
     const q = input ? input.value.trim() : '';
     const clear = form.querySelector('[data-sp-transcript-clear]');
-    const url = `${box.getAttribute('data-url')}?${new URLSearchParams(q ? { q } : { offset: '0' })}`;
+    const url = `${box.getAttribute('data-url')}?${new URLSearchParams(q ? { q } : { page: '1' })}`;
     const done = await fetchInto(box, url, (html) => { list(box).innerHTML = html; });
     if (!done) return;
     if (clear) clear.hidden = !q;
@@ -167,7 +167,7 @@ async function showInContext(box, number) {
     const form = box.querySelector('[data-sp-transcript-search]');
     const input = form && form.querySelector('input[name="q"]');
     if (input) input.value = '';
-    const url = `${box.getAttribute('data-url')}?offset=0&through=${number}`;
+    const url = `${box.getAttribute('data-url')}?through=${number}`;
     const done = await fetchInto(box, url, (html) => { list(box).innerHTML = html; });
     if (!done) return;
     const clear = box.querySelector('[data-sp-transcript-clear]');

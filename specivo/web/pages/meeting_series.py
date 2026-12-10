@@ -311,6 +311,7 @@ async def series_detail(
             "past_total": page.past_total,
             "speakers": page.speakers,
             "series_url": series_path(project.key, series.id),
+            "meetings_url": f"/projects/{project.key}/meetings/",
             "can_manage": await can_manage(db, user, project, request),
             "notice": notice if notice in _NOTICES else "",
             "error": error if error in _ERRORS.values() else "",

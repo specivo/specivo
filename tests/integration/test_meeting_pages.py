@@ -277,15 +277,15 @@ async def test_transcript_pages_of_200_through_the_partial(client: AsyncClient, 
     first = await get(client, world, "member", url)
     assert passage_ids(first.text) == list(range(1, 201))
     assert "450 passages." in first.text
-    assert re.search(r'data-sp-transcript-more data-url="[^"]*/transcript/\?offset=200"', first.text)
+    assert re.search(r'data-sp-transcript-more data-url="[^"]*/transcript/\?page=2"', first.text)
 
-    second = await get(client, world, "member", url + "transcript/?offset=200", **{"HX-Request": "true"})
+    second = await get(client, world, "member", url + "transcript/?page=2", **{"HX-Request": "true"})
     assert second.status_code == 200
     assert passage_ids(second.text) == list(range(201, 401))
-    assert "offset=400" in second.text
+    assert "page=3" in second.text
     assert "<html" not in second.text
 
-    last = await get(client, world, "member", url + "transcript/?offset=400")
+    last = await get(client, world, "member", url + "transcript/?page=3")
     assert passage_ids(last.text) == list(range(401, 451))
     assert "data-sp-transcript-more" not in last.text
 
@@ -294,7 +294,7 @@ async def test_a_turn_split_by_a_page_does_not_repeat_the_speaker(client: AsyncC
     meeting = await create_meeting(client, world, title=OPEN)
     await import_text(client, world, meeting["number"], long_transcript(450))
     # Passages 199-201 are one turn (three lines per speaker): 201 opens the second page, 202 starts a new turn.
-    second = await get(client, world, "member", page_url(world, meeting["number"]) + "transcript/?offset=200")
+    second = await get(client, world, "member", page_url(world, meeting["number"]) + "transcript/?page=2")
     first_item = re.search(r'<li id="p201" class="([^"]+)"', second.text)
     assert first_item and "sp-transcript-turn" not in first_item.group(1)
     assert re.search(r'<li id="p202" class="[^"]*sp-transcript-turn', second.text)
@@ -306,13 +306,13 @@ async def test_a_deep_link_beyond_the_first_page_loads_through_it(client: AsyncC
     await import_text(client, world, meeting["number"], long_transcript(1000))
     url = page_url(world, meeting["number"])
     # What transcript.js asks for on #p640: the rest of the transcript up to the end of 640's page.
-    resp = await get(client, world, "member", url + "transcript/?offset=200&through=640")
+    resp = await get(client, world, "member", url + "transcript/?page=2&through=640")
     ids = passage_ids(resp.text)
     assert ids == list(range(201, 801))
     assert 'id="p640"' in resp.text
-    assert "offset=800" in resp.text
+    assert "page=5" in resp.text
     # A passage that does not exist is ignored: one page.
-    resp = await get(client, world, "member", url + "transcript/?offset=200&through=5000")
+    resp = await get(client, world, "member", url + "transcript/?page=2&through=5000")
     assert passage_ids(resp.text) == list(range(201, 401))
 
 

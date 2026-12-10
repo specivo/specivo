@@ -151,6 +151,8 @@ PREFIXED_URL_EXPRESSIONS: dict[str, str] = {
     "themes/default/pages/projects/agent_session_detail.html:reporter_guide_url": "absolute: the online guide",
     "themes/default/pages/projects/agent_session_detail.html:sessions_url": "set above with base ~",
     "themes/default/pages/projects/agent_sessions.html:reporter_guide_url": "absolute: the online guide",
+    "themes/default/pages/meetings/_import.html:meetings_guide_url": "absolute: the online guide",
+    "themes/default/pages/meetings/speakers.html:meetings_guide_url": "absolute: the online guide",
     "themes/default/pages/issues/_development_items.html:extra.branch_url": "absolute: the forge's branch page",
     "themes/default/components/macros.html:href": "breadcrumbs(): callers pass base ~ '/...' URLs",
     "themes/default/components/macros.html:link": "tag_badge(): callers pass base ~ '/search/...'",

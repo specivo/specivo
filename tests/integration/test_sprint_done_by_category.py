@@ -122,7 +122,7 @@ async def test_the_sprint_list_and_analytics_count_by_category(
     s = setup
     resp = await client.get(f"/projects/{s.project.key}/sprints/", cookies=_cookie(s.admin))
     assert resp.status_code == 200, resp.text
-    done = re.search(r'color:var\(--sp-success\)">(\d+)</span>\s*<span class="sprint-list-stat-label">Done', resp.text)
+    done = re.search(r'stat-value"[^>]*>(\d+)</span>\s*<span class="sprint-list-stat-label">Done', resp.text)
     assert done is not None and done.group(1) == "2"
 
     resp = await client.get(f"/projects/{s.project.key}/sprints/analytics/", cookies=_cookie(s.admin))

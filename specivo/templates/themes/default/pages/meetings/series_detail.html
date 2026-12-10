@@ -5,11 +5,10 @@
 {% block title %}{{ out.name }} - {% trans %}Meeting series{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
 
 {% block content %}
-{% set meetings_url = base ~ "/projects/" ~ project.key ~ "/meetings/" %}
 {{ breadcrumbs([
   {"label": _("Home"), "url": base ~ "/"},
   {"label": project.name, "url": base ~ "/projects/" ~ project.key},
-  {"label": _("Meetings"), "url": meetings_url},
+  {"label": _("Meetings"), "url": meetings_url | prefixed},
   {"label": _("Series"), "url": base ~ "/projects/" ~ project.key ~ "/meeting-series/"},
   {"label": out.name}
 ]) }}
@@ -24,7 +23,7 @@
     </div>
   </div>
   <div class="page-header-actions">
-    <a class="sp-btn sp-btn-ghost" href="{{ meetings_url }}?series={{ out.id }}" data-testid="series-all-meetings">{% trans %}All its meetings{% endtrans %}</a>
+    <a class="sp-btn sp-btn-ghost" href="{{ meetings_url | prefixed }}?series={{ out.id }}" data-testid="series-all-meetings">{% trans %}All its meetings{% endtrans %}</a>
     {% if can_manage %}<a class="sp-btn sp-btn-ghost" href="{{ series_url | prefixed }}edit/" data-testid="series-edit">{% trans %}Edit{% endtrans %}</a>{% endif %}
   </div>
 </header>
@@ -49,7 +48,7 @@
           <span class="sp-meeting-tile" aria-hidden="true"><span class="sp-meeting-tile-day">{{ row.tile[0] }}</span><span class="sp-meeting-tile-month">{{ row.tile[1] }}</span></span>
           <div class="sp-meeting-row-main">
             {% if row.meeting_number %}
-            <a class="sp-meeting-row-title" href="{{ meetings_url }}{{ row.meeting_number }}/" data-testid="occurrence-meeting">{{ row.when.day }}</a>
+            <a class="sp-meeting-row-title" href="{{ meetings_url | prefixed }}{{ row.meeting_number }}/" data-testid="occurrence-meeting">{{ row.when.day }}</a>
             {% else %}
             <span class="sp-meeting-row-title">{{ row.when.day }}</span>
             {% endif %}
@@ -97,7 +96,7 @@
         {% set m = row.meeting %}
         <li class="sp-meeting-row sp-series-past-row{% if m.status == 'cancelled' %} sp-meeting-row-cancelled{% endif %}" data-testid="series-past-meeting" data-number="{{ m.number }}">
           <div class="sp-meeting-row-main">
-            <a class="sp-meeting-row-title" href="{{ meetings_url }}{{ m.number }}/">{{ m.title }}</a>
+            <a class="sp-meeting-row-title" href="{{ meetings_url | prefixed }}{{ m.number }}/">{{ m.title }}</a>
             <div class="sp-meeting-row-meta"><span class="sp-meeting-day">{{ row.when.day }}</span> {{ time_range(row.when, "past-when") }}</div>
           </div>
           <div class="sp-meeting-row-badges">
@@ -107,7 +106,7 @@
         </li>
         {% endfor %}
       </ol>
-      {% if past_total > past | length %}<p class="sp-meeting-more"><a href="{{ meetings_url }}?series={{ out.id }}">{% trans total=past_total %}All %(total)s past meetings{% endtrans %}</a></p>{% endif %}
+      {% if past_total > past | length %}<p class="sp-meeting-more"><a href="{{ meetings_url | prefixed }}?series={{ out.id }}">{% trans total=past_total %}All %(total)s past meetings{% endtrans %}</a></p>{% endif %}
       {% else %}
       <p class="sp-meeting-none">{% trans %}No past meetings yet.{% endtrans %}</p>
       {% endif %}

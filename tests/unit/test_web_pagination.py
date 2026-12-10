@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from specivo.web.pagination import Paging, first_page, paging_from_text
+from specivo.web.pagination import Paging, first_page, fixed_page_params, paging_from_text
 
 pytestmark = pytest.mark.unit
 
@@ -74,3 +74,11 @@ def test_paging_from_text_never_refuses(page: str, per_page: str, expected: tupl
 
 def test_first_page() -> None:
     assert first_page(50, (25, 50)) == Paging(page=1, per_page=50, default_per_page=50, sizes=(25, 50))
+
+
+def test_fixed_page_params_take_only_a_page() -> None:
+    paging = fixed_page_params(20)(page=3)
+    assert (paging.offset, paging.limit) == (40, 20)
+    # The size is the view's: links carry the page alone.
+    assert paging.href("/x/", page=4) == "/x/?page=4"
+    assert paging.href("/x/", "q=a", page=1) == "/x/?q=a"
