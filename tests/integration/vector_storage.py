@@ -41,7 +41,8 @@ from specivo.search import vectors
 #: The key of the advisory lock the ``vector_storage`` tests take first; the same in every worker.
 VECTOR_TESTS_LOCK = 0x5EC7_0823
 #: How long a test's partition creation waits for the tables a test on another worker writes to.
-TEST_LOCK_TIMEOUT = "300s"
+TEST_LOCK_TIMEOUT_SECONDS = 300
+TEST_LOCK_TIMEOUT = f"{TEST_LOCK_TIMEOUT_SECONDS}s"
 
 
 #: The tables partition creation locks, in the order the product locks them.
@@ -57,8 +58,13 @@ async def lock_vector_tables(session: AsyncSession) -> None:
     ``LOCK TABLE`` takes the tables one after another. Each attempt runs in a
     savepoint with a short lock timeout; a failed one rolls back, which gives
     back the tables it had, and tries again until :data:`TEST_LOCK_TIMEOUT`.
+
+    The test then holds the tables until it ends: anything in it that writes to
+    them must go through the test's own connection (patch ``task_session`` or
+    ``get_session_factory``), or it waits for this test until the timeout.
     """
-    deadline = time.monotonic() + int(TEST_LOCK_TIMEOUT.removesuffix("s"))
+    deadline = time.monotonic() + TEST_LOCK_TIMEOUT_SECONDS
+    pause = 0.05
     previous = await session.scalar(text("SELECT current_setting('lock_timeout')"))
     while True:
         try:
@@ -69,7 +75,9 @@ async def lock_vector_tables(session: AsyncSession) -> None:
         except DBAPIError as exc:
             if "lock timeout" not in str(exc) or time.monotonic() > deadline:
                 raise
-            await asyncio.sleep(0.05)
+            # Growing pauses: each attempt holds back the other workers' writers while it waits.
+            await asyncio.sleep(pause)
+            pause = min(pause * 2, 1.0)
     await _set_lock_timeout(session, previous)
 
 
