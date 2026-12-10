@@ -3,7 +3,7 @@
 The browser stack has no embedding model and no language model, so every step here is the plain path:
 create a meeting with the form, import a VTT file, map the speakers, correct a passage, verify the transcript,
 link an issue on the Links tab. A regular user holding only the meeting and issue permissions of a role does all
-of it; a user with no membership in the project gets a not-found page for the same meeting.
+of it.
 """
 
 from __future__ import annotations

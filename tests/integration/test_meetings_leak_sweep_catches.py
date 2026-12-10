@@ -65,7 +65,7 @@ async def test_a_rule_that_lets_every_member_in_is_reported_on_every_guarded_sur
 
     monkeypatch.setattr(meeting_visibility, "_reader_clause", everyone)
     broken = await _problems(client, canary)
-    silent = [sid for sid, found in broken.items() if not found]
+    silent = [sid for sid, found in broken.items() if not any("in the body" in p for p in found)]
     assert not silent, f"the sweep did not notice the open rule on: {silent}"
 
 
@@ -77,5 +77,5 @@ async def test_a_rule_that_lets_nobody_in_fails_the_positive_controls(
 
     monkeypatch.setattr(meeting_visibility, "_reader_clause", nobody)
     broken = await _problems(client, canary)
-    silent = [sid for sid, found in broken.items() if not found]
+    silent = [sid for sid, found in broken.items() if not any("in the body" not in p for p in found)]
     assert not silent, f"the sweep passed with nobody able to read the meeting, on: {silent}"

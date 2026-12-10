@@ -53,6 +53,8 @@ ADJACENT_MODULES = frozenset(
         "api.v1.calendar_feeds",
         "api.v1.webhooks",
         "api.v1.realtime",
+        "api.v1.refs",
+        "api.v1.link_graph_admin",
         "web.partials.links",
         "web.partials.notifications",
         "web.pages.timeline",
@@ -233,7 +235,7 @@ async def test_no_mcp_entry_names_a_tool_that_is_gone() -> None:
     assert not (named - tools.keys()), sorted(named - tools.keys())
 
 
-def test_the_sweep_has_the_surfaces_the_issue_names() -> None:
+def test_the_sweep_has_the_surfaces_the_leak_test_plan_names() -> None:
     """Spot guard: the lists of surfaces and tools stay as long as the test plan's list."""
     assert len(SURFACES) >= 80, len(SURFACES)
     assert len(WRITES) >= 35, len(WRITES)

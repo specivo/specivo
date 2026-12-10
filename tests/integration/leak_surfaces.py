@@ -3,7 +3,7 @@
 Not a test module. ``test_meetings_leak_sweep.py`` runs :data:`SURFACES` for every reader of the canary world;
 ``test_leak_registry.py`` checks this module against the routers and the MCP tool registry.
 
-Surfaces (the list the issue's test plan names, in this order; ``id`` is the key used everywhere):
+Surfaces (the list of the leak test plan, in this order; ``id`` is the key used everywhere):
 
 Meetings REST: ``meetings.list``, ``meetings.list.participant``, ``meetings.detail``, ``meetings.passages``,
 ``meetings.passages.q``, ``meetings.revisions``, ``meetings.speakers``, ``meetings.links``,
@@ -410,6 +410,8 @@ SURFACE_IDS = frozenset(s.id for s in SURFACES)
 
 #: Read routes in or next to the meetings area that serve no meeting content, with the reason.
 EXEMPT_READS: dict[tuple[str, str], str] = {
+    ("GET", "/api/v1/projects/{project_key}/links/rebuild/status/"): "the same counts as links.stats, which is swept",
+    ("GET", "/api/v1/admin/links/rebuild/status/"): "administrators only",
     (
         "GET",
         "/api/v1/projects/{}/concept-extraction/",

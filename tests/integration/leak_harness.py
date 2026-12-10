@@ -20,6 +20,7 @@ Rules the runner applies to every surface:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -100,7 +101,7 @@ def extract_count(resp: Response, path: str) -> int | None:
 
 
 def _normalise(resp: Response, number: int) -> tuple[int, str]:
-    text = resp.text.replace(f"/{number}/", "/N/").replace(str(number), "N")
+    text = re.sub(rf"/{number}(?![0-9])", "/N", resp.text)
     return resp.status_code, text
 
 
@@ -153,7 +154,7 @@ async def check(
         responses[reader.name] = resp
         where = f"[{surface.id}] {reader.name}"
         for text in never:
-            if text in resp.text:
+            if text.casefold() in resp.text.casefold():
                 problems.append(f"{where}: redacted text {text!r} in the body")
         if not reader.controls:
             continue
@@ -179,8 +180,9 @@ def _refused(
         problems.append(f"{where}: server error {resp.status_code}")
     if surface.refuses_all and resp.status_code not in (401, 403, 404):
         problems.append(f"{where}: served ({resp.status_code}) but the surface must refuse everyone")
+    body = resp.text.casefold()  # some stores keep names casefolded (series speaker memory)
     for text in forbidden:
-        if text in resp.text:
+        if text.casefold() in body:
             problems.append(f"{where}: {text!r} in the body ({resp.status_code})")
     for text in forbidden:
         if text in "".join(f"{k}: {v}" for k, v in resp.headers.items()):

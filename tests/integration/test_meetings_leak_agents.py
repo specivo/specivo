@@ -93,7 +93,6 @@ async def test_an_agent_whose_person_is_deactivated_is_refused_everywhere(
     person.status = "deactivated"
     await db_session.commit()
     agent_s = next(r for r in READERS if r.name == "agent_S")
-    open_one = next(s for s in SURFACES if s.id == "series.list")
     problems: list[str] = []
     for surface in (*(s for s in SURFACES if s.kind == "api"),):
         resp = await request(client, canary, agent_s, surface)
@@ -102,5 +101,4 @@ async def test_an_agent_whose_person_is_deactivated_is_refused_everywhere(
         if resp.status_code != 403 or "on_behalf_of_inactive" not in resp.text:
             problems.append(f"{where}: {resp.status_code} {resp.text[:120]!r}")
         problems += [f"{where}: {s!r} in the body" for s in canary.forbidden if s in resp.text]
-    assert open_one.kind == "api"
     assert not problems, "\n".join(problems)

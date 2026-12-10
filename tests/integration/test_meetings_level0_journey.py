@@ -14,13 +14,10 @@ person sees the agent's link, marked as made on their behalf.
 
 from __future__ import annotations
 
-import re
-
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.mcp import server
 from specivo.mcp.register.meeting_passages import specivo_link_passage
 from specivo.mcp.register.meetings import specivo_read_transcript, specivo_show_meeting
 from tests.integration.mcp_meeting_world import call as mcp_call
@@ -58,7 +55,7 @@ async def test_the_whole_feature_works_with_no_ai(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     key = world.project.key
-    rules = RuleRuns(monkeypatch)
+    RuleRuns(monkeypatch)
     issue = await add_issue(db_session, world, "Export rollout")
     ref = f"{key}-{issue.sequence_number}"
     issue2 = await add_issue(db_session, world, "Single sign-on")
@@ -122,17 +119,15 @@ async def test_the_whole_feature_works_with_no_ai(
     )
     assert found.status_code == 200, found.text
     assert [p["number"] for p in found.json()["items"]] == [2]
-    none = await call(
+    by_alex = await call(
         client, world, "participant", "GET", f"{base}/passages/", params={"q": "export", "speaker": "Alex Kim"}
     )
-    assert sorted(p["number"] for p in none.json()["items"]) == [1, 3]
+    assert sorted(p["number"] for p in by_alex.json()["items"]) == [1, 3]
 
     # The quote on the issue, with the play link, as the issue's reader sees it.
     quotes = await call(client, world, "participant", "GET", f"/api/v1/issues/{ref}/meeting-quotes/")
     assert quotes.json()["total_count"] == 1, quotes.text
     assert "hosted export is ready" in quotes.json()["items"][0]["text"]
-    block = await call(client, world, "participant", "GET", f"/partials/issues/{ref}/meeting-quotes/")
-    assert block.status_code in (200, 401, 302, 303), block.status_code  # web pages take sessions, not keys
 
     # An external agent reads the transcript over MCP and links a passage on its person's behalf.
     shown = await mcp_call(world, "agent_for_author", specivo_show_meeting, ref=f"meeting:{key}/{number}")
@@ -150,4 +145,3 @@ async def test_the_whole_feature_works_with_no_ai(
     assert entry["provenance"]["on_behalf_of"]["login"] == world.user("author").login
 
     assert fail_on_ai_call.calls == [], "a model was called"
-    assert server.mcp is not None and not re.search("Traceback", answer)

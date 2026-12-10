@@ -14,7 +14,7 @@ meeting (``visibility=participants``) that holds:
 - a place in a meeting series, a notification for each participant and a
   calendar feed for the readers who have one.
 
-The readers (:data:`READERS`) are the cast the issue's test plan names: a
+The readers (:data:`READERS`) are the cast of the leak test plan: a
 participant, a project manager with every permission who is not a participant,
 a member without ``view_meetings``, a member of another project only, an
 anonymous visitor, a project-limited key (of a non-participant and of a
