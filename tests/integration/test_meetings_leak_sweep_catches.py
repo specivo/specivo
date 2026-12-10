@@ -14,7 +14,6 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import false, true
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.services import meeting_visibility
 from tests.integration.leak_harness import check
@@ -22,10 +21,7 @@ from tests.integration.leak_surfaces import SURFACES
 from tests.integration.leak_world import (
     MEETINGS_SOURCE,
     CanaryWorld,
-    rules,  # noqa: F401
-    upload_dir,  # noqa: F401
 )
-from tests.integration.passage_link_helpers import RuleRuns
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -42,11 +38,6 @@ GUARDED = (
     "agenda",
     "decisions.detail",
 )
-
-
-@pytest.fixture
-async def canary(client: AsyncClient, db_session: AsyncSession, rules: RuleRuns, upload_dir) -> CanaryWorld:  # noqa: F811
-    return await MEETINGS_SOURCE.build(client, db_session, rules)
 
 
 async def _problems(client: AsyncClient, cw: CanaryWorld) -> dict[str, list[str]]:

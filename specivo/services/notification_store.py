@@ -6,11 +6,12 @@ Writing rows from events is not here (that is the notification writer, behind
 
 Every read and write is limited to the user's own rows and, for a
 project-limited API key, to the rows of its projects (:func:`inbox_clause`);
-rows without a project are outside such a key. For an agent acting for a
-person, the rows about a meeting that person may not open are left out too,
-and for an administrator agent whose admin rights are held back (its person is
-not an administrator) the rows about issues it cannot see
-(:func:`reader_inbox_clause`), from pages, counts and state changes alike.
+rows without a project are outside such a key. The rows about a meeting the
+reader may not open now are left out too (for an agent acting for a person,
+one that person may not open), and for an administrator agent whose admin
+rights are held back (its person is not an administrator) the rows about
+issues it cannot see (:func:`reader_inbox_clause`), from pages, counts and
+state changes alike.
 
 **Paging** is by cursor over ``(last_event_at, id)``, newest first, never by
 offset: the list changes while it is read. A row inserted between two page
@@ -117,33 +118,45 @@ def inbox_clause(user_id: int) -> ColumnElement[bool]:
 
 
 async def reader_inbox_clause(session: AsyncSession, user_id: int) -> ColumnElement[bool]:
-    """:func:`inbox_clause`, narrowed for an agent acting for a person to the meetings both may open.
+    """:func:`inbox_clause`, narrowed to the rows about meetings the reader may open now.
 
-    A service account working for a person may take part in a meeting that
-    person may not open; the rows about it are then left out of its pages,
-    counts and state changes, so it learns neither that it takes part nor how
-    active the meeting is. The rule is the meetings read rule
-    (``meeting_visibility.visible_meetings_clause``, rule 5), applied in SQL.
-    An administrator agent whose rights are held back also loses the rows
-    about issues it cannot see (:func:`_agent_rows`). Anyone else (a browser
-    session, a person's own key, an autonomous agent) gets
-    :func:`inbox_clause` unchanged, without a query.
+    A row about a meeting is written for its readers, but a reader may lose
+    the meeting later: taken out of it, out of the project, or a role taken
+    away. Such rows are left out of every page, count and state change, so
+    the inbox reads as if the meeting had been deleted (which deletes its
+    rows): a restricted meeting cannot be told from a missing one, nor its
+    activity counted. A service account working for a person may take part in
+    a meeting that person may not open; the same rule, applied with its person
+    (``meeting_visibility.visible_meetings_clause``, rule 5), leaves those out
+    too, so it learns neither that it takes part nor how active the meeting
+    is. An administrator agent whose rights are held back also loses the rows
+    about issues it cannot see (:func:`_agent_rows`).
 
-    The agent's clause is built once per session and principal (kept in
+    The narrowing is built once per session and principal (kept in
     ``session.info``), so a list with its counts, or a change with the new
     unread count, pays for the meetings rule once.
     """
     clause = inbox_clause(user_id)
     principal = acting_principal.principal_for(user_id)
-    if principal is None or not principal.acts_for_someone_else:
-        return clause
-    cache: dict[tuple[int, acting_principal.ActingPrincipal], ColumnElement[bool]]
-    cache = session.info.setdefault("notification_agent_rows_clause", {})
+    cache: dict[tuple[int, acting_principal.ActingPrincipal | None], ColumnElement[bool]]
+    cache = session.info.setdefault("notification_reader_rows_clause", {})
     narrowed = cache.get((user_id, principal))
     if narrowed is None:
-        narrowed = await _agent_rows(session, user_id)
+        narrowed = await _reader_rows(session, user_id, principal)
         cache[(user_id, principal)] = narrowed
     return and_(clause, narrowed)
+
+
+async def _reader_rows(
+    session: AsyncSession, user_id: int, principal: acting_principal.ActingPrincipal | None
+) -> ColumnElement[bool]:
+    """The rows *user_id* may read: about no meeting or one they may open; an agent's, :func:`_agent_rows`."""
+    if principal is not None and principal.acts_for_someone_else:
+        return await _agent_rows(session, user_id)
+    reader = await session.get(User, user_id)
+    if reader is None:
+        return false()
+    return await _visible_meeting_rows(session, reader)
 
 
 async def _agent_rows(session: AsyncSession, user_id: int) -> ColumnElement[bool]:
@@ -164,6 +177,22 @@ async def _agent_rows(session: AsyncSession, user_id: int) -> ColumnElement[bool
     if acting_principal.admin_held_back(reader) is None:
         return meetings
     return and_(meetings, await _visible_issue_rows(session, reader), await _readable_note_rows(session, reader))
+
+
+def _by_agent(user_id: int) -> bool:
+    """Whether *user_id* reads now as an agent acting for a person (rule 5: narrowed in SQL, always)."""
+    principal = acting_principal.principal_for(user_id)
+    return principal is not None and principal.acts_for_someone_else
+
+
+async def _openable(session: AsyncSession, user_id: int, meeting_ids: set[int]) -> set[int]:
+    """The meetings among *meeting_ids* the reader may open now (no query when there are none)."""
+    if not meeting_ids:
+        return set()
+    from specivo.services.meeting_visibility import visible_ids
+
+    reader = await session.get(User, user_id)
+    return set() if reader is None else await visible_ids(session, reader, meeting_ids)
 
 
 async def _visible_meeting_rows(session: AsyncSession, reader: User) -> ColumnElement[bool]:
@@ -425,19 +454,29 @@ class NotificationStore:
         return (await session.execute(stmt)).scalar_one_or_none()
 
     async def unread_count(self, session: AsyncSession, user_id: int) -> int:
-        inbox = await reader_inbox_clause(session, user_id)
-        stmt = select(func.count()).select_from(Notification).where(inbox, _UNREAD)
-        return int((await session.execute(stmt)).scalar_one())
+        """The unread rows (the header bell's badge, on every page): :meth:`counts`' total."""
+        return (await self.counts(session, user_id)).total
 
     async def counts(self, session: AsyncSession, user_id: int, project_ids: tuple[int, ...] | None = None) -> Counts:
-        """Unread rows in total and per kind, in one query; only of *project_ids* when given."""
-        inbox = await reader_inbox_clause(session, user_id)
-        stmt = select(Notification.kind, func.count()).where(inbox, _UNREAD).group_by(Notification.kind)
+        """Unread rows in total and per kind; only of *project_ids* when given.
+
+        One query, grouped by kind and meeting, for a reader acting for themselves: the meetings rule
+        (:func:`reader_inbox_clause`) is then applied to the meetings found, so a reader with no unread row
+        about a meeting (the usual case, on every page's bell) pays nothing for it. An agent acting for a
+        person counts with its narrowed clause.
+        """
+        stmt = select(Notification.kind, Notification.meeting_id, func.count()).where(_UNREAD)
         if project_ids is not None:
             stmt = stmt.where(Notification.project_id.in_(project_ids))
+        by_agent = _by_agent(user_id)
+        inbox = await reader_inbox_clause(session, user_id) if by_agent else inbox_clause(user_id)
+        rows = (await session.execute(stmt.where(inbox).group_by(Notification.kind, Notification.meeting_id))).all()
+        meetings = {meeting_id for _kind, meeting_id, _count in rows if meeting_id is not None}
+        opened = meetings if by_agent else await _openable(session, user_id, meetings)
         by_kind = dict.fromkeys(KINDS, 0)
-        for kind, count in (await session.execute(stmt)).all():
-            by_kind[kind] = int(count)
+        for kind, meeting_id, count in rows:
+            if meeting_id is None or meeting_id in opened:
+                by_kind[kind] = by_kind.get(kind, 0) + int(count)
         return Counts(sum(by_kind.values()), by_kind)
 
     # ------------------------------------------------------------------
@@ -508,7 +547,12 @@ class NotificationStore:
     async def mark_read_for_issue(self, session: AsyncSession, user_id: int, issue_id: int) -> int:
         """Mark the user's unread rows about *issue_id* read: one UPDATE, for the issue page."""
         return await self._update(
-            session, user_id, "read", [Notification.issue_id == issue_id, _UNREAD], {"read_at": utcnow()}
+            session,
+            user_id,
+            "read",
+            [Notification.issue_id == issue_id, _UNREAD],
+            {"read_at": utcnow()},
+            about_meetings=False,
         )
 
     # ------------------------------------------------------------------
@@ -522,10 +566,20 @@ class NotificationStore:
         reason: str,
         where: Sequence[ColumnElement[bool]],
         values: dict[str, Any],
+        *,
+        about_meetings: bool = True,
     ) -> int:
+        """Apply *values* to the reader's rows matching *where*; the changed rows' count.
+
+        ``about_meetings=False`` when *where* can match no row about a meeting (an issue's rows: a row has one
+        subject, ``ck_notifications_one_subject``), so a reader acting for themselves skips the meetings rule.
+        """
+        by_agent = _by_agent(user_id)
+        narrowed = about_meetings or by_agent
+        inbox = await reader_inbox_clause(session, user_id) if narrowed else inbox_clause(user_id)
         stmt = (
             update(Notification)
-            .where(await reader_inbox_clause(session, user_id), *where)
+            .where(inbox, *where)
             .values(**values, updated_at=func.now())
             .returning(Notification.id)
             .execution_options(synchronize_session="fetch")

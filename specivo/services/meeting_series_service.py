@@ -14,9 +14,11 @@ service does the rest:
   and ``topics`` are replaced as a whole.
 - **Occurrences** (:meth:`MeetingSeriesService.occurrences`) are the engine's,
   in a window of at most a year; each is virtual, or materialised when a
-  meeting of the series holds it. A materialised meeting is listed at its own
-  time (it may have been moved), with its status and number when the reader
-  may open it; otherwise at its occurrence, with neither.
+  meeting of the series holds it. A materialised meeting the reader may open
+  is listed at its own time (it may have been moved), with its status and
+  number; one they may not open is listed as if it did not exist, its
+  occurrence as a virtual one (materialising it is refused as not found: an
+  accepted leak, ADR 0004).
 - **Materialising** (:meth:`MeetingSeriesService.materialise`) creates the
   meeting of one occurrence with the series' title, duration, location, zone,
   visibility and participants, or returns the one that exists, under the
@@ -343,13 +345,12 @@ class MeetingSeriesService:
         )
         opened = await visible_ids(session, reader, [m.id for m in meetings])
         project_key = await session.scalar(select(Project.key).where(Project.id == series.project_id)) or ""
-        taken = {m.occurrence_at for m in meetings}
+        # A meeting the reader may not open is listed as if it did not exist: its occurrence stays a virtual one.
+        shown = [m for m in meetings if m.id in opened]
+        taken = {m.occurrence_at for m in shown}
         duration = timedelta(minutes=series.duration_minutes)
         items = [_virtual(at, duration) for at in virtual if at not in taken]
-        for m in meetings:
-            item = _listed(m, m.id in opened, project_key, (start, end), duration)
-            if item is not None:
-                items.append(item)
+        items += [_materialised(m, project_key) for m in shown]
         return sorted(items, key=lambda item: (item.starts_at, item.occurrence_at))
 
     # ------------------------------------------------------------------
@@ -692,21 +693,6 @@ class MeetingSeriesService:
 def _virtual(at: datetime, duration: timedelta) -> OccurrenceOut:
     """An occurrence no meeting holds yet, at the rule's time."""
     return OccurrenceOut(occurrence_at=at, starts_at=at, ends_at=at + duration, materialised=False)
-
-
-def _listed(
-    meeting: Meeting, opened: bool, project_key: str, window: tuple[datetime, datetime], duration: timedelta
-) -> OccurrenceOut | None:
-    """How a meeting of the series is listed: in full when the reader may open it.
-
-    Else only that its occurrence is taken, at the rule's time, when that time is in the window.
-    """
-    if opened:
-        return _materialised(meeting, project_key)
-    at = meeting.occurrence_at
-    if at is None or not window[0] <= at <= window[1]:
-        return None
-    return _virtual(at.astimezone(UTC), duration).model_copy(update={"materialised": True})
 
 
 def _materialised(meeting: Meeting, project_key: str) -> OccurrenceOut:

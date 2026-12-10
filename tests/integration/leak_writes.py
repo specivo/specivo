@@ -16,6 +16,8 @@ no entry here (or in ``EXEMPT_WRITES`` with a reason) fails the build.
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -25,13 +27,26 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.excerpt import Excerpt, ExcerptPart
-from specivo.conversations.models.passage import Passage, PassageRevision, Speaker
+from specivo.conversations.models.passage import (
+    Passage,
+    PassageRedaction,
+    PassageRevision,
+    PassageRevisionOriginal,
+    Speaker,
+)
 from specivo.models.attachment import Attachment
-from specivo.models.decision import Decision
+from specivo.models.concept import ConceptMention
+from specivo.models.decision import Decision, DecisionDecider, DecisionLink
 from specivo.models.knowledge_health import KnowledgeFindingDismissal
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, MeetingParticipant
 from specivo.models.meeting_action_item import MeetingActionItem
-from specivo.models.meeting_series import MeetingSeries
+from specivo.models.meeting_series import (
+    MeetingSeries,
+    MeetingSeriesParticipant,
+    MeetingSeriesSpeaker,
+    MeetingSeriesTopic,
+)
+from specivo.models.notification import Notification
 from specivo.models.passage_link import PassageLink
 from tests.integration.leak_world import CanaryWorld
 from tests.integration.meeting_world import call
@@ -61,6 +76,9 @@ class WriteCase:
     #: A visible object the agent may change but whose answer must not carry the meeting (a decision's source).
     visible: bool = False
     depends: tuple[str, ...] = field(default=())
+    #: A refusal must equal the answer for a missing meeting (:class:`MissingTwin`); False for the writes that name
+    #: no existing meeting object (creates, a visible decision, an occurrence of the series).
+    twin: bool = True
 
 
 def _base(cw: CanaryWorld) -> str:
@@ -86,6 +104,15 @@ async def fingerprint(db: AsyncSession, cw: CanaryWorld) -> dict[str, Any]:
         KnowledgeFindingDismissal,
         Passage,
         PassageRevision,
+        PassageRevisionOriginal,
+        PassageRedaction,
+        MeetingSeriesParticipant,
+        MeetingSeriesSpeaker,
+        MeetingSeriesTopic,
+        Notification,
+        ConceptMention,
+        DecisionLink,
+        DecisionDecider,
     ):
         table = model.__table__
         order = list(table.primary_key.columns)
@@ -472,6 +499,7 @@ WRITES: tuple[WriteCase, ...] = (
         hidden=(200,),
         visible=True,
         note="the decision is visible; its source is not",
+        twin=False,
     ),
     WriteCase("excerpt.create", "POST", "/api/v1/projects/{}/meetings/{}/excerpts/", _excerpt_create),
     WriteCase("excerpt.update", "PATCH", "/api/v1/projects/{}/meetings/{}/excerpts/{}/", _excerpt_patch),
@@ -505,6 +533,7 @@ WRITES: tuple[WriteCase, ...] = (
         hidden=(200, 201, 404, 409, 422),
         writes=False,
         note="the occurrence is the restricted meeting: its answer must not carry it",
+        twin=False,
     ),
     WriteCase(
         "meeting.create.outside",
@@ -515,6 +544,7 @@ WRITES: tuple[WriteCase, ...] = (
         hidden=(403,),
         writes=False,
         note="would leave its person outside: 403 on_behalf_of_not_permitted",
+        twin=False,
     ),
     WriteCase(
         "meeting.create.inside",
@@ -524,11 +554,60 @@ WRITES: tuple[WriteCase, ...] = (
         ok=(201,),
         hidden=(201,),
         note="its person stays inside: allowed",
+        twin=False,
     ),
     WriteCase(
         "meeting.delete", "DELETE", "/api/v1/projects/{}/meetings/{}/", _delete_meeting, depends=("meeting.update",)
     ),
 )
+
+
+class MissingTwin:
+    """A client that sends *who*'s requests to a meeting (and its guest and action item) that does not exist.
+
+    Every request of *who* has the restricted meeting's number (and the media meeting's), the guest's id and the
+    action item's id, in the path and in the refs of a JSON body, replaced by :data:`MISSING`; every other request (the
+    author's reads that prepare a case) goes out unchanged. :meth:`normalise` makes the two answers comparable.
+    """
+
+    def __init__(self, client: AsyncClient, cw: CanaryWorld, who: str) -> None:
+        self.client, self.key = client, f"Bearer {cw.world.keys[who]}"
+        key = re.escape(cw.key)
+        meetings = (cw.number, cw.media_number)
+        #: Each real form (a pattern ending on a number) and the missing form it becomes.
+        self.pairs = (
+            *((rf"/meetings/{n}/", f"/meetings/{MISSING}/") for n in meetings),
+            *((rf"meeting:{key}/{n}(?![0-9])", f"meeting:{cw.key}/{MISSING}") for n in meetings),
+            (rf"/external-participants/{cw.guest_id}/", f"/external-participants/{MISSING}/"),
+            (rf"action_item:{key}/{cw.action_item_id}(?![0-9])", f"action_item:{cw.key}/{MISSING}"),
+        )
+        #: Ids that an error message may name bare (a guest, an action item); meeting numbers only in the forms
+        #: above, since small numbers are everywhere in a body.
+        self.ids = (cw.guest_id, cw.action_item_id, MISSING)
+
+    def _swap(self, text: str) -> str:
+        for real, missing in self.pairs:
+            text = re.sub(real, missing, text)
+        return text
+
+    async def request(self, method: str, url: str, **kwargs: Any) -> Response:
+        if (kwargs.get("headers") or {}).get("Authorization") == self.key:
+            url = self._swap(url)
+            if "json" in kwargs:
+                kwargs["json"] = json.loads(self._swap(json.dumps(kwargs["json"])))
+        return await self.client.request(method, url, **kwargs)
+
+    def normalise(self, resp: Response) -> tuple[int, str]:
+        """Status and body in the missing world's terms: the real refs and paths swapped, named ids made neutral."""
+        text = self._swap(resp.text)
+        for number in self.ids:
+            text = re.sub(rf"(?<![0-9]){number}(?![0-9])", "N", text)
+        return resp.status_code, text
+
+
+#: The number, id or ref of a meeting, guest or action item that does not exist.
+MISSING = 999_999
+
 
 #: The order the sweep runs them in: numbered passages shift once one is split, merged or deleted, and the
 #: meeting goes last.

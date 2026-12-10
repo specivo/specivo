@@ -66,6 +66,8 @@ _SST_ISSUE = SearchSourceType.ISSUE.value
 _SST_WIKI_PAGE = SearchSourceType.WIKI_PAGE.value
 _SST_JOURNAL = SearchSourceType.JOURNAL.value
 _SST_ATTACHMENT = SearchSourceType.ATTACHMENT.value
+#: The attachment containers an administrator's search reaches (an allow-list: never a meeting's recording).
+_ADMIN_ATTACHMENT_CONTAINERS = "'Issue', 'Journal', 'WikiPage'"
 
 logger = logging.getLogger(__name__)
 
@@ -593,12 +595,18 @@ class SearchService:
         alias the LEFT JOINed container rows. The anonymous user never sees
         attachments. An attachment on a wiki page in the trash, or in a project
         whose wiki module is off, is hidden from everyone, administrators
-        included, like the page itself.
+        included, like the page itself. Administrators get the attachments of
+        issues, comments and pages only: a meeting's recording is never a hit
+        (its file is served by the meeting alone, to its readers), and a
+        container type added later stays out until it is listed here.
         """
         if acts_as_admin(user):
             wiki_visible = self._wiki_visible_sql(user, f"{wiki}.project_id")
             live_wiki_page = f"({wiki_page}.deleted_at IS NULL AND {wiki_visible})"
-            return f"AND ({attachment}.container_type <> 'WikiPage' OR {live_wiki_page})"
+            return (
+                f"AND {attachment}.container_type IN ({_ADMIN_ATTACHMENT_CONTAINERS})"
+                f" AND ({attachment}.container_type <> 'WikiPage' OR {live_wiki_page})"
+            )
         if user.is_anonymous:
             return "AND 1=0"
 

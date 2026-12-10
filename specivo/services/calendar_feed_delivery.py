@@ -14,7 +14,10 @@
    one feed, checked after the lookup (the bucket is the feed's id). Both are
    skipped when rate limiting is off for the instance.
 3. The body: from the feed's 60-second cache, or built
-   (:func:`specivo.services.ics_service.build_feed`) as the owner now. The
+   (:func:`specivo.services.ics_service.build_feed`) as the owner now; a
+   service account's as the account working for its person
+   (``acting_principal.as_account``), as its API key would read: the
+   :data:`NOT_FOUND` answer once that person is not active. The
    cache key is the feed's id and its token hash, so a rotated URL never
    reads the old body, and it is read only after the token resolved.
 4. **304** when ``If-None-Match`` names the body's ``ETag``. The ETag is an
@@ -47,6 +50,8 @@ from specivo.core.config import get_settings
 from specivo.core.rate_limit import RateLimiter
 from specivo.models.calendar_feed import CalendarFeed
 from specivo.models.project import Project
+from specivo.models.user import User
+from specivo.services import acting_principal
 from specivo.services.calendar_feed_service import (
     CalendarFeedService,
     feeds_enabled,
@@ -168,15 +173,9 @@ async def deliver(
         return _too_many(retry_after)
     body = await _cached(feed)
     if body is None:
-        project_key = await _project_key(session, feed)
-        body = await build_feed(
-            session,
-            owner,
-            _service.scope_of(feed, project_key),
-            FeedOptions.from_stored(feed.options),
-            name=feed.name,
-            now=now,
-        )
+        body = await _built(session, feed, owner, now)
+        if body is None:
+            return NOT_FOUND
         await _store(feed, body)
     await _service.touch(session, feed, now)
     etag = etag_for(feed, body)
@@ -184,6 +183,30 @@ async def deliver(
     if _matches(if_none_match, etag):
         return FeedAnswer(304, b"", headers)
     return FeedAnswer(200, body, {**headers, "Content-Type": MEDIA_TYPE})
+
+
+async def _built(session: AsyncSession, feed: CalendarFeed, owner: User, now: datetime | None) -> bytes | None:
+    """The feed's body built as its owner now; None for an agent whose person is gone or not active.
+
+    A service account's feed reads for the person it works for, as every key of it does (rule 5 of the meetings
+    read rule): it never shows what that person could not open, and nothing once that person is not active
+    (its key gets 403 ``on_behalf_of_inactive`` then).
+    """
+    project_key = await _project_key(session, feed)
+    with acting_principal.as_account(owner) as principal:
+        if principal is not None:
+            try:
+                await acting_principal.require_active_person(session, owner, principal)
+            except acting_principal.OnBehalfOfError:
+                return None
+        return await build_feed(
+            session,
+            owner,
+            _service.scope_of(feed, project_key),
+            FeedOptions.from_stored(feed.options),
+            name=feed.name,
+            now=now,
+        )
 
 
 async def _project_key(session: AsyncSession, feed: CalendarFeed) -> str | None:

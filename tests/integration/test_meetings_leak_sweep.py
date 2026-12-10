@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.integration.leak_harness import Surface, check, report
 from tests.integration.leak_surfaces import SURFACES
@@ -27,20 +26,12 @@ from tests.integration.leak_world import (
     REDACTED,
     CanaryWorld,
     LeakSource,
-    rules,  # noqa: F401
-    upload_dir,  # noqa: F401
 )
-from tests.integration.passage_link_helpers import RuleRuns
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 #: Sources registered with the sweep: a new source of restricted content adds itself here.
 SOURCES: tuple[LeakSource, ...] = (MEETINGS_SOURCE,)
-
-
-@pytest.fixture
-async def canary(client: AsyncClient, db_session: AsyncSession, rules: RuleRuns, upload_dir) -> CanaryWorld:  # noqa: F811
-    return await MEETINGS_SOURCE.build(client, db_session, rules)
 
 
 #: Surfaces per test. A test that sends well over 800 requests on the rolled-back connection ends in a

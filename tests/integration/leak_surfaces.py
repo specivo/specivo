@@ -126,8 +126,8 @@ SURFACES: tuple[Surface, ...] = (
         hidden_count=0,
     ),
     # --- series ---
-    Surface("series.list", "api", S + "/", shows=("lit:Platform sync",)),
-    Surface("series.detail", "api", S + "/{series}/", shows=("lit:Platform sync",)),
+    Surface("series.list", "api", S + "/", shows=("lit:Platform sync",), like_without=True),
+    Surface("series.detail", "api", S + "/{series}/", shows=("lit:Platform sync",), like_without=True),
     Surface(
         "series.agenda",
         "api",
@@ -136,6 +136,7 @@ SURFACES: tuple[Surface, ...] = (
         shows=("action",),
         count="action_items",
         hidden_count=0,
+        like_without=True,
     ),
     Surface(
         "series.occurrences",
@@ -143,6 +144,9 @@ SURFACES: tuple[Surface, ...] = (
         S + "/{series}/occurrences/",
         params={"from": "2026-11-29T00:00:00Z", "to": "2026-12-02T00:00:00Z"},
         shows=('lit:"materialised":true', "ref"),
+        like_without=True,
+        flip=True,
+        note="a restricted occurrence is listed to a non-reader as one no meeting holds",
     ),
     # --- meeting pages ---
     Surface("web.meetings.list", "web", "/projects/{key}/meetings/", shows=("title",)),
@@ -231,6 +235,7 @@ SURFACES: tuple[Surface, ...] = (
         "api",
         "/api/v1/projects/{key}/links/stats/",
         soft_readers=("participant", "author", "agent_T", "autonomous", "agent_admin"),
+        like_without=True,
         note="needs manage_project; the hidden manager holds it",
     ),
     Surface("links.wiki", "api", "/api/v1/projects/{key}/wiki/{wiki}/links/", shows=("title",)),
@@ -273,6 +278,7 @@ SURFACES: tuple[Surface, ...] = (
         "/api/v1/projects/{key}/glossary/match-count/",
         params={"term": "SSO"},
         soft_readers=("participant", "agent_T", "autonomous", "agent_admin"),
+        like_without=True,
     ),
     Surface(
         "web.glossary.match_count",
@@ -280,6 +286,7 @@ SURFACES: tuple[Surface, ...] = (
         "/projects/{key}/glossary/match-count/",
         params={"term": "SSO"},
         soft_readers=("participant",),
+        like_without=True,
     ),
     Surface("web.glossary.list", "web", "/projects/{key}/glossary/", shows=("lit:Single sign-on",)),
     Surface(
@@ -385,8 +392,19 @@ SURFACES: tuple[Surface, ...] = (
         count="unread_count",
         hidden_count=0,
         skip_readers=("author",),
+        like_without=True,
+        flip=True,
     ),
-    Surface("notifications.counts", "api", "/api/v1/notifications/counts/"),
+    Surface(
+        "notifications.counts",
+        "api",
+        "/api/v1/notifications/counts/",
+        count="by_kind.meeting",
+        hidden_count=0,
+        like_without=True,
+        flip=True,
+        skip_readers=("author",),
+    ),
     Surface("web.notifications", "web", "/my/notifications/", shows=("title",), skip_readers=("author",)),
     Surface(
         "web.notifications.list", "web", "/partials/notifications/list/", shows=("title",), skip_readers=("author",)
@@ -400,6 +418,7 @@ SURFACES: tuple[Surface, ...] = (
         "/api/v1/notifications/{notification}/",
         shows=("title",),
         skip_readers=("author",),
+        like_without=True,
         note="a reader asks for the row about the meeting that is its own",
     ),
     # --- people ---

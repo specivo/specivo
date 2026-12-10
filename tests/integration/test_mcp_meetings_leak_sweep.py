@@ -16,26 +16,21 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
-from httpx import AsyncClient
 from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp import server
+from specivo.mcp.auth import mcp_raw_key_var
 from tests.integration.leak_harness import wanted
-from tests.integration.leak_mcp import MCP_READS, MCP_WRITES, McpRead, McpWrite
+from tests.integration.leak_mcp import MCP_READS, MCP_RESOURCES, MCP_WRITES, McpRead, McpResource, McpWrite
 from tests.integration.leak_world import (
-    MEETINGS_SOURCE,
     READERS,
     REDACTED,
     CanaryWorld,
     Reader,
-    rules,  # noqa: F401
-    upload_dir,  # noqa: F401
 )
 from tests.integration.leak_writes import fingerprint
 from tests.integration.mcp_meeting_world import call, use_test_session  # noqa: F401
-from tests.integration.meeting_world import forget_audit_throttle
-from tests.integration.passage_link_helpers import RuleRuns
 
 pytestmark = [
     pytest.mark.integration,
@@ -45,18 +40,12 @@ pytestmark = [
 ]
 
 #: Readers that can call a tool: they hold an API key (anonymous visitors have none).
-KEYED = tuple(r for r in READERS if r.who is not None)
+KEYED = tuple(r for r in READERS if r.who is not None and r.api)
 ToolFn = Callable[..., Awaitable[str]]
 
 
 def tool(name: str) -> ToolFn:
     return server.mcp._tool_manager.get_tool(name).fn  # type: ignore[no-any-return]
-
-
-@pytest.fixture
-async def canary(client: AsyncClient, db_session: AsyncSession, rules: RuleRuns, upload_dir) -> CanaryWorld:  # noqa: F811
-    await forget_audit_throttle()
-    return await MEETINGS_SOURCE.build(client, db_session, rules)
 
 
 async def _answer(
@@ -89,7 +78,7 @@ async def _read_problems(cw: CanaryWorld, entry: McpRead, db: AsyncSession) -> l
     forbidden = (*(f for f in cw.forbidden if not (entry.echoes_ref and f == cw.meeting_ref)), REDACTED)
     gone = dataclasses.replace(cw, number=MISSING_NUMBER)
     for reader in KEYED:
-        if reader.name in entry.skip_readers:
+        if reader.named(entry.skip_readers):
             continue
         text, failed = await _answer(cw, db, reader, fn, entry.args(cw))
         where = f"[{entry.id}] {reader.name}"
@@ -121,6 +110,36 @@ async def test_no_mcp_read_tool_leaks_the_restricted_meeting(db_session: AsyncSe
     for entry in MCP_READS:
         problems += await _read_problems(canary, entry, db_session)
     assert not problems, f"{len(problems)} problems:\n" + "\n".join(problems)
+
+
+async def _read_resource(cw: CanaryWorld, who: str, entry: McpResource) -> str:
+    """What *who* reads from a resource, a template or a prompt (as the text of every part)."""
+    token = mcp_raw_key_var.set(cw.world.keys[who])
+    try:
+        if entry.kind == "prompt":
+            result = await server.mcp.get_prompt(entry.id, entry.arguments)
+            return str(result)
+        parts = await server.mcp.read_resource(entry.uri)
+        return "".join(str(part.content) for part in parts)  # type: ignore[union-attr]
+    finally:
+        mcp_raw_key_var.reset(token)
+
+
+async def test_no_mcp_resource_or_prompt_leaks_the_restricted_meeting(canary: CanaryWorld) -> None:
+    """Every resource, template and prompt, read as every reader with a key.
+
+    Today they are static docs, so this guards the registry (``test_leak_registry``) more than it finds a leak:
+    a resource that reads project data later is swept from its first day.
+    """
+    problems: list[str] = []
+    for entry in MCP_RESOURCES:
+        for reader in KEYED:
+            text = await _read_resource(canary, reader.who or "", entry)
+            where = f"[{entry.id}] {reader.name}"
+            problems += [f"{where}: {s!r} in the answer" for s in (*canary.forbidden, REDACTED) if s in text]
+            if entry.shows not in text:
+                problems.append(f"{where}: {entry.shows!r} missing (positive control)")
+    assert not problems, "\n".join(problems)
 
 
 async def test_a_meetings_list_over_mcp_counts_two_fewer_for_a_reader_who_may_not_open_them(

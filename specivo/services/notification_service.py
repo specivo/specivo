@@ -10,8 +10,8 @@ ids, the 404 for a row that is not the caller's, the ``PATCH`` semantics of
 ``read`` and ``done``, and rendering the rows for the reader.
 
 Every read and write stays inside ``reader_inbox_clause``: the user's own
-rows, narrowed to the authenticating API key's project limit and, for an agent
-acting for a person, to the meetings that person may open too.
+rows, narrowed to the authenticating API key's project limit and to the meetings
+the reader may open now (for an agent acting for a person, that person too).
 """
 
 from __future__ import annotations
