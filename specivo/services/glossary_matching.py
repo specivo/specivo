@@ -24,6 +24,13 @@ changed, and keep their ids.
 Rows are written by id with Core statements that skip a row rejected since
 it was read, so a rejection made meanwhile is never undone.
 
+Matching holds the project's glossary lock (``concept_store.lock_project``)
+from before it reads the terms until its transaction ends, taken before any
+mention is written (only the ids of the projects to lock are read first), as
+extraction and the glossary writes (merge included) take it: a merge cannot delete a concept between the read of the
+terms and the insert of its mention. Several projects are locked lowest id
+first.
+
 The compiled term set is cached per project in each process, keyed by a
 digest of the project's active terms (:func:`terms_fingerprint`), so a
 glossary change made in another process is seen at the next read.
@@ -44,6 +51,7 @@ from specivo.models.concept import SOURCE_PASSAGE, ConceptMention, ConceptTerm, 
 from specivo.models.issue import Issue
 from specivo.models.provenance import ORIGIN_RULE
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
+from specivo.services.concept_store import lock_project
 from specivo.services.glossary_matcher import (
     MATCHER_VERSION,
     CompiledTerms,
@@ -113,6 +121,12 @@ async def compiled_terms(session: AsyncSession, project_id: int) -> CompiledTerm
     while len(_cache) > _CACHE_SIZE:
         _cache.popitem(last=False)
     return compiled
+
+
+async def lock_projects(session: AsyncSession, project_ids: Iterable[int]) -> None:
+    """Take the glossary lock of each of *project_ids*, lowest id first, until the transaction ends."""
+    for project_id in sorted(set(project_ids)):
+        await lock_project(session, project_id)
 
 
 def invalidate(project_id: int) -> None:
@@ -317,11 +331,12 @@ async def match_sources(session: AsyncSession, project_id: int, sources: Sequenc
     """Match *sources* against the curated terms of *project_id* and store the rule mentions.
 
     A source that is not a live issue or page of the project now loses the
-    project's rule mentions. Flushes; the caller commits.
+    project's rule mentions. Takes the project's glossary lock first. Flushes; the caller commits.
     """
     items = list(dict.fromkeys((str(t), int(i)) for t, i in sources if t in ("issue", "wiki_page")))
     if not items:
         return MatchSummary()
+    await lock_project(session, project_id)
     compiled = await compiled_terms(session, project_id)
     existing = await _project_mentions(session, project_id, items)
     if compiled.empty and not any(row.origin == ORIGIN_RULE for row in existing):
@@ -354,7 +369,10 @@ async def reconcile(
 
 
 async def forget_departed(session: AsyncSession, items: Sequence[Item]) -> int:
-    """Delete the rule mentions of *items* by concepts of a project the item is no longer a live part of."""
+    """Delete the rule mentions of *items* by concepts of a project the item is no longer a live part of.
+
+    The caller holds the glossary lock of those projects (:func:`mentioning_projects`).
+    """
     deleted = 0
     for source_type in ("issue", "wiki_page"):
         ids = [i for t, i in items if t == source_type]
@@ -383,6 +401,23 @@ async def forget_departed(session: AsyncSession, items: Sequence[Item]) -> int:
     return deleted
 
 
+async def mentioning_projects(session: AsyncSession, items: Sequence[Item]) -> set[int]:
+    """The projects whose concepts have a rule mention in one of *items* (whose lock :func:`forget_departed` needs)."""
+    out: set[int] = set()
+    for source_type in ("issue", "wiki_page"):
+        ids = [i for t, i in items if t == source_type]
+        if ids:
+            out.update(
+                await session.scalars(
+                    select(EntityConcept.project_id)
+                    .join(ConceptMention, ConceptMention.concept_id == EntityConcept.id)
+                    .where(_source_column(source_type).in_(ids), ConceptMention.origin == ORIGIN_RULE)
+                    .distinct()
+                )
+            )
+    return out
+
+
 async def _projects_of(session: AsyncSession, items: Sequence[Item]) -> dict[int, list[Item]]:
     """The live items among *items*, by the project they are in now."""
     out: dict[int, list[Item]] = {}
@@ -406,20 +441,27 @@ async def _projects_of(session: AsyncSession, items: Sequence[Item]) -> dict[int
 async def match_items(session: AsyncSession, items: Iterable[Item]) -> MatchSummary:
     """Match issues and wiki pages of any projects (the link rebuild's sources), each against its project's terms.
 
-    Other kinds of items are ignored. Flushes; the caller commits.
+    Other kinds of items are ignored. Takes the glossary lock of every project concerned first (where the items
+    are, and whose concepts they are mentioned by), lowest id first. Flushes; the caller commits.
     """
     wanted = list(dict.fromkeys((str(t), int(i)) for t, i in items if t in ("issue", "wiki_page")))
     summary = MatchSummary()
     if not wanted:
         return summary
+    by_project = await _projects_of(session, wanted)
+    await lock_projects(session, {*by_project, *(await mentioning_projects(session, wanted))})
     summary.deleted += await forget_departed(session, wanted)
-    for project_id, project_items in sorted((await _projects_of(session, wanted)).items()):
+    for project_id, project_items in sorted(by_project.items()):
         summary.add(await match_sources(session, project_id, project_items))
     return summary
 
 
 async def purge_inactive(session: AsyncSession, project_id: int) -> int:
-    """Delete the rule mentions (not rejected) of the project's archived or extracted concepts."""
+    """Delete the rule mentions (not rejected) of the project's archived or extracted concepts.
+
+    Takes the project's glossary lock first.
+    """
+    await lock_project(session, project_id)
     inactive = select(EntityConcept.id).where(EntityConcept.project_id == project_id, ~_active())
     result = await session.execute(
         delete(ConceptMention)
