@@ -9,6 +9,9 @@ from each page file without duplicating assertion logic.
 
 from __future__ import annotations
 
+import os
+import subprocess
+import textwrap
 from dataclasses import dataclass, field
 
 from playwright.sync_api import Page, expect
@@ -103,3 +106,33 @@ def assert_project_sidebar(page: Page, project_key: str) -> None:
     expect(sidebar.locator(f"a[href='{base}/time-entries/']")).to_be_visible()
     expect(sidebar.locator(f"a[href='{base}/sprints/']")).to_be_visible()
     expect(sidebar.locator(f"a[href='{base}/settings/']")).to_be_visible()
+
+
+def rematch_project(project_id: int) -> None:
+    """Match the project's issues and pages against its glossary, as the Celery task does."""
+    script = textwrap.dedent(
+        f"""
+        import asyncio
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+        from specivo.core.config import get_settings
+        from specivo.services.glossary_rematch import rematch_project
+
+        async def main():
+            engine = create_async_engine(get_settings().database_url)
+            try:
+                async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+                    await rematch_project(session, {int(project_id)})
+            finally:
+                await engine.dispose()
+
+        asyncio.run(main())
+        """
+    )
+    result = subprocess.run(
+        ["uv", "run", "python", "-c", script],
+        env={**os.environ},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

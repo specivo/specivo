@@ -1863,8 +1863,11 @@ class IssueService:
         *,
         project_keys: Collection[str] | None = None,
         offset: int = 0,
+        module_gate: bool = False,
     ) -> list[dict]:
         """Search issues by key or subject for autocomplete.
+
+        With *module_gate* only issues of projects with issue tracking on are offered (the link pickers).
 
         Returns only issues *user* may see, filtered by ``visible_issues_clause``
         so autocomplete never exposes more than issue listing does.
@@ -1909,9 +1912,14 @@ class IssueService:
         if project_keys is not None:
             stmt = stmt.where(Issue.project_key.in_(sorted(project_keys)))
 
-        visibility = await self.visible_issues_clause(session, user)
-        if visibility is not None:
-            stmt = stmt.where(visibility)
+        if module_gate:
+            from specivo.services.issue_module_clause import module_visible_issues_clause
+
+            stmt = stmt.where(await module_visible_issues_clause(session, user))
+        else:
+            visibility = await self.visible_issues_clause(session, user)
+            if visibility is not None:
+                stmt = stmt.where(visibility)
 
         rows = (await session.execute(stmt)).all()
         return [

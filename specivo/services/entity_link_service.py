@@ -776,9 +776,9 @@ class EntityLinkService:
         only text links and relations made inside it count, and only items
         that existed at its ``as_of``.
         """
-        from specivo.services.issue_service import IssueService
+        from specivo.services.issue_module_clause import module_visible_issues_clause
 
-        visible = await IssueService().visible_issues_clause(session, reader.user)
+        visible = await module_visible_issues_clause(session, reader.user)
         issue_query = select(Issue.id).where(Issue.project_id == project_id, window.created_clause(Issue.created_at))
         if visible is not None:
             issue_query = issue_query.where(visible)
@@ -1501,18 +1501,19 @@ class _Reader:
         project_id = edge.broken_project_id
         if edge.broken_target_type == TARGET_WIKI_PAGE:
             return project_id in self._wiki_projects
+        if edge.broken_target_type == TARGET_ISSUE and project_id is not None:
+            # The issue tracking module binds administrators too (``_load_broken_scopes``).
+            return project_id in self._issue_projects
         if is_global_admin(self.user):
             return True
         if project_id is None:
             return False
-        if edge.broken_target_type == TARGET_ISSUE:
-            return project_id in self._issue_projects
         return project_id in self._issue_projects or project_id in self._wiki_projects
 
     async def _load_broken_scopes(self, project_ids: set[int | None]) -> None:
         """Record in which of *project_ids* the reader may view issues, and read the wiki (module on).
 
-        A global admin needs only the wiki answer: the wiki module binds admins too.
+        The modules bind global admins too.
         """
         from specivo.services.permission_service import Permission, projects_granting
 
@@ -1520,8 +1521,9 @@ class _Reader:
         if not wanted:
             return
         projects = list((await self.session.execute(select(Project).where(Project.id.in_(wanted)))).scalars())
-        if not is_global_admin(self.user):
-            self._issue_projects |= await projects_granting(self.session, self.user, projects, Permission.VIEW_ISSUES)
+        self._issue_projects |= await projects_granting(
+            self.session, self.user, projects, Permission.VIEW_ISSUES, module=True
+        )
         self._wiki_projects |= await projects_granting(
             self.session, self.user, projects, Permission.VIEW_WIKI, module=True
         )

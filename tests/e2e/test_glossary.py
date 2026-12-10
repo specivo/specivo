@@ -16,8 +16,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import subprocess
-import textwrap
 from concurrent.futures import ThreadPoolExecutor
 
 import asyncpg
@@ -27,6 +25,7 @@ from playwright.sync_api import Page, expect
 
 from specivo.testing.e2e_base import create_issue, create_project
 from tests.e2e.e2e_helpers import ConsoleErrorTracker
+from tests.e2e.e2e_helpers import rematch_project as _rematch
 from tests.e2e.pages.glossary_page import ConceptPage, GlossaryList, NewConceptForm
 
 pytestmark = [pytest.mark.e2e]
@@ -45,36 +44,6 @@ def _db_value(sql: str, *args: object) -> object:
     # pytest-playwright runs an event loop of its own; use a fresh one elsewhere.
     with ThreadPoolExecutor(max_workers=1) as pool:
         return pool.submit(asyncio.run, _run()).result()
-
-
-def _rematch(project_id: int) -> None:
-    """Match the project's issues and pages against its glossary, as the Celery task does."""
-    script = textwrap.dedent(
-        f"""
-        import asyncio
-        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-        from specivo.core.config import get_settings
-        from specivo.services.glossary_rematch import rematch_project
-
-        async def main():
-            engine = create_async_engine(get_settings().database_url)
-            try:
-                async with async_sessionmaker(engine, expire_on_commit=False)() as session:
-                    await rematch_project(session, {int(project_id)})
-            finally:
-                await engine.dispose()
-
-        asyncio.run(main())
-        """
-    )
-    result = subprocess.run(
-        ["uv", "run", "python", "-c", script],
-        env={**os.environ},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
 
 
 @pytest.fixture

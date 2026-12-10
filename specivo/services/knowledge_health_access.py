@@ -10,7 +10,7 @@ Within the report every finding is filtered for the reader, in SQL:
   reader may see it where it is: ``view_issues`` with issue tracking on in its
   project (:attr:`ReaderAccess.issue_projects`), and the issue visibility of
   their roles, private issues and the key's project limit included
-  (:attr:`ReaderAccess.issue_clause`, ``IssueService.visible_issues_clause``);
+  (:attr:`ReaderAccess.issue_clause`, ``module_visible_issues_clause``);
 - a **wiki page** only with ``view_wiki`` and the wiki module on in the project
   (:attr:`ReaderAccess.wiki`), and never one in the trash;
 - a **decision** with the decision log's read rule (``view_issues`` or
@@ -57,7 +57,7 @@ class ReaderAccess:
     issue_projects: frozenset[int]
     #: The projects whose wiki the reader may read (module on).
     wiki_projects: frozenset[int]
-    #: ``IssueService.visible_issues_clause``: None for an administrator without a key limit.
+    #: ``module_visible_issues_clause``: ``IssueService.visible_issues_clause`` and issue tracking on.
     issue_clause: ColumnElement[bool] | None
     #: ``meeting_visibility.visible_meetings_clause``: the meetings (``Meeting``) the reader may open.
     meeting_clause: ColumnElement[bool]
@@ -81,7 +81,7 @@ class ReaderAccess:
 
 async def reader_access(session: AsyncSession, reader: User, project: Project) -> ReaderAccess:
     """Work out :class:`ReaderAccess` for *reader* in *project* (a few membership queries, cached per session)."""
-    from specivo.services.issue_service import IssueService
+    from specivo.services.issue_module_clause import module_visible_issues_clause
     from specivo.services.meeting_visibility import visible_meetings_clause
 
     candidates = await decision_access.candidate_projects(session, reader)
@@ -98,6 +98,6 @@ async def reader_access(session: AsyncSession, reader: User, project: Project) -
         private_notes=private_notes,
         issue_projects=frozenset(issue_projects),
         wiki_projects=frozenset(wiki_projects),
-        issue_clause=await IssueService().visible_issues_clause(session, reader),
+        issue_clause=await module_visible_issues_clause(session, reader),
         meeting_clause=await visible_meetings_clause(session, reader),
     )

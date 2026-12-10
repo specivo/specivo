@@ -393,11 +393,11 @@ class HubReader:
     # -- project permissions -------------------------------------------------
 
     async def issue_clause(self) -> ColumnElement[bool] | None:
-        """The reader's issue visibility predicate (None: every issue), computed once."""
+        """The reader's issue visibility predicate (roles, private issues, issue tracking on), computed once."""
         if not self._clause_loaded:
-            from specivo.services.issue_service import IssueService
+            from specivo.services.issue_module_clause import module_visible_issues_clause
 
-            self._clause = await IssueService().visible_issues_clause(self.session, self.user)
+            self._clause = await module_visible_issues_clause(self.session, self.user)
             self._clause_loaded = True
         return self._clause
 
@@ -409,7 +409,7 @@ class HubReader:
 
         projects = list((await self.session.execute(select(Project).where(Project.id.in_(wanted)))).scalars())
         self._projects.update({p.id: p for p in projects})
-        issues = await projects_granting(self.session, self.user, projects, Permission.VIEW_ISSUES)
+        issues = await projects_granting(self.session, self.user, projects, Permission.VIEW_ISSUES, module=True)
         wiki = await projects_granting(self.session, self.user, projects, Permission.VIEW_WIKI, module=True)
         for project_id in wanted:
             self._issue_projects[project_id] = project_id in issues
@@ -791,6 +791,6 @@ async def _resolve_user(session: AsyncSession, user: User, login: str) -> NodeKe
             )
         ).scalars()
     )
-    if not await projects_granting(session, user, projects, Permission.VIEW_ISSUES):
+    if not await projects_granting(session, user, projects, Permission.VIEW_ISSUES, module=True):
         raise not_found
     return (NODE_USER, target_id)
