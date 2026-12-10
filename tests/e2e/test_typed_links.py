@@ -13,7 +13,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from specivo.testing.e2e_base import create_issue, create_project
-from tests.e2e.e2e_helpers import ConsoleErrorTracker
+from tests.e2e.e2e_helpers import ConsoleErrorTracker, open_relations_tab, settle_after
 
 pytestmark = [pytest.mark.e2e]
 
@@ -34,7 +34,7 @@ def test_add_with_the_keyboard_and_remove_from_the_issue(admin_page: Page, linke
     admin_page.goto(f"/projects/{key}/wiki/{linked_items['slug']}/")
     summary = admin_page.locator(".sp-linked-from-summary", has_text="Linked from")
     summary.focus()
-    admin_page.keyboard.press("Enter")
+    settle_after(admin_page, "wiki-backlinks", lambda: admin_page.keyboard.press("Enter"))
     block = admin_page.locator("#wiki-backlinks")
     form = block.get_by_test_id("typed-link-form")
     expect(form).to_be_visible()
@@ -62,9 +62,7 @@ def test_add_with_the_keyboard_and_remove_from_the_issue(admin_page: Page, linke
     expect(block).to_contain_text("Linked.")
     assert admin_page.evaluate("window.__noReload") is True
 
-    admin_page.goto(f"/issue/{issue['key']}/")
-    admin_page.locator(".activity-tab", has_text="Relations").click()
-    mentions = admin_page.locator("#issue-mentions")
+    mentions = open_relations_tab(admin_page, issue["key"])
     row = mentions.get_by_test_id("typed-link-row")
     expect(row).to_contain_text("Refund flow")
     row.get_by_test_id("typed-link-remove").focus()
