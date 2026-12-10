@@ -776,9 +776,9 @@ class EntityLinkService:
         only text links and relations made inside it count, and only items
         that existed at its ``as_of``.
         """
-        from specivo.services.issue_service import IssueService
+        from specivo.services.issue_module_clause import module_visible_issues_clause
 
-        visible = await IssueService().visible_issues_clause(session, reader.user)
+        visible = await module_visible_issues_clause(session, reader.user)
         issue_query = select(Issue.id).where(Issue.project_id == project_id, window.created_clause(Issue.created_at))
         if visible is not None:
             issue_query = issue_query.where(visible)
@@ -1521,7 +1521,9 @@ class _Reader:
             return
         projects = list((await self.session.execute(select(Project).where(Project.id.in_(wanted)))).scalars())
         if not is_global_admin(self.user):
-            self._issue_projects |= await projects_granting(self.session, self.user, projects, Permission.VIEW_ISSUES)
+            self._issue_projects |= await projects_granting(
+                self.session, self.user, projects, Permission.VIEW_ISSUES, module=True
+            )
         self._wiki_projects |= await projects_granting(
             self.session, self.user, projects, Permission.VIEW_WIKI, module=True
         )

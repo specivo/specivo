@@ -226,21 +226,19 @@ class IssueType(ItemType):
     @override
     async def resolve(self, session: AsyncSession, user: User, ref: str, parsed: Any) -> NodeKey:
         from specivo.services.issue_service import IssueService
-        from specivo.services.permission_service import Permission, check_permission
+        from specivo.services.permission_service import Permission, check_module_permission
 
         issue = await IssueService().get_by_display_key(session, parsed.upper(), user=user)
-        if not await check_permission(user, issue.project_id, Permission.VIEW_ISSUES, session):
+        if not await check_module_permission(session, user, issue.project_id, Permission.VIEW_ISSUES):
             raise NotFoundError(f"Issue {parsed!r} not found")
         return (ISSUE, issue.id)
 
     @override
     async def load_visible(self, reader: VisibilityReader, ids: set[Any]) -> set[Any]:
-        from specivo.services.issue_service import IssueService
+        from specivo.services.issue_module_clause import module_visible_issues_clause
 
         stmt = select(Issue.id).where(Issue.id.in_(ids))
-        clause = await IssueService().visible_issues_clause(reader.session, reader.user)
-        if clause is not None:
-            stmt = stmt.where(clause)
+        stmt = stmt.where(await module_visible_issues_clause(reader.session, reader.user))
         return set((await reader.session.execute(stmt)).scalars().all())
 
     @override
