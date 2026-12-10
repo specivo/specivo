@@ -44,6 +44,20 @@ fail() {
     exit 1
 }
 
+# nginx serves /health/ only to internal addresses, so ask it from inside the nginx
+# container (on Docker Desktop host requests do not come from one), and check that
+# the published port answers too.
+healthy() {
+    for _ in $(seq 1 20); do
+        if docker compose exec -T nginx wget -qO- http://127.0.0.1/health/ >/dev/null 2>&1 &&
+            curl --fail --silent --show-error -o /dev/null "http://localhost:$PORT/"; then
+            return 0
+        fi
+        sleep 3
+    done
+    return 1
+}
+
 cleanup() {
     rc=$?
     if [ "$rc" != 0 ]; then
@@ -138,6 +152,7 @@ SPECIVO_PROXY_IP_RANGE=$NET.4/30
 SPECIVO_NGINX_IP=$NET.2
 SECRET_KEY=$(openssl rand -hex 32)
 VALKEY_PASSWORD=$(openssl rand -hex 24)
+MEDIA_VALKEY_PASSWORD=$(openssl rand -hex 24)
 DATABASE_URL=postgresql://specivo_app:$APP_PW@extdb:5432/specivo?sslmode=verify-full
 PGSSLROOTCERT=/run/specivo/db-ca.crt
 EOF
@@ -178,7 +193,7 @@ fi
 docker compose logs api >api.log 2>&1
 grep -q "Database check passed" api.log || fail "the api log does not show the database check passing"
 grep -q "(role specivo_app)" api.log || fail "the database check did not run as specivo_app"
-curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors "http://localhost:$PORT/health/" >/dev/null
+healthy || fail "Specivo did not answer /health/ (inside nginx) and / (published port)"
 
 say "The role is not a superuser, and owns the extensions the migrations created"
 [ "$(as_superuser "SELECT rolsuper FROM pg_roles WHERE rolname = 'specivo_app'")" = f ] || fail "specivo_app is a superuser"
