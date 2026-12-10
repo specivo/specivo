@@ -190,11 +190,15 @@ def test_a_forking_tool_that_ignores_sigterm_is_gone_within_the_deadline(tmp_pat
         "spawn; spawn; spawn\necho started"
     )
     forker = script(tmp_path, "forker", body)
+    # Processes that were there before the run are not the run's: once this process is a subreaper,
+    # orphans of other tests in the same worker land here too (a detached `git maintenance` left
+    # behind by `git commit`, as a zombie nobody reaps), and the run keeps them like any other.
+    before = set(media_tools._descendants(os.getpid()))
     started = time.monotonic()
     run = run_media_tool([str(forker)], LIMITS)
     assert time.monotonic() - started < media_tools.LEFTOVER_DEADLINE_SECONDS + 2
     assert run.stdout == b"started\n"
-    assert [key for key in media_tools._descendants(os.getpid())] == []
+    assert [key for key in media_tools._descendants(os.getpid()) if key not in before] == []
     time.sleep(4)
     assert not marker.exists()
 
