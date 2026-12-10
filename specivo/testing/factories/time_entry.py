@@ -8,6 +8,7 @@ from decimal import Decimal
 import factory
 
 from specivo.models.time_entry import ActiveTimer, TimeEntry, TimeEntryActivity
+from specivo.testing.factories.worker import WORKER_SUFFIX
 
 
 class TimeEntryActivityFactory(factory.Factory):
@@ -16,7 +17,7 @@ class TimeEntryActivityFactory(factory.Factory):
     class Meta:
         model = TimeEntryActivity
 
-    name = factory.Sequence(lambda n: f"Activity {n}")
+    name = factory.Sequence(lambda n: f"Activity {n}{WORKER_SUFFIX}")
     position = factory.Sequence(lambda n: n + 1)
     is_default = False
     active = True

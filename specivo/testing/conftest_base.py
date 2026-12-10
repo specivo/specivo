@@ -374,6 +374,24 @@ def _no_agent_session_rebuild_queue():
 
 
 @pytest.fixture(autouse=True)
+def _unhurried_api_audit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the API audit take as long as it needs in a test (autouse where imported).
+
+    The audit middleware writes its rows after the response through ``get_db``,
+    which the client fixtures point at the test's own connection. Its timeouts
+    cancel the statement they interrupt, and on that shared connection the rest
+    of the test then fails with "invalid savepoint transaction" (a real install
+    gives the audit a pooled connection of its own, which is discarded). A busy
+    CI runner can stall a statement for longer than the product's 2 s, so the
+    limits are raised here; no test depends on them.
+    """
+    from specivo.core import api_audit
+
+    monkeypatch.setattr(api_audit, "AUDIT_TIMEOUT_SECONDS", 60)
+    monkeypatch.setattr(api_audit, "WRITE_TIMEOUT_SECONDS", 60)
+
+
+@pytest.fixture(autouse=True)
 def _no_glossary_rematch_queue():
     """Keep glossary rematches off the Celery broker (autouse where imported).
 
