@@ -10,7 +10,8 @@ export function issueAutocomplete(initial) {
             search() {
                 clearTimeout(this.debounceTimer);
                 this.selectedKey = '';
-                if (this.query.length < 1) {
+                // The endpoint refuses a query under two letters (422).
+                if (this.query.trim().length < 2) {
                     this.results = [];
                     this.showResults = false;
                     return;

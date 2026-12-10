@@ -157,16 +157,29 @@ def test_attach_an_issue_on_the_links_tab(admin_page: Page, api_client: httpx.Cl
     )
     assert resp.status_code == 201, resp.text
     issue = create_issue(api_client, project, "Prepare the budget table")
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    asked: list[str] = []
+    admin_page.on("request", lambda r: asked.append(r.url) if "/issues/autocomplete/" in r.url else None)
     page = MeetingPage(admin_page)
     page.open(project, resp.json()["number"])
     page.tab("links").click()
     expect(admin_page.get_by_test_id("meeting-links-empty")).to_be_visible()
+    # Focus with an empty field, then one letter: the picker does not ask the autocomplete (it refuses under two).
+    page.link_target.focus()
+    page.link_target.press_sequentially(issue["key"][0])
+    admin_page.wait_for_timeout(400)
+    assert asked == [], asked
     page.link_target.fill(issue["key"])
+    expect(admin_page.locator("#sp-issue-sp-meeting-link-target-list [role=option]").first).to_contain_text(
+        issue["key"]
+    )
+    assert asked and all("q=" in url for url in asked), asked
     page.link_target.press("Escape")
     page.link_submit.click()
     expect(page.links).to_have_count(1)
     expect(page.links.first).to_contain_text("Prepare the budget table")
     expect(admin_page.get_by_test_id("meeting-tab-links")).to_contain_text("1")
+    tracker.assert_no_errors()
 
 
 # ---------------------------------------------------------------------------
