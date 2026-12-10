@@ -88,7 +88,7 @@ _series_pages = MeetingSeriesPageService()
 
 #: The tabs of a meeting page, in order; the first is the default.
 TABS = ("transcript", "summary", "links", "history")
-_NOTICES = frozenset({"created", "saved", "linked", "unlinked", "imported"})
+_NOTICES = frozenset({"created", "saved", "linked", "unlinked", "imported", "purged"})
 
 
 def list_path(key: str) -> str:

@@ -59,7 +59,8 @@
 {% elif notice == "saved" %}<div class="flash flash-success" role="status">{% trans %}Changes saved.{% endtrans %}</div>
 {% elif notice == "linked" %}<div class="flash flash-success" role="status">{% trans %}Attached.{% endtrans %}</div>
 {% elif notice == "unlinked" %}<div class="flash flash-success" role="status">{% trans %}Detached.{% endtrans %}</div>
-{% elif notice == "imported" %}<div class="flash flash-success" role="status" data-testid="meeting-imported">{% trans %}Transcript imported.{% endtrans %}</div>{% endif %}
+{% elif notice == "imported" %}<div class="flash flash-success" role="status" data-testid="meeting-imported">{% trans %}Transcript imported.{% endtrans %}</div>
+{% elif notice == "purged" %}<div class="flash flash-success" role="status" data-testid="meeting-purged">{% trans %}Hidden text purged.{% endtrans %}</div>{% endif %}
 
 {% if can_manage %}
 {# Review mode and verification (transcript-review.js): the meetings API and the messages it shows. #}

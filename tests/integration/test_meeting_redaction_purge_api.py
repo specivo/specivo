@@ -217,10 +217,17 @@ async def test_purge_is_refused_to_keys_agents_non_admins_and_without_confirm(
     assert resp.status_code == 422 and _code(resp) == "confirmation_required"
     resp = await client.post(path, headers=admin)
     assert resp.status_code == 422 and _code(resp) == "confirmation_required"
+    # The confirmation must be meant: a string or a number is no confirmation.
+    for loose in ("true", 1):
+        assert (await client.post(path, json={"confirm": loose}, headers=admin)).status_code == 422
     unknown = _purge_path(world, number, "0190b7c4-0000-7000-8000-000000000000")
     assert (await client.post(unknown, json={"confirm": True}, headers=admin)).status_code == 404
-    # Nothing was purged: the administrator still reads the words.
-    listed = (await client.get(f"{world.base}{number}/redactions/", headers=admin)).json()["items"]
+    # Nothing was purged: the administrator still reads the words, in answers no cache keeps.
+    resp = await client.get(f"{world.base}{number}/redactions/", headers=admin)
+    assert resp.headers["cache-control"] == "private, no-store"
+    revisions = await client.get(f"{world.base}{number}/revisions/", headers=admin)
+    assert revisions.headers["cache-control"] == "private, no-store"
+    listed = resp.json()["items"]
     assert listed[0]["text"] == SECRET and listed[0]["purged_at"] is None
 
 

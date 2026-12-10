@@ -135,9 +135,10 @@ words must be gone for everyone, for example for an erasure request, an administ
 
 What a purge does:
 
-- The hidden words are deleted from Specivo's database, together with the earlier versions of that
-  passage kept in its history (also those another redaction of the same passage kept, since they
-  may hold the same words). Nobody can read them afterwards, administrators included.
+- The hidden words are deleted from Specivo's database, together with the earlier versions kept
+  in the history of this passage and of the passages it was split from or merged with (also those
+  another redaction kept, since they may hold the same words). Nobody can read them afterwards,
+  administrators included.
 - The passage keeps `[redacted]`, and the history keeps the redaction's row, now marked
   **Text purged**. Rows whose text was hidden stay marked **Text hidden**.
 - The security audit log records who purged which redaction (`meeting_transcript_redaction_purged`),
@@ -147,7 +148,8 @@ What a purge does:
 !!! warning "A purge cannot be undone"
     There is no way to get purged text back from Specivo. Copies outside the transcript are not
     changed: the meeting's **recording** still holds the spoken words (delete it on the meeting's
-    page if it must go too), an issue created with **Copy the quote** keeps its copy, and
+    page if it must go too), an issue created with **Copy the quote** keeps its copy, another redaction that hid the same
+    words (said again, or in another passage) keeps them until it is purged too, and
     **database backups** keep the text until they expire. Your administrator can clear the
     database's old row versions and age out backups as described in
     [Erasing purged text from the database and backups](../install/backup-restore.md#erasing-purged-text).

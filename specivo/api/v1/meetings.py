@@ -105,6 +105,8 @@ _review = conversations.TranscriptReviewService()
 _revisions = conversations.RevisionReader()
 
 _BASE = "/projects/{project_key}/meetings"
+#: Answers that may carry redacted text are kept by no cache, so a purge leaves no copy in a browser.
+_NO_STORE = "private, no-store"
 
 
 async def _project(db: AsyncSession, project_key: str, user: User) -> Project:
@@ -532,6 +534,7 @@ async def list_revisions(
     project_key: str,
     number: int,
     request: Request,
+    response: Response,
     passage: int | None = Query(None, gt=0, description="Only the changes that involved this passage number"),
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
@@ -539,6 +542,7 @@ async def list_revisions(
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[PassageRevisionOut]:
     """The transcript's history, oldest first: who changed what, through which key and on whose behalf."""
+    response.headers["Cache-Control"] = _NO_STORE  # may carry redacted text for an administrator
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
     items, total = await _revisions.list_for_reader(
         db, await _conversation(db, meeting), current_user, passage=passage, offset=offset, limit=limit
@@ -552,6 +556,7 @@ async def redact_passage(
     number: int,
     passage_number: int,
     request: Request,
+    response: Response,
     data: PassageRedactIn | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
@@ -561,6 +566,7 @@ async def redact_passage(
     A signed-in person's act: any API key gets 403 ``api_key_not_allowed``.
     """
     # As for verify, the service refuses any API key after this check, so a probe of a hidden meeting is audited.
+    response.headers["Cache-Control"] = _NO_STORE
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
     return await _review.redact(
         db, await _conversation(db, meeting), passage_number, data or PassageRedactIn(), current_user
@@ -572,12 +578,14 @@ async def list_redactions(
     project_key: str,
     number: int,
     request: Request,
+    response: Response,
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[PassageRedactionOut]:
     """The transcript's redactions, oldest first; the hidden text only for a signed-in administrator."""
+    response.headers["Cache-Control"] = _NO_STORE  # the hidden text, for an administrator
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.VIEW_MEETINGS, request)
     items, total = await conversations.redactions_for_reader(
         db, await _conversation(db, meeting), current_user, offset=offset, limit=limit

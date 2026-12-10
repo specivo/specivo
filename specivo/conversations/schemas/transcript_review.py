@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 from specivo.conversations.schemas.people import ParticipantUserOut, TranscriptStatus
 from specivo.conversations.schemas.transcript import PassageOut
@@ -108,7 +108,7 @@ class PassageRedactIn(BaseModel):
 class PassageRedactionPurgeIn(BaseModel):
     """``POST /{n}/redactions/{id}/purge/``: delete what a redaction hid, for good; ``confirm`` must be true."""
 
-    confirm: bool = Field(
+    confirm: StrictBool = Field(
         default=False, description="Must be true: the hidden text is deleted for everyone and cannot be restored"
     )
 

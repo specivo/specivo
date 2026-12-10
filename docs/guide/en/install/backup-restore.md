@@ -141,10 +141,16 @@ PostgreSQL and your backups can still hold copies for a while:
   in the table's files until `VACUUM` clears it, and even then its bytes may stay on disk until the
   space is reused. Autovacuum gets there on its own, but not at a time you choose.
 - **The write-ahead log (WAL).** Every change, the text included, passes through the WAL. Its
-  segments are reused after checkpoints. If you archive WAL (point-in-time recovery) or run
-  replicas, the archive and the replicas keep it until your archive retention removes it.
-- **Backups.** Every dump and every copy of the data directory taken before the purge holds the
-  text until you delete it.
+  segment files in `pg_wal` are recycled after checkpoints, but a recycled file is renamed, not
+  wiped: its old bytes stay until new WAL overwrites them. `wal_keep_size` and replication slots
+  hold segments back longer. If you archive WAL (point-in-time recovery) or run replicas, the
+  archive and the replicas keep it until your archive retention removes it.
+- **Backups.** Every dump taken before the purge holds the text until you delete it. A copy of the
+  data directory (it holds the bundled database's files, old row versions and WAL included) holds
+  it if it was taken before you ran steps 1 and 2 below.
+
+`VACUUM` only removes row versions that no open transaction or replica still needs: a long-running
+transaction, a replication slot or `hot_standby_feedback` can keep them.
 
 To erase it as soon as possible, at a quiet time:
 
@@ -165,17 +171,22 @@ To erase it as soon as possible, at a quiet time:
       "VACUUM (VERBOSE) conv.passage_redactions, conv.passage_revision_originals, conv.passage_revisions, conv.passages, public.concept_mentions;"
     ```
 
-2. Force a checkpoint, so the WAL segments written before it can be reused:
+2. Close the current WAL segment and force a checkpoint, so the segments that hold the purge can
+   be recycled:
 
     ```bash
-    docker compose exec db psql -U specivo specivo -c "CHECKPOINT;"
+    docker compose exec db psql -U specivo specivo -c "SELECT pg_switch_wal();" -c "CHECKPOINT;"
     ```
 
-    If you archive WAL, delete the archived segments older than the purge once you no longer need
-    them for recovery, or let your archive retention do it.
+    A `CHECKPOINT` alone leaves the current segment, which holds the purge, in use. Recycled
+    segment files keep their old bytes until PostgreSQL writes new WAL into them. With
+    `archive_mode` on, the switch sends that segment to your archive: delete the archived segments
+    older than the purge once you no longer need them for recovery, or let your archive retention
+    do it.
 
-3. Delete the backups taken before the purge, or let them expire. With dated dumps in one
-   folder, for example a 30-day retention:
+3. Delete the backups taken before the purge, or let them expire. For example, with dumps and
+   data-directory archives saved under dated names (`backup-2026-12-10.sql`,
+   `specivo-data-backup-2026-12-10.tar.gz`) in one folder and a 30-day retention:
 
     ```bash
     find /var/backups/specivo -name 'backup-*.sql' -mtime +30 -delete

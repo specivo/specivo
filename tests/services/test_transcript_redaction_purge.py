@@ -109,12 +109,17 @@ async def _text(db: AsyncSession, meeting: Meeting, number: int) -> str:
     return str(value)
 
 
-async def _redact_words(db: AsyncSession, meeting: Meeting, actor: User, words: str) -> PassageRedaction:
-    current = await _text(db, meeting, 2)
-    start = current.index(words)
-    body = PassageRedactIn(start=start, end=start + len(words), lock_version=await _lock(db, meeting, 2))
+async def _redact_words(
+    db: AsyncSession, meeting: Meeting, actor: User, words: str | None, number: int = 2
+) -> PassageRedaction:
+    """Redact *words* of passage *number*; None: the whole number (its history only, when it is gone)."""
+    if words is None:
+        body = PassageRedactIn()
+    else:
+        start = (await _text(db, meeting, number)).index(words)
+        body = PassageRedactIn(start=start, end=start + len(words), lock_version=await _lock(db, meeting, number))
     with acting_principal.signed_in(actor.id):
-        await _review.redact(db, await conversation_of(db, meeting), 2, body, actor)
+        await _review.redact(db, await conversation_of(db, meeting), number, body, actor)
     await db.commit()
     # The latest redaction: by its redact row's place in the history (ids and times may tie).
     found = await db.scalar(
@@ -212,7 +217,11 @@ async def test_a_purge_leaves_the_words_in_no_table_and_keeps_the_marks(
         history, _total = await RevisionReader().list_for_reader(db_session, conversation, admin)
     edit = next(r for r in history if r.action == "edit_text")
     assert (edit.old_text, edit.new_text, edit.redacted) == ("[redacted]", "[redacted]", True)
-    originals = (await db_session.scalars(select(PassageRevisionOriginal))).all()
+    originals = (
+        await db_session.scalars(
+            select(PassageRevisionOriginal).where(PassageRevisionOriginal.conversation_id == meeting.conversation_id)
+        )
+    ).all()
     assert originals and all(o.redaction_id == redaction.id for o in originals)
 
     rows = await _audit_rows(db_session, project)
@@ -312,3 +321,59 @@ async def test_only_a_signed_in_administrator_may_purge_and_only_when_confirmed(
 
     assert f"conv.passage_redactions: {SECRET}" in await _tables_holding(db_session, SECRET)
     assert await _audit_rows(db_session, project) == []
+
+
+async def _edit(db: AsyncSession, meeting: Meeting, actor: User, number: int, words: str) -> None:
+    conversation = await conversation_of(db, meeting)
+    body = PassageEditIn(lock_version=await _lock(db, meeting, number), text=words)
+    await _review.edit(db, conversation, number, body, actor)
+    await db.commit()
+
+
+async def test_a_purge_reaches_the_passages_split_from_it_and_nothing_else(
+    db_session: AsyncSession, world: tuple[Project, User, User, Meeting]
+) -> None:
+    _project, admin, _reviewer, meeting = world
+    badge = "Tamarind 3318"
+    # Passage 1, unrelated to passage 2, has its own redaction, whose kept history must survive.
+    await _edit(db_session, meeting, admin, 1, f"Good morning, the badge is {badge}.")
+    await _redact_words(db_session, meeting, admin, None, number=1)
+    conversation = await conversation_of(db_session, meeting)
+    cut = len(f"The vault code is {SECRET}")
+    await _review.split(db_session, conversation, 2, PassageSplitIn(at=cut), admin)
+    await db_session.commit()
+    assert await _text(db_session, meeting, 4) == f"and we meet in {ROOM}."
+    # The room is redacted in passage 4, which was split from passage 2: their whole history is hidden.
+    redaction = await _redact_words(db_session, meeting, admin, ROOM, number=4)
+
+    await _purge(db_session, meeting, admin, redaction)
+
+    assert await _tables_holding(db_session, ROOM, MISHEARD) == []
+    # Passage 2 still says the code (nobody redacted it); its earlier versions are gone with the purge.
+    assert await _tables_holding(db_session, SECRET) == ["conv.passages: " + SECRET]
+    assert sorted(await _tables_holding(db_session, badge)) == [
+        f"conv.passage_redactions: {badge}",
+        f"conv.passage_revision_originals: {badge}",
+    ]
+
+
+async def test_a_history_only_redaction_can_be_purged(
+    db_session: AsyncSession, world: tuple[Project, User, User, Meeting]
+) -> None:
+    project, admin, _reviewer, meeting = world
+    words = "Saffron gate 2741"
+    await _edit(db_session, meeting, admin, 3, f"The side door is {words}.")
+    conversation = await conversation_of(db_session, meeting)
+    await _review.delete(db_session, conversation, 3, admin)
+    await db_session.commit()
+    redaction = await _redact_words(db_session, meeting, admin, None, number=3)
+    assert redaction.text is None
+    assert await _tables_holding(db_session, words) == ["conv.passage_revision_originals: " + words]
+
+    out = await _purge(db_session, meeting, admin, redaction)
+
+    assert out.purged_at is not None and out.history_only is True
+    assert await _tables_holding(db_session, words) == []
+    marker = await db_session.get(PassageRevision, (redaction.kind, redaction.revision_id), populate_existing=True)
+    assert marker is not None and (marker.details or {}).get("purged") is True
+    assert len(await _audit_rows(db_session, project)) == 1

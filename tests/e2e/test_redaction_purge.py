@@ -3,7 +3,7 @@
 An administrator signed in opens the History tab of a meeting whose
 passage 2 was redacted, opens the danger confirm dialog from the redaction's
 row, cancels it with Escape (the focus goes back to the button), opens it
-again and confirms. The page reloads with the row marked "Text purged" and
+again and confirms. The History tab opens again with a notice, the focus on the row marked "Text purged" and
 no purge button; the REST answers no longer hold the words for anyone.
 """
 
@@ -60,6 +60,7 @@ def test_an_administrator_purges_the_hidden_text_from_the_history(
     button.click()
     expect(dialog).to_be_visible()
     expect(dialog).to_contain_text("This cannot be undone.")
+    expect(dialog.get_by_test_id("purge-target")).to_contain_text("Passage 2")
     # Cancel is focused first, so Enter right away does not purge.
     expect(dialog.get_by_role("button", name="Cancel")).to_be_focused()
     admin_page.keyboard.press("Escape")
@@ -72,6 +73,8 @@ def test_an_administrator_purges_the_hidden_text_from_the_history(
     button.click()
     with admin_page.expect_navigation():
         dialog.get_by_test_id("purge-confirm").click()
+    expect(admin_page.get_by_test_id("meeting-purged")).to_be_visible()
+    expect(admin_page.locator(f"#history-redaction-{redaction_id}")).to_be_focused()
     expect(admin_page.get_by_test_id("history-purged")).to_have_count(1)
     expect(admin_page.get_by_test_id("history-purge")).to_have_count(0)
     assert SECRET not in admin_page.content()

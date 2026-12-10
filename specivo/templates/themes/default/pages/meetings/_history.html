@@ -18,7 +18,8 @@
 {% if revisions %}
 <ol class="sp-meeting-history" data-testid="meeting-history">
   {% for rev in revisions %}
-  <li class="sp-meeting-history-item" data-testid="history-row" data-action="{{ rev.action }}">
+  <li class="sp-meeting-history-item" data-testid="history-row" data-action="{{ rev.action }}"
+      {%- if rev.redaction_id %} id="history-redaction-{{ rev.redaction_id }}" tabindex="-1"{% endif %}>
     <div class="sp-meeting-history-head">
       <span class="sp-meeting-history-who" data-testid="history-who">
         {{- rev.who -}}
@@ -36,10 +37,11 @@
     </div>
     {% if can_purge and rev.redaction_id and not rev.purged %}
     <p class="sp-history-purge">
+      {%- set purge_target = _("Passage %(number)s, hidden on %(date)s") % {"number": rev.passage_number, "date": rev.created_at | localdt(user.timezone)} if rev.passage_number else (rev.created_at | localdt(user.timezone)) %}
       <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm sp-history-purge-btn" data-open-modal="sp-purge-dialog"
-              data-sp-purge="{{ rev.redaction_id }}" data-testid="history-purge"
-              {%- if rev.passage_number %} aria-label="{% trans number=rev.passage_number %}Purge the hidden text of passage %(number)s permanently{% endtrans %}"{% endif %}>
+              data-sp-purge="{{ rev.redaction_id }}" data-sp-purge-target="{{ purge_target }}" data-testid="history-purge">
         {%- trans %}Purge text permanently{% endtrans -%}
+        <span class="sp-visually-hidden">, {{ purge_target }}</span>
       </button>
     </p>
     {% endif %}
@@ -65,7 +67,7 @@
 </ol>
 {% if can_purge %}
 <dialog class="sp-import-dialog sp-select-dialog sp-purge-dialog" id="sp-purge-dialog" role="alertdialog"
-        aria-labelledby="sp-purge-title" aria-describedby="sp-purge-what sp-purge-warning"
+        aria-labelledby="sp-purge-title" aria-describedby="sp-purge-target sp-purge-what sp-purge-warning"
         data-sp-purge-dialog data-api="{{ meeting_api_url }}"
         data-i18n='{{ {"failed": _("That did not work. Try again."), "signedOut": _("You are signed out. Sign in again and retry.")} | tojson }}'
         data-testid="purge-dialog">
@@ -77,11 +79,13 @@
       </button>
     </header>
     <div class="sp-import-body">
-      <p id="sp-purge-what">{% trans %}The words this redaction hid, and the earlier versions of the passage kept in its history, are deleted for everyone, administrators included. The passage keeps the [redacted] mark and the history keeps a record that text was redacted and purged.{% endtrans %}</p>
-      <p class="sp-purge-warning" id="sp-purge-warning"><strong>{% trans %}This cannot be undone.{% endtrans %}</strong> {% trans %}The meeting's recording is not changed: delete it if it holds the same words. Backups keep the text until they expire.{% endtrans %}</p>
+      <p class="sp-purge-target" id="sp-purge-target" data-sp-purge-target-text data-testid="purge-target"></p>
+      <p id="sp-purge-what">{% trans %}The words this redaction hid, and the earlier versions kept in the history of this passage and of the passages it was split from or merged with, are deleted for everyone, administrators included. The passage keeps the [redacted] mark and the history keeps a record that text was redacted and purged.{% endtrans %}</p>
+      <p class="sp-purge-warning" id="sp-purge-warning"><strong>{% trans %}This cannot be undone.{% endtrans %}</strong> {% trans %}The meeting's recording is not changed: delete it if it holds the same words. Backups keep the text until they expire. Another redaction that hid the same words keeps them: purge it too.{% endtrans %}</p>
     </div>
-    <p class="form-error sp-select-error" role="alert" hidden data-sp-purge-error data-testid="purge-error"></p>
+    <p class="form-error sp-select-error" id="sp-purge-error" role="alert" tabindex="-1" hidden data-sp-purge-error data-testid="purge-error"></p>
     <footer class="sp-import-footer">
+      <span class="sp-import-busy" role="status" data-sp-purge-busy data-label="{{ _('Purging…') }}"></span>
       <button type="button" class="sp-btn sp-btn-ghost" data-close-modal="sp-purge-dialog" autofocus>{% trans %}Cancel{% endtrans %}</button>
       <button type="submit" class="sp-btn sp-btn-danger" data-testid="purge-confirm">{% trans %}Purge text permanently{% endtrans %}</button>
     </footer>

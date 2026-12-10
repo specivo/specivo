@@ -606,7 +606,9 @@ class TranscriptReviewService:
                 status_code=422,
                 details={"field": "confirm"},
             )
-        await transcript_redaction.purge(session, conversation, write.owner, actor, redaction)
+        if await transcript_redaction.purge(session, conversation, write.owner, actor, redaction):
+            # Open pages of other readers reload their history: the hidden text is gone for them too.
+            await write.policy.announce(session, write.owner, actor, ["transcript"])
         items, _total = await transcript_redaction.list_for_reader(
             session, conversation, actor, redaction_id=redaction.id
         )

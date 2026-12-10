@@ -2,12 +2,17 @@
 
    The row's button ([data-sp-purge="<redaction id>"]) opens the confirm dialog ([data-sp-purge-dialog],
    pages/meetings/_history.html) through modal.js, which keeps the focus in it, closes it on Escape and
-   gives the focus back to the button. Confirming sends POST {api}redactions/{id}/purge/ with
-   {"confirm": true}; on success the History tab is loaded again, so the row reads "Text purged" and
-   the hidden text is gone from it. A refusal stays in the dialog, in its alert line. The REST route
-   checks who may purge itself; texts are set with textContent. */
+   gives the focus back to the button. The dialog names the redaction it will purge (the button's
+   data-sp-purge-target). Confirming sends POST {api}redactions/{id}/purge/ with {"confirm": true}.
+   While it runs the dialog cannot be closed, the buttons are aria-disabled (they keep the focus) and
+   a status line says so. On success the page opens the History tab again with the "Hidden text
+   purged." notice and the focus on the purged row (#history-redaction-<id>); a refusal stays in the
+   dialog, in its alert line, and the focus goes back to the confirm button. The REST route checks
+   who may purge itself; texts are set with textContent. */
 
 import { apiErrorMessage } from '../lib/api-error';
+
+const ROW_PREFIX = 'history-redaction-';
 
 function messages(dialog) {
     try {
@@ -17,10 +22,15 @@ function messages(dialog) {
     }
 }
 
+/** Show *message* in the alert line; cleared first, so the same message is announced again. */
 function show(box, message) {
     if (!box) return;
-    box.textContent = message || '';
+    box.textContent = '';
     box.hidden = !message;
+    if (!message) return;
+    window.requestAnimationFrame(function () {
+        box.textContent = message;
+    });
 }
 
 async function purge(api, id) {
@@ -42,40 +52,83 @@ async function purge(api, id) {
     return { ok: response.ok, status: response.status, data };
 }
 
+/** The History tab again, with the purge notice and the purged row as the fragment. */
+function afterPurge(id) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', 'history');
+    url.searchParams.set('notice', 'purged');
+    url.hash = ROW_PREFIX + id;
+    const sameDocument = url.pathname === window.location.pathname && url.search === window.location.search;
+    window.location.assign(url.toString());
+    // Only the fragment changed (a second purge): that does not load the page again by itself.
+    if (sameDocument) window.location.reload();
+}
+
+/** After a purge, put the focus on the purged row named by the fragment. */
+function focusPurgedRow() {
+    const hash = window.location.hash.slice(1);
+    if (!hash.startsWith(ROW_PREFIX)) return;
+    const row = document.getElementById(hash);
+    if (row) row.focus();
+}
+
 export function initRedactionPurge() {
+    focusPurgedRow();
     const dialog = document.querySelector('[data-sp-purge-dialog]');
     if (!dialog) return;
     const form = dialog.querySelector('[data-sp-purge-form]');
+    if (!form) return;
     const error = dialog.querySelector('[data-sp-purge-error]');
-    const submit = form ? form.querySelector('[type="submit"]') : null;
+    const status = dialog.querySelector('[data-sp-purge-busy]');
+    const target = dialog.querySelector('[data-sp-purge-target-text]');
+    const submit = form.querySelector('[type="submit"]');
+    const buttons = Array.from(dialog.querySelectorAll('button'));
     const i18n = messages(dialog);
     const api = dialog.getAttribute('data-api') || '';
-    let target = '';
+    let redaction = '';
     let busy = false;
+
+    function setBusy(on) {
+        busy = on;
+        buttons.forEach(function (button) {
+            if (on) button.setAttribute('aria-disabled', 'true');
+            else button.removeAttribute('aria-disabled');
+        });
+        if (status) status.textContent = on ? status.getAttribute('data-label') || '' : '';
+    }
 
     dialog.addEventListener('sp:modal-open', function (e) {
         const opener = e.detail && e.detail.opener;
-        target = opener ? opener.getAttribute('data-sp-purge') || '' : '';
+        redaction = opener ? opener.getAttribute('data-sp-purge') || '' : '';
+        if (target) target.textContent = opener ? opener.getAttribute('data-sp-purge-target') || '' : '';
         show(error, '');
     });
+    // While the purge runs, neither Escape nor Cancel nor the close button closes the dialog.
+    dialog.addEventListener('cancel', function (e) {
+        if (busy) e.preventDefault();
+    });
+    dialog.addEventListener('click', function (e) {
+        if (busy && e.target.closest('[data-close-modal]')) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+    }, true);
 
-    if (!form) return;
     form.addEventListener('submit', async function (e) {
         e.preventDefault();
-        if (busy || !target) return;
-        busy = true;
-        if (submit) submit.disabled = true;
-        const result = await purge(api, target);
+        if (busy || !redaction) return;
+        setBusy(true);
+        const result = await purge(api, redaction);
         if (result.ok) {
-            window.location.reload();
+            afterPurge(redaction);
             return;
         }
-        busy = false;
-        if (submit) submit.disabled = false;
+        setBusy(false);
         if (result.status === 401) {
             show(error, i18n.signedOut || i18n.failed);
         } else {
             show(error, result.data ? apiErrorMessage(result.data, i18n.failed) : i18n.failed);
         }
+        if (submit) submit.focus();
     });
 }

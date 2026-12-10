@@ -499,7 +499,7 @@ async def _empty_originals(session: AsyncSession, conversation: Conversation, re
         .execution_options(populate_existing=True)
     )
     emptied = 0
-    for original, row in found.tuples():
+    for original, row in found.all():
         if original.redaction_id != redaction.id and not _involves(row, lineage):
             continue
         original.old_text, original.new_text = row.old_text, row.new_text
