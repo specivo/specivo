@@ -22,7 +22,8 @@ heading "3. Curated glossary"):
 - **Curation provenance**: who curated a concept, through which key and
   agent session, and for whom (``curated_*``, from ``provenance.stamp``).
 - **Serialised writes**: every write takes the project's glossary advisory
-  lock and reads its concepts again under it, so term checks, limits and
+  lock (``concept_store.lock_project``, also taken by extraction's store
+  step) and reads its concepts again under it, so term checks, limits and
   state checks see the writes before them (404 for a concept merged away).
   Only curated concepts are archived.
 - **Audit**: ``GLOSSARY_CONCEPT_CREATED`` / ``UPDATED`` / ``ARCHIVED`` /
@@ -50,6 +51,7 @@ from specivo.core.exceptions import AppError
 from specivo.core.utils import utcnow
 from specivo.models.concept import ConceptTerm, EntityConcept
 from specivo.services import acting_principal, glossary_access, provenance
+from specivo.services.concept_store import lock_project
 from specivo.services.glossary_rematch import queue_rematch
 from specivo.services.glossary_terms import (
     CODE_ARCHIVED,
@@ -78,9 +80,6 @@ _audit = SecurityAuditService()
 CHANNEL_API = "api"
 CHANNEL_MCP = "mcp"
 CHANNEL_WEB = "web"
-
-#: The advisory lock class of glossary writes (with the project id as the second key).
-_GLOSSARY_LOCK = 672_001
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,11 +145,6 @@ def curation_columns(actor: User) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Terms
 # ---------------------------------------------------------------------------
-
-
-async def lock_project(session: AsyncSession, project_id: int) -> None:
-    """Serialise the glossary writes of one project until the transaction ends."""
-    await session.execute(select(func.pg_advisory_xact_lock(_GLOSSARY_LOCK, project_id)))
 
 
 async def terms_of(session: AsyncSession, concept_id: int) -> list[ConceptTerm]:

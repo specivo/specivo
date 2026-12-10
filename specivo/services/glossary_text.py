@@ -11,7 +11,10 @@ Pure functions (see ``tests/unit/test_glossary_matcher.py``).
   matches inside them, nor across them. A term inside code is not a mention,
   as a key inside code is not a link (``markdown_service.extract_links``);
   the scan is a linear approximation of that parse: fenced blocks (``` and
-  ~~~, closed by the same fence alone on a line), indented code blocks
+  ~~~ at column 0, closed by the same fence alone on a line; the renderer's
+  ``fenced_code`` opens no fence elsewhere: an indented or list item ```
+  fence renders as a code span and is masked as one, an indented ~~~ fence
+  renders as text and stays text), indented code blocks
   (a block indented four spaces or a tab, unless it continues a list), code
   spans (a backtick run up to the next run of the same length within one
   paragraph), bare URLs (the

@@ -246,7 +246,7 @@ def _pack() -> dict:
         "token_estimate": "chars/4",
         "ai_level": 0,
         "sections": [{"name": "specs", "items": [item], "omitted": 2, "tokens": 12}],
-        "gaps": [{"section": "glossary", "code": "concept_extraction_off"}],
+        "gaps": [{"section": "suggested", "code": "ai_level_0"}],
         "truncated": False,
     }
 
@@ -260,7 +260,7 @@ def test_compact_lists_one_line_per_item_with_its_excerpt_and_the_gaps() -> None
         "1. wiki:ACME/spec Spec FORGED; typed_link:documents; confirmed; 12 tokens",
         "   Retries back off.",
         "## gaps",
-        "- glossary: concept_extraction_off",
+        "- suggested: ai_level_0",
     ]
 
 

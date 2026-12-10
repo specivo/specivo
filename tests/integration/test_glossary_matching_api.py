@@ -17,7 +17,7 @@ from specivo.services.glossary_rematch import rematch_project
 from specivo.services.glossary_service import GlossaryService
 from tests.integration.glossary_world import World, base, build_glossary_world, call
 from tests.integration.link_graph_helpers import issue
-from tests.integration.link_review_helpers import Cast, add_permissions, build_cast, stored, use_browser
+from tests.integration.link_review_helpers import Cast, add_permissions, build_cast, mention, stored, use_browser
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -123,3 +123,99 @@ async def _mentions(db: AsyncSession) -> list[ConceptMention]:
     from sqlalchemy import select
 
     return list((await db.execute(select(ConceptMention).order_by(ConceptMention.id))).scalars())
+
+
+async def test_with_the_wiki_module_off_manage_glossary_reviews_no_rule_mention(client, db_session, cast):
+    from tests.integration.wiki_module_off_helpers import wiki_off, wiki_on
+
+    db, world = db_session, cast.world
+    with acting_principal.signed_in(world.admin.id):
+        await GlossaryService().create(db, world.home, GlossaryConceptCreate(name="Audit log", aliases=[]), world.admin)
+    await db.commit()
+    bug = await issue(db, world, world.home, "Audit log is empty")
+    await rematch_project(db, world.home.id)
+    [row] = await _mentions(db)
+    await add_permissions(db, cast.alex, world.home, ["manage_glossary"])
+    await use_browser(client, cast.alex)  # edit_issues and manage_glossary
+    block_url = f"/partials/issues/{bug.display_key}/mentions/"
+    assert 'value="reject"' in (await client.get(block_url)).text
+
+    await wiki_off(db, world.home)
+    # The glossary is managed only with the wiki on: no buttons, and the review is refused.
+    assert 'value="reject"' not in (await client.get(block_url)).text
+    for op in ("reject", "confirm"):
+        refused = await client.post(f"/api/v1/links/{op}/", json={"edge": f"mention:{row.id}"})
+        assert refused.status_code == 403, op
+    after = await stored(db, ConceptMention, row.id)
+    assert after.rejected_at is None and after.confirmed_at is None
+
+    await wiki_on(db, world.home)
+    assert (await client.post("/api/v1/links/reject/", json={"edge": f"mention:{row.id}"})).status_code == 200
+
+
+async def test_the_links_block_reads_the_review_rights_once(client, db_session, cast, monkeypatch):
+    from specivo.services import link_review
+
+    db, world = db_session, cast.world
+    with acting_principal.signed_in(world.admin.id):
+        await GlossaryService().create(db, world.home, GlossaryConceptCreate(name="Audit log", aliases=[]), world.admin)
+    await db.commit()
+    bug = await issue(db, world, world.home, "Audit log is empty")
+    quiet = await issue(db, world, world.home, "Nothing named here")
+    guessed = await issue(db, world, world.home, "Ledger totals drift")
+    await rematch_project(db, world.home.id)
+    await mention(db, guessed, "Ledger")
+    await use_browser(client, cast.alex)
+
+    edit_reads: list[str] = []
+    glossary_reads: list[int] = []
+    real_check = link_review.check_permission
+    real_holds = link_review._holds
+
+    async def check(user, project_id, permission, session):
+        edit_reads.append(str(permission))
+        return await real_check(user, project_id, permission, session)
+
+    async def holds(session, user, project_id, permission):
+        glossary_reads.append(project_id)
+        return await real_holds(session, user, project_id, permission)
+
+    monkeypatch.setattr(link_review, "check_permission", check)
+    monkeypatch.setattr(link_review, "_holds", holds)
+
+    assert (await client.get(f"/partials/issues/{bug.display_key}/mentions/")).status_code == 200
+    assert len(edit_reads) == 1 and glossary_reads == [world.home.id]
+    edit_reads.clear()
+    glossary_reads.clear()
+    # No mention at all: neither permission is read.
+    assert (await client.get(f"/partials/issues/{quiet.display_key}/mentions/")).status_code == 200
+    assert edit_reads == [] and glossary_reads == []
+    # Only the model's mentions: the edit permission is read, manage_glossary is not.
+    assert (await client.get(f"/partials/issues/{guessed.display_key}/mentions/")).status_code == 200
+    assert len(edit_reads) == 1 and glossary_reads == []
+
+
+async def test_a_mention_that_becomes_a_rules_while_it_is_reviewed_needs_manage_glossary(
+    client, db_session, cast, monkeypatch
+):
+    from sqlalchemy import update
+
+    from specivo.models.provenance import ORIGIN_RULE
+    from specivo.services import link_review
+
+    db, world = db_session, cast.world
+    bug = await issue(db, world, world.home, "Ledger totals drift")
+    row = await mention(db, bug, "Ledger")
+    real_find = link_review._FINDERS["mention"]
+
+    async def find_then_rematch(session, found_row):
+        found = await real_find(session, found_row)
+        # A glossary rematch takes the row over between the unlocked read and the locked one.
+        await session.execute(update(ConceptMention).where(ConceptMention.id == row.id).values(origin=ORIGIN_RULE))
+        return found
+
+    monkeypatch.setitem(link_review._FINDERS, "mention", find_then_rematch)
+    await use_browser(client, cast.alex)  # edit_issues, but not manage_glossary
+    refused = await client.post("/api/v1/links/reject/", json={"edge": f"mention:{row.id}"})
+    assert refused.status_code == 403
+    assert (await stored(db, ConceptMention, row.id)).rejected_at is None

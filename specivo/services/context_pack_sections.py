@@ -7,7 +7,8 @@ specs       35 % wiki pages (needs the wiki module in the root's project)
 decisions   15 % decisions of the decision log
 issues      25 % issues (needs issue tracking in the root's project)
 passages    15 % quotes of meetings that discussed the root (``context_pack_passages``)
-glossary     5 % concepts the root mentions (concept extraction on)
+glossary     5 % concepts the root mentions (curated ones always, extracted ones
+                 with concept extraction on, as the link graph shows them)
 people       5 % people ranked over the neighbourhood (``who_knows.rank_people``)
 suggested    -   AI level 1: open suggested links to the root; only the
                  budget the others left, never counted as links
@@ -194,16 +195,6 @@ async def collect_suggested(ctx: PackContext) -> list[PackItem]:
     return [make_item(ctx, candidate, score, _own_excerpt(ctx, candidate)) for score, candidate in scored]
 
 
-#: The gap of a glossary whose project does not extract concepts.
-GAP_CONCEPTS_OFF = "concept_extraction_off"
-
-
-def _concepts_on(ctx: PackContext) -> bool | str:
-    from specivo.services.concept_extraction import ENABLED_SETTING
-
-    return True if (ctx.project.settings or {}).get(ENABLED_SETTING) else GAP_CONCEPTS_OFF
-
-
 #: The gaps of a ``suggested`` section that cannot be filled: no embedding model, or a read as of a past time.
 GAP_AI_OFF = "ai_level_0"
 GAP_AS_OF = "as_of"
@@ -226,7 +217,7 @@ def register_builtin_sections() -> None:
         Section(DECISIONS, 0.15, collect_decisions),
         Section(ISSUES, 0.25, collect_issues, module="issue_tracking"),
         Section(PASSAGES, 0.15, collect_passages),
-        Section(GLOSSARY, 0.05, collect_glossary, applies=_concepts_on),
+        Section(GLOSSARY, 0.05, collect_glossary),
         Section(PEOPLE, 0.05, collect_people),
         Section(SUGGESTED, 0.0, collect_suggested, applies=_level_one),
     ):

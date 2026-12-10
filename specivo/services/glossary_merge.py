@@ -10,10 +10,16 @@
   one row stays (one row per concept and source): a mention a person
   confirmed first, then one a person rejected, then a rule's, then the surer
   one (``glossary_mentions``).
+- The merged concept's description and kind are kept: an empty description
+  of the target takes the source's, and when both have one the source's is
+  appended under a separator line (422 ``glossary_limit`` when the result
+  would pass ``DESCRIPTION_MAX``; nothing changes then). The target's kind
+  takes a curated source's only while it is the default ``term``.
 - Both concepts are read again under the project's glossary lock, so a
   concurrent merge or archive is seen (404 for a concept merged away).
 - Audited once, ``GLOSSARY_CONCEPT_MERGED`` on the merged concept, with
-  ``into`` and how many terms and mentions moved.
+  ``into``, how many terms and mentions moved, and ``kept``: the names of
+  the target's fields that took the source's value (never the text).
 """
 
 from __future__ import annotations
@@ -24,7 +30,7 @@ from sqlalchemy import update
 
 from specivo.core.exceptions import AppError
 from specivo.core.utils import utcnow
-from specivo.models.concept import ConceptTerm, EntityConcept
+from specivo.models.concept import KIND_TERM, ConceptTerm, EntityConcept
 from specivo.services import glossary_access
 from specivo.services.glossary_mentions import move_mentions
 from specivo.services.glossary_rematch import queue_rematch
@@ -39,8 +45,10 @@ from specivo.services.glossary_service import (
 )
 from specivo.services.glossary_terms import (
     CODE_ARCHIVED,
+    CODE_LIMIT,
     CODE_MERGE_SELF,
     CODE_NOT_CURATED,
+    DESCRIPTION_MAX,
     check_concept_limit,
     check_project_limit,
 )
@@ -53,8 +61,40 @@ if TYPE_CHECKING:
     from specivo.models.user import User
 
 
+#: The line between the target's description and the one appended from the merged concept.
+DESCRIPTION_SEPARATOR = "\n\n---\n\n"
+
+
 def _refused(code: str, message: str) -> AppError:
     return AppError(code=code, message=message, status_code=422, field="into")
+
+
+def merged_description(target: str | None, source: str | None) -> str | None:
+    """The target's description after the merge: its own, the source's, or both under a separator line."""
+    own, other = (target or "").strip(), (source or "").strip()
+    if not other:
+        return target
+    if not own:
+        return other
+    return f"{own}{DESCRIPTION_SEPARATOR}{other}"
+
+
+def keep_fields(source: EntityConcept, into: EntityConcept) -> list[str]:
+    """Carry *source*'s description and kind over to *into* (see the module docstring); the fields that changed."""
+    kept: list[str] = []
+    description = merged_description(into.description, source.description)
+    if description != into.description:
+        if description is not None and len(description) > DESCRIPTION_MAX:
+            raise _refused(
+                CODE_LIMIT, f"The merged description would pass {DESCRIPTION_MAX} characters; shorten one first"
+            )
+        into.description = description
+        kept.append("description")
+    # An extracted concept's kind is the model's guess: only a curated one's is carried over.
+    if source.curated_at is not None and into.kind == KIND_TERM and source.kind != KIND_TERM:
+        into.kind = source.kind
+        kept.append("kind")
+    return kept
 
 
 async def merge(
@@ -82,6 +122,7 @@ async def merge(
     check_concept_limit(target_count + len(source_terms))
     if not is_active(source):
         check_project_limit(await active_term_count(session, project.id), len(source_terms))
+    kept = keep_fields(source, into)
     moved = await move_mentions(session, source, into)
     await session.execute(
         update(ConceptTerm).where(ConceptTerm.concept_id == source.id).values(concept_id=into.id, is_primary=False)
@@ -95,6 +136,7 @@ async def merge(
         into=into.id,
         terms=len(source_terms),
         mentions=moved,
+        kept=kept,
     )
     await session.delete(source)
     into.updated_at = utcnow()

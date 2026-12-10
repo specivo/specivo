@@ -137,6 +137,45 @@ def test_masking_keeps_the_length_and_masks_only_code_and_urls() -> None:
     assert masked == f"a {MASK * 3} c {MASK * 14} [e]{MASK * 3} g"
 
 
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("Intro\n\n```\nBilling Gateway\n```\n", True),
+        ("Intro\n\n  ```\n  Billing Gateway\n  ```\n\nAfter", True),
+        ("Intro\n\n   ```\n   Billing Gateway\n   ```\n\nAfter", True),
+        ("- item\n\n    ```\n    Billing Gateway\n    ```\n\nAfter", True),
+        ("- item\n    ```\n    Billing Gateway\n    ```\n", True),
+        ("1. item\n\n   ```\n   Billing Gateway\n   ```\n", True),
+        ("Intro\n\n ~~~\n Billing Gateway\n ~~~\n\nAfter", False),
+        ("Intro\n\n   ~~~\n   Billing Gateway\n   ~~~\n\nAfter", False),
+        ("- item\n\n    ~~~\n    Billing Gateway\n    ~~~\n\nAfter", False),
+    ],
+    ids=[
+        "column 0",
+        "backticks indented 2",
+        "backticks indented 3",
+        "backticks in a list item",
+        "backticks in a tight list item",
+        "backticks in an ordered list item",
+        "tildes indented 1",
+        "tildes indented 3",
+        "tildes in a list item",
+    ],
+)
+def test_indented_and_list_fences_are_masked_exactly_when_the_renderer_shows_code(text: str, code: bool) -> None:
+    """The renderer's ``fenced_code`` opens a fence only at column 0.
+
+    An indented or list item backtick fence still renders as code (a code
+    span), and is masked; an indented tilde fence renders as plain text, so
+    a term in it is a mention like any other.
+    """
+    from specivo.services.markdown_service import render_wiki_markdown
+
+    rendered = str(render_wiki_markdown(text, project_key="ACME"))
+    assert ("<code>Billing Gateway" in rendered) is code
+    assert ("Billing Gateway" not in mask_code_and_urls(text)) is code
+
+
 def test_folding_maps_each_character_back() -> None:
     folded = fold("Straße ＳＳＯ")
     assert folded.text == "strasse sso"

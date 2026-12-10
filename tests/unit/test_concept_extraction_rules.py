@@ -14,6 +14,7 @@ from specivo.core.constants import CONCEPT_EXTRACTION_MAX_INPUT_CHARS, CONCEPT_E
 from specivo.core.exceptions import ValidationError
 from specivo.services.ai_provider_service import check_base_url
 from specivo.services.concept_extraction import (
+    NAME_MAX,
     AnswerRejectedError,
     build_messages,
     clean_name,
@@ -25,6 +26,7 @@ from specivo.services.concept_extraction import (
     run_limit,
     source_text,
 )
+from specivo.services.glossary_terms import TERM_MAX, prepare_term
 
 pytestmark = pytest.mark.unit
 
@@ -58,7 +60,17 @@ def test_names_normalise_so_duplicates_merge(raw: str, expected: str | None) -> 
 
 def test_clean_name_drops_control_and_format_characters_and_is_bounded() -> None:
     assert clean_name("Bill‮ing\x00 Gateway") == "Billing Gateway"
-    assert len(clean_name("x" * 500) or "") == 120
+    assert len(clean_name("x" * 500) or "") == NAME_MAX == TERM_MAX == 200
+
+
+def test_a_found_name_as_long_as_a_glossary_term_keeps_every_character_and_meets_the_term() -> None:
+    """A curated term past the old 120-character cut still meets the name the model finds."""
+    name = ("Cross-region failover " * 8).strip()[:180]
+    text = f"Plan: {name} for the billing database."
+    found = parse_answer(_answer(_item(name, name)), text)
+    assert [c.name for c in found] == [name]
+    assert found[0].normalized == prepare_term(name).normalized
+    assert len(found[0].normalized) > 120
 
 
 def test_a_valid_answer_gives_concepts_with_their_literal_passage_and_span() -> None:
@@ -106,7 +118,7 @@ def test_invalid_items_are_dropped_and_the_rest_kept() -> None:
             _item("Bad kind", "Login", kind="person"),
             _item("Too sure", "Login", confidence=1.5),
             {**_item("Bool confidence", "Login"), "confidence": True},
-            _item("x" * 121, "Login"),
+            _item("x" * (NAME_MAX + 1), "Login"),
             _item("Long passage", "Login" + " fails" * 100),
             {"name": "Missing fields"},
             "a string item",
@@ -170,6 +182,7 @@ def test_settings_default_and_are_bounded() -> None:
     assert confidence_threshold({}) == 0.6
     assert confidence_threshold({"concept_confidence_threshold": 5}) == 0.99
     assert confidence_threshold({"concept_confidence_threshold": True}) == 0.6
+    assert confidence_threshold({"concept_confidence_threshold": 10**400}) == 0.99  # too large for a float
     assert run_limit({}) == 50
     assert run_limit({"concept_extraction_run_limit": 100_000}) == 500
     assert run_limit({"concept_extraction_run_limit": 0}) == 1

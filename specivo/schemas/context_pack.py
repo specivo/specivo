@@ -54,7 +54,7 @@ class ContextPackSectionOut(BaseModel):
 
 class ContextPackGapOut(BaseModel):
     section: str
-    code: str = Field(description="module_off (detail: the module) or concept_extraction_off")
+    code: str = Field(description="module_off (detail: the module), ai_level_0 or as_of")
     detail: str | None = None
 
 

@@ -37,9 +37,14 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, exists, false, or_, select, union_all
+from sqlalchemy import Float, Numeric, and_, case, cast, exists, false, func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.constants import (
+    CONCEPT_DEFAULT_CONFIDENCE_THRESHOLD,
+    CONCEPT_MAX_CONFIDENCE_THRESHOLD,
+    CONCEPT_MIN_CONFIDENCE_THRESHOLD,
+)
 from specivo.models.concept import ConceptMention, EntityConcept
 from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting
@@ -266,28 +271,50 @@ async def concept_member_edges(hubs: HubReader, concept: NodeKey, cap: int, *, w
     return edges
 
 
+def threshold_clause() -> ColumnElement[float]:
+    """The project's confidence threshold in SQL, as ``concept_extraction.confidence_threshold`` reads it."""
+    from specivo.services.concept_extraction import THRESHOLD_SETTING
+
+    raw = Project.settings[THRESHOLD_SETTING]
+    # Clamped as numeric, so a number too large for a float clamps instead of failing the query.
+    bounded = func.least(
+        func.greatest(cast(raw.astext, Numeric), literal(CONCEPT_MIN_CONFIDENCE_THRESHOLD, Numeric)),
+        literal(CONCEPT_MAX_CONFIDENCE_THRESHOLD, Numeric),
+    )
+    clamped = cast(bounded, Float)
+    return case(
+        (func.jsonb_typeof(raw) == "number", clamped), else_=literal(CONCEPT_DEFAULT_CONFIDENCE_THRESHOLD, Float)
+    )
+
+
 async def concept_degrees(hubs: HubReader, ids: list[int], wiki_projects: set[int]) -> dict[int, int]:
-    """Mentions at or above the threshold, in sources the reader may see, per concept."""
+    """Mentions at or above the threshold, in sources the reader may see, per concept.
+
+    One query: the three sources' mentions at or above their project's
+    threshold, counted per concept in SQL.
+    """
     counts: dict[int, int] = dict.fromkeys(ids, 0)
     if not ids:
         return counts
     clause = await hubs.issue_clause()
-    columns = (ConceptMention.concept_id, ConceptMention.confidence, Project.settings)
-    by_issue = _mentions(columns, pages=False).where(ConceptMention.concept_id.in_(ids))
+    columns = (ConceptMention.concept_id,)
+    confident = ConceptMention.confidence >= threshold_clause()
+    by_issue = _mentions(columns, pages=False).where(ConceptMention.concept_id.in_(ids), confident)
     if clause is not None:
         by_issue = by_issue.where(clause)
     statements = [by_issue]
     if wiki_projects:
         statements.append(
             _mentions(columns, pages=True).where(
-                ConceptMention.concept_id.in_(ids), EntityConcept.project_id.in_(sorted(wiki_projects))
+                ConceptMention.concept_id.in_(ids), EntityConcept.project_id.in_(sorted(wiki_projects)), confident
             )
         )
-    statements.append((await _passage_mentions(hubs, columns)).where(ConceptMention.concept_id.in_(ids)))
-    # One round trip: the three sources have the same columns, and UNION ALL keeps every row.
-    for concept_id, confidence, settings in await hubs.session.execute(union_all(*statements)):
-        if confidence >= _threshold(settings):
-            counts[concept_id] += 1
+    statements.append((await _passage_mentions(hubs, columns)).where(ConceptMention.concept_id.in_(ids), confident))
+    # A mention has one source, so UNION ALL counts each once.
+    mentions = union_all(*statements).subquery()
+    grouped = select(mentions.c.concept_id, func.count()).group_by(mentions.c.concept_id)
+    for concept_id, count in await hubs.session.execute(grouped):
+        counts[concept_id] = int(count)
     return counts
 
 
@@ -314,7 +341,9 @@ async def resolve_concept(session: AsyncSession, project: Project, name: str) ->
     """The id of the concept *name* (normalised the way extraction does) in *project*, if any.
 
     Any of the concept's terms resolves it: ``concept:ACME/sso`` finds the
-    curated "Single sign-on" that has the alias "SSO".
+    curated "Single sign-on" that has the alias "SSO". Every concept has its
+    name as its primary term (extraction stores both under the glossary lock),
+    so the terms are the only place to look.
     """
     from specivo.models.concept import ConceptTerm
     from specivo.services.concept_extraction import normalize_name
@@ -325,11 +354,7 @@ async def resolve_concept(session: AsyncSession, project: Project, name: str) ->
     found = await session.scalar(
         select(ConceptTerm.concept_id).where(ConceptTerm.project_id == project.id, ConceptTerm.normalized == normalized)
     )
-    if found is not None:
-        return int(found)
-    return await session.scalar(
-        select(EntityConcept.id).where(EntityConcept.project_id == project.id, EntityConcept.normalized == normalized)
-    )
+    return None if found is None else int(found)
 
 
 # ---------------------------------------------------------------------------

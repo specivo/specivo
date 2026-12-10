@@ -4,6 +4,12 @@ A found name is resolved through ``concept_terms`` first, so a name that is a
 curated concept's name or alias (the glossary) attaches to that concept. A
 name no concept has becomes a new extracted concept with its primary term,
 while the project is under ``CONCEPT_EXTRACTION_MAX_PER_PROJECT``.
+
+Extraction stores a source under the project's glossary lock
+(:func:`lock_project`), which the glossary service's writes (merge included)
+take first, so a merge or a take-over never deletes a concept between the
+moment a name is resolved and the moment its mention is inserted. Rule
+matching (``glossary_matching``) does not take it.
 """
 
 from __future__ import annotations
@@ -24,6 +30,18 @@ if TYPE_CHECKING:
     from specivo.services.concept_extraction import ExtractedConcept
 
 logger = logging.getLogger("specivo.services.concept_extraction")
+
+#: The advisory lock class of a project's glossary (with the project id as the second key).
+_GLOSSARY_LOCK = 672_001
+
+
+async def lock_project(session: AsyncSession, project_id: int) -> None:
+    """Serialise the glossary writes and extraction stores of one project until the transaction ends.
+
+    Take it before any lock on concepts, terms or mentions in the transaction,
+    as every caller does, so two holders never wait on each other.
+    """
+    await session.execute(select(func.pg_advisory_xact_lock(_GLOSSARY_LOCK, project_id)))
 
 
 async def _resolved_terms(session: AsyncSession, project_id: int, names: list[str]) -> dict[str, int]:
@@ -63,7 +81,7 @@ async def _add_concepts(session: AsyncSession, project_id: int, new: Sequence[Ex
         for concept_id, name, normalized in added
     ]
     if terms:
-        # A term a glossary write took meanwhile stays theirs; the concept then has no mention and is dropped.
+        # A term that is already someone's stays theirs; the concept then has no mention and is dropped.
         await session.execute(pg_insert(ConceptTerm).values(terms).on_conflict_do_nothing())
 
 
