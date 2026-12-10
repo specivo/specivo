@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.utils import utcnow
 from specivo.models.concept import ConceptMention
-from specivo.services.concept_extraction import ExtractedConcept, _Source, _store_source
+from specivo.services.concept_extraction import ExtractedConcept
+from specivo.services.concept_store import store_source
 from specivo.services.provenance import Stamp
 from tests.integration.link_graph_helpers import issue
 from tests.integration.link_review_helpers import Cast, build_cast, mention
@@ -49,9 +50,10 @@ async def test_a_decided_mention_survives_a_new_run(db_session, cast):
     confirmed.confirmed_at = utcnow()
     await db.commit()
 
-    source = _Source(item=("issue", root.id), text="Ledger Billing Invoices", hash="h2")
     found = [_found("Ledger"), _found("Billing"), _found("Invoices")]
-    await _store_source(db, world.home.id, source, found, Stamp(origin="llm", origin_detail="small-model"))
+    await store_source(
+        db, world.home.id, ("issue", root.id), "h2", found, Stamp(origin="llm", origin_detail="small-model")
+    )
     await db.commit()
 
     rows = {

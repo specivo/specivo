@@ -11,7 +11,7 @@ test if anything calls one):
 - **A project with issue tracking switched off.** ``scoped`` reads ``<P>B``. With the module on the read
   shows the issue (the control); with it off the issue's key and subject words are in no response.
 
-Covered reads (45), each a function of ``graph_sweep_reads``:
+Covered reads (49), each a function of ``graph_sweep_reads``:
 
 REST, the link graph: ``links_issue``, ``links_wiki_page``, ``links_any_node``, ``links_person_hub``,
 ``links_project``, ``links_since``, ``links_as_of``, ``links_project_window``.
@@ -23,6 +23,8 @@ Web pages: ``page_glossary_list``, ``page_glossary_concept``, ``page_glossary_me
 ``page_glossary_match_count``, ``page_decisions_list``, ``page_decision``.
 Web partials: ``partial_issue_mentions``, ``partial_wiki_backlinks``, ``partial_issue_suggestions``,
 ``partial_wiki_suggestions``, ``partial_context_issue``, ``partial_context_page``, ``partial_link_targets``.
+Graph content in other routes: ``search_expand`` (search with ``expand=1``), ``page_issue_decisions`` and
+``page_wiki_decisions`` (the item page's "Decisions" block, with its row count), ``mcp_search_expand``.
 MCP tools: ``mcp_get_links``, ``mcp_get_links_window``, ``mcp_get_links_as_of``, ``mcp_get_links_path``,
 ``mcp_context_pack``, ``mcp_who_knows``, ``mcp_who_knows_topic``, ``mcp_decisions_list``,
 ``mcp_decisions_get``, ``mcp_glossary_list``, ``mcp_glossary_get``, ``mcp_knowledge_report``.

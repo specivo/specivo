@@ -138,6 +138,8 @@
 #}
 {% macro issue_combobox(name, input_id, label, placeholder, endpoint, scope_field='', testid='', maxlength=50, value='', input_class='filter-input', kind='issue', required=false, described_by='', min_chars=0) %}
 {% set list_id = "sp-issue-" ~ input_id ~ "-list" %}
+{# The issue autocomplete refuses a query under two letters (422): never ask it with fewer, whatever the caller passed. #}
+{% set min_chars = [min_chars, 2] | max if endpoint.endswith("issues/autocomplete/") else min_chars %}
 <div class="sp-filter-combo sp-issue-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
      data-issue-combo="{{ name }}"
      x-data='filterCombobox({

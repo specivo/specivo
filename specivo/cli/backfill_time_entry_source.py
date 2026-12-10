@@ -29,12 +29,13 @@ import logging
 import sys
 from datetime import date
 
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.services.time_entry_backfill import DEFAULT_BATCH_SIZE, BackfillCounts
 
 logger = logging.getLogger("specivo.cli.backfill_time_entry_source")
 
 #: Advisory lock namespace: one ``--apply`` run per instance (dry runs take no lock).
-BACKFILL_LOCK_NAMESPACE = 0x5E56
+BACKFILL_LOCK_NAMESPACE = int(LockNamespace.TIME_ENTRY_SOURCE_BACKFILL)
 
 
 def summary_lines(counts: BackfillCounts, *, apply: bool) -> list[str]:

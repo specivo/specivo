@@ -23,6 +23,7 @@ from specivo.mcp.register.knowledge import (
     specivo_who_knows,
 )
 from specivo.mcp.register.links import specivo_context_pack, specivo_get_links
+from specivo.mcp.register.search import specivo_search
 from tests.integration.graph_sweep_world import Sweep
 from tests.integration.link_review_helpers import use_browser
 from tests.integration.mcp_meeting_world import call as mcp_call
@@ -208,6 +209,42 @@ async def partial_context_page(ctx: Ctx) -> str:
     return await _rest(ctx, f"/partials/projects/{ctx.key}/context/", ref=ctx.page)
 
 
+# -- Graph content inside other routes: search with ``expand=1``, the item pages' "Decisions" block ------------
+
+
+def _search_term(ctx: Ctx) -> str:
+    """A word only the root issue (``<P>``) or the page linked to the issue (``<P>B``) matches."""
+    return "database" if ctx.key == ctx.sweep.p else "opal"
+
+
+async def search_expand(ctx: Ctx) -> str:
+    return await _rest(ctx, "/api/v1/search/", q=_search_term(ctx), project_key=ctx.key, mode="keyword", expand=1)
+
+
+_DECISION_BLOCK = re.compile(r'<section[^>]*data-testid="item-decisions".*?</section>', re.DOTALL)
+
+
+async def _item_page(ctx: Ctx, url: str) -> str:
+    """The item page's "Decisions" block (the graph content of the page), after the status and its row count.
+
+    Only the block: the rest of the page is the issue or page itself, which issue tracking switched off does not
+    hide today (not a graph read).
+    """
+    body = await _rest(ctx, url)
+    block = _DECISION_BLOCK.search(body)
+    rows = block.group(0).count('data-testid="item-decision"') if block else 0
+    status = body.partition(" ")[0]
+    return f"{status} decisions={rows} {block.group(0) if block else ''}"
+
+
+async def page_issue_decisions(ctx: Ctx) -> str:
+    return await _item_page(ctx, f"/issue/{ctx.issue}/")
+
+
+async def page_wiki_decisions(ctx: Ctx) -> str:
+    return await _item_page(ctx, f"/projects/{ctx.key}/wiki/{ctx.slug}/")
+
+
 # -- MCP tools ---------------------------------------------------------------------------------------------------
 
 
@@ -261,6 +298,10 @@ async def mcp_knowledge_report(ctx: Ctx) -> str:
     return await _tool(ctx, specivo_knowledge_report, project_key=ctx.key)
 
 
+async def mcp_search_expand(ctx: Ctx) -> str:
+    return await _tool(ctx, specivo_search, query=_search_term(ctx), project_key=ctx.key, mode="keyword", expand=1)
+
+
 #: Every read: the name the sweep reports, the function, and what it covers (for the registry check).
 READS: dict[str, Read] = {
     fn.__name__: fn
@@ -298,6 +339,9 @@ READS: dict[str, Read] = {
         partial_context_issue,
         partial_context_page,
         partial_link_targets,
+        search_expand,
+        page_issue_decisions,
+        page_wiki_decisions,
         mcp_get_links,
         mcp_get_links_window,
         mcp_get_links_as_of,
@@ -310,6 +354,7 @@ READS: dict[str, Read] = {
         mcp_glossary_list,
         mcp_glossary_get,
         mcp_knowledge_report,
+        mcp_search_expand,
     ]
 }
 
@@ -340,6 +385,12 @@ COUNTS: dict[str, Count] = {
     "page_glossary_list": Count(r'data-testid="glossary-mention-count"\s+data-count="(\d+)"', (2, 1), (2, 1)),
     "page_glossary_match_count": Count(r'data-issues="(\d+)"', (2, 1), (1, 0)),
     "mcp_glossary_list": Count(r"(\d+) mentions", (2, 1), (2, 1)),
+    # The issue's block: its own decision and the hidden project's one linked to it. The page's block: the
+    # hidden project's decision only. The module side is no control: decisions are not issues, so switching
+    # issue tracking off hides none (``<P>B``'s issue keeps its one, its page has none); that side only checks
+    # the block names no issue of ``<P>B``.
+    "page_issue_decisions": Count(r"^\d+ decisions=(\d+)", (2, 1), (1, 1)),
+    "page_wiki_decisions": Count(r"^\d+ decisions=(\d+)", (1, 0), (0, 0)),
 }
 
 #: Reads with no control, each with the reason (they cannot show a private string or a count by design).
@@ -378,6 +429,13 @@ ROUTES_COVERED: dict[str, tuple[str, ...]] = {
     "/partials/links/targets/": ("partial_link_targets",),
 }
 
+#: Routes outside the graph modules that embed graph content: route path -> read names.
+EMBEDDED_ROUTES: dict[str, tuple[str, ...]] = {
+    "/api/v1/search/": ("search_expand",),
+    "/issue/{issue_ref}/": ("page_issue_decisions",),
+    "/projects/{project_key}/wiki/{slug}/": ("page_wiki_decisions",),
+}
+
 #: Graph GET routes with no sweep entry, each with the reason.
 ROUTES_EXEMPT: dict[str, str] = {
     "/projects/{project_key}/glossary/new/": "an empty form: it reads no project content",
@@ -401,6 +459,7 @@ TOOLS_COVERED: dict[str, tuple[str, ...]] = {
     "specivo_decisions": ("mcp_decisions_list", "mcp_decisions_get"),
     "specivo_glossary": ("mcp_glossary_list", "mcp_glossary_get"),
     "specivo_knowledge_report": ("mcp_knowledge_report",),
+    "specivo_search": ("mcp_search_expand",),
 }
 
 #: Graph tools with no sweep entry, each with the reason.
@@ -412,6 +471,7 @@ TOOLS_EXEMPT: dict[str, str] = {
 
 __all__ = [
     "COUNTS",
+    "EMBEDDED_ROUTES",
     "NO_CONTROL",
     "READS",
     "ROUTES_COVERED",

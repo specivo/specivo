@@ -48,7 +48,7 @@ async def test_report_is_grouped_by_rule(world: World) -> None:
     lines = text.splitlines()
     assert lines[0] == (
         "Knowledge health of KHM: stale_page 0, resolved_without_docs 1, decision_without_issue 0, orphan_page 1, "
-        "broken_link 0 (dismissed findings not counted)."
+        "broken_link 0, action_item_without_issue 0 (dismissed findings not counted)."
     )
     assert "## resolved_without_docs" in lines and "## orphan_page" in lines
     assert lines.index("## resolved_without_docs") < lines.index("## orphan_page")

@@ -9,7 +9,8 @@
   leaves a mark, and the run that holds the lock queues one more run when it
   finishes, so a change made during a run is never lost. A run purges the
   rule mentions of archived concepts, then matches every issue and live wiki
-  page in batches of ``BATCH_SIZE``, each committed on its own (a source that
+  page in batches of ``BATCH_SIZE``, each committed on its own and under the
+  project's glossary lock, so a merge waits for the batch (a source that
   moved away is cleaned by the link rebuild its move queues), then the
   transcript passages of every meeting (``glossary_passages``). It is idempotent: a run that
   failed half way is simply run again.
@@ -33,7 +34,9 @@ from specivo.services.glossary_matching import (
     MatchSummary,
     forget_departed,
     invalidate,
+    lock_projects,
     match_sources,
+    mentioning_projects,
     project_items,
     purge_inactive,
     terms_fingerprint,
@@ -121,6 +124,8 @@ async def rematch_project(session: AsyncSession, project_id: int, batch_size: in
         items = await project_items(session, project_id, after, batch_size)
         if not items:
             break
+        # Each batch is its own transaction: the glossary locks first (``glossary_matching``).
+        await lock_projects(session, {project_id, *(await mentioning_projects(session, items))})
         summary.deleted += await forget_departed(session, items)
         summary.add(await match_sources(session, project_id, items))
         await session.commit()

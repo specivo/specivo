@@ -367,6 +367,12 @@ async def build_canary_world(
         title=f"Hosted export first {OPEN_MARKER}", statement=f"Use the export {OPEN_MARKER}",
     )  # fmt: skip
     assert decided.status_code == 201, decided.text
+    # The decision is linked to the open issue too: the issue page's "Decisions" block lists it.
+    tied = await call(
+        client, w, "author", "POST", f"/api/v1/projects/{key}/decisions/{decided.json()['number']}/links/",
+        json={"target": issue_ref, "link_type": "relates"},
+    )  # fmt: skip
+    assert tied.status_code == 201, tied.text
     item = await add_item(client, w, "author", number, 3, text=f"{c['action']} send the sample")
     assert item.status_code == 201, item.text
     excerpt = await call(client, w, "author", "POST", f"{w.base}{number}/excerpts/", json={"parts": [{"from": 5}]})

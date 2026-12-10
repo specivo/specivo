@@ -89,14 +89,14 @@ from specivo.models.concept import (
 )
 from specivo.models.issue import Issue
 from specivo.models.project import Project
-from specivo.models.provenance import ORIGIN_LLM, ORIGIN_RULE
+from specivo.models.provenance import ORIGIN_LLM
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.services import acting_principal
-from specivo.services.concept_store import concept_ids, lock_project, surest_per_concept
+from specivo.services.concept_store import drop_orphan_concepts, source_columns, store_source
 from specivo.services.glossary_terms import TERM_MAX
 from specivo.services.llm_client import ChatClient, LLMError
-from specivo.services.provenance import Stamp, stamp
+from specivo.services.provenance import stamp
 
 logger = logging.getLogger(__name__)
 
@@ -323,19 +323,6 @@ class _Source:
     hash: str
 
 
-def _source_columns(item: Item) -> dict[str, int | None]:
-    return {
-        "source_issue_id": item[1] if item[0] == "issue" else None,
-        "source_wiki_page_id": item[1] if item[0] == "wiki_page" else None,
-    }
-
-
-def _source_match(model: Any, item: Item) -> Any:
-    if item[0] == "issue":
-        return model.source_issue_id == item[1]
-    return model.source_wiki_page_id == item[1]
-
-
 async def _settled_hashes(session: AsyncSession, project_id: int) -> dict[Item, str]:
     """The hash of each source that needs no call while it stays unchanged.
 
@@ -467,90 +454,11 @@ async def _forget_departed_sources(session: AsyncSession, project_id: int) -> No
     )
 
 
-async def _drop_orphan_concepts(session: AsyncSession, project_id: int) -> None:
-    """Drop the extracted concepts nothing mentions any more; a curated or archived concept always stays."""
-    await lock_project(session, project_id)
-    mentioned = exists(select(ConceptMention.id).where(ConceptMention.concept_id == EntityConcept.id))
-    await session.execute(
-        delete(EntityConcept)
-        .where(
-            EntityConcept.project_id == project_id,
-            EntityConcept.curated_at.is_(None),
-            EntityConcept.archived_at.is_(None),
-            ~mentioned,
-        )
-        .execution_options(synchronize_session=False)
-    )
-
-
-# ---------------------------------------------------------------------------
-# Storing
-# ---------------------------------------------------------------------------
-
-
-async def _store_source(
-    session: AsyncSession, project_id: int, source: _Source, found: list[ExtractedConcept] | None, provenance: Stamp
-) -> int:
-    """Replace the mentions of *source* with *found* (None: the answer was rejected); record its hash.
-
-    New mentions carry *provenance* (origin ``llm``). A mention a person
-    confirmed or rejected is kept as it is, so a run never undoes that; so is
-    a glossary rule's mention (the row of a concept both found is the rule's).
-    Under the project's glossary lock, taken first: a merge cannot delete a concept a name resolved to.
-    """
-    await lock_project(session, project_id)
-    await session.execute(
-        delete(ConceptMention)
-        .where(
-            _source_match(ConceptMention, source.item),
-            ConceptMention.confirmed_at.is_(None),
-            ConceptMention.rejected_at.is_(None),
-            ConceptMention.origin != ORIGIN_RULE,
-        )
-        .execution_options(synchronize_session=False)
-    )
-    stored = 0
-    if found:
-        best = surest_per_concept(await concept_ids(session, project_id, found), found)
-        rows = [
-            {
-                "concept_id": concept_id,
-                **_source_columns(source.item),
-                "passage": c.passage,
-                "span_start": c.span_start,
-                "span_end": c.span_end,
-                "confidence": c.confidence,
-                **provenance.columns(),
-            }
-            for concept_id, c in best.items()
-        ]
-        if rows:
-            await session.execute(pg_insert(ConceptMention).values(rows).on_conflict_do_nothing())
-            stored = len(rows)
-    status = SOURCE_STATUS_DONE if found is not None else SOURCE_STATUS_REJECTED
-    insert = pg_insert(ConceptExtractionSource).values(
-        project_id=project_id, **_source_columns(source.item), content_hash=source.hash, status=status
-    )
-    await session.execute(
-        insert.on_conflict_do_update(
-            index_elements=["source_issue_id", "source_wiki_page_id"],
-            set_={
-                "project_id": project_id,
-                "content_hash": source.hash,
-                "status": status,
-                "failures": 0,
-                "extracted_at": func.now(),
-            },
-        )
-    )
-    return stored
-
-
 async def _record_failure(session: AsyncSession, project_id: int, source: _Source) -> None:
     """Count a failed call for this content; after a few, the source waits until its content changes."""
     insert = pg_insert(ConceptExtractionSource).values(
         project_id=project_id,
-        **_source_columns(source.item),
+        **source_columns(source.item),
         content_hash=source.hash,
         status=SOURCE_STATUS_FAILED,
         failures=1,
@@ -707,7 +615,7 @@ async def extract_project(
         )
         await session.commit()
         await run.send(changed)
-        await _drop_orphan_concepts(session, project_id)
+        await drop_orphan_concepts(session, project_id)
         await session.commit()
         logger.info("Concept extraction of project %d: %s", project_id, run.result.as_dict())
         return run.result
@@ -766,8 +674,13 @@ class _Run:
         await self._usage(answer.input_tokens, answer.output_tokens)
         savepoint = await session.begin_nested()
         try:
-            result.mentions += await _store_source(
-                session, self.project_id, source, found, stamp(None, ORIGIN_LLM, self.provider.model[:64])
+            result.mentions += await store_source(
+                session,
+                self.project_id,
+                source.item,
+                source.hash,
+                found,
+                stamp(None, ORIGIN_LLM, self.provider.model[:64]),
             )
         except IntegrityError:
             # The source was deleted while the model was answering: nothing to store.

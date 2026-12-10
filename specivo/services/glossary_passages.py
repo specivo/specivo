@@ -18,6 +18,10 @@ When it runs:
   project (:func:`match_project_meetings`), each under the meeting's and the
   transcript's row locks, as the rule task and every transcript edit take them.
 
+Every match takes the project's glossary lock (``concept_store.lock_project``)
+after the meeting's row locks and before it reads the terms or any mention, so
+a merge cannot delete a concept between the two.
+
 A passage that goes (deleted, merged away, the transcript replaced) loses
 its mentions at once, and a redacted passage too until the rule runs again
 (``meeting_outcome_hooks``), so a mention never keeps an excerpt of hidden
@@ -38,7 +42,8 @@ from specivo.core.exceptions import NotFoundError
 from specivo.models.concept import SOURCE_PASSAGE, ConceptMention, EntityConcept
 from specivo.models.meeting import Meeting
 from specivo.models.provenance import ORIGIN_RULE
-from specivo.services.glossary_matcher import CompiledTerms, hits_by_concept
+from specivo.services.concept_store import lock_project
+from specivo.services.glossary_matcher import hits_by_concept
 from specivo.services.glossary_matching import Hits, MatchSummary, compiled_terms, reconcile
 
 if TYPE_CHECKING:
@@ -66,19 +71,17 @@ async def _existing(
 
 
 async def match_meeting(
-    session: AsyncSession,
-    meeting: Meeting,
-    passage_ids: Sequence[uuid.UUID] | None = None,
-    compiled: CompiledTerms | None = None,
+    session: AsyncSession, meeting: Meeting, passage_ids: Sequence[uuid.UUID] | None = None
 ) -> MatchSummary:
     """Match the meeting's passages (*passage_ids* only, when given) against its project's terms; flushes.
 
     The caller holds the meeting's and its transcript's row locks (as every
     transcript writer does), so no edit, redaction or delete lands between
-    reading a passage and storing its mentions.
+    reading a passage and storing its mentions. The project's glossary lock is
+    taken next, before the terms are read.
     """
-    if compiled is None:
-        compiled = await compiled_terms(session, meeting.project_id)
+    await lock_project(session, meeting.project_id)
+    compiled = await compiled_terms(session, meeting.project_id)
     summary = MatchSummary()
     last = uuid.UUID(int=0)
     while True:
@@ -131,11 +134,10 @@ async def _locked_meeting(session: AsyncSession, meeting_id: int) -> Meeting | N
 async def match_project_meetings(session: AsyncSession, project_id: int) -> MatchSummary:
     """Match every meeting of *project_id* again, each under its locks and committed on its own (a glossary change)."""
     summary = MatchSummary()
-    compiled = await compiled_terms(session, project_id)
     ids = list(await session.scalars(select(Meeting.id).where(Meeting.project_id == project_id).order_by(Meeting.id)))
     for meeting_id in ids:
         meeting = await _locked_meeting(session, meeting_id)
         if meeting is not None:
-            summary.add(await match_meeting(session, meeting, compiled=compiled))
+            summary.add(await match_meeting(session, meeting))
         await session.commit()
     return summary

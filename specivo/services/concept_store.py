@@ -9,30 +9,44 @@ Extraction stores a source under the project's glossary lock
 (:func:`lock_project`), which the glossary service's writes (merge included)
 take first, so a merge or a take-over never deletes a concept between the
 moment a name is resolved and the moment its mention is inserted. Rule
-matching (``glossary_matching``) does not take it.
+matching (``glossary_matching``, ``glossary_passages``) takes it too, before
+it reads the terms.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from specivo.core.constants import CONCEPT_EXTRACTION_MAX_PER_PROJECT
-from specivo.models.concept import ConceptTerm, EntityConcept
+from specivo.core.lock_namespaces import LockNamespace
+from specivo.models.concept import (
+    SOURCE_STATUS_DONE,
+    SOURCE_STATUS_REJECTED,
+    ConceptExtractionSource,
+    ConceptMention,
+    ConceptTerm,
+    EntityConcept,
+)
+from specivo.models.provenance import ORIGIN_RULE
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from specivo.services.concept_extraction import ExtractedConcept
+    from specivo.services.provenance import Stamp
 
 logger = logging.getLogger("specivo.services.concept_extraction")
 
+#: A source of an extracted mention: ``("issue", id)`` or ``("wiki_page", id)``.
+Item = tuple[str, int]
+
 #: The advisory lock class of a project's glossary (with the project id as the second key).
-_GLOSSARY_LOCK = 672_001
+_GLOSSARY_LOCK = int(LockNamespace.GLOSSARY)
 
 
 async def lock_project(session: AsyncSession, project_id: int) -> None:
@@ -109,3 +123,97 @@ def surest_per_concept(ids: dict[str, int], found: Sequence[ExtractedConcept]) -
         if concept_id is not None and (concept_id not in best or item.confidence > best[concept_id].confidence):
             best[concept_id] = item
     return best
+
+
+def source_columns(item: Item) -> dict[str, int | None]:
+    """The source columns of a mention or source row of *item* (an issue or a wiki page)."""
+    return {
+        "source_issue_id": item[1] if item[0] == "issue" else None,
+        "source_wiki_page_id": item[1] if item[0] == "wiki_page" else None,
+    }
+
+
+def source_match(model: Any, item: Item) -> Any:
+    """The clause that picks *model* rows of *item*."""
+    if item[0] == "issue":
+        return model.source_issue_id == item[1]
+    return model.source_wiki_page_id == item[1]
+
+
+async def store_source(
+    session: AsyncSession,
+    project_id: int,
+    item: Item,
+    content_hash: str,
+    found: list[ExtractedConcept] | None,
+    provenance: Stamp,
+) -> int:
+    """Replace the mentions of source *item* with *found* (None: the answer was rejected); record *content_hash*.
+
+    New mentions carry *provenance* (origin ``llm``). A mention a person
+    confirmed or rejected is kept as it is, so a run never undoes that; so is
+    a glossary rule's mention (the row of a concept both found is the rule's).
+    Under the project's glossary lock, taken first: a merge cannot delete a concept a name resolved to.
+    """
+    await lock_project(session, project_id)
+    await session.execute(
+        delete(ConceptMention)
+        .where(
+            source_match(ConceptMention, item),
+            ConceptMention.confirmed_at.is_(None),
+            ConceptMention.rejected_at.is_(None),
+            ConceptMention.origin != ORIGIN_RULE,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    stored = 0
+    if found:
+        best = surest_per_concept(await concept_ids(session, project_id, found), found)
+        rows = [
+            {
+                "concept_id": concept_id,
+                **source_columns(item),
+                "passage": c.passage,
+                "span_start": c.span_start,
+                "span_end": c.span_end,
+                "confidence": c.confidence,
+                **provenance.columns(),
+            }
+            for concept_id, c in best.items()
+        ]
+        if rows:
+            await session.execute(pg_insert(ConceptMention).values(rows).on_conflict_do_nothing())
+            stored = len(rows)
+    status = SOURCE_STATUS_DONE if found is not None else SOURCE_STATUS_REJECTED
+    insert = pg_insert(ConceptExtractionSource).values(
+        project_id=project_id, **source_columns(item), content_hash=content_hash, status=status
+    )
+    await session.execute(
+        insert.on_conflict_do_update(
+            index_elements=["source_issue_id", "source_wiki_page_id"],
+            set_={
+                "project_id": project_id,
+                "content_hash": content_hash,
+                "status": status,
+                "failures": 0,
+                "extracted_at": func.now(),
+            },
+        )
+    )
+    return stored
+
+
+async def drop_orphan_concepts(session: AsyncSession, project_id: int) -> None:
+    """Drop the extracted concepts nothing mentions any more; a curated or archived concept always stays."""
+    await lock_project(session, project_id)
+    mentioned = exists(select(ConceptMention.id).where(ConceptMention.concept_id == EntityConcept.id))
+    await session.execute(
+        delete(EntityConcept)
+        .where(
+            EntityConcept.project_id == project_id,
+            EntityConcept.curated_at.is_(None),
+            EntityConcept.archived_at.is_(None),
+            ~mentioned,
+        )
+        .execution_options(synchronize_session=False)
+    )

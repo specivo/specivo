@@ -43,6 +43,7 @@ from specivo.core.constants import (
     ENTITY_LINKS_MAX_LIMIT,
     ENTITY_LINKS_MAX_PER_SOURCE,
 )
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.core.time_window import TimeWindow
 from specivo.models.attachment import Attachment
 from specivo.models.entity_link import (
@@ -124,7 +125,7 @@ logger = logging.getLogger(__name__)
 SourceKey = tuple[str, int]
 
 # First key of the two-key advisory lock taken per target project.
-_LOCK_NAMESPACE = 0x5E4C
+_LOCK_NAMESPACE = int(LockNamespace.LINK_TARGET_PROJECT)
 # Values per ``IN (...)`` when resolving targets.
 _RESOLVE_BATCH = 100
 
@@ -184,7 +185,11 @@ async def _lock_projects(session: AsyncSession, project_ids: Iterable[int | None
 
 
 # First keys of the two-key advisory lock taken per source, one per source type.
-_SOURCE_LOCK_NAMESPACES = {SOURCE_ISSUE: 0x5E4D, SOURCE_JOURNAL: 0x5E4E, SOURCE_WIKI_PAGE: 0x5E4F}
+_SOURCE_LOCK_NAMESPACES = {
+    SOURCE_ISSUE: int(LockNamespace.LINK_SOURCE_ISSUE),
+    SOURCE_JOURNAL: int(LockNamespace.LINK_SOURCE_JOURNAL),
+    SOURCE_WIKI_PAGE: int(LockNamespace.LINK_SOURCE_WIKI_PAGE),
+}
 
 
 async def _lock_source(session: AsyncSession, source_type: str, source_id: int) -> None:

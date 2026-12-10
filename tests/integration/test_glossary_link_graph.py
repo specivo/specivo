@@ -15,6 +15,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.core.utils import utcnow
 from specivo.models.concept import ConceptMention, ConceptTerm, EntityConcept
 from specivo.models.project import Project
@@ -23,11 +24,9 @@ from specivo.services.concept_extraction import (
     ENABLED_SETTING,
     THRESHOLD_SETTING,
     ExtractedConcept,
-    _drop_orphan_concepts,
-    _Source,
-    _store_source,
     confidence_threshold,
 )
+from specivo.services.concept_store import drop_orphan_concepts, store_source
 from specivo.services.entity_link_concepts import resolve_concept, threshold_clause
 from specivo.services.entity_link_service import resolve_root
 from specivo.services.provenance import stamp
@@ -36,7 +35,7 @@ from tests.integration.link_graph_helpers import World, build_world, issue, link
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 #: The advisory lock class of a project's glossary (``concept_store``).
-GLOSSARY_LOCK = 672_001
+GLOSSARY_LOCK = int(LockNamespace.GLOSSARY)
 
 
 @pytest.fixture
@@ -237,8 +236,9 @@ async def test_the_extraction_store_step_takes_the_project_glossary_lock(db_sess
     assert not await _holds_glossary_lock(db_session, world.home.id)
 
     found = [ExtractedConcept("Single sign-on", "single sign-on", "feature", "Single sign-on", 0, 14, 0.9)]
-    source = _Source(("issue", item.id), "Rollout\n\nSingle sign-on.", "hash")
-    stored = await _store_source(db_session, world.home.id, source, found, stamp(None, ORIGIN_LLM, "model"))
+    stored = await store_source(
+        db_session, world.home.id, ("issue", item.id), "hash", found, stamp(None, ORIGIN_LLM, "model")
+    )
     assert stored == 1
     assert await _holds_glossary_lock(db_session, world.home.id)
     assert not await _holds_glossary_lock(db_session, world.hidden.id)
@@ -246,5 +246,5 @@ async def test_the_extraction_store_step_takes_the_project_glossary_lock(db_sess
 
 async def test_dropping_orphan_concepts_takes_the_project_glossary_lock(db_session, world):
     assert not await _holds_glossary_lock(db_session, world.home.id)
-    await _drop_orphan_concepts(db_session, world.home.id)
+    await drop_orphan_concepts(db_session, world.home.id)
     assert await _holds_glossary_lock(db_session, world.home.id)

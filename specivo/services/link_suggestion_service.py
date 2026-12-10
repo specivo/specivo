@@ -60,6 +60,7 @@ from specivo.core.constants import (
     SIMILAR_LINKS_MIN_THRESHOLD,
     SIMILAR_LINKS_TOP_K,
 )
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -87,7 +88,7 @@ Pair = tuple[Item, Item]
 THRESHOLD_SETTING = "similar_links_threshold"
 
 #: First key of the two-key advisory lock taken per project while its suggestions are computed.
-_COMPUTE_LOCK_NAMESPACE = 0x5E50
+_COMPUTE_LOCK_NAMESPACE = int(LockNamespace.LINK_SUGGESTIONS)
 
 #: Values per ``IN (...)``.
 _BATCH = 500
