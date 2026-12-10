@@ -22,6 +22,7 @@ import factory
 
 from specivo.models.user import User
 from specivo.services.auth_utils import hash_password
+from specivo.testing.factories.worker import WORKER_SUFFIX
 
 # Pre-hash once at import time — bcrypt is expensive; tests should not pay
 # full cost on every factory call. The hash is valid for "testpassword".
@@ -41,7 +42,7 @@ class UserFactory(factory.Factory):
     class Meta:
         model = User
 
-    login = factory.Sequence(lambda n: f"user{n}")
+    login = factory.Sequence(lambda n: f"user{n}{WORKER_SUFFIX}")
     email = factory.LazyAttribute(lambda obj: f"{obj.login}@example.com")
     password_hash: str | None = _TEST_PASSWORD_HASH
     display_name = factory.LazyAttribute(lambda obj: f"Test User {obj.login.capitalize()}")
@@ -68,7 +69,7 @@ class AdminUserFactory(UserFactory):
     """A UserFactory variant that produces admin users."""
 
     is_admin = True
-    login = factory.Sequence(lambda n: f"admin{n}")
+    login = factory.Sequence(lambda n: f"admin{n}{WORKER_SUFFIX}")
     display_name = factory.LazyAttribute(lambda obj: f"Admin {obj.login.capitalize()}")
 
 
@@ -77,7 +78,7 @@ class ServiceAccountFactory(UserFactory):
 
     is_service_account = True
     password_hash = None  # Service accounts authenticate via API key, no password
-    login = factory.Sequence(lambda n: f"agent{n}")
+    login = factory.Sequence(lambda n: f"agent{n}{WORKER_SUFFIX}")
     display_name = factory.LazyAttribute(lambda obj: f"Agent {obj.login.capitalize()}")
 
 
