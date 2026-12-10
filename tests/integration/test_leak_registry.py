@@ -11,6 +11,7 @@ when something that belongs to the meetings area is in none of them:
 - a read must be a swept surface (``SURFACES``) or listed with a reason (``EXEMPT_READS``); a write a case of the
   on-behalf-of sweep (``WRITES``) or listed with a reason (``EXEMPT_WRITES``); a web form is covered by its REST
   route;
+- every MCP resource, resource template and prompt must be in ``MCP_RESOURCES`` (the MCP sweep reads each);
 - an MCP tool is *in the area* when it belongs to the ``meetings`` or ``knowledge`` toolset, its module handles
   meetings or passages, or it is one of the core tools that read what meetings add to issues and pages; it must be
   in ``MCP_READS``, ``MCP_WRITES`` or ``MCP_EXEMPT``.
@@ -30,7 +31,7 @@ import pytest
 from specivo.mcp import server
 from specivo.mcp.toolsets import KNOWLEDGE, MEETINGS, TOOLSETS
 from specivo.testing.routes import iter_api_routes
-from tests.integration.leak_mcp import MCP_EXEMPT, MCP_READS, MCP_WRITES
+from tests.integration.leak_mcp import MCP_EXEMPT, MCP_READS, MCP_RESOURCES, MCP_WRITES
 from tests.integration.leak_surfaces import EXEMPT_READS, SURFACES, WEB_FORM_REASON
 from tests.integration.leak_writes import EXEMPT_WRITES, WRITES
 
@@ -235,6 +236,22 @@ async def test_no_mcp_entry_names_a_tool_that_is_gone() -> None:
     assert not (named - tools.keys()), sorted(named - tools.keys())
 
 
+async def test_every_mcp_resource_and_prompt_is_swept() -> None:
+    """Resources, resource templates and prompts reach the client like tools: each is read by the MCP sweep."""
+    listed = {
+        *(str(r.uri) for r in await server.mcp.list_resources()),
+        *(t.uri_template for t in await server.mcp.list_resource_templates()),
+        *(p.name for p in await server.mcp.list_prompts()),
+    }
+    assert listed, "no MCP resource found: has the registration changed?"
+    known = {entry.id for entry in MCP_RESOURCES}
+    assert not listed - known, (
+        "An MCP resource or prompt has no entry in the leak suite. Add a McpResource to leak_mcp.MCP_RESOURCES:\n"
+        + "\n".join(sorted(listed - known))
+    )
+    assert not known - listed, f"entries for resources that no longer exist: {sorted(known - listed)}"
+
+
 def test_the_sweep_has_the_surfaces_the_leak_test_plan_names() -> None:
     """Spot guard: the lists of surfaces and tools stay as long as the test plan's list."""
     assert len(SURFACES) >= 80, len(SURFACES)
@@ -249,7 +266,8 @@ def test_every_surface_expects_something_of_the_reader_who_may_open_the_meeting(
     empty = [
         s.id
         for s in SURFACES
-        if not (s.shows or s.count or s.binary or s.refuses_all or s.absent_for_all) and s.id not in NO_CONTROL
+        if not (s.shows or s.count or s.binary or s.refuses_all or s.absent_for_all or s.flip)
+        and s.id not in NO_CONTROL
     ]
     assert not empty, f"surfaces with no positive control: {empty}"
 
@@ -258,11 +276,10 @@ def test_every_surface_expects_something_of_the_reader_who_may_open_the_meeting(
 NO_CONTROL = {
     "web.meetings.speaker_people": "manage_meetings only; the author's answer is the person list",
     "web.series.topics": "an editor's topic list",
-    "links.stats": "counts only; the manager who may call it is a non-reader",
+    "links.stats": "counts only; the manager who may call it is a non-reader (like_without: equal to no meeting)",
     "web.graph": "a shell page: its data comes from links.project",
     "web.timeline": "a shell page: its data comes from timeline",
     "timeline": "dated issues only: no meeting is dated there",
-    "notifications.counts": "numbers only; the unread count is in notifications.list",
     "web.issue_mentions": "text mentions of the issue; no meeting is among them",
     "web.wiki_backlinks": "pages that link here; meetings are not backlinks",
     "glossary.match_count": "needs manage_glossary; the hidden manager holds it",

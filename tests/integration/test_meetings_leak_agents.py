@@ -6,7 +6,8 @@ nobody and for an administrator; a non-participant account working for a partici
 - the person is added to the meeting mid-test: the agent that works for them reads, on every guarded surface, with
   nothing cached; the person is removed again and the agent is refused again;
 - the person is deactivated: every call of the agent, on every API surface, is refused with 403
-  ``on_behalf_of_inactive`` and carries no canary (an open surface included).
+  ``on_behalf_of_inactive`` and carries no canary (an open surface included), and its calendar feed answers as
+  a feed that does not exist.
 """
 
 from __future__ import annotations
@@ -20,16 +21,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tests.integration.leak_harness import check, request
 from tests.integration.leak_surfaces import SURFACES
 from tests.integration.leak_world import (
-    MEETINGS_SOURCE,
     PARTICIPANTS,
     READERS,
     CanaryWorld,
     Reader,
-    rules,  # noqa: F401
-    upload_dir,  # noqa: F401
 )
 from tests.integration.meeting_world import call
-from tests.integration.passage_link_helpers import RuleRuns
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -45,11 +42,6 @@ DYNAMIC = (
     "decisions.detail",
     "meetings.excerpts",
 )
-
-
-@pytest.fixture
-async def canary(client: AsyncClient, db_session: AsyncSession, rules: RuleRuns, upload_dir) -> CanaryWorld:  # noqa: F811
-    return await MEETINGS_SOURCE.build(client, db_session, rules)
 
 
 async def _set_participants(client: AsyncClient, cw: CanaryWorld, extra: tuple[str, ...]) -> None:
@@ -101,4 +93,9 @@ async def test_an_agent_whose_person_is_deactivated_is_refused_everywhere(
         if resp.status_code != 403 or "on_behalf_of_inactive" not in resp.text:
             problems.append(f"{where}: {resp.status_code} {resp.text[:120]!r}")
         problems += [f"{where}: {s!r} in the body" for s in canary.forbidden if s in resp.text]
+    # Its calendar feed reads for the person too: gone with them, as for a feed that does not exist.
+    feed = await client.get(f"/calendar/feeds/{canary.feeds['agent']}.ics")
+    missing = await client.get(f"/calendar/feeds/{canary.feeds['agent'][:-4]}zzzz.ics")
+    if (feed.status_code, feed.content) != (missing.status_code, missing.content):
+        problems.append(f"[ics.feed] {feed.status_code} {feed.text[:120]!r}, a missing feed: {missing.status_code}")
     assert not problems, "\n".join(problems)

@@ -12,7 +12,7 @@ meeting (``visibility=participants``) that holds:
 - links to an issue and a wiki page that every member of the project may open,
   a passage link to each, a decision sourced from a passage, an action item;
 - a place in a meeting series, a notification for each participant and a
-  calendar feed for the readers who have one.
+  calendar feed for every reader who is someone of their own.
 
 The readers (:data:`READERS`) are the cast of the leak test plan: a
 participant, a project manager with every permission who is not a participant,
@@ -21,7 +21,10 @@ anonymous visitor, a project-limited key (of a non-participant and of a
 participant), and agents: a participant service account working for a
 non-participant (``S``), one working for a participant (``T``), a
 non-participant account working for a participant, and an autonomous
-participant account.
+participant account. Also: a member who holds ``view_meetings`` through a
+group, an administrator service account working for a non-participant (a
+confused deputy), an administrator's key limited to the other project, and a
+locked participant (its key and feed still work; its browser session does not) and a deactivated one.
 
 A *source registration* (:class:`LeakSource`) is what a new source of
 restricted content (chats, mail, external items) adds to run the same sweep:
@@ -49,9 +52,11 @@ from specivo.core.config import get_settings
 from specivo.models.attachment import Attachment
 from specivo.models.meeting import Meeting
 from specivo.models.meeting_action_item import MeetingActionItem
+from specivo.models.member import Member, MemberRole
 from specivo.models.notification import Notification
 from specivo.models.role import Role
 from specivo.models.user import User
+from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.services import acting_principal, attachment_service, meeting_media_probe
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.auth_service import _make_access_token
@@ -89,7 +94,12 @@ REDACTED = "CANARY-REDACTED-7f3a"
 #: The words of the open (visible) issue, wiki page and decision: what every reader may still see.
 OPEN_MARKER = "OPENMARK-91c2"
 
-PARTICIPANTS = ("author", "participant", "deleter", "agent", "agent_for_deleter", "autonomous", "agent_for_admin")
+PARTICIPANTS = (
+    "author", "participant", "deleter", "agent", "agent_for_deleter", "autonomous", "agent_for_admin", "locked",
+    "deactivated",
+)  # fmt: skip
+#: Participants whose account is switched off once the world is built (a deactivated one may open nothing).
+SWITCHED_OFF = {"locked": "locked", "deactivated": "deactivated"}
 
 
 @dataclass(frozen=True)
@@ -109,6 +119,12 @@ class Reader:
     note: str = ""
     #: False: only the strings that must be in no response at all are checked (an administrator).
     controls: bool = True
+    #: The reader whose ``skip_readers`` and ``soft_readers`` entries apply to this one too (same role).
+    alias: str = ""
+
+    def named(self, names: tuple[str, ...]) -> bool:
+        """Whether *names* (a surface's skip or soft readers) names this reader or its alias."""
+        return self.name in names or (bool(self.alias) and self.alias in names)
 
 
 READERS: tuple[Reader, ...] = (
@@ -129,6 +145,25 @@ READERS: tuple[Reader, ...] = (
     Reader("agent_S", "agent", False, web=False, note="S: participant account working for a non-participant"),
     Reader("agent_for_author", "agent_for_author", False, web=False, note="non-participant account for a participant"),
     Reader("anonymous", None, False, note="no credentials"),
+    Reader("group_member", "group_member", False, note="view_meetings through a group, not a participant"),
+    Reader(
+        "admin_agent_S",
+        "admin_agent",
+        False,
+        web=False,
+        note="administrator service account working for a non-participant (a confused deputy)",
+    ),  # fmt: skip
+    Reader("admin_scoped_key", "admin_scoped", False, web=False, note="administrator key limited to the other project"),
+    Reader(
+        "locked",
+        "locked",
+        True,
+        web=False,
+        alias="participant",
+        note="a locked participant: locking stops password sign-in only, its key and feed still work",
+    ),
+    Reader("locked_web", "locked", False, api=False, note="the same locked participant in a browser"),
+    Reader("deactivated", "deactivated", False, note="a participant whose account is deactivated"),
     Reader("admin", "admin", True, controls=False, note="an administrator: only the redacted words are checked"),
 )
 
@@ -156,6 +191,10 @@ class CanaryWorld:
     #: The id of each reader's own notification about the meeting (by ``who``).
     notifications: dict[str, int] = field(default_factory=dict)
     users: dict[str, User] = field(default_factory=dict)
+    #: The test's session: what-if checks change the world in a savepoint and roll it back.
+    db: AsyncSession | None = None
+    #: The ids of the two restricted meetings.
+    meeting_ids: tuple[int, ...] = ()
 
     @property
     def key(self) -> str:
@@ -206,17 +245,11 @@ class LeakSource:
     canaries: dict[str, str]
 
 
-@pytest.fixture
-def rules(monkeypatch: pytest.MonkeyPatch) -> RuleRuns:
-    return RuleRuns(monkeypatch)
-
-
-@pytest.fixture
-def upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    target = tmp_path / "attachments"
-    monkeypatch.setattr(attachment_service, "_upload_dir", target)
+def prepare(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RuleRuns:
+    """What the build needs from the test: rule runs it can drive, and an upload folder of its own."""
+    monkeypatch.setattr(attachment_service, "_upload_dir", tmp_path / "attachments")
     monkeypatch.setattr(meeting_media_probe, "queue_probes", lambda items: len(items))
-    return target
+    return RuleRuns(monkeypatch)
 
 
 def cookies_of(user: User) -> dict[str, str]:
@@ -225,37 +258,63 @@ def cookies_of(user: User) -> dict[str, str]:
 
 
 async def _extra_readers(db: AsyncSession, w: World) -> None:
-    """The readers :func:`build_outcomes_world` lacks: a neighbour, an autonomous account, a scoped participant."""
+    """The readers :func:`build_outcomes_world` lacks.
+
+    A neighbour, an autonomous account, an account working for an administrator, a participant's key limited to
+    the other project, a member through a group, an administrator account working for a non-participant, an
+    administrator's key limited to the other project, and two participants whose accounts are switched off at the
+    end of the build.
+    """
     viewer = (await db.execute(select(Role).where(Role.name == f"{w.prefix} Viewer"))).scalar_one()
     editor = (await db.execute(select(Role).where(Role.name == f"{w.prefix} Editor"))).scalar_one()
     low = w.prefix.lower()
-    neighbour = UserFactory.build(login=f"{low}_neighbour", display_name=f"{w.prefix} neighbour", status="active")
-    autonomous = ServiceAccountFactory.build(
-        login=f"{low}_autonomous", display_name=f"{w.prefix} autonomous", status="active"
-    )
-    for_admin = ServiceAccountFactory.build(
-        login=f"{low}_agent_admin", display_name=f"{w.prefix} agent for admin", status="active",
-        works_for_id=w.user("admin").id,
-    )  # fmt: skip
-    db.add_all([neighbour, autonomous, for_admin])
+    people = {
+        name: UserFactory.build(login=f"{low}_{name}", display_name=f"{w.prefix} {name}", status="active")
+        for name in ("neighbour", "group_member", "locked", "deactivated")
+    }
+    accounts = {
+        "autonomous": ServiceAccountFactory.build(
+            login=f"{low}_autonomous", display_name=f"{w.prefix} autonomous", status="active"
+        ),
+        "agent_for_admin": ServiceAccountFactory.build(
+            login=f"{low}_agent_admin", display_name=f"{w.prefix} agent for admin", status="active",
+            works_for_id=w.user("admin").id,
+        ),
+        "admin_agent": ServiceAccountFactory.build(
+            login=f"{low}_admin_agent", display_name=f"{w.prefix} admin agent", status="active", is_admin=True,
+            works_for_id=w.user("member").id,
+        ),
+    }  # fmt: skip
+    db.add_all([*people.values(), *accounts.values()])
     await db.flush()
-    await join(db, neighbour, w.other, viewer)
-    await join(db, autonomous, w.project, editor)
-    await join(db, for_admin, w.project, editor)
-    w.users["neighbour"], w.users["autonomous"], w.users["agent_for_admin"] = neighbour, autonomous, for_admin
+    w.users.update(people)
+    w.users.update(accounts)
+    await join(db, w.user("neighbour"), w.other, viewer)
+    for name in ("autonomous", "agent_for_admin"):
+        await join(db, w.user(name), w.project, editor)
+    for name in ("locked", "deactivated"):
+        await join(db, w.user(name), w.project, viewer)
+    group = UserGroup(name=f"{w.prefix} meeting group")
+    db.add(group)
+    await db.flush()
+    db.add(UserGroupMember(group_id=group.id, user_id=w.user("group_member").id))
+    member = Member(group_id=group.id, project_id=w.project.id)
+    db.add(member)
+    await db.flush()
+    db.add(MemberRole(member_id=member.id, role_id=editor.id))
     service = ApiKeyService()
-    for name in ("neighbour", "autonomous", "agent_for_admin"):
+    for name in (*people, *accounts):
         _key, raw = await service.create_key(
             db, w.user(name).id, f"{low}-{name}", scopes=None, check_scope_access=False
         )
         w.keys[name] = raw
-    # A participant's key limited to the other project: it reaches nothing of this one.
-    _key, raw = await service.create_key(
-        db, w.user("participant").id, f"{low}-participant-scoped", scopes={"projects": [w.other.id]},
-        check_scope_access=False,
-    )  # fmt: skip
-    w.keys["participant_scoped"] = raw
-    w.users["participant_scoped"] = w.user("participant")
+    # Keys limited to the other project: they reach nothing of this one.
+    for name, person in (("participant_scoped", "participant"), ("admin_scoped", "admin")):
+        _key, raw = await service.create_key(
+            db, w.user(person).id, f"{low}-{name}", scopes={"projects": [w.other.id]}, check_scope_access=False
+        )
+        w.keys[name] = raw
+        w.users[name] = w.user(person)
     await db.commit()
     clear_role_cache(db)
 
@@ -263,7 +322,7 @@ async def _extra_readers(db: AsyncSession, w: World) -> None:
 async def build_canary_world(
     client: AsyncClient, db: AsyncSession, rules: RuleRuns, prefix: str = "LKS"
 ) -> CanaryWorld:
-    """The canary world (see the module docstring); needs the ``rules`` and ``upload_dir`` fixtures."""
+    """The canary world (see the module docstring); *rules* come from :func:`prepare` (the ``canary`` fixture)."""
     w = await build_outcomes_world(db, prefix)
     # Every project member may read the wiki, so the hidden ones can open the page the meeting is linked to;
     # the recorder role also manages the glossary (a surface only its managers may call).
@@ -429,7 +488,7 @@ async def build_canary_world(
         assert row is not None
         passage_ids[str(n)] = row.id
     notifications: dict[str, int] = {}
-    for name in ("participant", "agent_for_deleter", "autonomous", "agent", "deleter", "agent_for_admin"):
+    for name in ("participant", "agent_for_deleter", "autonomous", "agent", "deleter", "agent_for_admin", "locked"):
         found = await db.scalar(
             select(Notification.id)
             .where(Notification.user_id == w.user(name).id, Notification.kind == "meeting")
@@ -438,10 +497,15 @@ async def build_canary_world(
         if found is not None:
             notifications[name] = int(found)
     assert {"participant", "agent"} <= notifications.keys(), notifications
+    # A feed for every reader who is someone of their own (a limited key is a way in, not a reader of feeds).
     feeds = {}
-    for name in ("participant", "member", "manager", "issues_only"):
+    for name in sorted({r.who for r in READERS if r.who is not None} - {"participant_scoped", "admin_scoped"}):
         _feed, token = await make_feed(db, w.user(name), kinds=["meetings"])
         feeds[name] = token
+    for name, account_status in SWITCHED_OFF.items():
+        w.user(name).status = account_status
+    await db.commit()
+    meeting_ids = (meeting.id, second_row.id)
     return CanaryWorld(
         world=w,
         number=number,
@@ -461,6 +525,8 @@ async def build_canary_world(
         feeds=feeds,
         notifications=notifications,
         users=w.users,
+        db=db,
+        meeting_ids=meeting_ids,
     )
 
 
@@ -476,4 +542,5 @@ __all__ = [
     "LeakSource",
     "Reader",
     "create_meeting",
+    "prepare",
 ]

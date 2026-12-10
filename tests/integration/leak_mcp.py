@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from tests.integration.leak_world import CanaryWorld
 
@@ -225,6 +225,41 @@ MCP_WRITES: tuple[McpWrite, ...] = (
         },
         refusal="may not make this change",
         allowed_refused=True,
+    ),
+)
+
+
+@dataclass(frozen=True)
+class McpResource:
+    """An MCP resource, resource template or prompt; the sweep reads it as every reader with a key.
+
+    ``id`` is what the server lists (a resource's URI, a template's URI template, a prompt's name); ``uri`` the
+    resource read (a template filled in), ``arguments`` a prompt's.
+    """
+
+    id: str
+    kind: Literal["resource", "template", "prompt"]
+    uri: str = ""
+    arguments: dict[str, str] | None = None
+    #: A text every reader gets: the positive control.
+    shows: str = ""
+    note: str = ""
+
+
+MCP_RESOURCES: tuple[McpResource, ...] = (
+    McpResource(
+        "specivo://docs/agent-setup",
+        "resource",
+        "specivo://docs/agent-setup",
+        shows="specivo_list_meetings",
+        note="the setup guide, built from the tool registry and the docs modules: no project data",
+    ),
+    McpResource(
+        "specivo://docs/tools/{name}",
+        "template",
+        "specivo://docs/tools/specivo_show_meeting",
+        shows="specivo_show_meeting",
+        note="one tool's help: no project data",
     ),
 )
 
