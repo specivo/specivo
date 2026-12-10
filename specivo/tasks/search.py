@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import logging
 
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.tasks import celery_app
 from specivo.tasks._async import run_async, task_session
 
@@ -50,7 +51,7 @@ def running_task_key(project_id: int | None) -> str:
 
 
 #: First key of the advisory locks a reindex takes (distinct from the link graph rebuild's).
-FTS_REINDEX_LOCK_NAMESPACE = 0x5E51
+FTS_REINDEX_LOCK_NAMESPACE = int(LockNamespace.FTS_REINDEX)
 #: Seconds the Redis run lock lives without a refresh; refreshed at each progress report.
 FTS_REINDEX_LOCK_TTL = 300
 

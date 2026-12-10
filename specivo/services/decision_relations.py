@@ -30,6 +30,7 @@ from sqlalchemy.exc import IntegrityError
 
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError
 from specivo.core.i18n import gettext as _
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.models.decision import (
     LINK_DOCUMENTED_IN,
     LINK_IMPLEMENTED_BY,
@@ -55,7 +56,7 @@ CODE_LINK_EXISTS = "link_exists"
 CODE_LINK_TARGET_TYPE = "link_target_type"
 
 #: The advisory lock class of superseding (with the project id as the second key).
-_SUPERSEDE_LOCK = 679_001
+_SUPERSEDE_LOCK = int(LockNamespace.DECISION_SUPERSEDE)
 #: The longest chain walked when looking for a cycle; a chain that reaches it is refused as a cycle would be.
 _CHAIN_MAX = 10_000
 #: The unique index a duplicate link violates.

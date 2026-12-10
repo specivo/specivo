@@ -47,12 +47,14 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.lock_namespaces import LockNamespace
+
 logger = logging.getLogger(__name__)
 
 #: The largest ``halfvec`` pgvector indexes with HNSW.
 MAX_INDEXED_DIMENSIONS = 4000
 #: The first key of the advisory locks taken while a partition is created or dropped.
-ADVISORY_NAMESPACE = 0x5350_0002
+ADVISORY_NAMESPACE = int(LockNamespace.VECTOR_PARTITIONS)
 #: How long creating or dropping a partition waits for each table lock. While it waits, content
 #: writes (and, for a drop, searches) queue behind it, so it gives up rather than stall them.
 LOCK_TIMEOUT = "10s"

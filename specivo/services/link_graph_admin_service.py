@@ -39,6 +39,7 @@ from typing import Any
 from sqlalchemy import and_, exists, false, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.models.attachment import Attachment
 from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
@@ -51,7 +52,7 @@ from specivo.models.wiki import Wiki, WikiPage
 logger = logging.getLogger(__name__)
 
 #: First key of the advisory lock a full rebuild (and an import) takes; the second is the project id, 0 = instance.
-LINK_REBUILD_LOCK_NAMESPACE = 0x5E50
+LINK_REBUILD_LOCK_NAMESPACE = int(LockNamespace.LINK_REBUILD)
 #: Seconds the Redis run lock lives without a refresh; the task refreshes it after every batch.
 LINK_REBUILD_LOCK_TTL = 300
 #: Sources per progress report and lock refresh.

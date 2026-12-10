@@ -65,12 +65,14 @@ from datetime import date
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.lock_namespaces import LockNamespace
+
 logger = logging.getLogger(__name__)
 
 #: How long a partition change waits for a lock before it gives up (the next run tries again).
 LOCK_TIMEOUT = "5s"
 #: The first key of the group advisory locks (``pg_try_advisory_xact_lock(namespace, hashtext(group))``).
-ADVISORY_NAMESPACE = 0x5350_0001
+ADVISORY_NAMESPACE = int(LockNamespace.TABLE_PARTITIONS)
 
 _NAME = re.compile(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?$")
 _LITERAL = re.compile(r"^[0-9a-fA-F:.\- T+]+$")
