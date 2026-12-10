@@ -37,6 +37,20 @@ fail() {
     exit 1
 }
 
+# nginx serves /health/ only to internal addresses, so ask it from inside the nginx
+# container (on Docker Desktop host requests do not come from one), and check that
+# the published port answers too.
+healthy() {
+    for _ in $(seq 1 20); do
+        if docker compose exec -T nginx wget -qO- http://127.0.0.1/health/ >/dev/null 2>&1 &&
+            curl --fail --silent --show-error -o /dev/null "http://localhost:$PORT/"; then
+            return 0
+        fi
+        sleep 3
+    done
+    return 1
+}
+
 cleanup() {
     rc=$?
     cd "$WORKDIR"
@@ -72,6 +86,7 @@ SPECIVO_NGINX_IP=$NET.2
 SECRET_KEY=$(openssl rand -hex 32)
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 VALKEY_PASSWORD=$(openssl rand -hex 24)
+MEDIA_VALKEY_PASSWORD=$(openssl rand -hex 24)
 SPECIVO_PG_IMAGE=$OLD_PG
 EOF
 
@@ -139,7 +154,7 @@ hits="$(sql "SELECT count(*) FROM issues WHERE search_vector @@ plainto_tsquery(
 grep -qx "SPECIVO_PG_IMAGE=$NEW_PG" .env || fail ".env does not name $NEW_PG"
 docker run --rm --entrypoint sh -v "$WORKDIR/data/postgresql:/p:ro" "$OLD_PG" -c "test -s /p/$old_major/docker/PG_VERSION" ||
     fail "the old cluster is gone"
-curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors "http://localhost:$PORT/health/" >/dev/null
+healthy || fail "Specivo did not answer /health/ (inside nginx) and / (published port)"
 echo "PostgreSQL $new_major: vector=$new_vector"
 docker run --rm --entrypoint du -v "$WORKDIR/data/postgresql:/p:ro" "$OLD_PG" -sh "/p/$old_major" "/p/$new_major" /p/pg-upgrade
 echo "Upgrade up to the switch took $((t1 - t0)) s"
