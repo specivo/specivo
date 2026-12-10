@@ -15,7 +15,7 @@ import textwrap
 from dataclasses import dataclass, field
 
 import httpx
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 # Console messages that are not real errors (browser extensions, dev tooling)
 CONSOLE_ALLOWLIST: list[str] = [
@@ -156,3 +156,21 @@ def role_id(api: httpx.Client, name: str) -> int:
                 return int(role["id"])
         offset += len(body["items"])
         assert body["items"] and offset < body["total_count"], f"no role named {name!r}"
+
+
+def open_relations_tab(page: Page, ref: str) -> Locator:
+    """Open an issue's Relations tab and wait until htmx has wired up its content.
+
+    htmx wires up swapped-in forms only when the swap settles, a moment after
+    the content shows; a key pressed in between submits the form natively.
+    Returns the ``#issue-mentions`` block.
+    """
+    page.goto(f"/issue/{ref}/")
+    page.evaluate(
+        "window.__mentionsSettled = false;"
+        " document.body.addEventListener('htmx:afterSettle', (e) => {"
+        " if (e.detail.target && e.detail.target.id === 'issue-mentions') window.__mentionsSettled = true; });"
+    )
+    page.locator(".activity-tab", has_text="Relations").click()
+    page.wait_for_function("window.__mentionsSettled === true")
+    return page.locator("#issue-mentions")
