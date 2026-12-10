@@ -15,8 +15,10 @@ token that is the login of a person the writer may see is that user; any
 other token is kept as a name, as written.
 
 **Edits** send only what the form changed against the values it was
-rendered with (``*_was`` fields): a source or a decider the writer cannot
-see is not in the form, so leaving those fields alone keeps them.
+rendered with (``*_was`` fields): a source the writer cannot see is not in
+the form, so leaving that field alone keeps it. Deciders the writer cannot
+see are not in the form either; the form counts them, and saving keeps them
+whatever the field says (``DecisionService.update``).
 
 The writes go through ``DecisionService`` and ``decision_relations`` with the
 ``web`` channel: the same permission checks, "on behalf of" guard and audit
@@ -50,7 +52,7 @@ from specivo.schemas.decision import MAX_DECIDERS, REF_MAX, TEXT_MAX, DeciderIn,
 from specivo.services import decision_relations
 from specivo.services.decision_items import load_view, resolve_source
 from specivo.services.decision_service import CHANNEL_WEB, DecisionService
-from specivo.services.permission_service import visible_users_clause
+from specivo.services.nameable_users import viewers_users_clause
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -202,13 +204,13 @@ def _tokens(text: str) -> list[str]:
 
 
 async def _known_logins(session: AsyncSession, writer: User, tokens: list[str]) -> set[str]:
-    """The tokens (lower case) that are logins of people *writer* may see."""
+    """The tokens (lower case) that are logins of people *writer*, and the person an agent acts for, may see."""
     if not tokens:
         return set()
     stmt = select(func.lower(User.login)).where(
         func.lower(User.login).in_([t.lower() for t in tokens]), User.is_service_account.is_(False)
     )
-    clause = await visible_users_clause(session, writer)
+    clause = await viewers_users_clause(session, writer)
     if clause is not None:
         stmt = stmt.where(clause)
     return set((await session.execute(stmt)).scalars())

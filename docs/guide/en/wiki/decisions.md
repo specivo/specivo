@@ -113,7 +113,8 @@ The page shows:
 
 Someone your roles do not let you see in the user list is shown as *a person*, never by name: as
 the recorder, among who decided, under a link and in the history. An AI agent working for you sees
-only the names you could see.
+only the names you could see. When you edit a decision, **Who decided** lists only the people you
+can see and says how many others it names; saving keeps those others, whatever you change.
 
 ### Link issues and pages
 

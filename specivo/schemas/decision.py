@@ -108,7 +108,8 @@ class DecisionUpdate(_Fields):
     """``PATCH /projects/{key}/decisions/{n}/``: only the fields sent change; ``lock_version`` is required.
 
     ``null`` clears ``rationale``, ``decided_on`` and ``source``; ``deciders``
-    replaces the list. ``status`` cannot become ``superseded`` here (use
+    replaces the deciders the writer may see (those hidden from them stay).
+    ``status`` cannot become ``superseded`` here (use
     ``supersede``); setting another status on a superseded decision clears
     ``superseded_by``.
     """
