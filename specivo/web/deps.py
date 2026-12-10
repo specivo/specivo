@@ -746,7 +746,8 @@ async def load_header_notifications(request: Request, db: AsyncSession, user: ob
 
     The same guard as ``load_active_timer``: only a ``GET`` that is not an htmx
     request renders the header, so everything else skips the query (one
-    ``count`` on the user's own rows). The bell's badge is therefore right
+    grouped ``count`` on the user's own rows; the meetings rule costs more only
+    when some unread row is about a meeting, ``NotificationStore.counts``). The bell's badge is therefore right
     without JavaScript on every signed-in page; the component keeps it current
     from there.
     """

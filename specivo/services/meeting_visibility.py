@@ -196,10 +196,10 @@ async def reader_ids(session: AsyncSession, meeting: Meeting) -> set[int]:
 
     Recipients, not readers of content: a live event carries ids only and goes
     to browser sessions only (API keys get no realtime ticket), and a
-    notification row is read through :func:`visible_meetings_clause`: an
-    agent reading its notifications for a person who may not open the
-    meeting does not get the row at all, nor count it
-    (``notification_store.reader_inbox_clause``).
+    notification row is read through :func:`visible_meetings_clause`: a
+    reader who lost the meeting since, or an agent reading its notifications
+    for a person who may not open it, does not get the row at all, nor count
+    it (``notification_store.reader_inbox_clause``).
     """
     enabled = await session.scalar(
         select(EnabledModule.id).where(
