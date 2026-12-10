@@ -116,8 +116,13 @@ async def remember(
 
     Only for a series the actor may open under that lock: someone mapping a
     speaker in a meeting of a series hidden from them (or lost meanwhile)
-    must not change what that series remembers (None: nothing is written).
+    must not change what that series remembers (None: nothing is written). A meeting restricted to its
+    participants leaves no memory at all: the series' readers are not its readers.
     """
+    # A restricted meeting's speaker labels (and the people they map to) must not reach the readers of its series.
+    restricted = await session.scalar(select(Meeting.visibility).where(Meeting.conversation_id == conversation.id))
+    if restricted == VISIBILITY_PARTICIPANTS:
+        return None
     series = await _locked_series(session, conversation, actor)
     if series is None:
         return None
