@@ -150,6 +150,20 @@
     {% if admin_held_back %}
     <p class="flash flash-warning" role="status" data-testid="admin-held-back">{% trans %}Administrator rights held back: the person it works for is not an active administrator, so this agent acts with its own roles only.{% endtrans %}</p>
     {% endif %}
+    {% if hidden_issues %}
+    <div class="flash flash-warning" role="status" data-testid="works-for-hidden-issues">
+      <p>{% trans count=hidden_issues|length %}This agent is assigned to %(count)s issue that the person it works for cannot see. The agent cannot open it either: an agent sees only what its person sees.{% pluralize %}This agent is assigned to %(count)s issues that the person it works for cannot see. The agent cannot open them either: an agent sees only what its person sees.{% endtrans %}</p>
+      <ul>
+        {% for issue in hidden_issues[:20] %}
+        <li><a href="{{ base }}/issue/{{ issue.display_key }}/">{{ issue.display_key }}</a> {{ issue.subject }}</li>
+        {% endfor %}
+      </ul>
+      <form method="post" action="{{ base }}/admin/users/{{ target_user.id }}/works-for/unassign-hidden/">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="sp-btn sp-btn-ghost" data-testid="works-for-unassign-hidden">{% trans %}Unassign the agent from them{% endtrans %}</button>
+      </form>
+    </div>
+    {% endif %}
     {% else %}
     <p style="font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); margin-bottom: var(--sp-space-md);" data-testid="works-for-none">{% trans %}Nobody: the agent's usage is billed through its own accounts.{% endtrans %}</p>
     {% endif %}

@@ -10,6 +10,7 @@ served; a plugin may add routes of its own through ``get_routers()``.
 
 from fastapi import APIRouter
 
+from specivo.api.v1.admin.agent_issues import router as admin_agent_issues_router
 from specivo.api.v1.admin.audit import router as admin_audit_router
 from specivo.api.v1.admin.email import router as admin_email_router
 from specivo.api.v1.admin.embedding_models import router as admin_embedding_models_router
@@ -147,6 +148,7 @@ api_router.include_router(agent_sessions_router)
 api_router.include_router(hermes_events_router)
 api_router.include_router(hermes_receivers_router)
 api_router.include_router(admin_users_router)
+api_router.include_router(admin_agent_issues_router)
 api_router.include_router(admin_user_groups_router)
 api_router.include_router(admin_roles_router)
 api_router.include_router(admin_sso_router)

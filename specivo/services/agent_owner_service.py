@@ -4,14 +4,23 @@ An administrator sets it. The AI usage the agent reports is then billed as that
 person (:mod:`specivo.services.ai_billing_resolution`): their billing accounts,
 plans, seats and budgets cover it, while the entries stay the agent's. Setting
 or clearing it resolves the agent's entries again and is audited.
+
+An agent reads only what its person may see (``acting_principal.read_binding``).
+After a move, issues still assigned to the agent that the new person may not
+see (often the previous person's private issues) are out of its reach:
+:meth:`AgentOwnerService.hidden_assigned_issues` lists them for the
+administrator, and :meth:`AgentOwnerService.unassign_hidden_issues` clears
+their assignee.
 """
 
 from __future__ import annotations
 
 from fastapi import Request
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AppError, NotFoundError
+from specivo.models.issue import Issue
 from specivo.models.user import User
 from specivo.realtime.control import access_changed
 from specivo.services.anonymous_user_service import refuse_system_user
@@ -72,6 +81,44 @@ class AgentOwnerService:
             request=request,
         )
         return True
+
+    @staticmethod
+    async def hidden_assigned_issues(session: AsyncSession, agent: User) -> list[Issue]:
+        """The issues assigned to *agent* that the person it works for may not see, by key.
+
+        The agent cannot open them either: its reads are bound to that person.
+        Empty for a person and for an agent working for nobody. A person who
+        is missing or not active sees nothing, so every assigned issue is listed.
+        """
+        if not agent.is_service_account or agent.works_for_id is None:
+            return []
+        from specivo.services.issue_service import IssueService
+
+        stmt = select(Issue).where(Issue.assigned_to_id == agent.id)
+        person = await session.get(User, agent.works_for_id)
+        if person is not None and person.status == "active":
+            visible = await IssueService().visible_issues_clause(session, person)
+            if visible is not None:
+                stmt = stmt.where(Issue.id.not_in(select(Issue.id).where(visible)))
+            else:
+                return []
+        stmt = stmt.order_by(Issue.project_key, Issue.sequence_number)
+        return list((await session.execute(stmt)).scalars())
+
+    async def unassign_hidden_issues(self, session: AsyncSession, agent: User, *, actor: User) -> list[str]:
+        """Clear the assignee of :meth:`hidden_assigned_issues` as *actor* (an administrator); their keys.
+
+        Each change goes through the issue's history and notifications like any
+        edit. The caller commits.
+        """
+        from specivo.services.issue_service import IssueService
+
+        issues = IssueService()
+        keys: list[str] = []
+        for issue in await self.hidden_assigned_issues(session, agent):
+            await issues.clear_assignee(session, issue, actor)
+            keys.append(issue.display_key)
+        return keys
 
     @staticmethod
     async def _check_owner(session: AsyncSession, agent: User, owner_id: int) -> None:
