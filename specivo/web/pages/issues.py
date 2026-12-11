@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import NotFoundError
+from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.core.lookup_cache import get_lookups as _get_cached_lookups
 from specivo.models.version import Version
@@ -42,6 +42,7 @@ from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import TimeEntryService
 from specivo.services.version_service import picker_order
 from specivo.services.wiki_link_keys import resolve_wiki_link_keys
+from specivo.services.workflow_service import WORKFLOW_CODES
 from specivo.web.boards import (
     IssueListQuery,
     board_context,
@@ -1099,5 +1100,10 @@ async def move_issue_form(
         moved = await _issue_svc.move(db, issue, target, user, notes=notes or None)
     except ValidationError as exc:
         raise HTTPException(status_code=400, detail=exc.message) from exc
+    except AppError as exc:
+        # A field rule of the issue's status protects a field the move would clear.
+        if exc.code not in WORKFLOW_CODES:
+            raise
+        raise HTTPException(status_code=422, detail=exc.message) from exc
 
     return redirect_to(f"/issue/{moved.display_key}/", status_code=302)

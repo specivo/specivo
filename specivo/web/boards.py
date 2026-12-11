@@ -242,8 +242,8 @@ async def move_targets(
     if reader.is_anonymous or not await check_permission(reader, project_id, Permission.EDIT_ISSUES, session):
         return None
     workflow = WorkflowService()
-    open_to_all = reader.is_admin or not await workflow._has_any_transitions(session)
-    role_ids = [] if open_to_all else await workflow._get_user_role_ids(session, reader, project_id)
+    open_to_all = workflow.bypasses(reader, project_id) or not await workflow._has_any_transitions(session)
+    role_ids = [] if open_to_all else await workflow.role_ids(session, reader, project_id)
     allowed: dict[tuple[int, int], list[int]] = {}
     targets: dict[int, list[int]] = {}
     for card in cards:

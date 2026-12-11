@@ -260,6 +260,12 @@ class SprintService:
         through the ORM so its ``lock_version`` and ``updated_at`` advance, and
         emits ``issue.updated`` as any sprint change does. The completion is
         audited (``SPRINT_COMPLETED``). No notification is sent.
+
+        Workflow field rules do not judge the sprint change: closing a sprint
+        is the project's decision (``manage_sprints``), taken for all its
+        issues at once, and an unfinished issue kept in a completed sprint
+        would be stranded there (no edit can put it back in one). A read-only
+        or required ``sprint_id`` binds the issue's own edits.
         """
         if sprint.status != "active":
             raise ConflictError("Only active sprints can be completed")

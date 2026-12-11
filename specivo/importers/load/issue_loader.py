@@ -83,6 +83,7 @@ _IMPORT_CHECKS = CreateChecks(
     date_order=False,
     priority_active=False,
     module=False,
+    workflow=False,
 )
 _metadata_schema_service = MetadataSchemaService()
 _tag_service = TagService()

@@ -444,6 +444,12 @@ class NestedSetService:
 
         Only updates the parent; does NOT recurse up the tree.
         Callers are responsible for recursing if needed.
+
+        Workflow field rules do not judge these values: they are derived
+        from the children, whose own writes the rules judged, so a read-only
+        or required date or progress on the parent's status never refuses or
+        stops the roll-up (refusing it would leave the parent out of step
+        with its children).
         """
         children = await self.get_direct_children(session, parent)
         if not children:

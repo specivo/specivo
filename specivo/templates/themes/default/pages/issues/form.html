@@ -31,7 +31,7 @@
        subject: {{ (issue.subject if issue else "") | tojson }},
        tracker_id: {{ issue.tracker_id if issue else (trackers[0].id if trackers else 0) }},
        description: {{ (issue.description if issue and issue.description else "") | tojson }},
-       status_id: {{ preselect_status_id if preselect_status_id else (issue.status_id if issue else (statuses[0].id if statuses else 0)) }},
+       status_id: {{ preselect_status_id if preselect_status_id else (issue.status_id if issue else 0) }},
        priority_id: {{ issue.priority_id if issue else 0 }},
        assigned_to_id: {{ issue.assigned_to_id if issue and issue.assigned_to_id else "null" }},
        start_date: {{ (issue.start_date.isoformat() if issue and issue.start_date else "") | tojson }},
@@ -43,7 +43,7 @@
        is_private: {{ "true" if (issue.is_private if issue else (trackers[0].private_by_default if trackers else false)) else "false" }},
        canSetPrivate: {{ "true" if can_set_private else "false" }},
        trackerPrivateDefaults: { {% for t in trackers %}"{{ t.id }}": {{ "true" if t.private_by_default else "false" }}{{ "," if not loop.last }}{% endfor %} },
-       version_id: {{ issue.version_id if issue and issue.version_id else "null" }},
+       version_id: {{ issue.fixed_version_id if issue and issue.fixed_version_id else "null" }},
        mode: {{ mode | tojson }},
        projectKey: {{ project.key | tojson }},
        displayKey: {{ (issue.display_key if issue else "") | tojson }},
@@ -130,6 +130,10 @@
         <div class="form-group">
           <label class="modal-label" for="status">{% trans %}Status{% endtrans %}</label>
           <select id="status" class="modal-input" x-model.number="status_id">
+            {% if mode == 'create' %}
+            {# A new issue starts in its tracker's default status unless the workflow lets the author pick another. #}
+            <option value="0">{% trans %}-- Default --{% endtrans %}</option>
+            {% endif %}
             {% for s in statuses %}
             <option value="{{ s.id }}">{{ s.name }}</option>
             {% endfor %}
