@@ -43,7 +43,7 @@
        is_private: {{ "true" if (issue.is_private if issue else (trackers[0].private_by_default if trackers else false)) else "false" }},
        canSetPrivate: {{ "true" if can_set_private else "false" }},
        trackerPrivateDefaults: { {% for t in trackers %}"{{ t.id }}": {{ "true" if t.private_by_default else "false" }}{{ "," if not loop.last }}{% endfor %} },
-       version_id: {{ issue.version_id if issue and issue.version_id else "null" }},
+       version_id: {{ issue.fixed_version_id if issue and issue.fixed_version_id else "null" }},
        mode: {{ mode | tojson }},
        projectKey: {{ project.key | tojson }},
        displayKey: {{ (issue.display_key if issue else "") | tojson }},

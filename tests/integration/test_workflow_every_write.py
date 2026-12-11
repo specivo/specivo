@@ -442,3 +442,37 @@ async def test_the_parent_roll_up_is_not_judged_by_field_rules(db_session: Async
     await _ISSUES.update(db, child, IssueUpdate(done_ratio=50, lock_version=child.lock_version), w.user("rita"))
     await db.commit()
     assert (await stored_seed(db, w)).done_ratio == 50
+
+
+async def test_someone_else_editing_a_pattern_must_be_allowed_its_template_status(
+    db_session: AsyncSession, world: WorkflowWorld
+) -> None:
+    """mona's series creates in Closed; rita, who may not, cannot put her content into it."""
+    from specivo.schemas.recurring_pattern import RecurringPatternUpdate
+
+    w = world
+    service = RecurringPatternService()
+    pattern = await service.create(db_session, w.project, _pattern(w, w.closed.id), w.user("mona"))
+    await db_session.commit()
+    edit = RecurringPatternUpdate(template_subject="Rita's text", lock_version=pattern.lock_version)
+    with pytest.raises(AppError) as refused:
+        await service.update(db_session, pattern, edit, w.user("rita"))
+    assert refused.value.code == "workflow_transition_denied"
+    # Refused before anything changed; the author's own edits are not judged again.
+    own = RecurringPatternUpdate(template_subject="Mona's text", lock_version=pattern.lock_version)
+    await service.update(db_session, pattern, own, w.user("mona"))
+
+
+async def test_a_move_lands_only_in_a_status_the_mover_may_create_in_there(
+    client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld, target: Project
+) -> None:
+    w = world
+    seed = await stored_seed(db_session, w)
+    seed.status_id = w.closed.id
+    await db_session.commit()
+    # mona may close issues here, but her role in the target project has no transition to Closed.
+    resp = await _move(client, w, "mona", target)
+    assert resp.status_code == 422, resp.text
+    assert _error_code(resp) == "workflow_transition_denied"
+    assert (await stored_seed(db_session, w)).project_id == w.project.id
+    assert (await _move(client, w, "ada", target)).status_code == 200

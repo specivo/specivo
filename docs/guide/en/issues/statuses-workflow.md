@@ -78,18 +78,20 @@ A new issue starts in its tracker's default status. Creating it in another statu
 transition from the default one, so your roles need that transition; otherwise the save answers `422`
 with `workflow_transition_denied`. The **New Issue** form starts on **-- Default --** for this reason.
 The required fields of the status the issue is created in need a value. Read-only rules don't apply to
-a new issue: they protect a value once the issue has one.
+a new issue: they protect a value once the issue has one. Issues made from a meeting's action item or a
+transcript passage start in the default status and need its required fields too.
 
 A recurring pattern's template status is checked the same way when the pattern is saved, taken over, or
-its status or tracker changes. Its generated issues are then created in that status without a new check,
+its status or tracker changes, and for anyone but its author who edits it or overrides an occurrence. Its generated issues are then created in that status without a new check,
 so a workflow changed later doesn't stop the series.
 
 ### Other changes to an issue
 
 - **Moving an issue** to another project clears its target version, sprint and category, and the
   assignee when they can't be assigned there. The move is judged like a save that clears those fields,
-  by the rules of the issue's status where it is now: a read-only or required field with a value stops
-  the move.
+  by the rules of the issue's status where it is now: a field it clears that is read-only, or required,
+  stops the move. In the target project the issue keeps its status, so your roles there must allow
+  creating an issue in that status, with its required fields.
 - **Completing a sprint** moves its unfinished issues to another sprint or the backlog without checking
   field rules, since an issue kept in a completed sprint couldn't be moved out by anyone.
 - **A parent's** start date, due date and **% done** come from its children and are not judged by field

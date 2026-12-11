@@ -1563,8 +1563,14 @@ class IssueService:
             )
 
         new_assignee_id = await assignable_or_none(session, target_project, issue.assigned_to_id, user)
-        # The fields the move clears, judged by the field rules where the issue is now.
-        await self.workflow_service.check_write(session, self.workflow_service.move(issue, new_assignee_id), user)
+        # The fields the move clears, judged by the field rules where the issue is now; where it goes,
+        # the issue arrives in its status as a new issue would.
+        move = self.workflow_service.move(issue, new_assignee_id)
+        await self.workflow_service.check_write(session, move, user)
+        arriving = {name: move.data.get(name, getattr(issue, name)) for name in FIELD_RULE_FIELDS}
+        await self.workflow_service.initial_status(
+            session, target_project.id, issue.tracker_id, issue.status_id, arriving, user
+        )
 
         old_project_key = issue.project_key
         old_seq = issue.sequence_number

@@ -382,6 +382,20 @@ class WorkflowService:
             await self.check_write(session, write, author, Permission.ADD_ISSUES)
         return status_id if status_id is not None else default_status_id
 
+    async def check_template_status(
+        self, session: AsyncSession, project_id: int, tracker_id: int, status_id: int | None, actor: User
+    ) -> None:
+        """Refuse a recurring template status the workflow forbids *actor* to create an issue in.
+
+        Judged as a new issue's status (:meth:`creation` with no values): a
+        transition from the tracker's default status, for an agent's person
+        too (403). None (the default) always passes. Field rules are not
+        judged: a generated issue's values are known per occurrence, and the
+        rules judge its later edits.
+        """
+        if status_id is not None:
+            await self.initial_status(session, project_id, tracker_id, status_id, None, actor)
+
     @staticmethod
     def creation(
         project_id: int,
@@ -434,7 +448,8 @@ class WorkflowService:
             return
         if write.changes_status:
             await self._check_transition(session, write.issue, write.target_status_id, user)
-        await self._check_field_rules(session, write, user)
+        if write.kind != "template":  # a template is judged by its status only
+            await self._check_field_rules(session, write, user)
 
     async def validate_transition(
         self,
@@ -551,9 +566,9 @@ class WorkflowService:
     def _field_change(write: WorkflowWrite, field_name: str) -> _FieldChange:
         requested, new_val = _requested_value(write.data, field_name)
         current_val = getattr(write.issue, field_name, None)
-        if field_name == "estimated_hours" and requested and not new_val and not current_val:
-            # Zero estimated hours reads as none, so clearing it is no change.
-            requested = False
+        if field_name == "estimated_hours":
+            # Zero estimated hours reads as none, stored or sent.
+            new_val, current_val = new_val or None, current_val or None
         entering = write.changes_status or write.kind != "edit"
         return _FieldChange(requested=requested, new=new_val, current=current_val, entering=entering)
 

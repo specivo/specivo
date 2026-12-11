@@ -96,6 +96,7 @@ from specivo.services.security_audit_service import AuditEvent, SecurityAuditSer
 from specivo.services.workflow_service import WorkflowService
 
 logger = logging.getLogger(__name__)
+_WORKFLOW = WorkflowService()
 
 # A short validation window used purely to surface incoherent recurrence rules
 # at create/update time (the engine raises ValueError on a bad spec).
@@ -155,7 +156,7 @@ class RecurringPatternService(RecurringGenerator):
         """
         await agent_write_guard.recurring_pattern_write(session, author, project.id)
         await self._require_author_rights(session, project, author)
-        await self._check_template_status(
+        await _WORKFLOW.check_template_status(
             session, project.id, data.template_tracker_id, data.template_status_id, author
         )
         check_markdown_length(data.template_description, "template_description")
@@ -380,29 +381,20 @@ class RecurringPatternService(RecurringGenerator):
     async def _check_updated_template(
         self, session: AsyncSession, pattern: RecurringPattern, updates: dict[str, Any], actor: User
     ) -> None:
-        """A changed priority must exist and be active (422), a changed status or tracker meet the workflow
-        (:meth:`_check_template_status`); then the assignees (:meth:`_check_updated_assignees`)."""
+        """A changed priority must exist and be active (422); the template status must meet the workflow
+        (``WorkflowService.check_template_status``) when it or the tracker changes, or when *actor* is not the author
+        (their content is created in that status); then the assignees (:meth:`_check_updated_assignees`)."""
         priority_id = updates.get("template_priority_id")
         if priority_id is not None and priority_id != pattern.template_priority_id:
             await require_priority(session, priority_id, field="template_priority_id")
         tracker_id = updates.get("template_tracker_id") or pattern.template_tracker_id
         status_id = updates.get("template_status_id", pattern.template_status_id)
-        if (tracker_id, status_id) != (pattern.template_tracker_id, pattern.template_status_id):
-            await self._check_template_status(session, pattern.project_id, tracker_id, status_id, actor)
+        # Content written into a status by someone else than the author must be allowed there for the writer too.
+        if (tracker_id, status_id) != (pattern.template_tracker_id, pattern.template_status_id) or (
+            actor.id != pattern.author_id
+        ):
+            await _WORKFLOW.check_template_status(session, pattern.project_id, tracker_id, status_id, actor)
         await self._check_updated_assignees(session, pattern, updates, actor)
-
-    async def _check_template_status(
-        self, session: AsyncSession, project_id: int, tracker_id: int, status_id: int | None, actor: User
-    ) -> None:
-        """Refuse a template status the workflow forbids *actor* to create an issue in (422; 403 for an agent's person).
-
-        Judged as a new issue's status (``WorkflowService.creation``): a
-        transition from the tracker's default status. None (the default)
-        always passes. Field rules are not judged here: a generated issue's
-        values are known per occurrence, and the rules judge its later edits.
-        """
-        if status_id is not None:
-            await WorkflowService().initial_status(session, project_id, tracker_id, status_id, None, actor)
 
     async def _check_updated_assignees(
         self, session: AsyncSession, pattern: RecurringPattern, updates: dict[str, Any], actor: User
@@ -531,11 +523,11 @@ class RecurringPatternService(RecurringGenerator):
 
         The author's rights (:meth:`_require_author_rights`), the pattern's
         privacy (``issue_privacy.resolve``) and its template status
-        (:meth:`_check_template_status`), each for an agent's person too.
+        (``WorkflowService.check_template_status``), each for an agent's person too.
         """
         await self._require_author_rights(session, project, actor)
         await issue_privacy.resolve(session, project, pattern.template_tracker_id, pattern.is_private, actor)
-        await self._check_template_status(
+        await _WORKFLOW.check_template_status(
             session, project.id, pattern.template_tracker_id, pattern.template_status_id, actor
         )
 
@@ -632,6 +624,10 @@ class RecurringPatternService(RecurringGenerator):
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         project = await self._resolve_project(session, pattern.project_id)
         stored = await checked_override_payload(session, project, pattern, payload, actor)
+        if actor.id != pattern.author_id:
+            await _WORKFLOW.check_template_status(
+                session, project.id, pattern.template_tracker_id, pattern.template_status_id, actor
+            )
         exc = await self._upsert_exception(session, pattern, occurrence_at, kind="override", payload=stored)
         # An override adds content the generator writes as the author: *actor* is the last writer, as for an update.
         record_writer(pattern, actor)
