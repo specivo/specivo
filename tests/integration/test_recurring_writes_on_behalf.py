@@ -3,8 +3,9 @@
 An agent never exceeds the person it acts for: create, update, delete, skip,
 override and split refuse a service account whose person lacks
 ``manage_recurring_tasks`` in the project (``for_priya``: no access;
-``for_dana``: no permission) with 403 ``on_behalf_of_not_permitted``, an audit
-row, and nothing stored. An agent for a member (``for_alex``) and an
+``for_dana``: no permission) with an audit row and nothing stored: 403
+``on_behalf_of_not_permitted`` for ``for_dana``, and for ``for_priya`` the 404 of
+a missing project (an agent reaches only the projects its person reaches). An agent for a member (``for_alex``) and an
 autonomous agent (``loner``) work as before. An override's assignee is
 checked against the caller.
 """
@@ -34,6 +35,7 @@ from tests.integration.on_behalf_recurring_world import (
     refusals,
     stored_pattern,
 )
+from tests.integration.on_behalf_rest import OUT_OF_REACH, audited_permissions, hidden
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -59,12 +61,21 @@ async def _audited(db: AsyncSession, w: World, who: str) -> None:
     rows = await refusals(db, w.user(who))
     assert rows and rows[0].details["reason"] == REFUSED
     assert rows[0].details["on_behalf_of"] == w.user(who.removeprefix("for_")).id
-    assert rows[0].permission == "manage_recurring_tasks" and rows[0].project_id == w.home.id
+    assert rows[0].permission in audited_permissions(who, "manage_recurring_tasks")
+    assert rows[0].project_id == w.home.id
 
 
 def _refused(resp: Response) -> None:
     assert resp.status_code == 403, resp.text
     assert resp.json()["errors"][0]["code"] == REFUSED, resp.text
+
+
+def _refused_as(who: str, resp: Response) -> None:
+    """:func:`_refused`, or for an agent whose person cannot reach ``home`` the audited 404 of a missing project."""
+    if who in OUT_OF_REACH:
+        hidden(resp)
+    else:
+        _refused(resp)
 
 
 # ---------------------------------------------------------------------------
@@ -76,7 +87,7 @@ def _refused(resp: Response) -> None:
 async def test_create_is_refused(client: AsyncClient, db_session: AsyncSession, world: World, who: str) -> None:
     w = world
     before = await pattern_count(db_session, w.home)
-    _refused(await _send(client, w, who, "POST", f"{_base(w)}/", pattern_body(w, "By agent")))
+    _refused_as(who, await _send(client, w, who, "POST", f"{_base(w)}/", pattern_body(w, "By agent")))
     assert await pattern_count(db_session, w.home) == before
     await _audited(db_session, w, who)
 
@@ -87,7 +98,7 @@ async def test_update_is_refused(client: AsyncClient, db_session: AsyncSession, 
     pattern = await stored_pattern(db_session, w.pattern_id)
     assert pattern is not None
     body = {"name": "Renamed", "enabled": False, "lock_version": pattern.lock_version}
-    _refused(await _send(client, w, who, "PATCH", f"{_base(w)}/{w.pattern_id}/", body))
+    _refused_as(who, await _send(client, w, who, "PATCH", f"{_base(w)}/{w.pattern_id}/", body))
     stored = await stored_pattern(db_session, w.pattern_id)
     assert stored is not None and stored.name == "Daily check" and stored.enabled
     await _audited(db_session, w, who)
@@ -96,7 +107,7 @@ async def test_update_is_refused(client: AsyncClient, db_session: AsyncSession, 
 @pytest.mark.parametrize("who", BARRED)
 async def test_delete_is_refused(client: AsyncClient, db_session: AsyncSession, world: World, who: str) -> None:
     w = world
-    _refused(await _send(client, w, who, "DELETE", f"{_base(w)}/{w.pattern_id}/"))
+    _refused_as(who, await _send(client, w, who, "DELETE", f"{_base(w)}/{w.pattern_id}/"))
     assert await stored_pattern(db_session, w.pattern_id) is not None
     await _audited(db_session, w, who)
 
@@ -105,7 +116,7 @@ async def test_delete_is_refused(client: AsyncClient, db_session: AsyncSession, 
 async def test_skip_is_refused(client: AsyncClient, db_session: AsyncSession, world: World, who: str) -> None:
     w = world
     body = {"occurrence_at": DTSTART.isoformat()}
-    _refused(await _send(client, w, who, "POST", f"{_base(w)}/{w.pattern_id}/skip/", body))
+    _refused_as(who, await _send(client, w, who, "POST", f"{_base(w)}/{w.pattern_id}/skip/", body))
     assert await exceptions_of(db_session, w.pattern_id) == []
     await _audited(db_session, w, who)
 
@@ -114,7 +125,7 @@ async def test_skip_is_refused(client: AsyncClient, db_session: AsyncSession, wo
 async def test_override_is_refused(client: AsyncClient, db_session: AsyncSession, world: World, who: str) -> None:
     w = world
     body = {"occurrence_at": DTSTART.isoformat(), "payload": {"subject": "Changed"}}
-    _refused(await _send(client, w, who, "POST", f"{_base(w)}/{w.pattern_id}/override/", body))
+    _refused_as(who, await _send(client, w, who, "POST", f"{_base(w)}/{w.pattern_id}/override/", body))
     assert await exceptions_of(db_session, w.pattern_id) == []
     await _audited(db_session, w, who)
 
@@ -124,7 +135,7 @@ async def test_split_is_refused(client: AsyncClient, db_session: AsyncSession, w
     w = world
     boundary = DTSTART.replace(day=10)
     body = {"occurrence_at": boundary.isoformat(), "new_pattern": pattern_body(w, "Split")}
-    _refused(await _send(client, w, who, "POST", f"{_base(w)}/{w.pattern_id}/split/", body))
+    _refused_as(who, await _send(client, w, who, "POST", f"{_base(w)}/{w.pattern_id}/split/", body))
     stored = await stored_pattern(db_session, w.pattern_id)
     assert stored is not None and stored.until is None
     assert await pattern_count(db_session, w.home) == 1

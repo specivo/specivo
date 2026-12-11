@@ -3,7 +3,8 @@
 An agent never exceeds the person it acts for: the services that create,
 edit, move and delete issues, add comments and create, edit, rename, move,
 delete and restore wiki pages refuse a service account whose person lacks the permission
-with 403 ``on_behalf_of_not_permitted``, an audit row, and nothing stored. An issue the
+with 403 ``on_behalf_of_not_permitted``, an audit row, and nothing stored. A project the
+person cannot reach at all is hidden from the agent instead (404, audited the same way). An issue the
 person cannot see is hidden from their agent as if it were missing (404): reads bind an
 agent to its person too. An agent for a member works as before, an autonomous agent
 keeps its own rights, and people signed in are not affected.
@@ -20,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.config import get_settings
 from specivo.services.auth_service import _make_access_token
 from specivo.services.wiki_service import WikiService
+from tests.integration.on_behalf_rest import audited_permissions, hidden, refused_for
 from tests.integration.on_behalf_writes_world import (
     REFUSED,
     World,
@@ -104,12 +106,12 @@ async def test_create_is_refused_when_the_person_may_not_add_issues(
 ) -> None:
     w = world
     before = await issue_count(db_session, w.home)
-    _refused(await _create(client, w, who))
+    refused_for(who, await _create(client, w, who))
     assert await issue_count(db_session, w.home) == before
     rows = await refusals(db_session, w.user(who))
     assert rows and rows[0].details["reason"] == REFUSED
     assert rows[0].details["on_behalf_of"] == w.user(who.removeprefix("for_")).id
-    assert rows[0].permission == "add_issues" and rows[0].project_id == w.home.id
+    assert rows[0].permission in audited_permissions(who, "add_issues") and rows[0].project_id == w.home.id
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -235,10 +237,11 @@ async def test_move_into_a_project_the_person_cannot_reach_is_refused(
     resp = await _send(
         client, w, "for_priya", "POST", f"/issues/{w.abroad_key}/move/", {"target_project_key": w.home.key}
     )
-    _refused(resp)
+    hidden(resp)  # the person cannot reach ``home``: neither does the agent
     abroad = await stored_issue(db_session, w.abroad_id)
     assert abroad is not None and abroad.project_id == w.away.id and abroad.display_key == w.abroad_key
-    assert (await refusals(db_session, w.user("for_priya")))[0].permission == "add_issues"
+    rows = await refusals(db_session, w.user("for_priya"))
+    assert rows and {(r.project_id, r.permission, r.details["reason"]) for r in rows} == {(w.home.id, None, REFUSED)}
 
 
 @pytest.mark.parametrize("who", ALLOWED)

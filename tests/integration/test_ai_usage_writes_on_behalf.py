@@ -275,14 +275,16 @@ async def test_someone_elses_unassigned_entry_stays_closed_to_an_administrator_a
 async def test_moving_the_agents_own_entry_to_a_project_the_person_cannot_log_in_is_refused(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    """The agent may log in ``away``; Mia is not a member there."""
+    """The agent may log in ``away``; Mia is not a member there, so ``away`` is hidden from her agent (404)."""
     w = world
     entry_id = await new_entry(db_session, w, "for_mia")
     resp = await _send(client, w, "for_mia", "PATCH", f"{entry_id}/", {"project_key": w.away.key})
-    _refused(resp)
+    assert resp.status_code == 404 and resp.json()["errors"][0]["code"] == "not_found", resp.text
     entry = await stored_entry(db_session, entry_id)
     assert entry is not None and (entry.project_id, entry.issue_id) == (w.project.id, w.seed_id)
-    await _audited(db_session, w, "for_mia", permission=LOG)
+    await _audited(db_session, w, "for_mia")
+    rows = await refusals(db_session, w.user("for_mia"))
+    assert {(row.project_id, row.permission) for row in rows} == {(w.away.id, None)}
 
 
 async def test_moving_the_agents_own_entry_works_where_the_person_logs_usage(

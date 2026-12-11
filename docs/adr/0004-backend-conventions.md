@@ -53,6 +53,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-09 — recorded the curated glossary: concept terms, curation provenance, its read rule and how it coexists with extraction (§4), and its audit events (§18).
 **Revised:** 2026-12-10 — recorded that gaps in the numbers of restricted meetings are an accepted leak (§6).
 **Revised:** 2026-12-11 — recorded that a key cannot grant rights to the other agents of its person or to administrator agents, cannot open access to everyone, and mints only keys bounded by itself (§7).
+**Revised:** 2026-12-11 — recorded that project reach binds an agent to its person: a project the person cannot reach is a 404 for the agent, audited as `on_behalf_of_refused` (§3, §4).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -209,6 +210,16 @@ if not project.is_public:
     # ... check membership ...
     raise NotFoundError(f"Project '{project.key}' not found")  # 404, not 403
 ```
+
+**An agent reaches only what its person reaches.** Project reach (`ProjectService.require_project_access`,
+`accessible_projects_clause`; the rule lives in `specivo.services.project_reach`) is, for an agent working for a
+person, the intersection of the agent's reach and the person's (`acting_principal.read_binding`,
+`issue_read_rule.for_both`), the same rule as for its reads. A missing or inactive person reaches nothing. A project
+the agent reaches but its person does not answers like a missing one: 404 on every path that resolves the project
+(the project itself, its members, versions, sprints, tags, metadata schemas, saved filters, and every write there),
+left out of the project list. The refusal is still audited as `on_behalf_of_refused` (reason
+`on_behalf_of_not_permitted`, or `on_behalf_of_inactive`; the project, no permission), so administrators can
+investigate it as they can the guard's 403.
 
 ### 4. SQLAlchemy Model Conventions
 
@@ -638,7 +649,7 @@ through, the person acted for (`created_on_behalf_of_id`, a snapshot) or `create
 the API key scope is (`authenticate_request`, the MCP tool session helper), reset with it, and bound explicitly by
 Celery tasks (`for_user`, `autonomous`). No request parameter sets origin or "on behalf of". A write path that
 stamps provenance calls `acting_principal.require` so a service account never does what the person it works for
-could not (403 `on_behalf_of_not_permitted` / `on_behalf_of_inactive`, audited as `on_behalf_of_refused` in a session of its own), and the person needs the permission in the project of every item: a relation or an accepted suggestion between two projects needs it in both for that person, while the actor's own rule stays as before (create: the path issue's project; accept: both; delete: either).
+could not (403 `on_behalf_of_not_permitted` / `on_behalf_of_inactive`, audited as `on_behalf_of_refused` in a session of its own; in a project the person cannot reach at all the agent gets the audited 404 of §3 instead, before the guard runs), and the person needs the permission in the project of every item: a relation or an accepted suggestion between two projects needs it in both for that person, while the actor's own rule stays as before (create: the path issue's project; accept: both; delete: either).
 `journals.on_behalf_of_id` and `api_key_id` are filled from the same principal. `confirmation` and "on behalf of /
 autonomous / unknown" are derived, never stored. Text links are rebuilt as a diff, so a kept link keeps its row
 and `created_at`.
