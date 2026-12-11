@@ -216,7 +216,7 @@ if not project.is_public:
 person, the intersection of the agent's reach and the person's (`acting_principal.read_binding`,
 `issue_read_rule.for_both`), the same rule as for its reads. A missing or inactive person reaches nothing. A project
 the agent reaches but its person does not answers like a missing one: 404 on every path that resolves the project
-(the project itself, its members, versions, sprints, tags, metadata schemas, saved filters, and every write there),
+(the project itself, its members, versions, sprints, tags, metadata schemas, saved filters and wiki, and every write there),
 left out of the project list. The refusal is still audited as `on_behalf_of_refused` (reason
 `on_behalf_of_not_permitted`, or `on_behalf_of_inactive`; the project, no permission), so administrators can
 investigate it as they can the guard's 403.

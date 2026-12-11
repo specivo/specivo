@@ -151,7 +151,7 @@ login it names in `on_behalf_of`, so it cannot tell which accounts exist.
 
 It also reaches only the projects the person can open. A private project the person is not a member
 of answers **not found** to the agent (404 over the REST API), for the project itself, its members,
-versions, sprints, tags, metadata schemas and saved filters and every change there, and it is left
+versions, sprints, tags, metadata schemas, saved filters and wiki and every change there, and it is left
 out of the agent's project list, even when the agent's own account is a member. The refusal is
 recorded in the [audit log](../install/audit-log.md#what-is-recorded) as `on_behalf_of_refused`.
 

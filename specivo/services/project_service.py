@@ -372,6 +372,14 @@ class ProjectService:
             raise project_reach.not_found(project)
         await project_reach.require_reach(session, project, user)
 
+    async def can_reach(self, session: AsyncSession, project: Project, user: User) -> bool:
+        """Whether :meth:`require_project_access` would admit *user*, without auditing a refusal.
+
+        For deciding what a page shows (a project's lineage), not for a request
+        the caller made: an agent is not audited for a parent it never asked for.
+        """
+        return project_in_scope(project.id) and await project_reach.reaches_quietly(session, project, user)
+
     async def get_readable_by_key(self, session: AsyncSession, key: str, user: User) -> Project:
         """Resolve a project *user* may reach, refusing anonymous visitors uniformly.
 

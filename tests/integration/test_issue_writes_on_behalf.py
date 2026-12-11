@@ -326,12 +326,12 @@ async def test_wiki_writes_are_refused_when_the_person_may_not_make_them(
     w = world
     pages = await page_count(db_session, w.home)
     base = f"/projects/{w.home.key}/wiki/"
-    _refused(await _send(client, w, who, "POST", base, {"title": "Agent page", "text": "Hello"}))
+    refused_for(who, await _send(client, w, who, "POST", base, {"title": "Agent page", "text": "Hello"}))
     assert await page_count(db_session, w.home) == pages
     page = await stored_page(db_session, w.page_id)
     body = {"text": "Agent text", "lock_version": page.lock_version}
-    _refused(await _send(client, w, who, "PATCH", f"{base}{w.page_slug}/", body))
-    _refused(await _send(client, w, who, "DELETE", f"{base}{w.page_slug}/"))
+    refused_for(who, await _send(client, w, who, "PATCH", f"{base}{w.page_slug}/", body))
+    refused_for(who, await _send(client, w, who, "DELETE", f"{base}{w.page_slug}/"))
     page = await stored_page(db_session, w.page_id)
     assert page.deleted_at is None and page.lock_version == body["lock_version"]
 
@@ -384,16 +384,16 @@ async def test_wiki_rename_move_and_restore_are_refused_when_the_person_may_not_
     page = await stored_page(db_session, w.page_id)
     title, lock = page.title, page.lock_version
     body = {"title": "Renamed by agent", "lock_version": lock}
-    _refused(await _send(client, w, who, "POST", f"{base}{w.page_slug}/rename/", body))
+    refused_for(who, await _send(client, w, who, "POST", f"{base}{w.page_slug}/rename/", body))
     body = {"text": "First text", "lock_version": lock, "parent_slug": other_slug}
-    _refused(await _send(client, w, who, "PATCH", f"{base}{w.page_slug}/", body))
+    refused_for(who, await _send(client, w, who, "PATCH", f"{base}{w.page_slug}/", body))
     page = await stored_page(db_session, w.page_id)
     assert (page.title, page.parent_id, page.lock_version) == (title, None, lock)
 
     trashed_id, trashed_slug = await _second_page(db_session, w, "Bin")
     await WikiService().delete_page(db_session, trashed_id, w.user("alex"))
     await db_session.commit()
-    _refused(await _send(client, w, who, "POST", f"{base}{trashed_slug}/restore/"))
+    refused_for(who, await _send(client, w, who, "POST", f"{base}{trashed_slug}/restore/"))
     assert (await stored_page(db_session, trashed_id)).deleted_at is not None
 
 

@@ -73,6 +73,22 @@ async def require_reach(session: AsyncSession, project: Project, user: User) -> 
     raise not_found(project)
 
 
+async def reaches_quietly(session: AsyncSession, project: Project, user: User) -> bool:
+    """Whether :func:`require_reach` would admit *user*, with no audit row: for a check that is not a request.
+
+    For a page that only decides what to show (a project's lineage), where a
+    refusal is not something the agent asked for.
+    """
+    if user.is_anonymous:
+        return await anonymous_role(session, project) is not None
+    if not await reaches(session, project, user):
+        return False
+    binding = await acting_principal.read_binding(session, user)
+    if binding is None:
+        return True
+    return binding.person is not None and await reaches(session, project, binding.person)
+
+
 async def require_own_reach(session: AsyncSession, project: Project, user: User) -> None:
     """Raise unless *user* reaches *project* by their own rule (no agent binding, no key limit)."""
     if user.is_anonymous:

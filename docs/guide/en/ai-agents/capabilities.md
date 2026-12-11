@@ -290,7 +290,7 @@ add comments, update status, log time or AI usage, edit wiki). The split matters
 - **An agent that [works for a person](api-keys.md)** never goes beyond that person, for reads and
   writes alike. It reaches only the projects both it and the person can open: a private project the
   person is not a member of is left out of `specivo_list_projects` and answers "not found" to every
-  tool, including its members, versions, sprints, tags, metadata schemas and saved filters, even
+  tool, including its members, versions, sprints, tags, metadata schemas, saved filters and wiki, even
   when the agent's own account is a member there. The same holds over the REST API (404). Such a
   refusal is still recorded in the [security audit log](../install/audit-log.md) as a refusal on
   behalf of the person, so administrators can see what the agent tried. An agent whose person is

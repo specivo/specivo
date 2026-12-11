@@ -129,9 +129,7 @@ async def _ancestors_reachable(db: AsyncSession, project: Project, user: User) -
         parent = await db.get(Project, parent_id)
         if parent is None:
             return False
-        try:
-            await _service.require_project_access(db, parent, user)
-        except NotFoundError:
+        if not await _service.can_reach(db, parent, user):
             return False
         parent_id = parent.parent_id
     return True

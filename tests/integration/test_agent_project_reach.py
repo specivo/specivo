@@ -3,8 +3,8 @@
 ``priya`` cannot reach the private project ``home``; her agent ``for_priya``
 is a member there. The agent must not open ``home`` either: the project
 list leaves it out, and the project and every endpoint that gates on reach
-alone (members, versions, sprints, tags, metadata schemas, saved filters)
-answer 404 like a missing project, audited as ``on_behalf_of_refused``.
+alone (members, versions, sprints, tags, metadata schemas, saved filters,
+the wiki's lists) answer 404 like a missing project, audited as ``on_behalf_of_refused``.
 ``away``, which both reach, works. An agent for a member and an autonomous
 agent are unaffected, and so is a person's own sign-in. A person who is not
 active reaches nothing.
@@ -23,12 +23,23 @@ from specivo.services.acting_principal import ActingPrincipal
 from specivo.services.auth_service import _make_access_token
 from specivo.services.project_service import ProjectService
 from tests.integration.on_behalf_rest import hidden, send
-from tests.integration.on_behalf_writes_world import REFUSED, World, build_world, refusals
+from tests.integration.on_behalf_writes_world import REFUSED, World, build_world, grant, refusals
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 #: Reads that gate on reach alone, relative to ``/projects/{key}``.
-REACH_READS = ("/", "/members/", "/versions/", "/sprints/", "/tags/", "/metadata-schemas/", "/saved-filters/")
+REACH_READS = (
+    "/",
+    "/members/",
+    "/versions/",
+    "/sprints/",
+    "/tags/",
+    "/metadata-schemas/",
+    "/saved-filters/",
+    "/wiki/",
+    "/wiki/trash/",
+    "/wiki/graph/",
+)
 
 
 @pytest.fixture
@@ -74,6 +85,35 @@ async def test_reach_reads_work_where_both_reach(
         resp = await send(client, w, who, "GET", f"/projects/{w.home.key}{path}")
         assert resp.status_code == 200, resp.text
     assert await refusals(db_session, w.user("for_priya")) == []
+
+
+async def test_wiki_page_routes_are_hidden_when_the_person_cannot_reach_the_project(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    for path in ("versions/", "versions/1/", ""):
+        url = f"/projects/{w.home.key}/wiki/{w.page_slug}/{path}"
+        hidden(await send(client, w, "for_priya", "GET", url), w.home.name)
+    rows = await refusals(db_session, w.user("for_priya"))
+    assert rows and {(r.project_id, r.details["reason"]) for r in rows} == {(w.home.id, REFUSED)}
+    resp = await send(client, w, "for_alex", "GET", f"/projects/{w.home.key}/wiki/{w.page_slug}/versions/")
+    assert resp.status_code == 200, resp.text
+
+
+async def test_a_lineage_the_person_cannot_reach_is_left_out_without_an_audit_row(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """``away`` under ``home``: its parent is not shown to ``for_priya``, and listing it is not a refusal."""
+    w = world
+    w.away.parent_id = w.home.id
+    await db_session.commit()
+    for path in ("/projects/?limit=100", f"/projects/{w.away.key}/"):
+        resp = await send(client, w, "for_priya", "GET", path)
+        assert resp.status_code == 200, resp.text
+        assert w.home.key not in resp.text and w.home.name not in resp.text
+    assert await refusals(db_session, w.user("for_priya")) == []
+    resp = await send(client, w, "for_alex", "GET", f"/projects/{w.away.key}/")
+    assert resp.json()["parent_key"] == w.home.key
 
 
 async def test_a_hidden_project_answers_like_a_missing_one(client: AsyncClient, world: World) -> None:
@@ -144,3 +184,14 @@ async def test_web_project_page_follows_the_person_and_never_takes_an_agent_key(
     assert page.status_code in (302, 303, 307), page.text
     assert "/login/" in page.headers["location"]
     assert w.home.name not in page.text
+
+
+async def test_wiki_trash_needs_the_person_to_read_the_wiki(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """``priya`` reaches ``home`` but may not read its wiki: her agent sees no trashed page titles there."""
+    w = world
+    await grant(db_session, w, "priya", "home", ["view_issues"])
+    resp = await send(client, w, "for_priya", "GET", f"/projects/{w.home.key}/wiki/trash/")
+    assert resp.status_code == 403, resp.text
+    assert (await send(client, w, "for_alex", "GET", f"/projects/{w.home.key}/wiki/trash/")).status_code == 200
