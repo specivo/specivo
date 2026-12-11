@@ -16,7 +16,9 @@ env:
   # Verifiers use the same pattern (docs/deployment.md, "Verify the signatures").
   RELEASE_IDENTITY_REGEXP: '^https://github\.com/specivo/specivo/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
   RELEASE_REPOSITORY: specivo/specivo
-  COSIGN_OIDC_ISSUER: https://token.actions.githubusercontent.com
+  # Not COSIGN_*: cosign reads COSIGN_<FLAG> variables as flags, and an OIDC
+  # issuer URL conflicts with its default signing config, so signing fails.
+  RELEASE_OIDC_ISSUER: https://token.actions.githubusercontent.com
 
 # One release publishes at a time: two tag runs must not race on latest.
 concurrency:
@@ -477,7 +479,7 @@ jobs:
           for IMAGE in "docker.io/specivo/specivo@${IMAGE_DIGEST}" "ghcr.io/specivo/specivo@${IMAGE_DIGEST}"; do
             cosign verify "$IMAGE" \
               --certificate-identity-regexp "$RELEASE_IDENTITY_REGEXP" \
-              --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
+              --certificate-oidc-issuer "$RELEASE_OIDC_ISSUER" \
               --certificate-github-workflow-repository "$RELEASE_REPOSITORY" \
               --certificate-github-workflow-trigger push \
               --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
@@ -485,7 +487,7 @@ jobs:
           cosign verify-blob "specivo-${VERSION}.cdx.json" \
             --bundle "specivo-${VERSION}.cdx.json.sigstore.json" \
             --certificate-identity-regexp "$RELEASE_IDENTITY_REGEXP" \
-            --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
+            --certificate-oidc-issuer "$RELEASE_OIDC_ISSUER" \
             --certificate-github-workflow-repository "$RELEASE_REPOSITORY" \
             --certificate-github-workflow-trigger push \
             --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
@@ -517,7 +519,7 @@ jobs:
           cosign verify-blob "specivo-${VERSION}-bundle.tar.gz" \
             --bundle "specivo-${VERSION}-bundle.tar.gz.sigstore.json" \
             --certificate-identity-regexp "$RELEASE_IDENTITY_REGEXP" \
-            --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
+            --certificate-oidc-issuer "$RELEASE_OIDC_ISSUER" \
             --certificate-github-workflow-repository "$RELEASE_REPOSITORY" \
             --certificate-github-workflow-trigger push \
             --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
@@ -635,7 +637,7 @@ jobs:
           for IMAGE in "docker.io/specivo/specivo@${IMAGE_DIGEST}" "ghcr.io/specivo/specivo@${IMAGE_DIGEST}"; do
             cosign verify "$IMAGE" \
               --certificate-identity-regexp "$RELEASE_IDENTITY_REGEXP" \
-              --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
+              --certificate-oidc-issuer "$RELEASE_OIDC_ISSUER" \
               --certificate-github-workflow-repository "$RELEASE_REPOSITORY" \
               --certificate-github-workflow-trigger push \
               --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
@@ -643,14 +645,14 @@ jobs:
           cosign verify-blob "specivo-${VERSION}.cdx.json" \
             --bundle "specivo-${VERSION}.cdx.json.sigstore.json" \
             --certificate-identity-regexp "$RELEASE_IDENTITY_REGEXP" \
-            --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
+            --certificate-oidc-issuer "$RELEASE_OIDC_ISSUER" \
             --certificate-github-workflow-repository "$RELEASE_REPOSITORY" \
             --certificate-github-workflow-trigger push \
             --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
           cosign verify-blob "specivo-${VERSION}-bundle.tar.gz" \
             --bundle "specivo-${VERSION}-bundle.tar.gz.sigstore.json" \
             --certificate-identity-regexp "$RELEASE_IDENTITY_REGEXP" \
-            --certificate-oidc-issuer "$COSIGN_OIDC_ISSUER" \
+            --certificate-oidc-issuer "$RELEASE_OIDC_ISSUER" \
             --certificate-github-workflow-repository "$RELEASE_REPOSITORY" \
             --certificate-github-workflow-trigger push \
             --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
