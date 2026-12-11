@@ -25,7 +25,7 @@ from sqlalchemy import and_, or_
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.models.concept import EntityConcept
-from specivo.services import acting_principal, decision_access
+from specivo.services import acting_principal, agent_read_guard, decision_access
 from specivo.services.permission_service import Permission, check_module_permission
 
 if TYPE_CHECKING:
@@ -61,6 +61,16 @@ async def require_manage(session: AsyncSession, actor: User, project: Project) -
     if not await can_manage(session, actor, project.id):
         raise PermissionDeniedError(_("You do not have permission to manage the glossary"))
     await acting_principal.require(session, actor, Permission.MANAGE_GLOSSARY, project.id, [])
+
+
+async def require_manage_read(session: AsyncSession, actor: User, project: Project) -> None:
+    """:func:`require_manage` for a read gated on ``manage_glossary`` (a term's match count).
+
+    An agent's person must hold it too, refused as a read (``agent_read_guard``).
+    """
+    if not await can_manage(session, actor, project.id):
+        raise PermissionDeniedError(_("You do not have permission to manage the glossary"))
+    await agent_read_guard.require(session, actor, Permission.MANAGE_GLOSSARY, project.id)
 
 
 async def visible_clause(hubs: HubReader, project: Project) -> ColumnElement[bool]:

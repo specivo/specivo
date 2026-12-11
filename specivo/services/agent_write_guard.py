@@ -584,18 +584,27 @@ async def managed_project(session: AsyncSession, key: str, actor: User, permissi
     as at the admin API (audited, ``acting_principal.refuse_held_back_admin``)
     when its own roles do not grant *permission*; a 404 stays a 404, audited.
     """
+    project = await permitted_project(session, key, actor, permission)
+    await project_setup_write(session, actor, permission, project.id)
+    return project
+
+
+async def permitted_project(session: AsyncSession, key: str, actor: User, permission: Permission) -> Project:
+    """Project *key* if *actor* holds *permission* there, by its own rights: 404 unless reachable, 403 without it.
+
+    The first half of :func:`managed_project` (and of ``agent_read_guard.managed_project``): an
+    administrator agent whose admin rights its person holds back is refused (or, for a 404, audited) here.
+    """
     from specivo.services.project_service import ProjectService
 
     try:
-        project = await ProjectService().get_permitted_by_key(session, key.upper(), actor, permission)
+        return await ProjectService().get_permitted_by_key(session, key.upper(), actor, permission)
     except PermissionDeniedError:
         await acting_principal.refuse_held_back_admin(session, actor)
         raise
     except NotFoundError:
         await acting_principal.audit_held_back_admin(session, actor)
         raise
-    await project_setup_write(session, actor, permission, project.id)
-    return project
 
 
 def _acts_for_someone_else(actor: User) -> bool:

@@ -354,19 +354,25 @@ async def test_an_administrator_agent_is_held_to_its_person(
 
 
 async def test_reads_are_not_writes(client: AsyncClient, db_session: AsyncSession, setup: Setup) -> None:
-    """``dana`` may read ``home``: her agent lists its setup (the metadata schema list is the agent's own right)."""
+    """``dana`` may read ``home``: her agent lists its setup.
+
+    The admin list of metadata schemas needs ``manage_project``, which ``dana`` lacks: a read gated on
+    a write permission binds the agent to its person (``agent_read_guard``), refused and audited.
+    """
     w, home = setup.w, setup.w.home.key
     for url in (
         f"/projects/{home}/versions/",
         f"/projects/{home}/sprints/",
         f"/projects/{home}/tags/",
-        f"/admin/projects/{home}/metadata-schemas/",
         f"/projects/{home}/members/",
         f"/projects/{home}/wiki/{w.page_slug}/tags/",
     ):
         resp = await send(client, w, "for_dana", "GET", url)
         assert resp.status_code == 200, (url, resp.text)
     assert await refusals(db_session, w.user("for_dana")) == []
+    refused(await send(client, w, "for_dana", "GET", f"/admin/projects/{home}/metadata-schemas/"))
+    rows = await refusals(db_session, w.user("for_dana"))
+    assert rows and {r.permission for r in rows} == {"manage_project"}
 
 
 # ---------------------------------------------------------------------------

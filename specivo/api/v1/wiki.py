@@ -26,6 +26,7 @@ from specivo.schemas.wiki import (
     WikiVersionsResponse,
     page_with_content,
 )
+from specivo.services import agent_read_guard, agent_write_guard
 from specivo.services.entity_link_service import EntityLinkService
 from specivo.services.permission_service import Permission, check_module_permission, check_permission, is_module_enabled
 from specivo.services.project_service import ProjectService
@@ -184,12 +185,15 @@ async def list_deleted_wiki_pages(
     """List soft-deleted wiki pages (trash).
 
     Needs ``view_wiki`` as well as ``delete_wiki_pages``: the trash shows page
-    titles, and reading them binds an agent to its person (``view_*``).
+    titles. An agent's person needs both too: ``view_wiki`` is a read
+    permission, and ``delete_wiki_pages`` gates this read
+    (``agent_read_guard``: 403, audited).
     """
     project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
     await _require_view_wiki(current_user, project.id, db)
     await _require_delete_wiki(current_user, project.id, db)
+    await agent_read_guard.require(db, current_user, Permission.DELETE_WIKI_PAGES, project.id)
 
     pages = await _service.list_deleted_pages(db, project.id)
     from specivo.schemas.wiki import WikiDeletedPageOut
@@ -227,6 +231,8 @@ async def restore_wiki_page(
     project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
     await _require_delete_wiki(current_user, project.id, db)
+    # The person first: a refusal must not tell a slug in the trash from a missing one.
+    await agent_write_guard.wiki_page_restore(db, current_user, project.id)
 
     page = await _service.find_deleted_page(db, project.id, slug)
 

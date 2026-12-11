@@ -682,12 +682,17 @@ async def refuse(
     raise refusal_error(code)
 
 
-def refusal_error(code: str) -> OnBehalfOfError:
-    """The :class:`OnBehalfOfError` of a refusal with *code*, unaudited (:func:`refuse` audits it first)."""
+def refusal_error(code: str, *, reading: bool = False) -> OnBehalfOfError:
+    """The :class:`OnBehalfOfError` of a refusal with *code*, unaudited (:func:`refuse` audits it first).
+
+    *reading*: the refusal of a read (``agent_read_guard``), worded for one.
+    """
     from specivo.core.i18n import gettext as _
 
     if code == CODE_INACTIVE:
         return OnBehalfOfError(code, _("The person this agent works for is not active."))
+    if reading:
+        return OnBehalfOfError(code, _("The person this agent works for may not see this."))
     return OnBehalfOfError(code, _("The person this agent works for may not make this change."))
 
 

@@ -31,9 +31,10 @@ from specivo.models.recurrence_exception import (
     REASON_AUTHOR_NOT_PERMITTED,
     REASON_ON_BEHALF_OF_REASSIGNED,
 )
+from specivo.services import agent_read_guard
 from specivo.services.acting_principal import CODE_INACTIVE, CODE_NOT_PERMITTED
 from specivo.services.api_key_scope import admin_reaches
-from specivo.services.permission_service import Permission, check_permission
+from specivo.services.permission_service import Permission
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -73,10 +74,13 @@ class SkipView:
 
 
 async def may_see_skip_detail(session: AsyncSession, user: User, project_id: int) -> bool:
-    """Whether *user* may see why the generator skipped an occurrence (``manage_recurring_tasks``, or admin)."""
+    """Whether *user* may see why the generator skipped an occurrence (``manage_recurring_tasks``, or admin).
+
+    An agent sees it only while its person holds the permission too (``agent_read_guard.holds``).
+    """
     if admin_reaches(user, project_id):
         return True
-    return await check_permission(user, project_id, Permission.MANAGE_RECURRING_TASKS, session)
+    return await agent_read_guard.holds(session, user, Permission.MANAGE_RECURRING_TASKS, project_id)
 
 
 def skip_views(skips: list[RecurrenceException], *, detailed: bool) -> list[SkipView]:

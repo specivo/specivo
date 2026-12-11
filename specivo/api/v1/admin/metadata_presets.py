@@ -16,14 +16,12 @@ from specivo.schemas.metadata_schema import (
     MetadataSchemaOut,
     PresetEnableRequest,
 )
-from specivo.services import agent_write_guard
+from specivo.services import agent_read_guard, agent_write_guard
 from specivo.services.metadata_preset_service import MetadataPresetService
 from specivo.services.permission_service import Permission
-from specivo.services.project_service import ProjectService
 
 router = APIRouter(tags=["admin-metadata"])
 _preset_service = MetadataPresetService()
-_project_service = ProjectService()
 
 
 async def _require_project_manage(
@@ -32,8 +30,8 @@ async def _require_project_manage(
     db: AsyncSession,
 ) -> int:
     """Resolve project and check manage_project permission. Returns project_id."""
-    # A project the caller cannot reach is "not found", like a missing key.
-    project = await _project_service.get_permitted_by_key(db, project_key.upper(), user, Permission.MANAGE_PROJECT)
+    # A project the caller cannot reach is "not found", like a missing key; an agent's person needs it too.
+    project = await agent_read_guard.managed_project(db, project_key, user, Permission.MANAGE_PROJECT)
     return project.id
 
 
