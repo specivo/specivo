@@ -28,8 +28,10 @@ graph, and is never more visible than that item.
 - ``attachment:N``: a file on an issue (the issue is visible), on a comment
   of an issue (the issue is visible; a private note's file only for an
   administrator who reaches the project), on a wiki page (the page is live
-  and its wiki readable) or on a wiki comment (administrators only). A
-  meeting's recording never: it is served only by the meeting's own routes.
+  and its wiki readable) or on a wiki comment (administrators only, under
+  the same page rule; ``wiki_read_rule``, as for downloads and the link
+  graph). A meeting's recording never: it is served only by the meeting's
+  own routes.
   The anonymous reader sees no attachment. ``url`` is its download.
 - ``commit:<sha>`` (4 to 40 hex digits, a prefix of the SHA): a repository
   commit linked to an issue the reader may see, or a SHA written into the
@@ -92,7 +94,7 @@ from specivo.models.decision import Decision
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.journal import Journal
 from specivo.models.meeting import Meeting
-from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
+from specivo.models.project import Project, ProjectKeyAlias
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage, WikiRedirect
 from specivo.services.entity_link_refs import ANCHOR_COMMENT, ANCHOR_PASSAGE, ItemRef, RefError
@@ -111,6 +113,13 @@ from specivo.services.entity_link_types import (
     wiki_url,
 )
 from specivo.services.project_keys import KeyedProject, resolve_project_keys
+from specivo.services.wiki_read_rule import (
+    WikiFile,
+    join_live_page,
+    readable_wiki_files,
+    readable_wiki_projects,
+    wiki_on_column,
+)
 from specivo.services.wiki_utils import slugify
 
 if TYPE_CHECKING:
@@ -307,27 +316,6 @@ def _project_id(keys: dict[str, KeyedProject], ref: ItemRef) -> int:
     return keys.get(str(ref.project_key), _NO_PROJECT).id
 
 
-async def readable_wiki_projects(session: AsyncSession, reader: User, project_ids: set[int]) -> set[int]:
-    """Which of *project_ids* have a wiki *reader* may read (``view_wiki``, module on), at a cost that hides them.
-
-    A non-administrator is checked over its own and the public projects, not
-    over *project_ids*, so a hidden project's id costs what an unknown one
-    does. An administrator reaches every project anyway (within the key's
-    limit, which ``projects_granting`` applies). Also the check behind
-    ``[[KEY:Page]]`` links (``wiki_link_keys``).
-    """
-    from specivo.services.api_key_scope import acts_as_admin
-    from specivo.services.permission_service import Permission, projects_granting, user_memberships
-
-    if acts_as_admin(reader):
-        candidates = select(Project).where(Project.id.in_(project_ids))
-    else:
-        member_ids = set(await user_memberships(session, reader))
-        candidates = select(Project).where(or_(Project.id.in_(member_ids), Project.is_public.is_(True)))
-    projects = list((await session.execute(candidates)).scalars())
-    return await projects_granting(session, reader, projects, Permission.VIEW_WIKI, module=True) & project_ids
-
-
 async def _wiki_pages(
     session: AsyncSession, reader: User, refs: list[ItemRef], keys: dict[str, KeyedProject]
 ) -> dict[ItemRef, _Found]:
@@ -450,56 +438,51 @@ async def _attachments(
     session: AsyncSession, reader: User, refs: list[ItemRef], _keys: dict[str, KeyedProject]
 ) -> dict[ItemRef, _Found]:
     """Attachments by id, visible through their container (module docstring); one statement for the files."""
-    from specivo.services.api_key_scope import acts_as_admin, admin_reaches
+    from specivo.services.api_key_scope import admin_reaches
     from specivo.services.attachment_service import AttachmentService
 
     ids = sorted({int(ref.key) for ref in refs})
     issue_id = case((Attachment.container_type == "Issue", Attachment.container_id), else_=Journal.issue_id)
     # The page of a page's file or of a wiki comment's file, while it is live.
     page_id = case((Attachment.container_type == "WikiPage", Attachment.container_id), else_=Journal.wiki_page_id)
-    wiki_on = Wiki.project_id.in_(select(EnabledModule.project_id).where(EnabledModule.name == "wiki"))
-    rows = (
-        await session.execute(
-            select(
-                Attachment.id,
-                Attachment.container_type,
-                Attachment.updated_at,
-                Journal.issue_id.label("journal_issue_id"),
-                Journal.project_id.label("journal_project_id"),
-                func.coalesce(Journal.is_private, false()).label("is_private"),
-                Wiki.project_id.label("wiki_project_id"),
-                func.coalesce(wiki_on, false()).label("wiki_on"),
-                func.coalesce(await _issue_visible_column(session, reader), false()).label("issue_visible"),
-            )
-            .outerjoin(Journal, and_(Attachment.container_type == "Journal", Journal.id == Attachment.container_id))
-            .outerjoin(Issue, Issue.id == issue_id)
-            .outerjoin(WikiPage, and_(WikiPage.id == page_id, WikiPage.deleted_at.is_(None)))
-            .outerjoin(Wiki, Wiki.id == WikiPage.wiki_id)
-            .where(Attachment.id.in_(ids))
+    stmt = (
+        select(
+            Attachment.id,
+            Attachment.container_type,
+            Attachment.updated_at,
+            Journal.issue_id.label("journal_issue_id"),
+            Journal.project_id.label("journal_project_id"),
+            func.coalesce(Journal.is_private, false()).label("is_private"),
+            Wiki.project_id.label("wiki_project_id"),
+            wiki_on_column().label("wiki_on"),
+            func.coalesce(await _issue_visible_column(session, reader), false()).label("issue_visible"),
         )
-    ).all()
-    admin = acts_as_admin(reader)
-    # A non-administrator's check reads its own and the public projects whatever the ids, and an
-    # administrator's is decided from the row: a file on a hidden page costs what a missing file does.
-    wikis = set() if admin else await readable_wiki_projects(session, reader, {r.wiki_project_id for r in rows})
-
-    def wiki_readable(row: Any) -> bool:
-        if row.wiki_project_id is None:
-            return False
-        if admin:
-            return bool(row.wiki_on) and admin_reaches(reader, row.wiki_project_id)
-        return row.wiki_project_id in wikis
+        .outerjoin(Journal, and_(Attachment.container_type == "Journal", Journal.id == Attachment.container_id))
+        .outerjoin(Issue, Issue.id == issue_id)
+    )
+    rows = (await session.execute(join_live_page(stmt, page_id).where(Attachment.id.in_(ids)))).all()
+    # The wiki rule (``wiki_read_rule``): a non-administrator's check reads its own and the public projects
+    # whatever the ids, and an administrator's is decided from the row, so a file on a hidden page costs what
+    # a missing file does.
+    wiki_files = await readable_wiki_files(
+        session,
+        reader,
+        [
+            WikiFile(row.id, row.wiki_project_id, bool(row.wiki_on), row.container_type == "Journal")
+            for row in rows
+            if row.container_type == "WikiPage" or (row.container_type == "Journal" and row.journal_issue_id is None)
+        ],
+    )
 
     def journal_file(row: Any) -> bool:
         if row.journal_issue_id is None:
-            # A wiki comment's file: administrators only, as for downloads, and only while its wiki is readable.
-            return wiki_readable(row) and admin_reaches(reader, row.journal_project_id)
+            return row.id in wiki_files
         return bool(row.issue_visible) and (not row.is_private or admin_reaches(reader, row.journal_project_id))
 
     # By container; a meeting's recording (and any other container) never.
     rules: dict[str, Callable[[Any], bool]] = {
         "Issue": lambda row: bool(row.issue_visible),
-        "WikiPage": wiki_readable,
+        "WikiPage": lambda row: row.id in wiki_files,
         "Journal": journal_file,
     }
 

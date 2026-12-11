@@ -1115,7 +1115,7 @@ class EntityLinkService:
             )
         ).all()
         # The own-wiki reading of [[KEY:Page]] is left out for a reader of KEY's wiki (they see the cross link).
-        from specivo.services.ref_resolution import readable_wiki_projects
+        from specivo.services.wiki_read_rule import readable_wiki_projects
 
         prefixes = {r.prefix_project_id for r in rows if r.prefix_project_id is not None}
         readable = await readable_wiki_projects(session, reader, prefixes)

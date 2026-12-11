@@ -40,7 +40,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.integration.graph_sweep_reads import COUNTS, NO_CONTROL, READS, Ctx
+from tests.integration.graph_sweep_reads import COUNTS, MODULE_OFF_STATUS, NO_CONTROL, READS, Ctx
 from tests.integration.graph_sweep_world import Sweep, build_sweep, concept_id, found, set_issue_tracking
 from tests.integration.link_review_helpers import use_browser
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
@@ -120,6 +120,8 @@ async def test_issue_tracking_off_hides_the_issues_of_the_project(client, db_ses
     on = await READS[name](ctx)
     await set_issue_tracking(db_session, sweep, False)
     off = _clean(await READS[name](ctx), ctx)
+    if name in MODULE_OFF_STATUS:
+        assert off.startswith(MODULE_OFF_STATUS[name] + " "), f"{name}: {off[:300]}"
     _check_control(name, on, off, "module", sweep.module_needles)
     assert found(off, sweep.module_needles) == [], (
         f"{name} shows an issue of a project with issue tracking off:\n{off[:3000]}"

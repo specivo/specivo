@@ -227,8 +227,8 @@ _DECISION_BLOCK = re.compile(r'<section[^>]*data-testid="item-decisions".*?</sec
 async def _item_page(ctx: Ctx, url: str) -> str:
     """The item page's "Decisions" block (the graph content of the page), after the status and its row count.
 
-    Only the block: the rest of the page is the issue or page itself, which issue tracking switched off does not
-    hide today (not a graph read).
+    Only the block: the rest of the page is the issue or page itself (not a graph read). With issue tracking off
+    the issue page answers 404, so its block is empty.
     """
     body = await _rest(ctx, url)
     block = _DECISION_BLOCK.search(body)
@@ -386,12 +386,16 @@ COUNTS: dict[str, Count] = {
     "page_glossary_match_count": Count(r'data-issues="(\d+)"', (2, 1), (1, 0)),
     "mcp_glossary_list": Count(r"(\d+) mentions", (2, 1), (2, 1)),
     # The issue's block: its own decision and the hidden project's one linked to it. The page's block: the
-    # hidden project's decision only. The module side is no control: decisions are not issues, so switching
-    # issue tracking off hides none (``<P>B``'s issue keeps its one, its page has none); that side only checks
-    # the block names no issue of ``<P>B``.
-    "page_issue_decisions": Count(r"^\d+ decisions=(\d+)", (2, 1), (1, 1)),
-    "page_wiki_decisions": Count(r"^\d+ decisions=(\d+)", (1, 0), (0, 0)),
+    # hidden project's decision only. Module side: with issue tracking off the issue page itself is gone (404
+    # for everyone, administrators included), so its block is too; the page's block keeps ``<P>B``'s decision,
+    # which is sourced from the issue but is no issue: switching issue tracking off hides no decision, only the
+    # issue key in it.
+    "page_issue_decisions": Count(r"^\d+ decisions=(\d+)", (2, 1), (1, 0)),
+    "page_wiki_decisions": Count(r"^\d+ decisions=(\d+)", (1, 0), (1, 1)),
 }
+
+#: Reads that answer a fixed status once issue tracking is off in the module project: the issue page is gone.
+MODULE_OFF_STATUS: dict[str, str] = {"page_issue_decisions": "404"}
 
 #: Reads with no control, each with the reason (they cannot show a private string or a count by design).
 NO_CONTROL: dict[str, str] = {

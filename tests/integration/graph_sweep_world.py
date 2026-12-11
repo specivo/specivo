@@ -10,8 +10,8 @@ something private to leak:
   the private and hidden texts too, decisions sourced from the private issue and linked to the hidden one,
   people edges on, comments by ``manager``.
 - In ``<P>H``: an issue and a page, both about the ledger, and a decision linked to ``open`` and the page.
-- In ``<P>B`` (the module project): issue ``other``, a page, a concept, a decision sourced from the issue,
-  people edges on. Its readers are ``scoped``; ``set_issue_tracking`` switches the module.
+- In ``<P>B`` (the module project): issue ``other``, a page, a concept, a decision sourced from the issue
+  and linked to the page, people edges on. Its readers are ``scoped``; ``set_issue_tracking`` switches the module.
 
 Readers: ``manager`` (the first member: sees everything) and ``recorder`` (the second: not the private
 issue and nothing of ``<P>H``). ``NEEDLES`` are the strings that must never reach ``recorder``;
@@ -140,7 +140,7 @@ async def build_sweep(db: AsyncSession, client: AsyncClient, prefix: str) -> Swe
     await rematch_project(db, p.id)
     await rematch_project(db, other.id)
 
-    await _decisions(db, client, world)
+    await _decisions(db, client, world, sweep.refs["opal"])
     clear_role_cache(db)
     for who, source, target, kind in (
         ("manager", sweep.refs["notes"], world.refs["secret"], "documents"),
@@ -181,7 +181,7 @@ async def _follow_up(db: AsyncSession, world: World):
     return made
 
 
-async def _decisions(db: AsyncSession, client: AsyncClient, world: World) -> None:
+async def _decisions(db: AsyncSession, client: AsyncClient, world: World, opal_ref: str) -> None:
     await record(client, world, "manager", title="Keep one ledger", statement="One ledger.", source=world.refs["open"])
     sourced = await record(
         client, world, "manager", title="Ledger retention", statement="Keep it.", source=world.refs["secret"]
@@ -218,13 +218,24 @@ async def _decisions(db: AsyncSession, client: AsyncClient, world: World) -> Non
             json={"target": target, "link_type": "relates"},
         )
         assert resp.status_code == 201, resp.text
+    other_base = f"/api/v1/projects/{world.other.key}/decisions/"
     resp = await call(
         client,
         world,
         "scoped",
         "POST",
-        f"/api/v1/projects/{world.other.key}/decisions/",
+        other_base,
         json={"title": "Ledger rule", "statement": "Review it.", "source": world.refs["other"]},
+    )
+    assert resp.status_code == 201, resp.text
+    # Also linked to the module project's page: its "Decisions" block keeps it with issue tracking off.
+    resp = await call(
+        client,
+        world,
+        "scoped",
+        "POST",
+        f"{other_base}{resp.json()['number']}/links/",
+        json={"target": opal_ref, "link_type": "relates"},
     )
     assert resp.status_code == 201, resp.text
 

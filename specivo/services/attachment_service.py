@@ -29,7 +29,7 @@ from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Collection, Iterable
+    from collections.abc import Collection, Iterable
 
     from specivo.models.issue import Issue
 
@@ -639,12 +639,14 @@ class AttachmentService:
         example to a single container) before executing it.
 
         - Wiki-page attachments take part only when *reader* holds
-          ``view_wiki`` in the project and its wiki module is on.
+          ``view_wiki`` in the project and its wiki module is on, and only
+          while their page is live (not in the trash).
         - Issue attachments take part only for issues *reader* may see,
           judged by ``IssueService.project_visible_issues_clause`` — the
           predicate behind the project issue list.
-        - Admins see everything; the anonymous user sees nothing, matching
-          the API, which drops attachments from every anonymous response.
+        - Admins skip the role checks but not the module switches or the
+          trash; the anonymous user sees nothing, matching the API, which
+          drops attachments from every anonymous response.
 
         Returns None when *reader* may open no attachment in the project.
         """
@@ -665,7 +667,14 @@ class AttachmentService:
         branches.append(issue_branch)
 
         if await check_module_permission(session, reader, project.id, Permission.VIEW_WIKI):
-            branches.append(and_(Attachment.container_type == "WikiPage", Wiki.project_id == project.id))
+            # Live pages only, as for downloads (``wiki_read_rule``): a trashed page's files resolve to nothing.
+            branches.append(
+                and_(
+                    Attachment.container_type == "WikiPage",
+                    Wiki.project_id == project.id,
+                    WikiPage.deleted_at.is_(None),
+                )
+            )
 
         return (
             select(Attachment.id, Attachment.filename, Attachment.container_type, Attachment.container_id)
@@ -756,61 +765,36 @@ class AttachmentService:
         - ``Issue``: the issue is visible to *user*
           (``IssueService.project_visible_issues_clause``).
         - ``Journal``: an issue comment whose issue is visible and which is
-          not a private note (private notes are shown to admins only).
-          Comments on wiki pages carry no attachments outside admin access,
-          as before.
-        - ``WikiPage``: the page's project has the wiki module on and *user*
-          holds ``view_wiki`` there (``check_module_permission``; the module
-          binds admins too).
+          not a private note (private notes are shown to admins only). A
+          comment of a wiki page follows the wiki rule below and is for
+          admins only.
+        - ``WikiPage``: the page is live (not in the trash), its project has
+          the wiki module on and *user* holds ``view_wiki`` there
+          (``wiki_read_rule``; the rule binds admins too, as it does in the
+          link graph and the ref check).
         - ``Meeting`` (a meeting's recording): never, administrators
           included. A recording is served only by the meeting's own routes
           (``.../meetings/{n}/media/stream/`` and ``.../download/``), which
           check the meeting and write its audit rows. Without this rule a
           global administrator would pass below.
 
-        Admins may open everything else, the anonymous user nothing. A missing
-        container or an unknown type answers False. With a project-limited API
-        key, an admin's reach stops at the key's projects
+        An issue's file (or an issue comment's) follows the issue's
+        visibility for admins too, so issue tracking switched off hides it
+        from them. Admins may open any other container type, the anonymous
+        user nothing. A missing container answers False. With a
+        project-limited API key, an admin's reach stops at the key's projects
         (``specivo.services.api_key_scope``).
         """
-        from specivo.models.issue import Issue
-        from specivo.models.journal import Journal
         from specivo.services.api_key_scope import is_global_admin
-        from specivo.services.issue_service import IssueService
+        from specivo.services.attachment_view_rules import VIEW_RULES
 
         if user.is_anonymous:
             return False
 
-        own_rule = _OWN_VIEW_RULES.get(container_type)
+        own_rule = VIEW_RULES.get(container_type)
         if own_rule is not None:
             return await own_rule(session, user, container_id)
-
-        if is_global_admin(user):
-            return True
-
-        if container_type == "Journal":
-            row = (
-                await session.execute(select(Journal.issue_id, Journal.is_private).where(Journal.id == container_id))
-            ).one_or_none()
-            if row is None or row.issue_id is None or (row.is_private and not acts_as_admin(user)):
-                return False
-            issue_id = row.issue_id
-        elif container_type == "Issue":
-            issue_id = container_id
-        else:
-            return False
-
-        project_id = (await session.execute(select(Issue.project_id).where(Issue.id == issue_id))).scalar_one_or_none()
-        if project_id is None:
-            return False
-        project = await session.get(Project, project_id)
-        if project is None:
-            return False
-        visibility = await IssueService().project_visible_issues_clause(session, user, project)
-        stmt = select(Issue.id).where(Issue.id == issue_id)
-        if visibility is not None:
-            stmt = stmt.where(visibility)
-        return (await session.execute(stmt)).scalar_one_or_none() is not None
+        return is_global_admin(user)
 
     async def can_attach_to_container(
         self,
@@ -1125,32 +1109,6 @@ def _render_thumbnail(source: Path, target: Path) -> None:
             os.replace(partial, target)
         finally:
             partial.unlink(missing_ok=True)
-
-
-async def _can_view_wiki_page_files(session: AsyncSession, user: User, page_id: int) -> bool:
-    """The page's project has the wiki module on and *user* holds ``view_wiki`` there (binds admins too)."""
-    from specivo.models.wiki import Wiki, WikiPage
-    from specivo.services.permission_service import Permission, check_module_permission
-
-    project_id = await session.scalar(
-        select(Wiki.project_id).join(WikiPage, WikiPage.wiki_id == Wiki.id).where(WikiPage.id == page_id)
-    )
-    if project_id is None:
-        return False
-    return await check_module_permission(session, user, project_id, Permission.VIEW_WIKI)
-
-
-async def _meeting_media_never(session: AsyncSession, user: User, meeting_id: int) -> bool:
-    """A meeting's recording is never opened through the generic attachment routes (see ``can_view_container``)."""
-    del session, user, meeting_id
-    return False
-
-
-#: Containers whose files follow a rule of their own, which binds administrators as well.
-_OWN_VIEW_RULES: dict[str, Callable[[AsyncSession, User, int], Awaitable[bool]]] = {
-    "WikiPage": _can_view_wiki_page_files,
-    MEETING_CONTAINER: _meeting_media_never,
-}
 
 
 def unlink_after_commit(session: AsyncSession, paths: Iterable[Path]) -> None:
