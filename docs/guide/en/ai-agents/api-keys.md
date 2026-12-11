@@ -285,7 +285,7 @@ For the same reason a key cannot grant rights to its own account: it cannot put 
 group, give its account a project membership or change the roles of one, directly or through a
 group it is in, or change the permissions or visibility of a role its account holds (the
 **Non member** role included). To give up roles, remove the membership instead. The same goes for
-the other agents of the key's person (every service account that works for the same person; for a
+the key's person and the other agents of that person (every service account that works for the same person; for a
 person's own key, that person's agents) and for every administrator agent, so two agents cannot
 grant each other rights that would outlive their person's demotion. A key can still give an agent
 of another person a group or a project membership, so provisioning agents keeps working. Each refusal is recorded in the [audit log](../install/audit-log.md#what-is-recorded) as

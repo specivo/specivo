@@ -87,7 +87,7 @@ def _inside(entry: object, limits: list[Network]) -> bool:
     return any(network.network_address in limit and network.broadcast_address in limit for limit in limits)
 
 
-def bounded_allowlist(limit: list | None, requested: list[str] | None) -> list[str] | None:
+def bounded_allowlist(limit: list[str] | None, requested: list[str] | None) -> list[str] | None:
     """The IP allowlist of a key minted under a key allowed from *limit* (see the module docstring)."""
     if not limit:
         return requested

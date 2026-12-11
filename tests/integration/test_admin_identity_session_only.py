@@ -16,8 +16,9 @@ administrator. So with a key, whoever it belongs to:
 - putting its own account into a group, or giving its own account a project
   membership or new roles (directly or through a group it is in), is refused
   the same way;
-- so is the same for an agent of the same person (``agent_b`` for
-  ``agent_a``, either agent for ``boss``'s key) and for any administrator
+- so is the same for the agent's own person (``boss`` for ``agent_a``), an
+  agent of the same person (``agent_b`` for ``agent_a``, either agent for
+  ``boss``'s key) and for any administrator
   agent (``root``), so two agents cannot grant each other rights that outlive
   their person's demotion.
 
@@ -356,7 +357,9 @@ async def test_an_administrators_own_key_cannot_grant_its_own_account_rights(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("who", "target"), [("agent_a", "agent_b"), ("boss", "agent_a"), ("agent_a", "root")])
+@pytest.mark.parametrize(
+    ("who", "target"), [("agent_a", "agent_b"), ("boss", "agent_a"), ("agent_a", "root"), ("agent_a", "boss")]
+)
 async def test_a_key_cannot_grant_a_sibling_or_an_admin_agent(
     client: AsyncClient, db_session: AsyncSession, world: World, who: str, target: str
 ) -> None:

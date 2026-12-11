@@ -10,9 +10,9 @@ account holds on a public project).
 The protected accounts of a key's account are:
 
 - the account itself;
-- every service account working for the same person: the account's own
-  ``works_for_id`` person for a service account, the account itself for a
-  person (a person's key may be the key of an agent);
+- the person the account works for (a service account's ``works_for_id``)
+  and every service account working for the same person; for a person's
+  key, that person's agents (a person's key may be the key of an agent);
 - every administrator service account.
 
 These changes need the person signed in (or another administrator). An agent
@@ -71,7 +71,8 @@ def _protected(caller: User) -> ColumnElement[bool]:
     person_id = caller.works_for_id if caller.is_service_account else caller.id
     rules = [User.id == caller.id, and_(User.is_service_account.is_(True), User.is_admin.is_(True))]
     if person_id is not None:
-        rules.append(and_(User.is_service_account.is_(True), User.works_for_id == person_id))
+        # The person too: what an agent grants its person, an agent holding the person's own key gets.
+        rules.append(or_(User.id == person_id, and_(User.is_service_account.is_(True), User.works_for_id == person_id)))
     return or_(*rules)
 
 
