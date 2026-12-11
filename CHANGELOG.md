@@ -3,6 +3,11 @@
 All notable changes to Specivo are documented here, one line per change.
 Each release also has a blog post with the details.
 
+## [0.19.0] - Unreleased
+
+### Changed
+- Changed the README to describe planning, meetings and knowledge from 0.18.0, with the new cover.
+
 ## [0.18.0] - 2026-12-10
 
 ### Added
