@@ -118,6 +118,37 @@ class WorkflowService:
             all_allowed.update(allowed)
         return sorted(all_allowed)
 
+    async def allowed_status_ids(self, session: AsyncSession, user: User, issue: Issue) -> list[int]:
+        """The statuses *user* may move *issue* to (``GET /issues/{ref}/allowed-statuses/``).
+
+        An administrator (within the API key's project limit, ``admin_reaches``)
+        and anyone while no workflow rule exists may pick any status; a user
+        without a role in the project none. An agent working for a person may
+        pick only what the person may pick too, as the update checks
+        (``agent_write_guard.issue_workflow``): the intersection.
+        """
+        from specivo.services import acting_principal
+
+        allowed = await self._allowed_for(session, user, issue)
+        binding = await acting_principal.read_binding(session, user)
+        if binding is None:
+            return allowed
+        if binding.person is None:
+            return []
+        person_allowed = set(await self._allowed_for(session, binding.person, issue))
+        return [status_id for status_id in allowed if status_id in person_allowed]
+
+    async def _allowed_for(self, session: AsyncSession, user: User, issue: Issue) -> list[int]:
+        """:meth:`allowed_status_ids` for *user*'s own roles."""
+        if admin_reaches(user, issue.project_id) or not await self._has_any_transitions(session):
+            from specivo.models.lookups import IssueStatus
+
+            return list((await session.execute(select(IssueStatus.id).order_by(IssueStatus.position))).scalars())
+        role_ids = await self._get_user_role_ids(session, user, issue.project_id)
+        if not role_ids:
+            return []
+        return await self.get_allowed_statuses(session, issue.tracker_id, role_ids, issue.status_id)
+
     async def _get_field_rules_for_role(
         self,
         session: AsyncSession,

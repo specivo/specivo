@@ -40,13 +40,9 @@ from specivo.services.calendar_model import (
     ResolvedScope,
 )
 from specivo.services.issue_service import IssueService
-from specivo.services.permission_service import (
-    Permission,
-    check_permission,
-    projects_granting,
-    visible_users_clause,
-)
+from specivo.services.permission_service import Permission, check_permission, projects_granting
 from specivo.services.project_service import ProjectService
+from specivo.services.user_listing import visible_users_clause
 
 #: The project module the calendar's built-in kinds belong to.
 ISSUE_MODULE = "issue_tracking"

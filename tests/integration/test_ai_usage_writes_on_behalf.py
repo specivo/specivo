@@ -64,7 +64,17 @@ async def _patch(client: AsyncClient, w: World, who: str, entry_id: int) -> Resp
     return await _send(client, w, who, "PATCH", f"{entry_id}/", {"comments": "Changed"})
 
 
+#: Agents whose person cannot read Mia's entry on ``seed`` (cannot see the issue, outside the project,
+#: reads only their own usage): it is hidden from them like a missing entry (404), as reads bind an
+#: agent to its person.
+HIDDEN_FROM = frozenset({"for_oli", "for_pat", "for_leo", "for_sue"})
+
+
 def _refused(resp: Response, code: str = REFUSED) -> None:
+    if code == "not_found":
+        assert resp.status_code == 404 and resp.json()["errors"][0]["code"] == code, resp.text
+        assert "Seed" not in resp.text
+        return
     assert resp.status_code == 403, resp.text
     assert resp.json()["errors"][0]["code"] == code, resp.text
     assert "Seed" not in resp.text
@@ -131,6 +141,9 @@ async def test_changing_someone_elses_entry_is_refused_when_the_person_may_not(
 ) -> None:
     w = world
     entry_id = await new_entry(db_session, w, "mia")
+    if who in HIDDEN_FROM:
+        await _every_write_refused(client, db_session, w, who, entry_id, code="not_found")
+        return
     await _every_write_refused(client, db_session, w, who, entry_id)
     await _audited(db_session, w, who, permission=MANAGE)
 
@@ -146,21 +159,20 @@ async def test_changing_someone_elses_entry_works_for_an_agent_of_a_manager_an_a
 async def test_an_entry_of_another_agent_of_the_same_person_counts_as_someone_elses(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    """Leo may not change the entries of other accounts, so his second agent may not change his first one's."""
+    """Leo reads only his own usage: his second agent does not find his first one's entry."""
     w = world
     entry_id = await new_entry(db_session, w, "for_leo")
-    _refused(await _patch(client, w, "for_leo2", entry_id))
+    _refused(await _patch(client, w, "for_leo2", entry_id), "not_found")
     await _unchanged(db_session, entry_id)
-    await _audited(db_session, w, "for_leo2", permission=MANAGE)
 
 
 async def test_an_entry_without_an_issue_needs_only_the_permission(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    """Oli cannot see ``seed`` but may change a project-level entry; Leo still may not change Mia's."""
+    """Oli cannot see ``seed`` but may change a project-level entry; Leo reads only his own: no Mia entry."""
     w = world
     entry_id = await new_entry(db_session, w, "mia", on_issue=False)
-    _refused(await _patch(client, w, "for_leo", entry_id))
+    _refused(await _patch(client, w, "for_leo", entry_id), "not_found")
     await _unchanged(db_session, entry_id)
     await _every_write_works(client, db_session, w, "for_oli", entry_id)
 
@@ -285,16 +297,15 @@ async def test_moving_the_agents_own_entry_works_where_the_person_logs_usage(
     assert await refusals(db_session, w.user("for_leo")) == []
 
 
-async def test_moving_an_entry_onto_an_issue_the_person_cannot_see_is_refused(
+async def test_moving_an_entry_onto_an_issue_the_person_cannot_see_is_hidden(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    """Oli may change Mia's project-level entry, but not put it on ``seed``, which she cannot see."""
+    """Oli may change Mia's project-level entry, but ``seed``, which she cannot see, is missing for her agent."""
     w = world
     entry_id = await new_entry(db_session, w, "mia", on_issue=False)
-    _refused(await _send(client, w, "for_oli", "PATCH", f"{entry_id}/", {"issue_id": w.seed_id}))
+    _refused(await _send(client, w, "for_oli", "PATCH", f"{entry_id}/", {"issue_id": w.seed_id}), "not_found")
     entry = await stored_entry(db_session, entry_id)
     assert entry is not None and entry.issue_id is None
-    await _audited(db_session, w, "for_oli", permission="view_issues")
     resp = await _send(client, w, "for_mia", "PATCH", f"{entry_id}/", {"issue_id": w.seed_id})
     assert resp.status_code == 200, resp.text
 

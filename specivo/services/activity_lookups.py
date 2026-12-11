@@ -69,8 +69,8 @@ from specivo.models.version import Version
 from specivo.services.api_key_scope import acts_as_admin, is_global_admin
 from specivo.services.metadata_fields import field_labels, field_refs, humanise, issue_schemas
 from specivo.services.metadata_fields import referenced_ids as metadata_ids
-from specivo.services.permission_service import visible_users_clause
 from specivo.services.project_service import ProjectService
+from specivo.services.user_listing import visible_users_clause
 
 # Attributes whose names are looked up from the ids the history holds.
 _LOADED_ATTRIBUTES = (

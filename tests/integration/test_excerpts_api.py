@@ -411,6 +411,33 @@ async def test_an_excerpt_cited_only_by_hidden_uses_is_not_shown_nor_citable(
     assert {e["id"] for e in own["items"]} == {hidden, shown.json()["id"]}
 
 
+async def test_an_agent_knows_an_excerpt_only_when_its_person_may(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    """The private issue is assigned to ``agent_for_author``: the agent sees it, ``author`` does not."""
+    secret = await add_issue(db_session, world, "Acquisition", private_by="manager")
+    secret.assigned_to_id = world.user("agent_for_author").id
+    await db_session.commit()
+    number = await _meeting(client, world)
+    made = await link(client, world, "manager", number, None, secret.display_key, parts=[{"from": 2}])
+    assert made.status_code == 201, made.text
+    hidden = made.json()["excerpt_id"]
+
+    listed = (await call(client, world, "agent_for_author", "GET", _excerpts(world, number))).json()
+    assert hidden not in [e["id"] for e in listed["items"]]
+    url = f"{_excerpts(world, number)}{hidden}/"
+    assert (await call(client, world, "agent_for_author", "GET", url)).status_code == 404
+    for method, body in (("PATCH", {"title": "Renamed"}), ("DELETE", None)):
+        kwargs = {"json": body} if body is not None else {}
+        assert (await call(client, world, "agent_for_author", method, url, **kwargs)).status_code == 404
+    issue = await add_issue(db_session, world, "Launch date")
+    await db_session.commit()
+    cited = await link(client, world, "agent_for_author", number, None, issue.display_key, excerpt_id=hidden)
+    assert cited.status_code == 404
+    stored = await db_session.get(Excerpt, hidden, populate_existing=True)
+    assert stored is not None and stored.title != "Renamed"
+
+
 async def test_citing_an_existing_excerpt_takes_manage_meetings(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:

@@ -44,7 +44,7 @@ from specivo.services.issue_list_filters import (
     parse_version,
 )
 from specivo.services.journal_service import JournalService
-from specivo.services.permission_service import visible_users_clause
+from specivo.services.user_listing import visible_users_clause
 
 if TYPE_CHECKING:
     from starlette.datastructures import QueryParams

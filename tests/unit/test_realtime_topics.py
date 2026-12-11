@@ -252,8 +252,18 @@ async def test_the_grant_records_whether_the_user_is_an_agent_and_whom_it_works_
     async def notes(*_args):
         return False
 
+    async def yes(*_args):
+        return True
+
+    async def no(*_args):
+        return False
+
+    from specivo.services import acting_principal, issue_read_rule
+
     monkeypatch.setattr(IssueService, "_get_best_visibility", best)
     monkeypatch.setattr(JournalService, "can_view_private_notes", notes)
+    monkeypatch.setattr(issue_read_rule, "module_on", yes)
+    monkeypatch.setattr(acting_principal, "account_holds_admin", no)
     agent = SimpleNamespace(id=ME, is_admin=False, is_service_account=True, works_for_id=PERSON)
     project = SimpleNamespace(id=PROJECT)
     grant = await topics._grant_for(None, agent, project, "project:3")  # type: ignore[arg-type]

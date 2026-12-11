@@ -24,7 +24,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.services.calendar_access import readable_project_ids
-from specivo.services.permission_service import visible_users_clause
 from specivo.services.timeline_layout import (
     GROUP_ASSIGNEE,
     GROUP_PARENT,
@@ -37,6 +36,7 @@ from specivo.services.timeline_layout import (
     person_group,
     version_group,
 )
+from specivo.services.user_listing import visible_users_clause
 
 GroupOf = Callable[[int, bool, int], Group]
 

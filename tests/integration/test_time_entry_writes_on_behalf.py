@@ -60,6 +60,16 @@ async def _delete(client: AsyncClient, w: World, who: str, entry_id: int) -> Res
     return await _send(client, w, who, "DELETE", f"/time-entries/{entry_id}/")
 
 
+#: Agents whose person cannot read Mia's entry on ``seed`` (cannot see the issue, outside the project,
+#: reads only her own time, reads no time): it is hidden from them like a missing entry (404).
+HIDDEN_FROM = frozenset({"for_oli", "for_pat", "for_sue", "for_nov"})
+
+
+def _hidden(resp: Response) -> None:
+    assert resp.status_code == 404 and resp.json()["errors"][0]["code"] == "not_found", resp.text
+    assert "Seed" not in resp.text
+
+
 def _refused(resp: Response, code: str = REFUSED) -> None:
     assert resp.status_code == 403, resp.text
     assert resp.json()["errors"][0]["code"] == code, resp.text
@@ -102,11 +112,13 @@ async def test_editing_someone_elses_entry_is_refused_when_the_person_may_not(
 ) -> None:
     w = world
     entry_id = await new_entry(db_session, w, "mia")
-    _refused(await _patch(client, w, who, entry_id))
+    stop = _hidden if who in HIDDEN_FROM else _refused
+    stop(await _patch(client, w, who, entry_id))
     await _unchanged(db_session, entry_id)
-    _refused(await _delete(client, w, who, entry_id))
+    stop(await _delete(client, w, who, entry_id))
     await _unchanged(db_session, entry_id)
-    await _audited(db_session, w, who, permission=MANAGE)
+    if who not in HIDDEN_FROM:
+        await _audited(db_session, w, who, permission=MANAGE)
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -150,6 +162,11 @@ async def test_editing_the_agents_own_entry_is_refused_when_the_person_may_not_l
 ) -> None:
     w = world
     entry_id = await new_entry(db_session, w, who)
+    if who == "for_pat":  # Pat reads no time in the project: the entry is hidden from her agent
+        _hidden(await _patch(client, w, who, entry_id))
+        _hidden(await _delete(client, w, who, entry_id))
+        await _unchanged(db_session, entry_id)
+        return
     _refused(await _patch(client, w, who, entry_id))
     await _unchanged(db_session, entry_id)
     _refused(await _delete(client, w, who, entry_id))

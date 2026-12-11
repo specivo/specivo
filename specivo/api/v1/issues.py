@@ -70,7 +70,6 @@ from specivo.services.agent_timeline_service import (
     BLOCKS_PER_PAGE,
     AgentTimelineService,
 )
-from specivo.services.api_key_scope import admin_reaches
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.bulk_service import BulkService
 from specivo.services.comment_service import CommentService
@@ -993,33 +992,13 @@ async def get_allowed_statuses(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> AllowedStatusesOut:
-    """Return the list of status IDs the current user can transition this issue to."""
+    """Return the status IDs the current user may move this issue to.
+
+    For an agent working for a person, only those the person may pick too: the
+    update would refuse the rest (403 ``on_behalf_of_not_permitted``).
+    """
     issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
-
-    if admin_reaches(current_user, issue.project_id):
-        # Admin can transition to any status — return all status IDs
-        from specivo.models.lookups import IssueStatus as IssueStatusModel
-
-        result = await db.execute(select(IssueStatusModel.id).order_by(IssueStatusModel.position))
-        all_ids = [row[0] for row in result.all()]
-        return AllowedStatusesOut(allowed_status_ids=all_ids)
-
-    role_ids = await _workflow_service._get_user_role_ids(db, current_user, issue.project_id)
-    if not role_ids:
-        return AllowedStatusesOut(allowed_status_ids=[])
-
-    # Check if any transitions exist at all
-    has_rules = await _workflow_service._has_any_transitions(db)
-    if not has_rules:
-        # No workflow rules — return all statuses (backward compat)
-        from specivo.models.lookups import IssueStatus as IssueStatusModel
-
-        result = await db.execute(select(IssueStatusModel.id).order_by(IssueStatusModel.position))
-        all_ids = [row[0] for row in result.all()]
-        return AllowedStatusesOut(allowed_status_ids=all_ids)
-
-    allowed = await _workflow_service.get_allowed_statuses(db, issue.tracker_id, role_ids, issue.status_id)
-    return AllowedStatusesOut(allowed_status_ids=allowed)
+    return AllowedStatusesOut(allowed_status_ids=await _workflow_service.allowed_status_ids(db, current_user, issue))
 
 
 # ---------------------------------------------------------------------------

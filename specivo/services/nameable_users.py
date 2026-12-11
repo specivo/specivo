@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.anonymous_user_service import real_users_clause
-from specivo.services.permission_service import visible_users_clause
+from specivo.services.user_listing import visible_users_clause
 
 
 async def viewers(session: AsyncSession, actor: User) -> list[User]:

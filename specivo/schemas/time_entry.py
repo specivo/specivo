@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from specivo.schemas.common import IdName, PaginatedResponse
 
 #: ``TimeEntry.source`` (``specivo.models.time_entry.TIME_ENTRY_SOURCES``).
-TimeEntrySource = Literal["manual", "api", "mcp", "import"]
+TimeEntrySource = Literal["manual", "api", "mcp", "import", "commit"]
 
 
 class TimeEntryCreate(BaseModel):
@@ -52,8 +52,13 @@ class TimeEntryOut(BaseModel):
     source: TimeEntrySource = Field(
         description=(
             "How the entry was written: manual (web UI or a signed-in session), api (REST with an API key), "
-            "mcp (an MCP tool) or import (an importer). Never changes after the entry is created."
+            "mcp (an MCP tool), import (an importer) or commit (a KEY-1 @2h commit message). "
+            "Never changes after the entry is created."
         )
+    )
+    on_behalf_of_id: int | None = Field(
+        default=None,
+        description="The person an agent logged the entry for (an agent working for a person), else null.",
     )
     agent_logged: bool = Field(
         description="Whether an agent logged the entry (source api or mcp, or a service account's entry that "

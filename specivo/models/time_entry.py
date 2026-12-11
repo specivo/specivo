@@ -42,11 +42,14 @@ TIME_ENTRY_SOURCE_MANUAL = "manual"
 TIME_ENTRY_SOURCE_API = "api"
 TIME_ENTRY_SOURCE_MCP = "mcp"
 TIME_ENTRY_SOURCE_IMPORT = "import"
+#: Time logged by a ``KEY-1 @2h`` commit message (``repository_commands``).
+TIME_ENTRY_SOURCE_COMMIT = "commit"
 TIME_ENTRY_SOURCES: tuple[str, ...] = (
     TIME_ENTRY_SOURCE_MANUAL,
     TIME_ENTRY_SOURCE_API,
     TIME_ENTRY_SOURCE_MCP,
     TIME_ENTRY_SOURCE_IMPORT,
+    TIME_ENTRY_SOURCE_COMMIT,
 )
 #: The sources that mark an entry as agent-logged whoever its user is.
 AGENT_TIME_ENTRY_SOURCES: tuple[str, ...] = (TIME_ENTRY_SOURCE_API, TIME_ENTRY_SOURCE_MCP)
@@ -61,10 +64,14 @@ class TimeEntry(Base, TimestampMixin):
 
     ``source`` records how the entry was written and never changes after the
     insert: ``manual`` (the web UI, a cookie-session REST call, a timer stopped
-    there), ``api`` (REST with an API key), ``mcp`` (an MCP tool) or
-    ``import`` (an importer). ``api_key_id`` and ``agent_session_id`` name the
-    key and the agent session it came through; both are cleared when those
-    rows are deleted, so ``source`` is the durable marker.
+    there), ``api`` (REST with an API key), ``mcp`` (an MCP tool),
+    ``import`` (an importer) or ``commit`` (a ``KEY-1 @2h`` commit message).
+    ``api_key_id`` and ``agent_session_id`` name the key and the agent
+    session it came through; both are cleared when those rows are deleted,
+    so ``source`` is the durable marker. ``on_behalf_of_id`` is the person
+    an agent logged the time for (set from the acting principal by
+    ``specivo.services.acted_for_stamps``, as for journals); NULL for a
+    person's own time, an autonomous agent's, and entries older than it.
 
     An entry is **agent-logged** when its source is ``api`` or ``mcp``, or its
     user is a service account and it was not imported (``is_agent_logged`` here, and
@@ -85,6 +92,9 @@ class TimeEntry(Base, TimestampMixin):
             "ix_time_entries_agent_session_id",
             "agent_session_id",
             postgresql_where=text("agent_session_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_time_entries_on_behalf_of_id", "on_behalf_of_id", postgresql_where=text("on_behalf_of_id IS NOT NULL")
         ),
         CheckConstraint(
             "source IN (" + ", ".join(f"'{s}'" for s in TIME_ENTRY_SOURCES) + ")",
@@ -133,6 +143,11 @@ class TimeEntry(Base, TimestampMixin):
 
     agent_session_id: Mapped[int | None] = mapped_column(
         ForeignKey("agent_sessions.id", ondelete="SET NULL", name="fk_time_entries_agent_session_id"),
+        nullable=True,
+    )
+
+    on_behalf_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_time_entries_on_behalf_of_id"),
         nullable=True,
     )
 

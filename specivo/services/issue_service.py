@@ -29,7 +29,14 @@ from specivo.models.time_entry import ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.schemas.issue import ISSUE_DATE_FIELDS, ISSUE_ESTIMATE_FIELDS, IssueCreate, IssueUpdate
-from specivo.services import acting_principal, agent_write_guard, domain_events, issue_ownership, issue_privacy
+from specivo.services import (
+    acting_principal,
+    agent_write_guard,
+    domain_events,
+    issue_ownership,
+    issue_privacy,
+    issue_read_rule,
+)
 from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_scope import acts_as_admin, project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
@@ -103,6 +110,9 @@ class CreateChecks:
     - ``priority_active``: a priority sent must be active (off: the import
       keeps the source's priority, a recurring template's was checked when it
       was saved). It must exist either way (``issue_priorities``).
+    - ``module``: the project's issue tracking module is on, else 403 (off:
+      the import loads a project's history whatever its modules; the
+      recurring generator keeps its own rules).
 
     The "on behalf of" guard (``agent_write_guard``) has no switch: it acts
     only for an agent working for a person, which the import never is (it
@@ -117,6 +127,7 @@ class CreateChecks:
     assignee: bool = True
     date_order: bool = True
     priority_active: bool = True
+    module: bool = True
 
 
 ALL_CHECKS = CreateChecks()
@@ -499,25 +510,32 @@ class IssueService:
         return issue_ownership.own_clause(user)
 
     async def project_visible_issues_clause(
-        self, session: AsyncSession, user: User, project: Project
+        self, session: AsyncSession, user: User, project: Project, *, bind: bool = True
     ) -> ColumnElement[bool] | None:
         """Return the predicate selecting the issues of *project* that *user* may see.
 
         The per-project form behind the project issue list: the best
         visibility among *user*'s roles there (``_get_best_visibility``)
         turned into ``_visibility_clause``. It does not restrict
-        ``Issue.project_id`` itself; callers add that. Returns None for
-        admins, who are not filtered. A project outside the authenticating API
-        key's project limit shows nothing.
+        ``Issue.project_id`` itself; callers add that. Administrators are
+        not filtered by roles. A project outside the authenticating API key's
+        project limit shows nothing; so does a project whose issue tracking
+        module is off, and an agent sees only what its person sees too
+        (``issue_read_rule``). Never None.
         """
         if not project_in_scope(project.id):
             return false()
-        if acts_as_admin(user):
-            return None
-        visibility = await self._get_best_visibility(session, user, project)
-        return self._visibility_clause(user, visibility)
 
-    async def visible_issues_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
+        async def by_roles(reader: User) -> ColumnElement[bool] | None:
+            if acts_as_admin(reader):
+                return None
+            return self._visibility_clause(reader, await self._get_best_visibility(session, reader, project))
+
+        return await issue_read_rule.narrowed_clause(session, user, by_roles, bind=bind)
+
+    async def visible_issues_clause(
+        self, session: AsyncSession, user: User, *, bind: bool = True
+    ) -> ColumnElement[bool] | None:
         """Return a cross-project predicate selecting every issue *user* may see.
 
         The cross-project form of ``_get_best_visibility`` and
@@ -532,15 +550,21 @@ class IssueService:
         - a public, active project opted in to anonymous ``view_issues``,
           without a membership, while the instance switch is on: "default".
 
-        Returns None for admins, who are not filtered. Everyone is narrowed to
-        the authenticating API key's project limit
-        (``specivo.services.api_key_scope``).
+        Administrators are not filtered by roles. Everyone is narrowed to the
+        authenticating API key's project limit
+        (``specivo.services.api_key_scope``) and to the projects whose issue
+        tracking module is on, and an agent to what its person sees too
+        (``issue_read_rule``; *bind* False leaves the person out). Never None.
         """
-        clause = await self._visible_issues_clause(session, user)
-        limit = scope_clause(Issue.project_id)
-        if limit is None:
-            return clause
-        return limit if clause is None else and_(clause, limit)
+
+        async def by_roles(reader: User) -> ColumnElement[bool] | None:
+            clause = await self._visible_issues_clause(session, reader)
+            limit = scope_clause(Issue.project_id)
+            if limit is None:
+                return clause
+            return limit if clause is None else and_(clause, limit)
+
+        return await issue_read_rule.narrowed_clause(session, user, by_roles, bind=bind)
 
     async def _visible_issues_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
         """``visible_issues_clause`` before the API key project limit is applied.
@@ -622,16 +646,26 @@ class IssueService:
         return await self._check_visible(session, issue, user)
 
     async def _check_visible(self, session: AsyncSession, issue: Issue, user: User) -> bool:
-        """Return whether *user* may see *issue*. Callers raise ``NotFoundError`` when not."""
+        """Return whether *user* may see *issue*. Callers raise ``NotFoundError`` when not.
+
+        The roles decide (:meth:`_visible_by_roles`), with the module switch
+        and an agent's person on top (``issue_read_rule``).
+        """
         if not project_in_scope(issue.project_id):
             return False
+
+        async def by_roles(reader: User) -> bool:
+            return await self._visible_by_roles(session, issue, reader)
+
+        return await issue_read_rule.sees_issue(session, issue, user, by_roles)
+
+    async def _visible_by_roles(self, session: AsyncSession, issue: Issue, user: User) -> bool:
+        """Whether *user*'s roles show *issue* (an administrator sees everything)."""
         if acts_as_admin(user):
             return True
-
         project = await session.get(Project, issue.project_id)
         if project is None:
             return False
-
         visibility = await self._get_best_visibility(session, user, project)
         return self._visible_at(issue, user, visibility)
 
@@ -823,6 +857,7 @@ class IssueService:
         keeps the default, all on.
         """
         _check_create_input(data, checks)
+        await issue_read_rule.require_module_to_create(session, project.id, checked=checks.module)
         await agent_write_guard.issue_create(session, author, project.id, data.parent_id)
 
         # Resolve optional fields to defaults before writing anything
@@ -1366,6 +1401,23 @@ class IssueService:
         )
         return issue, journal
 
+    async def clear_assignee(self, session: AsyncSession, issue: Issue, user: User) -> Journal | None:
+        """Leave *issue* unassigned as *user* (an administrator's clean-up), recorded in its history like an edit.
+
+        :meth:`update` cannot clear the assignee (a null there means "unchanged").
+        """
+        old_attrs: dict = {attr: getattr(issue, attr) for attr, _ in _JOURNALIZED_ATTRS}
+        before = domain_events.IssueSnapshot.of(issue)
+        issue.assigned_to_id = None
+        await session.flush()
+        new_attrs: dict = {attr: getattr(issue, attr) for attr, _ in _JOURNALIZED_ATTRS}
+        journal, changes = await self._journal_service.record_change_with_details(
+            session=session, issue=issue, user=user, old_attrs=old_attrs, new_attrs=new_attrs
+        )
+        if journal is not None:
+            await domain_events.issue_updated(session, issue, journal, user, before, changes)
+        return journal
+
     async def _check_update_allowed(self, session: AsyncSession, issue: Issue, data: IssueUpdate, user: User) -> None:
         """The optimistic lock, the workflow transition and the field rules of the status the issue ends up in."""
         if data.lock_version != issue.lock_version:
@@ -1806,12 +1858,10 @@ class IssueService:
     async def _visibility_where(
         self, session: AsyncSession, stmt: Select[Any], project_id: int | None, user: User
     ) -> Select[Any]:
-        """*stmt* narrowed to the issues *user* may see (an API key's project limit included; admins see all)."""
+        """*stmt* narrowed to the issues *user* may see (an API key's project limit and the issue module included)."""
         key_limit = scope_clause(Issue.project_id)
         if key_limit is not None:
             stmt = stmt.where(key_limit)
-        if acts_as_admin(user):
-            return stmt
         if project_id is None:
             across_projects = await self.visible_issues_clause(session, user)
             return stmt if across_projects is None else stmt.where(across_projects)

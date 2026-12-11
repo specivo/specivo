@@ -15,7 +15,7 @@ from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.core.lookup_cache import get_lookups as _get_cached_lookups
 from specivo.models.version import Version
-from specivo.services import decision_detail
+from specivo.services import decision_detail, issue_read_rule
 from specivo.services.activity_lookups import activity_lookup_maps, metadata_value_names
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.computed_metadata_service import merge_computed
@@ -180,7 +180,7 @@ async def _filter_chips(db: AsyncSession, project: Project, user: User, params: 
     from specivo.models.tag import Tag
     from specivo.models.user import User as UserModel
     from specivo.services.anonymous_user_service import real_users_clause
-    from specivo.services.permission_service import visible_users_clause
+    from specivo.services.user_listing import visible_users_clause
     from specivo.services.version_service import VersionService
 
     chips: dict[str, dict] = {}
@@ -277,6 +277,7 @@ async def issues_list(  # noqa: PLR0913
         return refuse_anonymous_web(request)
     except NotFoundError:
         raise HTTPException(status_code=404, detail="Project not found")  # noqa: B904
+    await issue_read_rule.require_module(db, project.id)
 
     anon_can_view_wiki = False
     if anonymous:
@@ -421,6 +422,7 @@ async def issue_create_form(
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """Render the issue creation form."""
+    await issue_read_rule.require_module(db, project.id)
     # The form saves through the API, which needs add_issues: without it the
     # visitor would fill in a form that cannot be saved.
     if not await check_permission(user, project.id, Permission.ADD_ISSUES, db):

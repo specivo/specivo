@@ -32,6 +32,9 @@ pytestmark = [
 #: ``seed``, reads only her own entries; and an administrator account whose person may not.
 BARRED = ("for_leo", "for_oli", "for_sue", "root_for_vic")
 ALLOWED = ("for_mia", "loner")
+#: Agents whose person cannot read Mia's entry on ``seed`` (reads only her own usage, cannot see the
+#: issue): it is missing for them, as reads bind an agent to its person.
+HIDDEN_FROM = frozenset({"for_leo", "for_oli", "for_sue"})
 
 
 @pytest.fixture
@@ -54,7 +57,7 @@ async def _refused(db: AsyncSession, w: World, who: str, **kwargs: Any) -> None:
     for row in (w.project, *w.users.values()):
         await db.refresh(row)
     message = str(exc.value)
-    assert "may not make this change" in message, message
+    assert ("not found" if who in HIDDEN_FROM else "may not make this change") in message, message
     assert "Seed" not in message
 
 
@@ -80,6 +83,8 @@ async def test_update_exclude_and_include_are_refused_when_the_person_may_not(
     await db_session.commit()
     await _refused(db_session, w, who, op="include", entry_id=entry_id)
     assert await _state(db_session, entry_id) == (COMMENT, True)
+    if who in HIDDEN_FROM:  # hidden like a missing entry: nothing to audit
+        return
     rows = await refusals(db_session, w.user(who))
     assert rows, "the refusal was not audited"
     assert {row.details["reason"] for row in rows} == {REFUSED}

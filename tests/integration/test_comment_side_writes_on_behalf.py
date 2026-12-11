@@ -2,9 +2,10 @@
 
 World: ``on_behalf_writes_world``. Each write is refused with 403
 ``on_behalf_of_not_permitted`` (audited, nothing stored) when the person the
-agent works for could not make it: no access to the project, no permission
-under the write's own rule, or the issue (or a private note) out of their
-sight. The rule is the one the agent itself is held to, for the person:
+agent works for could not make it: no permission under the write's own rule.
+An issue (or a private note) out of the person's sight is hidden from the
+agent like a missing one (404, nothing stored): reads bind an agent to its
+person. The rule is the one the agent itself is held to, for the person:
 "own" counts what the person wrote and what the agent wrote. An agent for a
 member and an autonomous agent work as before; people signed in are not
 affected.
@@ -21,7 +22,7 @@ from specivo.models.journal import Journal
 from specivo.models.reaction import Reaction
 from specivo.models.watcher import Watcher
 from specivo.services.journal_service import JournalService
-from tests.integration.on_behalf_rest import denied_by_own_rules, refused, send
+from tests.integration.on_behalf_rest import denied_by_own_rules, hidden, refused, send, stopped
 from tests.integration.on_behalf_writes_world import World, build_world, grant, refusals, stored_issue
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -84,11 +85,12 @@ async def test_editing_its_own_comment_is_refused_when_the_person_may_not(
     if who == "for_omar":
         await grant(db_session, w, "omar", "home", ["edit_own_notes"])  # omar may edit, but cannot see seed
     journal_id = await _comment(db_session, w, who, "Agent text")
-    refused(await _edit(client, w, who, journal_id, "Changed"), w.seed_key, "Seed")
+    refused_now = stopped(await _edit(client, w, who, journal_id, "Changed"), who, w.seed_key, "Seed")
     journal = await _stored_journal(db_session, journal_id)
     assert journal.notes == "Agent text" and journal.edited_at is None
-    rows = await refusals(db_session, w.user(who))
-    assert rows and rows[0].details["reason"] == "on_behalf_of_not_permitted"
+    if refused_now:
+        rows = await refusals(db_session, w.user(who))
+        assert rows and rows[0].details["reason"] == "on_behalf_of_not_permitted"
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -187,10 +189,10 @@ async def test_resolving_a_thread_is_refused_when_the_person_may_not(
 ) -> None:
     w = world
     journal_id = await _comment(db_session, w, "alex", "A question")
-    refused(await _resolve(client, w, who, journal_id), w.seed_key)
+    stopped(await _resolve(client, w, who, journal_id), who, w.seed_key)
     assert not (await _stored_journal(db_session, journal_id)).is_resolved
     resolved_id = await _resolved_thread(db_session, w)
-    refused(await _unresolve(client, w, who, resolved_id), w.seed_key)
+    stopped(await _unresolve(client, w, who, resolved_id), who, w.seed_key)
     assert (await _stored_journal(db_session, resolved_id)).is_resolved
 
 
@@ -245,19 +247,19 @@ async def _reactions(db: AsyncSession, journal_id: int) -> list[tuple[int, str]]
 
 
 @pytest.mark.parametrize("who", UNSEEING)
-async def test_reactions_are_refused_when_the_person_cannot_see_the_issue(
+async def test_reactions_are_hidden_when_the_person_cannot_see_the_issue(
     client: AsyncClient, db_session: AsyncSession, world: World, who: str
 ) -> None:
     w = world
     journal_id = await _comment(db_session, w, "alex", "Nice")
-    refused(await send(client, w, who, "POST", _journal_url(w, journal_id, "reactions/"), json={"emoji": "heart"}))
-    refused(await send(client, w, who, "POST", _journal_url(w, journal_id, "reactions/rocket/")))
+    hidden(await send(client, w, who, "POST", _journal_url(w, journal_id, "reactions/"), json={"emoji": "heart"}))
+    hidden(await send(client, w, who, "POST", _journal_url(w, journal_id, "reactions/rocket/")))
     assert await _reactions(db_session, journal_id) == []
 
     db_session.add(Reaction(journal_id=journal_id, user_id=w.user(who).id, emoji="heart"))
     await db_session.commit()
-    refused(await send(client, w, who, "DELETE", _journal_url(w, journal_id, "reactions/heart/")))
-    refused(await send(client, w, who, "POST", _journal_url(w, journal_id, "reactions/heart/")))
+    hidden(await send(client, w, who, "DELETE", _journal_url(w, journal_id, "reactions/heart/")))
+    hidden(await send(client, w, who, "POST", _journal_url(w, journal_id, "reactions/heart/")))
     assert await _reactions(db_session, journal_id) == [(w.user(who).id, "heart")]
 
 
@@ -279,13 +281,13 @@ async def test_reactions_work_when_the_person_sees_the_issue(
     assert await _reactions(db_session, journal_id) == [(me, "rocket")]
 
 
-async def test_a_reaction_on_a_private_note_the_person_may_not_read_is_refused(
+async def test_a_reaction_on_a_private_note_the_person_may_not_read_is_hidden(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
     w = world
     await grant(db_session, w, "for_alex", "home", ["view_private_notes"])
     journal_id = await _comment(db_session, w, "loner", "Private", private=True)
-    refused(await send(client, w, "for_alex", "POST", _journal_url(w, journal_id, "reactions/heart/")))
+    hidden(await send(client, w, "for_alex", "POST", _journal_url(w, journal_id, "reactions/heart/")))
     assert await _reactions(db_session, journal_id) == []
 
 
@@ -311,18 +313,16 @@ async def _watches(db: AsyncSession, w: World, who: str) -> bool:
 
 
 @pytest.mark.parametrize("who", UNSEEING)
-async def test_watching_is_refused_when_the_person_cannot_see_the_issue(
+async def test_watching_is_hidden_when_the_person_cannot_see_the_issue(
     client: AsyncClient, db_session: AsyncSession, world: World, who: str
 ) -> None:
     w = world
-    refused(await send(client, w, who, "POST", f"/issues/{w.seed_key}/watchers/"), w.seed_key)
+    hidden(await send(client, w, who, "POST", f"/issues/{w.seed_key}/watchers/"), "Seed")
     assert not await _watches(db_session, w, who)
     db_session.add(Watcher(issue_id=w.seed_id, wiki_page_id=None, user_id=w.user(who).id))
     await db_session.commit()
-    refused(await send(client, w, who, "DELETE", f"/issues/{w.seed_key}/watchers/"), w.seed_key)
+    hidden(await send(client, w, who, "DELETE", f"/issues/{w.seed_key}/watchers/"), "Seed")
     assert await _watches(db_session, w, who)
-    rows = await refusals(db_session, w.user(who))
-    assert rows and rows[0].permission == "view_issues"
 
 
 @pytest.mark.parametrize("who", [*ALLOWED, "for_dana"])

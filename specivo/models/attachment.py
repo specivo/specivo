@@ -8,6 +8,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -45,6 +46,9 @@ class Attachment(Base, TimestampMixin):
         # Composite index for "list attachments for entity X" queries
         Index("ix_attachments_container", "container_type", "container_id"),
         Index("ix_attachments_author_id", "author_id"),
+        Index(
+            "ix_attachments_on_behalf_of_id", "on_behalf_of_id", postgresql_where=text("on_behalf_of_id IS NOT NULL")
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -66,6 +70,13 @@ class Attachment(Base, TimestampMixin):
     author_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
+    )
+
+    # The person an agent uploaded the file for, copied from the acting principal
+    # (``specivo.services.acted_for_stamps``), as journals record it. An agent's
+    # file counts as that person's own only (``agent_write_guard``).
+    on_behalf_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_attachments_on_behalf_of_id"), nullable=True
     )
 
     description: Mapped[str | None] = mapped_column(String(512), nullable=True)
