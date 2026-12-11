@@ -253,6 +253,10 @@ Every item an agent can cite has a **ref**, the same text the tools print:
 | `wiki:ACME/release-process` | a wiki page (`#2` after it: its comment 2) |
 | `meeting:ACME/12` | a meeting |
 | `meeting:ACME/12#p41` | passage 41 of that meeting's transcript |
+| `decision:ACME/12` | a decision of the decision log |
+| `attachment:7` | a file on an issue, a comment or a wiki page |
+| `commit:3f9a2c41b7e0` | a commit, by its SHA or the first 4 or more characters of it |
+| `pr:5` | a pull request (the number the link graph prints, not the forge's) |
 
 Schemes and project keys are read in any case. A project that was renamed keeps answering to its old
 key, so an old citation still works, and so does the key of an issue from before it was moved. A
@@ -264,20 +268,28 @@ once. For each one it answers:
 
 - `visible`: whether you may still open it, by the same rules as everywhere else: the project's
   modules and your roles, private issues and notes, and for a meeting whether you are let in (an
-  agent that works for a person sees only the meetings that person may open);
+  agent that works for a person sees only the meetings that person may open). A file, commit or pull
+  request is visible through what it belongs to: a file through its issue, comment or wiki page (a
+  meeting recording never), a commit or pull request through an issue it is linked to, and a commit
+  SHA also through an issue whose `commits` field holds it;
 - `url` and `updated_at`, and with `since` (an ISO date or time) `changed`: whether it changed after
-  that time;
+  that time. A meeting also counts as changed when its transcript was edited. A commit never changes:
+  a SHA known only from an issue's `commits` field has no `updated_at`, and `changed` is false. The
+  `url` of a file is its download; of a commit or pull request, its page on the forge, or the
+  issue's page when there is none;
 - `current`, when the item's ref is now another one (a renamed project or page, a moved issue):
   cite that one instead.
 
 A ref you may not open answers exactly like one that does not exist: `visible: false` and nothing
 else, so the answer never tells that a hidden item is there. A text that is not a ref gets an
-`error` instead (`malformed`, `unknown_type`, `anchor_not_allowed`, `unsupported_time`), and so do
-attachment, commit and pull request refs for now (`unsupported_type`).
+`error` instead (`malformed`, `unknown_type`, `anchor_not_allowed`, `unsupported_time`).
 
 The same check is in the REST API: `POST /api/v1/refs/resolve/` with
 `{"refs": ["ACME-12", "meeting:ACME/12#p41"], "since": "2026-12-01T00:00:00Z"}` returns
 `{"since": ..., "items": [...]}`, one item per ref in the same order. More than 100 refs is a 422.
+Both the tool and the route write a `refs_resolved` row to the
+[security audit log](../install/audit-log.md) with the number of refs checked, never the refs
+themselves (`source` is `mcp` or `api`).
 
 ## Read vs write
 

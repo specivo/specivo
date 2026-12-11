@@ -135,7 +135,7 @@ from specivo.conversations.services.passage_reads import (
     texts_between,
     user_speaker_counts,
 )
-from specivo.conversations.services.passage_revisions import RevisionReader
+from specivo.conversations.services.passage_revisions import RevisionReader, transcript_changed_at
 from specivo.conversations.services.speaker_service import (
     MappingListener,
     OnMapped,
@@ -260,6 +260,7 @@ __all__ = [
     "sweep_orphans",
     "sweep_orphans_batch",
     "texts_between",
+    "transcript_changed_at",
     "transcript_has_links",
     "user_speaker_counts",
     "EXCERPT_MAX_PARTS",

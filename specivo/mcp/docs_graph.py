@@ -31,7 +31,8 @@ GRAPH_TOOL_SUMMARIES: dict[str, str] = {
     ),
     "specivo_dismiss_finding": "Dismiss a knowledge health finding until its facts change",
     "specivo_resolve_refs": (
-        "Check refs you cite (ACME-12, ACME-12#3, wiki:ACME/slug, meeting:ACME/12#p41, decision:ACME/12): "
+        "Check refs you cite (ACME-12, ACME-12#3, wiki:ACME/slug, meeting:ACME/12#p41, decision:ACME/12, "
+        "attachment:7, commit:<sha>, pr:5): "
         "still visible, url, updated_at, changed since; a hidden ref answers like a missing one"
     ),
 }

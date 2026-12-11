@@ -458,8 +458,9 @@ async def specivo_resolve_refs(
         Field(
             description=(
                 f"Up to {RESOLVE_REFS_MAX} refs: issues (ACME-12), comments (ACME-12#3, wiki:ACME/slug#2), wiki pages "
-                "(wiki:ACME/<slug>), meetings (meeting:ACME/12) and their passages (meeting:ACME/12#p41). "
-                "A renamed project's old key works too."
+                "(wiki:ACME/<slug>), meetings (meeting:ACME/12) and their passages (meeting:ACME/12#p41), "
+                "decisions (decision:ACME/12), files (attachment:7), commits (commit:<sha>) and pull requests "
+                "(pr:5). A renamed project's old key works too."
             ),
             min_length=1,
             max_length=RESOLVE_REFS_MAX,
@@ -479,12 +480,15 @@ async def specivo_resolve_refs(
     one instead). A ref you may not open answers exactly like one that does not
     exist: ``visible: false`` and nothing else. ``error`` marks a text that is
     no ref this tool reads: ``malformed``, ``unknown_type``,
-    ``anchor_not_allowed``, ``unsupported_time`` (an ``@<time>`` ending,
-    reserved for later) or ``unsupported_type`` (attachment, commit, pr).
+    ``anchor_not_allowed`` or ``unsupported_time`` (an ``@<time>`` ending,
+    reserved for later).
 
     Refs are those the other tools print: ``ACME-12`` (``ACME-12#3`` is its
     comment 3), ``wiki:ACME/<slug>`` (``#2`` a comment), ``meeting:ACME/12``
-    (``#p41`` its passage 41). Read-only; at most 100 refs per call.
+    (``#p41`` its passage 41), ``decision:ACME/12``, ``attachment:7``,
+    ``commit:<sha>`` and ``pr:5``. A file, commit or pull request is visible
+    through the issue, comment or page it belongs to. A meeting changes with
+    its transcript too. Read-only; at most 100 refs per call.
     """
     async with _get_session_and_user() as (session, user):
         return await _resolve_refs(session, user, refs, since)

@@ -30,7 +30,7 @@ from specivo.services import acting_principal
 from specivo.services.meeting_conversation import sync_access
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.project_service import ProjectService
-from specivo.services.ref_resolution import UNSUPPORTED_TYPE, ResolvedRef, resolve_refs
+from specivo.services.ref_resolution import ResolvedRef, resolve_refs
 from specivo.services.wiki_service import WikiService
 from specivo.testing.factories.meeting import PassageFactory, add_meeting
 from specivo.testing.sql_recorder import recorded_statements
@@ -38,6 +38,19 @@ from tests.factories.issue import IssueFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import ServiceAccountFactory
 from tests.integration.meeting_world import World, add_issue, build_world
+from tests.integration.ref_changes import SINCE, backdate, edit_passage
+from tests.integration.ref_leaves import (
+    COMMITTED_AT,
+    MISSING_ATTACHMENT,
+    MISSING_COMMIT,
+    MISSING_PR,
+    SHA_OPEN,
+    SHA_PRIVATE,
+    SHA_TYPED_OPEN,
+    SHA_TYPED_PRIVATE,
+    Leaves,
+    add_leaves,
+)
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="function"),
@@ -185,12 +198,21 @@ async def test_texts_that_are_no_ref_answer_an_error_code(db_session: AsyncSessi
         f"chat:{P}/7#p1": "unknown_type",
         f"meeting:{P}/1#3": "anchor_not_allowed",
         f"metric:{P}/clicks@2026-W48": "unsupported_time",
-        "attachment:1": UNSUPPORTED_TYPE,
-        "pr:1": UNSUPPORTED_TYPE,
+        "attachment:x": "malformed",
+        "commit:xyz": "malformed",
+        "pr:0": "malformed",
+        "attachment:1#2": "anchor_not_allowed",
     }
     answers = await resolve_refs(db_session, reader, list(cases))
     assert {a.ref: a.error for a in answers} == cases
     assert not any(a.visible or a.url for a in answers)
+
+
+def test_every_item_type_of_the_grammar_is_checked() -> None:
+    from specivo.services.entity_link_types import ITEM_TYPES
+    from specivo.services.ref_resolution import _RESOLVERS
+
+    assert set(_RESOLVERS) == set(ITEM_TYPES)
 
 
 async def test_more_refs_than_the_limit_are_refused(db_session: AsyncSession, cast: Cast) -> None:
@@ -487,3 +509,192 @@ async def test_updated_at_follows_the_item(db_session: AsyncSession, cast: Cast)
     await db_session.commit()
     after = await _one(db_session, author, f"{P}-1", since=before.updated_at)
     assert after.updated_at == datetime(2030, 1, 1, tzinfo=UTC) and after.changed is True
+
+
+# ---------------------------------------------------------------------------
+# Attachments, commits and pull requests
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def leaves(db_session: AsyncSession, cast: Cast) -> Leaves:
+    found = await add_leaves(db_session, cast.world, cast.open_meeting)
+    clear_role_cache(db_session)
+    return found
+
+
+async def test_leaves_are_visible_through_their_item(db_session: AsyncSession, cast: Cast, leaves: Leaves) -> None:
+    author = cast.world.user("author")
+    refs = [
+        leaves.ref("on_issue"),
+        leaves.ref("on_private_issue"),
+        leaves.ref("on_page"),
+        leaves.ref("on_comment"),
+        f"commit:{SHA_OPEN[:4]}",
+        f"commit:{SHA_OPEN}",
+        f"commit:{SHA_TYPED_OPEN[:12]}",
+        f"commit:{SHA_TYPED_PRIVATE[:12]}",
+        leaves.ref("pr_open"),
+        leaves.ref("pr_private"),
+    ]
+    answers = await resolve_refs(db_session, author, refs, since=datetime(2026, 12, 1, tzinfo=UTC))
+    assert [a.visible for a in answers] == [True] * len(refs), answers
+    assert all(a.current is None and a.error is None for a in answers)
+    assert answers[0].url == f"/api/v1/attachments/{leaves.on_issue.id}/download/"
+    # A repository commit: its forge page and the time it was made, which is before since.
+    assert answers[4].url == f"https://forge.example.com/acme/commit/{SHA_OPEN}"
+    assert answers[4].updated_at == COMMITTED_AT and answers[4].changed is False
+    # A SHA known only from the issue's metadata: the issue's page, no time, never changed.
+    assert answers[6].url == f"/issue/{P}-1/" and answers[6].updated_at is None and answers[6].changed is False
+    assert answers[7].url == f"/issue/{P}-2/"
+    assert answers[8].url == "https://forge.example.com/acme/pull/41" and answers[8].updated_at is not None
+
+
+@pytest.mark.parametrize(
+    ("reader", "hidden", "missing"),
+    [
+        ("member", "on_private_issue", MISSING_ATTACHMENT),
+        # No view_wiki.
+        ("member", "on_page", MISSING_ATTACHMENT),
+        # A private note of an issue the reader sees.
+        ("member", "on_private_note", MISSING_ATTACHMENT),
+        ("author", "on_private_note", MISSING_ATTACHMENT),
+        # A wiki comment's file: administrators only.
+        ("author", "on_wiki_comment", MISSING_ATTACHMENT),
+        # A meeting's recording: never, administrators included.
+        ("admin", "recording", MISSING_ATTACHMENT),
+        ("author", "recording", MISSING_ATTACHMENT),
+        ("outsider", "on_issue", MISSING_ATTACHMENT),
+        ("member", f"commit:{SHA_PRIVATE[:12]}", MISSING_COMMIT),
+        ("member", f"commit:{SHA_TYPED_PRIVATE[:12]}", MISSING_COMMIT),
+        ("outsider", f"commit:{SHA_OPEN[:12]}", MISSING_COMMIT),
+        ("member", "pr_private", MISSING_PR),
+        ("outsider", "pr_open", MISSING_PR),
+    ],
+)
+async def test_a_hidden_leaf_answers_like_a_missing_one(
+    db_session: AsyncSession, cast: Cast, leaves: Leaves, reader: str, hidden: str, missing: str
+) -> None:
+    user = cast.world.user(reader)
+    hidden_ref = hidden if ":" in hidden else leaves.ref(hidden)
+    await resolve_refs(db_session, user, [missing])  # warm the per-session caches
+    counts = []
+    for ref in (hidden_ref, missing):
+        clear_role_cache(db_session)
+        with recorded_statements(db_session) as statements:
+            answer = await _one(db_session, user, ref)
+        assert _shape(answer) == NOTHING, ref
+        counts.append(len(statements))
+    assert counts[0] == counts[1], counts
+
+
+async def test_who_opens_which_file(db_session: AsyncSession, cast: Cast, leaves: Leaves) -> None:
+    names = ["on_issue", "on_private_issue", "on_page", "on_comment", "on_private_note", "on_wiki_comment"]
+    refs = [leaves.ref(name) for name in names]
+    seen = {
+        reader: [a.visible for a in await resolve_refs(db_session, cast.world.user(reader), refs)]
+        for reader in ("admin", "author", "member", "meeting_only")
+    }
+    assert seen == {
+        "admin": [True] * 6,
+        "author": [True, True, True, True, False, False],
+        "member": [True, False, False, True, False, False],
+        "meeting_only": [True, False, True, True, False, False],
+    }
+
+
+async def test_an_agent_sees_leaves_only_where_its_person_does(
+    db_session: AsyncSession, cast: Cast, leaves: Leaves
+) -> None:
+    """The agent may read the wiki; the person it works for (member) may not."""
+    agent = cast.world.user("agent")
+    ref = leaves.ref("on_page")
+    assert (await _one(db_session, agent, ref)).visible
+    with _as_agent(await _key_of(db_session, agent), agent):
+        assert _shape(await _one(db_session, agent, ref)) == NOTHING
+
+
+async def test_issue_tracking_off_hides_what_hangs_on_issues(
+    db_session: AsyncSession, cast: Cast, leaves: Leaves
+) -> None:
+    refs = [
+        leaves.ref("on_issue"),
+        leaves.ref("on_comment"),
+        f"commit:{SHA_OPEN[:12]}",
+        f"commit:{SHA_TYPED_OPEN[:12]}",
+        leaves.ref("pr_open"),
+    ]
+    admin = cast.world.user("admin")
+    assert all(a.visible for a in await resolve_refs(db_session, admin, refs))
+    await db_session.execute(
+        delete(EnabledModule).where(
+            EnabledModule.project_id == cast.world.project.id, EnabledModule.name == "issue_tracking"
+        )
+    )
+    await db_session.commit()
+    clear_role_cache(db_session)
+    for reader in ("admin", "author"):
+        assert [_shape(a) for a in await resolve_refs(db_session, cast.world.user(reader), refs)] == [NOTHING] * 5
+    # The page's file does not hang on an issue.
+    assert (await _one(db_session, admin, leaves.ref("on_page"))).visible
+
+
+def _leaf_batch(leaves: Leaves, n: int) -> list[str]:
+    refs: list[str] = []
+    for i in range(n):
+        refs += [
+            f"attachment:{leaves.on_issue.id + 1000 + i}",
+            leaves.ref("on_page"),
+            f"commit:{SHA_OPEN[: 4 + i % 30]}",
+            f"commit:{i:04x}aa",
+            f"pr:{leaves.pr_open.id + 1000 + i}",
+        ]
+    return refs
+
+
+@pytest.mark.parametrize("reader", ["author", "member", "outsider", "admin"])
+async def test_a_batch_of_leaves_costs_the_same_statements_whatever_its_size(
+    db_session: AsyncSession, cast: Cast, leaves: Leaves, reader: str
+) -> None:
+    user = cast.world.user(reader)
+    await resolve_refs(db_session, user, _leaf_batch(leaves, 1))
+    counts = []
+    for n in (2, 20):
+        clear_role_cache(db_session)
+        with recorded_statements(db_session) as statements:
+            await resolve_refs(db_session, user, _leaf_batch(leaves, n))
+        counts.append(len(statements))
+    assert counts[0] == counts[1], counts
+
+
+# ---------------------------------------------------------------------------
+# changed: transcript edits and wiki edits
+# ---------------------------------------------------------------------------
+
+
+async def test_a_transcript_edit_changes_its_meeting(db_session: AsyncSession, cast: Cast) -> None:
+    author = cast.world.user("author")
+    meeting = cast.open_meeting
+    await backdate(db_session, meeting)
+    ref = f"meeting:{P}/1"
+    assert (await _one(db_session, author, ref, SINCE)).changed is False
+    await edit_passage(db_session, meeting, 1, author)
+    await backdate(db_session, meeting)  # the meeting row itself stays old: only its transcript changed
+    answer = await _one(db_session, author, ref, SINCE)
+    assert answer.changed is True and answer.updated_at is not None and answer.updated_at > SINCE
+    # A meeting the reader may not open says nothing of its transcript.
+    assert _shape(await _one(db_session, cast.world.user("outsider"), ref, SINCE)) == NOTHING
+
+
+async def test_a_wiki_edit_changes_its_page(db_session: AsyncSession, cast: Cast) -> None:
+    author = cast.world.user("author")
+    service = WikiService()
+    page, _ = await service.get_page(db_session, cast.world.project.id, "release-process")
+    await backdate(db_session, page=page)
+    ref = f"wiki:{P}/release-process"
+    assert (await _one(db_session, author, ref, SINCE)).changed is False
+    await db_session.refresh(page)
+    await service.update_page(db_session, page.id, "A new body", author, page.lock_version)
+    await db_session.commit()
+    answer = await _one(db_session, author, ref, SINCE)
+    assert answer.changed is True and answer.updated_at is not None and answer.updated_at > SINCE
