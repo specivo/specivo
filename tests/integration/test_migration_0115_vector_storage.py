@@ -1,7 +1,9 @@
 """Migration 0115: vector storage per embedding model, and its downgrade.
 
 On a database at 0114 holding embeddings and document vectors of two mock
-models of the same size (committed, so Alembic's own connection sees them):
+models of the same size (committed, so Alembic's own connection sees them),
+in a project with issue tracking on (search at head hides issues elsewhere,
+from administrators too):
 
 - the upgrade gives each model a ``halfvec`` partition of both tables with its
   own HNSW index, copies every row (the document vectors with their project
@@ -77,6 +79,8 @@ _SEED = [
     "INSERT INTO issue_priorities (name) VALUES ('M115 Normal')",
     "INSERT INTO projects (name, identifier, key, path) VALUES ('M115', 'm115', 'MCXV', 'x')",
     "UPDATE projects SET path = id::text WHERE key = 'MCXV'",
+    # Search shows an issue only where issue tracking is on, to administrators too.
+    "INSERT INTO enabled_modules (project_id, name) SELECT id, 'issue_tracking' FROM projects WHERE key = 'MCXV'",
     "INSERT INTO issues (project_id, project_key, sequence_number, tracker_id, status_id, priority_id, author_id,"
     " subject, lock_version)"
     " SELECT p.id, 'MCXV', g, t.id, s.id, pr.id, u.id, 'M115 topic ' || g, 0"
