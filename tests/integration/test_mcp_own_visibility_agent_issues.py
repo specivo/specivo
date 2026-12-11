@@ -59,11 +59,12 @@ async def _reload(db: AsyncSession, w: World) -> None:
         await db.refresh(row)
 
 
-async def _refused(db: AsyncSession, w: World, who: str, tool: Tool, **kwargs: Any) -> None:
+async def _refused(db: AsyncSession, w: World, who: str, tool: Tool, *, hidden: bool = False, **kwargs: Any) -> None:
+    """The guard refuses; or, *hidden*, the issue is missing for the agent (its person cannot see it)."""
     with pytest.raises(ToolError) as exc:
         await _call(w, who, tool, **kwargs)
     await _reload(db, w)
-    assert "may not make this change" in str(exc.value), str(exc.value)
+    assert ("not found" if hidden else "may not make this change") in str(exc.value), str(exc.value)
 
 
 async def _create(db: AsyncSession, w: World) -> tuple[int, str, int | None]:
@@ -96,15 +97,15 @@ async def test_the_agent_works_on_the_issue_it_created_and_the_person_sees_it(
     assert "Audit Q3" in await _call(w, "omar", specivo_show_issue, issue_ref=key)
 
 
-async def test_an_agent_for_another_own_person_is_refused_and_that_person_does_not_see_it(
+async def test_an_agent_for_another_own_person_finds_no_issue_and_that_person_does_not_see_it(
     db_session: AsyncSession, world: World
 ) -> None:
     w = world
     issue_id, key, _person = await _create(db_session, w)
 
-    await _refused(db_session, w, "for_nina", specivo_update_issue, issue_ref=key, subject="Taken over")
-    await _refused(db_session, w, "for_nina", specivo_add_comment, issue_ref=key, notes="Mine")
-    await _refused(db_session, w, "for_nina", specivo_tag, target_ref=key, op="add", value=["x"])
+    await _refused(db_session, w, "for_nina", specivo_update_issue, hidden=True, issue_ref=key, subject="Taken over")
+    await _refused(db_session, w, "for_nina", specivo_add_comment, hidden=True, issue_ref=key, notes="Mine")
+    await _refused(db_session, w, "for_nina", specivo_tag, hidden=True, target_ref=key, op="add", value=["x"])
 
     stored = await stored_issue(db_session, issue_id)
     assert stored.subject == "Audit"

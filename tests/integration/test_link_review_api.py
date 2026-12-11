@@ -325,7 +325,7 @@ async def test_an_agent_is_refused_what_its_person_cannot_see(client, db_session
     await grant(db, helper, world.home, ["view_issues", "edit_issues"])
     await add_permissions(db, cast.priya, world.home, ["edit_issues"])
     await allow_agents(db, world.home)
-    # Private and assigned to the agent: the agent sees it, Priya does not.
+    # Private and assigned to the agent: Priya does not see it, so her agent does not either (404, as missing).
     private = await issue(db, world, world.home, "Agent's own plan", private=True)
     private.assigned_to_id = helper.id
     await db.commit()
@@ -333,8 +333,7 @@ async def test_an_agent_is_refused_what_its_person_cannot_see(client, db_session
     await use_key(client, db, helper)
 
     resp = await _review(client, "confirm", f"mention:{row.id}")
-    assert resp.status_code == 403, resp.text
-    assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+    assert resp.status_code == 404, resp.text
     assert private.display_key not in resp.text
     assert (await stored(db, ConceptMention, row.id)).confirmed_at is None
 
@@ -580,7 +579,7 @@ async def test_an_agent_is_refused_an_edge_whose_far_end_its_person_cannot_see(c
     db, world = db_session, cast.world
     await allow_agents(db, world.home)
     here = await issue(db, world, world.home, "Here")
-    # Private and assigned to the agent: the agent sees it, Alex (its person) does not.
+    # Private and assigned to the agent: Alex (its person) does not see it, so the agent does not either.
     secret = await issue(db, world, world.home, "Agent's own plan", private=True)
     secret.assigned_to_id = cast.bot.id
     relation = IssueRelation(
@@ -591,8 +590,7 @@ async def test_an_agent_is_refused_an_edge_whose_far_end_its_person_cannot_see(c
     await use_key(client, db, cast.bot)
 
     resp = await _review(client, "confirm", f"relation:{relation.id}")
-    assert resp.status_code == 403, resp.text
-    assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+    assert resp.status_code == 404, resp.text
     assert secret.display_key not in resp.text and "Agent's own plan" not in resp.text
     assert (await stored(db, IssueRelation, relation.id)).confirmed_at is None
 

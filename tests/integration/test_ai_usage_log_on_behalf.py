@@ -100,11 +100,15 @@ async def test_own_usage_is_refused_when_the_person_may_not_log(
     await _refused(db_session, world, await _log(client, world, who), who, LOG)
 
 
-async def test_own_usage_on_an_issue_the_person_cannot_see_is_refused(
+async def test_own_usage_on_an_issue_the_person_cannot_see_is_hidden(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
+    """The issue is hidden from the agent as from its person: 404 like a missing one, nothing stored."""
     w = world
-    await _refused(db_session, w, await _log(client, w, "for_oli", issue_id=w.seed_id), "for_oli", LOG)
+    resp = await _log(client, w, "for_oli", issue_id=w.seed_id)
+    assert resp.status_code == 404 and resp.json()["errors"][0]["code"] == "not_found", resp.text
+    assert "Seed" not in resp.text
+    assert await _reported_by(db_session, w, "for_oli") == 0
     # Without the issue Oli may log in the project.
     assert (await _log(client, w, "for_oli")).status_code == 201
 
@@ -269,7 +273,7 @@ async def test_ingest_skips_the_refused_bucket_and_stores_the_others(
         _record("obl-none"),
     )
     assert [r["status"] for r in results] == ["rejected", "created", "created"], results
-    assert results[0]["error"]["code"] == "forbidden"
+    assert results[0]["error"]["code"] == "not_found"
     assert "Seed" not in str(results[0])
     assert await _entry(db_session, w, "for_oli", "obl-hidden") is None
     project_entry = await _entry(db_session, w, "for_oli", "obl-project")
@@ -277,8 +281,8 @@ async def test_ingest_skips_the_refused_bucket_and_stores_the_others(
     assert project_entry.issue_id is None
     unassigned = await _entry(db_session, w, "for_oli", "obl-none")
     assert unassigned is not None and unassigned.project_id is None
-    rows = await refusals(db_session, w.user("for_oli"))
-    assert {(row.details["reason"], row.permission) for row in rows} == {(REFUSED, LOG)}
+    # Hidden like a missing issue: nothing to audit.
+    assert await refusals(db_session, w.user("for_oli")) == []
 
 
 async def test_ingest_refuses_a_project_the_person_may_not_log_in(
@@ -305,10 +309,10 @@ async def test_ingest_drops_an_inferred_issue_the_person_cannot_see_without_an_a
     assert await refusals(db_session, w.user("for_oli")) == []
 
 
-async def test_ingest_drops_an_agent_log_issue_the_person_cannot_see_and_audits_it(
+async def test_ingest_drops_an_agent_log_issue_the_person_cannot_see(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    """An ``agent_log`` hint is the sender's word, so its refusal is audited (no silent probing)."""
+    """The issue is hidden from the agent as from its person: dropped as a missing issue would be."""
     w = world
     results = await _ingest(
         client, w, "for_oli", _record("obl-agent-log", issue_ref=w.seed_key, issue_ref_source="agent_log")
@@ -317,7 +321,6 @@ async def test_ingest_drops_an_agent_log_issue_the_person_cannot_see_and_audits_
     assert [p["code"] for p in results[0]["warnings"]] == ["attribution_dropped"]
     entry = await _entry(db_session, w, "for_oli", "obl-agent-log")
     assert entry is not None and entry.issue_id is None
-    assert await refusals(db_session, w.user("for_oli"))
 
 
 async def test_ingest_refuses_to_reattribute_a_bucket_to_an_issue_the_person_cannot_see(
@@ -327,10 +330,9 @@ async def test_ingest_refuses_to_reattribute_a_bucket_to_an_issue_the_person_can
     first = await _ingest(client, w, "for_oli", _record("obl-refine", project_key=w.project.key))
     assert first[0]["status"] == "created", first
     again = await _ingest(client, w, "for_oli", _record("obl-refine", issue_ref=w.seed_key))
-    assert again[0]["status"] == "rejected" and again[0]["error"]["code"] == "forbidden", again
+    assert again[0]["status"] == "rejected" and again[0]["error"]["code"] == "not_found", again
     entry = await _entry(db_session, w, "for_oli", "obl-refine")
     assert entry is not None and entry.issue_id is None and entry.revision == 1
-    assert await refusals(db_session, w.user("for_oli"))
 
 
 async def test_ingest_refuses_a_replay_where_the_person_may_not_log(

@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal, Protocol
@@ -187,28 +187,64 @@ async def _active_user(session: AsyncSession, user_id: int) -> User | None:
 
 
 async def _grant_for(session: AsyncSession, user: User, project: Project, topic: str) -> Grant | None:
-    """The grant of *user* on *project*, or None without ``view_issues``."""
-    from specivo.services.issue_service import IssueService
+    """The grant of *user* on *project*, or None without ``view_issues`` or with issue tracking off.
+
+    Admin rights by the rule for stored accounts (``acting_principal.account_holds_admin``): an
+    administrator agent working for a person who is not an active administrator gets its own roles' grant.
+    """
+    from specivo.services import acting_principal, issue_read_rule
     from specivo.services.journal_service import JournalService
 
-    if user.is_admin:
+    if not await issue_read_rule.module_on(session, project.id):
+        return None
+    is_admin = await acting_principal.account_holds_admin(session, user)
+    if is_admin:
         visibility: Visibility = "all"
     else:
-        best = await IssueService()._get_best_visibility(session, user, project)
+        best = await _bound_visibility(session, user, project)
         if best is None:
             return None
-        visibility = "own" if best == "own" else "all"
+        visibility = best
     private_notes = await JournalService().can_view_private_notes(session, user, project.id)
+
     return Grant(
         topic=topic,
         project_id=project.id,
-        is_admin=user.is_admin,
+        is_admin=is_admin,
         visibility=visibility,
         private_notes=private_notes,
         resolved_at=utcnow(),
         is_agent=user.is_service_account,
         works_for_id=user.works_for_id,
     )
+
+
+async def _bound_visibility(session: AsyncSession, user: User, project: Project) -> Visibility | None:
+    """*user*'s issue visibility on *project* ("own" or "all"), the stricter of its and its person's for an agent.
+
+    None when *user* (or the person an agent works for, or a person who is not
+    active) has no ``view_issues`` there.
+    """
+    from specivo.services import acting_principal
+    from specivo.services.issue_service import IssueService
+
+    issues = IssueService()
+    readers = [user]
+    binding = await acting_principal.read_binding(session, user)
+    if binding is not None:
+        if binding.person is None:
+            return None
+        readers.append(binding.person)
+    visibility: Visibility = "all"
+    for reader in readers:
+        if reader is not user and reader.is_admin:
+            continue
+        best = await issues._get_best_visibility(session, reader, project)
+        if best is None:
+            return None
+        if best == "own":
+            visibility = "own"
+    return visibility
 
 
 async def _issue_grant(session: AsyncSession, user: User, issue: Issue) -> Grant | None:
@@ -222,14 +258,38 @@ async def _issue_grant(session: AsyncSession, user: User, issue: Issue) -> Grant
     return await _grant_for(session, user, project, issue_topic(issue.id))
 
 
+async def _as_stored_account(session: AsyncSession, user: User) -> AbstractContextManager[object]:
+    """Resolve a grant under *user*'s own principal: an agent works for its person here too.
+
+    A socket has no API key, so no principal is current. A service account then
+    acts for the person it works for now (``acting_principal.account_principal``),
+    with its admin rights only while that person is an active administrator: every
+    read below (the project's issue visibility, :func:`_bound_visibility`; issue reads;
+    private notes) is bound to the person, as a key's would be.
+    """
+    from specivo.services import acting_principal
+
+    principal = acting_principal.account_principal(user)
+    if principal is None or not principal.acts_for_someone_else:
+        return nullcontext()
+    person = await session.get(User, principal.on_behalf_of_id)
+    person_is_admin = person is not None and person.is_admin and person.status == "active"
+    return acting_principal.bound(replace(principal, person_is_admin=person_is_admin))
+
+
 async def authorise(session: AsyncSession, user_id: int, ref: TopicRef) -> Grant | Refusal:
     """Resolve a client topic for *user_id*; unknown and hidden targets are both ``not_found``."""
-    from specivo.services.issue_service import IssueService
-    from specivo.services.project_service import ProjectService
-
     user = await _active_user(session, user_id)
     if user is None:
         return Refusal(REASON_NOT_FOUND)
+    with await _as_stored_account(session, user):
+        return await _authorise(session, user, ref)
+
+
+async def _authorise(session: AsyncSession, user: User, ref: TopicRef) -> Grant | Refusal:
+    from specivo.services.issue_service import IssueService
+    from specivo.services.project_service import ProjectService
+
     grant: Grant | None
     try:
         if ref.kind == TOPIC_PROJECT:
@@ -250,11 +310,16 @@ async def reauthorise(session: AsyncSession, user_id: int, grant: Grant) -> Gran
     if parsed is None or user is None:
         return Refusal(REASON_FORBIDDEN)
     kind, target_id = parsed
+    with await _as_stored_account(session, user):
+        return await _reauthorise(session, user, grant.topic, kind, target_id)
+
+
+async def _reauthorise(session: AsyncSession, user: User, topic: str, kind: str, target_id: int) -> Grant | Refusal:
     fresh: Grant | None = None
     if kind == TOPIC_PROJECT:
         project = await session.get(Project, target_id)
         if project is not None:
-            fresh = await _grant_for(session, user, project, grant.topic)
+            fresh = await _grant_for(session, user, project, topic)
     elif kind == TOPIC_ISSUE:
         issue = await session.get(Issue, target_id)
         if issue is not None:

@@ -32,8 +32,9 @@ from specivo.models.time_entry import TimeEntry, TimeEntryActivity
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.watcher import Watcher
-from specivo.services.permission_service import clear_role_cache, sees_all_users
+from specivo.services.permission_service import clear_role_cache
 from specivo.services.time_entry_service import TimeEntryService
+from specivo.services.user_listing import sees_all_users
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory

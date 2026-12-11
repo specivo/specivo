@@ -77,6 +77,16 @@ async def _refused(db: AsyncSession, w: World, who: str, tool: Tool, **kwargs: A
     return message
 
 
+async def _hidden(db: AsyncSession, w: World, who: str, tool: Tool, **kwargs: Any) -> str:
+    """The issue is missing for the agent: its person cannot see it, and reads follow the person."""
+    with pytest.raises(ToolError) as exc:
+        await _call(w, who, tool, **kwargs)
+    await _reload(db, w)
+    message = str(exc.value)
+    assert "not found" in message and "Seed" not in message, message
+    return message
+
+
 async def test_issue_writes_are_refused_for_a_person_outside_the_project(
     db_session: AsyncSession, world: World
 ) -> None:
@@ -85,20 +95,19 @@ async def test_issue_writes_are_refused_for_a_person_outside_the_project(
     await _refused(
         db_session, w, "for_priya", specivo_create_issue, project_key=w.home.key, tracker_id=w.tracker.id, subject="X"
     )
-    message = await _refused(db_session, w, "for_priya", specivo_update_issue, issue_ref=w.seed_key, subject="Changed")
-    assert "Seed" not in message
-    await _refused(db_session, w, "for_priya", specivo_move_issue, issue_ref=w.seed_key, target_project_key=w.away.key)
+    await _hidden(db_session, w, "for_priya", specivo_update_issue, issue_ref=w.seed_key, subject="Changed")
+    await _hidden(db_session, w, "for_priya", specivo_move_issue, issue_ref=w.seed_key, target_project_key=w.away.key)
     await _refused(
         db_session, w, "for_priya", specivo_move_issue, issue_ref=w.abroad_key, target_project_key=w.home.key
     )
-    await _refused(db_session, w, "for_priya", specivo_add_comment, issue_ref=w.seed_key, notes="Agent note")
+    await _hidden(db_session, w, "for_priya", specivo_add_comment, issue_ref=w.seed_key, notes="Agent note")
     assert await issue_count(db_session, w.home) == issues
     seed, abroad = await stored_issue(db_session, w.seed_id), await stored_issue(db_session, w.abroad_id)
     assert seed is not None and (seed.subject, seed.project_id) == ("Seed", w.home.id)
     assert abroad is not None and abroad.project_id == w.away.id
     assert await comment_count(db_session, w.seed_id) == 0
     permissions = {row.permission for row in await refusals(db_session, w.user("for_priya"))}
-    assert permissions == {"add_issues", "edit_issues", "add_issue_notes"}
+    assert permissions == {"add_issues"}
 
 
 @pytest.mark.parametrize("who", ALLOWED)

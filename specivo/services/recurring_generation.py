@@ -142,7 +142,7 @@ logger = logging.getLogger(__name__)
 #: run (``recurring_refusal``), and the "on behalf of" guard, which has no switch,
 #: asks it again in ``issue_privacy.resolve``.
 _GENERATED_CHECKS = CreateChecks(
-    privacy_permission=False, metadata=False, assignee=False, date_order=False, priority_active=False
+    privacy_permission=False, metadata=False, assignee=False, date_order=False, priority_active=False, module=False
 )
 
 

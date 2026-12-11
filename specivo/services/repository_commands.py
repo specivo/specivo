@@ -391,7 +391,7 @@ def _local_date(moment: datetime | None, timezone: str) -> datetime:
 
 async def _log_time(session: AsyncSession, commit: RepositoryCommit, issue: Issue, user: User | None, ref: Ref) -> str:
     from specivo.schemas.time_entry import TimeEntryCreate
-    from specivo.services.time_entry_service import TimeEntryService
+    from specivo.services.time_entry_service import COMMIT_ORIGIN, TimeEntryService
 
     if user is None:
         return "no_matched_user"
@@ -426,6 +426,7 @@ async def _log_time(session: AsyncSession, commit: RepositoryCommit, issue: Issu
             spent_on=_local_date(commit.committed_at, user.timezone).date(),
         ),
         user,
+        origin=COMMIT_ORIGIN,
     )
     return LOGGED
 

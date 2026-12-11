@@ -33,6 +33,10 @@ pytestmark = [
 Tool = Callable[..., Awaitable[str]]
 #: Agents whose person may not log time on ``seed``: no ``log_time``, cannot see it, outside the project.
 BARRED = ("for_vic", "for_oli", "for_pat")
+#: Agents whose person cannot see ``seed`` (own issues only): it is missing for them. ``pat`` is outside
+#: the project: the guard refuses her agent's time before any issue is read, while a timer reads the
+#: issue first, which is missing for it.
+HIDDEN_FROM = frozenset({"for_oli"})
 ALLOWED = ("for_leo", "loner")
 
 
@@ -49,14 +53,18 @@ async def _call(w: World, who: str, tool: Tool, **kwargs: Any) -> str:
         mcp_raw_key_var.reset(token)
 
 
-async def _refused(db: AsyncSession, w: World, who: str, tool: Tool, **kwargs: Any) -> None:
+async def _refused(
+    db: AsyncSession, w: World, who: str, tool: Tool, *, hidden: bool | None = None, **kwargs: Any
+) -> None:
+    """The guard refuses; or, *hidden* (default: *who* in :data:`HIDDEN_FROM`), the issue is missing."""
+    hidden = who in HIDDEN_FROM if hidden is None else hidden
     with pytest.raises(ToolError) as exc:
         await _call(w, who, tool, **kwargs)
     # The failed call rolled the shared session back: load the world's rows again.
     for row in (w.project, *w.users.values()):
         await db.refresh(row)
     message = str(exc.value)
-    assert "may not make this change" in message, message
+    assert ("not found" if hidden else "may not make this change") in message, message
     assert "Seed" not in message
 
 
@@ -69,10 +77,12 @@ async def test_logging_and_starting_a_timer_are_refused_when_the_person_may_not(
         db_session, w, who, specivo_log_time,
         project_key=w.project.key, hours=1.5, activity_id=w.activity_id, issue_ref=w.seed_key,
     )  # fmt: skip
-    await _refused(db_session, w, who, specivo_timer, op="start", issue_ref=w.seed_key)
+    timer_hidden = who in HIDDEN_FROM or who == "for_pat"
+    await _refused(db_session, w, who, specivo_timer, hidden=timer_hidden, op="start", issue_ref=w.seed_key)
     assert await entries_of(db_session, w.user(who)) == []
     assert await timer_of(db_session, w.user(who)) is None
-    assert await refusals(db_session, w.user(who))
+    if who not in HIDDEN_FROM:
+        assert await refusals(db_session, w.user(who))
 
 
 @pytest.mark.parametrize("who", ALLOWED)

@@ -515,18 +515,32 @@ class AiUsageService:
         """Return the predicate limiting *project*'s entries to those *user* may read, or None for all of them.
 
         See the module docstring for the rules. Callers still limit the query
-        to ``project_id = project.id``.
+        to ``project_id = project.id``. An agent working for a person reads an
+        entry only when the person may too, each by this whole rule
+        (``issue_read_rule.for_both``).
         """
-        from specivo.services.issue_service import IssueService
-        from specivo.services.permission_service import ai_usage_visibility
+        from specivo.services import issue_read_rule
 
         if user.is_anonymous or not project_in_scope(project.id):
             return false()
+
+        async def rule(reader: User) -> ColumnElement[bool] | None:
+            return await self._entries_clause(session, reader, project, issue_read_rule.own_ids(reader, user))
+
+        return await issue_read_rule.for_both(session, user, rule)
+
+    async def _entries_clause(
+        self, session: AsyncSession, user: User, project: Project, own_ids: tuple[int, ...]
+    ) -> ColumnElement[bool] | None:
+        """:meth:`visible_entries_clause` for *user* alone, the entries of *own_ids* counting as *user*'s own."""
+        from specivo.services.issue_service import IssueService
+        from specivo.services.permission_service import ai_usage_visibility
+
         if admin_reaches(user, project.id):
             return None
-        own = AiUsageEntry.user_id == user.id
+        own = AiUsageEntry.user_id.in_(own_ids)
         visibility = await ai_usage_visibility(session, user, project)
-        issues = await IssueService().project_visible_issues_clause(session, user, project)
+        issues = await IssueService().project_visible_issues_clause(session, user, project, bind=False)
         if issues is not None:
             issues = and_(Issue.project_id == project.id, issues)
         issue_ok = self._issue_visible(issues)
@@ -534,10 +548,28 @@ class AiUsageService:
             if issue_ok is None:
                 return None
             return or_(own, issue_ok)
-        reported: ColumnElement[bool] = AiUsageEntry.reporter_user_id == user.id
+        reported: ColumnElement[bool] = AiUsageEntry.reporter_user_id.in_(own_ids)
         if issue_ok is not None:
             reported = and_(reported, issue_ok)
         return or_(own, reported)
+
+    async def _entries_clause_any(
+        self, session: AsyncSession, user: User, own_ids: tuple[int, ...]
+    ) -> ColumnElement[bool] | None:
+        """:meth:`visible_entries_clause_any` for *user* alone (*own_ids* counting as own), before the key limit."""
+        from specivo.services.issue_service import IssueService
+        from specivo.services.permission_service import Permission, entry_visibility_projects
+
+        if acts_as_admin(user):
+            return None
+        projects = await entry_visibility_projects(session, user, Permission.VIEW_AI_USAGE, "ai_usage_visibility")
+        others: ColumnElement[bool] = or_(
+            AiUsageEntry.reporter_user_id.in_(own_ids), projects.clause(AiUsageEntry.project_id)
+        )
+        issue_ok = self._issue_visible(await IssueService().visible_issues_clause(session, user, bind=False))
+        if issue_ok is not None:
+            others = and_(others, issue_ok)
+        return or_(AiUsageEntry.user_id.in_(own_ids), others)
 
     async def visible_entries_clause_any(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
         """Return the cross-project form of ``visible_entries_clause``, or None for no limit.
@@ -547,23 +579,15 @@ class AiUsageService:
         entries). Narrowed to the authenticating API key's project limit, under
         which unassigned entries are visible only where that key reported them.
         """
-        from specivo.services.issue_service import IssueService
-        from specivo.services.permission_service import Permission, entry_visibility_projects
+        from specivo.services import issue_read_rule
 
         if user.is_anonymous:
             return false()
-        clause: ColumnElement[bool] | None
-        if acts_as_admin(user):
-            clause = None
-        else:
-            projects = await entry_visibility_projects(session, user, Permission.VIEW_AI_USAGE, "ai_usage_visibility")
-            others: ColumnElement[bool] = or_(
-                AiUsageEntry.reporter_user_id == user.id, projects.clause(AiUsageEntry.project_id)
-            )
-            issue_ok = self._issue_visible(await IssueService().visible_issues_clause(session, user))
-            if issue_ok is not None:
-                others = and_(others, issue_ok)
-            clause = or_(AiUsageEntry.user_id == user.id, others)
+
+        async def rule(reader: User) -> ColumnElement[bool] | None:
+            return await self._entries_clause_any(session, reader, issue_read_rule.own_ids(reader, user))
+
+        clause = await issue_read_rule.for_both(session, user, rule)
         if not is_limited_key():
             return clause
         key_id = limited_key_id()

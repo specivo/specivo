@@ -262,6 +262,7 @@ async def admin_user_detail(
     identities = [] if target_user.is_service_account else await IdentityService().list_for_user(db, target_user.id)
     works_for = await db.get(UserModel, target_user.works_for_id) if target_user.works_for_id is not None else None
     admin_held_back = await _admin_held_back(db, target_user)
+    from specivo.services.agent_owner_service import AgentOwnerService
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -276,6 +277,7 @@ async def admin_user_detail(
             "is_self": target_user.id == user.id,
             "works_for": works_for,
             "admin_held_back": admin_held_back,
+            "hidden_issues": await AgentOwnerService.hidden_assigned_issues(db, target_user),
             "account_code": account or "",
             "account_message": _account_messages().get(account),
             "account_error": _account_errors().get(account),
@@ -305,6 +307,7 @@ def _account_messages() -> dict[str, str]:
         ),
         "works_for_set": _("Saved. The agent's AI usage is now billed through that person's accounts and plans."),
         "works_for_cleared": _("Saved. The agent's AI usage is billed through its own accounts again."),
+        "works_for_unassigned": _("The agent is no longer assigned to the issues its person cannot see."),
     }
 
 

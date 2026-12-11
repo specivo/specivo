@@ -5,7 +5,7 @@ Who may do what in a project is decided here and nowhere else.
 access decision derives from it: ``check_permission``, issue visibility in
 ``IssueService``, time entry visibility in ``TimeEntryService``, AI usage
 visibility in ``AiUsageService`` and, mirrored in SQL, the search visibility
-CTE. User visibility (``visible_users_clause``)
+CTE. User visibility (``user_listing.visible_users_clause``)
 is the one cross-project rule, and it reads the same membership roles.
 
 Role resolution
@@ -33,7 +33,7 @@ Visibility settings
 Each role carries ``issues_visibility``, ``users_visibility`` and
 ``time_entries_visibility``. When a user holds several roles the most
 permissive value wins, as in Redmine (``best_time_entries_visibility``,
-``visible_users_clause``, ``IssueService._best_visibility``). For time entries
+``user_listing``, ``IssueService._best_visibility``). For time entries
 only the roles granting ``view_time_entries`` count: without one, a user reads
 no time entries in the project, not even their own.
 
@@ -63,7 +63,8 @@ concurrent requests:
 
 - every membership of the user (their own and their groups'), with its
   roles, read in one query for all projects (``_memberships``); it answers
-  ``check_permission``, ``projects_granting``, ``require_project_access`` and ``sees_all_users``;
+  ``check_permission``, ``projects_granting``, ``require_project_access`` and
+  ``user_listing.sees_all_users``;
 - which projects have a module enabled (``enabled_module_cache``);
 - the Non member role;
 - the issue visibility filter built from those
@@ -87,7 +88,7 @@ from enum import StrEnum
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import and_, event, exists, false, or_, select, union
+from sqlalchemy import and_, event, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
@@ -106,7 +107,8 @@ from specivo.models.role import (
 )
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
-from specivo.services.api_key_scope import acts_as_admin, admin_reaches, is_limited_key, project_in_scope
+from specivo.services import acting_principal
+from specivo.services.api_key_scope import acts_as_admin, admin_reaches, project_in_scope
 from specivo.services.enabled_module_cache import projects_with_module
 
 logger = logging.getLogger(__name__)
@@ -554,66 +556,6 @@ async def entry_visibility_projects(
     )
 
 
-async def sees_all_users(session: AsyncSession, user: User) -> bool:
-    """Return whether *user* may list every user rather than the members of reachable projects.
-
-    Follows Redmine: when the user's memberships (their own and their groups')
-    carry roles, any of those roles with ``users_visibility = 'all'`` is
-    enough; a user without any membership role falls back to the Non member
-    role. The anonymous user never sees all users. Admins always do. A
-    project-limited API key never does: it sees the members of its projects.
-    """
-    if is_limited_key():
-        return False
-    if acts_as_admin(user):
-        return True
-    if user.is_anonymous:
-        return False
-
-    visibilities = {role.users_visibility for roles in (await _memberships(session, user)).values() for role in roles}
-    if visibilities:
-        return USERS_VISIBILITY_ALL in visibilities
-
-    non_member = await get_non_member_role(session)
-    # No Non member row means an unmigrated database; keep the permissive default.
-    return non_member is None or non_member.users_visibility == USERS_VISIBILITY_ALL
-
-
-async def visible_users_clause(session: AsyncSession, viewer: User) -> ColumnElement[bool] | None:
-    """Return a predicate over ``users`` selecting the users *viewer* may list, or None for no limit.
-
-    The one definition behind every user listing a non-admin can reach (user
-    autocomplete, watcher lists). None when ``sees_all_users``; otherwise the
-    viewer themselves plus every user holding a membership — directly or
-    through a user group — on a project the viewer can reach
-    (``ProjectService.accessible_projects_clause``).
-
-    It only narrows: callers keep their own filters (active users,
-    ``real_users_clause``).
-    """
-    if await sees_all_users(session, viewer):
-        return None
-
-    from specivo.services.project_service import ProjectService
-
-    accessible = await ProjectService().accessible_projects_clause(session, viewer)
-    reachable = select(Project.id)
-    if accessible is not None:
-        reachable = reachable.where(accessible)
-
-    direct = select(Member.user_id.label("user_id")).where(
-        Member.user_id.is_not(None), Member.project_id.in_(reachable)
-    )
-    via_group = (
-        select(UserGroupMember.user_id.label("user_id"))
-        .join(Member, Member.group_id == UserGroupMember.group_id)
-        .where(Member.project_id.in_(reachable))
-    )
-    member_ids = union(direct, via_group).subquery()
-    is_member = exists(select(member_ids.c.user_id).where(member_ids.c.user_id == User.id))
-    return or_(User.id == viewer.id, is_member)
-
-
 # ---------------------------------------------------------------------------
 # Core check
 # ---------------------------------------------------------------------------
@@ -635,7 +577,9 @@ async def check_permission(
        denied, admin or not; so is a project-less (global) permission
        (``specivo.services.api_key_scope``).
     3. Admins always have all permissions.
-    4. Any role from ``get_user_roles`` granting *permission* or ``"*"``.
+    4. Any role from ``get_user_roles`` granting *permission* or ``"*"``;
+       for a permission to view (``view_*``), an agent's person must hold it
+       too (:func:`_person_reads`).
     """
     if user.is_anonymous and permission not in ANONYMOUS_PERMISSION_CEILING:
         return False
@@ -654,7 +598,7 @@ async def check_permission(
         return False
 
     roles = await get_user_roles(session, user, project)
-    granted = any(role.grants(permission) for role in roles)
+    granted = await _roles_grant(session, user, roles, permission, project_id)
 
     # A refusal is audited (non-critical — never block permission checks); a
     # grant is not, as it would be one row per page view. The event goes to
@@ -737,7 +681,50 @@ async def _projects_granting(
             non_member = await get_non_member_role(session)
         if (non_member is not None and non_member.grants(permission)) or await switch.grants(project, permission):
             granted.add(project.id)
-    return granted
+    return await _narrowed_to_person(session, user, permission, reachable, granted)
+
+
+async def _narrowed_to_person(
+    session: AsyncSession, user: User, permission: str | Permission, reachable: list[Project], granted: set[int]
+) -> set[int]:
+    """*granted* (ids among *reachable*), kept for a read *permission* only where an agent's person holds it too."""
+    if not granted or not _is_read(permission):
+        return granted
+    binding = await acting_principal.read_binding(session, user)
+    if binding is None:
+        return granted
+    if binding.person is None:
+        return set()
+    kept = [project for project in reachable if project.id in granted]
+    return granted & await _projects_granting(session, binding.person, kept, permission)
+
+
+def _is_read(permission: str | Permission) -> bool:
+    """Whether *permission* is one to view something (``view_*``): reads bind an agent to its person."""
+    return str(permission).startswith("view_")
+
+
+async def _roles_grant(
+    session: AsyncSession, user: User, roles: list[ResolvedRole], permission: str | Permission, project_id: int
+) -> bool:
+    """Whether one of *roles* grants *permission*, and for a read also the person an agent acts for holds it."""
+    return any(role.grants(permission) for role in roles) and await _person_reads(session, user, permission, project_id)
+
+
+async def _person_reads(session: AsyncSession, user: User, permission: str | Permission, project_id: int) -> bool:
+    """Whether the person an agent acts for holds read *permission* too; True for any other caller or permission.
+
+    An agent never reads more than its person (``acting_principal.read_binding``):
+    a permission to view something counts for the agent only while its person
+    holds it in the project as well. Other permissions are writes, which
+    ``acting_principal.require`` checks for the person on every write path.
+    """
+    if not _is_read(permission):
+        return True
+    binding = await acting_principal.read_binding(session, user)
+    if binding is None:
+        return True
+    return binding.person is not None and await check_permission(binding.person, project_id, permission, session)
 
 
 class _AnonymousSwitch:

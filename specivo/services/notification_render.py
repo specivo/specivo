@@ -50,7 +50,8 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps, lookup_key
 from specivo.services.metadata_fields import humanise
-from specivo.services.permission_service import Permission, projects_granting, visible_users_clause
+from specivo.services.permission_service import Permission, projects_granting
+from specivo.services.user_listing import visible_users_clause
 
 logger = logging.getLogger(__name__)
 

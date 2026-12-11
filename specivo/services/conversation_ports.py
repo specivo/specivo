@@ -52,13 +52,8 @@ from specivo.services.external_participant_service import (
 )
 from specivo.services.meeting_link_service import target_project, visible_items
 from specivo.services.meeting_visibility import meeting_project_ids
-from specivo.services.permission_service import (
-    Permission,
-    check_module_permission,
-    check_permission,
-    is_module_enabled,
-    visible_users_clause,
-)
+from specivo.services.permission_service import Permission, check_module_permission, check_permission, is_module_enabled
+from specivo.services.user_listing import visible_users_clause
 
 #: The module of each kind of conversation.
 _MODULES: dict[str, str] = {conversations.KIND_MEETING: MODULE_MEETINGS}

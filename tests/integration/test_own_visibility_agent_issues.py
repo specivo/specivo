@@ -57,6 +57,12 @@ def _refused(resp: Response) -> None:
     assert resp.json()["errors"][0]["code"] == REFUSED, resp.text
 
 
+def _hidden(resp: Response) -> None:
+    """Hidden like a missing issue: the agent reads only what its person may."""
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["errors"][0]["code"] == "not_found", resp.text
+
+
 async def _tag_names(db: AsyncSession, issue_id: int) -> list[str]:
     stmt = select(Tag.name).join(TagLink, TagLink.tag_id == Tag.id).where(TagLink.issue_id == issue_id)
     return sorted(await db.scalars(stmt))
@@ -143,17 +149,17 @@ async def test_the_agent_edits_comments_tags_and_resolves_the_issue_it_created(
     assert await _tag_names(db_session, issue["id"]) == ["finance"]
 
 
-async def test_an_agent_for_another_own_person_is_still_refused(
+async def test_an_agent_for_another_own_person_finds_no_issue(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    """``for_nina`` sees the issue by its own role, but ``nina`` does not: every write is refused."""
+    """``for_nina`` would see the issue by its own role, but ``nina`` does not: it is hidden, nothing changes."""
     w = world
     issue = await _create(client, w, "for_omar")
 
-    _refused(await _patch(client, db_session, w, "for_nina", issue, subject="Taken over"))
-    _refused(await _send(client, w, "for_nina", "POST", f"/issues/{issue['key']}/journals/", json={"notes": "Mine"}))
-    _refused(await _send(client, w, "for_nina", "PUT", f"/issues/{issue['key']}/tags/", json={"names": ["x"]}))
-    _refused(await _patch(client, db_session, w, "for_nina", issue, status_id=w.done.id))
+    _hidden(await _patch(client, db_session, w, "for_nina", issue, subject="Taken over"))
+    _hidden(await _send(client, w, "for_nina", "POST", f"/issues/{issue['key']}/journals/", json={"notes": "Mine"}))
+    _hidden(await _send(client, w, "for_nina", "PUT", f"/issues/{issue['key']}/tags/", json={"names": ["x"]}))
+    _hidden(await _patch(client, db_session, w, "for_nina", issue, status_id=w.done.id))
 
     stored = await stored_issue(db_session, issue["id"])
     assert (stored.subject, stored.status_id) == (SUBJECT, w.open.id)
@@ -161,13 +167,13 @@ async def test_an_agent_for_another_own_person_is_still_refused(
     assert await _tag_names(db_session, issue["id"]) == []
 
 
-async def test_an_agent_for_an_own_person_is_still_refused_on_other_issues(
+async def test_an_agent_for_an_own_person_finds_no_other_issue(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    """An issue ``alex`` created is not ``omar``'s, so his agent may not touch it."""
+    """An issue ``alex`` created is not ``omar``'s, so it is hidden from his agent too."""
     w = world
     issue = await _create(client, w, "alex")
-    _refused(await _patch(client, db_session, w, "for_omar", issue, subject="Changed"))
+    _hidden(await _patch(client, db_session, w, "for_omar", issue, subject="Changed"))
 
 
 # ---------------------------------------------------------------------------
@@ -193,8 +199,9 @@ async def test_another_own_person_does_not_see_it(client: AsyncClient, world: Wo
     assert resp.status_code == 404, resp.text
     assert key not in await _listed_keys(client, w, "nina")
     assert created["id"] not in await _found_ids(client, w, "nina")
-    # The agent's own role still shows it, so search works at all.
-    assert created["id"] in await _found_ids(client, w, "for_nina")
+    # Nor does her agent, though its own role would; the agent for omar finds it, so search works at all.
+    assert created["id"] not in await _found_ids(client, w, "for_nina")
+    assert created["id"] in await _found_ids(client, w, "for_omar")
 
 
 async def test_the_person_does_not_see_issues_their_agent_did_not_create_for_them(

@@ -105,8 +105,15 @@ def _patterns(w: fields.World) -> str:
     return f"/projects/{w.home.key}/recurring-patterns/"
 
 
-def _check(resp: Response, who: str, ok: int) -> bool:
-    """Whether *resp* succeeded (*ok*) for ``for_alex``; for ``for_priya`` it must be the guard's 403."""
+def _check(resp: Response, who: str, ok: int, *, existing_issue: bool = False) -> bool:
+    """Whether *resp* succeeded (*ok*) for ``for_alex``; for ``for_priya`` it must be the guard's 403.
+
+    An *existing_issue* of ``home`` is hidden from ``for_priya`` like a missing one (404): her person
+    cannot see it, and reads bind an agent to its person.
+    """
+    if who == "for_priya" and existing_issue:
+        assert resp.status_code == 404 and resp.json()["errors"][0]["code"] == "not_found", resp.text
+        return False
     if who == "for_priya":
         assert resp.status_code == 403, resp.text
         assert resp.json()["errors"][0]["code"] == fields.REFUSED, resp.text
@@ -133,7 +140,8 @@ async def test_issue_create_and_update(
 
     issue = await fields.new_issue(db_session, w)
     patch = {"assigned_to_id": mate, "lock_version": issue.lock_version}
-    ok = _check(await _send(client, w, who, "PATCH", f"/issues/{issue.display_key}/", patch), who, 200)
+    resp = await _send(client, w, who, "PATCH", f"/issues/{issue.display_key}/", patch)
+    ok = _check(resp, who, 200, existing_issue=True)
     assert (await fields.stored_issue(db_session, issue.id)).assigned_to_id == (mate if ok else None)
 
 

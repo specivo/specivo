@@ -6,8 +6,8 @@ and assignee) and no ``view_private_notes``. In it:
 
 - ``actor``, a member who makes every change;
 - ``held``, an administrator service account working for ``dana``, who is not
-  an administrator; it is a ``Reader`` member, so it sees public issues by
-  its own role;
+  an administrator; both are ``Reader`` members, so it sees public issues by
+  its own role (and its reads are bound to what ``dana`` sees);
 - ``kept``, an administrator service account working for ``boss``, an
   administrator person; no membership;
 - ``loner``, an administrator service account working for nobody;
@@ -100,7 +100,7 @@ async def world(db_session: AsyncSession) -> World:
         )
         db.add(users[name])
     await db.flush()
-    for name in ("actor", "held", "reader"):
+    for name in ("actor", "held", "reader", "dana"):
         await _member(db, project, users[name], role)
     keys: dict[str, str] = {}
     for name in ("held", "kept"):

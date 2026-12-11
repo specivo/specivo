@@ -739,7 +739,7 @@ async def _visible_actor_names(
     of the others (their reachable projects differ): per recipient, never
     per row.
     """
-    from specivo.services.permission_service import sees_all_users, visible_users_clause
+    from specivo.services.user_listing import sees_all_users, visible_users_clause
 
     wanted: dict[int, set[int]] = defaultdict(set)
     for row, _count, events in todo:

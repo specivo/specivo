@@ -387,9 +387,11 @@ async def attachment_change(
     """A deletion of *attachment*, or a change of its description: the person may open and change it.
 
     ``AttachmentService.can_change_attachment`` for the person: their own
-    file and the agent's need the right to add files to the container,
-    anybody else's the right to manage them. *container_seen*: the caller
-    checked that the person reads the container (a comment being edited).
+    file and one the agent uploaded for them (``attachments.on_behalf_of_id``)
+    need the right to add files to the container, anybody else's the right
+    to manage them, including a file the agent uploaded while it worked for
+    somebody else or for nobody. *container_seen*: the caller checked that
+    the person reads the container (a comment being edited).
     """
 
     async def may_change(person: User) -> bool:
@@ -400,6 +402,9 @@ async def attachment_change(
         if not container_seen and not await files.can_view_container(session, person, ctype, cid):
             return False
         own_ids = await _file_owners(session, actor, person, ctype, cid)
+        if attachment.author_id == actor.id and attachment.on_behalf_of_id != person.id:
+            # Not uploaded for this person: the agent's file is somebody else's to them.
+            own_ids = tuple(owner for owner in own_ids if owner != actor.id)
         return await files.can_change_attachment(session, person, attachment, own_ids=own_ids)
 
     await _file_write(session, actor, attachment.container_type, attachment.container_id, may_change)
@@ -411,8 +416,8 @@ async def _file_owners(
     """Whose comments and files count as *person*'s own for a file write: the agent's, as a rule.
 
     On a comment, only when the agent wrote it for *person* (:func:`_comment_owners`).
-    Files do not record the person, so the agent's own count whoever it worked
-    for, as time entries do. The issue itself is never extended this way: an
+    A file the agent uploaded counts as the person's own only when it records
+    them (:func:`attachment_change`). The issue itself is never extended this way: an
     agent's issue is *person*'s only when it records them
     (``issue_ownership.created``), which ``can_attach_to_container`` reads.
     """

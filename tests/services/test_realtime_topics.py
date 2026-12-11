@@ -179,3 +179,94 @@ class TestReauthorise:
         await db_session.delete(world["public_issue"])
         await db_session.commit()
         assert await reauthorise(db_session, world["reader"].id, grant) == Refusal("forbidden")
+
+
+async def _agent(db_session, world, works_for, *, member_permissions=None):
+    """An administrator agent working for *works_for*; a member of RTA with *member_permissions* when given."""
+    from tests.factories.user import ServiceAccountFactory
+
+    agent = ServiceAccountFactory.build(is_admin=True, works_for_id=works_for.id, status="active")
+    db_session.add(agent)
+    await db_session.flush()
+    if member_permissions is not None:
+        role = Role(name=f"rt-{agent.login}", permissions=member_permissions, builtin=0, issues_visibility="default")
+        db_session.add(role)
+        await db_session.flush()
+        m = Member(user_id=agent.id, project_id=world["project"].id)
+        db_session.add(m)
+        await db_session.flush()
+        db_session.add(MemberRole(member_id=m.id, role_id=role.id))
+    await db_session.commit()
+    clear_role_cache(db_session)
+    return agent
+
+
+class TestAgentWorkingForAPerson:
+    """A socket has no API key: an agent's grant follows the person it works for, as its key's reads do."""
+
+    async def test_admin_agent_for_a_non_admin_person_gets_no_admin_grant(self, db_session, world):
+        agent = await _agent(db_session, world, world["reader"], member_permissions=["view_issues"])
+
+        grant = await _authorise(db_session, agent, "project:rta")
+
+        assert isinstance(grant, Grant)
+        assert (grant.is_admin, grant.visibility, grant.private_notes) == (False, "all", False)
+
+    async def test_admin_agent_for_a_non_admin_person_reaches_no_other_project(self, db_session, world):
+        agent = await _agent(db_session, world, world["reader"])
+
+        assert isinstance(await _authorise(db_session, agent, "project:rtb"), Refusal)
+
+    async def test_an_issue_the_person_cannot_see_is_not_found(self, db_session, world):
+        agent = await _agent(db_session, world, world["reader"], member_permissions=["view_issues"])
+
+        assert isinstance(await _authorise(db_session, agent, "issue:RTA-1"), Grant)
+        assert isinstance(await _authorise(db_session, agent, "issue:RTA-2"), Refusal)
+
+    async def test_admin_agent_for_an_admin_keeps_admin_grant(self, db_session, world):
+        agent = await _agent(db_session, world, world["admin"])
+
+        grant = await _authorise(db_session, agent, "project:rtb")
+
+        assert isinstance(grant, Grant) and grant.is_admin
+
+    async def test_a_project_grant_is_no_wider_than_the_persons(self, db_session, world):
+        """The agent's own role sees every issue of RTA; its person sees only their own, or none."""
+        agent = await _agent(db_session, world, world["own_reader"], member_permissions=["view_issues"])
+
+        grant = await _authorise(db_session, agent, "project:rta")
+
+        assert isinstance(grant, Grant) and grant.visibility == "own"
+
+        agent.works_for_id = world["outsider"].id
+        await db_session.commit()
+        clear_role_cache(db_session)
+
+        assert isinstance(await _authorise(db_session, agent, "project:rta"), Refusal)
+
+    async def test_reauthorise_follows_the_person(self, db_session, world):
+        agent = await _agent(db_session, world, world["admin"])
+        grant = await _authorise(db_session, agent, "project:rtb")
+        assert isinstance(grant, Grant)
+
+        agent.works_for_id = world["reader"].id
+        await db_session.commit()
+
+        assert isinstance(await reauthorise(db_session, agent.id, grant), Refusal)
+
+
+class TestIssueModuleOff:
+    async def test_no_grant_without_issue_tracking_even_for_an_admin(self, db_session, world):
+        from sqlalchemy import delete
+
+        from specivo.models.project import EnabledModule
+
+        await db_session.execute(
+            delete(EnabledModule).where(
+                EnabledModule.project_id == world["project"].id, EnabledModule.name == "issue_tracking"
+            )
+        )
+        await db_session.commit()
+
+        assert isinstance(await _authorise(db_session, world["admin"], "project:rta"), Refusal)
+        assert isinstance(await _authorise(db_session, world["reader"], "issue:RTA-1"), Refusal)

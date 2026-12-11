@@ -230,12 +230,12 @@ class TestFixes:
         assert f"OBO-1 fixes: {REFUSED}" in detail
         assert (await _stored(db_session, w)).status_id == w.new.id
 
-    async def test_a_private_issue_the_person_cannot_see_is_refused_before_its_state(
+    async def test_a_private_issue_the_person_cannot_see_is_hidden_before_its_state(
         self, client, db_session, world, queued
     ):
-        """The agent wrote the private issue (for nobody) and sees it as its assignee; ``pat`` cannot.
+        """The agent wrote the private issue (for nobody) and is its assignee; ``pat`` cannot see it.
 
-        So the issue's state is not reported.
+        So the agent does not see it either: the issue is not visible, its state is not reported.
         """
         w = world
         issue = await _stored(db_session, w)
@@ -245,10 +245,8 @@ class TestFixes:
 
         detail = await _push(client, db_session, w, "for_pat", "Fixes OBO-1", queued)
 
-        assert f"OBO-1 fixes: {REFUSED}" in detail and "already" not in detail
+        assert "OBO-1 fixes: issue_not_visible" in detail and "already" not in detail
         assert all(j.user_id != w.user("for_pat").id for j in await _journals(db_session, w))
-        [row] = await _refusals(db_session, w.user("for_pat"))
-        assert row.permission == "edit_issues"
 
     async def test_an_agent_whose_person_may_moves_it_on_their_behalf(self, client, db_session, world, queued):
         w = world
@@ -302,6 +300,26 @@ class TestTime:
 
         assert "OBO-1 time: logged" in detail
         assert await _entries(db_session, w) == [(w.user("for_pat").id, Decimal("2.00"))]
+
+    async def test_commit_time_records_its_source_and_the_person(self, client, db_session, world, queued):
+        """A commit's time says it came from a commit, and an agent's records the person it worked for."""
+        w = world
+        integration = await make_integration(
+            db_session, w.project, settings={"commands_enabled": True, "time_logging_enabled": True}
+        )
+        commits = [commit(who, msg, email=email(who)) for who, msg in (("for_pat", "OBO-1 @2h"), ("pat", "OBO-1 @1h"))]
+        body = json.dumps(push_payload(integration.provider, commits)).encode()
+        headers = signed_headers(integration.provider, body, delivery=str(uuid.uuid4()))
+        assert (await client.post(hook_path(integration), content=body, headers=headers)).status_code == 202
+        await process_delivery(db_session, queued[-1])
+        await db_session.commit()
+
+        rows = {
+            e.user_id: e for e in await db_session.scalars(select(TimeEntry).where(TimeEntry.issue_id == w.issue.id))
+        }
+        agent, person = rows[w.user("for_pat").id], rows[w.user("pat").id]
+        assert (agent.source, agent.on_behalf_of_id) == ("commit", w.user("pat").id)
+        assert (person.source, person.on_behalf_of_id) == ("commit", None)
 
     async def test_an_agent_key_whose_person_may_not_log_time_is_refused(self, client, db_session, world):
         """The same guard on the REST create (``require_can_log``), which an agent's API key goes through."""

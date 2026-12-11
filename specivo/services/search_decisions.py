@@ -28,6 +28,7 @@ from sqlalchemy import select
 from specivo.core.constants import SEARCH_FTS_HEADLINE_OPTIONS
 from specivo.models.decision import Decision
 from specivo.schemas.search import SearchResult, SearchResultType, SearchSourceType
+from specivo.services import search_person_binding
 from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.permission_service import Permission
 from specivo.services.search_module_gate import WIKI_GATE, ModuleGate
@@ -58,16 +59,19 @@ def visible_sql(user: User, project_id_column: str) -> str:
     """A predicate, without a leading AND, admitting the decisions of the project in *project_id_column*.
 
     Needs the ``user_visibility`` CTE (none for administrators) and the
-    parameters of both module gates.
+    parameters of both module gates; for an agent working for a person, each
+    arm asks the person's ``person_visibility`` too (``search_person_binding``).
     """
     issues = ISSUE_GATE.sql(project_id_column)
     wiki = WIKI_GATE.sql(project_id_column)
     if acts_as_admin(user):
         return f"({issues} OR {wiki})"
+    person_issues = search_person_binding.project_sql(user, project_id_column, "pv.visibility_level > 0")
+    person_wiki = search_person_binding.wiki_sql(user, project_id_column)
     return f"""((EXISTS (SELECT 1 FROM user_visibility uv
-                     WHERE uv.project_id = {project_id_column} AND uv.visibility_level > 0) AND {issues})
+                     WHERE uv.project_id = {project_id_column} AND uv.visibility_level > 0) AND {issues}{person_issues})
              OR (EXISTS (SELECT 1 FROM user_visibility uv
-                     WHERE uv.project_id = {project_id_column} AND uv.can_view_wiki) AND {wiki}))"""  # noqa: S608
+                     WHERE uv.project_id = {project_id_column} AND uv.can_view_wiki) AND {wiki}{person_wiki}))"""  # noqa: S608
 
 
 def fts_part(user: User, tsquery: str, project_filter: str) -> str:

@@ -47,12 +47,15 @@ from specivo.schemas.search import (
     SearchSourceType,
 )
 from specivo.search import vectors
-from specivo.services import issue_ownership, search_decisions
+from specivo.services import issue_ownership, search_decisions, search_person_binding
 from specivo.services.api_key_scope import acts_as_admin, scope_project_ids
 from specivo.services.permission_service import Permission
 from specivo.services.search_module_gate import WIKI_GATE
 from specivo.services.similarity_threshold import min_similarity_for
 from specivo.services.wiki_utils import WIKI_LINK_RE
+
+#: Issues, their comments and files need the issue tracking module, admins included.
+_ISSUE_GATE = search_decisions.ISSUE_GATE
 
 # Shortcuts for f-string interpolation into raw SQL. These expand to the
 # enum member's string value (e.g. ``_SST_ATTACHMENT == "attachment"``). Values
@@ -461,6 +464,7 @@ class SearchService:
             **await WIKI_GATE.params(session),
             **await search_decisions.ISSUE_GATE.params(session),
             **issue_ownership.own_sql_params(user),
+            **search_person_binding.params(user),
         }
         if acts_as_admin(user):
             return {"current_user_id": user.id, **gates}
@@ -490,8 +494,7 @@ class SearchService:
         anonymous_applies = f"(CAST(:anonymous_access_enabled AS boolean) AND p.status = {PROJECT_STATUS_ACTIVE})"
         non_member = f"FROM roles nm WHERE nm.builtin = {int(RoleBuiltin.NON_MEMBER)}"
 
-        return f"""
-            WITH user_visibility AS (
+        body = f"""
                 -- Projects the user holds a membership on: its roles, and only those.
                 SELECT m.project_id,
                        COALESCE(MAX(CASE
@@ -530,24 +533,28 @@ class SearchService:
                 WHERE p.is_public = true
                   AND NOT EXISTS (SELECT 1 FROM members m
                                   WHERE {_principal_match("m")} AND m.project_id = p.id)
-            )
         """  # noqa: S608
+        # An agent working for a person reads through the person's projects too.
+        return f"WITH user_visibility AS ({body}){search_person_binding.person_cte(user, body)}"
 
     @staticmethod
-    def _issue_visible_sql(alias: str) -> str:
+    def _issue_visible_sql(alias: str, user: User) -> str:
         """Return a predicate, without a leading AND, admitting issue row *alias* through ``user_visibility``.
 
         Level 2 admits non-private issues and private ones that are the
         user's own (``issue_ownership``: assigned to them, created for them by
         an agent, or authored by them, an agent's authorship only for the
         person it works for now); level 1 admits only the latter;
-        level 0 or no row admits nothing.
+        level 0 or no row admits nothing. An agent working for a person needs
+        the person's visibility too (``search_person_binding``).
         """
         own = issue_ownership.own_sql(alias)
         return f"""EXISTS (SELECT 1 FROM user_visibility uv
                     WHERE uv.project_id = {alias}.project_id
                     AND ((uv.visibility_level >= 2 AND ({alias}.is_private = false OR {own}))
-                         OR (uv.visibility_level = 1 AND {own})))"""  # noqa: S608
+                         OR (uv.visibility_level = 1 AND {own})))""" + search_person_binding.issue_sql(  # noqa: S608
+            user, alias
+        )
 
     @staticmethod
     def _wiki_visible_sql(user: User, project_id_column: str) -> str:
@@ -561,14 +568,18 @@ class SearchService:
             return gate
         return (
             f"EXISTS (SELECT 1 FROM user_visibility uv WHERE uv.project_id = {project_id_column} AND uv.can_view_wiki)"  # noqa: S608
-            f" AND {gate}"
+            f" AND {gate}{search_person_binding.wiki_sql(user, project_id_column)}"
         )
 
     def _issue_visibility_cte_clause(self, user: User, alias: str = "i") -> str:
-        """SQL AND clause for issue visibility. Needs the ``_visibility_cte_sql()`` prefix."""
+        """SQL AND clause for issue visibility. Needs the ``_visibility_cte_sql()`` prefix.
+
+        The issue tracking module must be on in the issue's project, for admins too.
+        """
+        gate = f"AND {_ISSUE_GATE.sql(f'{alias}.project_id')}"
         if acts_as_admin(user):
-            return ""
-        return f"AND {self._issue_visible_sql(alias)}"
+            return gate
+        return f"{gate} AND {self._issue_visible_sql(alias, user)}"
 
     def _wiki_visibility_cte_clause(self, user: User, alias: str = "w") -> str:
         """SQL AND clause for wiki visibility. Needs the ``_visibility_cte_sql()`` prefix (none for admins)."""
@@ -580,9 +591,10 @@ class SearchService:
         A comment is visible when its issue is, and private notes only to
         admins — the same rule the issue page and the issues API apply.
         """
+        gate = f"AND {_ISSUE_GATE.sql(f'{issue_alias}.project_id')}"
         if acts_as_admin(user):
-            return ""
-        return f"AND {journal_alias}.is_private = false AND {self._issue_visible_sql(issue_alias)}"
+            return gate
+        return f"{gate} AND {journal_alias}.is_private = false AND {self._issue_visible_sql(issue_alias, user)}"
 
     # ------------------------------------------------------------------
     # Attachment visibility
@@ -606,6 +618,7 @@ class SearchService:
             return (
                 f"AND {attachment}.container_type IN ({_ADMIN_ATTACHMENT_CONTAINERS})"
                 f" AND ({attachment}.container_type <> 'WikiPage' OR {live_wiki_page})"
+                f" AND ({issue}.id IS NULL OR {_ISSUE_GATE.sql(f'{issue}.project_id')})"
             )
         if user.is_anonymous:
             return "AND 1=0"
@@ -613,7 +626,8 @@ class SearchService:
         return f"""
             AND (
                 ({attachment}.container_type = 'Issue' AND {issue}.id IS NOT NULL
-                 AND {self._issue_visible_sql(issue)})
+                 AND {_ISSUE_GATE.sql(f"{issue}.project_id")}
+                 AND {self._issue_visible_sql(issue, user)})
                 OR
                 ({attachment}.container_type = 'WikiPage' AND {wiki_page}.id IS NOT NULL
                  AND {wiki_page}.deleted_at IS NULL

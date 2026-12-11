@@ -2,7 +2,8 @@
 
 World: ``on_behalf_writes_world``. Each write is refused with 403
 ``on_behalf_of_not_permitted`` (audited, nothing stored, no file left on
-disk) when the person the agent works for could not make it, by the rule
+disk) when the person the agent works for could not make it (404 when the
+person cannot even see the issue: it is hidden from the agent too), by the rule
 the agent itself is held to: a file needs the right to add files to its
 issue or comment, changing somebody else's file the right to manage them
 (the person's and the agent's own files count as the person's own); tags
@@ -31,7 +32,7 @@ from specivo.services import attachment_service
 from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
 from tests.fixtures.forge_hooks import make_integration
-from tests.integration.on_behalf_rest import denied_by_own_rules, refused, send
+from tests.integration.on_behalf_rest import denied_by_own_rules, hidden, refused, send, stopped
 from tests.integration.on_behalf_writes_world import (
     World,
     build_world,
@@ -67,8 +68,17 @@ def _stored_files(upload_dir: Path) -> list[str]:
     return sorted(p.name for p in upload_dir.iterdir() if p.is_file())
 
 
-async def _file(db: AsyncSession, w: World, upload_dir: Path, who: str, container: str, container_id: int) -> int:
-    """A file by *who* on a container, written directly (no principal): its id."""
+async def _file(
+    db: AsyncSession,
+    w: World,
+    upload_dir: Path,
+    who: str,
+    container: str,
+    container_id: int,
+    *,
+    for_person: str | None = None,
+) -> int:
+    """A file by *who* on a container, written directly (no principal), uploaded for *for_person*: its id."""
     disk = f"{who}-{container}-{container_id}.pdf"
     (upload_dir / disk).write_bytes(PDF)
     attachment = Attachment(
@@ -79,6 +89,7 @@ async def _file(db: AsyncSession, w: World, upload_dir: Path, who: str, containe
         content_type="application/pdf",
         filesize=len(PDF),
         author_id=w.user(who).id,
+        on_behalf_of_id=w.user(for_person).id if for_person else None,
         content_hash=hashlib.sha256(PDF).hexdigest(),
     )
     db.add(attachment)
@@ -121,11 +132,12 @@ async def test_uploading_to_an_issue_is_refused_and_leaves_no_file(
     client: AsyncClient, db_session: AsyncSession, world: World, upload_dir: Path, who: str
 ) -> None:
     w = world
-    refused(await _upload(client, w, who, "Issue", w.seed_id), w.seed_key, "Seed")
+    refused_now = stopped(await _upload(client, w, who, "Issue", w.seed_id), who, w.seed_key, "Seed")
     assert await _attachment_ids(db_session, "Issue", w.seed_id) == []
     assert _stored_files(upload_dir) == []
-    rows = await refusals(db_session, w.user(who))
-    assert rows and rows[0].project_id == w.home.id
+    if refused_now:
+        rows = await refusals(db_session, w.user(who))
+        assert rows and rows[0].project_id == w.home.id
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -145,8 +157,8 @@ async def test_deleting_or_describing_an_issue_file_is_refused(
 ) -> None:
     w = world
     file_id = await _file(db_session, w, upload_dir, "alex", "Issue", w.seed_id)
-    refused(await send(client, w, who, "DELETE", f"/attachments/{file_id}/"), w.seed_key)
-    refused(await send(client, w, who, "PATCH", f"/attachments/{file_id}/", json={"description": "By agent"}))
+    stopped(await send(client, w, who, "DELETE", f"/attachments/{file_id}/"), who, w.seed_key)
+    stopped(await send(client, w, who, "PATCH", f"/attachments/{file_id}/", json={"description": "By agent"}), who)
     attachment = await db_session.get(Attachment, file_id, populate_existing=True)
     assert attachment is not None and attachment.description is None
     assert _stored_files(upload_dir) == [attachment.disk_filename]
@@ -171,12 +183,43 @@ async def test_the_agents_own_file_counts_as_the_persons_own(
     """``dana`` may comment (so add files) but not edit issues: her agent changes its own file, not alex's."""
     w = world
     await grant(db_session, w, "dana", "home", ["add_issue_notes"])
-    own = await _file(db_session, w, upload_dir, "for_dana", "Issue", w.seed_id)
+    own = await _file(db_session, w, upload_dir, "for_dana", "Issue", w.seed_id, for_person="dana")
     others = await _file(db_session, w, upload_dir, "alex", "Issue", w.seed_id)
     refused(await send(client, w, "for_dana", "DELETE", f"/attachments/{others}/"))
     resp = await send(client, w, "for_dana", "DELETE", f"/attachments/{own}/")
     assert resp.status_code == 204, resp.text
     assert await _attachment_ids(db_session, "Issue", w.seed_id) == [others]
+
+
+@pytest.mark.parametrize("for_person", ["alex", None])
+async def test_a_file_the_agent_uploaded_for_somebody_else_is_not_the_persons_own(
+    client: AsyncClient, db_session: AsyncSession, world: World, upload_dir: Path, for_person: str | None
+) -> None:
+    """After a move to ``dana``, the file her agent uploaded for ``alex`` (or for nobody) is not hers to change."""
+    w = world
+    await grant(db_session, w, "dana", "home", ["add_issue_notes"])
+    earlier = await _file(db_session, w, upload_dir, "for_dana", "Issue", w.seed_id, for_person=for_person)
+    refused(await send(client, w, "for_dana", "DELETE", f"/attachments/{earlier}/"))
+    refused(await send(client, w, "for_dana", "PATCH", f"/attachments/{earlier}/", json={"description": "Mine"}))
+    assert await _attachment_ids(db_session, "Issue", w.seed_id) == [earlier]
+
+
+async def test_an_upload_records_the_person_the_agent_worked_for(
+    client: AsyncClient, db_session: AsyncSession, world: World, upload_dir: Path
+) -> None:
+    w = world
+    by_agent = await _upload(client, w, "for_alex", "Issue", w.seed_id)
+    by_loner = await _upload(client, w, "loner", "Issue", w.seed_id)
+    by_person = await _upload(client, w, "alex", "Issue", w.seed_id)
+    stored = {
+        resp.json()["id"]: (await db_session.get(Attachment, resp.json()["id"], populate_existing=True))
+        for resp in (by_agent, by_loner, by_person)
+    }
+    assert [stored[r.json()["id"]].on_behalf_of_id for r in (by_agent, by_loner, by_person)] == [
+        w.user("alex").id,
+        None,
+        None,
+    ]
 
 
 async def test_people_keep_their_own_file_rules(
@@ -198,7 +241,11 @@ async def test_a_wiki_pages_files_take_the_persons_right_to_edit_the_page(
     w = world
     resp = await _upload(client, w, who, "WikiPage", w.page_id)
     if not allowed:
-        refused(resp)
+        # Priya cannot reach ``home``: its wiki is hidden from her agent.
+        if who == "for_priya":
+            hidden(resp)
+        else:
+            refused(resp)
         assert await _attachment_ids(db_session, "WikiPage", w.page_id) == []
         assert _stored_files(upload_dir) == []
         return
@@ -227,7 +274,7 @@ async def test_a_comment_with_files_is_refused_and_leaves_no_file(
         data={"notes": "With a file"},
         files=[("files", ("report.pdf", PDF, "application/pdf"))],
     )
-    refused(resp, w.seed_key)
+    hidden(resp, w.seed_key)
     assert await comment_count(db_session, w.seed_id) == before
     assert _stored_files(upload_dir) == []
 
@@ -266,7 +313,7 @@ async def test_removing_somebody_elses_file_from_a_comment_needs_edit_notes_for_
     await grant(db_session, w, "for_alex", "home", ["edit_notes"])
     await grant(db_session, w, "alex", "home", ["edit_own_notes"])
     journal_id = await _agent_comment(db_session, w, "for_alex")
-    own = await _file(db_session, w, upload_dir, "for_alex", "Journal", journal_id)
+    own = await _file(db_session, w, upload_dir, "for_alex", "Journal", journal_id, for_person="alex")
     others = await _file(db_session, w, upload_dir, "loner", "Journal", journal_id)
     url = f"/issues/{w.seed_key}/journals/{journal_id}/"
     refused(await send(client, w, "for_alex", "PATCH", url, data={"remove_attachment_ids": str(others)}))
@@ -320,15 +367,22 @@ async def test_tagging_an_issue_is_refused_when_the_person_may_not(
     w = world
     tag_id = await _tagged(db_session, w, "kept")
     tags_url = f"/issues/{w.seed_key}/tags/"
-    refused(await send(client, w, who, "POST", tags_url, json={"name": "new"}), w.seed_key)
-    refused(await send(client, w, who, "PUT", tags_url, json={"names": ["other"]}))
-    refused(await send(client, w, who, "DELETE", f"{tags_url}{tag_id}/"))
+    refused_now = stopped(await send(client, w, who, "POST", tags_url, json={"name": "new"}), who, w.seed_key)
+    stopped(await send(client, w, who, "PUT", tags_url, json={"names": ["other"]}), who)
+    stopped(await send(client, w, who, "DELETE", f"{tags_url}{tag_id}/"), who)
     bulk = {"issue_ids": [w.seed_id], "add": ["bulk"], "remove": [tag_id]}
-    refused(await send(client, w, who, "POST", f"/projects/{w.home.key}/issues/bulk-tags/", json=bulk))
+    # The project's bulk route asks the guard before it reads any issue: refused when the person may not
+    # edit issues there; ``omar`` may, but sees no ``seed``, so nothing is tagged.
+    bulk_resp = await send(client, w, who, "POST", f"/projects/{w.home.key}/issues/bulk-tags/", json=bulk)
+    if who == "for_omar":
+        assert bulk_resp.status_code == 200 and bulk_resp.json()["issues"] == 0, bulk_resp.text
+    else:
+        refused(bulk_resp)
     assert await _tag_names(db_session, w.seed_id) == ["kept"]
     assert await db_session.scalar(select(func.count(Tag.id)).where(Tag.project_id == w.home.id)) == 1
-    rows = await refusals(db_session, w.user(who))
-    assert rows and rows[0].permission == "edit_issues"
+    if refused_now:
+        rows = await refusals(db_session, w.user(who))
+        assert rows and rows[0].permission == "edit_issues"
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -348,20 +402,18 @@ async def test_tagging_an_issue_works_for_an_agent_of_a_member_and_an_autonomous
     assert await _tag_names(db_session, w.seed_id) == ["bulk", "set"]
 
 
-async def test_bulk_tagging_an_issue_the_person_cannot_see_is_refused(
+async def test_bulk_tagging_an_issue_the_person_cannot_see_is_hidden(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    """``omar`` sees his own issue only: one hidden issue in the batch refuses the whole batch."""
+    """``omar`` sees his own issue only: a hidden issue in the batch is left out like a missing one."""
     w = world
     own = await _omars_issue(db_session, w)
     bulk = {"issue_ids": [own.id, w.seed_id], "add": ["bulk"]}
-    refused(await send(client, w, "for_omar", "POST", f"/projects/{w.home.key}/issues/bulk-tags/", json=bulk))
-    assert await _tag_names(db_session, own.id) == []
-    resp = await send(
-        client, w, "for_omar", "POST", f"/projects/{w.home.key}/issues/bulk-tags/", json={**bulk, "issue_ids": [own.id]}
-    )
+    resp = await send(client, w, "for_omar", "POST", f"/projects/{w.home.key}/issues/bulk-tags/", json=bulk)
     assert resp.status_code == 200, resp.text
+    assert resp.json()["issues"] == 1
     assert await _tag_names(db_session, own.id) == ["bulk"]
+    assert await _tag_names(db_session, w.seed_id) == []
 
 
 async def test_people_keep_their_own_tag_rules(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
@@ -400,12 +452,12 @@ async def test_detaching_or_moving_a_commit_is_refused_when_the_person_may_not(
     commit_id = await _linked_commit(db_session, w)
     _target_id, target_key = await new_issue(db_session, w, "home", "Target")
     url = f"/issues/{w.seed_key}/development/commits/{commit_id}/"
-    refused(await send(client, w, who, "DELETE", url), w.seed_key)
-    refused(await send(client, w, who, "POST", f"{url}move/", json={"target_issue_ref": target_key}))
+    stopped(await send(client, w, who, "DELETE", url), who, w.seed_key)
+    stopped(await send(client, w, who, "POST", f"{url}move/", json={"target_issue_ref": target_key}), who)
     assert await _links(db_session, commit_id) == [w.seed_id]
 
 
-async def test_moving_a_commit_to_an_issue_the_person_cannot_see_is_refused(
+async def test_moving_a_commit_to_an_issue_the_person_cannot_see_is_hidden(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
     """``omar`` sees his own issue, not ``seed``: his agent may not move a commit onto it."""
@@ -417,7 +469,7 @@ async def test_moving_a_commit_to_an_issue_the_person_cannot_see_is_refused(
     link.issue_id = own.id
     await db_session.commit()
     url = f"/issues/{own.display_key}/development/commits/{commit_id}/move/"
-    refused(await send(client, w, "for_omar", "POST", url, json={"target_issue_ref": w.seed_key}), w.seed_key)
+    hidden(await send(client, w, "for_omar", "POST", url, json={"target_issue_ref": w.seed_key}), w.seed_key)
     assert await _links(db_session, commit_id) == [own.id]
 
 

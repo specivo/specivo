@@ -96,11 +96,10 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from sqlalchemy import and_, event, exists, or_, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.orm import aliased
 
 from specivo.core.exceptions import AppError
-from specivo.models.journal import Journal
 
 if TYPE_CHECKING:
     from sqlalchemy import ColumnElement
@@ -237,22 +236,36 @@ def person_acted_for(actor_id: int) -> int | None:
     return principal.on_behalf_of_id
 
 
-@event.listens_for(Journal, "before_insert")
-def _attribute_journal(_mapper: Any, _connection: Any, journal: Journal) -> None:
-    """Record the API key and the person acted for on every history entry the principal's actor writes.
+@dataclass(frozen=True, slots=True)
+class ReadBinding:
+    """The person whose read rights bind an agent in this call (:func:`read_binding`).
 
-    However the entry is written (``JournalService``, a cascade move), the
-    history of a change made through a key says which key and on whose
-    behalf. A value the writer set itself is kept. Registered with this
-    module, which every path that sets a principal imports.
+    ``person`` is None when that person is missing or not active: the agent then reads nothing.
     """
-    principal = principal_for(journal.user_id)
-    if principal is None:
-        return
-    if journal.api_key_id is None:
-        journal.api_key_id = principal.api_key_id
-    if journal.on_behalf_of_id is None:
-        journal.on_behalf_of_id = principal.on_behalf_of_id
+
+    person: User | None
+
+
+async def read_binding(session: AsyncSession, user: User) -> ReadBinding | None:
+    """The person whose read rights also bind *user* in this call, or None when nobody's do.
+
+    An agent never reads more than the person it acts for: when *user* is the
+    current principal's actor and acts for somebody else, every read rule
+    (issues, users, project permissions to view, excerpts, meetings) is the
+    intersection of the agent's rule and the person's. A person, a person's
+    own key, an autonomous agent and a signed-in session are not bound.
+    The person is read from the session's identity map (a request reads it
+    when its key authenticates, :func:`activate_checked`).
+    """
+    principal = principal_for(user.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return None
+    from specivo.models.user import User as UserModel
+
+    person = await session.get(UserModel, principal.on_behalf_of_id)
+    if person is None or person.status != "active" or person.is_system_principal:
+        return ReadBinding(None)
+    return ReadBinding(person)
 
 
 def resolve(user: User, api_key: ApiKey, agent_session_id: int | None = None) -> ActingPrincipal:
@@ -733,3 +746,7 @@ async def audit_refusal(
             **(extra or {}),
         },
     )
+
+
+# The listeners recording the person on journals, files and time entries register with this module.
+from specivo.services import acted_for_stamps  # noqa: E402, F401

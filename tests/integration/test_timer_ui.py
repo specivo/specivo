@@ -371,7 +371,7 @@ async def test_stop_writes_the_comment_given(
 
 
 async def test_the_summary_stays_cheap_with_a_timer_on_an_issue(db_session: AsyncSession, world: dict) -> None:
-    """One query for the timer, issue and project together, plus the role lookup the visibility check needs."""
+    """One query for the timer, issue and project, plus the module and role lookups of the visibility check."""
 
     user_id = world["logger"].id
     await _start(db_session, world["logger"], world["project"], world["issue"])
@@ -384,4 +384,5 @@ async def test_the_summary_stays_cheap_with_a_timer_on_an_issue(db_session: Asyn
         summary = await _svc.timer_summary(db_session, user)
 
     assert summary is not None and summary.subject == "Tui calibrate the flux sensor"
-    assert len(statements) <= 2, statements
+    # The timer with its project and issue, the issue tracking module, the roles.
+    assert len(statements) <= 3, statements

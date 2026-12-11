@@ -14,7 +14,7 @@ from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.schemas.reaction import UserAutocompleteOut
 from specivo.services.anonymous_user_service import real_users_clause
-from specivo.services.permission_service import visible_users_clause
+from specivo.services.user_listing import visible_users_clause
 from specivo.services.version_service import VERSION_SORT_OPTIONS, VERSION_SORT_PREFERENCE
 
 router = APIRouter(tags=["users"])

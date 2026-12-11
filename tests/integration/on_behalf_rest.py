@@ -34,6 +34,29 @@ def refused(resp: Response, *hidden: str) -> None:
         assert text not in resp.text
 
 
+#: Agents whose person cannot see ``seed`` (``priya`` cannot reach ``home``, ``omar`` sees his own issues only).
+#: Reads bind an agent to its person, so ``seed`` is hidden from them like a missing issue.
+UNSEEN = frozenset({"for_priya", "for_omar"})
+
+
+def hidden(resp: Response, *texts: str) -> None:
+    """*resp* answers like a missing item (404 ``not_found``), and names none of *texts*."""
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["errors"][0]["code"] == "not_found", resp.text
+    for text in texts:
+        # A missing issue's 404 quotes the key that was asked for; nothing else may name it.
+        assert text not in resp.text.replace(f"'{text}'", ""), resp.text
+
+
+def stopped(resp: Response, who: str, *texts: str) -> bool:
+    """:func:`hidden` for an agent in :data:`UNSEEN`, else :func:`refused`; True when refused (audited)."""
+    if who in UNSEEN:
+        hidden(resp, *texts)
+        return False
+    refused(resp, *texts)
+    return True
+
+
 def denied_by_own_rules(resp: Response) -> None:
     """*resp* is a refusal of the caller's own rights (a person signed in), not the guard's."""
     assert resp.status_code in (403, 404), resp.text
