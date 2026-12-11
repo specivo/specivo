@@ -34,6 +34,7 @@ from specivo.services.auth_service import _make_access_token
 from specivo.services.recurring_pattern_service import RecurringPatternService
 from tests.integration.on_behalf_recurring_world import (
     DTSTART,
+    REFUSED,
     World,
     build_world,
     exceptions_of,
@@ -444,3 +445,34 @@ async def test_the_web_pattern_page_shows_the_reason(
     page = await client.get(f"/projects/{w.home.key}/recurring-patterns/{pattern_id}/")
     assert page.status_code == 200, page.text
     assert text not in page.text and page.text.count("Skipped by the generator") == 3
+
+
+async def test_an_agent_re_authoring_for_its_new_person_meets_that_persons_workflow(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Saving its series for a new person is a take-over: the template status is judged for that person too."""
+    from specivo.models.workflow import WorkflowTransition
+    from tests.factories.lookups import StatusFactory
+
+    w = world
+    db = db_session
+    doing = StatusFactory.build(name="Snapshot Doing", position=50, category="active")
+    db.add(doing)
+    await db.flush()
+    # A Planner (alex, and the agent itself) may create in Doing; sam's Scheduler role may not.
+    db.add(
+        WorkflowTransition(
+            tracker_id=w.tracker.id, role_id=w.roles["Planner"].id, old_status_id=w.status.id, new_status_id=doing.id
+        )
+    )
+    await db.commit()
+    pattern = await new_pattern(db, w, "for_alex", "Doing series", template_status_id=doing.id)
+    pattern_id, alex_id = pattern.id, w.user("alex").id
+    await _work_for(db, w, "for_alex", "sam")
+
+    body = {"name": "Saved again", "lock_version": (await _stored(db, pattern_id)).lock_version}
+    resp = await _send(client, w, "for_alex", "PATCH", f"{pattern_id}/", body)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == REFUSED
+    stored = await _stored(db, pattern_id)
+    assert (stored.name, stored.author_person_id) == ("Doing series", alex_id)

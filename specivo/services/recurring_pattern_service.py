@@ -371,7 +371,7 @@ class RecurringPatternService(RecurringGenerator):
         if pattern.author_id == actor.id and pattern.author_person_id != acting_principal.account_person_id(actor):
             # An agent author saving its series for another person than before: a take-over for that person.
             project = await self._resolve_project(session, pattern.project_id)
-            await self._require_author_rights(session, project, actor)
+            await self._require_authorship(session, project, pattern, actor)
             await self._make_author(session, project, pattern, actor)
         session.add(pattern)
         await session.flush()
@@ -474,11 +474,7 @@ class RecurringPatternService(RecurringGenerator):
                 details={"current_lock_version": pattern.lock_version},
             )
         project = await self._resolve_project(session, pattern.project_id)
-        await self._require_author_rights(session, project, actor)
-        await issue_privacy.resolve(session, project, pattern.template_tracker_id, pattern.is_private, actor)
-        await self._check_template_status(
-            session, project.id, pattern.template_tracker_id, pattern.template_status_id, actor
-        )
+        await self._require_authorship(session, project, pattern, actor)
         if await self._already_authored(session, pattern, actor):
             return pattern
         await self._make_author(session, project, pattern, actor)
@@ -526,6 +522,21 @@ class RecurringPatternService(RecurringGenerator):
             previous_person,
             actor.id,
             pattern.author_person_id,
+        )
+
+    async def _require_authorship(
+        self, session: AsyncSession, project: Project, pattern: RecurringPattern, actor: User
+    ) -> None:
+        """What *actor* must hold to become *pattern*'s author (every caller of :meth:`_make_author`).
+
+        The author's rights (:meth:`_require_author_rights`), the pattern's
+        privacy (``issue_privacy.resolve``) and its template status
+        (:meth:`_check_template_status`), each for an agent's person too.
+        """
+        await self._require_author_rights(session, project, actor)
+        await issue_privacy.resolve(session, project, pattern.template_tracker_id, pattern.is_private, actor)
+        await self._check_template_status(
+            session, project.id, pattern.template_tracker_id, pattern.template_status_id, actor
         )
 
     @staticmethod
