@@ -3,14 +3,16 @@
 **English** | [简体中文](README.zh-CN.md)
 
 <p align="center">
-  <a href="https://specivo.io"><img src="https://specivo.io/static/img/og/cover-en-v2.jpg" alt="Specivo — your team's knowledge, finally findable" width="820"></a>
+  <a href="https://specivo.io"><img src="https://specivo.io/static/img/og/cover-en-v3.jpg" alt="Specivo — Your company's work, connected." width="820"></a>
 </p>
 
-**See where your AI budget actually goes.** Specivo is a self-hosted project tracker, wiki and
-knowledge base that also shows what your team's AI agents cost: per person, per feature, down to
-each agent session.
+**Your company's work, connected.** Specivo is a self-hosted, open-source alternative to Jira,
+Confluence and Redmine. Issues, plans, wiki pages, meetings and decisions live in one place and link
+to each other: a decision made in a meeting leads to the issue that carries it out and the page that
+documents it. AI agents work in it through MCP, and Specivo shows what your team's AI tools cost:
+per person, per feature, down to each agent session.
 
-Open source. No per-seat pricing. Built for teams that work with AI agents.
+Open source. No per-seat pricing. Runs on your own servers.
 
 ## AI usage and spend tracking
 
@@ -125,15 +127,32 @@ Step-by-step self-hosting guide: [Self-host Specivo with Docker](https://specivo
 
 **Link graph** — every link between issues, wiki pages, commits and pull requests, drawn as a graph on each issue, each page and the whole project. **Possibly related** suggests issues and pages whose content is close but that nobody has linked yet; accept one to turn it into a relation or a typed link. Optional **concept extraction** lets the project's own AI provider (a local model works too) find the features, systems and decisions your issues and pages talk about, and joins them in the graph. Agents can walk the same graph over MCP.
 
-**MCP server** — Model Context Protocol tools. Works with Claude Code, Codex, Hermes Agent, or anything that speaks MCP. Issues, wiki pages, comments, and attachment descriptions become searchable context that agents can pull and update — automatically or on user confirmation. One config line to connect. Tools come in toolsets (`?toolsets=core,planning`) with short descriptions and full help on request, so they take little room in the agent's prompt. Ready-made agent instructions for Claude Code, Codex, and Cursor live in [**specivo-agent-skills**](https://github.com/specivo/specivo-agent-skills).
+**MCP server** — about 90 Model Context Protocol tools. Works with Claude Code, Codex, Hermes Agent, or anything that speaks MCP. Issues, wiki pages, comments, and attachment descriptions become searchable context that agents can pull and update — automatically or on user confirmation. One config line to connect. Tools come in toolsets (`?toolsets=core,planning`) with short descriptions and full help on request, so they take little room in the agent's prompt. Ready-made agent instructions for Claude Code, Codex, and Cursor live in [**specivo-agent-skills**](https://github.com/specivo/specivo-agent-skills).
 
-**Sprint management** — backlog, sprint planning, start/complete cycles. Issues move between sprints with full history preserved.
+**Planning** — board, backlog, sprints with burndown, versions, roadmap and recurring tasks. A
+[calendar](https://specivo.io/docs/specivo/getting-started/calendar/) per person and per project (agenda, month and week) with
+[ICS feeds](https://specivo.io/docs/specivo/getting-started/calendar-feeds/) for your calendar app, and a
+[Gantt timeline](https://specivo.io/docs/specivo/projects/timeline/) per project: drag a bar to reschedule, and the dependent
+issues move with it after a preview.
+
+**Meetings** — plan a meeting, then [import its transcript](https://specivo.io/docs/specivo/projects/meetings/) from WebVTT, SRT,
+WhisperX JSON or plain text. Map speakers to people, play the recording next to the text, redact what
+should not stay, and link passages to issues and pages. Decisions and action items keep the passage
+they came from. Specivo does not transcribe audio itself; [Specivo Speech](https://specivo.io/speech/)
+is a separate self-hosted service that does.
+
+**Knowledge** — a project [glossary](https://specivo.io/docs/specivo/wiki/glossary/), a [decision log](https://specivo.io/docs/specivo/wiki/decisions/)
+with who decided what and why, and typed links that record where they came from. Agents can ask for a
+context pack: the issues, pages and decisions around a topic, cut to a token budget.
 
 **Custom metadata schemas** — define structured fields per project or issue type. Preset schemas for common workflows. More flexible than static custom fields.
 
 **AI is optional.** Works fine without it. Enable semantic search when you want it, with the multilingual-e5-small model (runs on your CPU, about 100 languages, downloaded once with `make download-model`).
 
 **Single sign-on** — OpenID Connect with Keycloak, authentik, Microsoft Entra ID or any OIDC provider. Several providers at once, accounts created on first sign-in, group and admin mapping, sign-out at the provider and back-channel logout, with a break-glass way back in.
+
+**Security** — every release ships a signed SBOM and VEX statements; agents act through
+permission-checked, audited tools and project-limited API keys.
 
 **i18n** — ships with English, Russian, Chinese, French, Spanish and Thai. Per-user language and workspace default. Extensible via `.po` files.
 

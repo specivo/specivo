@@ -1,14 +1,14 @@
 # Specivo
 
-**English** | [简体中文](README.zh-CN.md)
+[English](README.md) | **简体中文**
 
 <p align="center">
-  <a href="https://specivo.io"><img src="https://specivo.io/static/img/og/cover-en-v2.jpg" alt="Specivo：团队的知识，终于找得到了" width="820"></a>
+  <a href="https://specivo.io"><img src="https://specivo.io/static/img/og/cover-zh-cn-v3.jpg" alt="Specivo — 公司的工作，彼此相连。" width="820"></a>
 </p>
 
-**看清 AI 预算到底花在了哪里。** Specivo 是一个自托管（私有化部署）的项目管理工具、维基（Wiki）和知识库，还能告诉你团队的 AI 智能体（AI agent）花了多少钱：细到每个人、每个功能，直至每一次智能体会话。
+**公司的工作，彼此相连。** Specivo 是一个自托管（私有化部署）、开源的 Jira、Confluence 和 Redmine 替代方案。工作项（Issue）、计划、维基（Wiki）页面、会议和决策都在同一个地方，并且相互链接：会议上做出的决策，可以直接连到执行它的工作项和记录它的页面。AI 智能体（AI agent）通过 MCP 在其中工作，Specivo 还会告诉你团队的 AI 工具花了多少钱：细到每个人、每个功能，直至每一次智能体会话。
 
-开源，不按人头收费，为与 AI 智能体协作的团队而生。
+开源，不按人头收费，部署在你自己的服务器上。
 
 ## AI 使用与支出追踪
 
@@ -86,7 +86,7 @@ ai-usage hooks install --tool all
 
 ## 功能一览
 
-**AI 使用与支出**：每个人、每个项目、每个功能的 AI 成本，数据来自 Claude Code、Codex、Gemini CLI、OpenCode 和 Hermes Agent，涵盖订阅、团队席位和 API 密钥；计费账户记录由谁付费（公司或员工）；可从公司一路下钻到会话；提供图表、CSV、REST API 和 MCP 访问。详见[上文](#ai-usage-and-spend-tracking)。
+**AI 使用与支出**：每个人、每个项目、每个功能的 AI 成本，数据来自 Claude Code、Codex、Gemini CLI、OpenCode 和 Hermes Agent，涵盖订阅、团队席位和 API 密钥；计费账户记录由谁付费（公司或员工）；可从公司一路下钻到会话；提供图表、CSV、REST API 和 MCP 访问。详见[上文](#ai-使用与支出追踪)。
 
 **工作项**：最多 10 层的层级结构（嵌套集，nested set）、工作流引擎、工时记录、版本、关联（9 种类型）、关注者、批量操作、自定义元数据架构。
 
@@ -96,15 +96,21 @@ ai-usage hooks install --tool all
 
 **链接图**：工作项、维基页面、提交和拉取请求之间的每一条链接，都会在每个工作项、每个页面和整个项目上绘制成图。**可能相关** 会推荐内容相近但还没有人链接起来的工作项和页面；接受一条推荐，它就变成一个关联或一条带类型的链接。可选的 **概念提取** 让项目自己的 AI 提供商（本地模型也可以）找出工作项和页面中谈到的功能、系统和决策，并把它们连入图中。智能体可以通过 MCP 遍历同一张图。
 
-**MCP 服务器**：提供 MCP（Model Context Protocol，模型上下文协议）工具。可与 Claude Code、Codex、Hermes Agent 或任何支持 MCP 的工具配合使用。工作项、维基页面、评论和附件描述都成为可搜索的上下文，智能体可以读取并更新，自动执行或经用户确认后执行均可。一行配置即可连接。工具按工具集分组（`?toolsets=core,planning`），描述简短，完整帮助按需获取，因此在智能体的提示词里占用很少。面向 Claude Code、Codex 和 Cursor 的现成智能体指令放在 [**specivo-agent-skills**](https://github.com/specivo/specivo-agent-skills) 中。
+**MCP 服务器**：提供约 90 个 MCP（Model Context Protocol，模型上下文协议）工具。可与 Claude Code、Codex、Hermes Agent 或任何支持 MCP 的工具配合使用。工作项、维基页面、评论和附件描述都成为可搜索的上下文，智能体可以读取并更新，自动执行或经用户确认后执行均可。一行配置即可连接。工具按工具集分组（`?toolsets=core,planning`），描述简短，完整帮助按需获取，因此在智能体的提示词里占用很少。面向 Claude Code、Codex 和 Cursor 的现成智能体指令放在 [**specivo-agent-skills**](https://github.com/specivo/specivo-agent-skills) 中。
 
-**冲刺管理**：待办列表、冲刺规划、开始/完成冲刺的循环。工作项在冲刺之间移动时保留完整历史。
+**规划**：看板、待办列表、带燃尽图的冲刺、版本、路线图和周期性任务。个人和项目都有[日历](https://specivo.io/docs/specivo/getting-started/calendar/)（议程、月视图和周视图），并提供 [ICS 订阅](https://specivo.io/docs/specivo/getting-started/calendar-feeds/)，可接入你的日历应用；每个项目还有[甘特时间线](https://specivo.io/docs/specivo/projects/timeline/)：拖动横条即可重新排期，依赖它的工作项会在预览确认后一起移动。
+
+**会议**：先安排会议，再从 WebVTT、SRT、WhisperX JSON 或纯文本[导入转录稿](https://specivo.io/docs/specivo/projects/meetings/)。把说话人对应到具体的人，在文本旁播放录音，删去不该保留的内容，并把段落链接到工作项和页面。决策和行动项会保留它们出自的那段话。Specivo 本身不做语音转写；[Specivo Speech](https://specivo.io/speech/) 是一个独立的自托管服务，专门负责这件事。
+
+**知识**：项目[术语表](https://specivo.io/docs/specivo/wiki/glossary/)、记录谁在何时为何做出决定的[决策日志](https://specivo.io/docs/specivo/wiki/decisions/)，以及记录来源的带类型链接。智能体可以请求一个上下文包：某个主题周围的工作项、页面和决策，按 token 预算裁剪。
 
 **自定义元数据架构**：按项目或工作项类型定义结构化字段。为常见工作流提供预设架构。比固定的自定义字段更灵活。
 
 **AI 是可选的**。不启用也完全够用。需要时再开启语义搜索，使用 multilingual-e5-small 模型（在 CPU 上运行，支持约 100 种语言，通过 `make download-model` 一次性下载）。
 
 **单点登录**：通过 OpenID Connect 对接 Keycloak、authentik、Microsoft Entra ID 或任何 OIDC 提供商，实现单点登录（SSO）。可同时配置多个提供商，首次登录时自动创建账户，支持用户组和管理员映射、在提供商处退出登录和后端通道登出（back-channel logout），并留有应急登录入口。
+
+**安全**：每个版本都附带签名的 SBOM 和 VEX 声明；智能体通过经过权限检查、留有审计记录的工具和限定项目的 API 密钥来操作。
 
 **国际化**：内置英语、俄语、中文、法语、西班牙语和泰语。可按用户设置语言，也可设置工作区默认语言。可通过 `.po` 文件扩展。
 
