@@ -64,6 +64,7 @@ from specivo.schemas.repository import DevelopmentKind, IssueDevelopmentOut, Mov
 from specivo.schemas.saved_filter import SavedFilterDefinition
 from specivo.schemas.watcher import WatcherOut
 from specivo.schemas.workflow import AllowedStatusesOut
+from specivo.services import agent_read_guard
 from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps, metadata_value_names
 from specivo.services.agent_time_service import AgentTimeService
 from specivo.services.agent_timeline_service import (
@@ -858,6 +859,7 @@ async def list_issue_agent_sessions(
     await _project_service.require_project_access(db, project, current_user)
     if not await check_permission(current_user, project.id, Permission.MANAGE_PROJECT, db, request=request):
         raise PermissionDeniedError("You do not have permission to inspect agent sessions in this project")
+    await agent_read_guard.require(db, current_user, Permission.MANAGE_PROJECT, project.id)
     with_cost = await check_permission(current_user, project.id, Permission.VIEW_AI_USAGE, db)
     page = await _agent_timeline.page(
         db, current_user, project, issue, include_subtree=sub, offset=offset, limit=limit, with_cost=with_cost

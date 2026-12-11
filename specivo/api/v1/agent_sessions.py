@@ -12,7 +12,9 @@ The list needs access to the project; a session's detail and its tool calls
 need ``manage_project`` there (or an administrator), because the audit rows can
 name issues and wiki pages across the account's work. So does the list of API
 client windows (``kind=api``: REST key use with no agent identity), which
-names accounts and API keys; without the permission it is empty.
+names accounts and API keys; without the permission it is empty. An agent
+reads these only while its person holds ``manage_project`` there too
+(``agent_read_guard``): a 403 (audited), or an empty list of API clients.
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from specivo.schemas.agent_session import (
 )
 from specivo.schemas.agent_session_views import match_of, member_out, tree_out
 from specivo.schemas.common import PaginatedResponse
+from specivo.services import agent_read_guard
 from specivo.services import agent_work_session_reads as reads
 from specivo.services.agent_session_figures import figures_for, session_days
 from specivo.services.agent_session_service import PROJECT_FREE_TOOLS, AgentSessionService
@@ -102,6 +105,13 @@ async def _readable_project(db: AsyncSession, project_key: str, user: User) -> P
     return project
 
 
+async def _require_inspect(db: AsyncSession, project: Project, user: User, request: Request) -> None:
+    """403 (audited) unless *user* holds ``manage_project`` in *project*, and an agent's person too."""
+    if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db, request=request):
+        raise PermissionDeniedError("You do not have permission to inspect agent sessions in this project")
+    await agent_read_guard.require(db, user, Permission.MANAGE_PROJECT, project.id)
+
+
 async def _managed_session(
     db: AsyncSession, project_key: str, session_id: int, user: User, request: Request
 ) -> tuple[Project, AgentWorkSession]:
@@ -112,8 +122,7 @@ async def _managed_session(
     one of the project's sessions the caller may see.
     """
     project = await _readable_project(db, project_key, user)
-    if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db, request=request):
-        raise PermissionDeniedError("You do not have permission to inspect agent sessions in this project")
+    await _require_inspect(db, project, user, request)
     row = await reads.get_for_project(db, project, session_id, user)
     return project, row
 
@@ -161,7 +170,7 @@ async def _api_client_page(
 ) -> PaginatedResponse[AgentSessionOut]:
     """The project's API client windows for a caller with ``manage_project``; an empty page for anyone else."""
     empty = PaginatedResponse[AgentSessionOut](total_count=0, offset=q.offset, limit=q.limit, items=[])
-    if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
+    if not await agent_read_guard.holds(db, user, Permission.MANAGE_PROJECT, project.id):
         return empty
     filters = await _session_service.filters_for(
         db,
@@ -217,8 +226,7 @@ async def get_agent_session_by_connection(
     project, whether it exists or not.
     """
     project = await _readable_project(db, project_key, current_user)
-    if not await check_permission(current_user, project.id, Permission.MANAGE_PROJECT, db, request=request):
-        raise PermissionDeniedError("You do not have permission to inspect agent sessions in this project")
+    await _require_inspect(db, project, current_user, request)
     # Only sessions with a visible link of their own: a stub keeps its connections to itself.
     found = await reads.sessions_of_window_for(db, project, current_user, window_id)
     if not found:

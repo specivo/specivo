@@ -124,11 +124,10 @@ class Permission(StrEnum):
 
     Subclassing ``StrEnum`` keeps each member's string value identical to its
     name, so members are drop-in replacements for the raw strings stored in
-    ``roles.permissions`` JSONB and accepted by ``check_permission()``.
-    Prefer using these constants over string literals at call sites.
+    ``roles.permissions`` JSONB and accepted by ``check_permission()``. Prefer them to string literals.
 
     What each one means to people (labels, groups, prerequisites, the Non
-    member ceiling) is ``specivo.services.permission_catalogue``.
+    member ceiling) is ``permission_catalogue``, their kinds (read, write) ``permission_kinds``.
     """
 
     # --- Issues ---
@@ -577,9 +576,8 @@ async def check_permission(
        denied, admin or not; so is a project-less (global) permission
        (``specivo.services.api_key_scope``).
     3. Admins always have all permissions.
-    4. Any role from ``get_user_roles`` granting *permission* or ``"*"``;
-       for a permission to view (``view_*``), an agent's person must hold it
-       too (:func:`_person_reads`).
+    4. Any role from ``get_user_roles`` granting *permission* or ``"*"``; for a ``READ``
+       permission (``permission_kinds``), an agent's person must hold it too (:func:`_person_reads`).
     """
     if user.is_anonymous and permission not in ANONYMOUS_PERMISSION_CEILING:
         return False
@@ -700,8 +698,10 @@ async def _narrowed_to_person(
 
 
 def _is_read(permission: str | Permission) -> bool:
-    """Whether *permission* is one to view something (``view_*``): reads bind an agent to its person."""
-    return str(permission).startswith("view_")
+    """Whether every check of *permission* binds an agent to its person: a ``READ`` one (``permission_kinds``)."""
+    from specivo.services.permission_kinds import binds_every_check
+
+    return binds_every_check(permission)
 
 
 async def _roles_grant(
@@ -715,9 +715,9 @@ async def _person_reads(session: AsyncSession, user: User, permission: str | Per
     """Whether the person an agent acts for holds read *permission* too; True for any other caller or permission.
 
     An agent never reads more than its person (``acting_principal.read_binding``):
-    a permission to view something counts for the agent only while its person
-    holds it in the project as well. Other permissions are writes, which
-    ``acting_principal.require`` checks for the person on every write path.
+    a ``READ`` permission counts for the agent only while its person holds it in the project as well. Writes,
+    and reads gated on a write permission, check the person on their own paths (``acting_principal.require``,
+    ``agent_read_guard``).
     """
     if not _is_read(permission):
         return True

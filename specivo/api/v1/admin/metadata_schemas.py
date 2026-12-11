@@ -22,14 +22,12 @@ from specivo.schemas.metadata_schema import (
     MetadataSchemaUpdate,
     MetadataSchemaUsageOut,
 )
-from specivo.services import agent_write_guard
+from specivo.services import agent_read_guard, agent_write_guard
 from specivo.services.metadata_schema_service import MetadataSchemaService
 from specivo.services.permission_service import Permission
-from specivo.services.project_service import ProjectService
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 router = APIRouter(tags=["admin"])
-_project_service = ProjectService()
 _schema_service = MetadataSchemaService()
 _audit = SecurityAuditService()
 
@@ -44,8 +42,8 @@ async def _require_project_manage(
     Mirrors the helper in admin/metadata_presets.py so project managers can
     administer metadata schemas without needing the global is_admin flag.
     """
-    # A project the caller cannot reach is "not found", like a missing key.
-    return await _project_service.get_permitted_by_key(db, project_key.upper(), user, Permission.MANAGE_PROJECT)
+    # A project the caller cannot reach is "not found", like a missing key; an agent's person needs it too.
+    return await agent_read_guard.managed_project(db, project_key, user, Permission.MANAGE_PROJECT)
 
 
 async def _require_project_write(project_key: str, user: User, db: AsyncSession) -> Project:

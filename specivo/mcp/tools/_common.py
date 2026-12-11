@@ -21,6 +21,7 @@ from specivo.models.agent_session import AgentSession
 from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
+from specivo.services import agent_read_guard
 from specivo.services.entity_link_refs import RefError
 from specivo.services.entity_link_service import EntityLinkService
 from specivo.services.entity_link_types import MEETING, meeting_ref, parse_item_ref
@@ -198,6 +199,16 @@ async def _require_permission(
         raise NotFoundError("Project not found") from None
     if not await check_permission(user, project_id, permission, session):
         raise PermissionDeniedError(f"Permission '{permission}' denied for this project")
+
+
+async def _require_read_permission(session: AsyncSession, user: User, project_id: int, permission: Permission) -> None:
+    """:func:`_require_permission` for a read gated on a write *permission*: an agent's person needs it too.
+
+    ``agent_read_guard.require``: the person's refusal is audited and answers
+    "may not see this".
+    """
+    await _require_permission(session, user, project_id, permission)
+    await agent_read_guard.require(session, user, permission, project_id)
 
 
 def _extract_section(text: str, search: str) -> str | None:

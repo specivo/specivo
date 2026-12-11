@@ -295,6 +295,14 @@ add comments, update status, log time or AI usage, edit wiki). The split matters
   refusal is still recorded in the [security audit log](../install/audit-log.md) as a refusal on
   behalf of the person, so administrators can see what the agent tried. An agent whose person is
   deactivated reaches nothing.
+- **Settings an agent reads for a person** follow the person too. A project's outgoing webhooks,
+  repository integrations, agent sessions, search and link graph status, concept extraction and
+  metadata schemas need **Manage project**, and the wiki trash needs **Delete wiki pages**: an agent
+  reads them only while its person holds that permission in the project as well. Otherwise it gets
+  the same "permission denied" answer (403) the person would, recorded in the audit log as a refusal
+  on behalf of the person. Where these permissions only add detail, the agent sees what its person
+  would: no API clients in the session list, no computed metadata on the project, and no reason
+  for a skipped recurring occurrence without **Manage recurring tasks**.
 
 This is why a [dedicated service account with the right role](api-keys.md) is the safe way to scope
 an agent: give it read-only roles where it should only look, write roles only where it should act.

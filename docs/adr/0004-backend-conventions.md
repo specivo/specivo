@@ -54,6 +54,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-10 — recorded that gaps in the numbers of restricted meetings are an accepted leak (§6).
 **Revised:** 2026-12-11 — recorded that a key cannot grant rights to the other agents of its person or to administrator agents, cannot open access to everyone, and mints only keys bounded by itself (§7).
 **Revised:** 2026-12-11 — recorded that project reach binds an agent to its person: a project the person cannot reach is a 404 for the agent, audited as `on_behalf_of_refused` (§3, §4).
+**Revised:** 2026-12-11 — recorded the permission kinds (read, write, write gating reads) and that reads gated on a write permission bind an agent to its person (§3).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -220,6 +221,19 @@ the agent reaches but its person does not answers like a missing one: 404 on eve
 left out of the project list. The refusal is still audited as `on_behalf_of_refused` (reason
 `on_behalf_of_not_permitted`, or `on_behalf_of_inactive`; the project, no permission), so administrators can
 investigate it as they can the guard's 403.
+
+**Permission kinds.** Whether a permission binds an agent on every check is not read from its name: every
+`Permission` is classified by hand in `specivo.services.permission_kinds` as `READ` (it lets its holder see
+something), `WRITE` (it lets its holder change something) or `WRITE_GATING_READS` (a write permission some reads are
+gated on too), and a unit test fails for a permission without a kind. `check_permission` and `projects_granting` grant
+a `READ` permission to an agent only while its person holds it too. Writes check the person on every write path
+(`acting_principal.require`, `agent_write_guard`). A read gated on a `WRITE_GATING_READS` permission (`manage_project`:
+a project's webhooks, repository integrations, agent sessions, API client windows, computed metadata, search, link
+graph and concept extraction status, metadata schemas and presets; `delete_wiki_pages`: the wiki trash;
+`manage_recurring_tasks`: why an occurrence was skipped; `manage_glossary`: a term's match count) checks the person through `specivo.services.agent_read_guard`: the agent gets the 403 a person without the
+permission gets, code `on_behalf_of_not_permitted`, audited as `on_behalf_of_refused` naming the permission, and a
+list that only shows more to holders is narrowed without an audit row. The read guard refuses a `WRITE` permission
+outright, so gating a new read on a write permission starts with reclassifying it.
 
 ### 4. SQLAlchemy Model Conventions
 

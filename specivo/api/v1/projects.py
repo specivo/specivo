@@ -30,7 +30,7 @@ from specivo.schemas.project import (
     ProjectOut,
     ProjectUpdate,
 )
-from specivo.services import agent_write_guard
+from specivo.services import agent_read_guard, agent_write_guard
 from specivo.services.branch_name import BranchNameSettings
 from specivo.services.computed_metadata_service import computed_values
 from specivo.services.concept_extraction import confidence_threshold, extraction_enabled, run_limit
@@ -95,8 +95,8 @@ async def _reachable(key: str, user: User, db: AsyncSession) -> Project:
 
 
 async def _can_manage(project, user: User, db: AsyncSession) -> bool:
-    """Non-raising variant of :func:`_require_manage`, for response shaping."""
-    return await check_permission(user, project.id, Permission.MANAGE_PROJECT, db)
+    """Non-raising variant of :func:`_require_manage`, for response shaping: an agent's person must manage it too."""
+    return await agent_read_guard.holds(db, user, Permission.MANAGE_PROJECT, project.id)
 
 
 async def _disclosed_computed_metadata(project, user: User, db: AsyncSession) -> dict | None:

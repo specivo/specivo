@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.mcp.client_context import agent_session_id_var, record_working_issue
-from specivo.mcp.tools._common import _get_project, _issue_svc, _log_tool, _require_permission
+from specivo.mcp.tools._common import _get_project, _issue_svc, _log_tool, _require_read_permission
 from specivo.mcp.untrusted import one_line
 from specivo.models.agent_session import AgentSession
 from specivo.models.agent_work_session import (
@@ -215,10 +215,11 @@ async def _list(
 ) -> str:
     """The agent sessions of an issue (its Agents tab) or of a project (its session list), for managers.
 
-    Needs ``manage_project`` in the project: a permission error otherwise,
-    and "not found" for an issue the caller cannot see or a project they
-    cannot reach (ADR-0004). Not audited: it reads what the web list and the
-    Agents tab show.
+    Needs ``manage_project`` in the project, and an agent's person too
+    (``agent_read_guard``): a permission error otherwise, and "not found" for
+    an issue the caller cannot see or a project they cannot reach (ADR-0004).
+    Not audited, but for an agent's person refused: it reads what the web
+    list and the Agents tab show.
     """
     if not 1 <= limit <= LIST_LIMIT_MAX:
         raise ValidationError(f"limit must be between 1 and {LIST_LIMIT_MAX}")
@@ -231,7 +232,7 @@ async def _list(
         if issue.project_key is None:
             raise NotFoundError(f"Issue {issue_ref} not found")
         project = await _get_project(session, user, issue.project_key)
-        await _require_permission(session, user, project.id, Permission.MANAGE_PROJECT)
+        await _require_read_permission(session, user, project.id, Permission.MANAGE_PROJECT)
         with_cost = await check_permission(user, project.id, Permission.VIEW_AI_USAGE, session)
         page = await AgentTimelineService().page(
             session, user, project, issue, offset=offset, limit=limit, with_cost=with_cost
@@ -241,7 +242,7 @@ async def _list(
     if not project_key:
         raise ValidationError("op='list' needs issue_ref (an issue's sessions) or project_key (a project's)")
     project = await _get_project(session, user, project_key)
-    await _require_permission(session, user, project.id, Permission.MANAGE_PROJECT)
+    await _require_read_permission(session, user, project.id, Permission.MANAGE_PROJECT)
     tree_page = await reads.list_for_project(session, project, user, offset=offset, limit=limit)
     parent_ids = {m.row.parent_id for t in tree_page.trees for m in t.members if m.row.parent_id is not None}
     shown = await reads.visible_row_ids(session, project, user, parent_ids)

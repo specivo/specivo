@@ -8,8 +8,9 @@ graph rebuild need ``manage_project``. When the person the agent works for
 lacks it they are refused with 403 ``on_behalf_of_not_permitted`` (audited,
 nothing stored, nothing queued), though the agent itself holds it; a person
 who cannot reach the project at all makes it an audited 404 for the agent. An agent
-for a member and an autonomous agent work as before; reads stay the agent's
-own right; people signed in keep their own rules. None of these writes has
+for a member and an autonomous agent work as before; the reads of these
+admin pages follow the person too (``agent_read_guard``); people signed in
+keep their own rules. None of these writes has
 an MCP tool.
 """
 
@@ -376,8 +377,8 @@ async def test_search_concept_and_link_writes_work_for_an_agent_of_a_member_and_
 # ---------------------------------------------------------------------------
 
 
-async def test_reads_stay_the_agents_own_right(client: AsyncClient, db_session: AsyncSession, admin: Admin) -> None:
-    """``dana`` may not manage ``home``; her agent, which may, still reads the admin pages."""
+async def test_reads_follow_the_person_too(client: AsyncClient, db_session: AsyncSession, admin: Admin) -> None:
+    """``dana`` may not manage ``home``; her agent, which may, reads none of the admin pages (403, audited)."""
     a, w = admin, admin.w
     home = w.home.key
     for url in (
@@ -389,9 +390,11 @@ async def test_reads_stay_the_agents_own_right(client: AsyncClient, db_session: 
         f"/projects/{home}/concept-extraction/",
         f"/projects/{home}/links/stats/",
     ):
-        resp = await send(client, w, "for_dana", "GET", url)
+        refused(await send(client, w, "for_dana", "GET", url), _HOOK_URL)
+        resp = await send(client, w, "for_alex", "GET", url)
         assert resp.status_code == 200, (url, resp.text)
-    assert await refusals(db_session, w.user("for_dana")) == []
+    rows = await refusals(db_session, w.user("for_dana"))
+    assert rows and {(r.project_id, r.permission) for r in rows} == {(w.home.id, "manage_project")}
 
 
 async def test_an_administrator_agent_is_held_to_its_person(
