@@ -4,7 +4,10 @@ Reads: every stored edge has an ``id`` and ``provenance`` (origin, who, the
 agent, for whom, the confirmation), edges read live have ``provenance: null``,
 and a reader who may not be shown people gets no names.
 
-Review: a person signed in confirms (``confirmed``); a key confirms only when
+Review: a person in a browser session confirms (``confirmed``); a login token
+sent as ``Authorization: Bearer`` is no browser: it needs the agent setting like
+a key and records the channel as unknown, and it cannot switch that setting on;
+a key confirms only when
 the project allows it (``agent_confirmed``, also on behalf of a person); an
 explicit link is 422 ``not_confirmable``; an edge the caller may not see is
 404 exactly like a missing one; a member without the permission is 403, and so
@@ -42,6 +45,7 @@ from tests.integration.link_review_helpers import (
     stored,
     use_browser,
     use_key,
+    use_login_token,
 )
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -366,6 +370,43 @@ async def test_the_agent_setting_is_switched_on_by_a_person_only(client, db_sess
     await use_key(client, db, cast.alex)
     resp = await client.patch(f"/api/v1/projects/{world.home.key}/", json={"ai_agent_confirm": False})
     assert resp.status_code == 200 and resp.json()["ai_agent_confirm"] is False
+
+
+async def test_a_login_token_is_not_a_browser_for_confirming(client, db_session, cast):
+    db, world = db_session, cast.world
+    root = await issue(db, world, world.home, "Root")
+    row = await mention(db, root, "Ledger")
+    await use_login_token(client, cast.alex)
+
+    resp = await _review(client, "confirm", f"mention:{row.id}")
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == "agent_confirm_not_allowed"
+    assert (await stored(db, ConceptMention, row.id)).confirmed_at is None
+
+    await allow_agents(db, world.home)
+    resp = await _review(client, "confirm", f"mention:{row.id}")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["provenance"]["confirmation"] == "confirmed_channel_unknown"
+    saved = await stored(db, ConceptMention, row.id)
+    assert saved.confirmed_by_id == cast.alex.id
+    assert saved.confirmed_via_api_key_id is None and saved.confirmed_channel_unknown is True
+
+    # The browser session makes it the person's own confirmation.
+    await use_browser(client, cast.alex)
+    resp = await _review(client, "confirm", f"mention:{row.id}")
+    assert resp.status_code == 200 and resp.json()["changed"] is True
+    assert resp.json()["provenance"]["confirmation"] == "confirmed"
+
+
+async def test_a_login_token_cannot_switch_the_agent_setting_on(client, db_session, cast):
+    db, world = db_session, cast.world
+    await add_permissions(db, cast.alex, world.home, ["manage_project"])
+    await use_login_token(client, cast.alex)
+    resp = await client.patch(f"/api/v1/projects/{world.home.key}/", json={"ai_agent_confirm": True})
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == "api_key_not_allowed"
+    await db.refresh(world.home)
+    assert not (world.home.settings or {}).get("ai_agent_confirm")
 
 
 async def test_malformed_edges_are_refused(client, db_session, cast):

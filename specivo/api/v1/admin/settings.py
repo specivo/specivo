@@ -115,7 +115,8 @@ async def update_anonymous_access(
     ``confirmation_required``; if the opted-in projects changed since, it is
     409 ``confirmation_stale`` with the current list. An empty list confirms
     that nothing is opted in. Turning it off needs no confirmation. Every
-    change is written to the security audit log.
+    change is written to the security audit log. Turning it on needs a
+    session: an API key gets 403 ``api_key_not_allowed``.
     """
     await set_anonymous_access_enabled(
         db, data.enabled, current_user, confirmed_projects=data.confirmed_projects, request=request

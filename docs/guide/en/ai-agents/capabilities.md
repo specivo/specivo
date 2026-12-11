@@ -128,6 +128,10 @@ that does not exist; an explicit link answers 422 `not_confirmable`. Through an 
 and rejecting are refused with 403 `agent_confirm_not_allowed` unless every project the link touches
 allows it (`ai_agent_confirm`, **Let agents confirm links** in the project settings, which only a
 person signed in can switch on); a link an agent confirms is `agent_confirmed`, never `confirmed`.
+A login token sent as `Authorization: Bearer` (from `POST /api/v1/auth/login/`) counts like a key
+here: anything holding it can send it, so it needs the same setting, cannot switch the setting on,
+and a link confirmed with it is `confirmed_channel_unknown`. Only a person in the browser confirms a
+link as `confirmed`.
 An agent working for a person may only do what that person could.
 
 **Compact output.** `format="compact"` saves tokens. It starts with a header such as

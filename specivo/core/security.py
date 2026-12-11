@@ -547,7 +547,8 @@ async def authenticate_request(
     3. Neither → 401 Unauthorized
 
     Returns the authenticated ``User`` model instance; a session or login
-    token also marks it signed in for the request (``acting_principal.sign_in``).
+    token also marks it signed in for the request (``acting_principal.sign_in``,
+    a token as such: it is not a browser).
     Raises ``AppError(401)`` on any auth failure.
     """
     from specivo.services import acting_principal
@@ -651,7 +652,7 @@ async def authenticate_request(
 
     if enforce_password_change:
         _enforce_password_change(user, request)
-    return acting_principal.sign_in(user)
+    return acting_principal.sign_in(user, by_token=not from_cookie)
 
 
 # ---------------------------------------------------------------------------

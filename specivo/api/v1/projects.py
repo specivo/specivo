@@ -435,11 +435,11 @@ async def _principal_label(db: AsyncSession, principal: Principal) -> str:
 
 
 async def _refuse_key_granting_self(db: AsyncSession, request: Request, caller: User, principal: Principal) -> None:
-    """A key may not give its own account roles here, directly or through a group (``key_self_grant``)."""
+    """A key may not give its own account (or its person's or an admin agent) roles here (``key_self_grant``)."""
     await refuse_key_granting_self(
         db,
         api_key_id=getattr(request.state, "api_key_id", None),
-        caller_id=caller.id,
+        caller=caller,
         user_id=principal.user_id,
         group_id=principal.group_id,
     )

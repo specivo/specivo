@@ -152,6 +152,26 @@ async def test_reject_withdraw_delete_and_refusals(b: Billing, keys: dict[str, s
     assert "nothing to reimburse" in (await _refused(keys, "bob", "create", month="2026-03")).lower()
 
 
+async def test_an_admin_agent_cannot_decide_its_persons_claim(
+    db_session: AsyncSession, b: Billing, keys: dict[str, str]
+) -> None:
+    from tests.factories.user import ServiceAccountFactory
+
+    b.w.alice.is_admin = True
+    agent = ServiceAccountFactory.build(login="rcm_agent", status="active", is_admin=True, works_for_id=b.w.alice.id)
+    db_session.add(agent)
+    await db_session.flush()
+    _, keys["agent"] = await ApiKeyService().create_key(db_session, user_id=agent.id, name="rcm-agent")
+    await db_session.commit()
+
+    cid = _id(await _call(keys, "alice", "create", month="2026-03"))
+    await _call(keys, "alice", "submit", claim_id=cid)
+    assert "person it works for" in await _refused(keys, "agent", "approve", claim_id=cid)
+    assert "person it works for" in await _refused(keys, "agent", "reject", claim_id=cid, reason="No")
+    assert "Approved" in await _call(keys, "admin", "approve", claim_id=cid)
+    assert "person it works for" in await _refused(keys, "agent", "paid", claim_id=cid)
+
+
 async def test_hints_and_the_setup_guide() -> None:
     hints = TOOL_ANNOTATIONS["specivo_ai_reimbursement_claims"]
     assert hints.read_only_hint is False and hints.destructive_hint is True and hints.idempotent_hint is False

@@ -30,7 +30,10 @@ refuses the work while the account works for somebody else.
 
 A person is never assumed: a write counts as the person's own only when
 :func:`sign_in` marked that person for the request (``authenticate_request``
-does, for a browser session or a login token). Code outside a request (a
+does, for a browser session or a login token). A login token is not a
+browser, though: where only a person at the browser may act (link
+confirmation as a person, the agent confirmation setting), a token counts
+like a key (:func:`in_browser`, :func:`through_key_or_token`). Code outside a request (a
 Celery task, a command, startup code) that sets neither a principal nor a
 signed-in person gets origin ``unknown``
 (:func:`specivo.services.provenance.stamp`).
@@ -76,7 +79,10 @@ any other person every admin shortcut is off (``api_key_scope.acts_as_admin``,
 ``is_global_admin``, ``admin_reaches``): the agent acts with its own roles,
 and the administrators-only API refuses it with 403
 ``on_behalf_of_not_permitted``, audited (:func:`refuse_held_back_admin`). An
-autonomous administrator agent keeps its rights. Code that judges stored
+autonomous administrator agent keeps its rights. As defence in depth, a
+service account working for a person that is signed in with no principal (no
+path gives one a session today) has its admin rights held back too, without
+reading the person (:func:`admin_held_back`). Code that judges stored
 accounts rather than the caller (notification recipients) uses the same rule:
 :func:`account_holds_admin` for one account, :func:`account_holds_admin_clause`
 in SQL for a set.
@@ -142,9 +148,11 @@ class ActingPrincipal:
 _current: ContextVar[ActingPrincipal | None] = ContextVar("specivo_acting_principal", default=None)
 #: The person signed in for this request (browser session or login token), set by :func:`sign_in`.
 _signed_in: ContextVar[int | None] = ContextVar("specivo_signed_in_user", default=None)
+#: Whether that person signed in with a login token (``Authorization: Bearer``) rather than a browser cookie.
+_by_token: ContextVar[bool] = ContextVar("specivo_signed_in_by_token", default=False)
 
 #: What :func:`start_context` returns and :func:`end_context` restores.
-ContextTokens = tuple[Token[ActingPrincipal | None], Token[int | None]]
+ContextTokens = tuple[Token[ActingPrincipal | None], Token[int | None], Token[bool]]
 
 
 def current() -> ActingPrincipal | None:
@@ -152,14 +160,22 @@ def current() -> ActingPrincipal | None:
     return _current.get()
 
 
-def sign_in[U: User](user: U) -> U:
+def sign_in[U: User](user: U, *, by_token: bool = False) -> U:
     """Mark *user* as the person signed in for this request (dropped with :func:`end_context`); return it.
 
-    Called by ``authenticate_request`` for a browser session or a login
-    token, never for an API key. Only with this mark does a write without a
-    principal count as the person's own act.
+    Called by ``authenticate_request`` for a browser session or, with
+    *by_token*, a login token sent as ``Authorization: Bearer``, never for an
+    API key. Only with this mark does a write without a principal count as the
+    person's own act.
+
+    A login token is the person's identity, but not proof that the person is
+    at a browser: anything that holds the token (a script, an agent given it)
+    sends it. So where a person must act in the browser (confirming links as
+    a person, letting agents confirm them) a token counts like a key
+    (:func:`in_browser`, :func:`through_key_or_token`).
     """
     _signed_in.set(user.id)
+    _by_token.set(by_token)
     return user
 
 
@@ -168,13 +184,34 @@ def is_signed_in(user_id: int) -> bool:
     return _current.get() is None and _signed_in.get() == user_id
 
 
+def in_browser(user_id: int) -> bool:
+    """Whether *user_id* is signed in with a browser session (:func:`is_signed_in`, not with a login token)."""
+    return is_signed_in(user_id) and not _by_token.get()
+
+
+def through_key(user_id: int) -> bool:
+    """Whether *user_id* acts through an API key in this call (a person's own key or an agent's)."""
+    principal = principal_for(user_id)
+    return principal is not None and principal.api_key_id is not None
+
+
+def through_key_or_token(user_id: int) -> bool:
+    """Whether *user_id* acts through an API key or a login token: anything but a browser session.
+
+    Code with no request (no principal, nobody signed in) is neither.
+    """
+    return through_key(user_id) or (is_signed_in(user_id) and _by_token.get())
+
+
 @contextmanager
-def signed_in(user_id: int) -> Iterator[None]:
+def signed_in(user_id: int, *, by_token: bool = False) -> Iterator[None]:
     """Run a block as *user_id*'s signed-in session (tests, and code acting for a person outside a request)."""
     token = _signed_in.set(user_id)
+    channel = _by_token.set(by_token)
     try:
         yield
     finally:
+        _by_token.reset(channel)
         _signed_in.reset(token)
 
 
@@ -300,9 +337,29 @@ def admin_held_back(user: User) -> ActingPrincipal | None:
     if not user.is_admin:
         return None
     principal = principal_for(user.id)
-    if principal is None or not principal.acts_for_someone_else or principal.person_is_admin:
+    if principal is None:
+        return _signed_in_agent(user)
+    if not principal.acts_for_someone_else or principal.person_is_admin:
         return None
     return principal
+
+
+def _signed_in_agent(user: User) -> ActingPrincipal | None:
+    """Defence in depth: a service account working for a person, signed in with no principal, is held back.
+
+    No path gives a service account a session today (password, reset, SSO
+    and email change all refuse it). Should one appear, the agent would act
+    with no principal, and so with its raw admin flag. Its person is not read
+    here (this check is synchronous), so it fails closed: the agent's admin
+    rights are held back as if its person were not an administrator. Only the
+    signed-in account itself is concerned; a check of another stored account
+    keeps its own rules (:func:`account_holds_admin`).
+    """
+    if not user.is_service_account or user.works_for_id is None:
+        return None
+    if _current.get() is not None or _signed_in.get() != user.id:
+        return None
+    return saved_principal(user, user.works_for_id)
 
 
 async def account_holds_admin(session: AsyncSession, user: User) -> bool:
@@ -394,12 +451,13 @@ async def audit_held_back_admin(session: AsyncSession, user: User) -> None:
 
 def start_context() -> ContextTokens:
     """Start a call with no principal and nobody signed in; pass the tokens to :func:`end_context`."""
-    return _current.set(None), _signed_in.set(None)
+    return _current.set(None), _signed_in.set(None), _by_token.set(False)
 
 
 def end_context(tokens: ContextTokens) -> None:
     """Restore the principal and signed-in person that were current before :func:`start_context`."""
-    principal_token, signed_in_token = tokens
+    principal_token, signed_in_token, by_token_token = tokens
+    _by_token.reset(by_token_token)
     _signed_in.reset(signed_in_token)
     _current.reset(principal_token)
 
@@ -422,6 +480,21 @@ def for_user(user_id: int) -> AbstractContextManager[ActingPrincipal | None]:
 def autonomous() -> AbstractContextManager[ActingPrincipal | None]:
     """A task nobody started (a sweep, the scheduler): its writes are autonomous."""
     return bound(ActingPrincipal(actor_id=None, autonomous=True))
+
+
+def people_acted_for(actor: User) -> set[int]:
+    """The people *actor* acts for in this call: what it may not decide for them as if they decided it.
+
+    The person of the current key principal (an agent working for a person)
+    and, for a service account, the person it works for now, also with no
+    principal. Empty for a person or an autonomous agent. An administrator
+    agent may not, for example, decide its own person's reimbursement claim.
+    """
+    people = {actor.works_for_id} if actor.is_service_account and actor.works_for_id is not None else set()
+    person = person_acted_for(actor.id)
+    if person is not None:
+        people.add(person)
+    return people
 
 
 def account_person_id(user: User) -> int | None:

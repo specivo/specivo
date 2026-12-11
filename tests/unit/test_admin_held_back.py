@@ -85,3 +85,24 @@ def test_the_project_limit_still_applies_to_a_kept_admin() -> None:
         assert acts_as_admin(agent)
         assert not is_global_admin(agent)
         assert admin_reaches(agent, 3) and not admin_reaches(agent, 4)
+
+
+def test_an_admin_agent_signed_in_with_no_principal_fails_closed() -> None:
+    """Defence in depth: should a service account ever get a session, its person is not assumed an admin."""
+    agent = _agent()
+    with acting_principal.signed_in(agent.id):
+        held = acting_principal.admin_held_back(agent)
+        assert held is not None and held.on_behalf_of_id == PERSON
+        assert _rights(agent) == (False, False, False)
+    # An autonomous admin agent keeps them, signed in or not.
+    autonomous = _agent(works_for=None)
+    with acting_principal.signed_in(autonomous.id):
+        assert _rights(autonomous) == (True, True, True)
+
+
+def test_a_stored_admin_agent_checked_by_somebody_else_keeps_its_own_rules() -> None:
+    """Only the signed-in account itself is concerned; another account's check is unchanged."""
+    agent = _agent()
+    assert _rights(agent) == (True, True, True)
+    with acting_principal.signed_in(PERSON):
+        assert _rights(agent) == (True, True, True)

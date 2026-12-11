@@ -179,9 +179,44 @@ class TestStamp:
         assert browser.confirmed_channel_unknown is False
         # Neither signed in nor through a key: who is known, the channel is not.
         assert confirmation_stamp(_user(7)).confirmed_channel_unknown is True
+        # A login token is the person, but not a browser: the channel is not known either.
+        with acting_principal.signed_in(7, by_token=True):
+            token = confirmation_stamp(_user(7))
+            assert stamp(_user(7)) == Stamp(origin="person", created_by_id=7)
+        assert (token.confirmed_by_id, token.confirmed_via_api_key_id, token.confirmed_channel_unknown) == (
+            7,
+            None,
+            True,
+        )
         with acting_principal.bound(acting_principal.resolve(_user(8, service=True, works_for=3), _key(80))):
             agent = confirmation_stamp(_user(8))
         assert (agent.confirmed_by_id, agent.confirmed_via_api_key_id, agent.confirmed_on_behalf_of_id) == (8, 80, 3)
+
+
+class TestChannels:
+    def test_a_browser_session_a_login_token_and_a_key(self) -> None:
+        with acting_principal.signed_in(7):
+            assert acting_principal.in_browser(7)
+            assert not acting_principal.through_key_or_token(7)
+        with acting_principal.signed_in(7, by_token=True):
+            assert acting_principal.is_signed_in(7)
+            assert not acting_principal.in_browser(7)
+            assert acting_principal.through_key_or_token(7)
+            assert not acting_principal.through_key_or_token(4)
+        with acting_principal.bound(acting_principal.resolve(_user(7), _key(70))):
+            assert acting_principal.through_key(7) and acting_principal.through_key_or_token(7)
+            assert not acting_principal.in_browser(7)
+        # Code with no request is neither.
+        assert not acting_principal.through_key_or_token(7)
+        assert not acting_principal.in_browser(7)
+
+    def test_the_token_mark_is_dropped_with_its_context(self) -> None:
+        token = acting_principal.start_context()
+        acting_principal.sign_in(_user(7), by_token=True)
+        assert acting_principal.through_key_or_token(7)
+        acting_principal.end_context(token)
+        assert not acting_principal.through_key_or_token(7)
+        assert not acting_principal.is_signed_in(7)
 
 
 class TestConfirmation:

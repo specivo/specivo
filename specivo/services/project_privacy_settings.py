@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from specivo.services import acting_principal
 from specivo.services.entity_link_people import people_edge_values
+from specivo.services.key_access_widening import refuse_key_widening_access
 from specivo.services.provenance import agent_confirm_allowed, refuse_key_enabling_agent_confirm
 
 if TYPE_CHECKING:
@@ -37,9 +38,10 @@ if TYPE_CHECKING:
 
 
 def refuse_key_privilege_settings(actor: User | None, project: Project, data: ProjectUpdate) -> None:
-    """Refuse an API key switching on agents confirming links, or widening the people edges (403)."""
+    """Refuse an API key letting agents confirm links, widening the people edges or making the project public."""
     refuse_key_enabling_agent_confirm(actor, enabling=data.ai_agent_confirm is True)
     refuse_key_widening_people_edges(actor, project.settings, data.graph_people_edges)
+    refuse_key_widening_access(actor, widening=data.is_public is True and not project.is_public)
 
 
 async def apply_audited_settings(

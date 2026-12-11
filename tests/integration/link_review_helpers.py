@@ -127,17 +127,41 @@ async def stored(db: AsyncSession, model: type, row_id: int):
     return (await db.execute(stmt)).scalar_one()
 
 
+def _forget_credentials(client: AsyncClient) -> None:
+    client.cookies.clear()
+    client.headers.pop("Authorization", None)
+    client.headers.pop("x-csrf-token", None)
+
+
 async def use_key(client: AsyncClient, db: AsyncSession, user: User, scopes: dict | None = None) -> int:
     key, raw = await ApiKeyService().create_key(db, user_id=user.id, name=f"{user.login}-key", scopes=scopes)
     await db.commit()
-    client.cookies.clear()
+    _forget_credentials(client)
     client.headers["Authorization"] = f"Bearer {raw}"
     return key.id
 
 
-async def use_browser(client: AsyncClient, user: User) -> None:
-    """Sign in as a person: a login token, which counts as a signed-in session (never as an API key)."""
-    client.cookies.clear()
+async def _login_token(client: AsyncClient, user: User) -> str:
+    _forget_credentials(client)
     resp = await client.post("/api/v1/auth/login/", json={"login": user.login, "password": TEST_PASSWORD})
     assert resp.status_code == 200, resp.text
-    client.headers["Authorization"] = f"Bearer {resp.json()['access_token']}"
+    return resp.json()["access_token"]
+
+
+async def use_login_token(client: AsyncClient, user: User) -> None:
+    """Sign in as a person with a login token sent as ``Authorization: Bearer``: the person, but not a browser."""
+    client.headers["Authorization"] = f"Bearer {await _login_token(client, user)}"
+
+
+async def use_browser(client: AsyncClient, user: User) -> None:
+    """Sign in as a person in a browser: the session cookie, with the CSRF token a browser page sends."""
+    client.cookies.set("access_token", await _login_token(client, user))
+    resp = await client.get("/api/v1/auth/sessions/")
+    assert resp.status_code == 200, resp.text
+    csrf = next(
+        value.split("=", 1)[1].split(";")[0].strip()
+        for key, value in resp.headers.multi_items()
+        if key.lower() == "set-cookie" and value.startswith("csrf_token=")
+    )
+    client.cookies.set("csrf_token", csrf)
+    client.headers["x-csrf-token"] = csrf

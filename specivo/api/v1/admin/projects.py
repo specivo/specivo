@@ -144,7 +144,8 @@ async def update_anonymous_permissions(
 
     Only public projects accept a non-empty list. Every change is written to
     the security audit log. The value has no effect while the instance-wide
-    anonymous access switch is off.
+    anonymous access switch is off. Adding a permission needs a session: an
+    API key gets 403 ``api_key_not_allowed`` (removing works with a key).
     """
     project = await _service.get_by_key(db, key.upper())
     await set_anonymous_permissions(db, project, data.anonymous_permissions, admin, request=request)

@@ -1,9 +1,11 @@
-"""An API key cannot change who an agent works for, nor grant rights to its own account.
+"""An API key cannot change who an agent works for, nor grant rights to its own account or its siblings.
 
 World: ``boss``, an administrator person; ``agent_a`` and ``agent_b``,
 administrator service accounts that work for ``boss``, each with a key;
-``boss`` has a key too; ``pat``, a plain person. A project with a ``Manager``
-role, the group ``crew`` that holds ``agent_a`` and the empty group ``spare``.
+``boss`` has a key too; ``pat``, a plain person; ``helper``, a plain service
+account working for ``pat``; ``root``, an autonomous administrator service
+account. A project with a ``Manager`` role, the group ``crew`` that holds
+``agent_a`` and the empty group ``spare``.
 
 An administrator agent holds its admin rights only while its person is an
 administrator. So with a key, whoever it belongs to:
@@ -13,7 +15,13 @@ administrator. So with a key, whoever it belongs to:
   is audited (an ``api_request`` row with status 403);
 - putting its own account into a group, or giving its own account a project
   membership or new roles (directly or through a group it is in), is refused
-  the same way.
+  the same way;
+- so is the same for an agent of the same person (``agent_b`` for
+  ``agent_a``, either agent for ``boss``'s key) and for any administrator
+  agent (``root``), so two agents cannot grant each other rights that outlive
+  their person's demotion.
+
+Provisioning an agent of another person (``helper``) still works with a key.
 
 The same changes for other accounts, and taking access away, still work with
 a key, and ``boss`` signed in can make all of them.
@@ -82,6 +90,9 @@ async def world(db_session: AsyncSession) -> World:
             login=f"{low}_{name}", status="active", is_admin=True, works_for_id=boss.id
         )
         db.add(users[name])
+    users["helper"] = ServiceAccountFactory.build(login=f"{low}_helper", status="active", works_for_id=pat.id)
+    users["root"] = ServiceAccountFactory.build(login=f"{low}_root", status="active", is_admin=True)
+    db.add_all([users["helper"], users["root"]])
     await db.flush()
     keys = {}
     for name in ("boss", "agent_a", "agent_b"):
@@ -261,8 +272,11 @@ async def test_a_key_cannot_add_a_group_its_account_is_in(
     resp = await _as(client, w, "agent_a", "POST", f"/projects/{PREFIX}/members/", json=body)
     await _refused(db_session, w, resp, "agent_a", MEMBERS_ROUTE)
     assert await _member_roles(db_session, w, group_id=w.crew_id) == set()
-    # agent_b is not in the group: it may add it.
+    # agent_b is not in the group, but agent_a, an agent of the same person, is: refused too.
     resp = await _as(client, w, "agent_b", "POST", f"/projects/{PREFIX}/members/", json=body)
+    await _refused(db_session, w, resp, "agent_b", MEMBERS_ROUTE)
+    assert await _member_roles(db_session, w, group_id=w.crew_id) == set()
+    resp = await _as(client, w, "session", "POST", f"/projects/{PREFIX}/members/", json=body)
     assert resp.status_code == 201, resp.text
 
 
@@ -338,6 +352,69 @@ async def test_an_administrators_own_key_cannot_grant_its_own_account_rights(
 
 
 # ---------------------------------------------------------------------------
+# Agents of the same person, and administrator agents
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("who", "target"), [("agent_a", "agent_b"), ("boss", "agent_a"), ("agent_a", "root")])
+async def test_a_key_cannot_grant_a_sibling_or_an_admin_agent(
+    client: AsyncClient, db_session: AsyncSession, world: World, who: str, target: str
+) -> None:
+    w = world
+    resp = await _as(client, w, who, "POST", f"/admin/groups/{w.spare_id}/users/", json={"user_id": w.id(target)})
+    await _refused(db_session, w, resp, who, GROUP_USERS_ROUTE)
+    assert not await _in_group(db_session, w.spare_id, w.id(target))
+    body = {"user_id": w.id(target), "role_ids": [w.role_id]}
+    resp = await _as(client, w, who, "POST", f"/projects/{PREFIX}/members/", json=body)
+    await _refused(db_session, w, resp, who, MEMBERS_ROUTE)
+    assert await _member_roles(db_session, w, user_id=w.id(target)) == set()
+
+
+async def test_a_key_cannot_change_the_roles_of_a_siblings_membership(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    body = {"user_id": w.id("agent_b"), "role_ids": [w.role_id]}
+    resp = await _as(client, w, "session", "POST", f"/projects/{PREFIX}/members/", json=body)
+    assert resp.status_code == 201, resp.text
+    extra = await _reader_role(db_session, "Sibling extra")
+    url = f"/projects/{PREFIX}/members/user/{w.id('agent_b')}/"
+    resp = await _as(client, w, "agent_a", "PATCH", url, json={"role_ids": [w.role_id, extra]})
+    await _refused(db_session, w, resp, "agent_a", MEMBER_ROUTE)
+    assert await _member_roles(db_session, w, user_id=w.id("agent_b")) == {w.role_id}
+    # Taking it away stays key-accessible.
+    resp = await _as(client, w, "agent_a", "DELETE", url)
+    assert resp.status_code == 204, resp.text
+
+
+async def test_a_key_cannot_add_a_group_holding_an_agent_for_another_agent_to_join(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """The two-step route: agent_b adds a group to a project, agent_a then joins the group."""
+    w = world
+    body = {"group_id": w.spare_id, "role_ids": [w.role_id]}
+    resp = await _as(client, w, "agent_b", "POST", f"/projects/{PREFIX}/members/", json=body)
+    assert resp.status_code == 201, resp.text  # the group holds nobody protected yet
+    url = f"/admin/groups/{w.spare_id}/users/"
+    resp = await _as(client, w, "agent_b", "POST", url, json={"user_id": w.id("agent_a")})
+    await _refused(db_session, w, resp, "agent_b", GROUP_USERS_ROUTE)
+    assert not await _in_group(db_session, w.spare_id, w.id("agent_a"))
+
+
+async def test_a_key_still_provisions_an_agent_of_another_person(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    url = f"/admin/groups/{w.spare_id}/users/"
+    resp = await _as(client, w, "agent_a", "POST", url, json={"user_id": w.id("helper")})
+    assert resp.status_code == 201, resp.text
+    body = {"user_id": w.id("helper"), "role_ids": [w.role_id]}
+    resp = await _as(client, w, "agent_a", "POST", f"/projects/{PREFIX}/members/", json=body)
+    assert resp.status_code == 201, resp.text
+    assert await _member_roles(db_session, w, user_id=w.id("helper")) == {w.role_id}
+
+
+# ---------------------------------------------------------------------------
 # Roles the key's account holds
 # ---------------------------------------------------------------------------
 
@@ -389,10 +466,11 @@ async def test_a_key_cannot_widen_a_role_its_account_holds(
         json={"lock_version": lock, "name": f"{PREFIX} Renamed {held_by}"},
     )
     assert resp.status_code == 200, resp.text
-    # agent_b holds nothing of it; boss signed in may widen it too.
-    assert (
-        await _widen(client, db_session, w, "agent_b" if held_by == "user" else "session", role_id)
-    ).status_code == 200
+    # agent_b holds nothing of it, but its sibling agent_a does: refused; boss signed in may widen it.
+    resp = await _widen(client, db_session, w, "agent_b", role_id)
+    await _refused(db_session, w, resp, "agent_b", ROLE_ROUTE)
+    assert (await _stored_role(db_session, role_id)).permissions == ["view_issues"]
+    assert (await _widen(client, db_session, w, "session", role_id)).status_code == 200
 
 
 async def test_a_key_cannot_widen_the_non_member_role(

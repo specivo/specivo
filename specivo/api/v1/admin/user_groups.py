@@ -263,12 +263,13 @@ async def add_group_user(
 
     Adding a user who is already in the group is a no-op and still returns
     201 with the member's row; no audit event is written for the no-op,
-    because no access changed. An API key cannot put its own account into a
-    group (403 ``api_key_not_allowed``): the group's project roles would then
-    be its own (``key_self_grant``).
+    because no access changed. An API key cannot put its own account, an
+    agent of its person or an administrator agent into a group (403
+    ``api_key_not_allowed``): the group's project roles would then be theirs
+    (``key_self_grant``).
     """
     await refuse_key_granting_self(
-        db, api_key_id=getattr(request.state, "api_key_id", None), caller_id=admin.id, user_id=data.user_id
+        db, api_key_id=getattr(request.state, "api_key_id", None), caller=admin, user_id=data.user_id
     )
     added = await _service.add_user(db, group_id, data.user_id)
 

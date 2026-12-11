@@ -27,6 +27,21 @@ The **Projects** column of the key list shows what each key reaches: **All proje
     The full key value is shown only once, at creation. Specivo stores it hashed and cannot display
     it again. If you lose it, revoke the key and create a new one.
 
+### Creating keys with a key
+
+`POST /api/v1/my/api-keys/` also works with an API key, for the key's own account. The new key can
+never outlive or outreach the key that creates it:
+
+- **Expiry.** Leave `expires_at` out and the new key expires when the calling key does; a later
+  date answers `422` on `expires_at`.
+- **IP allowlist.** Leave `ip_allowlist` out (or empty) and the new key gets the calling key's
+  allowlist; an address or network outside it answers `422` on `ip_allowlist`.
+
+A service account cannot create keys for itself with a key (`403 api_key_not_allowed`): an
+administrator signed in creates them (**Admin > Users**, or `POST /api/v1/admin/users/{id}/api-keys/`).
+A key can switch keys of its account off (`PATCH /api/v1/my/api-keys/{id}/` with
+`"is_active": false`), but not back on: that needs you signed in (`403 api_key_not_allowed`).
+
 ## What a key can reach
 
 Any active key works over both the REST API and the MCP server; there is no separate MCP scope to
@@ -269,7 +284,11 @@ with the code `api_key_not_allowed`, whoever the key belongs to, so an agent can
 For the same reason a key cannot grant rights to its own account: it cannot put its account into a
 group, give its account a project membership or change the roles of one, directly or through a
 group it is in, or change the permissions or visibility of a role its account holds (the
-**Non member** role included). To give up roles, remove the membership instead. Each refusal is recorded in the [audit log](../install/audit-log.md#what-is-recorded) as
+**Non member** role included). To give up roles, remove the membership instead. The same goes for
+the other agents of the key's person (every service account that works for the same person; for a
+person's own key, that person's agents) and for every administrator agent, so two agents cannot
+grant each other rights that would outlive their person's demotion. A key can still give an agent
+of another person a group or a project membership, so provisioning agents keeps working. Each refusal is recorded in the [audit log](../install/audit-log.md#what-is-recorded) as
 an API request with status `403`.
 
 !!! tip "Match the role to the job"
@@ -310,12 +329,18 @@ signed in to Specivo, and a key gets `403` with the code `api_key_not_allowed`:
   `.../reactivate/`, and the **Reactivate** button when called with a key);
 - creating an API key for a user (`POST /api/v1/admin/users/{id}/api-keys/`);
 - changing who a service account works for (`PUT /api/v1/admin/users/{id}/works-for/`);
-- granting rights to the key's own account: adding it to a group
-  (`POST /api/v1/admin/groups/{id}/users/`), or adding or changing a project membership held by
-  the account or by a group it is in (`POST /api/v1/projects/{key}/members/`,
-  `PATCH /api/v1/projects/{key}/members/{type}/{id}/`), or changing the permissions or visibility
-  of a role the account holds (`PATCH /api/v1/admin/roles/{id}/`). The same changes for other
-  accounts and roles, renaming a role, and leaving a group or a project, still work with a key;
+- granting rights to the key's own account, to another agent of the same person or to an
+  administrator agent: adding it to a group (`POST /api/v1/admin/groups/{id}/users/`), or adding
+  or changing a project membership held by it or by a group it is in
+  (`POST /api/v1/projects/{key}/members/`, `PATCH /api/v1/projects/{key}/members/{type}/{id}/`),
+  or changing the permissions or visibility of a role it holds (`PATCH /api/v1/admin/roles/{id}/`).
+  The same changes for other accounts and roles, renaming a role, and leaving a group or a
+  project, still work with a key;
+- opening access to everyone: making a private project public (`PATCH /api/v1/projects/{key}/`
+  with `"is_public": true`), adding to what anonymous visitors may read in a project
+  (`PATCH /api/v1/admin/projects/{key}/anonymous-permissions/`) and turning anonymous access on
+  (`PATCH /api/v1/admin/settings/anonymous-access/`). Making a project private, removing anonymous
+  permissions and turning anonymous access off still work with a key;
 - changing single sign-on: creating, editing or deleting identity providers and their group
   mappings, and saving the authentication settings (see
   [Single sign-on](../install/single-sign-on/index.md#offboarding-people)).
