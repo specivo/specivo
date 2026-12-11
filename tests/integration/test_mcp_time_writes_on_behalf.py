@@ -73,11 +73,13 @@ async def test_logging_and_starting_a_timer_are_refused_when_the_person_may_not(
     db_session: AsyncSession, world: World, who: str
 ) -> None:
     w = world
+    # ``pat`` cannot reach the project: it is hidden from his agent like a missing one (audited).
+    out_of_reach = who == "for_pat"
     await _refused(
-        db_session, w, who, specivo_log_time,
+        db_session, w, who, specivo_log_time, hidden=who in HIDDEN_FROM or out_of_reach,
         project_key=w.project.key, hours=1.5, activity_id=w.activity_id, issue_ref=w.seed_key,
     )  # fmt: skip
-    timer_hidden = who in HIDDEN_FROM or who == "for_pat"
+    timer_hidden = who in HIDDEN_FROM or out_of_reach
     await _refused(db_session, w, who, specivo_timer, hidden=timer_hidden, op="start", issue_ref=w.seed_key)
     assert await entries_of(db_session, w.user(who)) == []
     assert await timer_of(db_session, w.user(who)) is None

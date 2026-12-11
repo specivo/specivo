@@ -32,7 +32,15 @@ from specivo.services import attachment_service
 from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
 from tests.fixtures.forge_hooks import make_integration
-from tests.integration.on_behalf_rest import denied_by_own_rules, hidden, refused, send, stopped
+from tests.integration.on_behalf_rest import (
+    OUT_OF_REACH,
+    denied_by_own_rules,
+    hidden,
+    refused,
+    refused_for,
+    send,
+    stopped,
+)
 from tests.integration.on_behalf_writes_world import (
     World,
     build_world,
@@ -377,12 +385,15 @@ async def test_tagging_an_issue_is_refused_when_the_person_may_not(
     if who == "for_omar":
         assert bulk_resp.status_code == 200 and bulk_resp.json()["issues"] == 0, bulk_resp.text
     else:
-        refused(bulk_resp)
+        refused_for(who, bulk_resp)  # ``priya`` cannot reach ``home``: hidden from her agent, audited
     assert await _tag_names(db_session, w.seed_id) == ["kept"]
     assert await db_session.scalar(select(func.count(Tag.id)).where(Tag.project_id == w.home.id)) == 1
     if refused_now:
         rows = await refusals(db_session, w.user(who))
         assert rows and rows[0].permission == "edit_issues"
+    if who in OUT_OF_REACH:
+        rows = await refusals(db_session, w.user(who))
+        assert {(r.project_id, r.permission) for r in rows} == {(w.home.id, None)}
 
 
 @pytest.mark.parametrize("who", ALLOWED)

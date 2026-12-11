@@ -2,9 +2,9 @@
 
 World: ``on_behalf_setup_world``, authenticated by API key as a real client
 is. The version, sprint, tag and metadata schema tools and ``specivo_tag`` on
-a wiki page give ``for_priya`` (person outside ``home``) and ``for_dana``
-(person who only reads) a tool error for every write, and nothing is
-stored, though the agents themselves hold the permissions. ``for_alex`` (for
+a wiki page give ``for_dana`` (person who only reads) the guard's tool error
+and ``for_priya`` (person outside ``home``) "not found" for every write, both
+audited, and nothing is stored, though the agents themselves hold the permissions. ``for_alex`` (for
 a member) and ``loner`` (autonomous) work as before.
 """
 
@@ -33,6 +33,7 @@ from specivo.mcp.register.sprints import (
 from specivo.mcp.register.tags import specivo_create_tag, specivo_delete_tag, specivo_tag, specivo_update_tag
 from specivo.mcp.register.versions import specivo_create_version, specivo_delete_version, specivo_update_version
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
+from tests.integration.on_behalf_rest import audited_permissions, refusal_text
 from tests.integration.on_behalf_setup_world import (
     ADMIN_ALLOWED,
     ADMIN_BARRED,
@@ -80,12 +81,12 @@ async def _refused(db: AsyncSession, s: Setup, who: str, tool: Tool, **kwargs: A
     w = s.w
     for row in (w.tracker, w.status, w.priority, *w.projects.values(), *w.users.values()):
         await db.refresh(row)  # the failed call rolled the shared session back
-    assert "may not make this change" in str(exc.value), str(exc.value)
+    assert refusal_text(who) in str(exc.value), str(exc.value)
 
 
 async def _refused_for(db: AsyncSession, s: Setup, who: str, permission: str) -> None:
     rows = await refusals(db, s.w.user(who))
-    assert rows and {r.permission for r in rows} == {permission}
+    assert rows and {r.permission for r in rows} == audited_permissions(who, permission)
 
 
 @pytest.mark.parametrize("who", BARRED)

@@ -149,6 +149,12 @@ is stored without it.
 Where the person may not log usage for others, the agent gets the same refusal for every other
 login it names in `on_behalf_of`, so it cannot tell which accounts exist.
 
+It also reaches only the projects the person can open. A private project the person is not a member
+of answers **not found** to the agent (404 over the REST API), for the project itself, its members,
+versions, sprints, tags, metadata schemas, saved filters and wiki and every change there, and it is left
+out of the agent's project list, even when the agent's own account is a member. The refusal is
+recorded in the [audit log](../install/audit-log.md#what-is-recorded) as `on_behalf_of_refused`.
+
 The other changes around an issue follow the rule the agent itself is held to, checked for the
 person as well, and the person must always be able to see the issue:
 
@@ -260,7 +266,8 @@ over (see [Recurring tasks](../projects/recurring-tasks.md#through-an-ai-agent))
 
 A service account that is an administrator keeps its administrator rights only while the person it
 works for is an administrator too. Working for anybody else, it acts with its own roles alone: it
-sees only the projects, issues and saved filters its roles show it. The administration API (roles,
+sees only the projects, issues and saved filters its roles show it (and of those, only what its person
+can open). The administration API (roles,
 workflows, groups, users, settings, anonymous access, search and link graph administration,
 creating, deleting or archiving a project), a project's concept extraction and the administrators'
 AI spend tools over MCP (other people's subscriptions, billing accounts and claims, company plans)

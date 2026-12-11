@@ -287,6 +287,14 @@ add comments, update status, log time or AI usage, edit wiki). The split matters
 - **Reads** return whatever the key's account is allowed to see.
 - **Writes** are checked against that account's project role *every time*. If the account can't make
   a change in the UI, the agent can't make it over MCP either.
+- **An agent that [works for a person](api-keys.md)** never goes beyond that person, for reads and
+  writes alike. It reaches only the projects both it and the person can open: a private project the
+  person is not a member of is left out of `specivo_list_projects` and answers "not found" to every
+  tool, including its members, versions, sprints, tags, metadata schemas, saved filters and wiki, even
+  when the agent's own account is a member there. The same holds over the REST API (404). Such a
+  refusal is still recorded in the [security audit log](../install/audit-log.md) as a refusal on
+  behalf of the person, so administrators can see what the agent tried. An agent whose person is
+  deactivated reaches nothing.
 
 This is why a [dedicated service account with the right role](api-keys.md) is the safe way to scope
 an agent: give it read-only roles where it should only look, write roles only where it should act.

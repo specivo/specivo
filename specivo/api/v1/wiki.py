@@ -109,7 +109,7 @@ async def list_wiki_pages(
     db: AsyncSession = DB_SESSION,
 ) -> WikiPageListResponse:
     """List all wiki pages for a project."""
-    project = await _project_service.get_by_key(db, project_key.upper())
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
     await _require_view_wiki(current_user, project.id, db)
 
@@ -129,7 +129,7 @@ async def create_wiki_page(
     db: AsyncSession = DB_SESSION,
 ) -> WikiPageWithContent:
     """Create a new wiki page."""
-    project = await _project_service.get_by_key(db, project_key.upper())
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
     await _require_manage_wiki(current_user, project.id, db)
 
@@ -157,7 +157,7 @@ async def get_wiki_graph(
     db: AsyncSession = DB_SESSION,
 ) -> WikiGraphResponse:
     """Get the link graph for the project wiki."""
-    project = await _project_service.get_by_key(db, project_key.upper())
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
     await _require_view_wiki(current_user, project.id, db)
 
@@ -181,9 +181,14 @@ async def list_deleted_wiki_pages(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> WikiTrashListResponse:
-    """List soft-deleted wiki pages (trash)."""
-    project = await _project_service.get_by_key(db, project_key.upper())
+    """List soft-deleted wiki pages (trash).
+
+    Needs ``view_wiki`` as well as ``delete_wiki_pages``: the trash shows page
+    titles, and reading them binds an agent to its person (``view_*``).
+    """
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
+    await _require_view_wiki(current_user, project.id, db)
     await _require_delete_wiki(current_user, project.id, db)
 
     pages = await _service.list_deleted_pages(db, project.id)
@@ -219,7 +224,7 @@ async def restore_wiki_page(
     db: AsyncSession = DB_SESSION,
 ) -> WikiPageOut:
     """Restore a soft-deleted wiki page."""
-    project = await _project_service.get_by_key(db, project_key.upper())
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
     await _require_delete_wiki(current_user, project.id, db)
 
@@ -306,7 +311,7 @@ async def update_wiki_page(
     db: AsyncSession = DB_SESSION,
 ) -> WikiPageWithContent:
     """Update wiki page content, title, and/or parent."""
-    project = await _project_service.get_by_key(db, project_key.upper())
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
     await _require_manage_wiki(current_user, project.id, db)
 
@@ -351,7 +356,7 @@ async def delete_wiki_page(
     db: AsyncSession = DB_SESSION,
 ) -> None:
     """Soft-delete a wiki page."""
-    project = await _project_service.get_by_key(db, project_key.upper())
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
     await _require_delete_wiki(current_user, project.id, db)
 
@@ -371,7 +376,7 @@ async def rename_wiki_page(
     db: AsyncSession = DB_SESSION,
 ) -> WikiPageWithContent:
     """Rename a wiki page (creates a redirect from the old slug)."""
-    project = await _project_service.get_by_key(db, project_key.upper())
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
     await _require_manage_wiki(current_user, project.id, db)
 
@@ -394,7 +399,7 @@ async def get_wiki_page_history(
     db: AsyncSession = DB_SESSION,
 ) -> WikiVersionsResponse:
     """Get version history for a wiki page."""
-    project = await _project_service.get_by_key(db, project_key.upper())
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
     await _require_view_wiki(current_user, project.id, db)
 
@@ -427,7 +432,7 @@ async def get_wiki_page_version(
     db: AsyncSession = DB_SESSION,
 ) -> WikiContentVersionOut:
     """Get a specific content version of a wiki page."""
-    project = await _project_service.get_by_key(db, project_key.upper())
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
     await _require_view_wiki(current_user, project.id, db)
 

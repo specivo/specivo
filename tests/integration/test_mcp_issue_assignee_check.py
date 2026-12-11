@@ -30,6 +30,7 @@ from tests.integration.issue_assignee_world import (
     stored,
 )
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
+from tests.integration.on_behalf_writes_world import refusals
 
 pytestmark = [
     pytest.mark.integration,
@@ -107,9 +108,11 @@ async def test_an_agent_whose_person_cannot_reach_the_project_may_not_create_an_
 ) -> None:
     w = world
     message = await _refused(db_session, w, "agent", specivo_create_issue, **_create(w, "agent", w.user("mate").id))
-    # The person cannot reach ``main`` at all: the "on behalf of" guard refuses before the assignee check.
-    assert "may not make this change" in message
+    # The person cannot reach ``main`` at all, so neither does the agent: "not found" before the assignee
+    # check, audited as a refusal on behalf of the person.
+    assert "not found" in message
     assert await issue_count(db_session, w.main) == 0
+    assert await refusals(db_session, w.user("agent"))
 
 
 async def test_an_agent_for_a_member_assigns_a_member(db_session: AsyncSession, world: World) -> None:
