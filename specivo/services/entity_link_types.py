@@ -76,7 +76,6 @@ from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, P
 from specivo.models.attachment import Attachment
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
-from specivo.models.journal import Journal
 from specivo.models.lookups import IssueStatus
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
@@ -368,7 +367,17 @@ class AttachmentType(ItemType):
 
     @override
     async def load_visible(self, reader: VisibilityReader, ids: set[Any]) -> set[Any]:
-        """As for downloads: a file follows its container (an issue, a page, or a comment's issue)."""
+        """As for downloads (``AttachmentService.can_view_container``): a file follows its container.
+
+        An issue's file follows the issue; an issue comment's too, a private
+        note's for admins only (an admin's project-limited key reaches only
+        its projects). A wiki page's or wiki comment's file follows
+        ``wiki_read_rule`` (live page, readable wiki, binding admins too; a
+        wiki comment's file for admins only).
+        """
+        from specivo.services.attachment_view_rules import issue_comment_parents
+        from specivo.services.wiki_read_rule import readable_wiki_containers
+
         if reader.user.is_anonymous:
             # The API leaves attachments out of every anonymous response.
             return set()
@@ -378,39 +387,25 @@ class AttachmentType(ItemType):
                 select(Attachment.id, Attachment.container_type, Attachment.container_id).where(Attachment.id.in_(ids))
             )
         ).all()
-        journal_ids = {cid for _, ctype, cid in rows if ctype == "Journal"}
-        journal_parent: dict[int, tuple[int | None, int, bool]] = {}
-        if journal_ids:
-            for jid, issue_id, project_id, is_private in await session.execute(
-                select(Journal.id, Journal.issue_id, Journal.project_id, Journal.is_private).where(
-                    Journal.id.in_(journal_ids)
-                )
-            ):
-                journal_parent[jid] = (issue_id, project_id, is_private)
+        comments = await issue_comment_parents(session, {cid for _, ctype, cid in rows if ctype == "Journal"})
         await reader.load(
             [(ISSUE, cid) for _, ctype, cid in rows if ctype == "Issue"]
-            + [(ISSUE, p[0]) for p in journal_parent.values() if p[0] is not None]
-            + [(WIKI_PAGE, cid) for _, ctype, cid in rows if ctype == "WikiPage"]
+            + [(ISSUE, issue_id) for issue_id, _, _ in comments.values()]
         )
-        visible: set[Any] = set()
-        for attachment_id, ctype, cid in rows:
+        wiki = await readable_wiki_containers(session, reader.user, [(ctype, cid) for _, ctype, cid in rows])
+
+        def issue_comment(cid: int) -> bool:
+            issue_id, project_id, is_private = comments[cid]
+            return reader.visible((ISSUE, issue_id)) and (not is_private or admin_reaches(reader.user, project_id))
+
+        def visible(ctype: str, cid: int) -> bool:
+            if (ctype, cid) in wiki:
+                return True
             if ctype == "Issue":
-                ok = reader.visible((ISSUE, cid))
-            elif ctype == "WikiPage":
-                ok = reader.visible((WIKI_PAGE, cid))
-            elif ctype == "Journal" and cid in journal_parent:
-                issue_id, journal_project_id, is_private = journal_parent[cid]
-                # As for downloads (``AttachmentService.can_view_container``):
-                # a comment's file follows its issue, a private note's is for
-                # admins only, and files on wiki comments are for admins only;
-                # an admin's project-limited key reaches only its projects.
-                admin = admin_reaches(reader.user, journal_project_id)
-                ok = admin if issue_id is None else reader.visible((ISSUE, issue_id)) and (not is_private or admin)
-            else:
-                ok = False
-            if ok:
-                visible.add(attachment_id)
-        return visible
+                return reader.visible((ISSUE, cid))
+            return ctype == "Journal" and cid in comments and issue_comment(cid)
+
+        return {attachment_id for attachment_id, ctype, cid in rows if visible(ctype, cid)}
 
     @override
     async def describe(self, session: AsyncSession, ids: set[Any]) -> dict[NodeKey, LinkNode]:

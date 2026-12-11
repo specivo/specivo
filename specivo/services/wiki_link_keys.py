@@ -9,7 +9,7 @@ The answer maps each key as written (upper case) that names a project whose
 wiki the reader may read (``project_keys``: a current key or a retired key of
 a renamed project; ``view_wiki`` with the wiki module on, the API key's
 project limit included: the check of ``resolve_refs``,
-:func:`~specivo.services.ref_resolution.readable_wiki_projects`) to the
+:func:`~specivo.services.wiki_read_rule.readable_wiki_projects`) to the
 project's current key.
 
 Every other key is left out, a project the reader may not read exactly like a
@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.user import User
 from specivo.services.markdown_wiki_links import wiki_link_key_candidates
 from specivo.services.project_keys import resolve_project_keys
-from specivo.services.ref_resolution import readable_wiki_projects
+from specivo.services.wiki_read_rule import readable_wiki_projects
 
 
 async def resolve_wiki_link_keys(session: AsyncSession, reader: User, *texts: str | None) -> dict[str, str]:

@@ -364,7 +364,7 @@ async def own_reading_clause(session: AsyncSession, user: User, project_id: int 
     sees the own-wiki title, as when no project has the key
     (``entity_link_store.wiki_link_rows``).
     """
-    from specivo.services.ref_resolution import readable_wiki_projects
+    from specivo.services.wiki_read_rule import readable_wiki_projects
 
     prefix_ids = {
         prefix_id

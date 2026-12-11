@@ -90,7 +90,7 @@ async def readable_among(session: AsyncSession, reader: User, project_ids: set[i
     """Which of *project_ids* have decisions *reader* may read, at a cost that does not tell hidden from missing.
 
     A non-administrator is checked over its own and the public projects, not
-    over *project_ids* (as ``ref_resolution.readable_wiki_projects`` does), so a
+    over *project_ids* (as ``wiki_read_rule.readable_wiki_projects`` does), so a
     hidden project's id costs what an unknown one does.
     """
     from sqlalchemy import select
