@@ -87,12 +87,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import RESOLVE_REFS_MAX
 from specivo.core.exceptions import ValidationError
-from specivo.models.attachment import MEETING_CONTAINER, Attachment
+from specivo.models.attachment import Attachment
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.journal import Journal
 from specivo.models.meeting import Meeting
-from specivo.models.project import Project, ProjectKeyAlias
+from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage, WikiRedirect
 from specivo.services.entity_link_refs import ANCHOR_COMMENT, ANCHOR_PASSAGE, ItemRef, RefError
@@ -450,11 +450,14 @@ async def _attachments(
     session: AsyncSession, reader: User, refs: list[ItemRef], _keys: dict[str, KeyedProject]
 ) -> dict[ItemRef, _Found]:
     """Attachments by id, visible through their container (module docstring); one statement for the files."""
-    from specivo.services.api_key_scope import admin_reaches
+    from specivo.services.api_key_scope import acts_as_admin, admin_reaches
     from specivo.services.attachment_service import AttachmentService
 
     ids = sorted({int(ref.key) for ref in refs})
     issue_id = case((Attachment.container_type == "Issue", Attachment.container_id), else_=Journal.issue_id)
+    # The page of a page's file or of a wiki comment's file, while it is live.
+    page_id = case((Attachment.container_type == "WikiPage", Attachment.container_id), else_=Journal.wiki_page_id)
+    wiki_on = Wiki.project_id.in_(select(EnabledModule.project_id).where(EnabledModule.name == "wiki"))
     rows = (
         await session.execute(
             select(
@@ -465,38 +468,44 @@ async def _attachments(
                 Journal.project_id.label("journal_project_id"),
                 func.coalesce(Journal.is_private, false()).label("is_private"),
                 Wiki.project_id.label("wiki_project_id"),
+                func.coalesce(wiki_on, false()).label("wiki_on"),
                 func.coalesce(await _issue_visible_column(session, reader), false()).label("issue_visible"),
             )
             .outerjoin(Journal, and_(Attachment.container_type == "Journal", Journal.id == Attachment.container_id))
             .outerjoin(Issue, Issue.id == issue_id)
-            .outerjoin(
-                WikiPage,
-                and_(
-                    Attachment.container_type == "WikiPage",
-                    WikiPage.id == Attachment.container_id,
-                    WikiPage.deleted_at.is_(None),
-                ),
-            )
+            .outerjoin(WikiPage, and_(WikiPage.id == page_id, WikiPage.deleted_at.is_(None)))
             .outerjoin(Wiki, Wiki.id == WikiPage.wiki_id)
             .where(Attachment.id.in_(ids))
         )
     ).all()
-    # Asked whatever the rows hold, so a file on a hidden page costs what a missing file does.
-    wikis = await readable_wiki_projects(session, reader, {r.wiki_project_id for r in rows if r.wiki_project_id})
+    admin = acts_as_admin(reader)
+    # A non-administrator's check reads its own and the public projects whatever the ids, and an
+    # administrator's is decided from the row: a file on a hidden page costs what a missing file does.
+    wikis = set() if admin else await readable_wiki_projects(session, reader, {r.wiki_project_id for r in rows})
+
+    def wiki_readable(row: Any) -> bool:
+        if row.wiki_project_id is None:
+            return False
+        if admin:
+            return bool(row.wiki_on) and admin_reaches(reader, row.wiki_project_id)
+        return row.wiki_project_id in wikis
+
+    def journal_file(row: Any) -> bool:
+        if row.journal_issue_id is None:
+            # A wiki comment's file: administrators only, as for downloads, and only while its wiki is readable.
+            return wiki_readable(row) and admin_reaches(reader, row.journal_project_id)
+        return bool(row.issue_visible) and (not row.is_private or admin_reaches(reader, row.journal_project_id))
+
+    # By container; a meeting's recording (and any other container) never.
+    rules: dict[str, Callable[[Any], bool]] = {
+        "Issue": lambda row: bool(row.issue_visible),
+        "WikiPage": wiki_readable,
+        "Journal": journal_file,
+    }
 
     def visible(row: Any) -> bool:
-        if reader.is_anonymous or row.container_type == MEETING_CONTAINER:
-            return False
-        if row.container_type == "Issue":
-            return bool(row.issue_visible)
-        if row.container_type == "WikiPage":
-            return row.wiki_project_id in wikis
-        if row.container_type == "Journal" and row.journal_issue_id is None:
-            # A wiki comment's file: administrators only, as for downloads.
-            return admin_reaches(reader, row.journal_project_id)
-        if row.container_type == "Journal":
-            return bool(row.issue_visible) and (not row.is_private or admin_reaches(reader, row.journal_project_id))
-        return False
+        rule = rules.get(row.container_type)
+        return not reader.is_anonymous and rule is not None and rule(row)
 
     found = {row.id: row.updated_at for row in rows if visible(row)}
     return {

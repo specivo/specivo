@@ -698,3 +698,43 @@ async def test_a_wiki_edit_changes_its_page(db_session: AsyncSession, cast: Cast
     await db_session.commit()
     answer = await _one(db_session, author, ref, SINCE)
     assert answer.changed is True and answer.updated_at is not None and answer.updated_at > SINCE
+
+
+async def test_a_wiki_edit_that_lost_the_race_is_a_conflict(db_session: AsyncSession, cast: Cast) -> None:
+    """Another save bumped the row after this one read it: the write matches no row and answers 409."""
+    from specivo.core.exceptions import ConflictError
+    from specivo.models.wiki import WikiPage
+
+    service = WikiService()
+    page, _ = await service.get_page(db_session, cast.world.project.id, "release-process")
+    read = page.lock_version
+    await db_session.execute(
+        update(WikiPage)
+        .where(WikiPage.id == page.id)
+        .values(lock_version=read + 1)
+        .execution_options(synchronize_session=False)
+    )
+    with pytest.raises(ConflictError):
+        await service.update_page(db_session, page.id, "Late body", cast.world.user("author"), read)
+
+
+async def test_wiki_off_hides_wiki_files_from_administrators_too(
+    db_session: AsyncSession, cast: Cast, leaves: Leaves
+) -> None:
+    admin = cast.world.user("admin")
+    refs = [leaves.ref("on_page"), leaves.ref("on_wiki_comment")]
+    assert all(a.visible for a in await resolve_refs(db_session, admin, refs))
+    await db_session.execute(
+        delete(EnabledModule).where(EnabledModule.project_id == cast.world.project.id, EnabledModule.name == "wiki")
+    )
+    await db_session.commit()
+    clear_role_cache(db_session)
+    await resolve_refs(db_session, admin, [MISSING_ATTACHMENT])
+    counts = []
+    for ref in (*refs, MISSING_ATTACHMENT):
+        with recorded_statements(db_session) as statements:
+            assert _shape(await _one(db_session, admin, ref)) == NOTHING, ref
+        counts.append(len(statements))
+    assert len(set(counts)) == 1, counts
+    # The issue's file does not hang on the wiki.
+    assert (await _one(db_session, admin, leaves.ref("on_issue"))).visible
