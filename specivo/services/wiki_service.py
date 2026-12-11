@@ -221,9 +221,10 @@ class WikiService:
         )
         session.add(content)
 
-        # Bump lock_version via SQLAlchemy's version_id_col mechanism
-        # We need to trigger an UPDATE on the page row
-        page.title = page.title  # no-op assignment to mark dirty
+        # A new version changes the page: write its row, which moves updated_at (the ref check's
+        # "changed") and bumps lock_version through version_id_col. Assigning an attribute its
+        # own value would not: SQLAlchemy writes no UPDATE for a row without a net change.
+        page.updated_at = func.now()
         await session.flush()
         await session.refresh(page)
 
