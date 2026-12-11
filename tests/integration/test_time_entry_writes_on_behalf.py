@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.services.auth_service import _make_access_token
+from specivo.services.permission_service import clear_role_cache
 from tests.integration.on_behalf_time_world import INACTIVE, REFUSED, World, build_world, new_entry, stored_entry
 from tests.integration.on_behalf_writes_world import refusals
 
@@ -138,6 +139,23 @@ async def test_an_entry_of_another_agent_of_the_same_person_counts_as_someone_el
     _refused(await _patch(client, w, "for_leo2", entry_id))
     await _unchanged(db_session, entry_id)
     await _audited(db_session, w, "for_leo2", permission=MANAGE)
+
+
+async def test_an_agent_moved_to_another_person_may_not_change_time_it_logged_for_the_first(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Mia's agent moves to Leo (log time, reads every entry): what it logged for Mia is somebody else's now."""
+    w = world
+    entry_id = await new_entry(db_session, w, "for_mia")
+    w.user("for_mia").works_for_id = w.user("leo").id
+    await db_session.commit()
+    clear_role_cache(db_session)
+
+    _refused(await _patch(client, w, "for_mia", entry_id))
+    await _unchanged(db_session, entry_id)
+    _refused(await _delete(client, w, "for_mia", entry_id))
+    await _unchanged(db_session, entry_id)
+    await _audited(db_session, w, "for_mia", permission=MANAGE)
 
 
 async def test_an_entry_without_an_issue_needs_only_the_permission(
