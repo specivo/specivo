@@ -50,6 +50,7 @@ from specivo.search import vectors
 from specivo.services import issue_ownership, search_decisions, search_person_binding
 from specivo.services.api_key_scope import acts_as_admin, scope_project_ids
 from specivo.services.permission_service import Permission
+from specivo.services.search_attachment_gate import admin_comment_file_sql
 from specivo.services.search_module_gate import WIKI_GATE
 from specivo.services.similarity_threshold import min_similarity_for
 from specivo.services.wiki_utils import WIKI_LINK_RE
@@ -607,7 +608,8 @@ class SearchService:
         alias the LEFT JOINed container rows. The anonymous user never sees
         attachments. An attachment on a wiki page in the trash, or in a project
         whose wiki module is off, is hidden from everyone, administrators
-        included, like the page itself. Administrators get the attachments of
+        included, like the page itself; so is one on a comment of such a page,
+        or on a comment of an issue whose project has issue tracking off. Administrators get the attachments of
         issues, comments and pages only: a meeting's recording is never a hit
         (its file is served by the meeting alone, to its readers), and a
         container type added later stays out until it is listed here.
@@ -619,6 +621,7 @@ class SearchService:
                 f"AND {attachment}.container_type IN ({_ADMIN_ATTACHMENT_CONTAINERS})"
                 f" AND ({attachment}.container_type <> 'WikiPage' OR {live_wiki_page})"
                 f" AND ({issue}.id IS NULL OR {_ISSUE_GATE.sql(f'{issue}.project_id')})"
+                f" AND ({attachment}.container_type <> 'Journal' OR {admin_comment_file_sql(attachment)})"
             )
         if user.is_anonymous:
             return "AND 1=0"

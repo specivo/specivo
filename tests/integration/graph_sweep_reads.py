@@ -394,6 +394,9 @@ COUNTS: dict[str, Count] = {
     "page_wiki_decisions": Count(r"^\d+ decisions=(\d+)", (1, 0), (1, 1)),
 }
 
+#: Reads that answer a fixed status once issue tracking is off in the module project: the issue page is gone.
+MODULE_OFF_STATUS: dict[str, str] = {"page_issue_decisions": "404"}
+
 #: Reads with no control, each with the reason (they cannot show a private string or a count by design).
 NO_CONTROL: dict[str, str] = {
     "mcp_decisions_list": "lists decision titles and numbers, which are readable by design; the sources are in the detail reads",  # noqa: E501

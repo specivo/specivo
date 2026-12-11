@@ -18,7 +18,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.services.attachment_service import AttachmentService
 from tests.integration.link_review_helpers import use_browser
 from tests.integration.meeting_world import call
-from tests.integration.wiki_file_world import READERS, STATES, WikiFiles, build_wiki_files, expected, switch
+from tests.integration.wiki_file_world import (
+    READERS,
+    STATES,
+    WikiFiles,
+    build_wiki_files,
+    expected,
+    switch,
+)
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -105,3 +112,50 @@ async def test_a_trashed_page_s_files_leave_the_filename_map(db_session: AsyncSe
     assert files.leaves.on_page.filename in await service.build_project_attachment_map(db_session, project, admin)
     await switch(db_session, files, "trashed")
     assert files.leaves.on_page.filename not in await service.build_project_attachment_map(db_session, project, admin)
+
+
+async def _admin_search_admits(db: AsyncSession, files: WikiFiles) -> set[str]:
+    """Which of the comments' files the attachment search clause admits for an administrator."""
+    from sqlalchemy import text
+
+    from specivo.services.search_service import SearchService
+
+    service, admin = SearchService(), files.world.user("admin")
+    clause = service._attachment_visibility_cte_clause(admin)
+    params = await service._visibility_params(db, admin)
+    ids = {files.file_id(name): name for name in ("on_comment", "on_wiki_comment")}
+    rows = await db.execute(
+        text(
+            "SELECT att.id FROM attachments att"
+            " LEFT JOIN issues ai ON att.container_type = 'Issue' AND ai.id = att.container_id"
+            " LEFT JOIN wiki_pages awp ON att.container_type = 'WikiPage' AND awp.id = att.container_id"
+            " LEFT JOIN wikis aw ON aw.id = awp.wiki_id"
+            f" WHERE att.id = ANY(:wanted) {clause}"
+        ),
+        {**params, "wanted": list(ids)},
+    )
+    return {ids[att_id] for att_id in rows.scalars()}
+
+
+@pytest.mark.parametrize("state", [*STATES, "issues_off"])
+async def test_attachment_search_admits_an_administrator_s_comment_files_under_the_same_rule(
+    db_session: AsyncSession, files: WikiFiles, state: str
+) -> None:
+    """Search once admitted every comment's file for an administrator, whatever the switches and the trash said."""
+    from sqlalchemy import delete
+
+    from specivo.models.project import EnabledModule
+    from specivo.services.permission_service import clear_role_cache
+
+    if state == "issues_off":
+        project_id = files.world.project.id
+        await db_session.execute(
+            delete(EnabledModule).where(EnabledModule.project_id == project_id, EnabledModule.name == "issue_tracking")
+        )
+        await db_session.commit()
+        clear_role_cache(db_session)
+    else:
+        await switch(db_session, files, state)
+    wiki = {"on_wiki_comment"} if state in ("on", "issues_off") else set()
+    issue = set() if state == "issues_off" else {"on_comment"}
+    assert await _admin_search_admits(db_session, files) == wiki | issue

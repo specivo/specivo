@@ -644,8 +644,9 @@ class AttachmentService:
         - Issue attachments take part only for issues *reader* may see,
           judged by ``IssueService.project_visible_issues_clause`` — the
           predicate behind the project issue list.
-        - Admins see everything; the anonymous user sees nothing, matching
-          the API, which drops attachments from every anonymous response.
+        - Admins skip the role checks but not the module switches or the
+          trash; the anonymous user sees nothing, matching the API, which
+          drops attachments from every anonymous response.
 
         Returns None when *reader* may open no attachment in the project.
         """
