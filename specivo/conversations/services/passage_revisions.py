@@ -131,6 +131,24 @@ async def unverify_after_change(
         await set_unverified(session, conversation, owner, actor, REASON_EDITED, after=action)
 
 
+async def transcript_changed_at(session: AsyncSession, kind: str, conversation_ids: set[int]) -> dict[int, datetime]:
+    """When each transcript of *conversation_ids* last changed: its newest revision, by conversation id.
+
+    Every change writes a revision (module docstring), so this moves on an
+    edit, split, merge, delete, import, redaction or verification. One
+    statement for any number of conversations; none for an empty set. A
+    conversation without revisions is left out.
+    """
+    if not conversation_ids:
+        return {}
+    rows = await session.execute(
+        select(PassageRevision.conversation_id, func.max(PassageRevision.created_at))
+        .where(PassageRevision.kind == kind, PassageRevision.conversation_id.in_(sorted(conversation_ids)))
+        .group_by(PassageRevision.conversation_id)
+    )
+    return {int(cid): at for cid, at in rows.all()}
+
+
 class RevisionReader:
     """See the module docstring."""
 

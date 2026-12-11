@@ -281,10 +281,11 @@ Agents get no push: ask when you start or resume a session.
    (`concept:ACME/sso`). An issue or page whose subject, title or text holds one of its terms (whole
    words, outside code and URLs) mentions it by rule: `{{rule:glossary}}`, label `1.00`.
 12. Citing: refs are `ACME-12` (`ACME-12#3` is its comment 3), `wiki:ACME/<slug>` (`#2` a comment),
-   `meeting:ACME/12` (`#p41` its passage 41), `decision:ACME/12`; a renamed project's old key still
-   works. Before you answer with citations, `specivo_resolve_refs(refs, since=...)` says per ref whether you may still
-   open it, its `url` and `updated_at`, `changed` after `since`, and `current` when its ref changed
-   (cite that one). A ref you may not open answers like one that does not exist (`visible: false`).
+   `meeting:ACME/12` (`#p41` its passage 41), `decision:ACME/12`, `attachment:7`, `commit:<sha>`,
+   `pr:5`; a renamed project's old key still works. Before you answer with citations,
+   `specivo_resolve_refs(refs, since=...)` says per ref whether you may still open it, its `url` and
+   `updated_at`, `changed` after `since`, and `current` when its ref changed (cite that one). A ref you
+   may not open answers like one that does not exist (`visible: false`).
 
 ### Connecting issues and pages (the link graph)
 - Issue to issue: add a relation with `specivo_add_relation` (`blocks`, `relates`, `duplicates`, ...)

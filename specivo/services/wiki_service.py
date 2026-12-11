@@ -12,6 +12,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.exc import StaleDataError
 
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.models.user import User
@@ -221,10 +222,15 @@ class WikiService:
         )
         session.add(content)
 
-        # Bump lock_version via SQLAlchemy's version_id_col mechanism
-        # We need to trigger an UPDATE on the page row
-        page.title = page.title  # no-op assignment to mark dirty
-        await session.flush()
+        # A new version changes the page: write its row, which moves updated_at (the ref check's
+        # "changed") and bumps lock_version through version_id_col. Assigning an attribute its
+        # own value would not: SQLAlchemy writes no UPDATE for a row without a net change.
+        page.updated_at = func.now()
+        try:
+            await session.flush()
+        except StaleDataError:
+            # Another save changed the page between the check above and this write.
+            raise ConflictError("Page has been modified by another user. Please refresh and try again.") from None
         await session.refresh(page)
 
         wiki = await self._get_wiki_by_id(session, page.wiki_id)
