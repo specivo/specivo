@@ -27,13 +27,14 @@ An edge is named by its id (``link:12``, ``relation:7``, ``mention:31``, see
    person's, an agent's, a text link, an import, an unknown row) needs no
    confirmation; only a concept mention keeps a rejected state, so only a
    mention can be rejected.
-4. **Agent**: a confirm or a reject through an API key (REST or MCP) needs
-   the project setting ``ai_agent_confirm`` in every project the edge
-   touches, else 403 ``agent_confirm_not_allowed`` (a reject is a decision
-   that lasts: the next extraction does not bring the mention back). A
-   confirm through a key
-   gives ``agent_confirmed``, also when the agent acts for a person; only a
-   person in a signed-in session gives ``confirmed``.
+4. **Agent**: a confirm or a reject through an API key (REST or MCP) or a
+   login token (``Authorization: Bearer``) needs the project setting
+   ``ai_agent_confirm`` in every project the edge touches, else 403
+   ``agent_confirm_not_allowed`` (a reject is a decision that lasts: the
+   next extraction does not bring the mention back). A confirm through a key
+   gives ``agent_confirmed``, also when the agent acts for a person; through
+   a login token, ``confirmed_channel_unknown`` (who is known, the channel
+   not); only a person in a browser session gives ``confirmed``.
 
 Confirming is idempotent: an edge already confirmed as strongly is left as it
 is (same ``confirmed_at``); a person's confirm raises an agent's to
@@ -362,9 +363,11 @@ def _require_reviewable(op: str, prefix: str, state: str) -> None:
 
 
 async def _require_agent_allowed(session: AsyncSession, actor: User, project_ids: list[int]) -> None:
-    """A confirm or reject through an API key needs ``ai_agent_confirm`` in every project the edge touches."""
-    principal = acting_principal.principal_for(actor.id)
-    if principal is None or principal.api_key_id is None:
+    """A confirm or reject through a key or login token needs ``ai_agent_confirm`` in every project of the edge.
+
+    Only a browser session is a person's own review (``acting_principal.through_key_or_token``).
+    """
+    if not acting_principal.through_key_or_token(actor.id):
         return
     settings = (await session.execute(select(Project.settings).where(Project.id.in_(project_ids)))).scalars().all()
     if len(settings) != len(project_ids) or not all(agent_confirm_allowed(value) for value in settings):

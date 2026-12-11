@@ -187,6 +187,41 @@ async def test_a_project_limited_key_is_refused(client: AsyncClient, db_session:
     assert (await client.post(MY, json={"month": "2026-03"}, headers=headers)).status_code == 403
 
 
+async def test_an_admin_agent_cannot_decide_its_persons_claim(
+    client: AsyncClient, db_session: AsyncSession, b: Billing
+) -> None:
+    """An administrator agent working for an administrator person decides other claims, never the person's."""
+    from tests.factories.user import ServiceAccountFactory
+
+    w = b.w
+    w.alice.is_admin = True
+    agent = ServiceAccountFactory.build(login="rci_agent", status="active", is_admin=True, works_for_id=w.alice.id)
+    db_session.add(agent)
+    await db_session.flush()
+    _, raw = await ApiKeyService().create_key(db_session, user_id=agent.id, name="rci-agent")
+    await db_session.commit()
+    as_agent = {"Authorization": f"Bearer {raw}"}
+
+    cid = (await client.post(MY, json={"month": "2026-03"}, headers=_bearer(w.alice))).json()["id"]
+    assert (await client.post(f"{MY}{cid}/submit/", headers=_bearer(w.alice))).status_code == 200
+    # The agent sees the claim (its person is an administrator) but may not decide it.
+    detail = await client.get(f"{ADMIN}{cid}/", headers=as_agent)
+    assert detail.status_code == 200, detail.text
+    for op, body in (("approve", None), ("reject", {"reason": "No"})):
+        resp = await client.post(f"{ADMIN}{cid}/{op}/", json=body, headers=as_agent)
+        assert resp.status_code == 403, resp.text
+    claim = await db_session.scalar(
+        select(AiReimbursementClaim).where(AiReimbursementClaim.id == cid).execution_options(populate_existing=True)
+    )
+    assert claim is not None and claim.status == "submitted" and claim.decided_by_id is None
+
+    # Another administrator signed in approves it; the agent may not mark it paid either.
+    assert (await client.post(f"{ADMIN}{cid}/approve/", headers=_bearer(w.admin))).status_code == 200
+    resp = await client.post(f"{ADMIN}{cid}/paid/", headers=as_agent)
+    assert resp.status_code == 403, resp.text
+    assert (await client.post(f"{ADMIN}{cid}/paid/", headers=_bearer(w.admin))).status_code == 200
+
+
 # ---------------------------------------------------------------------------
 # Web pages
 # ---------------------------------------------------------------------------

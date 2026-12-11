@@ -48,6 +48,7 @@ from specivo.models.project import Project
 from specivo.models.setting import Setting
 from specivo.models.user import User
 from specivo.services.api_key_scope import is_global_admin
+from specivo.services.key_access_widening import adds_permissions, refuse_key_widening_access
 from specivo.services.permission_service import ANONYMOUS_PERMISSION_CEILING
 from specivo.services.security_audit_service import SecurityAuditService
 from specivo.services.settings_service import SettingsService
@@ -106,7 +107,8 @@ async def set_anonymous_permissions(
     Raises ``PermissionDeniedError`` for anyone else, including project
     managers, and a 422 ``project_not_public`` when a non-empty list is set on
     a project that is not public. A request that changes nothing writes no
-    audit entry.
+    audit entry. Adding a permission through an API key is 403
+    ``api_key_not_allowed`` (``key_access_widening``); removing one is not.
     """
     if not is_global_admin(actor):
         raise PermissionDeniedError("Only instance administrators can change anonymous access")
@@ -128,6 +130,7 @@ async def set_anonymous_permissions(
     old = list(project.anonymous_permissions or [])
     if old == new:
         return project
+    refuse_key_widening_access(actor, widening=adds_permissions(old, new))
 
     project.anonymous_permissions = new
     await session.flush()
@@ -337,7 +340,8 @@ async def set_anonymous_access_enabled(
     ``AnonymousAccessConfirmationRequiredError``; a different set raises
     ``AnonymousAccessConfirmationStaleError``. Both carry the current list.
     Turning it off needs no confirmation. A request that changes nothing
-    writes nothing.
+    writes nothing. Turning it on through an API key is 403
+    ``api_key_not_allowed`` (``key_access_widening``).
 
     The comparison and the write happen under ``ANONYMOUS_ACCESS_LOCK_KEY``,
     which every per-project opt-in change also takes, so the opted-in set
@@ -351,6 +355,7 @@ async def set_anonymous_access_enabled(
     old = await is_anonymous_access_enabled(session)
     if old == enabled:
         return enabled
+    refuse_key_widening_access(actor, widening=enabled)
 
     projects = await list_projects_with_anonymous_permissions(session)
     opted_in = sorted(p.key for p in projects)

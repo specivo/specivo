@@ -34,6 +34,7 @@ from specivo.models.auth import ApiKey
 from specivo.models.user import User
 from specivo.schemas.auth import ApiKeyScopes, parse_api_key_scopes
 from specivo.services.anonymous_user_service import AnonymousUserProtectedError
+from specivo.services.api_key_minting import bounds_for_new_key, refuse_key_reenabling
 from specivo.services.api_key_scope import UnknownScopeProjectError, resolve_scope_for_creation
 from specivo.services.auth_utils import is_sso_only_user
 
@@ -164,13 +165,18 @@ class ApiKeyService:
         later. A key never exceeds its owner's roles either way.
 
         A user holds at most ``API_KEY_MAX_PER_USER`` keys, active or not
-        (422 ``api_key_limit``).
+        (422 ``api_key_limit``). A call through one of the owner's keys gets a
+        key bounded by it, and a service account none at all
+        (``specivo.services.api_key_minting``).
         """
         owner = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
         if owner is not None and owner.is_system_principal:
             raise AnonymousUserProtectedError("System accounts cannot hold API keys.")
         if owner is not None and await sso_api_keys_refused(session, owner):
             raise sso_api_keys_refused_error()
+        if owner is not None:
+            # Through a key: never outliving or outreaching it (api_key_minting).
+            expires_at, ip_allowlist = await bounds_for_new_key(session, owner, expires_at, ip_allowlist)
 
         if await self._key_count(session, user_id) >= API_KEY_MAX_PER_USER:
             raise AppError(
@@ -298,13 +304,16 @@ class ApiKeyService:
     ) -> ApiKey:
         """Update is_active on an API key owned by *user_id*.
 
-        Raises NotFoundError if the key does not exist or belongs to another user.
+        Raises NotFoundError if the key does not exist or belongs to another user,
+        and 403 ``api_key_not_allowed`` when a call through an API key switches
+        an inactive key back on.
         """
         stmt = select(ApiKey).where(ApiKey.id == key_id, ApiKey.user_id == user_id)
         result = await session.execute(stmt)
         key = result.scalar_one_or_none()
         if key is None:
             raise NotFoundError(message=_("API key not found"))
+        refuse_key_reenabling(key, is_active)
         key.is_active = is_active
         await session.flush()
         return key

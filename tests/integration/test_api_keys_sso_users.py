@@ -133,8 +133,11 @@ class TestSettingOff:
         await _disallow(db_session)
 
         assert (await agent_client.get("/api/v1/my/api-keys/")).status_code == 200
+        # Its keys still work; it mints none for itself with a key, but for another reason
+        # (api_key_minting), not the SSO setting.
         created = await agent_client.post("/api/v1/my/api-keys/", json={"name": "second"})
-        assert created.status_code == 201, created.text
+        assert created.status_code == 403, created.text
+        assert created.json()["errors"][0]["code"] == "api_key_not_allowed"
 
     async def test_user_without_password_or_identity_is_not_affected(
         self, client: AsyncClient, db_session: AsyncSession

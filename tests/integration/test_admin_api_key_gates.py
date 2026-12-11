@@ -306,3 +306,76 @@ async def test_the_same_routes_work_with_a_session(admin_client: AsyncClient, db
     resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/hermes-receivers/", json={"name": "minted"})
     assert resp.status_code == 201, resp.text
     assert TEST_PASSWORD  # the fixture admin signed in with it
+
+
+# ---------------------------------------------------------------------------
+# Opening access to everyone needs a session; taking it away does not
+# ---------------------------------------------------------------------------
+
+
+async def _project(db: AsyncSession, key: str, *, is_public: bool, anonymous: list[str] | None = None):
+    from tests.factories.project import ProjectFactory
+
+    project = ProjectFactory.build(key=key, identifier=key.lower(), is_public=is_public)
+    project.anonymous_permissions = anonymous or []
+    db.add(project)
+    await db.commit()
+    return project
+
+
+async def test_a_key_cannot_make_a_project_public(
+    key_client: AsyncClient, admin_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    project = await _project(db_session, "AKGPUB", is_public=False)
+    resp = await key_client.patch(f"/api/v1/projects/{project.key}/", json={"is_public": True})
+    _assert_refused(resp)
+    await db_session.refresh(project)
+    assert project.is_public is False
+    # Renaming, or keeping it private, still works with a key.
+    resp = await key_client.patch(f"/api/v1/projects/{project.key}/", json={"is_public": False, "name": "Renamed"})
+    assert resp.status_code == 200, resp.text
+    resp = await admin_client.patch(f"/api/v1/projects/{project.key}/", json={"is_public": True})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["is_public"] is True
+    # Making it private again takes access away: a key may.
+    resp = await key_client.patch(f"/api/v1/projects/{project.key}/", json={"is_public": False})
+    assert resp.status_code == 200, resp.text
+
+
+async def test_a_key_cannot_add_anonymous_permissions(
+    key_client: AsyncClient, admin_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    project = await _project(db_session, "AKGANON", is_public=True, anonymous=["view_issues"])
+    url = f"/api/v1/admin/projects/{project.key}/anonymous-permissions/"
+    resp = await key_client.patch(url, json={"anonymous_permissions": ["view_issues", "view_wiki"]})
+    _assert_refused(resp)
+    await db_session.refresh(project)
+    assert project.anonymous_permissions == ["view_issues"]
+    # Removing one works with a key, adding it back with a session.
+    resp = await key_client.patch(url, json={"anonymous_permissions": []})
+    assert resp.status_code == 200, resp.text
+    resp = await admin_client.patch(url, json={"anonymous_permissions": ["view_wiki"]})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["anonymous_permissions"] == ["view_wiki"]
+
+
+async def test_a_key_cannot_turn_anonymous_access_on(
+    key_client: AsyncClient, admin_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    from specivo.services.anonymous_access_service import is_anonymous_access_enabled
+
+    url = "/api/v1/admin/settings/anonymous-access/"
+    assert not await is_anonymous_access_enabled(db_session)
+    resp = await key_client.patch(url, json={"enabled": True, "confirmed_projects": []})
+    _assert_refused(resp)
+    assert not await is_anonymous_access_enabled(db_session)
+
+    resp = await admin_client.patch(url, json={"enabled": True})
+    assert resp.status_code == 409, resp.text
+    confirmed = [p["key"] for p in resp.json()["errors"][0]["details"]["projects"]]
+    resp = await admin_client.patch(url, json={"enabled": True, "confirmed_projects": confirmed})
+    assert resp.status_code == 200, resp.text
+    # Turning it off takes access away: a key may.
+    resp = await key_client.patch(url, json={"enabled": False})
+    assert resp.status_code == 200, resp.text
+    assert not await is_anonymous_access_enabled(db_session)
