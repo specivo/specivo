@@ -230,6 +230,20 @@ class TestAgentWorkingForAPerson:
 
         assert isinstance(grant, Grant) and grant.is_admin
 
+    async def test_a_project_grant_is_no_wider_than_the_persons(self, db_session, world):
+        """The agent's own role sees every issue of RTA; its person sees only their own, or none."""
+        agent = await _agent(db_session, world, world["own_reader"], member_permissions=["view_issues"])
+
+        grant = await _authorise(db_session, agent, "project:rta")
+
+        assert isinstance(grant, Grant) and grant.visibility == "own"
+
+        agent.works_for_id = world["outsider"].id
+        await db_session.commit()
+        clear_role_cache(db_session)
+
+        assert isinstance(await _authorise(db_session, agent, "project:rta"), Refusal)
+
     async def test_reauthorise_follows_the_person(self, db_session, world):
         agent = await _agent(db_session, world, world["admin"])
         grant = await _authorise(db_session, agent, "project:rtb")

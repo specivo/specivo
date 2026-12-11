@@ -213,6 +213,21 @@ class ReplacedTimer:
 # ---------------------------------------------------------------------------
 
 
+def _own_entries(reader: User, user: User) -> ColumnElement[bool]:
+    """The entries that count as *reader*'s own when *user* reads (``issue_read_rule.for_both``).
+
+    For the person an agent works for, the agent's entries logged for that
+    person count too (``on_behalf_of_id``), never those it logged for someone
+    it worked for before.
+    """
+    if reader.id == user.id:
+        return TimeEntry.user_id == reader.id
+    return or_(
+        TimeEntry.user_id == reader.id,
+        and_(TimeEntry.user_id == user.id, TimeEntry.on_behalf_of_id == reader.id),
+    )
+
+
 class TimeEntryService:
     """Service layer for time entry and timer operations."""
 
@@ -237,14 +252,14 @@ class TimeEntryService:
         from specivo.services import issue_read_rule
 
         async def rule(reader: User) -> ColumnElement[bool] | None:
-            return await self._entries_clause(session, reader, project, issue_read_rule.own_ids(reader, user))
+            return await self._entries_clause(session, reader, project, _own_entries(reader, user))
 
         return await issue_read_rule.for_both(session, user, rule)
 
     async def _entries_clause(
-        self, session: AsyncSession, user: User, project: Project, own_ids: tuple[int, ...]
+        self, session: AsyncSession, user: User, project: Project, own: ColumnElement[bool]
     ) -> ColumnElement[bool] | None:
-        """:meth:`visible_entries_clause` for *user* alone, the entries of *own_ids* counting as *user*'s own."""
+        """:meth:`visible_entries_clause` for *user* alone, the entries matching *own* counting as *user*'s own."""
         from specivo.services.issue_service import IssueService
         from specivo.services.permission_service import time_entries_visibility
 
@@ -252,15 +267,15 @@ class TimeEntryService:
         if visibility is None:
             return false()
         if visibility == TIME_ENTRIES_VISIBILITY_OWN:
-            return TimeEntry.user_id.in_(own_ids)
+            return own
         issues = await IssueService().project_visible_issues_clause(session, user, project, bind=False)
         if issues is not None:
             issues = and_(Issue.project_id == project.id, issues)
-        return self._issue_visible_clause(user, issues, own_ids)
+        return self._issue_visible_clause(user, issues, own)
 
     @staticmethod
     def _issue_visible_clause(
-        user: User, issues: ColumnElement[bool] | None, own_ids: tuple[int, ...]
+        user: User, issues: ColumnElement[bool] | None, own: ColumnElement[bool]
     ) -> ColumnElement[bool] | None:
         """Return the predicate keeping entries without an issue, on an issue matching *issues*, or by *user*.
 
@@ -275,7 +290,7 @@ class TimeEntryService:
             TimeEntry.issue_id.in_(select(Issue.id).where(issues)),
         ]
         if not user.is_anonymous:
-            visible.append(TimeEntry.user_id.in_(own_ids))
+            visible.append(own)
         return or_(*visible)
 
     async def visible_entries_clause_any(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
@@ -298,7 +313,7 @@ class TimeEntryService:
         from specivo.services.issue_service import IssueService
 
         async def rule(reader: User) -> ColumnElement[bool] | None:
-            owned = issue_read_rule.own_ids(reader, user)
+            owned = _own_entries(reader, user)
             clause = await self._visible_entries_clause_any(session, reader, owned)
             if clause is None:
                 return None
@@ -313,9 +328,9 @@ class TimeEntryService:
         return limit if clause is None else and_(clause, limit)
 
     async def _visible_entries_clause_any(
-        self, session: AsyncSession, user: User, own_ids: tuple[int, ...]
+        self, session: AsyncSession, user: User, own: ColumnElement[bool]
     ) -> ColumnElement[bool] | None:
-        """``visible_entries_clause_any`` before the API key project limit is applied."""
+        """``visible_entries_clause_any`` before the API key project limit is applied (*own*: *user*'s own entries)."""
         if acts_as_admin(user):
             return None
         if user.is_anonymous:
@@ -326,7 +341,7 @@ class TimeEntryService:
         projects = await entry_visibility_projects(
             session, user, Permission.VIEW_TIME_ENTRIES, "time_entries_visibility"
         )
-        return projects.clause(TimeEntry.project_id, own=TimeEntry.user_id.in_(own_ids))
+        return projects.clause(TimeEntry.project_id, own=own)
 
     async def get_visible(self, session: AsyncSession, entry_id: int, user: User) -> TimeEntry:
         """Return time entry *entry_id* if *user* may read it, else raise ``NotFoundError``.

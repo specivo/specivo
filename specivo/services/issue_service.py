@@ -566,6 +566,10 @@ class IssueService:
 
         return await issue_read_rule.narrowed_clause(session, user, by_roles, bind=bind)
 
+    async def visible_by_roles_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
+        """The issues *user*'s roles let them see, ignoring modules, key limits and binding (None: all)."""
+        return await self._visible_issues_clause(session, user)
+
     async def _visible_issues_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
         """``visible_issues_clause`` before the API key project limit is applied.
 

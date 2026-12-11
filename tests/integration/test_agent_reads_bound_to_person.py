@@ -6,19 +6,26 @@ hidden from it like a missing one. Issue tracking switched off in a project
 hides its issues from everyone, administrators included, as a project
 without issues. Also covered here: the statuses offered to an agent (only
 those its person may pick) and the administrator's list of issues assigned
-to an agent that its person may not see, after the agent is moved.
+to an agent that its person may not see, after the agent is moved;
+decisions in search, and the time an agent logged
+for a person it no longer works for.
 """
 
 from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.models.decision import Decision
 from specivo.models.issue import Issue
 from specivo.models.project import EnabledModule
 from specivo.models.role import Role
+from specivo.models.time_entry import TimeEntry, TimeEntryActivity
 from specivo.models.workflow import WorkflowTransition
 from specivo.schemas.issue import IssueCreate
 from specivo.services.issue_service import IssueService
@@ -264,3 +271,117 @@ async def test_the_hidden_issue_list_needs_a_signed_in_administrator(client: Asy
     url = f"/admin/users/{w.user('for_alex').id}/works-for/hidden-issues/"
     assert (await send(client, w, "alex", "GET", url)).status_code == 403
     assert (await client.get(f"/api/v1{url}", headers=headers(w, "for_alex"))).status_code == 403
+
+
+async def test_the_hidden_issue_list_skips_issue_tracking_off_and_an_inactive_person(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Neither a switched-off module nor a deactivated person makes an assignment "hidden" (one click clears all)."""
+    w = world
+    key = await _private_for_agent(db_session, w)
+    agent = w.user("for_alex")
+    agent.works_for_id = w.user("dana").id
+    await db_session.commit()
+    url = f"/admin/users/{agent.id}/works-for/hidden-issues/"
+    assert [i["key"] for i in (await send(client, w, "admin", "GET", url)).json()["issues"]] == [key]
+
+    # An issue dana sees by her roles stays off the list while issue tracking is off.
+    open_issue = await IssueService().create(
+        db_session,
+        w.home,
+        IssueCreate(project_key=w.home.key, tracker_id=w.tracker.id, subject="Open plan", assigned_to_id=agent.id),
+        w.user("alex"),
+    )
+    await db_session.commit()
+    await _issues_off(db_session, w)
+    off = await send(client, w, "admin", "GET", url)
+    assert off.status_code == 200, off.text
+    assert [i["key"] for i in off.json()["issues"]] == [key]
+    assert open_issue.display_key not in off.text
+    db_session.add(EnabledModule(project_id=w.home.id, name="issue_tracking"))
+    w.user("dana").status = "locked"
+    await db_session.commit()
+    clear_role_cache(db_session)
+
+    done = await send(client, w, "admin", "POST", f"{url}unassign/")
+    assert done.status_code == 200, done.text
+    assert done.json() == {"issues": [], "unassigned": []}
+    stmt = select(Issue.assigned_to_id).where(Issue.project_key == w.home.key, Issue.subject == "Private plan")
+    assert await db_session.scalar(stmt.execution_options(populate_existing=True)) == agent.id
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups: decisions in search, time entries after a move
+# ---------------------------------------------------------------------------
+
+
+async def test_search_finds_no_decision_the_person_may_not_read(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    db_session.add(
+        Decision(
+            project_id=w.home.id,
+            number=1,
+            title="Rotate the signing keys",
+            statement="Signing keys rotate every quarter.",
+            author_id=w.user("alex").id,
+        )
+    )
+    await db_session.commit()
+    params = {"q": "signing keys", "scope": "decisions", "mode": "keyword"}
+    for who, expected in (("for_alex", True), ("loner", True), ("for_priya", False), ("for_omar", True)):
+        resp = await send(client, w, who, "GET", "/search/", params=params)
+        assert resp.status_code == 200, resp.text
+        assert ("Rotate the signing keys" in resp.text) is expected, (who, resp.text)
+
+
+async def _entry(db: AsyncSession, w: World, issue_key: str, on_behalf_of: str, comment: str) -> None:
+    """A time entry ``for_alex`` logged on *issue_key* for *on_behalf_of*."""
+    issue = await db.scalar(select(Issue).where(Issue.project_key == w.home.key, Issue.subject == "Private plan"))
+    assert issue is not None and issue.display_key == issue_key
+    activity = await db.scalar(select(TimeEntryActivity).where(TimeEntryActivity.name == "OBR work"))
+    if activity is None:
+        activity = TimeEntryActivity(name="OBR work", position=950, active=True)
+        db.add(activity)
+        await db.flush()
+    db.add(
+        TimeEntry(
+            project_id=w.home.id,
+            issue_id=issue.id,
+            user_id=w.user("for_alex").id,
+            activity_id=activity.id,
+            hours=Decimal("1.5"),
+            comments=comment,
+            spent_on=date(2026, 12, 1),
+            source="api",
+            on_behalf_of_id=w.user(on_behalf_of).id,
+        )
+    )
+    await db.commit()
+
+
+async def test_an_agent_moved_to_another_person_no_longer_reads_time_it_logged_for_the_first(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Time on alex's private issue: what the agent logged for alex stays alex's; for dana, dana's own."""
+    w = world
+    key = await _private_for_agent(db_session, w)
+    for who in ("for_alex", "dana", "alex"):
+        await grant(db_session, w, who, "home", ["view_time_entries"])
+    await _entry(db_session, w, key, "alex", "Drafted for alex")
+    await _entry(db_session, w, key, "dana", "Drafted for dana")
+    url = f"/projects/{w.home.key}/time-entries/"
+
+    before = await send(client, w, "for_alex", "GET", url)
+    assert before.status_code == 200, before.text
+    assert "Drafted for alex" in before.text and "Drafted for dana" in before.text
+
+    w.user("for_alex").works_for_id = w.user("dana").id
+    await db_session.commit()
+    clear_role_cache(db_session)
+
+    after = await send(client, w, "for_alex", "GET", url)
+    assert after.status_code == 200, after.text
+    assert "Drafted for alex" not in after.text
+    assert "Drafted for dana" in after.text

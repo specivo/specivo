@@ -193,7 +193,6 @@ async def _grant_for(session: AsyncSession, user: User, project: Project, topic:
     administrator agent working for a person who is not an active administrator gets its own roles' grant.
     """
     from specivo.services import acting_principal, issue_read_rule
-    from specivo.services.issue_service import IssueService
     from specivo.services.journal_service import JournalService
 
     if not await issue_read_rule.module_on(session, project.id):
@@ -202,10 +201,10 @@ async def _grant_for(session: AsyncSession, user: User, project: Project, topic:
     if is_admin:
         visibility: Visibility = "all"
     else:
-        best = await IssueService()._get_best_visibility(session, user, project)
+        best = await _bound_visibility(session, user, project)
         if best is None:
             return None
-        visibility = "own" if best == "own" else "all"
+        visibility = best
     private_notes = await JournalService().can_view_private_notes(session, user, project.id)
 
     return Grant(
@@ -218,6 +217,34 @@ async def _grant_for(session: AsyncSession, user: User, project: Project, topic:
         is_agent=user.is_service_account,
         works_for_id=user.works_for_id,
     )
+
+
+async def _bound_visibility(session: AsyncSession, user: User, project: Project) -> Visibility | None:
+    """*user*'s issue visibility on *project* ("own" or "all"), the stricter of its and its person's for an agent.
+
+    None when *user* (or the person an agent works for, or a person who is not
+    active) has no ``view_issues`` there.
+    """
+    from specivo.services import acting_principal
+    from specivo.services.issue_service import IssueService
+
+    issues = IssueService()
+    readers = [user]
+    binding = await acting_principal.read_binding(session, user)
+    if binding is not None:
+        if binding.person is None:
+            return None
+        readers.append(binding.person)
+    visibility: Visibility = "all"
+    for reader in readers:
+        if reader is not user and reader.is_admin:
+            continue
+        best = await issues._get_best_visibility(session, reader, project)
+        if best is None:
+            return None
+        if best == "own":
+            visibility = "own"
+    return visibility
 
 
 async def _issue_grant(session: AsyncSession, user: User, issue: Issue) -> Grant | None:
@@ -237,7 +264,8 @@ async def _as_stored_account(session: AsyncSession, user: User) -> AbstractConte
     A socket has no API key, so no principal is current. A service account then
     acts for the person it works for now (``acting_principal.account_principal``),
     with its admin rights only while that person is an active administrator: every
-    read below (issue visibility, private notes) is bound to the person, as a key's would be.
+    read below (the project's issue visibility, :func:`_bound_visibility`; issue reads;
+    private notes) is bound to the person, as a key's would be.
     """
     from specivo.services import acting_principal
 

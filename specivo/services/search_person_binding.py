@@ -5,7 +5,7 @@ Raw search SQL decides visibility with one CTE of the caller's projects
 reads only what both may see (``acting_principal.read_binding``), so for
 such an agent the search adds a second CTE, ``person_visibility``, built from
 the same SQL with the person in place of the caller, and every issue, comment,
-wiki and attachment predicate also asks it. A person who is an
+wiki, attachment and decision predicate also asks it. A person who is an
 administrator sees everything (nothing is added); one who is not active
 sees nothing.
 
@@ -66,11 +66,17 @@ def issue_sql(user: User, alias: str) -> str:
                          OR (pv.visibility_level = 1 AND {own})))"""  # noqa: S608
 
 
-def wiki_sql(user: User, project_id_column: str) -> str:
-    """`` AND ...`` admitting the wiki of *project_id_column* for the person too; empty when *user* is not bound."""
+def project_sql(user: User, project_id_column: str, condition: str) -> str:
+    """`` AND ...`` admitting *project_id_column* when the person's ``pv`` row meets *condition*; empty when
+    *user* is not bound."""
     if bound_person_id(user) is None:
         return ""
     return (
         f" AND {_ACTIVE} AND EXISTS (SELECT 1 FROM person_visibility pv"  # noqa: S608
-        f" WHERE pv.project_id = {project_id_column} AND pv.can_view_wiki)"
+        f" WHERE pv.project_id = {project_id_column} AND {condition})"
     )
+
+
+def wiki_sql(user: User, project_id_column: str) -> str:
+    """`` AND ...`` admitting the wiki of *project_id_column* for the person too; empty when *user* is not bound."""
+    return project_sql(user, project_id_column, "pv.can_view_wiki")

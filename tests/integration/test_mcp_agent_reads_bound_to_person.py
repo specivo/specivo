@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.register.issues import specivo_create_issue, specivo_list_issues, specivo_show_issue
 from specivo.mcp.register.search import specivo_search
+from specivo.models.decision import Decision
 from specivo.models.project import EnabledModule
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
@@ -98,3 +99,24 @@ async def test_issue_tools_find_nothing_where_issue_tracking_is_off(db_session: 
     assert await issue_count(db_session, w.home) == before
     # The other project keeps its issues.
     assert "Abroad" in await _call(w, "admin", specivo_show_issue, issue_ref=w.abroad_key)
+
+
+async def test_decisions_the_person_cannot_read_are_missing_from_their_agents_search(
+    db_session: AsyncSession, world: World
+) -> None:
+    """``for_priya`` is a member of private ``home``; ``priya`` is not."""
+    w = world
+    db_session.add(
+        Decision(
+            project_id=w.home.id,
+            number=1,
+            title="Rotate the signing keys",
+            statement="Signing keys rotate every quarter.",
+            author_id=w.user("alex").id,
+        )
+    )
+    await db_session.commit()
+    found = await _call(w, "for_alex", specivo_search, query="signing keys", scope="decisions")
+    assert "Rotate the signing keys" in found
+    found = await _call(w, "for_priya", specivo_search, query="signing keys", scope="decisions")
+    assert "Rotate the signing keys" not in found

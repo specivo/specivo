@@ -170,13 +170,18 @@ async def build_world(db: AsyncSession, prefix: str) -> World:
 
 
 async def new_entry(db: AsyncSession, w: World, owner: str, hours: str = "1.00", *, on_issue: bool = True) -> int:
-    """A new entry of *owner* on ``seed`` (on the project only without *on_issue*): its id."""
+    """A new entry of *owner* on ``seed`` (on the project only without *on_issue*): its id.
+
+    An agent's entry is stamped for the person it works for, as its key's writes are.
+    """
+    user = w.user(owner)
     entry = TimeEntryFactory.build(
         project_id=w.project.id,
         issue_id=w.seed_id if on_issue else None,
-        user_id=w.user(owner).id,
+        user_id=user.id,
         activity_id=w.activity_id,
         hours=Decimal(hours),
+        on_behalf_of_id=user.works_for_id if user.is_service_account else None,
     )
     db.add(entry)
     await db.commit()

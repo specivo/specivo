@@ -660,9 +660,8 @@ class TestOnBehalfOf:
             .scalars()
             .all()
         )
-        # The agent sees the issue and Alex does not: audited, without naming it.
-        assert [r.details["reason"] for r in refusals] == ["on_behalf_of_not_permitted"]
-        assert "Quiet harbour" not in str(refusals[0].details)
+        # Alex does not see the issue, so his agent does not either: hidden like a missing one, not a refusal.
+        assert refusals == []
 
     async def test_an_autonomous_agent_is_recorded_as_autonomous(self, db_session, cast):
         a, b, c = await chain(db_session, cast)

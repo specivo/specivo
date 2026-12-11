@@ -84,24 +84,27 @@ class AgentOwnerService:
 
     @staticmethod
     async def hidden_assigned_issues(session: AsyncSession, agent: User) -> list[Issue]:
-        """The issues assigned to *agent* that the person it works for may not see, by key.
+        """The issues assigned to *agent* that the person it works for may not see by roles, by key.
 
         The agent cannot open them either: its reads are bound to that person.
-        Empty for a person and for an agent working for nobody. A person who
-        is missing or not active sees nothing, so every assigned issue is listed.
+        Judged by the person's roles alone, so an issue in a project whose
+        issue tracking is off is not listed (switching the module back on
+        shows it to both again). Empty for a person, for an agent working for
+        nobody, and while its person is missing or not active: a deactivation
+        is often brief, and clearing every assignment for it would be hard to
+        undo.
         """
         if not agent.is_service_account or agent.works_for_id is None:
             return []
+        person = await session.get(User, agent.works_for_id)
+        if person is None or person.status != "active":
+            return []
         from specivo.services.issue_service import IssueService
 
-        stmt = select(Issue).where(Issue.assigned_to_id == agent.id)
-        person = await session.get(User, agent.works_for_id)
-        if person is not None and person.status == "active":
-            visible = await IssueService().visible_issues_clause(session, person)
-            if visible is not None:
-                stmt = stmt.where(Issue.id.not_in(select(Issue.id).where(visible)))
-            else:
-                return []
+        visible = await IssueService().visible_by_roles_clause(session, person)
+        if visible is None:
+            return []
+        stmt = select(Issue).where(Issue.assigned_to_id == agent.id, Issue.id.not_in(select(Issue.id).where(visible)))
         stmt = stmt.order_by(Issue.project_key, Issue.sequence_number)
         return list((await session.execute(stmt)).scalars())
 
