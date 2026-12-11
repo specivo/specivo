@@ -480,14 +480,16 @@ async def time_entry_edit(session: AsyncSession, actor: User, entry: TimeEntry) 
     (``TimeEntryService.get_visible``: time entry visibility, and the issue
     unless it is their own entry), except the agent's own entries, which the
     person reads through the issue only (an ``own`` visibility never shows
-    another account's entries). Any entry of the agent's account counts as
-    its own, also one logged while it worked for somebody else: entries do
-    not record the person.
+    another account's entries). The agent's own entries are those it logged
+    for this person (``on_behalf_of_id``): one it logged for a person it
+    worked for before, or before entries recorded the person, is somebody
+    else's and needs ``manage_time_entries``, as the read rule treats it
+    (``TimeEntryService.visible_entries_clause``).
     """
     principal = acting_principal.principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
         return
-    agents_own = entry.user_id == actor.id
+    agents_own = entry.user_id == actor.id and entry.on_behalf_of_id == principal.on_behalf_of_id
     permission = Permission.MANAGE_TIME_ENTRIES
     if (agents_own or entry.user_id == principal.on_behalf_of_id) and await acting_principal.person_refusal(
         session, actor, permission, entry.project_id
