@@ -461,14 +461,14 @@ jobs:
       # Sign by digest, never by tag: a tag can be moved, a digest cannot.
       - name: Sign images by digest
         run: |
-          cosign sign --yes "docker.io/specivo/specivo@${IMAGE_DIGEST}"
-          cosign sign --yes "ghcr.io/specivo/specivo@${IMAGE_DIGEST}"
+          scripts/cosign-retry.sh sign --yes "docker.io/specivo/specivo@${IMAGE_DIGEST}"
+          scripts/cosign-retry.sh sign --yes "ghcr.io/specivo/specivo@${IMAGE_DIGEST}"
 
       - name: Sign the SBOM file
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
-          cosign sign-blob --yes \
+          scripts/cosign-retry.sh sign-blob --yes \
             --bundle "specivo-${VERSION}.cdx.json.sigstore.json" \
             "specivo-${VERSION}.cdx.json"
 
@@ -513,7 +513,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
-          cosign sign-blob --yes \
+          scripts/cosign-retry.sh sign-blob --yes \
             --bundle "specivo-${VERSION}-bundle.tar.gz.sigstore.json" \
             "specivo-${VERSION}-bundle.tar.gz"
           cosign verify-blob "specivo-${VERSION}-bundle.tar.gz" \
@@ -703,7 +703,14 @@ jobs:
   # becoming a second red signal; the step summary says what is left.
   cleanup-on-failure:
     needs: [build-layout, push-by-digest, rescan-digest, sbom, sign, publish-tags, create-release]
-    if: ${{ (failure() || cancelled()) && needs.push-by-digest.result == 'success' }}
+    # Kept when only signing failed (a Sigstore outage): the digest stays
+    # untagged, so nobody pulls it by version, and "Re-run failed jobs" signs
+    # and tags it without rebuilding. Delete it by hand if the release is
+    # abandoned: scripts/delete-untagged-digest.sh.
+    if: >-
+      ${{ (failure() || cancelled())
+      && needs.push-by-digest.result == 'success'
+      && !(needs.sign.result == 'failure' && needs.rescan-digest.result == 'success' && needs.sbom.result == 'success') }}
     runs-on: ubuntu-latest
     continue-on-error: true
     # packages: write deletes GHCR versions with the job's own token. Nothing
