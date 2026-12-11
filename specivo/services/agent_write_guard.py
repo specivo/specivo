@@ -48,8 +48,11 @@ naming the item, before the change is written (anything flushed earlier in
 the request is rolled back with the refusal).
 
 The workflow binds the person too (:func:`issue_workflow`): a status change
-or a field write the person's roles forbid is refused the same way, after
-the actor's own workflow check, without the person's allowed statuses.
+or a field write the person's roles forbid, a new issue in a status the
+person may not create it in or without a field the person must fill, and a
+move that clears a field the person's rules protect are refused the same
+way, after the actor's own workflow check, without the person's allowed
+statuses.
 
 A write whose actor rule is more than one permission (edit a comment:
 ``edit_notes``, or ``edit_own_notes`` on one's own) runs that same rule for
@@ -83,10 +86,7 @@ if TYPE_CHECKING:
     from specivo.models.time_entry import TimeEntry
     from specivo.models.user import User
     from specivo.models.wiki import WikiPage
-    from specivo.schemas.issue import IssueUpdate
-
-#: The codes of a workflow refusal (``WorkflowService``): for the person they become ``on_behalf_of_not_permitted``.
-_WORKFLOW_CODES = frozenset({"workflow_transition_denied", "workflow_field_required", "workflow_field_readonly"})
+    from specivo.services.workflow_service import WorkflowWrite
 
 #: A rule a write holds its actor to, asked for the person an agent works for (see :func:`require_person_rule`).
 PersonRule = Callable[["User"], Awaitable[bool]]
@@ -187,38 +187,38 @@ async def issue_privacy(session: AsyncSession, actor: User, project_id: int) -> 
 
 
 async def issue_workflow(
-    session: AsyncSession, actor: User, issue: Issue, data: IssueUpdate, target_status_id: int
+    session: AsyncSession, actor: User, write: WorkflowWrite, permission: Permission = Permission.EDIT_ISSUES
 ) -> None:
-    """Refuse an edit of *issue* the workflow of the person *actor* acts for forbids.
+    """Refuse a *write* of an issue the workflow of the person *actor* acts for forbids.
 
-    Runs the transition (when the status changes) and the field rules of
-    *target_status_id* with the person's roles; the administrator bypass
-    applies only when the person is an administrator. Called after the
-    actor's own workflow check, so an agent's own denial keeps its 422. A
-    denial for the person is 403 ``on_behalf_of_not_permitted``, audited like
-    the other refusals, and never carries the person's allowed statuses.
-    No query unless *actor* acts for somebody else.
+    Runs the transition (when the status changes) and the field rules of the
+    status the write ends in with the person's roles; the administrator
+    bypass applies only when the person is an administrator. Every write
+    path calls it after the actor's own workflow check, so an agent's own
+    denial keeps its 422: an update (``edit_issues``), a new issue
+    (``add_issues``: a transition from the tracker's default status, and its
+    required fields) and a move (``edit_issues``: the fields it clears). A
+    denial for the person is 403 ``on_behalf_of_not_permitted``, audited
+    like the other refusals (*permission* names the write), and never
+    carries the person's allowed statuses. No query unless *actor* acts for
+    somebody else.
     """
+    project_id = write.issue.project_id
 
     async def allows(person: User) -> bool:
-        return await workflow_allows(session, person, issue, data, target_status_id)
+        return await workflow_allows(session, person, write)
 
-    await require_person_rule(session, actor, Permission.EDIT_ISSUES, issue.project_id, allows)
+    await require_person_rule(session, actor, permission, project_id, allows)
 
 
-async def workflow_allows(
-    session: AsyncSession, person: User, issue: Issue, data: IssueUpdate, target_status_id: int
-) -> bool:
-    """Whether *person*'s workflow allows *data* on *issue*, ending in *target_status_id*; audits nothing."""
-    from specivo.services.workflow_service import WorkflowService
+async def workflow_allows(session: AsyncSession, person: User, write: WorkflowWrite) -> bool:
+    """Whether *person*'s workflow allows *write*; audits nothing."""
+    from specivo.services.workflow_service import WORKFLOW_CODES, WorkflowService
 
-    workflow = WorkflowService()
     try:
-        if target_status_id != issue.status_id:
-            await workflow.validate_transition(session, issue, target_status_id, person)
-        await workflow.validate_field_rules(session, issue, data, person, target_status_id)
+        await WorkflowService().check(session, write, person)
     except AppError as exc:
-        if exc.code not in _WORKFLOW_CODES:
+        if exc.code not in WORKFLOW_CODES:
             raise
         return False
     return True

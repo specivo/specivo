@@ -68,7 +68,35 @@ Rules apply to every save of an issue in that status, and judge what the save ch
 
 A refused save answers `422` with `workflow_field_required` or `workflow_field_readonly` and the field
 name. Administrators are not bound by field rules. A rule applies when every role you hold in the project
-marks a field read-only, or any of them marks it required.
+marks a field read-only, or any of them marks it required. On a public project, someone who is not a
+member is judged by the **Non member** role; anyone else with no role in the project is refused
+(`workflow_no_project_role`) wherever a rule exists.
+
+### New issues
+
+A new issue starts in its tracker's default status. Creating it in another status counts as a
+transition from the default one, so your roles need that transition; otherwise the save answers `422`
+with `workflow_transition_denied`. The **New Issue** form starts on **-- Default --** for this reason.
+The required fields of the status the issue is created in need a value. Read-only rules don't apply to
+a new issue: they protect a value once the issue has one.
+
+A recurring pattern's template status is checked the same way when the pattern is saved, taken over, or
+its status or tracker changes. Its generated issues are then created in that status without a new check,
+so a workflow changed later doesn't stop the series.
+
+### Other changes to an issue
+
+- **Moving an issue** to another project clears its target version, sprint and category, and the
+  assignee when they can't be assigned there. The move is judged like a save that clears those fields,
+  by the rules of the issue's status where it is now: a read-only or required field with a value stops
+  the move.
+- **Completing a sprint** moves its unfinished issues to another sprint or the backlog without checking
+  field rules, since an issue kept in a completed sprint couldn't be moved out by anyone.
+- **A parent's** start date, due date and **% done** come from its children and are not judged by field
+  rules.
+
+An AI agent working for a person meets that person's workflow too: a status, a new issue or a move the
+person's roles don't allow is refused with `403` `on_behalf_of_not_permitted`.
 
 Status changes made from a repository follow the same rules: `Fixes ACME-12` in a commit moves the
 issue only if its author's roles allow the transition, and merge automation only if the

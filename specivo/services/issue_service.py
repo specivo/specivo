@@ -19,7 +19,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.journal import Journal
-from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
+from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus
 from specivo.models.member import Member, MemberRole
 from specivo.models.notification import Notification
 from specivo.models.project import PROJECT_STATUS_ACTIVE, Project, ProjectKeyAlias
@@ -29,6 +29,7 @@ from specivo.models.time_entry import ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.schemas.issue import ISSUE_DATE_FIELDS, ISSUE_ESTIMATE_FIELDS, IssueCreate, IssueUpdate
+from specivo.schemas.workflow import FIELD_RULE_FIELDS
 from specivo.services import (
     acting_principal,
     agent_write_guard,
@@ -48,6 +49,7 @@ from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
 from specivo.services.nested_set_service import NestedSetService
 from specivo.services.watcher_service import WatcherService
+from specivo.services.workflow_service import WorkflowWrite
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +115,12 @@ class CreateChecks:
     - ``module``: the project's issue tracking module is on, else 403 (off:
       the import loads a project's history whatever its modules; the
       recurring generator keeps its own rules).
+    - ``workflow``: the workflow allows the new issue, as a transition from
+      its tracker's default status to the status it is created in, with the
+      required field rules of that status (``WorkflowService.creation``; off:
+      the import keeps the source's status, a recurring pattern's template
+      status was judged when the pattern was saved). While it is on, an
+      agent's person is judged too.
 
     The "on behalf of" guard (``agent_write_guard``) has no switch: it acts
     only for an agent working for a person, which the import never is (it
@@ -128,6 +136,7 @@ class CreateChecks:
     date_order: bool = True
     priority_active: bool = True
     module: bool = True
+    workflow: bool = True
 
 
 ALL_CHECKS = CreateChecks()
@@ -309,25 +318,6 @@ class IssueService:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
-
-    async def _resolve_default_status(self, session: AsyncSession, tracker_id: int) -> int:
-        """Return the tracker's default_status_id, or the first status by position."""
-        result = await session.execute(select(Tracker).where(Tracker.id == tracker_id))
-        tracker = result.scalar_one_or_none()
-        if tracker is None:
-            raise NotFoundError(f"Tracker {tracker_id} not found")
-        if tracker.default_status_id is not None:
-            return tracker.default_status_id
-        # Fall back to first status ordered by position
-        fallback = await session.execute(select(IssueStatus).order_by(IssueStatus.position).limit(1))
-        status = fallback.scalar_one_or_none()
-        if status is None:
-            raise AppError(
-                code="validation_error",
-                message=_("No issue statuses found; run seed data first"),
-                status_code=422,
-            )
-        return status.id
 
     async def _resolve_default_priority(self, session: AsyncSession) -> int:
         """Return the is_default=True priority, or the first active one."""
@@ -865,15 +855,15 @@ class IssueService:
         await agent_write_guard.issue_create(session, author, project.id, data.parent_id)
 
         # Resolve optional fields to defaults before writing anything
-        status_id = data.status_id
-        if status_id is None:
-            status_id = await self._resolve_default_status(session, data.tracker_id)
-
         priority_id = data.priority_id
         if priority_id is None:
             priority_id = await self._resolve_default_priority(session)
         else:
             await require_priority(session, priority_id, active=checks.priority_active)
+        values = {**data.model_dump(include=set(FIELD_RULE_FIELDS)), "priority_id": priority_id}
+        status_id = await self.workflow_service.initial_status(
+            session, project.id, data.tracker_id, data.status_id, values, author, checked=checks.workflow
+        )
 
         is_private = await issue_privacy.resolve(
             session,
@@ -1430,13 +1420,10 @@ class IssueService:
                 details={"current_lock_version": issue.lock_version},
             )
 
-        # Workflow validation — before applying changes
-        if data.status_id is not None and data.status_id != issue.status_id:
-            await self.workflow_service.validate_transition(session, issue, data.status_id, user)
-        # Field rules apply on every update, for the status the issue ends up in.
+        # Workflow validation — before applying changes: the transition, and the
+        # field rules of the status the issue ends up in, on every update.
         target_status_id = data.status_id if data.status_id is not None else issue.status_id
-        await self.workflow_service.validate_field_rules(session, issue, data, user, target_status_id)
-        await agent_write_guard.issue_workflow(session, user, issue, data, target_status_id)
+        await self.workflow_service.check_write(session, WorkflowWrite(issue, data, target_status_id), user)
         await issue_privacy.check_change(session, issue, data.is_private, user)
         # Only a change is checked, for the priority as for the assignee: one
         # switched off since stays on an issue that has it.
@@ -1575,6 +1562,10 @@ class IssueService:
                 field="target_project_key",
             )
 
+        new_assignee_id = await assignable_or_none(session, target_project, issue.assigned_to_id, user)
+        # The fields the move clears, judged by the field rules where the issue is now.
+        await self.workflow_service.check_write(session, self.workflow_service.move(issue, new_assignee_id), user)
+
         old_project_key = issue.project_key
         old_seq = issue.sequence_number
         before = domain_events.IssueSnapshot.of(issue)
@@ -1604,7 +1595,7 @@ class IssueService:
         issue.fixed_version_id = None
         issue.sprint_id = None
         issue.category_id = None
-        issue.assigned_to_id = await assignable_or_none(session, target_project, issue.assigned_to_id, user)
+        issue.assigned_to_id = new_assignee_id
 
         # Tags are project-scoped — drop the source project's tag links.
         await session.execute(delete(TagLink).where(TagLink.issue_id == issue.id))

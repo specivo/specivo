@@ -140,9 +140,18 @@ logger = logging.getLogger(__name__)
 #: ``assignable_ids`` in ``_rotation_assignee`` (one check, not two).
 #: For an agent's pattern the person's ``set_issues_private`` is asked before the
 #: run (``recurring_refusal``), and the "on behalf of" guard, which has no switch,
-#: asks it again in ``issue_privacy.resolve``.
+#: asks it again in ``issue_privacy.resolve``. The template status was judged by
+#: the workflow when the pattern was saved (``RecurringPatternService``), as a new
+#: issue's status is; a workflow changed since does not stop the series, and the
+#: field rules judge the generated issue's later edits.
 _GENERATED_CHECKS = CreateChecks(
-    privacy_permission=False, metadata=False, assignee=False, date_order=False, priority_active=False, module=False
+    privacy_permission=False,
+    metadata=False,
+    assignee=False,
+    date_order=False,
+    priority_active=False,
+    module=False,
+    workflow=False,
 )
 
 

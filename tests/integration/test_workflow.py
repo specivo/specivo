@@ -602,11 +602,12 @@ async def test_required_refuses_an_explicit_clear(
     version,
 ) -> None:
     """Clearing a required field is refused, on a transition and while in the status."""
+    token = await _login(client, dev_user.login)
+    # The issue predates the rules (a new issue would need the version already).
+    issue = await _create_issue(client, token, project.key, tracker.id, new_status.id, priority.id)
     db_session.add(_rule(tracker, developer_role, in_progress_status, "fixed_version_id", "required"))
     db_session.add(_rule(tracker, developer_role, new_status, "fixed_version_id", "required"))
     await db_session.commit()
-    token = await _login(client, dev_user.login)
-    issue = await _create_issue(client, token, project.key, tracker.id, new_status.id, priority.id)
 
     # Old issues without the field stay editable: only clearing it is refused.
     resp = await _patch(client, token, issue["key"], subject="Edited without a version")
