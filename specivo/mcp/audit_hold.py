@@ -18,17 +18,6 @@ decides the held events (``audit_throttle.admit_held``), writes them and the
 buffer in one session on the process engine, and settles the claims, as the
 middleware does after a response. :func:`drain` waits for those tasks (the
 app's shutdown, and tests that read the rows).
-
-Backpressure: a flood of calls must slow down instead of piling up rows, without
-telling a caller anything and without losing a row. So a call's write is
-scheduled before anything is awaited (a call cancelled later still leaves its
-rows), and then, if its key already has :data:`MAX_PENDING_PER_KEY` writes
-pending, or all keys :data:`MAX_PENDING_WRITES`, it waits for that snapshot of
-earlier writes, never its own, to fall under the mark, for at most
-:data:`BACKLOG_WAIT_SECONDS`. The snapshot is taken before the call's own write
-is added, so the wait is the same whether the call wrote rows or not; the per-key
-mark makes a flooding key wait on its own backlog, not the others; the deadline
-bounds every wait, and :data:`WRITE_SECONDS` bounds every write.
 """
 
 from __future__ import annotations
@@ -54,18 +43,8 @@ logger = logging.getLogger(__name__)
 
 #: The tasks writing the held rows of finished tool calls, kept so none is dropped mid-run.
 _finishing: set[asyncio.Task[None]] = set()
-#: The same tasks by the API key of their call (its non-reversible principal; "" without a key).
-_by_key: dict[str, set[asyncio.Task[None]]] = {}
 #: At most this many of those tasks write at once, each with one pooled connection.
 MAX_CONCURRENT_WRITES = 4
-#: With this many writes pending for all keys, a finished call waits for them (see the module docstring).
-MAX_PENDING_WRITES = 256
-#: With this many writes pending for its own key, a finished call waits for those.
-MAX_PENDING_PER_KEY = 32
-#: The longest a call waits out a backlog before it answers anyway.
-BACKLOG_WAIT_SECONDS = 5.0
-#: The longest one write of held rows may take; past it the rows are given up, with a warning.
-WRITE_SECONDS = 30.0
 #: One semaphore per event loop (a semaphore belongs to the loop it first waits on).
 _writers: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
 
@@ -94,55 +73,10 @@ async def held_audit() -> AsyncIterator[None]:
         yield
     finally:
         held = release_audit_context(token)
-        key = _caller_key()
-        ahead, mark = _backlog_ahead(key)  # before this call's own write: the wait cannot depend on it
         if buffer or held:
-            _schedule(key, buffer, held)
-        if ahead:
-            await _wait_out(ahead, mark)
-
-
-def _caller_key() -> str:
-    from specivo.mcp.auth import key_principal, mcp_raw_key_var
-
-    raw_key = mcp_raw_key_var.get()
-    return key_principal(raw_key) if raw_key else ""
-
-
-def _backlog_ahead(key: str) -> tuple[set[asyncio.Task[None]], int]:
-    """The pending writes a call of *key* must wait on, and how few of them must remain."""
-    own = _by_key.get(key, set())
-    if len(own) >= MAX_PENDING_PER_KEY:
-        return set(own), MAX_PENDING_PER_KEY
-    if len(_finishing) >= MAX_PENDING_WRITES:
-        return set(_finishing), MAX_PENDING_WRITES
-    return set(), 0
-
-
-def _schedule(key: str, buffer: list[dict[str, Any]], held: list[HeldEvent]) -> None:
-    task = asyncio.create_task(_finish(buffer, held))
-    _finishing.add(task)
-    _by_key.setdefault(key, set()).add(task)
-    task.add_done_callback(lambda done: _forget(key, done))
-
-
-def _forget(key: str, task: asyncio.Task[None]) -> None:
-    _finishing.discard(task)
-    own = _by_key.get(key)
-    if own is not None:
-        own.discard(task)
-        if not own:
-            del _by_key[key]
-
-
-async def _wait_out(ahead: set[asyncio.Task[None]], mark: int) -> None:
-    """Wait until fewer than *mark* of *ahead* are pending, at most ``BACKLOG_WAIT_SECONDS``; cancels no write."""
-    try:
-        async with asyncio.timeout(BACKLOG_WAIT_SECONDS):
-            while len(ahead) >= mark:
-                _done, ahead = await asyncio.wait(ahead, return_when=asyncio.FIRST_COMPLETED)
-    except TimeoutError:
-        logger.info("An MCP tool call answered with %d held audit writes still pending ahead of it", len(ahead))
+            task = asyncio.create_task(_finish(buffer, held))
+            _finishing.add(task)
+            task.add_done_callback(_finishing.discard)
 
 
 async def _finish(buffer: list[dict[str, Any]], held: list[HeldEvent]) -> None:
@@ -150,8 +84,7 @@ async def _finish(buffer: list[dict[str, Any]], held: list[HeldEvent]) -> None:
     await asyncio.sleep(0)  # let the call's answer go out first
     try:
         async with _writer_slots():
-            async with asyncio.timeout(WRITE_SECONDS):  # the write itself, not the wait for a slot
-                await _decide_and_write(buffer, held)
+            await _decide_and_write(buffer, held)
     except Exception:  # an audit write never breaks anything else
         logger.warning("Held audit rows of an MCP tool call could not be written", exc_info=True)
 
