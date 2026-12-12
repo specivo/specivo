@@ -187,3 +187,25 @@ async def test_a_client_that_goes_away_mid_body_gets_the_apps_own_answer() -> No
 
     await BodyLimit(app)(_scope(), receive, send)
     assert sent[0]["status"] == 500  # no refusal of ours: the client left within the cap and in time
+
+
+async def test_an_app_that_raises_on_the_refusal_is_not_an_error() -> None:
+    """The SSE message post lets the "client went away" escape: the refusal is still sent, nothing is raised."""
+
+    async def raises_on_disconnect(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        while (await receive())["type"] == "http.request":
+            pass
+        raise RuntimeError("client disconnected")
+
+    client = _Client([b"x" * (1024 * 1024)] * 5)
+    await BodyLimit(raises_on_disconnect)(_scope(), client.receive, client.send)
+    assert client.status == 413 and len(client.sent) == 2
+
+
+async def test_an_app_error_without_a_refusal_still_raises() -> None:
+    async def broken(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        raise RuntimeError("broken")
+
+    client = _Client([b"{}"])
+    with pytest.raises(RuntimeError):
+        await BodyLimit(broken)(_scope(length=2), client.receive, client.send)

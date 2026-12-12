@@ -16,8 +16,11 @@ with throttled events held back and :func:`~specivo.services.security_audit_serv
 rows buffered. When the call ends, successfully or not, a task of its own
 decides the held events (``audit_throttle.admit_held``), writes them and the
 buffer in one session on the process engine, and settles the claims, as the
-middleware does after a response. :func:`drain` waits for those tasks (the
-app's shutdown, and tests that read the rows).
+middleware does after a response. Past :data:`MAX_PENDING_WRITES` such
+tasks waiting, a call waits for its own before it answers, so a flood of
+calls (refused ones included) slows down instead of piling up rows that a
+shutdown would lose. :func:`drain` waits for those tasks (the app's
+shutdown, and tests that read the rows).
 """
 
 from __future__ import annotations
@@ -45,6 +48,9 @@ logger = logging.getLogger(__name__)
 _finishing: set[asyncio.Task[None]] = set()
 #: At most this many of those tasks write at once, each with one pooled connection.
 MAX_CONCURRENT_WRITES = 4
+#: With this many still waiting, a finished call writes its rows itself before it answers (as
+#: ``AuditBatchMiddleware`` does for every request), so a flood of calls cannot pile up unwritten rows.
+MAX_PENDING_WRITES = 256
 #: One semaphore per event loop (a semaphore belongs to the loop it first waits on).
 _writers: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
 
@@ -77,6 +83,9 @@ async def held_audit() -> AsyncIterator[None]:
             task = asyncio.create_task(_finish(buffer, held))
             _finishing.add(task)
             task.add_done_callback(_finishing.discard)
+            if len(_finishing) > MAX_PENDING_WRITES:
+                # Backlog: this call waits for its own rows (shielded, so a cancelled call still writes them).
+                await asyncio.shield(task)
 
 
 async def _finish(buffer: list[dict[str, Any]], held: list[HeldEvent]) -> None:

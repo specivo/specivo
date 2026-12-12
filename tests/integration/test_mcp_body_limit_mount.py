@@ -51,26 +51,46 @@ async def test_a_declared_oversized_body_is_refused_before_the_key_is_checked(
     assert key_checks == []
 
 
+def _chunks(counter: list[int]) -> AsyncIterator[bytes]:
+    async def chunks() -> AsyncIterator[bytes]:
+        for _ in range(8):
+            counter[0] += 1
+            yield b" " * (1024 * 1024)
+
+    return chunks()
+
+
 @pytest.mark.parametrize("path", _PATHS)
-async def test_a_streamed_body_without_a_valid_key_is_answered_401_unread(
+async def test_a_streamed_body_with_a_malformed_key_is_answered_401_unread(
     client: AsyncClient, key_checks: list[str], path: str
 ) -> None:
     """No Content-Length: the key check answers first, and not one chunk of the body is pulled."""
-    pulled = 0
-
-    async def chunks() -> AsyncIterator[bytes]:
-        nonlocal pulled
-        for _ in range(8):
-            pulled += 1
-            yield b" " * (1024 * 1024)
-
+    pulled = [0]
     resp = await client.post(
         path,
-        content=chunks(),
+        content=_chunks(pulled),
         headers={"Authorization": "Bearer spv_not_a_key", "Content-Type": "application/json"},
     )
     assert resp.status_code == 401, resp.text
-    assert key_checks == ["spv_not_a_key"] and pulled == 0
+    assert key_checks == ["spv_not_a_key"] and pulled == [0]
+
+
+@pytest.mark.parametrize("path", _PATHS)
+async def test_a_streamed_body_with_a_well_formed_unknown_key_is_read_only_up_to_the_cap(
+    client: AsyncClient, path: str
+) -> None:
+    """The transport checks a key's form only; the SDK reads the body before the key is looked up.
+
+    So the body of a well-formed key nobody holds is read, but no further than the cap (413).
+    """
+    pulled = [0]
+    resp = await client.post(
+        path,
+        content=_chunks(pulled),
+        headers={"Authorization": "Bearer spv_" + "x" * 40, "Content-Type": "application/json"},
+    )
+    assert resp.status_code == 413, resp.text
+    assert pulled[0] <= 6
 
 
 @pytest.mark.parametrize("path", _PATHS)

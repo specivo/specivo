@@ -64,8 +64,15 @@ class BodyLimit:
             await _refuse(send, _TOO_LARGE, f"Request body is larger than {self.limit // (1024 * 1024)} MiB")
             return
         guard = _Guard(receive, send, self.limit, self.deadline)
-        await self.app(scope, guard.receive, guard.send)
-        await guard.finish()
+        try:
+            await self.app(scope, guard.receive, guard.send)
+        except Exception:
+            # An app that raises on the "client went away" we gave it (the SSE message post does):
+            # the refusal is the answer, not an error to log.
+            if guard.refusal is None:
+                raise
+        finally:
+            await guard.finish()
 
 
 class _Guard:
