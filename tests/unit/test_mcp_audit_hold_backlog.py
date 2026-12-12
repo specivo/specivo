@@ -8,6 +8,7 @@ up rows that a shutdown would lose.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -41,10 +42,36 @@ async def test_rows_are_written_after_the_call_while_few_wait(written: list[list
     assert len(written) == 1 and written[0][0]["event_type"] == "sessions_revoked"
 
 
-async def test_past_the_backlog_a_call_writes_its_rows_before_it_answers(
-    written: list[list[dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
+async def _quiet_call() -> None:
+    async with audit_hold.held_audit():
+        pass
+
+
+@pytest.mark.parametrize("call", [_one_call, _quiet_call], ids=["with_rows", "without_rows"])
+async def test_past_the_backlog_every_call_waits_until_the_writes_are_done(
+    written: list[list[dict[str, Any]]], monkeypatch: pytest.MonkeyPatch, call: Any
 ) -> None:
+    """With or without rows of its own, a call answers only once the backlog is under the mark.
+
+    So the wait cannot tell a call that wrote a refusal from one that wrote nothing.
+    """
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow(buffer: list[dict[str, Any]], held: list[Any]) -> None:
+        started.set()
+        await release.wait()
+        written.append(buffer)
+
+    monkeypatch.setattr(audit_hold, "_decide_and_write", slow)
+    await _one_call()  # one write pending, stuck
+    await started.wait()
     monkeypatch.setattr(audit_hold, "MAX_PENDING_WRITES", 0)
-    await _one_call()
-    assert len(written) == 1
+
+    answered = asyncio.create_task(call())
+    await asyncio.sleep(0.05)
+    assert not answered.done()
+    release.set()
+    await asyncio.wait_for(answered, 5)
+    await audit_hold.drain()
     assert not audit_hold._finishing

@@ -17,8 +17,9 @@ rows buffered. When the call ends, successfully or not, a task of its own
 decides the held events (``audit_throttle.admit_held``), writes them and the
 buffer in one session on the process engine, and settles the claims, as the
 middleware does after a response. Past :data:`MAX_PENDING_WRITES` such
-tasks waiting, a call waits for its own before it answers, so a flood of
-calls (refused ones included) slows down instead of piling up rows that a
+tasks waiting, every call (with rows or without, so the delay says nothing
+about what it wrote) waits until the backlog is back under the mark before
+it answers, so a flood of calls slows down instead of piling up rows that a
 shutdown would lose. :func:`drain` waits for those tasks (the app's
 shutdown, and tests that read the rows).
 """
@@ -48,8 +49,8 @@ logger = logging.getLogger(__name__)
 _finishing: set[asyncio.Task[None]] = set()
 #: At most this many of those tasks write at once, each with one pooled connection.
 MAX_CONCURRENT_WRITES = 4
-#: With this many still waiting, a finished call writes its rows itself before it answers (as
-#: ``AuditBatchMiddleware`` does for every request), so a flood of calls cannot pile up unwritten rows.
+#: With more than this many still waiting, every finished call (with rows or without) waits until
+#: the backlog is under the mark before it answers, so a flood of calls cannot pile up unwritten rows.
 MAX_PENDING_WRITES = 256
 #: One semaphore per event loop (a semaphore belongs to the loop it first waits on).
 _writers: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
@@ -83,9 +84,10 @@ async def held_audit() -> AsyncIterator[None]:
             task = asyncio.create_task(_finish(buffer, held))
             _finishing.add(task)
             task.add_done_callback(_finishing.discard)
-            if len(_finishing) > MAX_PENDING_WRITES:
-                # Backlog: this call waits for its own rows (shielded, so a cancelled call still writes them).
-                await asyncio.shield(task)
+        # Backlog: every call waits, with rows or without, so the wait tells nothing about what it
+        # wrote. asyncio.wait cancels no write, so a cancelled call still leaves its rows written.
+        while len(_finishing) > MAX_PENDING_WRITES:
+            await asyncio.wait(set(_finishing), return_when=asyncio.FIRST_COMPLETED)
 
 
 async def _finish(buffer: list[dict[str, Any]], held: list[HeldEvent]) -> None:
