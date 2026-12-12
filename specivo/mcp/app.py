@@ -34,7 +34,7 @@ from specivo.mcp.client_context import (
 )
 from specivo.mcp.compact_server import SpecivoMCPServer
 from specivo.mcp.toolsets import ToolsetMiddleware
-from specivo.mcp.untrusted import UNTRUSTED_TEXT_NOTE
+from specivo.mcp.untrusted import UNTRUSTED_TEXT_NOTE, one_line
 from specivo.services import acting_principal
 from specivo.services.agent_session_service import CLIENT_TYPE_MCP, AgentSessionService
 from specivo.services.api_key_scope import activate_api_key_scope, end_scope_context, start_scope_context
@@ -153,10 +153,15 @@ def _to_tool_error(exc: Exception) -> ToolError:
     ``ValueError`` raised by argument checks) forward their message.
     Anything else is logged server-side and reported generically, so SQL,
     file paths or other internal state never reach the MCP client.
+
+    A message can name stored text (a heading, a field, a title), so it goes
+    out on one line (``untrusted.one_line``): a name with a line break or a
+    bidi override cannot start a line of its own in the error either.
     """
     if isinstance(exc, ToolError):
-        return exc
+        message = str(exc)
+        return exc if one_line(message) == message else ToolError(one_line(message))
     if isinstance(exc, AppError | ValueError):
-        return ToolError(str(exc))
+        return ToolError(one_line(str(exc)))
     logger.exception("MCP tool failed with an unexpected error")
     return ToolError(_INTERNAL_TOOL_ERROR)

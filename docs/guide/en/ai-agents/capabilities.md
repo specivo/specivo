@@ -343,6 +343,7 @@ way an agent can tell apart from the tool's own words:
     a backslash (`\`) in front of it.
 - **Names and titles** (issue subjects, page titles, display names, tags, branch names) are always
   printed on one line: a line break or an invisible formatting character in one becomes a space.
+  An error message is printed on one line too, since it can name a stored title or field.
 - **JSON results** (`specivo_get_links`, `specivo_resolve_refs`, `specivo_issue_development`) stay
   valid JSON, with every string in them on one line and no longer text (the passage that mentions a
   concept is left out). A metadata value (`specivo_metadata` with
