@@ -337,10 +337,13 @@ way an agent can tell apart from the tool's own words:
     ```
 
     The tag is made for each text by the server and cannot be guessed by whoever wrote the text, so
-    no text can close its block early and carry on as if the tool said it. A line inside the text
-    that only looks like a marker gets a backslash (`\`) in front of it.
+    no text can close its block early and carry on as if the tool said it. It is derived from the
+    server's `SECRET_KEY`, so the same text gets the same tag from every worker and after a restart;
+    changing `SECRET_KEY` changes the tags. A line inside the text that only looks like a marker gets
+    a backslash (`\`) in front of it.
 - **Names and titles** (issue subjects, page titles, display names, tags, branch names) are always
   printed on one line: a line break or an invisible formatting character in one becomes a space.
+  An error message is printed on one line too, since it can name a stored title or field.
 - **JSON results** (`specivo_get_links`, `specivo_resolve_refs`, `specivo_issue_development`) stay
   valid JSON, with every string in them on one line and no longer text (the passage that mentions a
   concept is left out). A metadata value (`specivo_metadata` with

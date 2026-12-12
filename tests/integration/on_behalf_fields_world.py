@@ -28,6 +28,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.mcp.audit_hold import drain
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
@@ -206,6 +207,7 @@ async def pattern_count(db: AsyncSession, w: World) -> int:
 
 async def refusals(db: AsyncSession, actor: User) -> list[SecurityAuditLog]:
     """The ``on_behalf_of_refused`` audit rows of *actor*."""
+    await drain()  # rows an MCP tool call held back are written after it answered
     stmt = select(SecurityAuditLog).where(
         SecurityAuditLog.user_id == actor.id, SecurityAuditLog.event_type == "on_behalf_of_refused"
     )

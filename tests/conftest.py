@@ -152,3 +152,13 @@ async def _vector_tests_lock(db_session, monkeypatch: pytest.MonkeyPatch) -> Non
     await db_session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": VECTOR_TESTS_LOCK})
     await lock_vector_tables(db_session)
     monkeypatch.setattr(vector_partitions, "LOCK_TIMEOUT", TEST_LOCK_TIMEOUT)
+
+
+@pytest.fixture(autouse=True)
+def _forget_usable_mcp_keys():
+    """Each test starts with the MCP transport's cache of usable keys empty."""
+    from specivo.mcp import auth as mcp_auth
+
+    mcp_auth._usable_keys.clear()
+    yield
+    mcp_auth._usable_keys.clear()

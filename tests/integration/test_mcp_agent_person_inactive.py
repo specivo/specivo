@@ -17,6 +17,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.app import _get_session_and_user
+from specivo.mcp.audit_hold import drain
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.models.auth import ApiKey
 from specivo.models.security_audit import SecurityAuditLog
@@ -32,6 +33,7 @@ pytestmark = [
 
 
 async def _refusals(db_engine, agent_id: int) -> list[dict]:
+    await drain()  # rows an MCP tool call held back are written after it answered
     async with db_engine.connect() as conn:
         rows = await conn.execute(
             select(SecurityAuditLog.details).where(

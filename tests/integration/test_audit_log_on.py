@@ -24,6 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.mcp.audit_hold import drain
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
@@ -172,6 +173,24 @@ async def test_invalid_api_key_writes_auth_failure(client: AsyncClient, db_sessi
     [row] = await _rows(db_session, AuditEvent.AUTH_FAILURE)
     assert row.details["reason"] == "api_key_invalid"
     assert row.user_id is None
+    assert row.ip_address is not None
+
+
+@pytest.mark.parametrize("path", ["/mcp/", "/mcp/sse/"])
+async def test_mcp_transport_refusing_an_unknown_key_writes_one_auth_failure(
+    client: AsyncClient, db_session: AsyncSession, path: str
+) -> None:
+    """The transport looks a well-formed key up before any body is read; the refusal is audited once."""
+    headers = _bearer("spv_" + "q" * 40)
+    if path == "/mcp/":
+        resp = await client.post(path, json={"jsonrpc": "2.0", "id": 1, "method": "ping"}, headers=headers)
+    else:
+        resp = await client.get(path, headers=headers)
+    assert resp.status_code == 401
+
+    [row] = await _rows(db_session, AuditEvent.AUTH_FAILURE)
+    assert row.details["source"] == "mcp"
+    assert row.details["reason"] == "api_key_invalid"
     assert row.ip_address is not None
 
 
@@ -635,6 +654,7 @@ async def test_mcp_tool_call_over_http_records_where_it_came_from(mcp_key, db_en
 
 
 async def _refused_mcp_rows(db_engine) -> list[Any]:
+    await drain()  # rows an MCP tool call held back are written after it answered
     async with db_engine.connect() as conn:
         stmt = only_own_audit_rows(
             select(SecurityAuditLog.details, SecurityAuditLog.ip_address, SecurityAuditLog.user_agent)
