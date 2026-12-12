@@ -61,36 +61,24 @@ def _chunks(counter: list[int]) -> AsyncIterator[bytes]:
 
 
 @pytest.mark.parametrize("path", _PATHS)
-async def test_a_streamed_body_with_a_malformed_key_is_answered_401_unread(
-    client: AsyncClient, key_checks: list[str], path: str
+@pytest.mark.parametrize("key", ["spv_not_a_key", "spv_" + "x" * 40], ids=["malformed", "unknown"])
+async def test_a_streamed_body_without_a_usable_key_is_answered_401_unread(
+    client: AsyncClient, key_checks: list[str], path: str, key: str
 ) -> None:
-    """No Content-Length: the key check answers first, and not one chunk of the body is pulled."""
+    """No Content-Length: the key check (its form, then the DB) answers first, and not one chunk is pulled."""
     pulled = [0]
     resp = await client.post(
         path,
         content=_chunks(pulled),
-        headers={"Authorization": "Bearer spv_not_a_key", "Content-Type": "application/json"},
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
     assert resp.status_code == 401, resp.text
-    assert key_checks == ["spv_not_a_key"] and pulled == [0]
+    assert key_checks == [key] and pulled == [0]
 
 
-@pytest.mark.parametrize("path", _PATHS)
-async def test_a_streamed_body_with_a_well_formed_unknown_key_is_read_only_up_to_the_cap(
-    client: AsyncClient, path: str
-) -> None:
-    """The transport checks a key's form only; the SDK reads the body before the key is looked up.
-
-    So the body of a well-formed key nobody holds is read, but no further than the cap (413).
-    """
-    pulled = [0]
-    resp = await client.post(
-        path,
-        content=_chunks(pulled),
-        headers={"Authorization": "Bearer spv_" + "x" * 40, "Content-Type": "application/json"},
-    )
-    assert resp.status_code == 413, resp.text
-    assert pulled[0] <= 6
+async def test_an_sse_stream_is_not_opened_for_an_unknown_key(client: AsyncClient) -> None:
+    resp = await client.get("/mcp/sse", headers={"Authorization": "Bearer spv_" + "x" * 40})
+    assert resp.status_code == 401, resp.text
 
 
 @pytest.mark.parametrize("path", _PATHS)

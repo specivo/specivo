@@ -15,8 +15,9 @@ Provides two transports:
   Each GET is a new session; it is served already initialized so a client
   that reconnects its stream keeps working without a second handshake.
 
-Both transports use ``Bearer spv_...`` API key authentication, and both
-refuse a request body over ``MCP_MAX_BODY_BYTES`` with 413 before reading it
+Both transports use ``Bearer spv_...`` API key authentication, checked
+against the DB before a request body is read (``SpvTokenVerifier``), and both
+refuse a request body over ``MCP_MAX_BODY_BYTES`` with 413
 (``specivo.mcp.body_limit``).
 """
 

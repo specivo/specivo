@@ -133,11 +133,7 @@ class TestSSEAuthRejection:
 
 class TestSpvTokenVerifier:
     async def test_valid_key_returns_access_token(self, mcp_key):
-        """SpvTokenVerifier.verify_token returns AccessToken for valid format key.
-
-        Transport-level auth is format-only (no DB hit).  Real auth
-        happens at tool-level via authenticate_mcp_tool.
-        """
+        """SpvTokenVerifier.verify_token returns an AccessToken for a usable key."""
         from specivo.core.constants import MCP_PENDING_CLIENT_ID
         from specivo.mcp.auth import SpvTokenVerifier
 
@@ -147,16 +143,36 @@ class TestSpvTokenVerifier:
         assert result is not None
         assert result.client_id == MCP_PENDING_CLIENT_ID
 
-    async def test_valid_format_but_unknown_key_passes_transport(self):
-        """Transport auth accepts any key with valid spv_ format.
-
-        Unknown keys are rejected at tool-level, not transport-level.
-        """
+    async def test_valid_format_but_unknown_key_is_refused_at_the_transport(self):
+        """The transport looks a well-formed key up, so an unknown one gets no further (nor its body read)."""
         from specivo.mcp.auth import SpvTokenVerifier
 
         verifier = SpvTokenVerifier()
         result = await verifier.verify_token("spv_does_not_exist_but_long_enough_key_1234567890")
-        assert result is not None  # transport accepts — tool-level rejects
+        assert result is None
+
+    async def test_a_usable_key_is_looked_up_once_per_address_within_the_ttl(self, mcp_key, monkeypatch):
+        """Requests of a live session cost one DB check per TTL; every tool call still checks the key itself."""
+        from specivo.mcp import auth as mcp_auth
+
+        raw_key, _, _ = mcp_key
+        lookups: list[str] = []
+        real = mcp_auth.resolve_key_owner
+
+        async def counting(key: str):
+            lookups.append(key)
+            return await real(key)
+
+        monkeypatch.setattr(mcp_auth, "resolve_key_owner", counting)
+        verifier = mcp_auth.SpvTokenVerifier()
+        assert await verifier.verify_token(raw_key) is not None
+        assert await verifier.verify_token(raw_key) is not None
+        assert lookups == [raw_key]
+        monkeypatch.setattr(mcp_auth, "TRANSPORT_KEY_TTL_SECONDS", 0.0)
+        mcp_auth._usable_keys.clear()
+        assert await verifier.verify_token(raw_key) is not None
+        assert await verifier.verify_token(raw_key) is not None
+        assert lookups == [raw_key] * 3
 
     async def test_non_spv_key_returns_none(self):
         from specivo.mcp.auth import SpvTokenVerifier
