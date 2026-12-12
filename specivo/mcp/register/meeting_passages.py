@@ -1,6 +1,6 @@
 """Meetings: correct a transcript's passages and connect them to the tracker (toolset ``meetings``).
 
-Like every meetings wrapper, each runs inside ``held_audit`` (``register.meetings._call``).
+Like every tool call, each runs inside ``held_audit`` (``specivo.mcp.app._get_session_and_user``).
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
-from specivo.mcp.app import mcp
-from specivo.mcp.register.meetings import Ref, _call
+from specivo.mcp.app import _get_session_and_user, mcp
+from specivo.mcp.register.meetings import Ref
 from specivo.mcp.tools.meeting_passage_links import PassageLinkIn, Selection, _link_passage
 from specivo.mcp.tools.meeting_passages import PassageEdit, _edit_passage
 from specivo.mcp.untrusted import UserText
@@ -92,7 +92,7 @@ async def specivo_edit_passage(
     person to open the meeting and hold manage_meetings. Audited.
     """
     edit = PassageEdit(text, speaker_label, at, force, lock_version)
-    async with _call() as (session, user):
+    async with _get_session_and_user() as (session, user):
         return await _edit_passage(session, user, ref, number, op, edit)
 
 
@@ -252,5 +252,5 @@ async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's
         else None,
         excerpt_id=excerpt_id,
     )
-    async with _call() as (session, user):
+    async with _get_session_and_user() as (session, user):
         return await _link_passage(session, user, ref, op, selection, data)
