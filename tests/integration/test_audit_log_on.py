@@ -176,6 +176,24 @@ async def test_invalid_api_key_writes_auth_failure(client: AsyncClient, db_sessi
     assert row.ip_address is not None
 
 
+@pytest.mark.parametrize("path", ["/mcp/", "/mcp/sse/"])
+async def test_mcp_transport_refusing_an_unknown_key_writes_one_auth_failure(
+    client: AsyncClient, db_session: AsyncSession, path: str
+) -> None:
+    """The transport looks a well-formed key up before any body is read; the refusal is audited once."""
+    headers = _bearer("spv_" + "q" * 40)
+    if path == "/mcp/":
+        resp = await client.post(path, json={"jsonrpc": "2.0", "id": 1, "method": "ping"}, headers=headers)
+    else:
+        resp = await client.get(path, headers=headers)
+    assert resp.status_code == 401
+
+    [row] = await _rows(db_session, AuditEvent.AUTH_FAILURE)
+    assert row.details["source"] == "mcp"
+    assert row.details["reason"] == "api_key_invalid"
+    assert row.ip_address is not None
+
+
 async def test_mcp_tool_row_has_ip_address_when_context_is_bound(db_session: AsyncSession) -> None:
     from specivo.mcp.tools import _whoami
     from specivo.services.security_audit_service import bind_audit_context, reset_audit_context

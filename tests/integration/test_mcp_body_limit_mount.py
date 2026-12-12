@@ -77,7 +77,7 @@ async def test_a_streamed_body_without_a_usable_key_is_answered_401_unread(
 
 
 async def test_an_sse_stream_is_not_opened_for_an_unknown_key(client: AsyncClient) -> None:
-    resp = await client.get("/mcp/sse", headers={"Authorization": "Bearer spv_" + "x" * 40})
+    resp = await client.get("/mcp/sse/", headers={"Authorization": "Bearer spv_" + "x" * 40})
     assert resp.status_code == 401, resp.text
 
 
