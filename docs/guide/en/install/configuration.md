@@ -881,8 +881,9 @@ Traefik, a load balancer, Cloudflare) stands in front of Specivo, make sure that
   before reading it, reads no body before the API key is checked, and answers 408 to a body that
   takes more than 60 seconds to arrive (the largest tool call, a 1 MB transcript import, fits with
   room to spare). The
-  bundled nginx sets `client_max_body_size 4m;` on `/mcp/`; a proxy in front may refuse larger
-  bodies earlier, but should not refuse smaller ones.
+  bundled nginx sets `client_max_body_size 4m;` on `/mcp/` and, like most proxies, takes in a whole
+  body before it passes the request on, so the key check runs after the proxy has the body; a proxy
+  in front may refuse larger bodies earlier, but should not refuse smaller ones.
 
 A proxy that cuts a stream does not end the session: the agent reconnects and carries on.
 
