@@ -18,11 +18,12 @@ into a **content block** (:func:`content`, :func:`content_block`)::
     ...the text, as it was written...
     CONTENT 5f0c2a9e>>>
 
-The tag is a keyed hash of the label and the text, under a key made when the
-process starts. Nobody who writes the text can know it, so no text can close
-its block early and go on as the tool's output, and the same text gives the
-same block for as long as the process runs (two calls to one process answer
-the same; another worker or a restart gives other tags). The text inside is
+The tag is a keyed hash of the label and the text, under a key derived from
+``SECRET_KEY`` (HKDF, a purpose of its own: :func:`specivo.core.secret_box.derive_key`).
+Nobody who writes the text can know it, so no text can close its block early
+and go on as the tool's output, and the same text gives the same block in
+every worker and after a restart; rotating ``SECRET_KEY`` changes the tags.
+The key is never logged or returned. The text inside is
 left as it is, so Markdown reads as Markdown and an agent can copy a passage
 into an edit, with two exceptions: every line break becomes ``\\n`` (a reader
 that also breaks on ``\\r`` or U+2028 sees the same lines), and a line that looks like a marker (``<<<CONTENT``
@@ -42,14 +43,18 @@ output unmarked.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import re
-import secrets
 import unicodedata
 from collections.abc import Iterable
 from enum import StrEnum
+from functools import lru_cache
 from typing import Any
+
+from specivo.core.config import get_settings
+from specivo.core.secret_box import derive_key
 
 
 class UserText(StrEnum):
@@ -73,8 +78,8 @@ _ESCAPE = "\\"
 #: Hex digits of the tag; doubled in the rare case the text holds the tag.
 _TAG_LENGTH = 8
 
-#: Made once per process: blocks are stable while it runs and unknowable to writers.
-_KEY = secrets.token_bytes(32)
+#: The purpose the tag key is derived for (``secret_box.derive_key``): no other key shares it.
+TAG_KEY_PURPOSE = "mcp-content-tag"
 
 #: Format characters kept: the zero-width joiner, which emoji sequences need.
 _KEPT_FORMAT = frozenset({"‍"})
@@ -98,8 +103,15 @@ def _hidden_char(ch: str) -> bool:
     return category in ("Cc", "Zl", "Zp") or (category == "Cf" and ch not in _KEPT_FORMAT)
 
 
+@lru_cache(maxsize=4)
+def _tag_key(secret_key: str) -> bytes:
+    """The key tags are made with, derived from *secret_key*: the same in every worker, unknowable to writers."""
+    return base64.urlsafe_b64decode(derive_key(secret_key, TAG_KEY_PURPOSE))
+
+
 def _tag(label: str, text: str) -> str:
-    digest = hmac.new(_KEY, f"{label}\0{text}".encode(), hashlib.sha256).hexdigest()
+    key = _tag_key(get_settings().secret_key)
+    digest = hmac.new(key, f"{label}\0{text}".encode(), hashlib.sha256).hexdigest()
     tag = digest[:_TAG_LENGTH]
     # Only a writer who guessed 32 bits could hold it: then take 64 other bits, not a longer
     # tag that starts with the guessed one.
