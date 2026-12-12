@@ -24,6 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.mcp.audit_hold import drain
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
@@ -635,6 +636,7 @@ async def test_mcp_tool_call_over_http_records_where_it_came_from(mcp_key, db_en
 
 
 async def _refused_mcp_rows(db_engine) -> list[Any]:
+    await drain()  # rows an MCP tool call held back are written after it answered
     async with db_engine.connect() as conn:
         stmt = only_own_audit_rows(
             select(SecurityAuditLog.details, SecurityAuditLog.ip_address, SecurityAuditLog.user_agent)

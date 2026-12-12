@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.mcp.audit_hold import drain
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
@@ -189,6 +190,7 @@ async def stored_seed(db: AsyncSession, w: WorkflowWorld) -> Issue:
 
 async def refusals(db: AsyncSession, actor_id: int) -> list[SecurityAuditLog]:
     """The ``on_behalf_of_refused`` audit rows of *actor_id* (a user the test made, so pinned to the test)."""
+    await drain()  # rows an MCP tool call held back are written after it answered
     stmt = select(SecurityAuditLog).where(
         SecurityAuditLog.user_id == actor_id, SecurityAuditLog.event_type == "on_behalf_of_refused"
     )
