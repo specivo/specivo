@@ -66,7 +66,7 @@ async def test_past_the_backlog_every_call_waits_until_the_writes_are_done(
     monkeypatch.setattr(audit_hold, "_decide_and_write", slow)
     await _one_call()  # one write pending, stuck
     await started.wait()
-    monkeypatch.setattr(audit_hold, "MAX_PENDING_WRITES", 0)
+    monkeypatch.setattr(audit_hold, "MAX_PENDING_WRITES", 1)
 
     answered = asyncio.create_task(call())
     await asyncio.sleep(0.05)

@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 _finishing: set[asyncio.Task[None]] = set()
 #: At most this many of those tasks write at once, each with one pooled connection.
 MAX_CONCURRENT_WRITES = 4
-#: With more than this many still waiting, every finished call (with rows or without) waits until
+#: With this many still waiting, every finished call (with rows or without) waits until
 #: the backlog is under the mark before it answers, so a flood of calls cannot pile up unwritten rows.
 MAX_PENDING_WRITES = 256
 #: One semaphore per event loop (a semaphore belongs to the loop it first waits on).
@@ -80,14 +80,14 @@ async def held_audit() -> AsyncIterator[None]:
         yield
     finally:
         held = release_audit_context(token)
+        # Backlog: every call waits, with rows or without and before adding its own write, so the
+        # wait tells nothing about what it wrote. asyncio.wait cancels no write.
+        while _finishing and len(_finishing) >= MAX_PENDING_WRITES:
+            await asyncio.wait(set(_finishing), return_when=asyncio.FIRST_COMPLETED)
         if buffer or held:
             task = asyncio.create_task(_finish(buffer, held))
             _finishing.add(task)
             task.add_done_callback(_finishing.discard)
-        # Backlog: every call waits, with rows or without, so the wait tells nothing about what it
-        # wrote. asyncio.wait cancels no write, so a cancelled call still leaves its rows written.
-        while len(_finishing) > MAX_PENDING_WRITES:
-            await asyncio.wait(set(_finishing), return_when=asyncio.FIRST_COMPLETED)
 
 
 async def _finish(buffer: list[dict[str, Any]], held: list[HeldEvent]) -> None:
