@@ -1,9 +1,11 @@
-"""Both MCP transports of the real app refuse a body over the cap before auth or the SDK reads it.
+"""Both MCP transports of the real app: an oversized body is refused, and no body is read before the key check.
 
-``specivo.mcp.body_limit`` wraps the Streamable HTTP and the SSE mounts. An
-oversized body gets 413 even with no key at all, so nothing behind the cap
-(the key check, the SDK's JSON parsing, a tool) ever runs for it; a body
-within the cap reaches the auth check as before (401 without a key).
+``specivo.mcp.body_limit`` wraps the Streamable HTTP and the SSE mounts. A
+declared length over the cap gets 413 before the key is even checked; a body
+without one is left to the key check, which answers 401 without reading a
+byte of it; a body within the cap reaches the key check as before. (The
+refusal of an authenticated chunked body past the cap, and of a slow one, is
+in ``tests/unit/test_mcp_body_limit.py``.)
 """
 
 from __future__ import annotations
@@ -50,18 +52,25 @@ async def test_a_declared_oversized_body_is_refused_before_the_key_is_checked(
 
 
 @pytest.mark.parametrize("path", _PATHS)
-async def test_a_streamed_oversized_body_is_refused_too(client: AsyncClient, key_checks: list[str], path: str) -> None:
+async def test_a_streamed_body_without_a_valid_key_is_answered_401_unread(
+    client: AsyncClient, key_checks: list[str], path: str
+) -> None:
+    """No Content-Length: the key check answers first, and not one chunk of the body is pulled."""
+    pulled = 0
+
     async def chunks() -> AsyncIterator[bytes]:
-        for _ in range(5):
+        nonlocal pulled
+        for _ in range(8):
+            pulled += 1
             yield b" " * (1024 * 1024)
 
     resp = await client.post(
         path,
         content=chunks(),
-        headers={"Authorization": "Bearer spv_not_checked", "Content-Type": "application/json"},
+        headers={"Authorization": "Bearer spv_not_a_key", "Content-Type": "application/json"},
     )
-    assert resp.status_code == 413, resp.text
-    assert key_checks == []
+    assert resp.status_code == 401, resp.text
+    assert key_checks == ["spv_not_a_key"] and pulled == 0
 
 
 @pytest.mark.parametrize("path", _PATHS)

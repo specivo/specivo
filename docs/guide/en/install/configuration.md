@@ -878,7 +878,9 @@ Traefik, a load balancer, Cloudflare) stands in front of Specivo, make sure that
 - **uses HTTP/1.1 or later to Specivo** with keep-alive. nginx: `proxy_http_version 1.1;` and
   `proxy_set_header Connection "";`.
 - **accepts request bodies of up to 4 MB.** Specivo refuses a larger MCP request with HTTP 413
-  before reading it (the largest tool call, a 1 MB transcript import, fits with room to spare). The
+  before reading it, reads no body before the API key is checked, and answers 408 to a body that
+  takes more than 60 seconds to arrive (the largest tool call, a 1 MB transcript import, fits with
+  room to spare). The
   bundled nginx sets `client_max_body_size 4m;` on `/mcp/`; a proxy in front may refuse larger
   bodies earlier, but should not refuse smaller ones.
 
