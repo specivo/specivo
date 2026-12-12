@@ -15,7 +15,9 @@ Provides two transports:
   Each GET is a new session; it is served already initialized so a client
   that reconnects its stream keeps working without a second handshake.
 
-Both transports use ``Bearer spv_...`` API key authentication.
+Both transports use ``Bearer spv_...`` API key authentication, and both
+refuse a request body over ``MCP_MAX_BODY_BYTES`` with 413 before reading it
+(``specivo.mcp.body_limit``).
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from specivo.core.config import get_settings
 from specivo.core.request_state import forget_request_state
 from specivo.mcp.auth import SpvTokenVerifier, resolve_key_owner
+from specivo.mcp.body_limit import BodyLimit
 from specivo.mcp.persistent_session_manager import (
     PersistentStreamableHTTPSessionManager,
     serve_initialized_connection,
@@ -287,8 +290,9 @@ def mount_mcp(app: FastAPI, *, prefix: str = "/mcp") -> None:
     # Mount into FastAPI  (more specific paths first)
     # ------------------------------------------------------------------
 
-    app.mount(f"{prefix}/sse", sse_app)
-    app.mount(prefix, streamable_app)
+    # Every request body is capped before the SDK (or the auth check) reads it (``specivo.mcp.body_limit``).
+    app.mount(f"{prefix}/sse", BodyLimit(sse_app))
+    app.mount(prefix, BodyLimit(streamable_app))
 
     logger.info(
         "MCP mounted: Streamable HTTP at %s/, SSE at %s/sse",
