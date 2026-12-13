@@ -166,9 +166,11 @@ async def test_the_queue_and_its_overflow_are_bounded_and_what_does_not_fit_is_d
     assert flusher.queue.qsize() == 1 and len(flusher.overflow) == 1
     with caplog.at_level(logging.WARNING, logger=audit_hold.__name__):
         audit_hold.enqueue([_row("no_room")], [("k", {"event_type": "held_no_room", "secret": "x"}, None)])  # type: ignore[list-item]
+        audit_hold._log_drops(flusher)
         assert "no_room x1" in caplog.text and "held_no_room x1" in caplog.text
         assert "secret" not in caplog.text
         await asyncio.sleep(0.2)  # the overflow task gives up
+        audit_hold._log_drops(flusher)
         assert "waits x1" in caplog.text
     assert not flusher.overflow and flusher.queue.qsize() == 1
     writes.gate.set()
@@ -218,7 +220,8 @@ async def test_a_write_that_times_out_is_settled_as_not_stored(
     monkeypatch: pytest.MonkeyPatch, throttle: Throttle, caplog: pytest.LogCaptureFixture
 ) -> None:
     async def hangs(rows: list[dict[str, Any]]) -> None:
-        await asyncio.Event().wait()
+        async with asyncio.timeout(audit_hold.WRITE_SECONDS):  # the insert's own deadline, before any commit
+            await asyncio.Event().wait()
 
     monkeypatch.setattr(audit_hold, "_write", hangs)
     monkeypatch.setattr(audit_hold, "WRITE_SECONDS", 0.01)
@@ -366,10 +369,17 @@ async def test_once_the_budget_is_spent_the_rest_are_decided_without_valkey(monk
     held = [(f"k{n}", {"event_type": "on_behalf_of_refused"}, audit_throttle.DEFAULT_POLICY) for n in range(20)]
     loop = asyncio.get_running_loop()
     started = loop.time()
-    admitted = await audit_throttle.admit_held(held, budget=0.1)
-    took = loop.time() - started
-    assert took < 1.0  # without the budget: 20 waits of HELD_VALKEY_TIMEOUT_SECONDS
-    assert len(admitted) == 20 and all(admission.mark is None for admission in admitted[1:])
+    try:
+        admitted = await audit_throttle.admit_held(held, budget=0.1)
+        took = loop.time() - started
+        assert took < 1.0  # without the budget: 20 waits of HELD_VALKEY_TIMEOUT_SECONDS
+        assert len(admitted) == 20 and all(admission.mark is None for admission in admitted[1:])
+    finally:
+        # The late first event gives its window back in the background: stop that against the silent Valkey.
+        stray = list(audit_throttle._BACKGROUND)
+        for task in stray:
+            task.cancel()
+        await asyncio.gather(*stray, return_exceptions=True)
 
 
 async def test_a_flooding_key_overflows_its_own_share_not_other_keys_rows(
@@ -385,6 +395,7 @@ async def test_a_flooding_key_overflows_its_own_share_not_other_keys_rows(
         audit_hold.enqueue([_row("a3")], [])
         with caplog.at_level(logging.WARNING, logger=audit_hold.__name__):
             audit_hold.enqueue([_row("a4")], [])
+            audit_hold._log_drops(audit_hold._flusher())
         assert "share" in caplog.text and "a4 x1" in caplog.text
     finally:
         mcp_raw_key_var.reset(flooder)
@@ -473,3 +484,179 @@ async def test_admission_caps_the_calls_of_one_user_over_all_their_keys(monkeypa
         for token in reversed(tokens):
             token.var.reset(token)
     assert call_admission.running() == 0
+
+
+# --- review round two: start delay, worker context, settle bound, commit timeout, split, drop log ---
+
+
+async def test_admitted_releases_its_counts_when_the_body_raises(as_key: None) -> None:
+    with pytest.raises(RuntimeError), call_admission.admitted():
+        raise RuntimeError("tool failed")
+    assert call_admission.running() == 0 and not call_admission._counts().by_group
+
+
+async def test_admitted_releases_its_counts_when_the_call_is_cancelled(as_key: None) -> None:
+    inside = asyncio.Event()
+
+    async def tool_call() -> None:
+        with call_admission.admitted():
+            inside.set()
+            await asyncio.Event().wait()
+
+    task = asyncio.create_task(tool_call())
+    await inside.wait()
+    assert call_admission.running() == 1
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert call_admission.running() == 0 and not call_admission._counts().by_group
+
+
+async def test_the_transport_names_the_keys_owner_also_on_a_cache_hit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from specivo.mcp import auth as mcp_auth
+
+    lookups: list[str] = []
+
+    async def resolve(raw_key: str) -> tuple[int, int]:
+        lookups.append(raw_key)
+        return 11, 7
+
+    monkeypatch.setattr(mcp_auth, "resolve_key_owner", resolve)
+    mcp_auth._usable_keys.clear()
+    verifier = mcp_auth.SpvTokenVerifier()
+
+    async def one_request() -> list[str]:
+        assert await verifier.verify_token(KEY_A) is not None
+        assert mcp_key_owner_var.get() == 7
+        # A tool call in the request's context counts for the owner.
+        with call_admission.admitted():
+            return [group for group in call_admission._counts().by_group if group.startswith("user:")]
+
+    try:
+        assert await asyncio.create_task(one_request(), context=contextvars.Context()) == ["user:7"]
+        assert await asyncio.create_task(one_request(), context=contextvars.Context()) == ["user:7"]
+    finally:
+        mcp_auth._usable_keys.clear()
+    assert lookups == [KEY_A]  # the second request was a cache hit and still named the owner
+
+
+async def test_no_batch_starts_before_the_start_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = asyncio.get_running_loop()
+    started: list[float] = []
+
+    async def flush(batch: list[Any]) -> None:
+        started.append(loop.time())
+
+    monkeypatch.setattr(audit_hold, "_flush", flush)
+    queued_at = loop.time()
+    audit_hold.enqueue([_row()], [])
+    for _ in range(20):
+        await asyncio.sleep(0)  # the answer is being sent: the worker must not start meanwhile
+    assert started == []
+    await audit_hold.drain()
+    assert len(started) == 1 and started[0] - queued_at >= audit_hold.START_DELAY_SECONDS
+
+
+async def test_a_worker_does_not_carry_the_callers_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str | None] = []
+
+    async def flush(batch: list[Any]) -> None:
+        seen.append(mcp_raw_key_var.get())
+
+    monkeypatch.setattr(audit_hold, "_flush", flush)
+    token = mcp_raw_key_var.set(KEY_A)
+    try:
+        audit_hold.enqueue([_row()], [])
+    finally:
+        mcp_raw_key_var.reset(token)
+    await audit_hold.drain()
+    assert seen == [None]
+
+
+async def test_settle_runs_few_restores_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    running = peak = 0
+
+    async def restore(admission: Any) -> None:
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+
+    monkeypatch.setattr(audit_throttle, "restore", restore)
+    admissions = [audit_throttle.Admission(key=f"k{n}", row={}) for n in range(32)]
+    await asyncio.gather(
+        audit_throttle.settle(admissions, stored=False), audit_throttle.settle(admissions, stored=False)
+    )
+    assert peak == audit_throttle.RESTORE_CONCURRENCY
+
+
+class FakeSession:
+    """A session whose commit never answers, as when COMMIT was sent and the reply is lost."""
+
+    commits = 0
+
+    def add_all(self, rows: Any) -> None:
+        list(rows)
+
+    async def flush(self) -> None:
+        return None
+
+    async def commit(self) -> None:
+        FakeSession.commits += 1
+        await asyncio.Event().wait()
+
+    async def close(self) -> None:
+        return None
+
+
+async def test_a_commit_that_times_out_is_not_retried_and_counts_as_stored(
+    monkeypatch: pytest.MonkeyPatch, throttle: Throttle, caplog: pytest.LogCaptureFixture
+) -> None:
+    from specivo.core import database
+
+    FakeSession.commits = 0
+    monkeypatch.setattr(database, "get_session_factory", lambda: FakeSession)
+    monkeypatch.setattr(audit_hold, "WRITE_SECONDS", 0.01)
+    with caplog.at_level(logging.WARNING, logger=audit_hold.__name__):
+        audit_hold.enqueue([], [("k", {"event_type": "on_behalf_of_refused"}, None)])  # type: ignore[list-item]
+        await audit_hold.drain()
+    assert FakeSession.commits == 1  # no second commit: the first may have landed
+    assert throttle.settled == [(1, True)]  # its count is not given back a second time
+    assert "outcome unknown" in caplog.text
+
+
+async def test_a_bad_row_drops_only_itself(
+    monkeypatch: pytest.MonkeyPatch, throttle: Throttle, caplog: pytest.LogCaptureFixture
+) -> None:
+    stored: list[str] = []
+
+    async def write(rows: list[dict[str, Any]]) -> None:
+        if any(row["event_type"] == "bad" for row in rows):
+            raise QuotingError
+        stored.extend(row["event_type"] for row in rows)
+
+    monkeypatch.setattr(audit_hold, "_write", write)
+    with caplog.at_level(logging.WARNING, logger=audit_hold.__name__):
+        for event in ["a", "b", "bad", "c", "d"]:
+            audit_hold.enqueue([_row(event)], [])
+        audit_hold.enqueue([], [("k", {"event_type": "held_ok"}, None)])  # type: ignore[list-item]
+        await audit_hold.drain()
+    assert sorted(stored) == ["a", "b", "c", "d", "held_ok"]
+    assert (1, True) in throttle.settled and all(stored_ for count, stored_ in throttle.settled if count)
+    assert "Dropped" in caplog.text and "bad x1" in caplog.text
+    assert "a x1" not in caplog.text.split("Dropped", 1)[1]
+
+
+async def test_drops_are_logged_later_and_together_not_on_the_call_path(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, as_key: None
+) -> None:
+    monkeypatch.setattr(audit_hold, "QUEUE_SHARE", 0)
+    monkeypatch.setattr(audit_hold, "DROP_LOG_SECONDS", 0.05)
+    with caplog.at_level(logging.WARNING, logger=audit_hold.__name__):
+        for _ in range(3):
+            audit_hold.enqueue([_row()], [])
+        assert caplog.records == []
+        await asyncio.sleep(0.2)
+    [record] = caplog.records
+    assert "sessions_revoked x3" in record.getMessage()
