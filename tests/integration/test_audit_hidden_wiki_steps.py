@@ -55,3 +55,49 @@ async def test_rows_naming_a_page_of_a_wiki_the_reader_may_not_read_are_left_out
 
     assert await _kept(db_session, world.reader, ids) == {"own_page", "unknown_project", "no_page"}
     assert await _kept(db_session, world.admin, ids) == set(shapes)
+
+
+def _row(event: AuditEvent, details: dict, project_id: int | None = None):
+    return bounded_log(
+        {"event_type": str(event), "project_id": project_id, "details": {"tool": "t", "source": "mcp", **details}}
+    )
+
+
+async def test_a_renamed_project_keeps_its_old_wiki_refs_hidden(db_session: AsyncSession) -> None:
+    from specivo.models.project import ProjectKeyAlias
+
+    world = await build_world(db_session, "AHR")
+    old_key = world.hidden.key
+    row = _row(
+        AuditEvent.TYPED_LINK_ADDED, {"ref": "AHRH-1", "other_ref": f"wiki:{old_key}/payroll-plan"}, world.home.id
+    )
+    db_session.add(row)
+    await db_session.flush()
+    world.hidden.key = "AHRZ"
+    db_session.add(ProjectKeyAlias(old_key=old_key, project_id=world.hidden.id, renamed_by_id=world.admin.id))
+    await db_session.flush()
+
+    assert await _kept(db_session, world.reader, {"old_ref": row.id}) == set()
+    assert await _kept(db_session, world.admin, {"old_ref": row.id}) == {"old_ref"}
+
+
+async def test_wiki_event_rows_of_an_unreadable_wiki_are_left_out(db_session: AsyncSession) -> None:
+    from tests.integration.link_graph_helpers import grant
+
+    world = await build_world(db_session, "AHE")
+    # The reader manages the hidden project but may not read its wiki.
+    await grant(db_session, world.reader, world.hidden, ["manage_project", "view_issues"])
+    page = {"slug": "payroll-plan", "title": "Payroll plan"}
+    rows = {
+        "hidden_by_key": _row(AuditEvent.WIKI_READ, {"project_key": f" {world.hidden.key.lower()} ", **page}),
+        "hidden_by_project": _row(AuditEvent.WIKI_UPDATED, page, world.hidden.id),
+        "own_wiki": _row(AuditEvent.WIKI_READ, {"project_key": world.home.key, **page}, world.home.id),
+        # Not a wiki event: a project key in its details names no page.
+        "other_event": _row(AuditEvent.ISSUE_LISTED, {"project_key": world.hidden.key, "slug": "x"}, world.hidden.id),
+    }
+    db_session.add_all(rows.values())
+    await db_session.flush()
+    ids = {name: row.id for name, row in rows.items()}
+
+    assert await _kept(db_session, world.reader, ids) == {"own_wiki", "other_event"}
+    assert await _kept(db_session, world.admin, ids) == set(rows)
