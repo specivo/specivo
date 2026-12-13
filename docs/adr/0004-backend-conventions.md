@@ -1345,9 +1345,13 @@ logged and never fails the request. An endpoint that audits itself once per batc
 - **Wiki pages in audit details.** Typed link and link suggestion rows name both ends (`ref`, `other_ref`;
   a page is `wiki:KEY/slug`). The agent session steps (`hidden_steps_clause`) leave out, at read time, a row
   naming a page of a project whose wiki the reader may not read (`audit_hidden_pages`), as they leave out
-  rows naming a hidden issue: a `wiki:` ref in any string of the details, or a wiki event (`wiki_*`) whose
-  `project_id` or `details.project_key` is such a project. The project's retired keys count too; a retired
-  key now held by a readable project is hidden as well (fail closed, no rename-time comparison). The admin audit log is for instance administrators only.
+  rows naming a hidden issue. One predicate (`names_wiki_of_clause`) holds every shape a row names a page
+  in: a `wiki:` ref in any string of the details, read with the ref grammar's leniency (space around the
+  scheme, colon, key and slash); a `{"kind": "wiki_page", "project_id"}` object; or a page row (a `wiki_*`
+  event, a `wiki_slug` detail, an `api_request` of a `/wiki/` route) whose `project_id`, `project_key` or
+  `params.project_key` is such a project. The project's retired keys count too; a retired key now held by a
+  readable project is hidden as well (fail closed, no rename-time comparison). A new shape is added there,
+  not at a call site; writers log the canonical ref (`canonical_ref`) and the project id where they know it. The admin audit log is for instance administrators only.
 - A failed sign-in stores `login_hint` only as the login of the account the attempt named, otherwise
   `login_known: false`: a password typed into the login field must not become readable.
   A password reset request stores the address only when it matches an account, otherwise
