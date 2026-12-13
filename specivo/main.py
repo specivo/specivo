@@ -57,11 +57,14 @@ from specivo.web.router import web_router
 
 
 async def _drain_audit_rows() -> None:
-    """Wait (a short grace) for the audit rows of cancelled requests and of finished MCP tool calls."""
+    """Wait (a short grace) for the audit rows of cancelled requests and finished MCP tool calls, and local counts."""
     from specivo.mcp.audit_hold import drain as drain_held_tool_audit
+    from specivo.services.audit_throttle_local import flush_at_shutdown as flush_local_throttle_counts
 
     await drain_audit_batches()
     await drain_held_tool_audit()
+    # Counts of left-out events kept in this process while Valkey was down: to Valkey, or logged as lost.
+    await flush_local_throttle_counts()
 
 
 @asynccontextmanager

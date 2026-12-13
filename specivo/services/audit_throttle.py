@@ -56,16 +56,14 @@ repeats say nothing, such as the range requests of one playback
 
 When Valkey cannot be asked, an event is written (losing the throttle is
 better than losing the row). A policy can ask for a fallback instead
-(``local_fallback``): the key's window is then kept in this process
-(:data:`LOCAL_WINDOWS`, oldest dropped first), so each worker writes at
-most one row per key and window while Valkey is down, and never none.
-Events anyone with access can repeat at will need it (a player's range
-requests, a loop of one-byte downloads): their repeats are bounded by
-nothing but the throttle. A counted policy counts the events it leaves out
-in this process too (:data:`LOCAL_COUNTS`, with their addresses and times)
-and writes them on the key's next row in this process, whether Valkey or
-the local window admits it; a count whose key is dropped from the full
-table, or whose worker stops, is lost (logged when dropped). When Valkey
+(``local_fallback``): the key's window is then kept in this process, so
+each worker writes at most one row per key and window while Valkey is down,
+and never none. Events anyone with access can repeat at will need it (a
+player's range requests, a loop of one-byte downloads): their repeats are
+bounded by nothing but the throttle. A counted policy counts the events it
+leaves out in this process too; the count goes to Valkey as soon as Valkey
+answers again, or on the key's next row in this process
+(:mod:`specivo.services.audit_throttle_local`). When Valkey
 answered too late, the script may have opened the key's window all the
 same; an uncounted admission then gives that window back (only if it
 still holds its own mark), so a late answer cannot leave the rest of the
@@ -111,13 +109,13 @@ import logging
 import secrets
 import time
 import weakref
-from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from specivo.core.client_ip import rate_limit_subject
 from specivo.core.redis import get_redis
+from specivo.services import audit_throttle_local as local
 from specivo.services import audit_throttle_lua as lua
 
 if TYPE_CHECKING:
@@ -193,49 +191,8 @@ _COUNT_DETAILS = ("suppressed", "ips", "ips_omitted", "first_at", "last_at", "su
 _ADDRESS_MAX = 45
 
 
-#: At most this many keys keep a window in this process while Valkey cannot be asked (``local_fallback``).
-#: Past it the oldest is dropped: its next event is written again (more rows, never none).
-MAX_LOCAL_WINDOWS = 10_000
-#: Keys with a window kept in this process: key -> when it closes (monotonic seconds), oldest first.
-LOCAL_WINDOWS: OrderedDict[str, float] = OrderedDict()
-#: Events of counted keys left out by a window kept in this process: key -> what was left out. Only keys
-#: in :data:`LOCAL_WINDOWS` have one, so it is bounded by :data:`MAX_LOCAL_WINDOWS` too.
-LOCAL_COUNTS: dict[str, Taken] = {}
-#: The unavailable-Valkey warning is logged at most once per this many seconds per process.
-_WARN_INTERVAL_SECONDS = 60.0
-_last_warning = 0.0
 #: Background give-backs still running (kept so they are not collected before they finish).
 _BACKGROUND: set[asyncio.Task[Any]] = set()
-
-
-def _local_admit(key: str, window: int) -> bool:
-    """Admit *key* unless this process holds an open window for it; open one when admitted."""
-    now = time.monotonic()
-    closes = LOCAL_WINDOWS.get(key)
-    if closes is not None and closes > now:
-        return False
-    LOCAL_WINDOWS.pop(key, None)
-    LOCAL_WINDOWS[key] = now + window
-    while len(LOCAL_WINDOWS) > MAX_LOCAL_WINDOWS:
-        dropped, _closes = LOCAL_WINDOWS.popitem(last=False)
-        lost = LOCAL_COUNTS.pop(dropped, None)
-        if lost is not None:
-            logger.warning("Audit throttle: %d left-out event(s) counted in this process were lost", lost.events)
-    return True
-
-
-def _local_count(key: str, address: str) -> None:
-    """Count one event *key*'s window in this process left out, from *address* ('' when not counted)."""
-    at = f"{time.time():.6f}"
-    LOCAL_COUNTS[key] = LOCAL_COUNTS.get(key, Taken()).plus(address, at).capped()
-
-
-def _warn_unavailable() -> None:
-    global _last_warning
-    now = time.monotonic()
-    if now - _last_warning >= _WARN_INTERVAL_SECONDS:
-        _last_warning = now
-        logger.warning("Audit throttle: Valkey unavailable; keeping windows in this process")
 
 
 def overflow_keys(event_type: str) -> list[str]:
@@ -300,7 +257,7 @@ class Policy:
     count: bool = True
     #: While Valkey cannot be asked (or does not answer in time), keep the key's window in this process
     #: instead of writing every event; a counted policy counts the events it leaves out there too
-    #: (:data:`LOCAL_COUNTS`), written on the key's next row in this process.
+    #: (``audit_throttle_local.LOCAL_COUNTS``), moved to Valkey once it answers again.
     local_fallback: bool = False
 
     def __post_init__(self) -> None:
@@ -492,8 +449,10 @@ async def admit(
     taken, at, claimed = Taken.read(*result[:5]), str(result[5]), bool(result[6])
     if taken.events and not claimed:
         warn_unclaimed(taken.events)
-    # Events this process left out while Valkey could not be asked go on the key's next row too.
-    taken = taken.joined(LOCAL_COUNTS.pop(key, Taken()))
+    # Events this process left out while Valkey could not be asked go on the key's next row too; the
+    # other keys' counts go back to Valkey in the background.
+    taken = taken.joined(local.pop(key))
+    local.schedule_flush()
     return Admission(
         key=key,
         row=with_count(event, taken, mark if claimed else None),
@@ -522,12 +481,12 @@ async def _without_valkey(
         _BACKGROUND.add(task)
         task.add_done_callback(_BACKGROUND.discard)
     if policy.local_fallback:
-        _warn_unavailable()
-        if not _local_admit(key, policy.window):
+        local.warn_unavailable()
+        if not local.admit(key, policy.window):
             if policy.count:
-                _local_count(key, _address(event, policy))
+                local.count(key, _address(event, policy), _template(event, policy), policy)
             return None
-        taken = LOCAL_COUNTS.pop(key, Taken())
+        taken = local.pop(key)
         return Admission(key=key, row=with_count(event, taken), taken=taken, at=f"{time.time():.6f}", policy=policy)
     return Admission(key=key, row=event, policy=policy)
 
@@ -590,11 +549,12 @@ async def restore(admission: Admission) -> None:
     (or the sweep) writes them.
     """
     if admission.mark is None:
-        # Valkey was not asked: only a count kept in this process can have been taken; it waits there again.
-        if admission.taken.events:
-            own = _address(admission.row, admission.policy)
-            kept = admission.taken.plus(own, admission.at).joined(LOCAL_COUNTS.get(admission.key, Taken()))
-            LOCAL_COUNTS[admission.key] = kept.capped()
+        # Valkey was not asked. A window kept in this process admitted it: its count and the lost event wait
+        # there again (lost, logged, if the key has no window here any more). Else nothing was taken.
+        policy = admission.policy
+        if policy.local_fallback and policy.count:
+            own = _address(admission.row, policy)
+            local.keep(admission.key, admission.taken.plus(own, admission.at), _template(admission.row, policy), policy)
         return
     policy = admission.policy
     own = _address(admission.row, policy)

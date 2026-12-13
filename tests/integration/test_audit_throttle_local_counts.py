@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.redis import get_redis
 from specivo.models.security_audit import SecurityAuditLog
-from specivo.services import audit_address_cap, audit_throttle, audit_throttle_sweep
+from specivo.services import audit_address_cap, audit_throttle, audit_throttle_local, audit_throttle_sweep
 from specivo.services.audit_throttle import CLAIMS_KEY, KEY_PREFIX, Taken
 from specivo.services.security_audit_service import AuditEvent, bounded_log
 from specivo.testing.conftest_base import only_own_audit_rows
@@ -41,8 +41,9 @@ COUNTED_LOCAL = audit_throttle.Policy(window=60, local_fallback=True)
 @pytest.fixture(autouse=True)
 def _fresh_local_state(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
     """Empty in-process windows and counts; ``db_session`` empties this worker's Valkey database at teardown."""
-    monkeypatch.setattr(audit_throttle, "LOCAL_WINDOWS", OrderedDict())
-    monkeypatch.setattr(audit_throttle, "LOCAL_COUNTS", {})
+    monkeypatch.setattr(audit_throttle_local, "LOCAL_WINDOWS", OrderedDict())
+    monkeypatch.setattr(audit_throttle_local, "LOCAL_COUNTS", {})
+    monkeypatch.setattr(audit_throttle_local, "_flush", None)
 
 
 def _key() -> str:
@@ -71,7 +72,7 @@ def _valkey_down(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _expire_local_window(key: str) -> None:
-    audit_throttle.LOCAL_WINDOWS[key] = 0.0
+    audit_throttle_local.LOCAL_WINDOWS[key] = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -88,7 +89,7 @@ async def test_a_counted_local_fallback_writes_one_row_and_counts_the_rest(
         await audit_throttle.write(db_session, key, EVENT, policy=COUNTED_LOCAL, **_fields(key, f"198.51.100.{n}"))
     rows = await _rows(db_session, key)
     assert len(rows) == 1 and "suppressed" not in rows[0].details
-    kept = audit_throttle.LOCAL_COUNTS[key]
+    kept = audit_throttle_local.LOCAL_COUNTS[key].taken
     assert kept.events == 49
     # Addresses are capped as in Valkey: the first nine, the marker, and the latest apart.
     assert len(kept.members) == audit_throttle.MAX_ADDRESSES and "+" in kept.members
@@ -101,7 +102,7 @@ async def test_a_counted_local_fallback_writes_one_row_and_counts_the_rest(
     details = rows[1].details
     assert details["suppressed"] == 49 and details["ips_omitted"] is True
     assert "198.51.100.49" in details["ips"] and details["first_at"] <= details["last_at"]
-    assert key not in audit_throttle.LOCAL_COUNTS
+    assert key not in audit_throttle_local.LOCAL_COUNTS
 
 
 async def test_a_local_count_rides_on_the_next_row_once_valkey_is_back(
@@ -112,12 +113,12 @@ async def test_a_local_count_rides_on_the_next_row_once_valkey_is_back(
         _valkey_down(patched)
         for _ in range(4):
             await audit_throttle.write(db_session, key, EVENT, policy=COUNTED_LOCAL, **_fields(key))
-    assert audit_throttle.LOCAL_COUNTS[key].events == 3
+    assert audit_throttle_local.LOCAL_COUNTS[key].taken.events == 3
     await audit_throttle.write(db_session, key, EVENT, policy=COUNTED_LOCAL, **_fields(key, "198.51.100.7"))
     rows = await _rows(db_session, key)
     assert [row.details.get("suppressed") for row in rows] == [None, 3]
     assert rows[1].details["ips"] == ["198.51.100.1"]
-    assert key not in audit_throttle.LOCAL_COUNTS
+    assert key not in audit_throttle_local.LOCAL_COUNTS
 
 
 async def test_a_local_row_that_cannot_be_stored_keeps_its_count_in_the_process(
@@ -136,20 +137,79 @@ async def test_a_local_row_that_cannot_be_stored_keeps_its_count_in_the_process(
         patched.setattr(audit_throttle, "_write_apart", database_down)
         await audit_throttle.write(db_session, key, EVENT, policy=COUNTED_LOCAL, **_fields(key))
     # The two counted events and the lost one wait for the key's next row.
-    assert audit_throttle.LOCAL_COUNTS[key].events == 3
+    assert audit_throttle_local.LOCAL_COUNTS[key].taken.events == 3
 
 
 async def test_a_dropped_local_key_loses_its_count_with_a_warning(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     key, other = _key(), _key()
-    monkeypatch.setattr(audit_throttle, "MAX_LOCAL_WINDOWS", 1)
-    assert audit_throttle._local_admit(key, 60)
-    audit_throttle._local_count(key, "198.51.100.1")
-    with caplog.at_level(logging.WARNING, logger=audit_throttle.__name__):
-        assert audit_throttle._local_admit(other, 60)
-    assert key not in audit_throttle.LOCAL_COUNTS
+    monkeypatch.setattr(audit_throttle_local, "MAX_LOCAL_WINDOWS", 1)
+    assert audit_throttle_local.admit(key, 60)
+    audit_throttle_local.count(key, "198.51.100.1", "{}", COUNTED_LOCAL)
+    with caplog.at_level(logging.WARNING, logger=audit_throttle_local.__name__):
+        assert audit_throttle_local.admit(other, 60)
+    assert key not in audit_throttle_local.LOCAL_COUNTS
     assert "1 left-out event(s) counted in this process were lost" in caplog.text
+
+
+async def test_counts_of_a_worker_go_to_valkey_once_it_answers_and_the_sweep_writes_them(
+    db_engine: Any, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Worker A counted while Valkey was down; A's next answer for any key moves the count; the sweep writes it."""
+    key, other = _key(), _key()
+    with monkeypatch.context() as patched:
+        _valkey_down(patched)
+        for n in range(4):
+            await audit_throttle.write(db_session, key, EVENT, policy=COUNTED_LOCAL, **_fields(key, f"198.51.100.{n}"))
+    assert audit_throttle_local.LOCAL_COUNTS[key].taken.events == 3
+    # Valkey is back: a row of another key is the first answer in this process.
+    await audit_throttle.write(db_session, other, EVENT, policy=COUNTED_LOCAL, **_fields(other))
+    flush = audit_throttle_local._flush
+    assert flush is not None
+    assert await flush == 3
+    assert audit_throttle_local.LOCAL_COUNTS == {}
+
+    # No other event of the key: its window ends and the sweep writes the count.
+    redis = await get_redis()
+    await redis.delete(f"{KEY_PREFIX}{key}")
+    now, _ = await redis.time()
+    await redis.zadd(audit_throttle.DUE_KEY, {key: now}, xx=True)
+    async with AsyncSession(db_engine, expire_on_commit=False) as session:
+        assert await audit_throttle_sweep.sweep(session) >= 1
+    summary = (await _rows(db_session, key))[-1]
+    assert summary.details["suppressed"] == 3 and summary.details["summary"] is True
+    assert set(summary.details["ips"]) == {"198.51.100.1", "198.51.100.2", "198.51.100.3"}
+
+
+async def test_a_count_still_here_at_shutdown_is_moved_or_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    key = _key()
+    assert audit_throttle_local.admit(key, 60)
+    audit_throttle_local.count(key, "198.51.100.1", "{}", COUNTED_LOCAL)
+    _valkey_down(monkeypatch)
+    with caplog.at_level(logging.WARNING, logger=audit_throttle_local.__name__):
+        await audit_throttle_local.flush_at_shutdown()
+    assert "1 left-out event(s) counted in this process were lost (the worker stopped)" in caplog.text
+
+
+async def test_a_restore_for_a_key_with_no_local_window_keeps_nothing(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The table stays bounded: a count with no window to wait in is lost, with the lost event, and logged."""
+    key = _key()
+    admission = audit_throttle.Admission(
+        key=key,
+        row=audit_throttle.event_of(key, EVENT, _fields(key)),
+        taken=Taken().plus("198.51.100.4", "100.000000"),
+        at="101.000000",
+        policy=COUNTED_LOCAL,
+    )
+    with caplog.at_level(logging.WARNING, logger=audit_throttle_local.__name__):
+        await audit_throttle.restore(admission)
+    assert key not in audit_throttle_local.LOCAL_COUNTS
+    assert "2 left-out event(s) counted in this process were lost" in caplog.text
 
 
 def test_taken_joined_keeps_the_latest_address_of_the_later_events() -> None:
