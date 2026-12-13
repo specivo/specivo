@@ -1345,7 +1345,9 @@ logged and never fails the request. An endpoint that audits itself once per batc
 - **Wiki pages in audit details.** Typed link and link suggestion rows name both ends (`ref`, `other_ref`;
   a page is `wiki:KEY/slug`). The agent session steps (`hidden_steps_clause`) leave out, at read time, a row
   naming a page of a project whose wiki the reader may not read (`audit_hidden_pages`), as they leave out
-  rows naming a hidden issue. The admin audit log is for instance administrators only.
+  rows naming a hidden issue: a `wiki:` ref in any string of the details, or a wiki event (`wiki_*`) whose
+  `project_id` or `details.project_key` is such a project. The project's retired keys count too; a retired
+  key now held by a readable project is hidden as well (fail closed, no rename-time comparison). The admin audit log is for instance administrators only.
 - A failed sign-in stores `login_hint` only as the login of the account the attempt named, otherwise
   `login_known: false`: a password typed into the login field must not become readable.
   A password reset request stores the address only when it matches an account, otherwise
