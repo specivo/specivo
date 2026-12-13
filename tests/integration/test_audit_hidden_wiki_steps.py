@@ -198,3 +198,34 @@ async def test_canonical_ref_formats_what_the_grammar_reads() -> None:
     assert canonical_ref(" wiki : acme / release-process ") == "wiki:ACME/release-process"
     assert canonical_ref(" issue: acme-12") == "ACME-12"
     assert canonical_ref(" tag:ACME/x ") == "tag:ACME/x"  # a hub ref is kept as written, trimmed
+
+
+async def test_a_path_row_across_projects_names_no_project(db_session: AsyncSession) -> None:
+    """A path names both ends: filed under the root's project only when the other end is in it too."""
+    from specivo.mcp.tools.links import _get_links
+    from specivo.services.agent_session_service import PROJECT_FREE_TOOLS
+    from specivo.services.security_audit_service import project_rows_clause
+    from tests.integration.link_graph_helpers import page
+
+    world = await build_world(db_session, "AHP")
+    notes = await page(db_session, world, world.home, "Team notes")
+    plan = await page(db_session, world, world.home, "Plan")
+    payroll = await page(db_session, world, world.hidden, "Payroll plan")
+    await _get_links(
+        db_session, world.admin, f"wiki:{world.home.key}/{notes.slug}", to=f"wiki:{world.home.key}/{plan.slug}"
+    )
+    await _get_links(
+        db_session, world.admin, f"wiki:{world.home.key}/{notes.slug}", to=f"wiki:{world.hidden.key}/{payroll.slug}"
+    )
+    rows = select(SecurityAuditLog.details["to"].astext, SecurityAuditLog.project_id).where(
+        SecurityAuditLog.details["tool"].astext == "get_links"
+    )
+
+    written = dict((await db_session.execute(only_own_audit_rows(rows))).all())
+    assert written == {
+        f"wiki:{world.home.key}/{plan.slug}": world.home.id,
+        f"wiki:{world.hidden.key}/{payroll.slug}": None,
+    }
+    # The root project's readers (its agent session steps) see the same-project path only.
+    shown = only_own_audit_rows(rows.where(project_rows_clause(world.home.id, PROJECT_FREE_TOOLS, None)))
+    assert [to for to, _ in (await db_session.execute(shown)).all()] == [f"wiki:{world.home.key}/{plan.slug}"]

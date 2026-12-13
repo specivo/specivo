@@ -12,6 +12,7 @@ from specivo.core.time_window import SINCE, TimeWindow, parse_time_bound, parse_
 from specivo.mcp.tools._common import _link_svc, _log_tool
 from specivo.mcp.untrusted import content_block, one_line, one_line_strings
 from specivo.models.user import User
+from specivo.services.audit_link_project import shared_project
 from specivo.services.entity_link_types import canonical_ref
 from specivo.services.security_audit_service import AuditEvent
 
@@ -306,7 +307,8 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
             event,
             "get_links",
             {"ref": canonical_ref(ref), "to": canonical_ref(to)},
-            project_id=await _root_project_id(session, root),
+            # A path names both ends: filed under a project only when both are in it (``audit_link_project``).
+            project_id=shared_project(await _root_project_id(session, root), await _root_project_id(session, goal)),
         )
         if format == "compact":
             return _compact(compact_path(_one_line_in_place(path)), path.edges)
@@ -366,7 +368,7 @@ async def _link_suggestion(
     details = {"op": op, "ref": decision.source_ref, "other_ref": decision.target_ref}
     if decision.link_type:
         details["link_type"] = decision.link_type
-    await _log_tool(session, user, event, "link_suggestion", details, project_id=decision.project_id)
+    await _log_tool(session, user, event, "link_suggestion", details, project_id=decision.audit_project_id)
     return one_line(decision.describe())
 
 
@@ -449,7 +451,7 @@ async def _link_add(
         return f"Already linked as {exc.link_type} (link:{exc.link_id}); nothing changed."
     await savepoint.commit()
     await _log_tool(
-        session, user, AuditEvent.TYPED_LINK_ADDED, "link", audit_details(added), project_id=added.project_id
+        session, user, AuditEvent.TYPED_LINK_ADDED, "link", audit_details(added), project_id=added.audit_project_id
     )
     return one_line(f"Linked: {added.source_ref} {added.link_type} {added.target_ref} ({added.edge})")
 
@@ -473,7 +475,12 @@ async def _link_remove(
         link_id = link.id
     removed = await remove_typed_link(session, user, link_id)
     await _log_tool(
-        session, user, AuditEvent.TYPED_LINK_REMOVED, "link", audit_details(removed), project_id=removed.project_id
+        session,
+        user,
+        AuditEvent.TYPED_LINK_REMOVED,
+        "link",
+        audit_details(removed),
+        project_id=removed.audit_project_id,
     )
     return one_line(f"Removed: {removed.source_ref} {removed.link_type} {removed.target_ref} ({removed.edge})")
 
