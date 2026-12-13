@@ -55,6 +55,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-11 — recorded that a key cannot grant rights to the other agents of its person or to administrator agents, cannot open access to everyone, and mints only keys bounded by itself (§7).
 **Revised:** 2026-12-11 — recorded that project reach binds an agent to its person: a project the person cannot reach is a 404 for the agent, audited as `on_behalf_of_refused` (§3, §4).
 **Revised:** 2026-12-11 — recorded the permission kinds (read, write, write gating reads) and that reads gated on a write permission bind an agent to its person (§3).
+**Revised:** 2026-12-13 — recorded MCP call admission (caps per key, user and process) and how held audit rows of a tool call are queued and written (§4).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -576,6 +577,24 @@ imports every register module (`register.import_all`) and has no wrappers of its
 editing or creating one register module (plus its entries in the toolset and annotation tables).
 `tests/unit/test_mcp_tools_list_snapshot.py` compares the advertised tools, their help, the resources and the
 setup guide with a checked-in snapshot; regenerate it when a change to them is intended.
+
+**MCP call admission and held audit rows.** A tool call is admitted in `_get_session_and_user` before anything
+else runs, the key check included (`specivo.mcp.call_admission`): at most 16 calls run at once per API key, 24 per
+user over all their keys (when the transport's key check named the owner) and 64 in the process. A call past any
+cap is answered at once with one busy message, the same whatever the cap. The check never waits (a per-loop
+semaphore that is only tried) and counts calls running, never audit rows. Every call runs in an audit context of
+its own (`specivo.mcp.audit_hold.held_audit`), so throttled events are held and `record_event` rows buffered as in
+an HTTP request; past `MAX_HELD` held events further ones are decided during the call. When the call ends (also
+with an error or cancelled) its rows go onto a bounded queue synchronously in the `finally`, before any `await`;
+a few workers per loop take them in batches no sooner than 100 ms after the newest item was queued, decide the
+held events, write the rows in one session and settle the throttle's claims. The queue is bounded (2,048 items,
+256 per key or user, a few overflow tasks waiting up to 2 s; past that rows are dropped and the drop logged from
+a timer). A write failure caused by the rows (SQLSTATE class 22 or 23, an unbindable parameter) is not retried:
+the batch is split in halves down to single rows, so one bad row drops only itself. Other failures before the
+commit (connection, timeout, serialization, shutdown) are retried, three tries. A commit that times out or loses
+its connection is an unknown outcome: logged, not retried, and its rows settled as stored. Rows finally not
+stored are settled with `stored=False`, giving the throttle's counts back. Failures are logged with the
+exception class, SQLSTATE and event types, never the exception text.
 
 **Text people wrote is marked in every tool answer** (`specivo.mcp.untrusted`), so an agent can tell it from the
 tool's own words and a prompt injection in a description cannot pass for an instruction. Names and titles go
