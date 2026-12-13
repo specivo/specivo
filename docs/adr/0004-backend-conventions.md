@@ -1351,7 +1351,11 @@ logged and never fails the request. An endpoint that audits itself once per batc
   event, a `wiki_slug` detail, an `api_request` of a `/wiki/` route) whose `project_id`, `project_key` or
   `params.project_key` is such a project. The project's retired keys count too; a retired key now held by a
   readable project is hidden as well (fail closed, no rename-time comparison). A new shape is added there,
-  not at a call site; writers log the canonical ref (`canonical_ref`) and the project id where they know it. The admin audit log is for instance administrators only.
+  not at a call site; writers log the canonical ref (`canonical_ref`) and the project id where they know it.
+  A row naming two linked items (typed links, link suggestion decisions, the MCP path read) is filed under a
+  project only when both ends are in it (`audit_link_project.shared_project`); across projects it names no
+  project, so only the admin audit log shows it (project readers see project-less rows of
+  `PROJECT_FREE_TOOLS` only). The admin audit log is for instance administrators only.
 - A failed sign-in stores `login_hint` only as the login of the account the attempt named, otherwise
   `login_known: false`: a password typed into the login field must not become readable.
   A password reset request stores the address only when it matches an account, otherwise
