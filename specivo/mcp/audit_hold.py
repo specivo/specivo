@@ -39,14 +39,16 @@ and settles the throttle's claims (``audit_throttle.settle``, which runs few
 restores at once).
 
 **The write.** The insert and the commit each have :data:`WRITE_SECONDS`. A
-connection or timeout failure before the commit is retried
-(:data:`WRITE_ATTEMPTS` tries); a commit that times out is not retried, since
-it may have reached the server: its outcome is unknown, it is logged, and the
-rows are settled as stored (a lost row is less harmful than duplicate rows and
-counts given back twice). A failure caused by the rows themselves is not
-retried: the batch is split in halves, down to single calls' rows, so one bad
-row drops only its own. Whatever is finally not stored is settled with
-``stored=False``, which gives the throttle's counts back. A shutdown that
+failure caused by the rows themselves (SQLSTATE class 22 or 23, a data or
+integrity error, a parameter that cannot be bound) is not retried; any other
+failure before the commit (connection, timeout, serialization, shutdown, too
+many connections) is retried (:data:`WRITE_ATTEMPTS` tries). A commit that
+times out or loses its connection is not retried, since it may have reached
+the server: its outcome is unknown, it is logged, and the rows are settled as
+stored (a lost row is less harmful than duplicate rows and counts given back
+twice). After a failure caused by the rows, the batch is split in halves, down
+to single rows, so one bad row drops only itself. Whatever is finally not
+stored is settled with ``stored=False``, which gives the throttle's counts back. A shutdown that
 cancels a worker mid-write leaves its claims to the throttle's sweep. Failures
 are logged with the exception's class and SQLSTATE and the event types, never
 with the exception text (a database error can quote row values).
@@ -331,7 +333,7 @@ async def _write_with_retries(rows: list[dict[str, Any]]) -> _Outcome:
                 _described(exc),
                 _listed(_types(rows)),
             )
-            if not _transient(exc):
+            if _caused_by_rows(exc):
                 return _Outcome.BAD_ROWS
         else:
             return _Outcome.STORED
@@ -352,24 +354,65 @@ async def _write(rows: list[dict[str, Any]]) -> None:
         try:
             async with asyncio.timeout(WRITE_SECONDS):
                 await session.commit()
-        except TimeoutError as exc:
-            raise CommitUncertainError from exc
+        except Exception as exc:
+            if _connection_lost(exc):  # the commit may have reached the server before the answer was lost
+                raise CommitUncertainError from exc
+            raise
     finally:
         with contextlib.suppress(Exception):
             async with asyncio.timeout(WRITE_SECONDS):
                 await session.close()
 
 
-def _transient(exc: BaseException) -> bool:
-    """Whether *exc* may pass on a retry (connection, timeout), unlike a failure caused by the rows."""
-    from sqlalchemy.exc import InterfaceError, OperationalError
+#: SQLSTATE classes of errors the rows themselves cause: data exceptions and integrity violations.
+_ROW_SQLSTATE_CLASSES = ("22", "23")
+#: SQLSTATE class of a lost or refused connection.
+_CONNECTION_SQLSTATE_CLASS = "08"
 
-    return isinstance(exc, TimeoutError | OSError | ConnectionError | OperationalError | InterfaceError)
+
+def _sqlstate(exc: BaseException) -> str | None:
+    """The SQLSTATE of *exc*: on the driver error SQLAlchemy wraps (``orig``), its cause (asyncpg), or *exc* itself."""
+    orig = getattr(exc, "orig", None)
+    for candidate in (orig, getattr(orig, "__cause__", None), exc):
+        sqlstate = getattr(candidate, "sqlstate", None)
+        if sqlstate:
+            return str(sqlstate)
+    return None
+
+
+def _caused_by_rows(exc: BaseException) -> bool:
+    """Whether *exc* is a known failure of the rows themselves, which a retry cannot fix; anything else is retried."""
+    from sqlalchemy.exc import DataError, DBAPIError, IntegrityError, StatementError
+
+    if getattr(exc, "connection_invalidated", False):
+        return False
+    sqlstate = _sqlstate(exc)
+    if sqlstate:
+        return sqlstate[:2] in _ROW_SQLSTATE_CLASSES
+    if isinstance(exc, DataError | IntegrityError):
+        return True
+    if isinstance(exc, DBAPIError):
+        return False
+    if isinstance(exc, StatementError):  # raised while preparing the rows' parameters, before the database
+        return exc.orig is None or _caused_by_rows(exc.orig)
+    return isinstance(exc, ValueError | TypeError)
+
+
+def _connection_lost(exc: BaseException) -> bool:
+    """Whether *exc* is a timeout or a lost connection, after which a commit's outcome is unknown."""
+    from sqlalchemy.exc import InterfaceError
+
+    if getattr(exc, "connection_invalidated", False):
+        return True
+    if isinstance(exc, TimeoutError | OSError | InterfaceError):
+        return True
+    sqlstate = _sqlstate(exc)
+    return sqlstate is not None and sqlstate.startswith(_CONNECTION_SQLSTATE_CLASS)
 
 
 def _described(exc: BaseException) -> str:
     """The exception's class and SQLSTATE: never its text, which for a database error quotes the row values."""
-    sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+    sqlstate = _sqlstate(exc)
     return f"{type(exc).__name__} (SQLSTATE {sqlstate})" if sqlstate else type(exc).__name__
 
 

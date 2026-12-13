@@ -660,3 +660,88 @@ async def test_drops_are_logged_later_and_together_not_on_the_call_path(
         await asyncio.sleep(0.2)
     [record] = caplog.records
     assert "sessions_revoked x3" in record.getMessage()
+
+
+# --- which write failures are retried, which split the batch ---
+
+
+class DriverError(Exception):
+    """A driver error carrying a SQLSTATE, as asyncpg raises."""
+
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__("driver error with parameters ('secret-row-value',)")
+        self.sqlstate = sqlstate
+
+
+def _db_error(sqlstate: str | None = None, *, invalidated: bool = False) -> Exception:
+    from sqlalchemy.exc import DBAPIError
+
+    orig = DriverError(sqlstate) if sqlstate else Exception("connection reset")
+    return DBAPIError("INSERT INTO security_audit_logs ...", {}, orig, connection_invalidated=invalidated)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(lambda: _db_error(invalidated=True), id="connection_invalidated"),
+        pytest.param(lambda: _db_error("40001"), id="serialization_failure"),
+        pytest.param(lambda: _db_error("57P01"), id="admin_shutdown"),
+        pytest.param(lambda: _db_error("53300"), id="too_many_connections"),
+    ],
+)
+async def test_a_transient_database_failure_is_retried(monkeypatch: pytest.MonkeyPatch, error: Any) -> None:
+    tries: list[list[str]] = []
+
+    async def fails_once(rows: list[dict[str, Any]]) -> None:
+        tries.append([row["event_type"] for row in rows])
+        if len(tries) == 1:
+            raise error()
+
+    monkeypatch.setattr(audit_hold, "_write", fails_once)
+    monkeypatch.setattr(audit_hold, "RETRY_DELAY_SECONDS", 0)
+    for event in ["a", "b"]:
+        audit_hold.enqueue([_row(event)], [])
+    await audit_hold.drain()
+    assert tries == [["a", "b"], ["a", "b"]]  # the whole batch again, not split
+
+
+@pytest.mark.parametrize("sqlstate", ["23505", "22001"], ids=["unique_violation", "string_too_long"])
+async def test_a_row_caused_database_failure_splits_the_batch(monkeypatch: pytest.MonkeyPatch, sqlstate: str) -> None:
+    stored: list[str] = []
+    tries = 0
+
+    async def write(rows: list[dict[str, Any]]) -> None:
+        nonlocal tries
+        tries += 1
+        if any(row["event_type"] == "bad" for row in rows):
+            raise _db_error(sqlstate)
+        stored.extend(row["event_type"] for row in rows)
+
+    monkeypatch.setattr(audit_hold, "_write", write)
+    for event in ["a", "bad", "c", "d"]:
+        audit_hold.enqueue([_row(event)], [])
+    await audit_hold.drain()
+    assert sorted(stored) == ["a", "c", "d"]
+    assert tries == 5  # whole batch, [a, bad] -> [a], [bad]; [c, d]: no retries of a row-caused failure
+
+
+class LostSession(FakeSession):
+    """A session whose connection is lost during the commit."""
+
+    async def commit(self) -> None:
+        FakeSession.commits += 1
+        raise _db_error(invalidated=True)
+
+
+async def test_a_commit_that_loses_its_connection_is_not_retried_and_counts_as_stored(
+    monkeypatch: pytest.MonkeyPatch, throttle: Throttle, caplog: pytest.LogCaptureFixture
+) -> None:
+    from specivo.core import database
+
+    FakeSession.commits = 0
+    monkeypatch.setattr(database, "get_session_factory", lambda: LostSession)
+    with caplog.at_level(logging.WARNING, logger=audit_hold.__name__):
+        audit_hold.enqueue([], [("k", {"event_type": "on_behalf_of_refused"}, None)])  # type: ignore[list-item]
+        await audit_hold.drain()
+    assert FakeSession.commits == 1 and throttle.settled == [(1, True)]
+    assert "outcome unknown" in caplog.text and "secret-row-value" not in caplog.text
