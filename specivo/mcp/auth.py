@@ -53,14 +53,19 @@ logger = logging.getLogger(__name__)
 # Read by ``authenticate_mcp_tool`` at tool level.
 mcp_raw_key_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("mcp_raw_key", default=None)
 
+# Id of the user owning that key, as the transport's key check found it (None
+# before it, or without the transport). Read by ``call_admission`` to count a
+# person's calls over all their keys.
+mcp_key_owner_var: contextvars.ContextVar[int | None] = contextvars.ContextVar("mcp_key_owner", default=None)
+
 _api_key_svc = ApiKeyService()
 
 #: How long a key found usable from an address passes the transport from it without a DB check.
 #: Only the transport: every tool call checks the key again, so a revoked key does no more meanwhile.
 TRANSPORT_KEY_TTL_SECONDS = 30.0
 _MAX_USABLE_KEYS = 4096
-#: (key principal, client address) -> monotonic time until which the pair passes the transport.
-_usable_keys: dict[tuple[str, str | None], float] = {}
+#: (key principal, client address) -> (monotonic time until which the pair passes the transport, key owner's id).
+_usable_keys: dict[tuple[str, str | None], tuple[float, int]] = {}
 
 
 def key_principal(raw_key: str) -> str:
@@ -127,11 +132,13 @@ class SpvTokenVerifier(TokenVerifier):
         if not token.startswith(API_KEY_PREFIX) or len(token) < API_KEY_MIN_LENGTH:
             await _audit_refused_key("api_key_invalid")
             return None
-        if not await _usable_at_transport(token):
+        owner = await _usable_at_transport(token)
+        if owner is None:
             return None
 
         # Stash the raw key -- tool-level auth will validate against DB.
         mcp_raw_key_var.set(token)
+        mcp_key_owner_var.set(owner)
 
         return AccessToken(
             token=token,
@@ -142,21 +149,23 @@ class SpvTokenVerifier(TokenVerifier):
         )
 
 
-async def _usable_at_transport(raw_key: str) -> bool:
-    """Whether *raw_key* may use the transport from the current address; a refusal is audited."""
+async def _usable_at_transport(raw_key: str) -> int | None:
+    """The id of *raw_key*'s owner if it may use the transport from the current address; else None (audited)."""
     from specivo.services.security_audit_service import current_request_info
 
     entry = (key_principal(raw_key), current_request_info()["ip_address"])
     now = time.monotonic()
-    if _usable_keys.get(entry, 0.0) > now:
-        return True
-    if await resolve_key_owner(raw_key) is None:
+    until, owner = _usable_keys.get(entry, (0.0, 0))
+    if until > now:
+        return owner
+    resolved = await resolve_key_owner(raw_key)
+    if resolved is None:
         _usable_keys.pop(entry, None)
-        return False
+        return None
     if len(_usable_keys) >= _MAX_USABLE_KEYS:
         _usable_keys.clear()
-    _usable_keys[entry] = now + TRANSPORT_KEY_TTL_SECONDS
-    return True
+    _usable_keys[entry] = (now + TRANSPORT_KEY_TTL_SECONDS, resolved[1])
+    return resolved[1]
 
 
 async def resolve_key_owner(raw_key: str) -> tuple[int, int] | None:
