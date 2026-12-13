@@ -29,6 +29,7 @@ from specivo.services import audit_throttle_lua as lua
 if TYPE_CHECKING:
     from collections.abc import Awaitable
 
+    from sqlalchemy import Select
     from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -231,7 +232,14 @@ async def _due_claims(redis: Any) -> tuple[list[str], list[_Claim]]:
 
 
 async def _stored_claims(session: AsyncSession, claims: list[_Claim]) -> set[str]:
-    """The marks among *claims* that a committed audit row names.
+    """The marks among *claims* that a committed audit row names (:func:`claims_lookup`)."""
+    found = set((await session.execute(claims_lookup(claims))).scalars())
+    await session.commit()
+    return found
+
+
+def claims_lookup(claims: list[_Claim]) -> Select[str]:
+    """The statement finding the committed rows that name one of *claims*.
 
     Read through the partial expression index ``ix_security_audit_throttle_claim``
     (``(details->>'throttle_claim') WHERE details ? 'throttle_claim'``): the
@@ -249,14 +257,11 @@ async def _stored_claims(session: AsyncSession, claims: list[_Claim]) -> set[str
     margin = throttle.CLAIM_LOOKBACK_SECONDS
     since = datetime.fromtimestamp(min(claim.at for claim in claims) - margin, UTC)
     until = datetime.fromtimestamp(max(claim.at for claim in claims) + throttle.CLAIM_TTL_SECONDS + margin, UTC)
-    stmt = select(mark).where(
+    return select(mark).where(
         SecurityAuditLog.details.op("?", is_comparison=True)(name),
         mark.in_([claim.mark for claim in claims]),
         SecurityAuditLog.created_at.between(since, until),
     )
-    found = set((await session.execute(stmt)).scalars())
-    await session.commit()
-    return found
 
 
 async def _reclaim(session: AsyncSession, redis: Any, deadline: float) -> None:

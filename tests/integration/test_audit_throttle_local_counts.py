@@ -274,6 +274,37 @@ async def test_the_claim_lookup_finds_committed_rows_through_the_partial_index(d
     assert "(details ->> 'throttle_claim'::text)" in indexdef and "WHERE (details ? 'throttle_claim'::text)" in indexdef
 
 
+async def test_the_generic_plan_of_the_claim_lookup_uses_the_partial_index(db_session: AsyncSession) -> None:
+    """asyncpg prepares the lookup; a generic plan (no parameter values) must still match the index."""
+    from sqlalchemy.dialects.postgresql.asyncpg import dialect as asyncpg_dialect
+
+    now = (await db_session.execute(text("SELECT extract(epoch FROM now())"))).scalar_one()
+    claims = [audit_throttle_sweep._Claim(m, "key", "k", "", 60, Taken(1), "", float(now)) for m in ("a1", "b2")]
+    compiled = audit_throttle_sweep.claims_lookup(claims).compile(
+        dialect=asyncpg_dialect(), compile_kwargs={"render_postcompile": True}
+    )
+    values = [compiled.params[name] for name in compiled.positiontup or []]
+    args = ", ".join(f"'{value.isoformat() if hasattr(value, 'isoformat') else value}'" for value in values)
+    await db_session.execute(text("SET LOCAL plan_cache_mode = force_generic_plan"))
+    await db_session.execute(text(f"PREPARE claim_lookup AS {compiled}"))
+    try:
+        plan = "\n".join((await db_session.execute(text(f"EXPLAIN EXECUTE claim_lookup({args})"))).scalars())
+    finally:
+        await db_session.execute(text("DEALLOCATE claim_lookup"))
+    # The partitions' indexes are attached to the parent's: the plan names one of them.
+    attached = set(
+        (
+            await db_session.execute(
+                text(
+                    "SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid"
+                    " WHERE i.inhparent = 'ix_security_audit_throttle_claim'::regclass"
+                )
+            )
+        ).scalars()
+    )
+    assert any(name in plan for name in attached), plan
+
+
 # ---------------------------------------------------------------------------
 # The address cap
 # ---------------------------------------------------------------------------

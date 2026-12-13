@@ -160,3 +160,13 @@ def split_project_prefix(title: str) -> tuple[str, str] | None:
     if not sep or not slugify(rest) or PROJECT_KEY_RE.fullmatch(key) is None:
         return None
     return key.upper(), rest
+
+
+def canonical_ref(text: str) -> str:
+    """*text* in canonical form when it is an item ref (``format_item_ref``); otherwise trimmed (a hub ref, a typo)."""
+    from specivo.services.entity_link_types import format_item_ref, parse_item_ref
+
+    try:
+        return format_item_ref(parse_item_ref(text))
+    except ValueError:
+        return text.strip()

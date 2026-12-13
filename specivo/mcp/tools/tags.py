@@ -24,8 +24,8 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.tag import MAX_TAG_NAMES, TAG_NAME_MAX, TagCreate, TagUpdate, normalize_tag_names
 from specivo.services import agent_write_guard
-from specivo.services.entity_link_refs import ItemRef, RefError
-from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, canonical_ref, parse_item_ref
+from specivo.services.entity_link_refs import ItemRef, RefError, canonical_ref
+from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, parse_item_ref
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent
 

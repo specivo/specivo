@@ -14,7 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.agent_work_session_reads import hidden_steps_clause
-from specivo.services.entity_link_types import canonical_ref, parse_item_ref
+from specivo.services.entity_link_refs import canonical_ref
+from specivo.services.entity_link_types import parse_item_ref
 from specivo.services.security_audit_service import AuditEvent, bounded_log
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration.link_graph_helpers import build_world
@@ -111,6 +112,7 @@ async def test_wiki_event_rows_of_an_unreadable_wiki_are_left_out(db_session: As
         "wiki : {key} / payroll-plan",
         "\twiki:\t{lower}/payroll-plan",
         "WIKI: {key}/payroll-plan",
+        "\u00a0wiki\u00a0:\u3000{key}\u2009/payroll-plan",
     ],
 )
 async def test_a_ref_spelled_with_the_space_the_ref_grammar_accepts_is_left_out(
@@ -147,6 +149,20 @@ async def test_page_rows_of_other_events_are_left_out(db_session: AsyncSession) 
             AuditEvent.API_REQUEST,
             {"route": "/api/v1/projects/{project_key}/issues/", "params": {"project_key": hidden}},
         ),
+        "hidden_wiki_list": _row(
+            AuditEvent.API_REQUEST,
+            {"route": "/api/v1/projects/{project_key}/wiki", "params": {"project_key": hidden}},
+        ),
+        "hidden_page_attachment": _row(
+            AuditEvent.ATTACHMENT_UPLOADED,
+            {"filename": "pay.pdf", "container_type": "WikiPage", "container_id": 7},
+            world.hidden.id,
+        ),
+        "hidden_issue_attachment": _row(
+            AuditEvent.ATTACHMENT_UPLOADED,
+            {"filename": "pay.pdf", "container_type": "Issue", "container_id": 7},
+            world.hidden.id,
+        ),
         "hidden_page_tag": _row(AuditEvent.TAG_ADDED, {"name": "pay", "wiki_slug": "payroll-plan"}, world.hidden.id),
         "own_page_tag": _row(AuditEvent.TAG_ADDED, {"name": "pay", "wiki_slug": "team-notes"}, world.home.id),
         "hidden_issue_tag": _row(AuditEvent.TAG_ADDED, {"name": "pay", "target_ref": f"{hidden}-1"}, world.hidden.id),
@@ -171,6 +187,7 @@ async def test_page_rows_of_other_events_are_left_out(db_session: AsyncSession) 
         "own_page_tag",
         "hidden_issue_tag",
         "own_page_by_id",
+        "hidden_issue_attachment",
     }
     assert await _kept(db_session, world.admin, ids) == set(rows)
 

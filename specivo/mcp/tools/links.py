@@ -13,7 +13,7 @@ from specivo.mcp.tools._common import _link_svc, _log_tool
 from specivo.mcp.untrusted import content_block, one_line, one_line_strings
 from specivo.models.user import User
 from specivo.services.audit_link_project import shared_project
-from specivo.services.entity_link_types import canonical_ref
+from specivo.services.entity_link_refs import canonical_ref
 from specivo.services.security_audit_service import AuditEvent
 
 
