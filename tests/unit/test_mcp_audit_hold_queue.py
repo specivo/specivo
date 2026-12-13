@@ -10,6 +10,7 @@ per key and overall, by counting calls, never rows.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 from collections.abc import Coroutine, Iterator
 from typing import Any
@@ -18,7 +19,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from specivo.mcp import audit_hold, call_admission
-from specivo.mcp.auth import key_principal, mcp_raw_key_var
+from specivo.mcp.auth import key_principal, mcp_key_owner_var, mcp_raw_key_var
 from specivo.services import audit_throttle
 from specivo.services.security_audit_service import AuditEvent, record_event
 
@@ -195,8 +196,10 @@ class Throttle:
 
     def __init__(self) -> None:
         self.settled: list[tuple[int, bool]] = []
+        self.budgets: list[float | None] = []
 
-    async def admit_held(self, held: list[Any]) -> list[Any]:
+    async def admit_held(self, held: list[Any], budget: float | None = None) -> list[Any]:
+        self.budgets.append(budget)
         return [audit_throttle.Admission(key=key, row=event) for key, event, _policy in held]
 
     async def settle(self, admissions: list[Any], *, stored: bool) -> None:
@@ -285,7 +288,7 @@ async def test_admission_caps_the_calls_of_one_key_with_the_busy_message(
                 assert call_admission.running() == 3
         finally:
             mcp_raw_key_var.reset(other)
-    assert call_admission.running() == 0 and call_admission.running(key_principal(KEY_A)) == 0
+    assert call_admission.running() == 0 and call_admission.running(f"key:{key_principal(KEY_A)}") == 0
 
 
 async def test_admission_caps_the_calls_of_the_process_with_the_same_message(
@@ -331,3 +334,142 @@ async def test_a_busy_call_is_refused_before_it_opens_a_session(monkeypatch: pyt
         async with mcp_app._get_session_and_user():
             pass
     assert str(busy.value) == call_admission.BUSY_MESSAGE
+
+
+# --- review follow-ups: Valkey budget, queue share, log contents, per-user admission ---
+
+
+async def test_a_batch_asks_valkey_within_one_overall_budget(throttle: Throttle, writes: Writes) -> None:
+    audit_hold.enqueue([], [("k", {"event_type": "on_behalf_of_refused"}, None)])  # type: ignore[list-item]
+    await audit_hold.drain()
+    assert throttle.budgets == [audit_hold.DECIDE_SECONDS]
+
+
+class SlowValkey:
+    """A Valkey that never answers a script."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def eval(self, *args: Any) -> Any:
+        self.calls += 1
+        return asyncio.Event().wait()
+
+
+async def test_once_the_budget_is_spent_the_rest_are_decided_without_valkey(monkeypatch: pytest.MonkeyPatch) -> None:
+    valkey = SlowValkey()
+
+    async def get_redis() -> SlowValkey:
+        return valkey
+
+    monkeypatch.setattr(audit_throttle, "get_redis", get_redis)
+    held = [(f"k{n}", {"event_type": "on_behalf_of_refused"}, audit_throttle.DEFAULT_POLICY) for n in range(20)]
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    admitted = await audit_throttle.admit_held(held, budget=0.1)
+    took = loop.time() - started
+    assert took < 1.0  # without the budget: 20 waits of HELD_VALKEY_TIMEOUT_SECONDS
+    assert len(admitted) == 20 and all(admission.mark is None for admission in admitted[1:])
+
+
+async def test_a_flooding_key_overflows_its_own_share_not_other_keys_rows(
+    writes: Writes, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(audit_hold, "QUEUE_SHARE", 2)
+    writes.gate.clear()
+    flooder = mcp_raw_key_var.set(KEY_A)
+    try:
+        audit_hold.enqueue([_row("a1")], [])
+        await asyncio.sleep(0)  # a worker takes it: its share is free again
+        audit_hold.enqueue([_row("a2")], [])
+        audit_hold.enqueue([_row("a3")], [])
+        with caplog.at_level(logging.WARNING, logger=audit_hold.__name__):
+            audit_hold.enqueue([_row("a4")], [])
+        assert "share" in caplog.text and "a4 x1" in caplog.text
+    finally:
+        mcp_raw_key_var.reset(flooder)
+    other = mcp_raw_key_var.set(KEY_B)
+    try:
+        audit_hold.enqueue([_row("b1")], [])
+    finally:
+        mcp_raw_key_var.reset(other)
+    writes.gate.set()
+    await audit_hold.drain()
+    assert sorted(writes.types) == ["a1", "a2", "a3", "b1"]
+    assert not audit_hold._flusher().pending
+
+
+async def test_many_keys_of_one_user_share_its_queue_share(writes: Writes, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(audit_hold, "QUEUE_SHARE", 2)
+    writes.gate.clear()
+    tokens: list[contextvars.Token[Any]] = [mcp_key_owner_var.set(7)]
+    try:
+        for key, event in [(KEY_A, "a"), (KEY_B, "b"), (KEY_C, "c")]:
+            tokens.append(mcp_raw_key_var.set(key))
+            audit_hold.enqueue([_row(event)], [])
+    finally:
+        for token in reversed(tokens):
+            token.var.reset(token)
+    writes.gate.set()
+    await audit_hold.drain()
+    assert sorted(writes.types) == ["a", "b"]
+
+
+class QuotingError(Exception):
+    """A database error whose text quotes the row it failed on, as a driver error does."""
+
+    def __init__(self) -> None:
+        super().__init__("INSERT failed: parameters ('secret-row-value',)")
+        self.orig = type("Orig", (), {"sqlstate": "23514"})()
+
+
+async def test_a_failed_write_is_logged_without_the_exception_text(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def fails(rows: list[dict[str, Any]]) -> None:
+        raise QuotingError
+
+    monkeypatch.setattr(audit_hold, "_write", fails)
+    monkeypatch.setattr(audit_hold, "RETRY_DELAY_SECONDS", 0)
+    with caplog.at_level(logging.DEBUG, logger=audit_hold.__name__):
+        audit_hold.enqueue([_row()], [])
+        await audit_hold.drain()
+    assert "QuotingError (SQLSTATE 23514)" in caplog.text and "sessions_revoked x1" in caplog.text
+    assert "secret-row-value" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+async def test_a_worker_failure_is_logged_without_the_exception_text(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def fails(rows: list[dict[str, Any]], held: list[Any]) -> None:
+        raise QuotingError
+
+    monkeypatch.setattr(audit_hold, "_decide_and_write", fails)
+    with caplog.at_level(logging.DEBUG, logger=audit_hold.__name__):
+        audit_hold.enqueue([_row()], [])
+        await audit_hold.drain()
+    assert "QuotingError (SQLSTATE 23514)" in caplog.text and "secret-row-value" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+async def test_admission_caps_the_calls_of_one_user_over_all_their_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(call_admission, "MAX_CALLS_PER_USER", 2)
+    tokens: list[contextvars.Token[Any]] = [mcp_key_owner_var.set(7)]
+    try:
+        tokens.append(mcp_raw_key_var.set(KEY_A))
+        with call_admission.admitted():
+            tokens.append(mcp_raw_key_var.set(KEY_B))
+            with call_admission.admitted():
+                tokens.append(mcp_raw_key_var.set(KEY_C))
+                with pytest.raises(ToolError) as busy, call_admission.admitted():
+                    pass
+                assert str(busy.value) == call_admission.BUSY_MESSAGE
+                tokens.append(mcp_key_owner_var.set(8))
+                with call_admission.admitted():  # another user's key is not held up
+                    assert call_admission.running("user:8") == 1
+                assert call_admission.running("user:7") == 2
+    finally:
+        for token in reversed(tokens):
+            token.var.reset(token)
+    assert call_admission.running() == 0

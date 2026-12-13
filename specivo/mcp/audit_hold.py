@@ -24,14 +24,21 @@ limited before the tool body, by counts of calls, not of rows
 
 A few worker tasks per event loop (:data:`WORKERS`, started when items wait
 and ending when the queue is empty) take up to :data:`BATCH_ITEMS` items at a
-time, decide the held events (``audit_throttle.admit_held``), write all rows in
-one session, and settle the throttle's claims (``audit_throttle.settle``). Only
-the database write has a deadline (:data:`WRITE_SECONDS`, :data:`WRITE_ATTEMPTS`
-tries): a timeout or an error still ends in ``settle(stored=False)``, which
-gives the counts back. A shutdown that cancels a worker mid-write leaves its
-claims to the throttle's sweep.
+time, decide the held events (``audit_throttle.admit_held``, Valkey asked for
+:data:`DECIDE_SECONDS` at most over the batch, the rest decided without it),
+write all rows in one session, and settle the throttle's claims
+(``audit_throttle.settle``, whose Valkey calls have their own short waits).
+The database write has a deadline (:data:`WRITE_SECONDS`,
+:data:`WRITE_ATTEMPTS` tries) inside the worker only: a timeout or an error
+still ends in ``settle(stored=False)``, which gives the counts back. A shutdown
+that cancels a worker mid-write leaves its claims to the throttle's sweep.
+Failures are logged with the exception's class and SQLSTATE and the event
+types, never with the exception text (a database error can quote row values).
 
-Hard bound: the queue holds :data:`QUEUE_ITEMS` items. When it is full, the
+Hard bound: the queue holds :data:`QUEUE_ITEMS` items, and one API key, or
+one user over all their keys (``call_admission.caller_groups``), at most
+:data:`QUEUE_SHARE` of them, waiting in the overflow included: past its share a
+flooding caller's rows are dropped, not other callers'. When the queue is full, the
 item goes to one of at most :data:`OVERFLOW_TASKS` tasks that wait up to
 :data:`OVERFLOW_WAIT_SECONDS` for room, off the call path; past that deadline,
 or with every overflow task taken, the rows are dropped with a warning naming
@@ -50,6 +57,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from specivo.mcp import call_admission
 from specivo.services.security_audit_service import (
     bind_audit_context,
     bounded_log,
@@ -65,6 +73,8 @@ logger = logging.getLogger(__name__)
 #: Finished calls whose rows may wait at once. An item is a few rows (usually one or two), so this is a few
 #: MB at most, and at a few ms per batch the workers clear it in seconds.
 QUEUE_ITEMS = 2048
+#: Items of one key or one user (queued or waiting for room), so a flood cannot crowd out other callers' rows.
+QUEUE_SHARE = 256
 #: Worker tasks per event loop; each holds one pooled connection while it writes (pool 10 + overflow 20).
 WORKERS = 4
 #: Finished calls one worker writes in one session.
@@ -73,6 +83,9 @@ BATCH_ITEMS = 32
 OVERFLOW_TASKS = 64
 #: How long such a task waits for room before it drops its rows.
 OVERFLOW_WAIT_SECONDS = 2.0
+#: How long a batch may wait on Valkey to decide its held events (one held Valkey wait); then they are decided
+#: without Valkey, so a slow Valkey cannot stall the workers while the queue fills.
+DECIDE_SECONDS = 2.0
 #: How long one database write of a batch may take before it counts as failed.
 WRITE_SECONDS = 10.0
 #: Tries of a batch's write before its rows are dropped (and the throttle's counts given back).
@@ -87,6 +100,8 @@ class _Item:
 
     rows: list[dict[str, Any]]
     held: list[HeldEvent]
+    #: The call's admission groups (its key, its user), whose share of the queue it takes.
+    groups: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -96,6 +111,23 @@ class _Flusher:
     queue: asyncio.Queue[_Item] = field(default_factory=lambda: asyncio.Queue(QUEUE_ITEMS))
     workers: set[asyncio.Task[None]] = field(default_factory=set)
     overflow: set[asyncio.Task[None]] = field(default_factory=set)
+    #: Items per group, queued or waiting for room.
+    pending: dict[str, int] = field(default_factory=dict)
+
+    def take_share(self, item: _Item) -> bool:
+        if any(self.pending.get(group, 0) >= QUEUE_SHARE for group in item.groups):
+            return False
+        for group in item.groups:
+            self.pending[group] = self.pending.get(group, 0) + 1
+        return True
+
+    def give_share(self, item: _Item) -> None:
+        for group in item.groups:
+            left = self.pending.get(group, 1) - 1
+            if left > 0:
+                self.pending[group] = left
+            else:
+                self.pending.pop(group, None)
 
 
 #: One flusher per event loop (a queue belongs to the loop it is first used on).
@@ -133,7 +165,10 @@ async def held_audit() -> AsyncIterator[None]:
 def enqueue(rows: list[dict[str, Any]], held: list[HeldEvent]) -> None:
     """Queue a finished call's rows without waiting; a full queue hands them to the overflow (or drops them)."""
     flusher = _flusher()
-    item = _Item(rows, held)
+    item = _Item(rows, held, tuple(call_admission.caller_groups()))
+    if not flusher.take_share(item):
+        _dropped([item], "the caller's share of the audit queue is full")
+        return
     try:
         flusher.queue.put_nowait(item)
     except asyncio.QueueFull:
@@ -144,6 +179,7 @@ def enqueue(rows: list[dict[str, Any]], held: list[HeldEvent]) -> None:
 
 def _overflow(flusher: _Flusher, item: _Item) -> None:
     if len(flusher.overflow) >= OVERFLOW_TASKS:
+        flusher.give_share(item)
         _dropped([item], "the audit queue and its overflow are full")
         return
     task = asyncio.create_task(_wait_for_room(flusher, item))
@@ -156,6 +192,7 @@ async def _wait_for_room(flusher: _Flusher, item: _Item) -> None:
         async with asyncio.timeout(OVERFLOW_WAIT_SECONDS):
             await flusher.queue.put(item)
     except TimeoutError:
+        flusher.give_share(item)
         _dropped([item], f"the audit queue stayed full for {OVERFLOW_WAIT_SECONDS:.0f} s")
         return
     _start_workers(flusher)
@@ -174,7 +211,8 @@ async def _work(flusher: _Flusher) -> None:
     while True:
         batch: list[_Item] = []
         while len(batch) < BATCH_ITEMS and not queue.empty():
-            batch.append(queue.get_nowait())
+            batch.append(item := queue.get_nowait())
+            flusher.give_share(item)
         if not batch:
             # Leave the set before returning (no await in between), so an item queued now starts a new worker.
             if (me := asyncio.current_task()) is not None:
@@ -182,8 +220,8 @@ async def _work(flusher: _Flusher) -> None:
             return
         try:
             await _flush(batch)
-        except Exception:  # an audit write never breaks anything else
-            logger.warning("Audit rows of MCP tool calls could not be written", exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - an audit write never breaks anything else; logged without its text
+            logger.warning("Audit rows of MCP tool calls could not be written: %s", _described(exc))
         finally:
             for _ in batch:
                 queue.task_done()
@@ -199,7 +237,7 @@ async def _decide_and_write(rows: list[dict[str, Any]], held: list[HeldEvent]) -
     """Decide the held events, write them with *rows*, then settle their claims (stored or given back)."""
     from specivo.services import audit_throttle
 
-    admitted = await audit_throttle.admit_held(held) if held else []
+    admitted = await audit_throttle.admit_held(held, budget=DECIDE_SECONDS) if held else []
     written = [*rows, *(admission.row for admission in admitted)]
     stored = not written or await _write_with_retries(written)
     await audit_throttle.settle(admitted, stored=stored)
@@ -211,8 +249,13 @@ async def _write_with_retries(rows: list[dict[str, Any]]) -> bool:
         try:
             async with asyncio.timeout(WRITE_SECONDS):
                 await _write(rows)
-        except Exception:  # TimeoutError included
-            logger.warning("Audit rows of MCP tool calls failed to write (try %d)", attempt, exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - TimeoutError included; logged without its text
+            logger.warning(
+                "Audit rows of MCP tool calls failed to write (try %d, %s): %s",
+                attempt,
+                _described(exc),
+                _listed(_types(rows)),
+            )
         else:
             return True
         if attempt < WRITE_ATTEMPTS:
@@ -229,6 +272,12 @@ async def _write(rows: list[dict[str, Any]]) -> None:
         await session.commit()
 
 
+def _described(exc: BaseException) -> str:
+    """The exception's class and SQLSTATE: never its text, which for a database error quotes the row values."""
+    sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+    return f"{type(exc).__name__} (SQLSTATE {sqlstate})" if sqlstate else type(exc).__name__
+
+
 def _types(rows: Iterable[dict[str, Any]]) -> Counter[str]:
     return Counter(str(row.get("event_type", "?")) for row in rows)
 
@@ -239,9 +288,12 @@ def _dropped(items: list[_Item], why: str) -> None:
     _dropped_types(_types(rows) + _types(events), why)
 
 
+def _listed(types: Counter[str]) -> str:
+    return ", ".join(f"{name} x{count}" for name, count in sorted(types.items()))
+
+
 def _dropped_types(types: Counter[str], why: str) -> None:
-    listed = ", ".join(f"{name} x{count}" for name, count in sorted(types.items()))
-    logger.warning("Dropped MCP tool call audit rows (%s): %s", why, listed)
+    logger.warning("Dropped MCP tool call audit rows (%s): %s", why, _listed(types))
 
 
 async def drain(seconds: float = 3.0) -> None:

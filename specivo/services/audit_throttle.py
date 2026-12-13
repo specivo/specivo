@@ -569,11 +569,22 @@ async def settle(admissions: Iterable[Admission], *, stored: bool) -> None:
 type HeldEvent = tuple[str, dict[str, Any], Policy]
 
 
-async def admit_held(held: list[HeldEvent]) -> list[Admission]:
-    """The held events that pass their throttle; never raises."""
+async def admit_held(held: list[HeldEvent], budget: float | None = None) -> list[Admission]:
+    """The held events that pass their throttle; never raises.
+
+    With *budget*, Valkey is asked for at most that many seconds over all
+    the events: once it is spent (a slow Valkey), the rest are decided
+    without Valkey, as when it does not answer.
+    """
+    loop = asyncio.get_running_loop()
+    end = None if budget is None else loop.time() + budget
     admitted: list[Admission] = []
     for key, event, policy in held:
-        admission = await admit(key, event, HELD_VALKEY_TIMEOUT_SECONDS, policy)
+        wait = HELD_VALKEY_TIMEOUT_SECONDS if end is None else min(HELD_VALKEY_TIMEOUT_SECONDS, end - loop.time())
+        if wait > 0:
+            admission = await admit(key, event, wait, policy)
+        else:
+            admission = await _without_valkey(key, secrets.token_hex(8), event, policy, late=False)
         if admission is not None:
             admitted.append(admission)
     return admitted
