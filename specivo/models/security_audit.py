@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Index, Integer, String, func
+from sqlalchemy import BigInteger, DateTime, Index, Integer, String, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -36,6 +36,13 @@ class SecurityAuditLog(Base):
         Index("ix_security_audit_user_id_created", "user_id", "created_at"),
         # The tool calls of one agent session, in order (session detail page).
         Index("ix_security_audit_agent_session_created", "agent_session_id", "created_at"),
+        # The audit throttle sweep's claim lookup (rows naming ``details.throttle_claim``): partial, as
+        # few rows carry one, so it costs next to nothing on the other writes.
+        Index(
+            "ix_security_audit_throttle_claim",
+            text("(details ->> 'throttle_claim')"),
+            postgresql_where=text("details ? 'throttle_claim'"),
+        ),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 
