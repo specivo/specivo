@@ -181,6 +181,17 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 After that there is no way back except your backup.
 
+## Upgrading to 0.19.0
+
+### The audit log is locked while migration `0139` runs
+
+Migration `0139` builds an index on the security audit log (for the audit throttle's background
+task) and fills in who rejected each rejected concept mention, from the audit log. The index is
+built with a plain `CREATE INDEX`, which blocks writes to the audit log until it finishes, and the
+fill reads the audit log once. On a large log this takes minutes; requests that write an audit row
+wait meanwhile. Plan the upgrade for a quiet time. You don't need to run anything: the migration
+runs when the `api` container starts.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again

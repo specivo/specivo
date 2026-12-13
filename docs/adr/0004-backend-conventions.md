@@ -1325,16 +1325,19 @@ logged and never fails the request. An endpoint that audits itself once per batc
   logs a warning every 5 minutes while it is high.
 - **Without Valkey** a policy can keep its window in the process instead of writing every event
   (`local_fallback`, at most `MAX_LOCAL_WINDOWS` keys, oldest dropped): one row per worker, key and window. A
-  counted policy also counts the events it leaves out in the process (`LOCAL_COUNTS`, addresses capped as in
-  Valkey) and writes them on the key's next row in that process, whether Valkey (once back) or the local
-  window admits it; a count whose key is dropped from the full table, or whose worker stops, is lost (logged
-  when dropped). The recording routes use it: `meeting_media_played` (uncounted) and both
+  counted policy also counts the events it leaves out in the process (`audit_throttle_local.LOCAL_COUNTS`,
+  with the row template and policy, addresses capped as in Valkey). After the worker's first Valkey answer
+  every such count is given back to its key in Valkey (`give_back`), so the key's next row on any worker or
+  the sweep writes it; the key's next row in the process takes its own directly. The app tries once more at
+  shutdown. A count whose key is dropped from the full table, that has no local window to wait in, or that is
+  still there when the worker stops is lost and logged with its number of events. The recording routes use it: `meeting_media_played` (uncounted) and both
   `meeting_media_downloaded` policies (counted), so a loop of `Range: bytes=0-0` while Valkey is down writes
   one row a minute per worker.
 - **Address rotation.** `meeting_media_played` is throttled per caller, recording, address group and hour on
   purpose. `audit_address_cap.write_first_addresses` writes the first `MAX_ADDRESS_ROWS` (10) distinct
   addresses of a caller (user and API key), recording and hour as rows of their own (counted in Valkey,
-  `audit:throttle-spread:<key>`, once per admitted address); further addresses go to one counted key per
+  `audit:throttle-spread:<key>`, a set of at most the cap: an address keeps its place when its window opens
+  again); further addresses go to one counted key per
   caller, recording and hour (`details.address_cap`), whose repeats carry `suppressed` and `ips`. Without
   Valkey there is no cap (the per-address fallback decides). `TRUSTED_PROXY_HOPS` set too high makes the
   address client-chosen; the configuration guide says so.
@@ -1345,13 +1348,16 @@ logged and never fails the request. An endpoint that audits itself once per batc
 - **Wiki pages in audit details.** Typed link and link suggestion rows name both ends (`ref`, `other_ref`;
   a page is `wiki:KEY/slug`). The agent session steps (`hidden_steps_clause`) leave out, at read time, a row
   naming a page of a project whose wiki the reader may not read (`audit_hidden_pages`), as they leave out
-  rows naming a hidden issue. One predicate (`names_wiki_of_clause`) holds every shape a row names a page
-  in: a `wiki:` ref in any string of the details, read with the ref grammar's leniency (space around the
-  scheme, colon, key and slash); a `{"kind": "wiki_page", "project_id"}` object; or a page row (a `wiki_*`
-  event, a `wiki_slug` detail, an `api_request` of a `/wiki/` route) whose `project_id`, `project_key` or
-  `params.project_key` is such a project. The project's retired keys count too; a retired key now held by a
+  rows naming a hidden issue. One predicate (`names_wiki_of_clause`) holds the shapes the audit writers are
+  known to name a page in: a `wiki:` ref in any string of the details, read with the ref grammar's leniency
+  (any space `str.strip` removes, NBSP included, around the scheme, colon, key and slash); a
+  `{"kind": "wiki_page", "project_id"}` object; or a page row (a `wiki_*` event, a `wiki_slug` detail, an
+  attachment on a page, `container_type = 'WikiPage'`, an `api_request` of a wiki route) whose `project_id`,
+  `project_key` or `params.project_key` is such a project. Every shape but the wiki events has "wiki" in the
+  details' text, so that text test runs before the one jsonpath walk; the hidden wikis are read once per
+  session and reader. The project's retired keys count too; a retired key now held by a
   readable project is hidden as well (fail closed, no rename-time comparison). A new shape is added there,
-  not at a call site; writers log the canonical ref (`canonical_ref`) and the project id where they know it.
+  not at a call site; writers log the canonical ref (`entity_link_refs.canonical_ref`) and the project id where they know it.
   A row naming two linked items (typed links, link suggestion decisions, the MCP path read) is filed under a
   project only when both ends are in it (`audit_link_project.shared_project`); across projects it names no
   project, so only the admin audit log shows it (project readers see project-less rows of
