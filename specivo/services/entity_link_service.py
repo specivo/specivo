@@ -1001,7 +1001,10 @@ class EntityLinkService:
                 edges.append(_hierarchy_edge(node_type, child_id, node_id, from_child=True))  # noqa: PERF401
         return edges
 
-    async def _text_edges_out(self, session: AsyncSession, node: NodeKey, kinds: frozenset[str]) -> list[_RawEdge]:
+    async def _text_edges_out(
+        self, session: AsyncSession, node: NodeKey, kinds: frozenset[str], link_id: int | None = None
+    ) -> list[_RawEdge]:
+        """The text links written in *node* (its own text and its comments) of *kinds*; only *link_id* when given."""
         node_type, node_id = node
         if node_type == ISSUE:
             own = EntityLink.source_issue_id == node_id
@@ -1011,11 +1014,12 @@ class EntityLinkService:
             journals = select(Journal.id).where(Journal.wiki_page_id == node_id)
         else:
             return []
-        rows = await session.execute(
-            select(EntityLink)
-            .where(or_(own, EntityLink.source_journal_id.in_(journals)), EntityLink.kind.in_(kinds))
-            .order_by(EntityLink.id)
+        stmt = select(EntityLink).where(
+            or_(own, EntityLink.source_journal_id.in_(journals)), EntityLink.kind.in_(kinds)
         )
+        if link_id is not None:
+            stmt = stmt.where(EntityLink.id == link_id)
+        rows = await session.execute(stmt.order_by(EntityLink.id))
         edges = []
         for link in rows.scalars():
             target = _target_node(link)

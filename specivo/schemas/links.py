@@ -109,6 +109,13 @@ class LinkProvenanceOut(BaseModel):
         "Login of the person an agent confirmed it for; a person when hidden from you"
     )
     confirmed_at: datetime | None = _omitted("When it was confirmed")
+    rejected_by: str | None = _omitted(
+        "For a rejected concept mention: login of whoever rejected it; a person when hidden"
+    )
+    rejected_on_behalf_of: str | None = _omitted(
+        "Login of the person an agent rejected it for; a person when hidden from you"
+    )
+    rejected_at: datetime | None = _omitted("When it was rejected")
 
 
 class LinkEdgeOut(BaseModel):
