@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
 from pydantic import Field
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
-from specivo.mcp.audit_hold import held_audit
 from specivo.mcp.tools.decisions import LIST_LIMIT_MAX, DecisionCall, _decisions_tool
 from specivo.mcp.tools.glossary import LIST_LIMIT_MAX as GLOSSARY_LIMIT_MAX
 from specivo.mcp.tools.glossary import GlossaryCall, _glossary_tool
@@ -19,7 +15,6 @@ from specivo.mcp.tools.knowledge_health import LIMIT_MAX as KNOWLEDGE_LIMIT_MAX
 from specivo.mcp.tools.knowledge_health import dismiss_finding, knowledge_report
 from specivo.mcp.tools.who_knows import _who_knows
 from specivo.mcp.untrusted import UserText
-from specivo.models.user import User
 
 
 @mcp.tool(
@@ -67,12 +62,6 @@ async def specivo_who_knows(
     """
     async with _get_session_and_user() as (session, user):
         return await _who_knows(session, user, project_key, ref, query, limit, include_assignee)
-
-
-@asynccontextmanager
-async def _call() -> AsyncIterator[tuple[AsyncSession, User]]:
-    async with held_audit(), _get_session_and_user() as (session, user):
-        yield session, user
 
 
 DecisionOp = Literal["list", "get", "create", "update", "supersede", "link", "unlink"]
@@ -233,7 +222,7 @@ async def specivo_decisions(  # noqa: PLR0913
         limit=limit,
         offset=offset,
     )
-    async with _call() as (session, user):
+    async with _get_session_and_user() as (session, user):
         return await _decisions_tool(session, user, project_key, op, call)
 
 
@@ -364,7 +353,7 @@ async def specivo_glossary(  # noqa: PLR0913 - one parameter per tool argument
         limit=limit,
         offset=offset,
     )
-    async with _call() as (session, user):
+    async with _get_session_and_user() as (session, user):
         return await _glossary_tool(session, user, project_key, op, call)
 
 
@@ -429,5 +418,5 @@ async def specivo_dismiss_finding(
     ``manage_decisions`` for a decision finding. A finding you may not see, or
     that does not exist (any more), is not found.
     """
-    async with _call() as (session, user):
+    async with _get_session_and_user() as (session, user):
         return await dismiss_finding(session, user, project_key, rule, subject_ref, reason)

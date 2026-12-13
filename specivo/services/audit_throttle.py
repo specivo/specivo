@@ -105,6 +105,7 @@ import json
 import logging
 import secrets
 import time
+import weakref
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -557,23 +558,57 @@ async def ack(*claims: str, wait: float = VALKEY_TIMEOUT_SECONDS) -> None:
         await run_script(lua.ACK, [CLAIMS_KEY, *(claim_key(claim) for claim in claims)], wait=wait)
 
 
+#: At most this many restores run at once in the process (each one or two Valkey scripts): a failed write of
+#: many rows must not use up the Valkey pool (``get_redis``: 20 connections, refused past that, not queued).
+RESTORE_CONCURRENCY = 4
+#: One semaphore per event loop (a semaphore belongs to the loop it first waits on).
+_restore_slots: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+
+
+def _restore_slot() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    slots = _restore_slots.get(loop)
+    if slots is None:
+        slots = _restore_slots[loop] = asyncio.Semaphore(RESTORE_CONCURRENCY)
+    return slots
+
+
+async def _restore_in_turn(admission: Admission) -> None:
+    async with _restore_slot():
+        await restore(admission)
+
+
 async def settle(admissions: Iterable[Admission], *, stored: bool) -> None:
-    """After writing the rows of *admissions*: drop their claims when *stored*, else give back what they took."""
+    """After writing the rows of *admissions*: drop their claims when *stored*, else give back what they took.
+
+    Giving back runs at most :data:`RESTORE_CONCURRENCY` restores at once over the whole process.
+    """
     if stored:
         await ack(*(a.mark for a in admissions if a.claimed and a.mark))
     else:
-        await asyncio.gather(*(restore(admission) for admission in admissions))
+        await asyncio.gather(*(_restore_in_turn(admission) for admission in admissions))
 
 
 #: A throttled event held back by a request: its key, the event, and its key's policy.
 type HeldEvent = tuple[str, dict[str, Any], Policy]
 
 
-async def admit_held(held: list[HeldEvent]) -> list[Admission]:
-    """The held events that pass their throttle; never raises."""
+async def admit_held(held: list[HeldEvent], budget: float | None = None) -> list[Admission]:
+    """The held events that pass their throttle; never raises.
+
+    With *budget*, Valkey is asked for at most that many seconds over all
+    the events: once it is spent (a slow Valkey), the rest are decided
+    without Valkey, as when it does not answer.
+    """
+    loop = asyncio.get_running_loop()
+    end = None if budget is None else loop.time() + budget
     admitted: list[Admission] = []
     for key, event, policy in held:
-        admission = await admit(key, event, HELD_VALKEY_TIMEOUT_SECONDS, policy)
+        wait = HELD_VALKEY_TIMEOUT_SECONDS if end is None else min(HELD_VALKEY_TIMEOUT_SECONDS, end - loop.time())
+        if wait > 0:
+            admission = await admit(key, event, wait, policy)
+        else:
+            admission = await _without_valkey(key, secrets.token_hex(8), event, policy, late=False)
         if admission is not None:
             admitted.append(admission)
     return admitted
