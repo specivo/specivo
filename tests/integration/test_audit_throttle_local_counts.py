@@ -286,6 +286,8 @@ async def test_the_generic_plan_of_the_claim_lookup_uses_the_partial_index(db_se
     values = [compiled.params[name] for name in compiled.positiontup or []]
     args = ", ".join(f"'{value.isoformat() if hasattr(value, 'isoformat') else value}'" for value in values)
     await db_session.execute(text("SET LOCAL plan_cache_mode = force_generic_plan"))
+    # A small test table is cheaper to scan: with scans priced out, only a usable index changes the plan.
+    await db_session.execute(text("SET LOCAL enable_seqscan = off"))
     await db_session.execute(text(f"PREPARE claim_lookup AS {compiled}"))
     try:
         plan = "\n".join((await db_session.execute(text(f"EXPLAIN EXECUTE claim_lookup({args})"))).scalars())
@@ -334,6 +336,21 @@ async def test_the_first_addresses_of_a_caller_are_rows_and_the_rest_one_counted
     redis = await get_redis()
     assert await redis.get(f"{KEY_PREFIX}{caller}:spread:suppressed") == "4"
     assert len(await redis.smembers(f"{KEY_PREFIX}{caller}:spread:ips")) >= 3
+
+
+async def test_an_address_whose_window_opens_again_keeps_its_place(db_session: AsyncSession) -> None:
+    """A failed row gives its window back; the address's next event must not take a second place."""
+    caller = _key()
+    cap = audit_address_cap.MAX_ADDRESS_ROWS
+    redis = await get_redis()
+    for _ in range(cap + 3):  # the same address, its window closed each time (as after a failed row)
+        await _played(db_session, caller, "2001:db8:1::1")
+        await redis.delete(f"{KEY_PREFIX}{caller}:2001:db8:1::1")
+    for n in range(2, cap + 1):  # the other cap - 1 addresses
+        await _played(db_session, caller, f"2001:db8:{n:x}::1")
+    rows = await _rows(db_session, caller)
+    assert not [row for row in rows if "address_cap" in row.details]
+    assert await redis.scard(f"{audit_address_cap.SPREAD_PREFIX}{caller}:spread") == cap
 
 
 async def test_the_address_cap_refuses_a_counted_per_address_policy(db_session: AsyncSession) -> None:
