@@ -549,6 +549,7 @@ async def test_while_valkey_is_down_one_byte_downloads_write_one_row_per_worker(
     assert sum(taken.events for taken in audit_throttle.LOCAL_COUNTS.values()) == 49
 
 
+@pytest.mark.usefixtures("behind_proxy")
 async def test_rotating_addresses_cannot_flood_played_rows(
     client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
 ) -> None:
