@@ -29,9 +29,14 @@ delay its row, and a worker killed mid-transfer must not lose it.
   in many range requests, so the rows go through the shared audit throttle
   (``audit_throttle``) with :data:`PLAYED_POLICY`: the requests left out are
   not counted. A second address in the same hour is a row of its own, so
-  playing from somewhere else leaves a trace. While Valkey cannot be asked,
+  playing from somewhere else leaves a trace. At most
+  ``audit_address_cap.MAX_ADDRESS_ROWS`` addresses per caller, recording and
+  hour get rows of their own; further addresses are counted, with their
+  addresses, under one key per caller, recording and hour
+  (:data:`SPREAD_POLICY`; ``details.address_cap`` on its rows), so rotating
+  addresses cannot flood the table. While Valkey cannot be asked,
   each worker keeps the hour's window itself (``local_fallback``): at most
-  one row per worker and key, never none.
+  one row per worker and key, never none (the address cap needs Valkey).
 - ``meeting_media_downloaded``: one row per download. A download manager or
   a resumed download sends several range requests; the request whose
   answer carries the file's first byte is the download. Which request that
@@ -42,7 +47,10 @@ delay its row, and a worker killed mid-transfer must not lose it.
   ranges than are served apart). Repeats of a key within a minute
   (:data:`DOWNLOAD_POLICY`: user, API key, recording, address group) are
   counted into the next row (``details.suppressed``) instead of written, so
-  a loop of one-byte downloads cannot flood the table.
+  a loop of one-byte downloads cannot flood the table. While Valkey cannot
+  be asked, each worker keeps the window and the count itself
+  (``local_fallback``): one row per worker, key and window, the repeats it
+  left out counted on that worker's next row of the key.
 
   Every other ``GET`` of the download route (a range that starts past byte
   0: the rest of a split download, or almost all of the file without its
@@ -76,7 +84,7 @@ from specivo.core.exceptions import AppError
 from specivo.core.http_ranges import Sent, bytes_sent
 from specivo.core.utils import utcnow
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
-from specivo.services import acting_principal, audit_throttle
+from specivo.services import acting_principal, audit_address_cap, audit_throttle
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.meeting_access import meeting_not_found
 from specivo.services.meeting_lookup import find_meeting
@@ -97,10 +105,13 @@ _attachments = AttachmentService()
 #: ``meeting_media_played``: one row per key and hour; the range requests between are not counted. While
 #: Valkey is down each worker keeps the window itself.
 PLAYED_POLICY = audit_throttle.Policy(window=3600, count=False, local_fallback=True)
-#: ``meeting_media_downloaded`` for a request answered with byte 0: one row a minute per key, repeats counted.
-DOWNLOAD_POLICY = audit_throttle.Policy(window=60)
+#: ``meeting_media_played`` past the address cap: one key per caller, recording and hour, addresses counted.
+SPREAD_POLICY = audit_throttle.Policy(window=3600, count_ttl=6 * 3600)
+#: ``meeting_media_downloaded`` for a request answered with byte 0: one row a minute per key, repeats counted
+#: (in this process while Valkey is down).
+DOWNLOAD_POLICY = audit_throttle.Policy(window=60, local_fallback=True)
 #: ``meeting_media_downloaded`` with ``partial`` for any other range: one row an hour per key, repeats counted.
-PARTIAL_POLICY = audit_throttle.Policy(window=3600)
+PARTIAL_POLICY = audit_throttle.Policy(window=3600, local_fallback=True)
 
 Disposition = Literal["inline", "attachment"]
 
@@ -249,8 +260,17 @@ def audit_key(
     subject = rate_limit_subject(ip) if ip else "-"
     key = f"{event}:{user_id}:{api_key_id or '-'}:{attachment_id}:{subject}"
     if event is AuditEvent.MEETING_MEDIA_PLAYED or partial:
-        key = f"{key}:{'partial:' if partial else ''}{utcnow().strftime('%Y%m%d%H')}"
+        key = f"{key}:{'partial:' if partial else ''}{_hour()}"
     return key
+
+
+def spread_key(user_id: int, api_key_id: int | None, attachment_id: int) -> str:
+    """The key of a caller's played events past the address cap: user, API key, file and UTC hour, no address."""
+    return f"{AuditEvent.MEETING_MEDIA_PLAYED}:{user_id}:{api_key_id or '-'}:{attachment_id}:spread:{_hour()}"
+
+
+def _hour() -> str:
+    return utcnow().strftime("%Y%m%d%H")
 
 
 async def _audit(
@@ -267,15 +287,18 @@ async def _audit(
     if partial:
         details["partial"] = True
     ip = current_request_info()["ip_address"]
-    await audit_throttle.write(
-        session,
-        audit_key(event, user.id, details["api_key_id"], attachment_id, ip, partial=partial),
-        event,
-        policy=policy,
-        hold=False,
-        user_id=user.id,
-        resource_type="meeting",
-        resource_id=meeting.id,
-        project_id=meeting.project_id,
-        details=details,
-    )
+    key = audit_key(event, user.id, details["api_key_id"], attachment_id, ip, partial=partial)
+    fields: dict[str, Any] = {
+        "user_id": user.id,
+        "resource_type": "meeting",
+        "resource_id": meeting.id,
+        "project_id": meeting.project_id,
+        "details": details,
+    }
+    if event is AuditEvent.MEETING_MEDIA_PLAYED:
+        spread = spread_key(user.id, details["api_key_id"], attachment_id)
+        await audit_address_cap.write_first_addresses(
+            session, key, spread, event, policy=policy, spread_policy=SPREAD_POLICY, **fields
+        )
+        return
+    await audit_throttle.write(session, key, event, policy=policy, hold=False, **fields)

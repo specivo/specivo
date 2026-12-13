@@ -578,7 +578,6 @@ async def test_a_counted_policy_with_its_own_window_counts_into_the_next_row(db_
     [
         ({"window": 0}, "window"),
         ({"window": 3600, "count_ttl": 1800}, "count_ttl must be at least the window"),
-        ({"local_fallback": True}, "local_fallback is for uncounted events"),
     ],
 )
 async def test_a_policy_refuses_settings_that_would_lose_or_flood_rows(fields: dict, message: str) -> None:

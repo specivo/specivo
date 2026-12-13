@@ -528,6 +528,45 @@ async def test_while_valkey_is_down_each_worker_keeps_the_hour_itself(
     assert len(await _audit_rows(db_session, "meeting_media_played", meeting.id)) == 2
 
 
+async def test_while_valkey_is_down_one_byte_downloads_write_one_row_per_worker(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    number, _ = await _meeting_with_upload(client, world)
+    meeting = await _row(db_session, world, number)
+    url = _download(world, number)
+    monkeypatch.setattr(audit_throttle, "LOCAL_WINDOWS", audit_throttle.OrderedDict())
+    monkeypatch.setattr(audit_throttle, "LOCAL_COUNTS", {})
+
+    async def valkey_down() -> None:
+        raise ConnectionError("valkey down")
+
+    monkeypatch.setattr(audit_throttle, "get_redis", valkey_down)
+    for _ in range(50):
+        assert (await _get(client, world, "member", url, "bytes=0-0")).status_code == 206
+    rows = await _audit_rows(db_session, "meeting_media_downloaded", meeting.id)
+    assert len(rows) == 1 and not rows[0].details.get("partial")
+    # The 49 left out wait in this process for the key's next row.
+    assert sum(taken.events for taken in audit_throttle.LOCAL_COUNTS.values()) == 49
+
+
+async def test_rotating_addresses_cannot_flood_played_rows(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+) -> None:
+    from specivo.services import audit_address_cap
+
+    number, _ = await _meeting_with_upload(client, world)
+    meeting = await _row(db_session, world, number)
+    url = _stream(world, number)
+    # Thirty /64 groups of one /48, two requests each.
+    for n in range(30):
+        for _ in range(2):
+            assert (await _get(client, world, "member", url, "bytes=0-9", ip=f"2001:db8:0:{n:x}::1")).status_code == 206
+    rows = await _audit_rows(db_session, "meeting_media_played", meeting.id)
+    cap = audit_address_cap.MAX_ADDRESS_ROWS
+    assert len([r for r in rows if "address_cap" not in r.details]) == cap
+    assert len([r for r in rows if r.details.get("address_cap") == cap]) == 1
+
+
 # ---------------------------------------------------------------------------
 # Audit: downloaded
 # ---------------------------------------------------------------------------
