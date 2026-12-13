@@ -3,10 +3,10 @@
 ``specivo.mcp.app._get_session_and_user`` runs each call inside
 ``audit_hold.held_audit``: a row decided during the call (an agent refused
 for its person, ``on_behalf_of_refused``; a refused key, ``auth_failure``)
-is written by a task that runs after the answer, so the refusal takes the
-same time before the answer whether a row is written or not. Here the
-writing task is paused: the row is absent while the answer is already in,
-and present once the task runs.
+is queued when the call ends and written by a worker after the answer, so
+the refusal takes the same time before the answer whether a row is written
+or not. Here the worker's write is paused: the row is absent while the
+answer is already in, and present once the write goes on.
 
 World: ``on_behalf_writes_world``; ``for_priya`` works for a person who
 cannot reach ``home``, so its issue writes there are refused.
@@ -50,7 +50,7 @@ async def world(db_session: AsyncSession) -> World:
 
 @asynccontextmanager
 async def _writes_paused() -> AsyncIterator[asyncio.Event]:
-    """Hold the task that writes a finished call's rows until the yielded event is set."""
+    """Hold the worker that writes finished calls' rows until the yielded event is set."""
     await audit_hold.drain()
     await forget_audit_throttle()
     go_on = asyncio.Event()

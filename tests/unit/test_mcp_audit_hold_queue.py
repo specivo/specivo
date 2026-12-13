@@ -1,0 +1,333 @@
+"""Held MCP audit rows: queued without waiting when a call ends, written by bounded workers, never on the call path.
+
+``specivo.mcp.audit_hold.held_audit`` puts a finished call's rows on a bounded
+queue synchronously, so a call with rows takes the same steps as one without;
+a full queue hands them to a capped overflow that waits a short, fixed time off
+the call path. ``specivo.mcp.call_admission`` caps the calls running at once,
+per key and overall, by counting calls, never rows.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Coroutine, Iterator
+from typing import Any
+
+import pytest
+from mcp.server.mcpserver.exceptions import ToolError
+
+from specivo.mcp import audit_hold, call_admission
+from specivo.mcp.auth import key_principal, mcp_raw_key_var
+from specivo.services import audit_throttle
+from specivo.services.security_audit_service import AuditEvent, record_event
+
+pytestmark = [pytest.mark.unit]
+
+KEY_A = "spv_" + "a" * 40
+KEY_B = "spv_" + "b" * 40
+KEY_C = "spv_" + "c" * 40
+
+
+class Writes:
+    """Stands in for the database write: records each batch, and can be held until released."""
+
+    def __init__(self) -> None:
+        self.batches: list[list[dict[str, Any]]] = []
+        self.gate = asyncio.Event()
+        self.gate.set()
+
+    async def __call__(self, rows: list[dict[str, Any]]) -> None:
+        await self.gate.wait()
+        self.batches.append(rows)
+
+    @property
+    def types(self) -> list[str]:
+        return [row["event_type"] for batch in self.batches for row in batch]
+
+
+@pytest.fixture
+async def writes(monkeypatch: pytest.MonkeyPatch) -> Any:
+    stub = Writes()
+    monkeypatch.setattr(audit_hold, "_write", stub)
+    yield stub
+    stub.gate.set()
+    await audit_hold.drain()
+
+
+@pytest.fixture(autouse=True)
+async def fresh_flusher() -> Any:
+    """Each test gets a queue of its own, built with the limits it patched."""
+    loop = asyncio.get_running_loop()
+    audit_hold._flushers.pop(loop, None)
+    yield
+    audit_hold._flushers.pop(loop, None)
+
+
+@pytest.fixture
+def as_key() -> Iterator[None]:
+    token = mcp_raw_key_var.set(KEY_A)
+    yield
+    mcp_raw_key_var.reset(token)
+
+
+async def _call(*, with_rows: bool) -> None:
+    async with audit_hold.held_audit():
+        if with_rows:
+            assert record_event(AuditEvent.SESSIONS_REVOKED, user_id=1)
+
+
+def _runs_without_suspending(coro: Coroutine[Any, Any, None]) -> bool:
+    """Whether *coro* runs to its end in one step, never giving the loop a turn (it awaits nothing pending)."""
+    try:
+        coro.send(None)
+    except StopIteration:
+        return True
+    coro.close()
+    return False
+
+
+def _row(event_type: str = "sessions_revoked") -> dict[str, Any]:
+    return {"event_type": event_type, "user_id": 1}
+
+
+# --- the call path ---
+
+
+@pytest.mark.parametrize("with_rows", [True, False], ids=["with_rows", "without_rows"])
+async def test_a_call_ends_without_awaiting_anything_with_or_without_rows(
+    writes: Writes, monkeypatch: pytest.MonkeyPatch, with_rows: bool
+) -> None:
+    """Even with the writer stuck and the queue and overflow full, a call ends in one step: no wait leaks its rows."""
+    writes.gate.clear()
+    monkeypatch.setattr(audit_hold, "QUEUE_ITEMS", 1)
+    monkeypatch.setattr(audit_hold, "OVERFLOW_TASKS", 1)
+    for _ in range(3):  # one written (stuck), one queued, one in the overflow
+        audit_hold.enqueue([_row()], [])
+        await asyncio.sleep(0)
+    assert _runs_without_suspending(_call(with_rows=with_rows))
+
+
+async def test_rows_are_written_after_the_call(writes: Writes) -> None:
+    await _call(with_rows=True)
+    assert writes.batches == []
+    await audit_hold.drain()
+    assert writes.types == ["sessions_revoked"]
+
+
+async def test_a_cancelled_call_still_leaves_its_rows(writes: Writes) -> None:
+    started = asyncio.Event()
+
+    async def hangs_after_a_row() -> None:
+        async with audit_hold.held_audit():
+            record_event(AuditEvent.SESSIONS_REVOKED, user_id=1)
+            started.set()
+            await asyncio.Event().wait()
+
+    task = asyncio.create_task(hangs_after_a_row())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await audit_hold.drain()
+    assert writes.types == ["sessions_revoked"]
+
+
+async def test_finished_calls_are_written_in_batches_by_few_workers(writes: Writes) -> None:
+    writes.gate.clear()
+    for _ in range(50):
+        audit_hold.enqueue([_row()], [])
+    flusher = audit_hold._flusher()
+    assert len(flusher.workers) == audit_hold.WORKERS
+    writes.gate.set()
+    await audit_hold.drain()
+    assert len(writes.types) == 50
+    assert len(writes.batches) < 50
+    assert all(len(batch) <= audit_hold.BATCH_ITEMS for batch in writes.batches)
+    assert not flusher.workers  # workers end when the queue is empty
+
+
+# --- the hard bound ---
+
+
+async def test_the_queue_and_its_overflow_are_bounded_and_what_does_not_fit_is_dropped_by_type(
+    writes: Writes, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(audit_hold, "QUEUE_ITEMS", 1)
+    monkeypatch.setattr(audit_hold, "OVERFLOW_TASKS", 1)
+    monkeypatch.setattr(audit_hold, "OVERFLOW_WAIT_SECONDS", 0.05)
+    writes.gate.clear()
+    audit_hold.enqueue([_row("first")], [])
+    await asyncio.sleep(0)  # a worker takes it and is stuck writing
+    audit_hold.enqueue([_row("queued")], [])
+    audit_hold.enqueue([_row("waits")], [])  # queue full: an overflow task waits for room
+    flusher = audit_hold._flusher()
+    assert flusher.queue.qsize() == 1 and len(flusher.overflow) == 1
+    with caplog.at_level(logging.WARNING, logger=audit_hold.__name__):
+        audit_hold.enqueue([_row("no_room")], [("k", {"event_type": "held_no_room", "secret": "x"}, None)])  # type: ignore[list-item]
+        assert "no_room x1" in caplog.text and "held_no_room x1" in caplog.text
+        assert "secret" not in caplog.text
+        await asyncio.sleep(0.2)  # the overflow task gives up
+        assert "waits x1" in caplog.text
+    assert not flusher.overflow and flusher.queue.qsize() == 1
+    writes.gate.set()
+    await audit_hold.drain()
+    assert writes.types == ["first", "queued"]
+
+
+async def test_an_overflow_item_gets_in_once_there_is_room(writes: Writes, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(audit_hold, "QUEUE_ITEMS", 1)
+    writes.gate.clear()
+    audit_hold.enqueue([_row("first")], [])
+    await asyncio.sleep(0)
+    audit_hold.enqueue([_row("queued")], [])
+    audit_hold.enqueue([_row("waits")], [])
+    writes.gate.set()
+    await audit_hold.drain()
+    assert sorted(writes.types) == ["first", "queued", "waits"]
+
+
+# --- the write, its deadline and the throttle's claims ---
+
+
+class Throttle:
+    """Stands in for the throttle: admits every held event, and records how each batch was settled."""
+
+    def __init__(self) -> None:
+        self.settled: list[tuple[int, bool]] = []
+
+    async def admit_held(self, held: list[Any]) -> list[Any]:
+        return [audit_throttle.Admission(key=key, row=event) for key, event, _policy in held]
+
+    async def settle(self, admissions: list[Any], *, stored: bool) -> None:
+        self.settled.append((len(admissions), stored))
+
+
+@pytest.fixture
+def throttle(monkeypatch: pytest.MonkeyPatch) -> Throttle:
+    stub = Throttle()
+    monkeypatch.setattr(audit_throttle, "admit_held", stub.admit_held)
+    monkeypatch.setattr(audit_throttle, "settle", stub.settle)
+    return stub
+
+
+async def test_a_write_that_times_out_is_settled_as_not_stored(
+    monkeypatch: pytest.MonkeyPatch, throttle: Throttle, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def hangs(rows: list[dict[str, Any]]) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(audit_hold, "_write", hangs)
+    monkeypatch.setattr(audit_hold, "WRITE_SECONDS", 0.01)
+    monkeypatch.setattr(audit_hold, "WRITE_ATTEMPTS", 2)
+    monkeypatch.setattr(audit_hold, "RETRY_DELAY_SECONDS", 0)
+    with caplog.at_level(logging.WARNING, logger=audit_hold.__name__):
+        audit_hold.enqueue([_row()], [("k", {"event_type": "on_behalf_of_refused"}, None)])  # type: ignore[list-item]
+        await audit_hold.drain()
+    assert throttle.settled == [(1, False)]
+    assert "on_behalf_of_refused x1" in caplog.text and "sessions_revoked x1" in caplog.text
+
+
+async def test_a_failed_write_is_retried_and_then_settled_as_stored(
+    monkeypatch: pytest.MonkeyPatch, throttle: Throttle
+) -> None:
+    tries: list[int] = []
+
+    async def fails_once(rows: list[dict[str, Any]]) -> None:
+        tries.append(len(rows))
+        if len(tries) == 1:
+            raise OSError("connection reset")
+
+    monkeypatch.setattr(audit_hold, "_write", fails_once)
+    monkeypatch.setattr(audit_hold, "RETRY_DELAY_SECONDS", 0)
+    audit_hold.enqueue([], [("k", {"event_type": "on_behalf_of_refused"}, None)])  # type: ignore[list-item]
+    await audit_hold.drain()
+    assert tries == [1, 1] and throttle.settled == [(1, True)]
+
+
+# --- drain ---
+
+
+async def test_drain_waits_for_queued_and_in_flight_batches(writes: Writes, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def slow(rows: list[dict[str, Any]]) -> None:
+        await asyncio.sleep(0.02)
+        writes.batches.append(rows)
+
+    monkeypatch.setattr(audit_hold, "_write", slow)
+    for _ in range(10):
+        audit_hold.enqueue([_row()], [])
+    await audit_hold.drain()
+    assert len(writes.types) == 10 and audit_hold._flusher().queue.qsize() == 0
+
+
+async def test_drain_gives_up_after_its_seconds(writes: Writes, caplog: pytest.LogCaptureFixture) -> None:
+    writes.gate.clear()
+    audit_hold.enqueue([_row()], [])
+    with caplog.at_level(logging.WARNING, logger=audit_hold.__name__):
+        await asyncio.wait_for(audit_hold.drain(seconds=0.05), 1)
+    assert "still unwritten" in caplog.text
+
+
+# --- admission ---
+
+
+async def test_admission_caps_the_calls_of_one_key_with_the_busy_message(
+    monkeypatch: pytest.MonkeyPatch, as_key: None
+) -> None:
+    monkeypatch.setattr(call_admission, "MAX_CALLS_PER_KEY", 2)
+    with call_admission.admitted(), call_admission.admitted():
+        with pytest.raises(ToolError) as busy, call_admission.admitted():
+            pass
+        assert str(busy.value) == call_admission.BUSY_MESSAGE
+        other = mcp_raw_key_var.set(KEY_B)
+        try:
+            with call_admission.admitted():  # another key is not held up
+                assert call_admission.running() == 3
+        finally:
+            mcp_raw_key_var.reset(other)
+    assert call_admission.running() == 0 and call_admission.running(key_principal(KEY_A)) == 0
+
+
+async def test_admission_caps_the_calls_of_the_process_with_the_same_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(call_admission, "MAX_CALLS", 2)
+    tokens = []
+    try:
+        tokens.append(mcp_raw_key_var.set(KEY_A))
+        with call_admission.admitted():
+            tokens.append(mcp_raw_key_var.set(KEY_B))
+            with call_admission.admitted():
+                tokens.append(mcp_raw_key_var.set(KEY_C))
+                with pytest.raises(ToolError) as busy, call_admission.admitted():
+                    pass
+                assert str(busy.value) == call_admission.BUSY_MESSAGE
+    finally:
+        for token in reversed(tokens):
+            mcp_raw_key_var.reset(token)
+    assert call_admission.running() == 0
+
+
+async def test_calls_that_wrote_rows_leave_admission_like_any_other(writes: Writes, as_key: None) -> None:
+    """With their rows still unwritten, finished calls hold no admission slot: the cap counts calls, not rows."""
+    writes.gate.clear()
+    for _ in range(call_admission.MAX_CALLS_PER_KEY + 1):
+        with call_admission.admitted():
+            await _call(with_rows=True)
+    assert call_admission.running() == 0
+    with call_admission.admitted():
+        pass
+
+
+async def test_a_busy_call_is_refused_before_it_opens_a_session(monkeypatch: pytest.MonkeyPatch, as_key: None) -> None:
+    from specivo.mcp import app as mcp_app
+
+    def no_session() -> Any:
+        raise AssertionError("a refused call opened a session")
+
+    monkeypatch.setattr(mcp_app, "get_session_factory", no_session)
+    monkeypatch.setattr(call_admission, "MAX_CALLS_PER_KEY", 0)
+    with pytest.raises(ToolError) as busy:
+        async with mcp_app._get_session_and_user():
+            pass
+    assert str(busy.value) == call_admission.BUSY_MESSAGE
