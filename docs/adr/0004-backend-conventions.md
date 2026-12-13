@@ -55,6 +55,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-11 — recorded that a key cannot grant rights to the other agents of its person or to administrator agents, cannot open access to everyone, and mints only keys bounded by itself (§7).
 **Revised:** 2026-12-11 — recorded that project reach binds an agent to its person: a project the person cannot reach is a 404 for the agent, audited as `on_behalf_of_refused` (§3, §4).
 **Revised:** 2026-12-11 — recorded the permission kinds (read, write, write gating reads) and that reads gated on a write permission bind an agent to its person (§3).
+**Revised:** 2026-12-13 — recorded the audit throttle's claim index and the decision not to claim the admitted event, in-process counts without Valkey, the address cap on played recordings, audited link review refusals and hidden wiki pages in session steps (§18).
 **Revised:** 2026-12-13 — recorded MCP call admission (caps per key, user and process) and how held audit rows of a tool call are queued and written (§4).
 **Status:** Accepted
 **Deciders:** Boris
@@ -1272,11 +1273,19 @@ logged and never fails the request. An endpoint that audits itself once per batc
   10 minutes later (a worker killed between taking and committing, or a Valkey answer that came after the
   throttle stopped waiting) is settled by the next sweep: dropped when a committed audit row names it (the
   commit went through, only the drop failed; the lookup reads only the log from an hour before the claims to
-  an hour after their TTL), else given back to its key or overflow count, which writes it later. The
+  an hour after their TTL, through the partial expression index `ix_security_audit_throttle_claim` on
+  `details->>'throttle_claim'` where `details ? 'throttle_claim'`, with the key as a literal so a generic plan
+  uses it too), else given back to its key or overflow count, which writes it later. The
   give-back drops the claim in the same script, so concurrent sweeps give it back once. An unreadable claim
   is logged and put back by one TTL; a failed lookup leaves the claims for the next run and the sweep goes
-  on. The event being written is not in its claim: like any buffered audit row, it is lost if the worker
-  dies before the commit. Where the throttle cannot be exact it errs towards counting twice, never towards
+  on. A claim record lives as long as its count could have waited (an hour for a per-address count, a week
+  for the others; never less than twice the claim TTL), and the claims index's expiry is only ever
+  lengthened. The event being written is not in its claim: like any buffered audit row, it is lost if the
+  worker dies before the commit. *Decided (2026-12-13): claiming the admitted event too is not done.* It
+  would add a claim write and its drop to every admitted event (most carry no count and take no claim
+  today), and the fallback row written on a Valkey timeout would need the mark as well, to save one event
+  per killed worker, the same exposure every buffered audit row has. Revisit only if rows of a killed worker
+  turn out to matter in practice. Where the throttle cannot be exact it errs towards counting twice, never towards
   losing a count of left-out events: a commit that lands after the claim's TTL, or one that went through but
   reported a failure, is given back too, and a Valkey answer after the wait leaves an event out and writes
   the row anyway. Only with a full claims index can a late Valkey answer still lose a count. Every row that
@@ -1314,6 +1323,29 @@ logged and never fails the request. An endpoint that audits itself once per batc
   (`ok`/`high`/`unknown`, `status: degraded` when high, still HTTP 200; one reading per process every 10 s;
   the bundled nginx serves `/health/` to internal networks only), and the `check-valkey-memory` beat task
   logs a warning every 5 minutes while it is high.
+- **Without Valkey** a policy can keep its window in the process instead of writing every event
+  (`local_fallback`, at most `MAX_LOCAL_WINDOWS` keys, oldest dropped): one row per worker, key and window. A
+  counted policy also counts the events it leaves out in the process (`LOCAL_COUNTS`, addresses capped as in
+  Valkey) and writes them on the key's next row in that process, whether Valkey (once back) or the local
+  window admits it; a count whose key is dropped from the full table, or whose worker stops, is lost (logged
+  when dropped). The recording routes use it: `meeting_media_played` (uncounted) and both
+  `meeting_media_downloaded` policies (counted), so a loop of `Range: bytes=0-0` while Valkey is down writes
+  one row a minute per worker.
+- **Address rotation.** `meeting_media_played` is throttled per caller, recording, address group and hour on
+  purpose. `audit_address_cap.write_first_addresses` writes the first `MAX_ADDRESS_ROWS` (10) distinct
+  addresses of a caller (user and API key), recording and hour as rows of their own (counted in Valkey,
+  `audit:throttle-spread:<key>`, once per admitted address); further addresses go to one counted key per
+  caller, recording and hour (`details.address_cap`), whose repeats carry `suppressed` and `ips`. Without
+  Valkey there is no cap (the per-address fallback decides). `TRUSTED_PROXY_HOPS` set too high makes the
+  address client-chosen; the configuration guide says so.
+- **Refused link reviews.** `link_review` audits a refusal of the caller's own rights (`permission_denied`,
+  `agent_confirm_not_allowed`) as `access_denied` with `reason`, `edge`, `api_key_id` (and `on_behalf_of`),
+  `resource_type`/`resource_id` of the edge row, through the throttle (key per actor, key, reason and edge),
+  on REST, MCP and the web pages alike. The person's refusal stays `on_behalf_of_refused`.
+- **Wiki pages in audit details.** Typed link and link suggestion rows name both ends (`ref`, `other_ref`;
+  a page is `wiki:KEY/slug`). The agent session steps (`hidden_steps_clause`) leave out, at read time, a row
+  naming a page of a project whose wiki the reader may not read (`audit_hidden_pages`), as they leave out
+  rows naming a hidden issue. The admin audit log is for instance administrators only.
 - A failed sign-in stores `login_hint` only as the login of the account the attempt named, otherwise
   `login_known: false`: a password typed into the login field must not become readable.
   A password reset request stores the address only when it matches an account, otherwise
