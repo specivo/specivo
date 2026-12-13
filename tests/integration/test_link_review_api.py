@@ -642,7 +642,8 @@ async def test_a_rejected_mention_says_who_rejected_it_until_it_is_confirmed(cli
     assert shape["rejected_by"] == cast.alex.login and shape["rejected_at"]
     saved = await stored(db, ConceptMention, row.id)
     assert saved.rejected_by_id == cast.alex.id and saved.rejected_via_api_key_id == key_id
-    assert saved.rejected_on_behalf_of_id == cast.alex.id
+    # A person's own key acts for nobody else: no person is recorded (as on the audit row).
+    assert saved.rejected_on_behalf_of_id is None
 
     await use_browser(client, cast.alex)
     resp = await _review(client, "confirm", f"mention:{row.id}")
@@ -651,6 +652,21 @@ async def test_a_rejected_mention_says_who_rejected_it_until_it_is_confirmed(cli
     saved = await stored(db, ConceptMention, row.id)
     assert (saved.rejected_at, saved.rejected_by_id, saved.rejected_via_api_key_id) == (None, None, None)
     assert saved.rejected_on_behalf_of_id is None
+
+
+async def test_an_agent_working_for_a_person_records_that_person_on_a_rejection(client, db_session, cast):
+    db, world = db_session, cast.world
+    root = await issue(db, world, world.home, "Root")
+    row = await mention(db, root, "Ledger")
+    await allow_agents(db, world.home)
+    key_id = await use_key(client, db, cast.bot)
+
+    resp = await _review(client, "reject", f"mention:{row.id}")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["provenance"]["rejected_on_behalf_of"] == cast.alex.login
+    saved = await stored(db, ConceptMention, row.id)
+    assert (saved.rejected_by_id, saved.rejected_via_api_key_id) == (cast.bot.id, key_id)
+    assert saved.rejected_on_behalf_of_id == cast.alex.id
 
 
 async def test_refused_reviews_are_audited_and_throttled(client, db_session, cast):

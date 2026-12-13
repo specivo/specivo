@@ -415,7 +415,8 @@ def _reject(row: ConceptMention, actor: User, state: str) -> bool:
         return False
     principal = acting_principal.principal_for(actor.id)
     key_id = principal.api_key_id if principal is not None else None
-    person = principal.on_behalf_of_id if principal is not None and key_id is not None else None
+    # The person acted for, only when it is someone else (as the audit rows and the backfill record it).
+    person = principal.on_behalf_of_id if principal is not None and principal.acts_for_someone_else else None
     _set_rejection(row, utcnow(), actor.id, key_id, person)
     row.confirmed_by_id = None
     row.confirmed_via_api_key_id = None
