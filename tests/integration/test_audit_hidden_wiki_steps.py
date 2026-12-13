@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.agent_work_session_reads import hidden_steps_clause
+from specivo.services.entity_link_types import canonical_ref, parse_item_ref
 from specivo.services.security_audit_service import AuditEvent, bounded_log
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration.link_graph_helpers import build_world
@@ -101,3 +102,99 @@ async def test_wiki_event_rows_of_an_unreadable_wiki_are_left_out(db_session: As
 
     assert await _kept(db_session, world.reader, ids) == {"own_wiki", "other_event"}
     assert await _kept(db_session, world.admin, ids) == set(rows)
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        " wiki:{key}/payroll-plan",
+        "wiki : {key} / payroll-plan",
+        "\twiki:\t{lower}/payroll-plan",
+        "WIKI: {key}/payroll-plan",
+    ],
+)
+async def test_a_ref_spelled_with_the_space_the_ref_grammar_accepts_is_left_out(
+    db_session: AsyncSession, spelling: str
+) -> None:
+    world = await build_world(db_session, "AHS")
+    ref = spelling.format(key=world.hidden.key, lower=world.hidden.key.lower())
+    # The filter reads what the ref grammar reads: the same project.
+    assert parse_item_ref(ref).project_key == world.hidden.key
+    row = _row(AuditEvent.TYPED_LINK_ADDED, {"ref": "AHSH-1", "other_ref": ref}, world.home.id)
+    db_session.add(row)
+    await db_session.flush()
+
+    assert await _kept(db_session, world.reader, {"spaced": row.id}) == set()
+    assert await _kept(db_session, world.admin, {"spaced": row.id}) == {"spaced"}
+
+
+async def test_page_rows_of_other_events_are_left_out(db_session: AsyncSession) -> None:
+    world = await build_world(db_session, "AHO")
+    hidden, home = world.hidden.key, world.home.key
+    route = "/api/v1/projects/{project_key}/wiki/{slug}/"
+
+    def request(key: str, project_id: int | None = None):
+        params = {"project_key": f" {key.lower()}", "slug": "payroll-plan"}
+        return _row(
+            AuditEvent.API_REQUEST, {"method": "PUT", "route": route, "status": 200, "params": params}, project_id
+        )
+
+    rows = {
+        "hidden_request": request(hidden),
+        "hidden_request_by_project": request(home, world.hidden.id),
+        "own_request": request(home, world.home.id),
+        "hidden_issue_request": _row(
+            AuditEvent.API_REQUEST,
+            {"route": "/api/v1/projects/{project_key}/issues/", "params": {"project_key": hidden}},
+        ),
+        "hidden_page_tag": _row(AuditEvent.TAG_ADDED, {"name": "pay", "wiki_slug": "payroll-plan"}, world.hidden.id),
+        "own_page_tag": _row(AuditEvent.TAG_ADDED, {"name": "pay", "wiki_slug": "team-notes"}, world.home.id),
+        "hidden_issue_tag": _row(AuditEvent.TAG_ADDED, {"name": "pay", "target_ref": f"{hidden}-1"}, world.hidden.id),
+        "hidden_page_by_id": _row(
+            AuditEvent.TYPED_LINK_REMOVED,
+            {"links": [{"id": 1, "kind": "wiki_page", "target_id": 7, "project_id": world.hidden.id}]},
+            world.home.id,
+        ),
+        "own_page_by_id": _row(
+            AuditEvent.TYPED_LINK_REMOVED,
+            {"links": [{"id": 2, "kind": "wiki_page", "target_id": 8, "project_id": world.home.id}]},
+            world.home.id,
+        ),
+    }
+    db_session.add_all(rows.values())
+    await db_session.flush()
+    ids = {name: row.id for name, row in rows.items()}
+
+    assert await _kept(db_session, world.reader, ids) == {
+        "own_request",
+        "hidden_issue_request",
+        "own_page_tag",
+        "hidden_issue_tag",
+        "own_page_by_id",
+    }
+    assert await _kept(db_session, world.admin, ids) == set(rows)
+
+
+async def test_get_links_logs_the_canonical_ref_and_the_pages_project(db_session: AsyncSession) -> None:
+    from specivo.mcp.tools.links import _get_links
+    from tests.integration.link_graph_helpers import page
+
+    world = await build_world(db_session, "AHL")
+    notes = await page(db_session, world, world.home, "Team notes")
+    spelled = f"  wiki:{world.home.key.lower()}/{notes.slug} "
+    await _get_links(db_session, world.admin, spelled)
+
+    [row] = (
+        await db_session.execute(
+            only_own_audit_rows(select(SecurityAuditLog).where(SecurityAuditLog.details["tool"].astext == "get_links"))
+        )
+    ).scalars()
+    assert row.details["ref"] == f"wiki:{world.home.key}/{notes.slug}"
+    assert row.project_id == world.home.id
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_canonical_ref_formats_what_the_grammar_reads() -> None:
+    assert canonical_ref(" wiki : acme / release-process ") == "wiki:ACME/release-process"
+    assert canonical_ref(" issue: acme-12") == "ACME-12"
+    assert canonical_ref(" tag:ACME/x ") == "tag:ACME/x"  # a hub ref is kept as written, trimmed

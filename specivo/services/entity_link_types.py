@@ -733,6 +733,14 @@ def format_item_ref(ref: ItemRef) -> str:
     return text if ref.anchor is None else f"{text}#{ref.anchor.text}"
 
 
+def canonical_ref(text: str) -> str:
+    """*text* in canonical form when it is an item ref (``format_item_ref``); otherwise trimmed (a hub ref, a typo)."""
+    try:
+        return format_item_ref(parse_item_ref(text))
+    except ValueError:
+        return text.strip()
+
+
 def item_ref(node_type: str, project_key: str | None, key: Any, anchor: Anchor | None = None) -> str:
     """The canonical text of the ref of an item from its parts (and of a place in it, with *anchor*)."""
     return format_item_ref(ItemRef(node_type, project_key, key, anchor))

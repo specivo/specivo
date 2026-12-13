@@ -25,7 +25,7 @@ from specivo.models.user import User
 from specivo.schemas.tag import MAX_TAG_NAMES, TAG_NAME_MAX, TagCreate, TagUpdate, normalize_tag_names
 from specivo.services import agent_write_guard
 from specivo.services.entity_link_refs import ItemRef, RefError
-from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, parse_item_ref
+from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, canonical_ref, parse_item_ref
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent
 
@@ -235,6 +235,8 @@ async def _tag(
         raise ValidationError(f"invalid op '{op}'. Must be one of: {', '.join(sorted(valid_ops))}", field="op")
 
     kind, project, entity_id, display = await _resolve_tag_target(session, user, target_ref, write=op != "get")
+    # The rows name the target in canonical form (``wiki:KEY/slug``), not as the caller spelled it.
+    target_ref = canonical_ref(target_ref)
 
     if op == "get":
         tags = (

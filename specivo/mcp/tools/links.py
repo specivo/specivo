@@ -12,6 +12,7 @@ from specivo.core.time_window import SINCE, TimeWindow, parse_time_bound, parse_
 from specivo.mcp.tools._common import _link_svc, _log_tool
 from specivo.mcp.untrusted import content_block, one_line, one_line_strings
 from specivo.models.user import User
+from specivo.services.entity_link_types import canonical_ref
 from specivo.services.security_audit_service import AuditEvent
 
 
@@ -250,6 +251,23 @@ def _checked_read(
     return flt, window
 
 
+async def _root_project_id(session: AsyncSession, root: tuple[str, Any]) -> int | None:
+    """The project of an issue or wiki page root, so its row names the project (and a hidden wiki is left out)."""
+    from sqlalchemy import select
+
+    from specivo.models.issue import Issue
+    from specivo.models.wiki import Wiki, WikiPage
+
+    kind, node_id = root
+    if kind == "issue":
+        return await session.scalar(select(Issue.project_id).where(Issue.id == node_id))
+    if kind == "wiki_page":
+        return await session.scalar(
+            select(Wiki.project_id).join(WikiPage, WikiPage.wiki_id == Wiki.id).where(WikiPage.id == node_id)
+        )
+    return None
+
+
 async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
     session: AsyncSession,
     user: User,
@@ -282,7 +300,14 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
         goal = await resolve_root(session, user, to, hubs=True)
         path_types = [KIND_MENTIONS if t == NODE_CONCEPT else t for t in types] if types else types
         path = await find_path(session, user, root, goal, types=path_types, window=window)
-        await _log_tool(session, user, event, "get_links", {"ref": ref, "to": to})
+        await _log_tool(
+            session,
+            user,
+            event,
+            "get_links",
+            {"ref": canonical_ref(ref), "to": canonical_ref(to)},
+            project_id=await _root_project_id(session, root),
+        )
         if format == "compact":
             return _compact(compact_path(_one_line_in_place(path)), path.edges)
         return _agent_json(path.as_dict())
@@ -306,7 +331,14 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
     )
     if flt:
         cap_nodes(await apply_filter(session, user, graph, flt), limit)
-    await _log_tool(session, user, event, "get_links", {"ref": ref, "direction": direction})
+    await _log_tool(
+        session,
+        user,
+        event,
+        "get_links",
+        {"ref": canonical_ref(ref), "direction": direction},
+        project_id=await _root_project_id(session, root),
+    )
     if format == "compact":
         return _compact(compact_graph(_one_line_in_place(graph)), graph.edges)
     return _agent_json(graph.as_dict())
