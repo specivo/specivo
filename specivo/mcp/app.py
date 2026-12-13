@@ -25,6 +25,7 @@ from specivo.core.database import get_session_factory
 from specivo.core.exceptions import AppError
 from specivo.mcp.audit_hold import held_audit
 from specivo.mcp.auth import authenticate_mcp_tool
+from specivo.mcp.call_admission import admitted
 from specivo.mcp.client_context import (
     ClientInfoMiddleware,
     agent_session_id_var,
@@ -80,11 +81,13 @@ async def _get_session_and_user() -> AsyncGenerator[tuple]:
 
     The session is committed on clean exit and rolled back on error.
 
-    The whole call, the key check included, runs inside
+    The call is first admitted (``specivo.mcp.call_admission``): past the
+    number of calls its key, or the process, may run at once, it is answered
+    "busy" at once. The whole call, the key check included, then runs inside
     :func:`~specivo.mcp.audit_hold.held_audit`: a throttled refusal row (a
     refused key, ``on_behalf_of_refused``) and the ``record_event`` rows of
-    the call are written after it has answered, so a refusal costs the same
-    time before the answer as no refusal, on every tool.
+    the call are queued when it ends and written after it has answered, so a
+    refusal costs the same time before the answer as no refusal, on every tool.
 
     Any failure is re-raised as ``ToolError`` (see ``_to_tool_error``) so
     the client receives ``Error executing tool <name>: <message>`` as an
@@ -93,6 +96,14 @@ async def _get_session_and_user() -> AsyncGenerator[tuple]:
     "Error executing tool", hiding actionable errors such as
     "Wiki page 'x' not found".
     """
+    with admitted():
+        async with _session_and_user() as session_and_user:
+            yield session_and_user
+
+
+@asynccontextmanager
+async def _session_and_user() -> AsyncGenerator[tuple]:
+    """The body of :func:`_get_session_and_user`, once the call is admitted."""
     factory = get_session_factory()
     # Roles are cached in session.info, so each tool call's new session starts clean.
     # The key's project limit holds for this tool call only: every access
