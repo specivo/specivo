@@ -100,6 +100,14 @@ class TypedLink:
     source_ref: str
     target_ref: str
     project_id: int
+    target_project_id: int
+
+    @property
+    def audit_project_id(self) -> int | None:
+        """The project its audit rows are filed under (``audit_link_project``): None across projects."""
+        from specivo.services.audit_link_project import shared_project
+
+        return shared_project(self.project_id, self.target_project_id)
 
     @property
     def edge(self) -> str:
@@ -392,7 +400,7 @@ async def add_typed_link(
         setattr(link, name, column_value)
     await _accept_pending(session, actor, (source, target), confirmed or confirmation_stamp(actor))
     await session.flush()
-    return TypedLink(link, source, target, source_ref, target_ref, source_project_id)
+    return TypedLink(link, source, target, source_ref, target_ref, source_project_id, target_project_id)
 
 
 def parse_link_id(text: str | int) -> int | None:
@@ -416,10 +424,10 @@ async def get_typed_link(session: AsyncSession, actor: User, link_id: int) -> Ty
     target: Item = (link.target_type, target_id)
     try:
         await require_visible(session, actor, [source, target])
-        source_project_id, source_ref, _target_project_id, target_ref = await _ends(session, source, target)
+        source_project_id, source_ref, target_project_id, target_ref = await _ends(session, source, target)
     except NotFoundError:
         raise NotFoundError(_("Link not found")) from None
-    return TypedLink(link, source, target, source_ref, target_ref, source_project_id)
+    return TypedLink(link, source, target, source_ref, target_ref, source_project_id, target_project_id)
 
 
 async def remove_typed_link(session: AsyncSession, actor: User, link_id: int) -> TypedLink:
@@ -449,7 +457,7 @@ async def audit(
         user_id=actor.id,
         resource_type="entity_link",
         resource_id=found.link.id,
-        project_id=found.project_id,
+        project_id=found.audit_project_id,
         details={**audit_details(found), "source": channel},
         request=request,
     )

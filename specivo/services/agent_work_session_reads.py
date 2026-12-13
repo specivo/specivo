@@ -1265,12 +1265,16 @@ async def hidden_steps_clause(session: AsyncSession, viewer: User) -> ColumnElem
     resolve to nothing name nothing and keep the row. Issues of every
     project count (a row of this project can name another project's issue).
     An issue in a project outside the authenticating API key's project limit
-    counts as one the reader cannot see, whatever the account may see. ``None``
-    when the reader sees every issue.
+    counts as one the reader cannot see, whatever the account may see. A row
+    naming a wiki page (``wiki:KEY/slug``) of a project whose wiki the reader
+    may not read is left out too (``audit_hidden_pages``). ``None`` when the
+    reader sees every issue and every wiki.
     """
     from specivo.services.api_key_scope import scope_clause
+    from specivo.services.audit_hidden_pages import hidden_pages_clause
     from specivo.services.issue_service import IssueService
 
+    pages = await hidden_pages_clause(session, viewer)
     clause = await IssueService().visible_issues_clause(session, viewer)
     # The key's limit is part of the visibility clause already; applied here too, so a project-free row
     # (``whoami``) can never name an issue outside the key's projects if that clause changes.
@@ -1278,9 +1282,10 @@ async def hidden_steps_clause(session: AsyncSession, viewer: User) -> ColumnElem
     if limit is not None:
         clause = limit if clause is None else and_(clause, limit)
     if clause is None:
-        return None
+        return pages
     # COALESCE: the visibility clause is NULL, not false, for a row with NULL columns (no assignee).
-    return not_(names_issue_clause(not_(func.coalesce(clause, false()))))
+    issues = not_(names_issue_clause(not_(func.coalesce(clause, false()))))
+    return issues if pages is None else and_(issues, pages)
 
 
 def names_issue_clause(issue_matches: ColumnElement[bool]) -> ColumnElement[bool]:

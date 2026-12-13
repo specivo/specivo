@@ -39,6 +39,7 @@ from specivo.models.provenance import ORIGIN_SIMILARITY
 from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
 from specivo.services import acting_principal
+from specivo.services.audit_link_project import shared_project
 from specivo.services.link_suggestion_service import (
     OP_ACCEPT,
     OP_DISMISS,
@@ -62,6 +63,8 @@ class Decision:
     link_type: str | None = None
     relation_id: int | None = None
     project_id: int | None = None
+    #: The project its audit row is filed under (``audit_link_project``): None across projects.
+    audit_project_id: int | None = None
 
     def describe(self) -> str:
         if self.op == OP_DISMISS:
@@ -191,7 +194,14 @@ async def decide(
             _("No suggested link between %(source)s and %(target)s") % {"source": source_ref, "target": target_ref}
         )
 
-    decision = Decision(op=op, status="", source_ref=source_ref, target_ref=target_ref, project_id=source_project_id)
+    decision = Decision(
+        op=op,
+        status="",
+        source_ref=source_ref,
+        target_ref=target_ref,
+        project_id=source_project_id,
+        audit_project_id=shared_project(source_project_id, target_project_id),
+    )
     confirmed = confirmation_stamp(user)
     if op == OP_ACCEPT:
         decision.link_type = value

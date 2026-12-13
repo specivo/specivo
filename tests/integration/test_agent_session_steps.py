@@ -461,3 +461,39 @@ async def test_a_shared_window_gives_a_session_only_its_steps_within_its_span(
     assert total == 3  # 5 s of slack before the span
     rows, total = await read_step_rows(db_session, StepWindows(shared=(sw.window.id,), span=None))
     assert total == 0
+
+
+async def test_steps_naming_a_wiki_page_the_reader_may_not_read_are_left_out(
+    client: AsyncClient, db_session: AsyncSession, sw: StepsWorld
+) -> None:
+    """The lead manages P but may not read its wiki: the page's read and attachment steps are not shown to it."""
+    from specivo.models.project import EnabledModule
+
+    db_session.add(EnabledModule(project_id=sw.tw.p.id, name="wiki"))
+    for tool, details in (
+        ("read_wiki", {"project_key": sw.tw.p.key, "slug": "zebra-payroll", "title": "Payroll"}),
+        ("attach_file", {"container_type": "WikiPage", "container_id": 7, "filename": "zebra-payroll.pdf"}),
+    ):
+        event = "wiki_read" if tool == "read_wiki" else "attachment_uploaded"
+        db_session.add(
+            bounded_log(
+                {
+                    "event_type": event,
+                    "user_id": sw.tw.agent.id,
+                    "project_id": sw.tw.p.id,
+                    "agent_session_id": sw.window.id,
+                    "details": {"tool": tool, "source": "mcp", **details},
+                    "created_at": sw.now - timedelta(minutes=56),
+                }
+            )
+        )
+    await db_session.commit()
+    clear_role_cache(db_session)
+    url = f"{sw.base}{sw.main.id}/timeline/"
+
+    shown = await _get(client, url, sw.tw.manager, thread="main")
+    assert "read_wiki" in shown and "attach_file" in shown  # positive control: the manager reads P's wiki
+    hidden = await _get(client, url, sw.tw.lead, thread="main")
+    assert "read_wiki" not in hidden and "attach_file" not in hidden and "list_issues" in hidden
+    events = await _api(client, f"/api/v1{sw.base}{sw.main.id}/events/", sw.tw.lead)
+    assert not {"read_wiki", "attach_file"} & {item["details"].get("tool") for item in events["items"]}

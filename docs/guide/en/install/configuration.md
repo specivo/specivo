@@ -722,6 +722,14 @@ is in that header. Two settings decide what Specivo believes:
 List the proxy's exact address, not a whole private range: anything in a trusted range could name
 any client.
 
+**Both settings are security-relevant.** With `TRUSTED_PROXY_HOPS` higher than the real number of
+proxies, or a trusted range wider than your proxies, a client writes its own address into
+`X-Forwarded-For` and Specivo believes it. It can then step around the per-address rate limits and
+API key IP allowlists, and put any address it likes into the audit log. Per-address audit rows
+(for example a recording played from a second address) are capped per person and hour, so
+choosing addresses cannot flood the audit log, but the addresses in it are only as reliable as
+these two settings.
+
 ### The bundled stack
 
 `docker-compose.yml` puts nginx and the api on their own network, `proxy`

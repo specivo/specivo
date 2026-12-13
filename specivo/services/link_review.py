@@ -30,7 +30,7 @@ An edge is named by its id (``link:12``, ``relation:7``, ``mention:31``, see
 4. **Agent**: a confirm or a reject through an API key (REST or MCP) or a
    login token (``Authorization: Bearer``) needs the project setting
    ``ai_agent_confirm`` in every project the edge touches, else 403
-   ``agent_confirm_not_allowed`` (a reject is a decision that lasts: the
+   ``agent_confirm_not_allowed``, audited as below (a reject is a decision that lasts: the
    next extraction does not bring the mention back). A confirm through a key
    gives ``agent_confirmed``, also when the agent acts for a person; through
    a login token, ``confirmed_channel_unknown`` (who is known, the channel
@@ -40,14 +40,22 @@ Confirming is idempotent: an edge already confirmed as strongly is left as it
 is (same ``confirmed_at``); a person's confirm raises an agent's to
 ``confirmed``. Rejecting keeps the row, with ``rejected_at``, so the next
 extraction run does not bring the mention back; it clears the confirmation,
-and confirming a rejected mention clears the rejection. A change is audited
-(``link_confirmed``, ``link_rejected``); a no-op is not.
+and confirming a rejected mention clears the rejection. A rejected mention
+records who rejected it (``rejected_by_id``, ``rejected_via_api_key_id``,
+``rejected_on_behalf_of_id``, as for a confirm). A change is audited
+(``link_confirmed``, ``link_rejected``); a no-op is not. A refusal of the
+caller's own rights (``permission_denied``, ``agent_confirm_not_allowed``)
+writes ``access_denied`` with ``reason``, the edge and the key, throttled per
+actor, key, reason and edge (``audit_throttle``: one row a minute, repeats
+counted), held until after the response, so it survives the refusal's
+rollback on every channel (REST, MCP, the web pages).
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -131,15 +139,15 @@ async def review(session: AsyncSession, actor: User, op: str, edge: str) -> Revi
     if parsed is None:
         raise ValidationError("edge is an id such as mention:31, link:12 or relation:7", field="edge")
     found = await _find_visible(session, actor, *parsed)
-    await _require_grants(session, actor, found)
+    edge_id = f"{parsed[0]}:{parsed[1]}"
+    await _require_grants(session, actor, found, edge_id)
     await _require_person_sees(session, actor, parsed[0], found)
     project_ids = sorted({project_id for _permission, project_id in found.grants})
     row = found.row
     state = _state(row)
     _require_reviewable(op, parsed[0], state)
-    await _require_agent_allowed(session, actor, project_ids)
-    changed = _confirm(row, actor, state) if op == OP_CONFIRM else _reject(row, state)
-    edge_id = f"{parsed[0]}:{parsed[1]}"
+    await _require_agent_allowed(session, actor, project_ids, edge_id)
+    changed = _confirm(row, actor, state) if op == OP_CONFIRM else _reject(row, actor, state)
     # The source's project: where the link is written.
     home = found.grants[0][1]
     if changed:
@@ -197,7 +205,7 @@ async def _find_link(session: AsyncSession, link: EntityLink) -> _Found | None:
     source = await _link_source(session, link)
     if source is None:
         return None
-    edges = await EntityLinkService()._text_edges_out(session, source, frozenset({link.kind}))
+    edges = await EntityLinkService()._text_edges_out(session, source, frozenset({link.kind}), link_id=link.id)
     raw = next((e for e in edges if e.identity == ("text", link.id)), None)
     if raw is None:
         return None
@@ -294,16 +302,17 @@ async def _project_of(session: AsyncSession, item: NodeKey) -> int | None:
 # -- 2. permission -------------------------------------------------------------
 
 
-async def _require_grants(session: AsyncSession, actor: User, found: _Found) -> None:
+async def _require_grants(session: AsyncSession, actor: User, found: _Found, edge: str) -> None:
     """*actor* needs every grant of the edge, and so does the person an agent works for.
 
-    403 ``permission_denied`` when *actor* lacks one; ``acting_principal.require``
-    (audited) when the person lacks one.
+    403 ``permission_denied`` when *actor* lacks one (audited, :func:`_audit_refusal`);
+    ``acting_principal.require`` (audited) when the person lacks one.
     """
     ends = (found.raw.source, found.raw.target)
     items = [end for end in ends if end is not None and end[0] in ("issue", "wiki_page")]
     for permission, project_id in found.grants:
         if not await _holds(session, actor, project_id, permission):
+            await _audit_refusal(session, actor, "permission_denied", edge, project_id, permission)
             raise PermissionDeniedError("You do not have permission to confirm or reject this link")
     for permission, project_id in found.grants:
         await acting_principal.require(session, actor, permission, project_id, items, check_actor=False)
@@ -362,15 +371,19 @@ def _require_reviewable(op: str, prefix: str, state: str) -> None:
 # -- 4. agent ---------------------------------------------------------------------
 
 
-async def _require_agent_allowed(session: AsyncSession, actor: User, project_ids: list[int]) -> None:
+async def _require_agent_allowed(session: AsyncSession, actor: User, project_ids: list[int], edge: str) -> None:
     """A confirm or reject through a key or login token needs ``ai_agent_confirm`` in every project of the edge.
 
     Only a browser session is a person's own review (``acting_principal.through_key_or_token``).
+    A refusal is audited (:func:`_audit_refusal`), naming the first project that does not allow it.
     """
     if not acting_principal.through_key_or_token(actor.id):
         return
-    settings = (await session.execute(select(Project.settings).where(Project.id.in_(project_ids)))).scalars().all()
-    if len(settings) != len(project_ids) or not all(agent_confirm_allowed(value) for value in settings):
+    rows = (await session.execute(select(Project.id, Project.settings).where(Project.id.in_(project_ids)))).all()
+    allowed = {project_id for project_id, value in rows if agent_confirm_allowed(value)}
+    refused = [project_id for project_id in project_ids if project_id not in allowed]
+    if refused:
+        await _audit_refusal(session, actor, CODE_AGENT_CONFIRM_NOT_ALLOWED, edge, refused[0], None)
         raise AppError(
             code=CODE_AGENT_CONFIRM_NOT_ALLOWED,
             message="This project does not let agents confirm or reject links; a person does it in the browser",
@@ -390,21 +403,71 @@ def _confirm(row: Any, actor: User, state: str) -> bool:
         return False
     for name, value in stamp.columns().items():
         setattr(row, name, value)
-    if getattr(row, "rejected_at", None) is not None:
-        row.rejected_at = None
+    if isinstance(row, ConceptMention):
+        # Only a mention keeps a rejection; confirming it again clears who rejected it.
+        _set_rejection(row, None, None, None, None)
     return True
 
 
-def _reject(row: Any, state: str) -> bool:
+def _reject(row: ConceptMention, actor: User, state: str) -> bool:
+    """Reject the mention as *actor*: who, through which key and for whom; the confirmation is cleared."""
     if state == CONFIRMATION_REJECTED:
         return False
-    row.rejected_at = utcnow()
+    principal = acting_principal.principal_for(actor.id)
+    key_id = principal.api_key_id if principal is not None else None
+    # The person acted for, only when it is someone else (as the audit rows and the backfill record it).
+    person = principal.on_behalf_of_id if principal is not None and principal.acts_for_someone_else else None
+    _set_rejection(row, utcnow(), actor.id, key_id, person)
     row.confirmed_by_id = None
     row.confirmed_via_api_key_id = None
     row.confirmed_on_behalf_of_id = None
     row.confirmed_at = None
     row.confirmed_channel_unknown = False
     return True
+
+
+def _set_rejection(
+    row: ConceptMention, at: datetime | None, by_id: int | None, key_id: int | None, person_id: int | None
+) -> None:
+    row.rejected_at = at
+    row.rejected_by_id = by_id
+    row.rejected_via_api_key_id = key_id
+    row.rejected_on_behalf_of_id = person_id
+
+
+async def _audit_refusal(
+    session: AsyncSession, actor: User, reason: str, edge: str, project_id: int, permission: Permission | None
+) -> None:
+    """Audit a refused confirm or reject as ``access_denied``, throttled per actor, key, reason and edge.
+
+    Through ``audit_throttle`` (one row a minute per key, repeats counted), held
+    on the request's audit context and written after the response, or in a
+    session of its own: never in the caller's transaction, which the refusal
+    rolls back. The same for REST, MCP and the web pages; a looping agent
+    cannot flood the log.
+    """
+    from specivo.services import audit_throttle
+    from specivo.services.security_audit_service import AuditEvent
+
+    principal = acting_principal.principal_for(actor.id)
+    key_id = principal.api_key_id if principal is not None else None
+    details: dict[str, Any] = {"reason": reason, "edge": edge, "api_key_id": key_id}
+    if principal is not None and principal.acts_for_someone_else:
+        details["on_behalf_of"] = principal.on_behalf_of_id
+    if permission is not None:
+        details["permission"] = str(permission)
+    prefix, _sep, row_id = edge.partition(":")
+    await audit_throttle.write(
+        session,
+        f"{AuditEvent.ACCESS_DENIED}:link_review:{actor.id}:{key_id or '-'}:{reason}:{edge}",
+        AuditEvent.ACCESS_DENIED,
+        user_id=actor.id,
+        project_id=project_id,
+        permission=None if permission is None else str(permission),
+        resource_type=_RESOURCE_TYPES[prefix],
+        resource_id=int(row_id),
+        details=details,
+    )
 
 
 #: The audit ``resource_type`` of each kind of edge row.

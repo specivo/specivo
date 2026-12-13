@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -28,7 +29,7 @@ from specivo.core.audit_batch import AuditBatchMiddleware
 from specivo.core.database import get_db
 from specivo.core.redis import get_redis
 from specivo.models.security_audit import SecurityAuditLog
-from specivo.services import audit_throttle, audit_throttle_sweep
+from specivo.services import audit_throttle, audit_throttle_local, audit_throttle_sweep
 from specivo.services.audit_throttle import ADDRESSES_SUFFIX, COUNT_SUFFIX, DUE_KEY, KEY_PREFIX, ROW_SUFFIX
 from specivo.services.security_audit_service import AuditEvent, bind_audit_context, reset_audit_context
 from specivo.testing.conftest_base import only_own_audit_rows
@@ -505,7 +506,7 @@ async def test_a_local_fallback_keeps_one_row_per_key_and_window_without_valkey(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     key, other = _key(), _key()
-    monkeypatch.setattr(audit_throttle, "LOCAL_WINDOWS", audit_throttle.OrderedDict())
+    monkeypatch.setattr(audit_throttle_local, "LOCAL_WINDOWS", OrderedDict())
 
     async def valkey_down() -> None:
         raise ConnectionError("Valkey is down")
@@ -521,7 +522,7 @@ async def test_a_local_fallback_keeps_one_row_per_key_and_window_without_valkey(
     assert len(await _rows(db_session, key)) == 1
     assert len(await _rows(db_session, other)) == 1
     # A full table drops its oldest keys when a new one comes: those write again (more rows, never none).
-    monkeypatch.setattr(audit_throttle, "MAX_LOCAL_WINDOWS", 1)
+    monkeypatch.setattr(audit_throttle_local, "MAX_LOCAL_WINDOWS", 1)
     third = _key()
     await audit_throttle.write(
         db_session, third, AuditEvent.ON_BEHALF_OF_REFUSED, policy=UNCOUNTED_LOCAL, **_fields(third)
@@ -548,7 +549,7 @@ async def test_a_late_valkey_answer_does_not_leave_an_uncounted_window_without_a
         raise TimeoutError  # ...but the throttle stopped waiting
 
     monkeypatch.setattr(audit_throttle.asyncio, "wait_for", too_late)
-    monkeypatch.setattr(audit_throttle, "LOCAL_WINDOWS", audit_throttle.OrderedDict())
+    monkeypatch.setattr(audit_throttle_local, "LOCAL_WINDOWS", OrderedDict())
     assert await audit_throttle.admit(key, _event(key), policy=UNCOUNTED_LOCAL) is not None
     await asyncio.gather(*audit_throttle._BACKGROUND)  # the give-back runs in the background
     monkeypatch.setattr(audit_throttle.asyncio, "wait_for", real_wait_for)
@@ -578,7 +579,6 @@ async def test_a_counted_policy_with_its_own_window_counts_into_the_next_row(db_
     [
         ({"window": 0}, "window"),
         ({"window": 3600, "count_ttl": 1800}, "count_ttl must be at least the window"),
-        ({"local_fallback": True}, "local_fallback is for uncounted events"),
     ],
 )
 async def test_a_policy_refuses_settings_that_would_lose_or_flood_rows(fields: dict, message: str) -> None:

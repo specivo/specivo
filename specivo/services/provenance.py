@@ -263,6 +263,10 @@ def describe(row: Any) -> dict[str, Any]:
         "confirmed_by_id": row.confirmed_by_id,
         "confirmed_on_behalf_of_id": row.confirmed_on_behalf_of_id,
         "confirmed_at": row.confirmed_at,
+        # Only a concept mention keeps a rejection, and who made it.
+        "rejected_by_id": getattr(row, "rejected_by_id", None),
+        "rejected_on_behalf_of_id": getattr(row, "rejected_on_behalf_of_id", None),
+        "rejected_at": getattr(row, "rejected_at", None),
     }
 
 

@@ -9,6 +9,7 @@ with non-admin users, agents and their people.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,13 @@ from specivo.core.config import get_settings
 from specivo.core.utils import utcnow
 from specivo.models.meeting import Meeting
 from specivo.models.security_audit import SecurityAuditLog
-from specivo.services import attachment_service, audit_throttle, meeting_media_files, meeting_media_probe
+from specivo.services import (
+    attachment_service,
+    audit_throttle,
+    audit_throttle_local,
+    meeting_media_files,
+    meeting_media_probe,
+)
 from specivo.testing.conftest_base import only_own_audit_rows
 from specivo.testing.factories.user import TEST_PASSWORD
 from specivo.testing.sql_recorder import recorded_statements
@@ -513,7 +520,7 @@ async def test_while_valkey_is_down_each_worker_keeps_the_hour_itself(
     number, _ = await _meeting_with_upload(client, world)
     meeting = await _row(db_session, world, number)
     url = _stream(world, number)
-    monkeypatch.setattr(audit_throttle, "LOCAL_WINDOWS", audit_throttle.OrderedDict())
+    monkeypatch.setattr(audit_throttle_local, "LOCAL_WINDOWS", OrderedDict())
 
     async def valkey_down() -> None:
         raise ConnectionError("valkey down")
@@ -526,6 +533,46 @@ async def test_while_valkey_is_down_each_worker_keeps_the_hour_itself(
     assert len(rows) == 1 and rows[0].details["attachment_id"] == meeting.media_attachment_id
     assert (await _get(client, world, "author", url, "bytes=1-")).status_code == 206
     assert len(await _audit_rows(db_session, "meeting_media_played", meeting.id)) == 2
+
+
+async def test_while_valkey_is_down_one_byte_downloads_write_one_row_per_worker(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    number, _ = await _meeting_with_upload(client, world)
+    meeting = await _row(db_session, world, number)
+    url = _download(world, number)
+    monkeypatch.setattr(audit_throttle_local, "LOCAL_WINDOWS", OrderedDict())
+    monkeypatch.setattr(audit_throttle_local, "LOCAL_COUNTS", {})
+
+    async def valkey_down() -> None:
+        raise ConnectionError("valkey down")
+
+    monkeypatch.setattr(audit_throttle, "get_redis", valkey_down)
+    for _ in range(50):
+        assert (await _get(client, world, "member", url, "bytes=0-0")).status_code == 206
+    rows = await _audit_rows(db_session, "meeting_media_downloaded", meeting.id)
+    assert len(rows) == 1 and not rows[0].details.get("partial")
+    # The 49 left out wait in this process for the key's next row.
+    assert sum(kept.taken.events for kept in audit_throttle_local.LOCAL_COUNTS.values()) == 49
+
+
+@pytest.mark.usefixtures("behind_proxy")
+async def test_rotating_addresses_cannot_flood_played_rows(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+) -> None:
+    from specivo.services import audit_address_cap
+
+    number, _ = await _meeting_with_upload(client, world)
+    meeting = await _row(db_session, world, number)
+    url = _stream(world, number)
+    # Thirty /64 groups of one /48, two requests each.
+    for n in range(30):
+        for _ in range(2):
+            assert (await _get(client, world, "member", url, "bytes=0-9", ip=f"2001:db8:0:{n:x}::1")).status_code == 206
+    rows = await _audit_rows(db_session, "meeting_media_played", meeting.id)
+    cap = audit_address_cap.MAX_ADDRESS_ROWS
+    assert len([r for r in rows if "address_cap" not in r.details]) == cap
+    assert len([r for r in rows if r.details.get("address_cap") == cap]) == 1
 
 
 # ---------------------------------------------------------------------------

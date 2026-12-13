@@ -105,7 +105,8 @@ local function claim(ckey, index, deadline, cap, keep, kind, key, due, ttl, n, m
     'ips', cjson.encode(members), 'ip', latest, 'first', first, 'last', last, 'row', row, 'at', stamp(now()))
   redis.call('EXPIRE', ckey, keep)
   redis.call('ZADD', index, deadline, ckey)
-  redis.call('EXPIRE', index, keep)
+  -- Only lengthened: a short-lived (per-address) claim must not cut the index under a longer one.
+  lengthen(index, tonumber(keep))
   return 1
 end
 -- Drops the claim *ckey* when *held* is set: false when it was already gone (given back or acknowledged).

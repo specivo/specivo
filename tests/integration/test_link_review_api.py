@@ -615,3 +615,77 @@ async def test_the_switch_of_the_agent_setting_is_audited(client, db_session, ca
         .all()
     )
     assert [(r.user_id, r.details["old"], r.details["new"]) for r in rows] == [(cast.alex.id, False, True)]
+
+
+# -- who rejected, and refusals in the audit log --------------------------------
+
+
+async def _denied(db: AsyncSession, user_id: int, edge: str) -> list[SecurityAuditLog]:
+    stmt = only_own_audit_rows(
+        select(SecurityAuditLog)
+        .where(SecurityAuditLog.event_type == str(AuditEvent.ACCESS_DENIED), SecurityAuditLog.user_id == user_id)
+        .order_by(SecurityAuditLog.id)
+    )
+    return [row for row in (await db.execute(stmt)).scalars() if row.details.get("edge") == edge]
+
+
+async def test_a_rejected_mention_says_who_rejected_it_until_it_is_confirmed(client, db_session, cast):
+    db, world = db_session, cast.world
+    root = await issue(db, world, world.home, "Root")
+    row = await mention(db, root, "Ledger")
+    await allow_agents(db, world.home)
+    key_id = await use_key(client, db, cast.alex)
+
+    resp = await _review(client, "reject", f"mention:{row.id}")
+    assert resp.status_code == 200, resp.text
+    shape = resp.json()["provenance"]
+    assert shape["rejected_by"] == cast.alex.login and shape["rejected_at"]
+    saved = await stored(db, ConceptMention, row.id)
+    assert saved.rejected_by_id == cast.alex.id and saved.rejected_via_api_key_id == key_id
+    # A person's own key acts for nobody else: no person is recorded (as on the audit row).
+    assert saved.rejected_on_behalf_of_id is None
+
+    await use_browser(client, cast.alex)
+    resp = await _review(client, "confirm", f"mention:{row.id}")
+    assert resp.status_code == 200, resp.text
+    assert "rejected_by" not in resp.json()["provenance"]
+    saved = await stored(db, ConceptMention, row.id)
+    assert (saved.rejected_at, saved.rejected_by_id, saved.rejected_via_api_key_id) == (None, None, None)
+    assert saved.rejected_on_behalf_of_id is None
+
+
+async def test_an_agent_working_for_a_person_records_that_person_on_a_rejection(client, db_session, cast):
+    db, world = db_session, cast.world
+    root = await issue(db, world, world.home, "Root")
+    row = await mention(db, root, "Ledger")
+    await allow_agents(db, world.home)
+    key_id = await use_key(client, db, cast.bot)
+
+    resp = await _review(client, "reject", f"mention:{row.id}")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["provenance"]["rejected_on_behalf_of"] == cast.alex.login
+    saved = await stored(db, ConceptMention, row.id)
+    assert (saved.rejected_by_id, saved.rejected_via_api_key_id) == (cast.bot.id, key_id)
+    assert saved.rejected_on_behalf_of_id == cast.alex.id
+
+
+async def test_refused_reviews_are_audited_and_throttled(client, db_session, cast):
+    db, world = db_session, cast.world
+    root = await issue(db, world, world.home, "Root")
+    row = await mention(db, root, "Ledger")
+    edge = f"mention:{row.id}"
+
+    await use_browser(client, cast.priya)  # may read the issue, not edit it
+    for _ in range(3):
+        assert (await _review(client, "reject", edge)).status_code == 403
+    rows = await _denied(db, cast.priya.id, edge)
+    assert len(rows) == 1  # the repeats are counted, not written
+    assert rows[0].details["reason"] == "permission_denied" and rows[0].permission == "edit_issues"
+    assert rows[0].resource_type == "concept_mention" and rows[0].resource_id == row.id
+    assert rows[0].project_id == world.home.id
+
+    key_id = await use_key(client, db, cast.alex)
+    assert (await _review(client, "confirm", edge)).status_code == 403
+    rows = await _denied(db, cast.alex.id, edge)
+    assert len(rows) == 1
+    assert rows[0].details["reason"] == "agent_confirm_not_allowed" and rows[0].details["api_key_id"] == key_id
