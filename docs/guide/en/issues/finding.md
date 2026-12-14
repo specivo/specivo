@@ -109,8 +109,9 @@ Fields that ask for an issue (linking a decision, the **Issue** filter of time a
 a meeting series' standing topics, `GET /api/v1/issues/autocomplete/`) suggest issues as you type:
 
 - A key, whole or begun, in any case: `ACME-12` or `acme-12` suggests `ACME-12` first, then the
-  `ACME` issues whose number starts with 12 (`ACME-120`, `ACME-1234`). `ACME-` or `acme` lists the
-  project's issues, and a number such as `12` does the same for every project you can see.
+  `ACME` issues whose number starts with 12 (`ACME-120`, `ACME-1234`). The project part may be the
+  start of a key: `ac` or `ACME-` lists the issues of the projects whose key begins that way, and
+  `ACM-1` combines both. A number on its own, such as `12`, looks in every project you can see.
 - Words from the subject, from **three characters** on: `csv` finds *Export to CSV*. One or two
   characters match keys only.
 
