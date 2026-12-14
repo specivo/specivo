@@ -280,6 +280,14 @@ def _rescope_sources(conn: Connection, source_ids: list[int], project_id: int) -
     """Move sources to *project_id* with their document vectors, re-running the chunk FTS trigger for its language."""
     if not source_ids:
         return
+    # The chunks first, FOR NO KEY UPDATE in id order: an embedding writer holds its chunks FOR SHARE,
+    # taken in the same order (embedding_service._still_there), so neither waits on the other in a cycle.
+    conn.execute(
+        select(_chunks.c.id)
+        .where(id_in(_chunks.c.source_id, source_ids))
+        .order_by(_chunks.c.id)
+        .with_for_update(key_share=True)
+    )
     conn.execute(update(_sources).where(id_in(_sources.c.id, source_ids)).values(project_id=project_id))
     vectors.rescope_entity_vectors(conn, source_ids, project_id)
     conn.execute(
@@ -290,6 +298,38 @@ def _rescope_sources(conn: Connection, source_ids: list[int], project_id: int) -
             content=_chunks.c.content,
             metadata_json=_chunks.c.metadata_json.op("||")(literal({"project_id": project_id}, type_=JSONB)),
         )
+    )
+
+
+def lock_moving_chunks(conn: Connection, issue_ids: list[int]) -> None:
+    """Lock the chunks of moving issues and of their comments and attachments, in id order, in one statement.
+
+    An issue's move rewrites its own chunks and its children's in separate
+    statements; taking all their locks first, in the order an embedding writer
+    takes its own (``embedding_service._still_there``), keeps the two from
+    waiting on each other in a cycle.
+    """
+    if not issue_ids:
+        return
+    journal_ids = select(Journal.id).where(id_in(Journal.issue_id, issue_ids))
+    attachment_ids = select(Attachment.id).where(
+        or_(
+            and_(Attachment.container_type == "Issue", id_in(Attachment.container_id, issue_ids)),
+            and_(Attachment.container_type == "Journal", Attachment.container_id.in_(journal_ids)),
+        )
+    )
+    sources = select(_sources.c.id).where(
+        or_(
+            and_(_sources.c.source_type == _ISSUE, id_in(_sources.c.entity_id, issue_ids)),
+            and_(_sources.c.source_type == _JOURNAL, _sources.c.entity_id.in_(journal_ids)),
+            and_(_sources.c.source_type == _ATTACHMENT, _sources.c.entity_id.in_(attachment_ids)),
+        )
+    )
+    conn.execute(
+        select(_chunks.c.id)
+        .where(_chunks.c.source_id.in_(sources))
+        .order_by(_chunks.c.id)
+        .with_for_update(key_share=True)
     )
 
 
@@ -403,6 +443,9 @@ def _sync_in_session(
 
     for issue_id, project_id in deleted_issues:
         _guarded(conn, _ISSUE, issue_id, lambda i=issue_id, p=project_id: remove_issue_children(conn, i, p))
+    rescopes = list(rescopes)
+    if rescopes:
+        lock_moving_chunks(conn, sorted({issue_id for issue_id, _project_id in rescopes}))
     for issue_id, project_id in rescopes:
         _guarded(conn, _ISSUE, issue_id, lambda i=issue_id, p=project_id: rescope_issue_children(conn, i, p))
 
