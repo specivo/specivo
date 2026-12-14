@@ -62,6 +62,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.sql_ids import id_in
 from specivo.core.time_window import TimeWindow
 from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
@@ -407,7 +408,7 @@ class HubReader:
             return
         from specivo.services.permission_service import Permission, projects_granting
 
-        projects = list((await self.session.execute(select(Project).where(Project.id.in_(wanted)))).scalars())
+        projects = list((await self.session.execute(select(Project).where(id_in(Project.id, wanted)))).scalars())
         self._projects.update({p.id: p for p in projects})
         issues = await projects_granting(self.session, self.user, projects, Permission.VIEW_ISSUES, module=True)
         wiki = await projects_granting(self.session, self.user, projects, Permission.VIEW_WIKI, module=True)
@@ -463,7 +464,7 @@ class HubReader:
         for node_type, model in ((NODE_TAG, Tag), (NODE_VERSION, Version), (NODE_SPRINT, Sprint)):
             if by_type[node_type]:
                 for hub_id, project_id in await self.session.execute(
-                    select(model.id, model.project_id).where(model.id.in_(by_type[node_type]))
+                    select(model.id, model.project_id).where(id_in(model.id, by_type[node_type]))
                 ):
                     self._hub_project[(node_type, hub_id)] = project_id
         for node_type in (NODE_COMPONENT, NODE_METADATA):
@@ -565,7 +566,7 @@ class HubReader:
         """Degrees of the versions, sprints, components and metadata values: issues whose row points at them."""
         for node_type, column in ((NODE_VERSION, Issue.fixed_version_id), (NODE_SPRINT, Issue.sprint_id)):
             if by_type[node_type]:
-                grouped = select(column, func.count()).where(column.in_(by_type[node_type])).group_by(column)
+                grouped = select(column, func.count()).where(id_in(column, by_type[node_type])).group_by(column)
                 for hub_id, count in await self.session.execute(grouped if clause is None else grouped.where(clause)):
                     counts[(node_type, hub_id)] = count
         for node_type in (NODE_COMPONENT, NODE_METADATA):
@@ -586,7 +587,7 @@ class HubReader:
         stmt = (
             select(TagLink.tag_id, func.count())
             .join(Issue, Issue.id == TagLink.issue_id)
-            .where(TagLink.tag_id.in_(tag_ids))
+            .where(id_in(TagLink.tag_id, tag_ids))
             .group_by(TagLink.tag_id)
         )
         for tag_id, count in await self.session.execute(stmt if clause is None else stmt.where(clause)):
@@ -596,7 +597,7 @@ class HubReader:
             for tag_id, count in await self.session.execute(
                 select(TagLink.tag_id, func.count())
                 .join(WikiPage, WikiPage.id == TagLink.wiki_page_id)
-                .where(TagLink.tag_id.in_(readable), WikiPage.deleted_at.is_(None))
+                .where(id_in(TagLink.tag_id, readable), WikiPage.deleted_at.is_(None))
                 .group_by(TagLink.tag_id)
             ):
                 counts[(NODE_TAG, tag_id)] += count
@@ -615,14 +616,16 @@ class HubReader:
         keys = await self._project_keys()
         if by_type[NODE_TAG]:
             for tag_id, name, project_id in await self.session.execute(
-                select(Tag.id, Tag.name, Tag.project_id).where(Tag.id.in_(by_type[NODE_TAG]))
+                select(Tag.id, Tag.name, Tag.project_id).where(id_in(Tag.id, by_type[NODE_TAG]))
             ):
                 key = keys[project_id]
                 out[(NODE_TAG, tag_id)] = LinkNode(f"tag:{key}/{name}", NODE_TAG, name, None, None, key)
         for node_type, model, path in ((NODE_VERSION, Version, "versions"), (NODE_SPRINT, Sprint, "sprints")):
             if by_type[node_type]:
                 for hub_id, name, status, project_id in await self.session.execute(
-                    select(model.id, model.name, model.status, model.project_id).where(model.id.in_(by_type[node_type]))
+                    select(model.id, model.name, model.status, model.project_id).where(
+                        id_in(model.id, by_type[node_type])
+                    )
                 ):
                     key = keys[project_id]
                     out[(node_type, hub_id)] = LinkNode(
@@ -664,7 +667,7 @@ async def attachment_counts(session: AsyncSession, user: User, nodes: Iterable[N
     containers = {"issue": "Issue", "wiki_page": "WikiPage"}
     node_types = {v: k for k, v in containers.items()}
     conditions = [
-        and_(Attachment.container_type == container, Attachment.container_id.in_(ids))
+        and_(Attachment.container_type == container, id_in(Attachment.container_id, ids))
         for container, ids in ((containers[t], [n[1] for n in items if n[0] == t]) for t in ("issue", "wiki_page"))
         if ids
     ]
