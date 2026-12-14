@@ -718,9 +718,13 @@ async def test_failure_log_does_not_quote_content(db_session, world, no_model, m
 def test_describe_error_names_only_the_class():
     from sqlalchemy.exc import DataError
 
+    from specivo.core.exceptions import AppError
     from specivo.services.search_index_service import describe_error
 
     assert describe_error(ValueError("secret text")) == "ValueError"
+    # Our own error code is a fixed identifier: kept, the message is not.
+    named = describe_error(AppError("embedding_model_is_default", "secret text"))
+    assert named == "AppError (embedding_model_is_default)"
     described = describe_error(DataError("SELECT :v", {"v": "secret text"}, Exception("bad value secret text")))
     assert "secret" not in described
     assert described.startswith("DataError")

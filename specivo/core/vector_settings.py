@@ -14,7 +14,9 @@ above 0 lets PostgreSQL build with that many extra processes
 shared memory segment of about ``maintenance_work_mem``, which lives in
 ``/dev/shm``: Docker gives a container 64 MB there by default, so the bundled
 ``db`` service sets ``shm_size`` (``DB_SHM_SIZE``) and it must stay above
-the build memory. The defaults, 256 MB and no workers, fit any container.
+the build memory: a parallel build whose segment does not fit fails (the
+backfill that started it fails with it). The defaults, 256 MB and no
+workers, fit any container.
 """
 
 from __future__ import annotations
@@ -30,6 +32,8 @@ _MEMORY = re.compile(r"^[1-9][0-9]{0,6}(kB|MB|GB)$")
 #: The smallest build memory accepted: PostgreSQL's own minimum for ``maintenance_work_mem`` is 1 MB,
 #: and an HNSW build below this spills to disk at once.
 _MIN_MEMORY_KB = 64 * 1024
+#: The largest: PostgreSQL's limit for ``maintenance_work_mem`` (2147483647 kB, about 2 TB).
+_MAX_MEMORY_KB = 2_147_483_647
 _UNIT_KB = {"kB": 1, "MB": 1024, "GB": 1024 * 1024}
 
 
@@ -50,8 +54,11 @@ class VectorIndexSettings(BaseSettings):
         match = _MEMORY.match(value)
         if match is None:
             raise ValueError("must be a whole number with kB, MB or GB, for example 256MB or 1GB")
-        if int(value[: -len(match.group(1))]) * _UNIT_KB[match.group(1)] < _MIN_MEMORY_KB:
+        kb = int(value[: -len(match.group(1))]) * _UNIT_KB[match.group(1)]
+        if kb < _MIN_MEMORY_KB:
             raise ValueError("must be at least 64MB")
+        if kb > _MAX_MEMORY_KB:
+            raise ValueError("must be at most 2047GB, PostgreSQL's limit for maintenance_work_mem")
         return value
 
 

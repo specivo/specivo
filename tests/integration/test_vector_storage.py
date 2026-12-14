@@ -12,7 +12,13 @@
   ``DELETE`` on the vector tables and no exclusive lock on a parent in the
   statements sent, the other model's storage untouched (serial: it commits).
   A detach interrupted while a transaction still reads the parent leaves the
-  partition pending, searches unblocked; the next retire finishes it.
+  partition pending, searches unblocked; the next retire finishes it. The
+  end of a detach locks ``search_chunks`` against writes, for at most the
+  retire's lock timeout, without deadlock; another model's pending detach is
+  finished first. A retire lost with its task is started again by the next
+  ``DELETE``; a model made the default mid-retire keeps its row and gets its
+  storage back; requests and outcomes are audited; the seed leaves a
+  retiring model alone.
 - The seed and the backfill wait out a busy lock with growing pauses.
 - ``ensure_model_storage`` is idempotent, refuses a size pgvector cannot index,
   and two concurrent calls create one partition (serial: it commits).
@@ -41,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from specivo.core.vector_partitions import VectorStorageError
 from specivo.models.project import Project
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.models.vectors import EntityVector
 from specivo.search import vectors
@@ -48,6 +55,7 @@ from specivo.services.embedding_service import EmbeddingService
 from specivo.services.link_suggestion_service import refresh_vectors
 from specivo.services.search_index_service import _rescope_sources
 from specivo.services.search_service import SearchService
+from specivo.services.security_audit_service import AuditEvent
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory
@@ -267,6 +275,7 @@ async def test_deleting_a_model_queues_its_retire_and_refuses_the_default(
     body = response.json()
     assert (body["running"], body["exists"], body["job"]["state"], body["job"]["total"]) == (True, True, "running", 3)
     assert queued == [(gone.id,)]
+    assert await _retire_requests(db_session, gone.id) == [("vst-gone", body["task_id"], False)]
     # Nothing dropped in the request.
     assert (await _catalogue(db_session, gone.id))["chunk_embeddings"][0] == "chunk_embeddings"
 
@@ -291,6 +300,59 @@ async def test_deleting_a_model_queues_its_retire_and_refuses_the_default(
     assert "embedding_model_is_default" in response.text
     assert (await admin_client.get(URL.format(id=kept.id) + "retire/status/")).json()["job"] is None
     assert (await admin_client.get(URL.format(id=999_999) + "retire/status/")).status_code == 404
+
+
+async def _retire_requests(db: AsyncSession, model_id: int) -> list[tuple[str, str, bool]]:
+    """The audited retire requests of *model_id*: model name, task id, whether it was a restart."""
+    rows = await db.execute(
+        select(SecurityAuditLog.details)
+        .where(
+            SecurityAuditLog.event_type == AuditEvent.EMBEDDING_MODEL_RETIRE_REQUESTED.value,
+            SecurityAuditLog.resource_id == model_id,
+        )
+        .order_by(SecurityAuditLog.id)
+    )
+    return [(d["model_name"], d["task_id"], d["restarted"]) for (d,) in rows]
+
+
+async def test_a_retire_whose_task_was_lost_is_started_again_by_the_next_delete(
+    db_session: AsyncSession, world: World, admin_client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job says running, Celery knows no live task and nothing moved for an hour: stale, so restarted."""
+    from specivo.tasks.vector_storage import retire_embedding_model
+
+    queued: list[tuple[int, ...]] = []
+    monkeypatch.setattr(retire_embedding_model, "apply_async", lambda args, **_kw: queued.append(tuple(args)))
+    monkeypatch.setattr("specivo.api.v1.admin.embedding_models._task_state", lambda _task_id: "PENDING")
+    model = await _model(db_session, "vst-lost")
+    await db_session.commit()
+
+    first = (await admin_client.delete(URL.format(id=model.id))).json()
+    assert (first["running"], first["stale"]) == (True, False)
+    # Still young: asking again answers with the same retire.
+    assert (await admin_client.delete(URL.format(id=model.id))).json()["task_id"] == first["task_id"]
+
+    await db_session.execute(
+        text(
+            "UPDATE maintenance_jobs SET started_at = now() - interval '2 hours',"
+            " last_batch_at = now() - interval '1 hour' WHERE scope = :scope"
+        ),
+        {"scope": f"model:{model.id}"},
+    )
+    await db_session.commit()
+    status = (await admin_client.get(URL.format(id=model.id) + "retire/status/")).json()
+    assert (status["running"], status["stale"]) == (False, True)
+
+    again = await admin_client.delete(URL.format(id=model.id))
+    assert again.status_code == 202, again.text
+    restarted = again.json()
+    assert restarted["task_id"] != first["task_id"]
+    assert (restarted["running"], restarted["stale"], restarted["job"]["state"]) == (True, False, "running")
+    assert queued == [(model.id,), (model.id,)]
+    assert await _retire_requests(db_session, model.id) == [
+        ("vst-lost", first["task_id"], False),
+        ("vst-lost", restarted["task_id"], True),
+    ]
 
 
 async def test_the_vector_tables_have_no_default_partition(db_session: AsyncSession) -> None:
@@ -438,6 +500,18 @@ async def test_a_retire_detaches_concurrently_drops_and_deletes_the_model() -> N
                 "chunk_embeddings": (None, None),
                 "entity_vectors": (None, None),
             }
+            retired = await session.scalar(
+                select(SecurityAuditLog.details).where(
+                    SecurityAuditLog.event_type == AuditEvent.EMBEDDING_MODEL_RETIRED.value,
+                    SecurityAuditLog.resource_id == gone,
+                )
+            )
+            assert retired is not None
+            assert (retired["task_id"], retired["autonomous"], sorted(retired["dropped"])) == (
+                "retire-1",
+                True,
+                ["chunk_embeddings", "entity_vectors"],
+            )
             assert (await _catalogue(session, kept))["chunk_embeddings"][0] == "chunk_embeddings"
             assert await session.get(EmbeddingModel, gone) is None
             job = await embedding_model_retire.status(session, gone)
@@ -457,7 +531,7 @@ async def test_an_interrupted_concurrent_detach_is_finished_by_the_next_retire(
     from specivo.core import vector_partitions
     from specivo.core.vector_partitions import PartitionState, VectorStorageBusyError, partition_state
 
-    monkeypatch.setattr(vector_partitions, "LOCK_TIMEOUT", "500ms")
+    monkeypatch.setattr(vector_partitions, "RETIRE_LOCK_TIMEOUT", "500ms")
     engine = create_async_engine(os.environ["DATABASE_URL"])
     model_id = 0
     try:
@@ -486,6 +560,163 @@ async def test_an_interrupted_concurrent_detach_is_finished_by_the_next_retire(
         if model_id:
             await _drop_committed(engine, model_id)
         await engine.dispose()
+
+
+@pytest.mark.serial
+async def test_a_retire_waits_for_a_search_chunks_writer_at_most_the_retire_lock_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The end of a concurrent detach locks ``search_chunks`` against writes (PostgreSQL moves the foreign key).
+
+    A writer in a transaction makes it wait; a writer that comes meanwhile
+    waits behind it, never longer than the retire's lock timeout, and no
+    deadlock follows. The partition is left pending detach, and the next
+    retire, once the writer is done, finishes it.
+    """
+    from specivo.core import vector_partitions
+    from specivo.core.vector_partitions import PartitionState, VectorStorageBusyError, partition_state
+
+    monkeypatch.setattr(vector_partitions, "RETIRE_LOCK_TIMEOUT", "1s")
+    engine = create_async_engine(os.environ["DATABASE_URL"])
+    model_id = 0
+    try:
+        model_id = await _committed_model(engine, "vst-writer")
+        async with engine.connect() as writer, engine.connect() as late_writer:
+            await writer.execute(text("LOCK TABLE search_chunks IN ROW EXCLUSIVE MODE"))  # what an insert takes
+            retire = asyncio.create_task(vector_partitions.retire_partition(engine, vectors.CHUNKS, model_id))
+            await asyncio.sleep(0.3)
+            started = asyncio.get_running_loop().time()
+            await late_writer.execute(text("SET LOCAL lock_timeout = '5s'"))
+            await late_writer.execute(text("LOCK TABLE search_chunks IN ROW EXCLUSIVE MODE"))
+            waited = asyncio.get_running_loop().time() - started
+            with pytest.raises(VectorStorageBusyError):
+                await retire
+            await late_writer.rollback()
+            assert waited < 1.5, waited
+            async with engine.connect() as conn:
+                assert await partition_state(conn, vectors.CHUNKS, model_id) is PartitionState.DETACH_PENDING
+            await writer.rollback()
+
+        assert await vector_partitions.retire_partition(engine, vectors.CHUNKS, model_id) is True
+        async with engine.connect() as conn:
+            assert await partition_state(conn, vectors.CHUNKS, model_id) is PartitionState.MISSING
+    finally:
+        if model_id:
+            await _drop_committed(engine, model_id)
+        await engine.dispose()
+
+
+@pytest.mark.serial
+async def test_another_models_pending_detach_is_finished_before_a_concurrent_detach(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PostgreSQL detaches one partition of a table concurrently at a time: a stuck one is finished first."""
+    from specivo.core import vector_partitions
+    from specivo.core.vector_partitions import PartitionState, VectorStorageBusyError, partition_state
+
+    monkeypatch.setattr(vector_partitions, "RETIRE_LOCK_TIMEOUT", "500ms")
+    engine = create_async_engine(os.environ["DATABASE_URL"])
+    stuck = other = 0
+    try:
+        stuck = await _committed_model(engine, "vst-stuck")
+        other = await _committed_model(engine, "vst-next")
+        async with engine.connect() as writer:
+            await writer.execute(text("LOCK TABLE search_chunks IN ROW EXCLUSIVE MODE"))
+            with pytest.raises(VectorStorageBusyError):
+                await vector_partitions.retire_partition(engine, vectors.CHUNKS, stuck)
+            await writer.rollback()
+        async with engine.connect() as conn:
+            assert await partition_state(conn, vectors.CHUNKS, stuck) is PartitionState.DETACH_PENDING
+
+        statements, record = _record(engine)
+        try:
+            assert await vector_partitions.retire_partition(engine, vectors.CHUNKS, other) is True
+        finally:
+            sa_event.remove(engine.sync_engine, "before_cursor_execute", record)
+        finalize = f"ALTER TABLE chunk_embeddings DETACH PARTITION chunk_embeddings_m{stuck} FINALIZE"
+        detach = f"ALTER TABLE chunk_embeddings DETACH PARTITION chunk_embeddings_m{other} CONCURRENTLY"
+        assert finalize in statements and detach in statements
+        assert statements.index(finalize) < statements.index(detach)
+        async with engine.connect() as conn:
+            # Finished, not dropped: that is its own retire's work, which the next try does.
+            assert await partition_state(conn, vectors.CHUNKS, stuck) is PartitionState.DETACHED
+        assert await vector_partitions.retire_partition(engine, vectors.CHUNKS, stuck) is True
+    finally:
+        await _drop_committed(engine, *(m for m in (stuck, other) if m))
+        await engine.dispose()
+
+
+@pytest.mark.serial
+async def test_a_model_made_the_default_during_its_retire_keeps_its_row_and_gets_storage_back(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """By hand, mid-retire: the row is re-read under a lock before the delete, so it is kept, and not silently."""
+    from specivo.services import embedding_model_retire
+
+    engine = create_async_engine(os.environ["DATABASE_URL"])
+    model_id = 0
+    async with AsyncSession(engine) as session:
+        defaults = list((await session.scalars(select(EmbeddingModel.id).where(EmbeddingModel.is_default))).all())
+    drop = vectors.retire_model_storage_concurrently
+
+    async def drop_then_made_default(engine_: Any, retired: int) -> list[str]:
+        dropped = await drop(engine_, retired)
+        async with AsyncSession(engine) as session:
+            await session.execute(text("UPDATE embedding_models SET is_default = false WHERE is_default"))
+            await session.execute(text("UPDATE embedding_models SET is_default = true WHERE id = :id"), {"id": retired})
+            await session.commit()
+        return dropped
+
+    monkeypatch.setattr(vectors, "retire_model_storage_concurrently", drop_then_made_default)
+    try:
+        model_id = await _committed_model(engine, "vst-made-default")
+        async with AsyncSession(engine) as session:
+            row = await session.get(EmbeddingModel, model_id)
+            assert row is not None
+            await embedding_model_retire.start(session, row, "retire-default")
+            await session.commit()
+
+        with caplog.at_level("ERROR", logger=embedding_model_retire.__name__):
+            assert await embedding_model_retire.run(engine, model_id, "retire-default") is False
+        assert "was made the default while it was being retired" in caplog.text
+        async with AsyncSession(engine) as session:
+            assert await session.get(EmbeddingModel, model_id) is not None
+            assert (await _catalogue(session, model_id))["chunk_embeddings"][0] == "chunk_embeddings"
+            job = await embedding_model_retire.status(session, model_id)
+            assert job is not None
+            assert (job["state"], job["error"]) == ("failed", "AppError (embedding_model_made_default)")
+    finally:
+        async with AsyncSession(engine) as session:
+            await session.execute(text("UPDATE embedding_models SET is_default = false WHERE is_default"))
+            await session.execute(
+                text("UPDATE embedding_models SET is_default = true WHERE id = ANY(:ids)"), {"ids": defaults}
+            )
+            await session.commit()
+        if model_id:
+            await _drop_committed(engine, model_id)
+        await engine.dispose()
+
+
+async def test_the_seed_leaves_a_retiring_bundled_model_alone(db_session: AsyncSession, world: World) -> None:
+    """Neither made the default nor given storage back while an administrator's retire of it runs."""
+    from specivo.cli.seed import seed_embedding_model
+    from specivo.services import embedding_model_retire
+
+    await db_session.execute(update(EmbeddingModel).values(is_default=False))
+    bundled = (
+        await db_session.scalars(select(EmbeddingModel).where(EmbeddingModel.name == "multilingual-e5-small"))
+    ).one_or_none() or await _model(db_session, "multilingual-e5-small", dims=384)
+    await embedding_model_retire.start(db_session, bundled, "retire-bundled")
+    await vectors.retire_model_storage(db_session, bundled.id)
+
+    await seed_embedding_model(db_session)
+
+    await db_session.refresh(bundled)
+    assert bundled.is_default is False
+    assert await _catalogue(db_session, bundled.id) == {
+        "chunk_embeddings": (None, None),
+        "entity_vectors": (None, None),
+    }
 
 
 async def test_ensure_with_retries_waits_out_a_busy_lock(

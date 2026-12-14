@@ -184,6 +184,23 @@ async def advance(
     run.stats = merged
 
 
+async def heartbeat(session: AsyncSession, run: JobRun) -> None:
+    """Record that the run is alive (``last_batch_at``) without moving its progress; the caller commits.
+
+    For a job whose tries are spread out (a task retried with a delay), so a
+    reader can tell a waiting run from a lost one. Raises
+    :class:`JobTakenOverError` when the row names another run now.
+    """
+    result = await session.execute(
+        update(MaintenanceJob)
+        .where(_owned_by(run))
+        .values(last_batch_at=func.now())
+        .execution_options(synchronize_session=False)
+    )
+    if not getattr(result, "rowcount", 0):
+        raise JobTakenOverError(f"{run.job} ({run.scope}) is run by another worker now")
+
+
 async def finish(session: AsyncSession, run: JobRun) -> None:
     """Mark the run done; the next run of the job and scope starts over. The caller commits."""
     await _set_state(session, run, JOB_DONE, None)

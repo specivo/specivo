@@ -2,7 +2,8 @@
 
 - retire_embedding_model: detach (concurrently) and drop a model's vector
   partitions, then delete its row. Queued by the admin API's ``DELETE``;
-  retried with a growing delay while the tables are busy
+  retried with a growing delay while the tables are busy, acknowledged late
+  so a worker's death gives it back to the queue
   (``specivo.services.embedding_model_retire``).
 - analyze_vector_tables: refresh the planner statistics of the partitioned
   parents, daily (beat). Autovacuum analyzes the partitions but never a
@@ -25,28 +26,24 @@ from specivo.tasks._async import run_async, task_session
 
 logger = logging.getLogger(__name__)
 
-#: Tries of a retire after the first, and the delay before the first retry (doubled each time, up to the
-#: ceiling): about seven hours in all, long enough for a backfill of the model to finish.
-RETIRE_MAX_RETRIES = 12
-RETIRE_FIRST_RETRY_SECONDS = 30
-RETIRE_MAX_RETRY_SECONDS = 3600
 
-
-def retire_retry_delay(retries: int) -> int:
-    """Seconds before the retry that follows *retries* earlier retries."""
-    return int(min(RETIRE_FIRST_RETRY_SECONDS * 2**retries, RETIRE_MAX_RETRY_SECONDS))
-
-
-@celery_app.task(bind=True, max_retries=RETIRE_MAX_RETRIES)
+@celery_app.task(bind=True, max_retries=None, acks_late=True, reject_on_worker_lost=True)
 def retire_embedding_model(self, model_id: int) -> None:
     """Drop the vector partitions of *model_id* without blocking search, then delete the model.
 
     A busy table or a running backfill of the model is retried after
-    :func:`retire_retry_delay`; so is any other failure (the database away).
-    The last failure marks the job failed. Stops at once when a newer retire
-    of the model took the job over.
+    ``embedding_model_retire.retry_delay``; so is any other failure (the
+    database away), up to ``embedding_model_retire.MAX_RETRIES`` times. The
+    last failure marks the job failed. Stops at once when a newer retire of the
+    model took the job over.
+
+    Acknowledged only once it ends, and given back to the queue when its
+    worker dies: a retire lost with its worker would leave the job running
+    and the model's backfills refused. Running it twice is harmless: every
+    step checks what is left to do.
     """
     from specivo.core.vector_partitions import VectorStorageError
+    from specivo.services import embedding_model_retire
     from specivo.services.maintenance_jobs import JobTakenOverError
     from specivo.services.search_index_service import describe_error
 
@@ -58,11 +55,11 @@ def retire_embedding_model(self, model_id: int) -> None:
     except Exception as exc:  # every failure is retried, then recorded on the job  # noqa: BLE001
         # Our own messages name tables only; a database error's message may quote row content.
         reason = str(exc) if isinstance(exc, VectorStorageError) else describe_error(exc)
-        if retries >= int(self.max_retries or 0):
+        if retries >= embedding_model_retire.MAX_RETRIES:
             logger.error("Retire of embedding model %d failed for good: %s", model_id, reason)
             run_async(_fail_async(model_id, self.request.id, exc))
             raise RuntimeError(reason) from None
-        delay = retire_retry_delay(retries)
+        delay = embedding_model_retire.retry_delay(retries)
         logger.warning("Retire of embedding model %d: %s; trying again in %d s", model_id, reason, delay)
         raise self.retry(countdown=delay, exc=RuntimeError(reason)) from None
 

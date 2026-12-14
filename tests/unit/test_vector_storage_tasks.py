@@ -1,8 +1,9 @@
 """Vector store maintenance: the retire task's retries, the daily statistics task, the index build settings.
 
 - ``retire_embedding_model`` retries a busy table (or any failure) after a
-  growing delay, marks the job failed on its last try, and stops at once when
-  a newer retire took the job over;
+  growing delay, marks the job failed on its last try, stops at once when a
+  newer retire took the job over, and is acknowledged late; a running retire
+  whose task is gone is stale;
 - ``analyze_vector_tables`` is on beat's schedule, daily, and registered;
 - the index build reads its memory and parallel workers from the settings,
   whose defaults are what builds used before (256MB, no workers), and refuses
@@ -13,6 +14,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -22,6 +24,7 @@ from pydantic import ValidationError
 from specivo.core import vector_partitions
 from specivo.core.vector_partitions import VectorStorageBusyError
 from specivo.core.vector_settings import VectorIndexSettings
+from specivo.services import embedding_model_retire
 from specivo.tasks import vector_storage
 
 pytestmark = pytest.mark.unit
@@ -32,11 +35,49 @@ pytestmark = pytest.mark.unit
 # ---------------------------------------------------------------------------
 
 
-def test_the_retry_delay_doubles_up_to_an_hour() -> None:
-    delays = [vector_storage.retire_retry_delay(n) for n in range(vector_storage.RETIRE_MAX_RETRIES)]
+def test_the_retry_delay_doubles_up_to_half_an_hour() -> None:
+    delays = [embedding_model_retire.retry_delay(n) for n in range(embedding_model_retire.MAX_RETRIES)]
     assert delays[:4] == [30, 60, 120, 240]
-    assert max(delays) == vector_storage.RETIRE_MAX_RETRY_SECONDS
+    assert max(delays) == embedding_model_retire.MAX_RETRY_SECONDS == 1800
     assert delays == sorted(delays)
+
+
+def test_the_retire_task_is_acknowledged_late_and_given_back_when_its_worker_dies() -> None:
+    task = vector_storage.retire_embedding_model
+    assert task.acks_late is True
+    assert task.reject_on_worker_lost is True
+
+
+def _job(state: str, moved_minutes_ago: float | None, *, started_minutes_ago: float = 300) -> dict[str, Any]:
+    now = datetime.now(UTC)
+    moved = None if moved_minutes_ago is None else (now - timedelta(minutes=moved_minutes_ago)).isoformat()
+    return {
+        "state": state,
+        "last_batch_at": moved,
+        "started_at": (now - timedelta(minutes=started_minutes_ago)).isoformat(),
+    }
+
+
+@pytest.mark.parametrize(
+    ("job", "task_state", "stale"),
+    [
+        # Lost: unknown to Celery (or waiting for a retry that never comes), no move for over 45 minutes.
+        (_job("running", 50), "PENDING", True),
+        (_job("running", 50), "RETRY", True),
+        (_job("running", None, started_minutes_ago=50), "PENDING", True),
+        # Waiting between tries: at most half an hour apart.
+        (_job("running", 20), "RETRY", False),
+        (_job("running", None, started_minutes_ago=5), "PENDING", False),
+        # Ended, or not running.
+        (_job("running", 50), "FAILURE", False),
+        (_job("failed", 50), "PENDING", False),
+        (None, "PENDING", False),
+    ],
+)
+def test_a_running_retire_is_stale_once_its_task_is_gone_for_longer_than_the_longest_wait(
+    job: dict[str, Any] | None, task_state: str, stale: bool
+) -> None:
+    assert embedding_model_retire.is_stale(job, task_state) is stale
 
 
 class _Retry(Exception):  # noqa: N818 - stands for celery's Retry
@@ -86,7 +127,7 @@ def test_a_busy_table_is_retried_after_a_growing_delay(task: dict[str, Any]) -> 
 def test_the_last_try_marks_the_job_failed(task: dict[str, Any]) -> None:
     task["error"] = VectorStorageBusyError("busy")
     with pytest.raises(RuntimeError, match="busy"):
-        _call(retries=vector_storage.RETIRE_MAX_RETRIES)
+        _call(retries=embedding_model_retire.MAX_RETRIES)
     assert task["failed"] == [(7, "VectorStorageBusyError")]
 
 
@@ -139,12 +180,14 @@ def test_the_build_settings_default_to_what_fits_any_container(monkeypatch: pyte
     assert (settings.vector_index_build_memory, settings.vector_index_build_parallel_workers) == ("256MB", 0)
 
 
-@pytest.mark.parametrize("value", ["256MB", "1GB", "65536kB", " 2GB "])
+@pytest.mark.parametrize("value", ["256MB", "1GB", "65536kB", " 2GB ", "2047GB"])
 def test_build_memory_takes_postgres_sizes(value: str) -> None:
     assert VectorIndexSettings(vector_index_build_memory=value).vector_index_build_memory == value.strip()
 
 
-@pytest.mark.parametrize("value", ["32MB", "1TB", "256", "256 MB", "lots", "0GB", "256MB; DROP TABLE x"])
+@pytest.mark.parametrize(
+    "value", ["32MB", "1TB", "2048GB", "9999999MB", "256", "256 MB", "lots", "0GB", "256MB; DROP TABLE x"]
+)
 def test_build_memory_refuses_what_postgres_would_not_take(value: str) -> None:
     with pytest.raises(ValidationError):
         VectorIndexSettings(vector_index_build_memory=value)
@@ -176,11 +219,13 @@ async def test_an_index_build_uses_the_settings(monkeypatch: pytest.MonkeyPatch)
 # ---------------------------------------------------------------------------
 
 
-def test_the_search_page_shows_a_lower_bound_total_with_a_plus() -> None:
+def test_the_search_page_shows_a_lower_bound_total_and_type_counts_with_a_plus() -> None:
     from specivo.web.pages.search import _count_labels
 
-    assert _count_labels("gearbox", "hybrid", 17, {}, lower_bound=True)["total_label"] == "17+"
-    assert _count_labels("gearbox", "hybrid", 17, {})["total_label"] == "17"
+    bounded = _count_labels("gearbox", "hybrid", 17, {"issue": 12, "wiki": 5}, lower_bound=True)
+    assert bounded == {"total_label": "17+", "count_labels": {"issue": "12+", "wiki": "5+"}}
+    exact = _count_labels("gearbox", "hybrid", 17, {"issue": 12, "wiki": 5})
+    assert exact == {"total_label": "17", "count_labels": {"issue": "12", "wiki": "5"}}
 
 
 @pytest.mark.parametrize("mode", ["semantic", "hybrid"])
