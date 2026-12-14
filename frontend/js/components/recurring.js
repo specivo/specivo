@@ -119,6 +119,7 @@ var _RECURRING_LABELS = {
     everyYears: 'Every %(count)s years',
     conflict: 'This pattern was changed by someone else. Reload and try again.',
     saveFailed: 'Failed to save pattern.',
+    takeOverFailed: 'Failed to take over the series.',
     connectFailed: 'Unable to connect.',
     patternEnabled: 'Pattern enabled.',
     patternDisabled: 'Pattern disabled.',
@@ -463,9 +464,45 @@ export function recurringPatternDetail(initial) {
             previewError: false,
             message: '',
             messageType: 'success',
+            showTakeOverModal: false,
+            takingOver: false,
 
             init: function () {
                 this.loadPreview();
+            },
+
+            confirmTakeOver: function () {
+                if (!this.canManage) return;
+                this.showTakeOverModal = true;
+            },
+
+            closeTakeOver: function () {
+                this.showTakeOverModal = false;
+            },
+
+            // Make the caller the pattern's author (the REST take-over, the same service as MCP).
+            doTakeOver: async function () {
+                if (!this.canManage || this.takingOver) return;
+                this.takingOver = true;
+                try {
+                    var res = await spFetch(spUrl('/api/v1/projects/' + this.projectKey + '/recurring-patterns/' + this.pattern.id + '/take-over/'), {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({lock_version: this.pattern.lock_version})
+                    });
+                    if (res.ok) {
+                        window.location.reload();
+                        return;
+                    }
+                    var err = await res.json().catch(function () { return {}; });
+                    var detail = (err.errors && err.errors[0] && err.errors[0].message) || err.detail;
+                    this.showTakeOverModal = false;
+                    this.flash(res.status === 409 ? this.labels.conflict : (detail || this.labels.takeOverFailed), 'error');
+                } catch (_e) {
+                    this.showTakeOverModal = false;
+                    this.flash(this.labels.connectFailed, 'error');
+                }
+                this.takingOver = false;
             },
 
             flash: function (msg, type) {

@@ -116,6 +116,8 @@ SYSTEM_SINGLE = _l("System notice")
 # A meeting the reader takes part in: they were added to it (or it was created with them), or it changed.
 MEETING_ADDED_SINGLE = _l("{actor} added you to a meeting")
 MEETING_CHANGED_SINGLE = _l("{actor} updated a meeting")
+# A recurring series the reader authored was taken over: its next issues are created as the new author.
+PATTERN_TAKEN_OVER_SINGLE = _l("{actor} took over a recurring series you authored")
 
 # ---------------------------------------------------------------------------
 # In-app sentences: several events merged into one row
@@ -133,6 +135,10 @@ STATUS_CHANGE_GROUPED = ngettext_lazy("{count} status change by {actors}", "{cou
 ISSUE_CHANGE_GROUPED = ngettext_lazy("{count} change by {actors}", "{count} changes by {actors}")
 SYSTEM_GROUPED = ngettext_lazy("{count} system notice", "{count} system notices")
 MEETING_GROUPED = ngettext_lazy("{count} meeting update by {actors}", "{count} meeting updates by {actors}")
+PATTERN_TAKEN_OVER_GROUPED = ngettext_lazy(
+    "Your recurring series was taken over {count} time by {actors}",
+    "Your recurring series was taken over {count} times by {actors}",
+)
 
 # ---------------------------------------------------------------------------
 # People

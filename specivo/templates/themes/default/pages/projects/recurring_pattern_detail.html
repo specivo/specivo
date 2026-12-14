@@ -52,6 +52,12 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
       {% trans %}Edit{% endtrans %}
     </a>
+    {% if can_manage_recurring and not take_over_suggested %}
+    <button type="button" class="sp-btn sp-btn-ghost" @click="confirmTakeOver()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg>
+      {% trans %}Take over{% endtrans %}
+    </button>
+    {% endif %}
   </div>
   </div>
   {# /Hero #}
@@ -62,6 +68,15 @@
       <span x-text="message"></span>
     </div>
   </template>
+
+  {# Generation is stopped by a refusal a take-over clears: say so where it is seen first. #}
+  {% if take_over_suggested %}
+  <div class="sp-recurring-note sp-recurring-note--warning" role="status">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="sp-icon-14" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    <span class="sp-recurring-note-text">{% trans %}Occurrences of this series are being skipped: see "Skipped occurrences" below. Take the series over to have its issues created as you.{% endtrans %}</span>
+    <button type="button" class="sp-btn sp-btn-primary sp-btn-sm" @click="confirmTakeOver()">{% trans %}Take over{% endtrans %}</button>
+  </div>
+  {% endif %}
 
   {# Edit affects future only — default behaviour note #}
   <div class="sp-recurring-note">
@@ -126,6 +141,16 @@
 
     <div class="card vd-info-card">
       <h3>{% trans %}Template{% endtrans %}</h3>
+      <div class="vd-info-row">
+        <span class="vd-info-label">{% trans %}Author{% endtrans %}</span>
+        <span class="vd-info-value">{{ writers.author or _("Someone") }}</span>
+      </div>
+      {% if pattern.last_written_by_id and pattern.last_written_by_id != pattern.author_id %}
+      <div class="vd-info-row">
+        <span class="vd-info-label">{% trans %}Last saved by{% endtrans %}</span>
+        <span class="vd-info-value">{{ writers.last_writer or _("Someone") }}</span>
+      </div>
+      {% endif %}
       <div class="vd-info-row">
         <span class="vd-info-label">{% trans %}Subject{% endtrans %}</span>
         <span class="vd-info-value">{{ pattern.template_subject }}</span>
@@ -260,6 +285,34 @@
       </div>
       {% endif %}
   </div>
+
+  {# Take-over confirmation #}
+  {% if can_manage_recurring %}
+  <template x-if="showTakeOverModal">
+    <div class="sp-scrim open" @click.self="closeTakeOver()" @keydown.escape.window="closeTakeOver()" x-cloak>
+      <div class="sp-modal sp-modal--xs" role="dialog" aria-modal="true" aria-labelledby="sp-rp-take-over-title">
+        <div class="sp-modal-header">
+          <h2 id="sp-rp-take-over-title">{% trans %}Take over series{% endtrans %}</h2>
+          <button type="button" class="sp-modal-close" @click="closeTakeOver()" aria-label="{{ _('Close') }}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="sp-icon-18" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="sp-modal-body">
+          <p class="sp-modal-lead">
+            {% trans %}You become the author of this series: its next issues are created as you, and the previous author is notified. Occurrences already skipped stay skipped.{% endtrans %}
+          </p>
+        </div>
+        <div class="sp-modal-footer">
+          <button type="button" class="sp-btn sp-btn-ghost" @click="closeTakeOver()">{% trans %}Cancel{% endtrans %}</button>
+          <button type="button" class="sp-btn sp-btn-primary" @click="doTakeOver()" :disabled="takingOver">
+            <span x-show="takingOver">{% trans %}Taking over...{% endtrans %}</span>
+            <span x-show="!takingOver">{% trans %}Take over{% endtrans %}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </template>
+  {% endif %}
 
 </div>
 {% endblock %}

@@ -3,7 +3,7 @@
 These mirror the sprint/version web pages: the signed-in user and the project
 come from the shared ``WebUser`` / ``ProjectForReader`` dependencies, and
 permissions are gated through ``check_permission``. Viewing requires ``view_issues``;
-managing (create / edit / skip / delete) requires ``manage_recurring_tasks``.
+managing (create / edit / skip / delete / take over) requires ``manage_recurring_tasks``.
 Only the patterns the reader may see are listed or opened (``pattern_visibility``).
 
 Server rendering provides the no-JS / SEO-friendly initial view (the pattern
@@ -35,7 +35,13 @@ from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.recurring_occurrences import SKIPPED_LIST_LIMIT
 from specivo.services.recurring_pattern_service import RecurringPatternService
-from specivo.services.recurring_skip_reasons import may_see_skip_detail, skip_reason_label, skip_views
+from specivo.services.recurring_skip_reasons import (
+    may_see_skip_detail,
+    skip_reason_label,
+    skip_views,
+    take_over_suggested,
+)
+from specivo.services.recurring_take_over import writer_names
 from specivo.services.settings_service import SettingsService
 from specivo.web.deps import ProjectForReader, WebUser, get_templates
 
@@ -283,10 +289,8 @@ async def recurring_detail(
     upcoming = all_occurrences[:_PREVIEW_COUNT]
     # The refusal behind a generator skip is shown only to those who may manage the series.
     detailed = await may_see_skip_detail(db, user, project.id)
-    skipped = [
-        {"occurrence_at": skip.occurrence_at, "reason": skip_reason_label(skip)}
-        for skip in skip_views(await _pattern_svc.skipped_occurrences(db, pattern), detailed=detailed)
-    ]
+    skip_list = skip_views(await _pattern_svc.skipped_occurrences(db, pattern), detailed=detailed)
+    skipped = [{"occurrence_at": skip.occurrence_at, "reason": skip_reason_label(skip)} for skip in skip_list]
 
     # Already-generated instances for this pattern (newest occurrence first).
     instance_stmt = (
@@ -323,6 +327,8 @@ async def recurring_detail(
             "upcoming_total": len(all_occurrences),
             "skipped_occurrences": skipped,
             "skipped_limit": SKIPPED_LIST_LIMIT,
+            "writers": await writer_names(db, user, pattern),
+            "take_over_suggested": can_manage and take_over_suggested(skip_list),
             "instances": instances,
             "can_manage_recurring": can_manage,
             "members": members,
