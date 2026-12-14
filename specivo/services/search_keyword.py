@@ -253,7 +253,14 @@ def _wiki_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str:
 
 
 def _comment_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str:
-    """Comments: chunks of source type ``journal``, visible as their issue is (and private notes to admins)."""
+    """Comments: chunks of source type ``journal``, visible as their issue is (and private notes to admins).
+
+    The search's project scope (and an API key's project limit, folded into
+    it) is judged on the issue the comment is on now (``ci.project_id``). The
+    chunk's own copy of the project only narrows the rows early, for the
+    indexes, and picks the language branch: a copy that lagged behind a move
+    could hide a comment from a search, never show one outside its scope.
+    """
     return f"""
         SELECT j.id, sc.id AS doc_id, sc.project_id AS pid, sc.search_vector AS sv, {tsq} AS query
         FROM search_chunks sc
@@ -263,6 +270,7 @@ def _comment_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str:
         WHERE sc.source_type = '{_SST_JOURNAL}' AND sc.search_vector @@ {tsq}
         {branch.project_filter("sc.project_id")}
         {q.project_filter("sc.project_id")}
+        {q.project_filter("ci.project_id")}
         {q.comment_visibility}
         ORDER BY sc.id DESC LIMIT :rank_candidates
     """  # noqa: S608

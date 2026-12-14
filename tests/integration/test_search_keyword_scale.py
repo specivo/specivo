@@ -13,7 +13,9 @@ configuration here, which neither stems nor drops stop words) and ``<P>H``
   web page; a rare word is still counted exactly.
 - Wiki search reads the current version of a page only, and history,
   restore and version reads still see every version.
-- Comment chunks carry their project and follow their issue to another project.
+- Comment chunks carry their project and follow their issue to another project;
+  a project-limited API key judges a comment by its issue's project now, even
+  if the chunk's copy lagged behind.
 - Visibility is unchanged inside a language branch: private issues and
   hidden projects stay out of results and counts.
 """
@@ -33,6 +35,8 @@ from specivo.models.journal import Journal
 from specivo.models.project import Project
 from specivo.models.search import SearchChunk, SearchSource
 from specivo.models.wiki import Wiki, WikiContent
+from specivo.services.api_key_service import ApiKeyService
+from specivo.services.issue_service import IssueService
 from specivo.services.search_reindex_service import reindex_fts
 from specivo.services.search_service import SearchService
 from specivo.services.wiki_service import WikiService
@@ -342,3 +346,50 @@ async def test_comment_chunks_carry_their_project_and_follow_a_move(db_session: 
     # The private note of the world's open issue stays out for a member.
     private, _total, counts = await _search(db_session, w, "reader", "vendor confidential", scope="comments")
     assert (private, counts["comments"]) == ([], 0)
+
+
+async def _rest_comment_ids(client: AsyncClient, w: World, who: str, query: str) -> list[int]:
+    params = {"q": query, "mode": "keyword", "scope": "comments"}
+    resp = await call(client, w, who, "GET", "/api/v1/search/", params=params)
+    assert resp.status_code == 200, resp.text
+    return [item["id"] for item in resp.json()["items"]]
+
+
+async def test_a_project_limited_key_follows_a_moved_comment(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """A key limited to the old project loses the comments of a moved issue; one for the new project finds them."""
+    w = world
+    scoped = w.user("scoped")
+    # ``scoped`` reads <P> and <P>B; its world key is limited to <P>B. A second key is limited to <P>.
+    _key, raw = await ApiKeyService().create_key(
+        db_session, scoped.id, "sks-scoped-p", scopes={"projects": [w.project.id]}, check_scope_access=False
+    )
+    w.keys["scoped_p"] = raw
+    issue = await _issue(db_session, w.other, 40, scoped, _ids(w), subject="Greenhouse heating")
+    note = Journal(
+        issue_id=issue.id, project_id=w.other.id, user_id=scoped.id, notes="The papaya beds need more heat", sequence=1
+    )
+    db_session.add(note)
+    await db_session.commit()
+    assert await _rest_comment_ids(client, w, "scoped", "papaya") == [note.id]
+    assert await _rest_comment_ids(client, w, "scoped_p", "papaya") == []
+
+    await IssueService().move(db_session, issue, w.project, w.user("admin"))
+    await db_session.commit()
+    assert await _chunk_scope(db_session, "journal", note.id) == {(w.project.id, "journal")}
+    assert await _rest_comment_ids(client, w, "scoped", "papaya") == []
+    assert await _rest_comment_ids(client, w, "scoped_p", "papaya") == [note.id]
+
+    # Even a chunk whose project copy lagged behind cannot carry the comment back into <P>B's scope.
+    await db_session.execute(
+        text(
+            "UPDATE search_chunks SET project_id = :stale WHERE source_id IN"
+            " (SELECT id FROM search_sources WHERE source_type = 'journal' AND entity_id = :note)"
+        ),
+        {"stale": w.other.id, "note": note.id},
+    )
+    await db_session.commit()
+    assert await _rest_comment_ids(client, w, "scoped", "papaya") == []
+    found, _total, _counts = await _search(db_session, w, "admin", "papaya", scope="comments", project_id=w.other.id)
+    assert found == []
