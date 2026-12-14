@@ -157,32 +157,79 @@ async def _log_model_status_async() -> None:
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
-def backfill_model_embeddings(self, model_id: int, reembed: bool = False) -> None:
+def backfill_model_embeddings(self, model_id: int, reembed: bool = False, restart: bool = False) -> None:
     """Embed the chunks that have no embedding for a model, or all chunks with *reembed*.
+
+    Dispatched by the admin API after it took the model's Redis run lock
+    under this task's id (``backfill_lock_key``). Resumes an unfinished run
+    with the same *reembed* unless *restart* (``EmbeddingService.backfill_model``);
+    its retry always resumes.
 
     Args:
         model_id: ID of the EmbeddingModel to backfill.
         reembed: Recompute embeddings that already exist too.
+        restart: Start from the first chunk instead of resuming.
     """
     from specivo.services.search_index_service import describe_error
 
     try:
-        run_async(_backfill_async(model_id, reembed))
+        run_async(_backfill_async(self.request.id, model_id, reembed, restart))
     except Exception as exc:
         # As in embed_search_sources: a database error's message quotes chunk content.
         reason = describe_error(exc)
         logger.warning("Failed to backfill model %d: %s", model_id, reason)
         logger.debug("Backfill failure for model %d", model_id, exc_info=True)
-        raise self.retry(exc=RuntimeError(reason)) from None
+        raise self.retry(args=[model_id, reembed, False], exc=RuntimeError(reason)) from None
 
 
-async def _backfill_async(model_id: int, reembed: bool = False) -> None:
-    """Async implementation of model backfill."""
+async def _backfill_async(task_id: str | None, model_id: int, reembed: bool = False, restart: bool = False) -> None:
+    """Run the backfill under the model's advisory lock, refreshing and finally releasing its Redis run lock.
+
+    A second message for the same model (a redelivery, or a run started from
+    the command line) finds the advisory lock held and does nothing.
+    """
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from specivo.core.config import get_settings
+    from specivo.core.lock_namespaces import LockNamespace
+    from specivo.core.locks import TokenLock, try_advisory_lock
+    from specivo.core.redis import get_redis
+    from specivo.services.embedding_service import backfill_lock_key
+
+    lock = TokenLock(await get_redis(), backfill_lock_key(model_id))
+    token = task_id or ""
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+    try:
+        async with try_advisory_lock(engine, int(LockNamespace.EMBEDDING_BACKFILL), model_id) as acquired:
+            if not acquired:
+                logger.info("Embedding backfill of model %d already running; nothing to do", model_id)
+                return
+            try:
+                await _backfill_locked(model_id, reembed, restart, task_id, lock, token)
+            finally:
+                await lock.release(token)
+    finally:
+        await engine.dispose()
+
+
+async def _backfill_locked(model_id: int, reembed: bool, restart: bool, task_id: str | None, lock, token: str) -> None:
+    from specivo.core.locks import LockLostError, LockUnavailableError
     from specivo.models.search import EmbeddingModel
     from specivo.search import vectors
-    from specivo.services.embedding_service import EmbeddingService
+    from specivo.services.embedding_service import EMBED_BACKFILL_LOCK_TTL, EmbeddingService
 
     embedding = EmbeddingService()
+
+    async def heartbeat(_run) -> None:
+        try:
+            held = await lock.hold(token, EMBED_BACKFILL_LOCK_TTL)
+        except LockUnavailableError:
+            logger.warning("Could not reach Redis to hold %s; carrying on", lock.key)
+            held = True
+        if not held:
+            # Every batch is committed with its cursor, so stopping here loses nothing.
+            raise LockLostError(f"The run lock {lock.key} was taken over")
 
     # The model's partitions first, committed on their own: creating them stops
     # content writes until the transaction ends, so not for the whole backfill.
@@ -193,8 +240,9 @@ async def _backfill_async(model_id: int, reembed: bool = False) -> None:
             await session.commit()
 
     async with task_session() as session:
-        count = await embedding.backfill_model(session, model_id, reembed=reembed)
-        await session.commit()
+        count = await embedding.backfill_model(
+            session, model_id, reembed=reembed, restart=restart, task_id=task_id, progress=heartbeat
+        )
         if count:
             # The parents' statistics feed the join estimates; nothing else refreshes them.
             await vectors.analyze(session)

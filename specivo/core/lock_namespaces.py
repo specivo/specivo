@@ -44,6 +44,8 @@ class LockNamespace(enum.IntEnum):
     GLOSSARY = 672_001
     #: Superseding decisions in a project (``decision_relations``).
     DECISION_SUPERSEDE = 679_001
+    #: The embedding backfill of one model (``tasks.embeddings``, the second key is the model id).
+    EMBEDDING_BACKFILL = 0x5E59
     #: A group of table partitions (``core.partitioning``, the second key is a hash of the group).
     TABLE_PARTITIONS = 0x5350_0001
     #: A vector partition (``core.vector_partitions``, the second key is a hash of table and model).
