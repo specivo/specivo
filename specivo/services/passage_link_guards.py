@@ -61,6 +61,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from specivo.conversations import api as conversations
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting
 from specivo.models.passage_link import PassageLink
@@ -255,11 +256,11 @@ async def _live_projects(session: AsyncSession, items: list[tuple[str, int]]) ->
     out: dict[tuple[str, int], int] = {}
     issue_ids = [target_id for kind, target_id in items if kind == ISSUE]
     if issue_ids:
-        rows = await session.execute(_live_issues(Issue.id, Issue.project_id).where(Issue.id.in_(issue_ids)))
+        rows = await session.execute(_live_issues(Issue.id, Issue.project_id).where(id_in(Issue.id, issue_ids)))
         out.update({(ISSUE, int(iid)): int(pid) for iid, pid in rows.all()})
     page_ids = [target_id for kind, target_id in items if kind == WIKI_PAGE]
     if page_ids:
-        rows = await session.execute(_live_pages(WikiPage.id, Wiki.project_id).where(WikiPage.id.in_(page_ids)))
+        rows = await session.execute(_live_pages(WikiPage.id, Wiki.project_id).where(id_in(WikiPage.id, page_ids)))
         out.update({(WIKI_PAGE, int(pid_)): int(project) for pid_, project in rows.all()})
     return out
 

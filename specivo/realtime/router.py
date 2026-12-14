@@ -64,6 +64,7 @@ from starlette.websockets import WebSocketState
 
 from specivo.core.client_ip import get_client_ip, rate_limit_subject
 from specivo.core.config import get_settings
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.realtime.broker import Broker
 from specivo.realtime.envelope import (
@@ -222,7 +223,9 @@ class RealtimeRuntime:
         now = utcnow()
         async with self.open_session() as session:
             active = set(
-                (await session.execute(select(User.id).where(User.id.in_(user_ids), User.status == "active"))).scalars()
+                (
+                    await session.execute(select(User.id).where(id_in(User.id, user_ids), User.status == "active"))
+                ).scalars()
             )
             live: set[str] = set()
             if uuids:

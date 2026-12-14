@@ -60,6 +60,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.journal import SCHEDULE_DETAIL, Journal, JournalDetail
 from specivo.models.lookups import IssueStatus, StatusCategory
@@ -305,7 +306,7 @@ async def _fetch(session: AsyncSession, loaded: Loaded, ids: Iterable[int]) -> N
     stmt = (
         select(Issue, IssueStatus.category)
         .join(IssueStatus, IssueStatus.id == Issue.status_id)
-        .where(Issue.id.in_(wanted))
+        .where(id_in(Issue.id, wanted))
         .execution_options(populate_existing=True)
     )
     for issue, category in (await session.execute(stmt)).all():
@@ -322,7 +323,7 @@ async def _expand(session: AsyncSession, loaded: Loaded, batch: set[int]) -> set
         select(IssueRelation)
         .where(
             IssueRelation.relation_type == PRECEDES,
-            or_(IssueRelation.issue_from_id.in_(batch), IssueRelation.issue_to_id.in_(batch)),
+            or_(id_in(IssueRelation.issue_from_id, batch), id_in(IssueRelation.issue_to_id, batch)),
         )
         .execution_options(populate_existing=True)
     )
@@ -334,7 +335,7 @@ async def _expand(session: AsyncSession, loaded: Loaded, batch: set[int]) -> set
             successors.add(relation.issue_to_id)
         if relation.issue_to_id in batch:
             predecessors.add(relation.issue_from_id)
-    children = set((await session.execute(select(Issue.id).where(Issue.parent_id.in_(batch)))).scalars())
+    children = set((await session.execute(select(Issue.id).where(id_in(Issue.parent_id, batch)))).scalars())
     parents = {loaded.issues[i].parent_id for i in batch if i in loaded.issues} - {None}
     await _fetch(session, loaded, predecessors)  # constraints only: not expanded unless reached otherwise
     return successors | children | {p for p in parents if p is not None}
@@ -363,7 +364,7 @@ async def _lock(session: AsyncSession, ids: Iterable[int], *, wait: bool) -> Non
     wanted = sorted(set(ids))
     if not wanted:
         return
-    stmt = select(Issue.id).where(Issue.id.in_(wanted)).order_by(Issue.id)
+    stmt = select(Issue.id).where(id_in(Issue.id, wanted)).order_by(Issue.id)
     if wait:
         await session.execute(stmt.with_for_update())
         return
@@ -483,7 +484,7 @@ class SchedulingService:
         rows = await session.execute(
             select(IssueRelation).where(
                 IssueRelation.relation_type == PRECEDES,
-                or_(IssueRelation.issue_from_id.in_(ids), IssueRelation.issue_to_id.in_(ids)),
+                or_(id_in(IssueRelation.issue_from_id, ids), id_in(IssueRelation.issue_to_id, ids)),
             )
         )
         for relation in rows.scalars():

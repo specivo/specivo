@@ -54,10 +54,10 @@ async def readable_wiki_projects(session: AsyncSession, reader: User, project_id
     from specivo.services.permission_service import Permission, projects_granting, user_memberships
 
     if acts_as_admin(reader):
-        candidates = select(Project).where(Project.id.in_(project_ids))
+        candidates = select(Project).where(id_in(Project.id, project_ids))
     else:
         member_ids = set(await user_memberships(session, reader))
-        candidates = select(Project).where(or_(Project.id.in_(member_ids), Project.is_public.is_(True)))
+        candidates = select(Project).where(or_(id_in(Project.id, member_ids), Project.is_public.is_(True)))
     projects = list((await session.execute(candidates)).scalars())
     return await projects_granting(session, reader, projects, Permission.VIEW_WIKI, module=True) & project_ids
 

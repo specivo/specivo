@@ -76,6 +76,7 @@ from specivo.core.ai_subscriptions import month_last, months_between, prorated_f
 from specivo.core.exceptions import PermissionDeniedError
 from specivo.core.exchange import Converted, RatePolicy
 from specivo.core.money import Money
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.ai_subscription import AiSubscription
 from specivo.models.ai_usage_entry import AiUsageEntry
@@ -462,7 +463,7 @@ async def _convert_rows(
 async def _project_keys(session: AsyncSession, project_ids: list[int]) -> dict[int, str]:
     if not project_ids:
         return {}
-    stmt = select(Project.id, Project.key).where(Project.id.in_(project_ids))
+    stmt = select(Project.id, Project.key).where(id_in(Project.id, project_ids))
     return {pid: key for pid, key in (await session.execute(stmt)).all()}
 
 

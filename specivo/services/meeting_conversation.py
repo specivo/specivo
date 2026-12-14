@@ -48,6 +48,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import api as conversations
 from specivo.core.constants import TRANSCRIPT_MAX_MEETING_PASSAGES
+from specivo.core.sql_ids import id_in
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS, VISIBILITY_PROJECT, Meeting, MeetingParticipant
 from specivo.models.meeting_series import MeetingSeries
 from specivo.models.passage_link import PassageLink
@@ -146,7 +147,9 @@ async def delete_project_transcripts(session: AsyncSession, project_id: int) -> 
     ids = await conversations.lock_project(session, project_id)
     if ids:
         await session.execute(
-            delete(PassageLink).where(PassageLink.conversation_id.in_(ids)).execution_options(synchronize_session=False)
+            delete(PassageLink)
+            .where(id_in(PassageLink.conversation_id, ids))
+            .execution_options(synchronize_session=False)
         )
     await conversations.purge_project(session, project_id)
 

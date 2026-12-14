@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
+from specivo.core.sql_ids import id_in
 from specivo.models.attachment import Attachment
 from specivo.models.project import Project
 from specivo.services import decision_detail
@@ -240,7 +241,7 @@ async def issue_attachments_partial(
     if comment_files:
         ids = [a.id for files in comment_files.values() for a in files]
         loaded = await db.execute(
-            select(Attachment).where(Attachment.id.in_(ids)).options(selectinload(Attachment.author))
+            select(Attachment).where(id_in(Attachment.id, ids)).options(selectinload(Attachment.author))
         )
         attachments = [*attachments, *loaded.scalars().all()]
         attachments.sort(key=lambda a: (a.created_at, a.id), reverse=True)

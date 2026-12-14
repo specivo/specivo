@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, select, update
 
+from specivo.core.sql_ids import id_in
 from specivo.models.concept import ConceptMention
 from specivo.models.provenance import ORIGIN_RULE
 
@@ -41,7 +42,9 @@ async def move_mentions(session: AsyncSession, source: EntityConcept, target: En
         if keep.concept_id == source.id:
             moved.append(keep.id)
     if losers:
-        await session.execute(delete(ConceptMention).where(ConceptMention.id.in_(losers)))
+        await session.execute(delete(ConceptMention).where(id_in(ConceptMention.id, losers)))
     if moved:
-        await session.execute(update(ConceptMention).where(ConceptMention.id.in_(moved)).values(concept_id=target.id))
+        await session.execute(
+            update(ConceptMention).where(id_in(ConceptMention.id, moved)).values(concept_id=target.id)
+        )
     return len(moved)

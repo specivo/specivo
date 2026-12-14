@@ -30,6 +30,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.sql_ids import id_in
 from specivo.importers.core.id_map import ImportIdMap
 from specivo.importers.core.links_file import (
     LinksFileError,
@@ -333,7 +334,7 @@ async def _refresh_derived(session: AsyncSession, linked: list[tuple[str, int]])
                 await session.execute(
                     select(WikiPage.id, WikiPage.wiki_id)
                     .join(WikiContent, WikiContent.page_id == WikiPage.id)
-                    .where(WikiContent.id.in_(contents))
+                    .where(id_in(WikiContent.id, contents))
                     .distinct()
                 )
             ).all()

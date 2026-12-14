@@ -68,6 +68,7 @@ from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import recipient_timezone
+from specivo.core.sql_ids import id_in
 from specivo.core.time_window import SINCE, UNTIL, TimeWindow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
@@ -548,7 +549,7 @@ async def _visible_parents(session: AsyncSession, reader: User, rows: Sequence[_
     if not wanted:
         return {}
     stmt = select(Issue.id, Issue.project_key, Issue.sequence_number, Issue.subject).where(
-        Issue.id.in_(wanted), await readable_issues_clause(session, reader)
+        id_in(Issue.id, wanted), await readable_issues_clause(session, reader)
     )
     seen = {
         row.id: Named(issue_ref(row.project_key, row.sequence_number), row.subject)
@@ -597,7 +598,7 @@ async def _editable(session: AsyncSession, reader: User, project_id: int, rows: 
     if person is None or person.is_anonymous:  # the preview takes an anonymous person as inactive
         return set()
     clause = await IssueService().visible_issues_clause(session, person)
-    stmt = select(Issue.id).where(Issue.id.in_(ids), *([clause] if clause is not None else []))
+    stmt = select(Issue.id).where(id_in(Issue.id, ids), *([clause] if clause is not None else []))
     return set((await session.execute(stmt)).scalars())
 
 
@@ -657,8 +658,8 @@ async def _dependencies(session: AsyncSession, rows: Sequence[_Read]) -> list[De
         select(IssueRelation.issue_from_id, IssueRelation.issue_to_id, IssueRelation.delay)
         .where(
             IssueRelation.relation_type == PRECEDES,
-            IssueRelation.issue_from_id.in_(ids),
-            IssueRelation.issue_to_id.in_(ids),
+            id_in(IssueRelation.issue_from_id, ids),
+            id_in(IssueRelation.issue_to_id, ids),
         )
         .order_by(IssueRelation.id)
     )

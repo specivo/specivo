@@ -47,6 +47,7 @@ from sqlalchemy import and_, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from specivo.core.sql_ids import id_in
 from specivo.models.concept import SOURCE_PASSAGE, ConceptMention, ConceptTerm, EntityConcept
 from specivo.models.issue import Issue
 from specivo.models.provenance import ORIGIN_RULE
@@ -155,7 +156,7 @@ async def source_texts(session: AsyncSession, project_id: int, items: Iterable[I
     if issue_ids:
         rows = await session.execute(
             select(Issue.id, Issue.subject, Issue.description).where(
-                Issue.id.in_(issue_ids), Issue.project_id == project_id
+                id_in(Issue.id, issue_ids), Issue.project_id == project_id
             )
         )
         for issue_id, subject, description in rows:
@@ -163,7 +164,7 @@ async def source_texts(session: AsyncSession, project_id: int, items: Iterable[I
     if page_ids:
         latest = (
             select(WikiContent.page_id, func.max(WikiContent.version).label("version"))
-            .where(WikiContent.page_id.in_(page_ids))
+            .where(id_in(WikiContent.page_id, page_ids))
             .group_by(WikiContent.page_id)
             .subquery()
         )
@@ -172,7 +173,7 @@ async def source_texts(session: AsyncSession, project_id: int, items: Iterable[I
             .join(Wiki, Wiki.id == WikiPage.wiki_id)
             .outerjoin(latest, latest.c.page_id == WikiPage.id)
             .outerjoin(WikiContent, and_(WikiContent.page_id == WikiPage.id, WikiContent.version == latest.c.version))
-            .where(WikiPage.id.in_(page_ids), Wiki.project_id == project_id, WikiPage.deleted_at.is_(None))
+            .where(id_in(WikiPage.id, page_ids), Wiki.project_id == project_id, WikiPage.deleted_at.is_(None))
         )
         for page_id, title, text in rows:
             out[("wiki_page", page_id)] = page_text(title, text)
@@ -425,14 +426,14 @@ async def _projects_of(session: AsyncSession, items: Sequence[Item]) -> dict[int
     page_ids = [i for t, i in items if t == "wiki_page"]
     if issue_ids:
         for issue_id, project_id in await session.execute(
-            select(Issue.id, Issue.project_id).where(Issue.id.in_(issue_ids))
+            select(Issue.id, Issue.project_id).where(id_in(Issue.id, issue_ids))
         ):
             out.setdefault(project_id, []).append(("issue", issue_id))
     if page_ids:
         for page_id, project_id in await session.execute(
             select(WikiPage.id, Wiki.project_id)
             .join(Wiki, Wiki.id == WikiPage.wiki_id)
-            .where(WikiPage.id.in_(page_ids), WikiPage.deleted_at.is_(None))
+            .where(id_in(WikiPage.id, page_ids), WikiPage.deleted_at.is_(None))
         ):
             out.setdefault(project_id, []).append(("wiki_page", page_id))
     return out

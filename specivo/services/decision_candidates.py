@@ -26,6 +26,7 @@ from urllib.parse import urlencode
 
 from sqlalchemy import func, select
 
+from specivo.core.sql_ids import id_in
 from specivo.models.decision import Decision, DecisionLink
 from specivo.models.entity_link import KIND_TYPED_LINK, EntityLink
 from specivo.models.journal import Journal
@@ -95,7 +96,7 @@ async def _recorded_pairs(session: AsyncSession, project: Project) -> set[tuple[
     pairs: set[tuple[NodeKey, NodeKey]] = set()
     for decision_id, issue_id, page_id in await session.execute(
         select(DecisionLink.decision_id, DecisionLink.target_issue_id, DecisionLink.target_wiki_page_id).where(
-            DecisionLink.decision_id.in_(sources)
+            id_in(DecisionLink.decision_id, sources)
         )
     ):
         target = _node(issue_id, page_id)

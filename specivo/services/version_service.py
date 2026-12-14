@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError
 from specivo.core.natural_sort import natural_sort_key
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
 from specivo.models.project import Project
@@ -328,7 +329,7 @@ class VersionService:
                 func.sum(case((IssueStatus.category.in_(["done", "closed"]), 1), else_=0)).label("closed_count"),
             )
             .join(IssueStatus, IssueStatus.id == Issue.status_id)
-            .where(Issue.fixed_version_id.in_(version_ids))
+            .where(id_in(Issue.fixed_version_id, version_ids))
             .group_by(Issue.fixed_version_id)
         )
         count_rows = (await session.execute(counts_stmt)).all()
@@ -415,7 +416,7 @@ class VersionService:
                 func.sum(case((IssueStatus.category.in_(["done", "closed"]), 1), else_=0)).label("closed_count"),
             )
             .join(IssueStatus, IssueStatus.id == Issue.status_id)
-            .where(Issue.fixed_version_id.in_(version_ids))
+            .where(id_in(Issue.fixed_version_id, version_ids))
             .group_by(Issue.fixed_version_id)
         )
         visibility = await IssueService().visible_issues_clause(session, reader)

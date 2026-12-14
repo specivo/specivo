@@ -18,6 +18,7 @@ from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION
 from specivo.core.i18n import format_date, get_locale, ngettext
 from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
@@ -353,7 +354,7 @@ async def _active_versions(db: AsyncSession, scope: dash.DashboardScope, today: 
         )
         .join(Project, Project.id == Version.project_id)
         .outerjoin(Issue, and_(Issue.fixed_version_id == Version.id, _visible(scope.issue_visibility)))
-        .where(Version.project_id.in_(scope.project_ids))
+        .where(id_in(Version.project_id, scope.project_ids))
         .group_by(Version.id, Project.key)
         .order_by((Version.status == "open").desc(), Version.effective_date.asc().nullslast())
         .limit(4)
@@ -395,7 +396,7 @@ async def _active_sprints(db: AsyncSession, scope: dash.DashboardScope, today: d
         )
         .join(Project, Project.id == Sprint.project_id)
         .outerjoin(Issue, and_(Issue.sprint_id == Sprint.id, _visible(scope.issue_visibility)))
-        .where(Sprint.project_id.in_(scope.project_ids), Sprint.status == "active")
+        .where(id_in(Sprint.project_id, scope.project_ids), Sprint.status == "active")
         .group_by(Sprint.id, Project.key, Project.name)
         .order_by(Sprint.start_date.asc().nullslast())
         .limit(5)
@@ -451,7 +452,7 @@ async def _recent_wiki(db: AsyncSession, scope: dash.DashboardScope) -> list[dic
         .join(Project, Wiki.project_id == Project.id)
         .outerjoin(WikiContent, (WikiContent.page_id == WikiPage.id) & (WikiContent.version == latest_version))
         .outerjoin(User, WikiContent.author_id == User.id)
-        .where(WikiPage.deleted_at.is_(None), Wiki.project_id.in_(scope.wiki_project_ids))
+        .where(WikiPage.deleted_at.is_(None), id_in(Wiki.project_id, scope.wiki_project_ids))
         .order_by(WikiPage.updated_at.desc())
         .limit(3)
     )

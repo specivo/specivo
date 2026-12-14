@@ -21,6 +21,7 @@ from sqlalchemy.orm import aliased
 from specivo.conversations.models.excerpt import Excerpt, ExcerptPart
 from specivo.conversations.models.passage import Passage
 from specivo.conversations.services.transcript_text import BadSplitPointError, safe_split_point
+from specivo.core.sql_ids import id_in
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,7 +112,7 @@ async def by_ids(session: AsyncSession, ids: Iterable[int]) -> dict[int, Excerpt
     excerpts = list(
         (
             await session.execute(
-                select(Excerpt).where(Excerpt.id.in_(wanted)).execution_options(populate_existing=True)
+                select(Excerpt).where(id_in(Excerpt.id, wanted)).execution_options(populate_existing=True)
             )
         ).scalars()
     )
@@ -120,7 +121,7 @@ async def by_ids(session: AsyncSession, ids: Iterable[int]) -> dict[int, Excerpt
     parts: dict[int, list[PartRef]] = {e.id: [] for e in excerpts}
     rows = await session.execute(
         select(ExcerptPart)
-        .where(ExcerptPart.excerpt_id.in_(list(parts)))
+        .where(id_in(ExcerptPart.excerpt_id, list(parts)))
         .order_by(ExcerptPart.excerpt_id, ExcerptPart.position)
         .execution_options(populate_existing=True)
     )
@@ -247,7 +248,7 @@ async def part_positions(session: AsyncSession, ids: Iterable[int]) -> dict[int,
         select(ExcerptPart.excerpt_id, start.position, end.position)
         .join(start, and_(start.id == ExcerptPart.passage_id, start.conversation_id == ExcerptPart.conversation_id))
         .outerjoin(end, and_(end.id == ExcerptPart.end_passage_id, end.conversation_id == ExcerptPart.conversation_id))
-        .where(ExcerptPart.excerpt_id.in_(wanted))
+        .where(id_in(ExcerptPart.excerpt_id, wanted))
         .order_by(ExcerptPart.excerpt_id, ExcerptPart.position)
     )
     out: dict[int, list[tuple[int, int]]] = {}
@@ -380,6 +381,6 @@ def _quote_rows(ids: list[int], kind: str, max_chars: int) -> Any:
                 rng.position <= func.least(func.coalesce(end.position, start.position), start.position + max_chars - 1),
             ),
         )
-        .where(part.excerpt_id.in_(ids))
+        .where(id_in(part.excerpt_id, ids))
         .order_by(part.excerpt_id, part.position, rng.position)
     )

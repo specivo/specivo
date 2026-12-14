@@ -93,6 +93,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.core.sql_ids import id_in, id_not_in
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import PROJECT_STATUS_ACTIVE, EnabledModule, Project
 from specivo.models.role import (
@@ -501,14 +502,14 @@ class EntryVisibilityProjects:
         """
         visible: list[ColumnElement[bool]] = []
         if self.everything:
-            visible.append(project_column.in_(self.everything))
+            visible.append(id_in(project_column, self.everything))
         if own is not None and self.own_only:
-            visible.append(and_(project_column.in_(self.own_only), own))
+            visible.append(and_(id_in(project_column, self.own_only), own))
         public_all = self.public_visibility == TIME_ENTRIES_VISIBILITY_ALL
         if self.public_visibility is not None and (public_all or own is not None):
             public = select(Project.id).where(Project.is_public.is_(True))
             if self.member_projects:
-                public = public.where(Project.id.not_in(self.member_projects))
+                public = public.where(id_not_in(Project.id, self.member_projects))
             public_clause: ColumnElement[bool] = project_column.in_(public)
             if not public_all and own is not None:
                 public_clause = and_(public_clause, own)

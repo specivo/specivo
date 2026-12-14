@@ -48,6 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.config import get_settings
 from specivo.core.constants import SEMANTIC_MAX_INDEX_CANDIDATES
 from specivo.core.postgres_support import MIN_PGVECTOR_VERSION, parse_version
+from specivo.core.sql_ids import id_in
 from specivo.core.vector_partitions import (
     ModelVectorTable,
     VectorStorageBusyError,
@@ -259,7 +260,7 @@ async def delete_for_chunks(session: AsyncSession, chunk_ids: Iterable[int], mod
     ids = sorted(set(chunk_ids))
     if not ids:
         return 0
-    stmt = delete(ChunkEmbedding).where(ChunkEmbedding.chunk_id.in_(ids))
+    stmt = delete(ChunkEmbedding).where(id_in(ChunkEmbedding.chunk_id, ids))
     if model_id is not None:
         stmt = stmt.where(ChunkEmbedding.model_id == model_id)
     result = await session.execute(stmt.execution_options(synchronize_session=False))
@@ -350,7 +351,7 @@ def rescope_entity_vectors(conn: Connection, source_ids: Sequence[int], project_
     if source_ids:
         conn.execute(
             update(EntityVector)
-            .where(EntityVector.search_source_id.in_(list(source_ids)), EntityVector.project_id != project_id)
+            .where(id_in(EntityVector.search_source_id, list(source_ids)), EntityVector.project_id != project_id)
             .values(project_id=project_id)
         )
 

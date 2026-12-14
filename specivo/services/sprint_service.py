@@ -16,6 +16,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError
 from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.sprint import Sprint
@@ -481,7 +482,7 @@ class SprintService:
             wanted = {i for s in tracked for i in s.velocity_snapshot["issue_ids"]}  # type: ignore[index]
             visible = set()
             if wanted:
-                stmt = select(Issue.id).where(Issue.id.in_(sorted(wanted)))
+                stmt = select(Issue.id).where(id_in(Issue.id, sorted(wanted)))
                 if visibility is not None:
                     stmt = stmt.where(visibility)
                 visible = set((await session.execute(stmt)).scalars().all())

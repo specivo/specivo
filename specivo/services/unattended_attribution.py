@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import Select, exists, select
 
 from specivo.core.exceptions import AppError
+from specivo.core.sql_ids import id_in
 from specivo.models.agent_session import AgentSession
 from specivo.models.agent_work_session import AgentSessionMark
 from specivo.models.ai_usage_entry import MANUAL_ATTRIBUTION, AiUsageEntry
@@ -105,7 +106,7 @@ async def session_windows(session: AsyncSession, user_id: int, external_id: str)
             (
                 await session.execute(
                     select(AgentSession).where(
-                        AgentSession.user_id == user_id, AgentSession.parent_session_id.in_(frontier)
+                        AgentSession.user_id == user_id, id_in(AgentSession.parent_session_id, frontier)
                     )
                 )
             )
@@ -133,7 +134,7 @@ async def created_issue_of(
     ids = [row.id for row in windows]
     since = min(row.started_at for row in windows) - _AUDIT_SLACK
     in_session = (
-        SecurityAuditLog.agent_session_id.in_(ids),
+        id_in(SecurityAuditLog.agent_session_id, ids),
         SecurityAuditLog.user_id == user_id,
         SecurityAuditLog.created_at >= since,
     )
@@ -149,7 +150,7 @@ async def created_issue_of(
         )
         if not by_cron:
             return None
-    if await session.scalar(select(exists().where(AgentSessionMark.agent_session_id.in_(ids)))):
+    if await session.scalar(select(exists().where(id_in(AgentSessionMark.agent_session_id, ids)))):
         return None
     refs = (
         (

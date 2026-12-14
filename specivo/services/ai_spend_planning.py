@@ -39,6 +39,7 @@ from sqlalchemy import and_, any_, case, func, inspect, or_, select, text, union
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.util import ClauseAdapter
 
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.sprint import Sprint
@@ -284,7 +285,7 @@ async def planning_labels(session: AsyncSession, dim: str, ids: set[Any], projec
     stmt = (
         select(target.id, target.name, target.project_id, Project.key)
         .join(Project, Project.id == target.project_id)
-        .where(target.id.in_(sorted(ids)))
+        .where(id_in(target.id, sorted(ids)))
     )
     return {
         row_id: planning_label(name, owner_id, key, project)

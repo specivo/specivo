@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction
 from sqlalchemy.sql.expression import Alias
 
+from specivo.core.sql_ids import id_in
 from specivo.models.project import EnabledModule, Project
 
 _CACHE_KEY = "specivo.enabled_module_cache"
@@ -54,7 +55,7 @@ def _pending_module_change(session: AsyncSession | Session) -> bool:
 
 async def _read(session: AsyncSession, ids: set[int], module: str) -> set[int]:
     rows = await session.execute(
-        select(EnabledModule.project_id).where(EnabledModule.project_id.in_(ids), EnabledModule.name == module)
+        select(EnabledModule.project_id).where(id_in(EnabledModule.project_id, ids), EnabledModule.name == module)
     )
     return set(rows.scalars())
 

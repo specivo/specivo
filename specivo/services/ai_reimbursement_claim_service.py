@@ -65,6 +65,7 @@ from specivo.core.i18n import format_date, recipient_locale
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import gettext_lazy as _l
 from specivo.core.money import Money
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_reimbursement_claim import (
@@ -744,7 +745,7 @@ class AiReimbursementClaimService:
         rows = {int(r.key["entry"]): r for r in report.rows if r.key.get("entry") is not None and not r.seat_only}
         if not rows or not report.reimbursable_shown:
             raise _invalid("Nothing to reimburse in this month", "month", code="ai_reimbursement_claim_empty")
-        loaded = await session.execute(select(AiUsageEntry).where(AiUsageEntry.id.in_(list(rows))))
+        loaded = await session.execute(select(AiUsageEntry).where(id_in(AiUsageEntry.id, list(rows))))
         live = sorted(loaded.scalars().all(), key=lambda e: (e.usage_date, e.id))
         factors = await reimburse_factors(session, ((e.payer, e.billing_account_id, e.project_id) for e in live))
         out: list[AiReimbursementClaimEntry] = []
