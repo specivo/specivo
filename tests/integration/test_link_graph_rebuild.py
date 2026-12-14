@@ -176,7 +176,8 @@ class TestTask:
         with pytest.raises(RuntimeError):
             await _full_rebuild_async("task-bad", 987002, None, report)
         assert await lock.holder() is None
-        assert stored[-1]["status"] == "failed" and "parser exploded" in stored[-1]["error"]
+        # Only the error's name is stored: a message can quote row content.
+        assert stored[-1]["status"] == "failed" and stored[-1]["error"] == "RuntimeError"
 
     async def test_a_run_whose_lock_is_taken_over_stops(self, fake_work, monkeypatch):
         _calls, stored = fake_work

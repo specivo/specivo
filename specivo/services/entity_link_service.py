@@ -130,6 +130,7 @@ from specivo.services.entity_link_types import (
 from specivo.services.link_provenance import fill as fill_provenance
 from specivo.services.markdown_service import FoundLink, extract_links
 from specivo.services.project_keys import resolve_project_keys
+from specivo.services.search_index_service import describe_error
 
 if TYPE_CHECKING:
     from specivo.services.entity_link_time import EdgeClock
@@ -331,7 +332,7 @@ class EntityLinkService:
     async def rebuild_sources(
         self, session: AsyncSession, keys: Iterable[SourceKey], *, commit_each: bool = False
     ) -> list[tuple[SourceKey, str]]:
-        """Rebuild several sources; return the ones that failed with the reason.
+        """Rebuild several sources; return the ones that failed with the reason (``describe_error``).
 
         Each source is rebuilt in a savepoint, so one that fails leaves the
         others alone. With ``commit_each`` every source is also committed on
@@ -349,11 +350,11 @@ class EntityLinkService:
             savepoint = await session.begin_nested()
             try:
                 await self.rebuild_source(session, source_type, source_id)
-            except Exception as exc:  # one bad text must not stop the others  # noqa: BLE001
+            except Exception as exc:  # one bad text must not stop the others
                 if savepoint.is_active:
                     await savepoint.rollback()
-                logger.warning("Could not rebuild links of %s %d: %s", source_type, source_id, exc)
-                failures.append(((source_type, source_id), str(exc)))
+                logger.warning("Could not rebuild links of %s %d", source_type, source_id, exc_info=exc)
+                failures.append(((source_type, source_id), describe_error(exc)))
             else:
                 await savepoint.commit()
             if commit_each:

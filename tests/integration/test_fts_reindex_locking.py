@@ -206,7 +206,7 @@ class TestTask:
         with pytest.raises(RuntimeError):
             await _locked_reindex("fts-bad", 987102, lambda counts: None)
         assert await lock.holder() is None
-        assert stored == [{"status": "failed", "error": "tokenizer exploded"}]
+        assert stored == [{"status": "failed", "error": "RuntimeError"}]
 
     @pytest.mark.parametrize(
         ("held", "shared", "project_id"),

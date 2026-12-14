@@ -26,6 +26,8 @@ from specivo.models.user import User
 from specivo.services import agent_read_guard, agent_write_guard, maintenance_jobs
 from specivo.services.link_graph_admin_service import (
     LINK_REBUILD_LOCK_TTL,
+    for_viewer,
+    job_for_viewer,
     last_result,
     project_stats,
     rebuild_lock_key,
@@ -56,8 +58,8 @@ def _task_state(task_id: str) -> tuple[str, dict | None]:
     return result.state, info if isinstance(info, dict) and result.state == "PROGRESS" else None
 
 
-async def _status_payload(db: AsyncSession, project_id: int | None) -> dict[str, Any]:
-    """The run in progress (from the Redis run lock and the task's meta) and the last result."""
+async def _status_payload(db: AsyncSession, project_id: int | None, user: User) -> dict[str, Any]:
+    """The run in progress (from the Redis run lock and the task's meta) and the last result, as *user* may see them."""
     task_id: str | None = None
     lock_error = False
     try:
@@ -73,9 +75,12 @@ async def _status_payload(db: AsyncSession, project_id: int | None) -> dict[str,
         "running": bool(task_id) and state not in FINISHED_TASK_STATES,
         "progress": progress,
         "lock_unavailable": lock_error,
-        "last_result": await last_result(db, project_id),
-        "job": await maintenance_jobs.describe(
-            db, maintenance_jobs.JOB_LINK_REBUILD, maintenance_jobs.project_scope(project_id)
+        "last_result": for_viewer(await last_result(db, project_id), user),
+        "job": job_for_viewer(
+            await maintenance_jobs.describe(
+                db, maintenance_jobs.JOB_LINK_REBUILD, maintenance_jobs.project_scope(project_id)
+            ),
+            user,
         ),
     }
 
@@ -100,7 +105,7 @@ async def _dispatch(
             code="link_rebuild_running",
             message="A link graph rebuild is already running.",
             status_code=status.HTTP_409_CONFLICT,
-            details=await _status_payload(db, project_id),
+            details=await _status_payload(db, project_id, user),
         )
     try:
         rebuild_link_graph_task.apply_async(
@@ -154,7 +159,7 @@ async def rebuild_project_links_status(
 ) -> dict:
     """Whether a rebuild runs (with ``progress``: processed / total sources), its last result, and the stats."""
     project = await _require_project_manage(project_key, current_user, db)
-    payload = await _status_payload(db, project.id)
+    payload = await _status_payload(db, project.id, current_user)
     payload["stats"] = await project_stats(db, current_user, project.id)
     return payload
 
@@ -193,6 +198,6 @@ async def rebuild_instance_links_status(
     db: AsyncSession = DB_SESSION,
 ) -> dict:
     await require_global_admin(db, current_user, "Administrator access required")
-    payload = await _status_payload(db, None)
+    payload = await _status_payload(db, None, current_user)
     payload["stats"] = await project_stats(db, current_user, None)
     return payload

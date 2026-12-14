@@ -57,6 +57,7 @@ from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services import maintenance_jobs as jobs
+from specivo.services.api_key_scope import is_global_admin
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +198,7 @@ async def run_full_rebuild(
             await _rebuild_in_batches(factory, run, project_id, progress, force=force)
     except Exception as exc:
         async with factory() as session:
-            await jobs.fail(session, run, str(exc))
+            await jobs.fail(session, run, exc)
             await session.commit()
         raise
 
@@ -221,6 +222,7 @@ async def run_full_rebuild(
             "edges": stats["total"],
             "unresolved": stats["unresolved"],
         }
+        logger.info("Link graph rebuild of project %s: %s", project_id, summary)
         await store_last_result(session, project_id, summary)
         # Every source was read (failures are in the summary), so the project
         # counts as indexed and the backfill task leaves it alone.
@@ -391,6 +393,26 @@ async def store_last_result(session: AsyncSession, project_id: int | None, summa
     from specivo.services.settings_service import SettingsService
 
     await SettingsService().set_many(session, {last_result_key(project_id): json.dumps(summary)})
+
+
+#: Figures of a run that depend on where its sources' links point, into projects
+#: the viewer may not see (a target that changed makes a source rebuild, not skip):
+#: shown to global admins only, and logged.
+_ADMIN_ONLY_FIGURES = frozenset({"rebuilt", "skipped", "errors"})
+
+
+def for_viewer(result: dict[str, Any] | None, user: User) -> dict[str, Any] | None:
+    """A run's result or stats as *user* may see them: without the admin-only figures for others."""
+    if result is None or is_global_admin(user):
+        return result
+    return {key: value for key, value in result.items() if key not in _ADMIN_ONLY_FIGURES}
+
+
+def job_for_viewer(job: dict[str, Any] | None, user: User) -> dict[str, Any] | None:
+    """A serialized link rebuild job (``maintenance_jobs.serialize``) as *user* may see it."""
+    if job is None or is_global_admin(user):
+        return job
+    return {**job, "stats": for_viewer(job.get("stats") or {}, user)}
 
 
 async def last_result(session: AsyncSession, project_id: int | None) -> dict[str, Any] | None:
@@ -643,7 +665,7 @@ async def project_stats(session: AsyncSession, user: User, project_id: int | Non
         **edges,
         "structured": await structured_counts(session, project_id),
         "top_unresolved": await top_unresolved(session, user, project_id, targets),
-        "last_rebuild": await last_result(session, project_id),
+        "last_rebuild": for_viewer(await last_result(session, project_id), user),
         "links_rebuilt_at": await _rebuilt_at(session, project_id),
     }
 

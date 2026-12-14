@@ -30,6 +30,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.maintenance_job import JOB_DONE, JOB_FAILED, JOB_RUNNING, MaintenanceJob
+from specivo.services.search_index_service import describe_error
 
 logger = logging.getLogger(__name__)
 
@@ -184,12 +185,16 @@ async def finish(session: AsyncSession, run: JobRun) -> None:
     await _set_state(session, run, JOB_DONE, None)
 
 
-async def fail(session: AsyncSession, run: JobRun, error: str) -> None:
-    """Mark the run failed with *error*; its cursor stays, so the next run resumes. The caller commits.
+async def fail(session: AsyncSession, run: JobRun, exc: BaseException) -> None:
+    """Mark the run failed by *exc*; its cursor stays, so the next run resumes. The caller commits.
 
-    Leaves the row alone when another run owns it now.
+    Only the error's name is stored (``describe_error``): admins see the row,
+    and a database error's message quotes the statement's parameters. The full
+    exception goes to the server log. Leaves the row alone when another run
+    owns it now.
     """
-    await _set_state(session, run, JOB_FAILED, error[:_ERROR_MAX] or "failed")
+    logger.error("Maintenance job %s (%s) failed", run.job, run.scope, exc_info=exc)
+    await _set_state(session, run, JOB_FAILED, describe_error(exc)[:_ERROR_MAX] or "failed")
 
 
 def _owned_by(run: JobRun) -> Any:

@@ -123,12 +123,14 @@ async def _locked_reindex(
     from specivo.core.config import get_settings
     from specivo.core.locks import LockLostError, TokenLock, try_advisory_locks
     from specivo.core.redis import get_redis
+    from specivo.services.search_index_service import describe_error
 
     redis = await get_redis()
     lock = TokenLock(redis, fts_lock_key(project_id))
     marker = TokenLock(redis, FTS_INSTANCE_PENDING_KEY)
     token = task_id or ""
-    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+    # Errors from this engine reach logs and job rows: keep row content out of their messages.
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool, hide_parameters=True)
     deadline = time.monotonic() + FTS_INSTANCE_WAIT_TIMEOUT
     delay = FTS_INSTANCE_WAIT_FIRST_DELAY
     try:
@@ -149,7 +151,7 @@ async def _locked_reindex(
                         return await _reindex_async(project_id, report, restart=restart, task_id=task_id)
                     except Exception as exc:
                         logger.exception("FTS reindex failed (project_id=%s)", project_id)
-                        await _store_result(project_id, {"status": "failed", "error": str(exc)})
+                        await _store_result(project_id, {"status": "failed", "error": describe_error(exc)})
                         raise
                     finally:
                         await lock.release(token)

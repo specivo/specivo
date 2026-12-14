@@ -85,10 +85,8 @@ async def reindex_fts(
         for target in _remaining_targets(run.cursor):
             await _reindex_target(session, run, target, project_id, batch_size, counts, progress_cb)
     except Exception as exc:
-        from specivo.services.search_index_service import describe_error
-
         await session.rollback()
-        await jobs.fail(session, run, describe_error(exc))
+        await jobs.fail(session, run, exc)
         await session.commit()
         raise
     await jobs.finish(session, run)

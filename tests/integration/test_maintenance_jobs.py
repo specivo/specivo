@@ -6,8 +6,11 @@ they never meet the rows the real jobs write in other test modules.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.services import maintenance_jobs as jobs
@@ -50,7 +53,7 @@ class TestResume:
         run = await _started(db_session, task_id="t1")
         await jobs.advance(db_session, run, {"last_id": 40}, 4, {"embedded": 4})
         await db_session.commit()
-        await jobs.fail(db_session, run, "worker lost")
+        await jobs.fail(db_session, run, RuntimeError("worker lost"))
         await db_session.commit()
 
         totals_asked: list[int] = []
@@ -124,7 +127,7 @@ class TestOwnership:
             await jobs.advance(db_session, old, {"last_id": 2}, 1)
         await db_session.rollback()
         # Nor can it mark the row failed under the new run.
-        await jobs.fail(db_session, old, "stale")
+        await jobs.fail(db_session, old, RuntimeError("stale"))
         await db_session.commit()
         row = await jobs.describe(db_session, _JOB, "instance")
         assert row is not None and (row["state"], row["error"], row["cursor"]) == ("running", None, {"last_id": 1})
@@ -152,3 +155,28 @@ async def test_admin_lists_the_jobs(admin_client: AsyncClient, auth_client: Asyn
     assert row["total_is_estimate"] is True and row["percent"] == 50.0 and row["resumable"] is True
 
     assert (await auth_client.get("/api/v1/admin/maintenance-jobs/")).status_code == 403
+
+
+class TestStoredErrors:
+    """A failed run stores the error's name only: messages can quote row content or connection details."""
+
+    async def test_a_database_error_is_stored_without_its_message_or_parameters(self, db_session):
+        run = await _started(db_session, task_id="t1")
+        await db_session.commit()
+        driver = Exception("duplicate key: password=hunter2-secret host=db.internal")
+        error = DBAPIError("INSERT INTO t (v) VALUES ($1)", ("hunter2-secret",), driver)
+        await jobs.fail(db_session, run, error)
+        await db_session.commit()
+
+        row = await jobs.describe(db_session, _JOB, "instance")
+        assert row is not None and row["state"] == "failed"
+        assert row["error"].startswith("DBAPIError")
+        assert "hunter2" not in json.dumps(row) and "db.internal" not in json.dumps(row)
+
+    async def test_any_other_error_is_stored_by_name(self, db_session):
+        run = await _started(db_session, task_id="t1")
+        await db_session.commit()
+        await jobs.fail(db_session, run, ValueError("token=hunter2-secret"))
+        await db_session.commit()
+        row = await jobs.describe(db_session, _JOB, "instance")
+        assert row is not None and row["error"] == "ValueError"

@@ -486,10 +486,8 @@ class EmbeddingService:
                 if progress is not None:
                     await progress(run)
         except Exception as exc:
-            from specivo.services.search_index_service import describe_error
-
             await session.rollback()
-            await jobs.fail(session, run, describe_error(exc))
+            await jobs.fail(session, run, exc)
             await session.commit()
             raise
         await jobs.finish(session, run)

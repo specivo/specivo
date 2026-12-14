@@ -199,7 +199,8 @@ async def _backfill_async(task_id: str | None, model_id: int, reembed: bool = Fa
 
     lock = TokenLock(await get_redis(), backfill_lock_key(model_id))
     token = task_id or ""
-    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+    # Errors from this engine reach logs and job rows: keep row content out of their messages.
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool, hide_parameters=True)
     try:
         async with try_advisory_lock(engine, int(LockNamespace.EMBEDDING_BACKFILL), model_id) as acquired:
             if not acquired:

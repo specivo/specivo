@@ -7,6 +7,7 @@ changed on every run: the first tests check that for each source type.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -21,7 +22,8 @@ from specivo.services import maintenance_jobs
 from specivo.services.entity_link_digest import sources_to_rebuild
 from specivo.services.entity_link_service import EntityLinkService
 from specivo.services.wiki_service import WikiService
-from tests.integration.link_graph_helpers import World, build_world, comment, issue, page, rebuild
+from tests.factories.user import TEST_PASSWORD, UserFactory
+from tests.integration.link_graph_helpers import World, build_world, comment, grant, issue, page, rebuild
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -177,7 +179,7 @@ class TestResume:
             2,
             {"phase": "issue", "last_id": second.id},
         )
-        assert job["error"] == "worker lost" and job["resumable"]
+        assert job["error"] == "RuntimeError" and job["resumable"]
         # The two committed batches stay rebuilt.
         assert await db_session.scalar(select(EntityLink.id).where(EntityLink.source_issue_id == first.id))
 
@@ -236,6 +238,22 @@ class TestResume:
         assert attempts == [1, 1]
         assert (summary["failed"], summary["rebuilt"], summary["status"]) == (0, 5, "success")
 
+    async def test_a_source_that_keeps_failing_is_reported_without_the_message(self, db_session, world, monkeypatch):
+        _guide, _setup, first, _second, _note = await _content(db_session, world)
+        original = EntityLinkService.rebuild_source
+
+        async def broken(self, session, source_type, source_id):
+            if (source_type, source_id) == ("issue", first.id):
+                raise RuntimeError("value 'hunter2-secret' violates a constraint")
+            return await original(self, session, source_type, source_id)
+
+        monkeypatch.setattr(EntityLinkService, "rebuild_source", broken)
+        summary = await admin.run_full_rebuild(_factory(db_session), world.home.id)
+        assert (summary["failed"], summary["status"]) == (1, "partial")
+        assert summary["errors"] == [f"issue {first.id}: RuntimeError"]
+        job = await _job(db_session, world.home.id)
+        assert "hunter2" not in json.dumps(job) and "hunter2" not in json.dumps(summary)
+
 
 async def test_the_status_payload_carries_the_job(admin_client, db_session, world):
     await _content(db_session, world)
@@ -250,3 +268,42 @@ async def test_the_status_payload_carries_the_job(admin_client, db_session, worl
         True,
     )
     assert job["processed"] >= 5
+
+
+class TestFiguresByViewer:
+    """A project manager sees the run's progress, not the figures that depend on links into other projects."""
+
+    @pytest.fixture
+    async def manager(self, db_session, world):
+        user = UserFactory.build(login="lrr_manager", status="active")
+        db_session.add(user)
+        await db_session.commit()
+        await grant(db_session, user, world.home, ["manage_project", "view_issues", "view_wiki"])
+        return user
+
+    async def _status(self, client, user, world) -> dict:
+        resp = await client.post("/api/v1/auth/login/", json={"login": user.login, "password": TEST_PASSWORD})
+        assert resp.status_code == 200, resp.text
+        headers = {"Authorization": f"Bearer {resp.json()['access_token']}"}
+        resp = await client.get(f"/api/v1/projects/{world.home.key}/links/rebuild/status/", headers=headers)
+        assert resp.status_code == 200, resp.text
+        stats = await client.get(f"/api/v1/projects/{world.home.key}/links/stats/", headers=headers)
+        assert stats.status_code == 200, stats.text
+        return {**resp.json(), "last_rebuild": stats.json()["last_rebuild"]}
+
+    async def test_a_manager_sees_progress_but_not_rebuilt_or_skipped(self, client, db_session, world, manager):
+        await _content(db_session, world)
+        await admin.run_full_rebuild(_factory(db_session), world.home.id, triggered_by="test")
+
+        payload = await self._status(client, manager, world)
+        for result in (payload["last_result"], payload["last_rebuild"], payload["job"]["stats"]):
+            assert not {"rebuilt", "skipped", "errors"} & set(result), result
+        assert payload["last_result"]["sources"] == 5 and payload["job"]["processed"] == 5
+
+    async def test_a_global_admin_sees_every_figure(self, client, db_session, world):
+        await _content(db_session, world)
+        await admin.run_full_rebuild(_factory(db_session), world.home.id, triggered_by="test")
+
+        payload = await self._status(client, world.admin, world)
+        assert (payload["last_result"]["rebuilt"], payload["last_result"]["skipped"]) == (5, 0)
+        assert payload["job"]["stats"]["rebuilt"] == 5 and payload["last_rebuild"]["rebuilt"] == 5

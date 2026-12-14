@@ -159,10 +159,12 @@ async def _full_rebuild_async(
         run_full_rebuild,
         store_last_result,
     )
+    from specivo.services.search_index_service import describe_error
 
     lock = TokenLock(await get_redis(), rebuild_lock_key(project_id))
     token = task_id or ""
-    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+    # Errors from this engine reach logs and job rows: keep row content out of their messages.
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool, hide_parameters=True)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with try_advisory_lock(engine, LINK_REBUILD_LOCK_NAMESPACE, project_id or 0) as acquired:
@@ -212,7 +214,7 @@ async def _full_rebuild_async(
                         project_id,
                         {
                             "status": "failed",
-                            "error": str(exc)[:500],
+                            "error": describe_error(exc),
                             "finished_at": utcnow().isoformat(),
                             "triggered_by": triggered_by,
                         },
