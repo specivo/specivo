@@ -328,7 +328,7 @@ async def recurring_detail(
             "skipped_occurrences": skipped,
             "skipped_limit": SKIPPED_LIST_LIMIT,
             "writers": await writer_names(db, user, pattern),
-            "take_over_suggested": can_manage and take_over_suggested(skip_list),
+            "take_over_suggested": can_manage and take_over_suggested(skip_list, since=pattern.updated_at),
             "instances": instances,
             "can_manage_recurring": can_manage,
             "members": members,

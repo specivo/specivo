@@ -718,13 +718,13 @@ async def audit_refusal(
     (``(resource_type, resource_id)``) names the item the refusal was about,
     for a refusal that is not a call's (the recurring generator names the
     pattern whose run was refused); *details* describe it further
-    (``author_id``, ``via``) and must be the same for every refusal of that
-    resource.
+    (``author_id``, ``via``).
 
     An agent that keeps retrying would write a row per call, so the rows are
-    throttled per actor, API key, reason, project, permission, *resource* and
-    *extra* (so a second reassignment is never folded into the first, nor one
-    pattern's refusal into another's): one a
+    throttled per actor, API key, reason, project, permission, *resource*,
+    *extra* and *details* (so a second reassignment is never folded into the
+    first, nor one pattern's refusal into another's, nor a refusal under a
+    new author or through another writer into the one before): one a
     minute, the next one carrying how many were left out and their
     distinct addresses (``details["suppressed"]``, ``details["ips"]``;
     ``specivo.services.audit_throttle``), or, when the agent stops, a
@@ -747,7 +747,16 @@ async def audit_refusal(
     resource_type, resource_id = resource if resource is not None else (None, None)
     await audit_throttle.write(
         session,
-        _refusal_key(AuditEvent.ON_BEHALF_OF_REFUSED, actor, principal, permission, project_id, code, resource, extra),
+        _refusal_key(
+            AuditEvent.ON_BEHALF_OF_REFUSED,
+            actor,
+            principal,
+            permission,
+            project_id,
+            code,
+            resource,
+            {**(extra or {}), **(details or {})},
+        ),
         AuditEvent.ON_BEHALF_OF_REFUSED,
         user_id=actor.id,
         project_id=project_id,
@@ -772,13 +781,18 @@ def _refusal_key(
     project_id: int | None,
     code: str,
     resource: tuple[str, int] | None,
-    extra: dict[str, Any] | None,
+    described: dict[str, Any],
 ) -> str:
-    """The throttle key of :func:`audit_refusal`: one per actor, key, reason, project, permission, resource, *extra*."""
+    """The throttle key of :func:`audit_refusal`: per actor, key, reason, project, permission, resource, *described*.
+
+    *described* is the refusal's ``extra`` and ``details`` (a pattern's
+    ``author_id`` and ``via``), so a refusal under another author or through
+    another writer starts a row of its own.
+    """
     key = f"{event}:{actor.id}:{principal.api_key_id or '-'}:{code}:{project_id or '-'}:{permission or '-'}"
     if resource is not None:
         key += f":{resource[0]}={resource[1]}"
-    return key + "".join(f":{name}={value}" for name, value in sorted((extra or {}).items()))
+    return key + "".join(f":{name}={value}" for name, value in sorted(described.items()))
 
 
 # The listeners recording the person on journals, files and time entries register with this module.

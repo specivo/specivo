@@ -24,6 +24,12 @@ person to them: only the last writer's check could have recorded those. The
 skips of an agent's pattern stay as they are (the author's check and the
 last writer's both record ``on_behalf_of_*`` there, and which one did was
 not kept).
+The move reads the author as it is now: a pattern an agent authored and a
+person later took over has its ``on_behalf_of_*`` skips from the agent's
+time moved too, so they are labelled the last writer's though the author's
+check may have recorded them. Telling them apart would need the time of
+each take-over, which only the audit log keeps; the label is cosmetic (both
+name the agent's person and the permission), so the upgrade lives with it.
 
 A series that already resumed because its person was deleted before this
 upgrade cannot be told from an autonomous agent's: the id was overwritten.
@@ -31,7 +37,9 @@ upgrade cannot be told from an autonomous agent's: the id was overwritten.
 Downgrade: the ``last_writer_*`` skips go back to ``on_behalf_of_*``, the
 constraints to the 0123 forms; ids of persons deleted since the upgrade
 become NULL (as ``ON DELETE SET NULL`` would have made them), then the
-foreign keys and indexes come back.
+foreign keys and indexes come back. Do not downgrade an instance where such
+persons were deleted: their ids become NULL, and the series stopped for
+them resume as an autonomous agent's.
 """
 
 from __future__ import annotations
