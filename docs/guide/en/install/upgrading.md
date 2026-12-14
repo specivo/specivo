@@ -262,6 +262,30 @@ ones after it skip the texts that did not change. Scripts that start a job throu
 keep working; the new `restart` (and, for the link rebuild, `force`) parameters are optional. The
 embedding backfill endpoint now answers `409` while a backfill of the same model runs.
 
+### New indexes for the dashboard activity and issue autocomplete
+
+Migration `0145` indexes journals by time (`ix_journals_created_at_id`), so the dashboard activity
+reads the newest entries instead of every entry you can reach. Migration `0146` adds a trigram index
+on issue subjects (`ix_issues_subject_trgm`) for issue autocomplete, which now matches subjects from
+three characters on (see [Picking an issue by key or subject](../issues/finding.md#picking-an-issue-by-key-or-subject)).
+
+Each index blocks writes to its table (`journals`, `issues`) while it is built, and all pending
+migrations run in one transaction, so writes wait until the whole upgrade commits. On a test
+instance with 2 million journals and 200,000 issues each index took about a third of a second; plan
+for a few minutes per hundred million journals and up to a minute per million issues with long
+subjects (more on slow disks or with a small `maintenance_work_mem`). On a large instance you can
+build both indexes beforehand without blocking writes; the migrations then find them and skip them:
+
+```bash
+docker compose exec db psql -U specivo specivo \
+  -c "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_journals_created_at_id ON journals (created_at DESC, id DESC)" \
+  -c "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_issues_subject_trgm ON issues USING gin (subject gin_trgm_ops)"
+```
+
+If a concurrent build fails, it leaves an invalid index behind: drop it
+(`DROP INDEX CONCURRENTLY ix_issues_subject_trgm`) and run the command again. Otherwise you don't
+need to run anything: the migrations run when the `api` container starts.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again
