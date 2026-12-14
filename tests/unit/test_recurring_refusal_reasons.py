@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
+from specivo.services.acting_principal import _refusal_key
 from specivo.services.recurring_refusal import VIA_LAST_WRITER, Refusal
 from specivo.services.recurring_skip_reasons import GENERIC_REASON, SkipView, take_over_suggested
 
@@ -50,3 +52,27 @@ def test_a_last_writers_missing_permission_is_kept() -> None:
 )
 def test_a_take_over_is_suggested_for_a_refusal_the_caller_may_see(reasons: list, suggested: bool) -> None:
     assert take_over_suggested([SkipView(_AT, reason, None) for reason in reasons]) is suggested
+
+
+def test_only_a_refusal_recorded_after_the_last_save_suggests_a_take_over() -> None:
+    """A refusal from before a take-over or an edit was about the author or writer of then."""
+    saved = datetime(2026, 1, 2, 9, 0, tzinfo=UTC)
+    before = SkipView(_AT, "author_not_permitted", "add_issues", recorded_at=saved - timedelta(hours=1))
+    after = SkipView(_AT, "author_not_permitted", "add_issues", recorded_at=saved + timedelta(hours=1))
+    assert take_over_suggested([before], since=saved) is False
+    assert take_over_suggested([before, after], since=saved) is True
+    assert take_over_suggested([before]) is True  # no save to compare with
+
+
+def test_a_refusal_under_another_author_or_writer_is_throttled_apart() -> None:
+    agent = SimpleNamespace(id=7)
+    principal = SimpleNamespace(api_key_id=3)
+    resource = ("recurring_pattern", 11)
+
+    def key(**described: object) -> str:
+        return _refusal_key("on_behalf_of_refused", agent, principal, "add_issues", 5, "c", resource, described)  # type: ignore[arg-type]
+
+    first = key(author_id=1, via="author")
+    assert key(author_id=1, via="author") == first
+    assert key(author_id=2, via="author") != first
+    assert key(author_id=1, via="last_writer") != first
