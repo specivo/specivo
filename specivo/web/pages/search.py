@@ -175,15 +175,17 @@ def _count_labels(
     """The total and per-type counts as shown: ``1000+`` once keyword search stopped counting.
 
     Only keyword search caps its counts: a query *q* in any *mode* but hybrid
-    (see :func:`_keyword_or_hybrid`). Hybrid search's total reads ``N+`` when
-    it is a *lower_bound* (see ``SearchService.hybrid_page``). Filter and tag
+    (see :func:`_keyword_or_hybrid`). When hybrid search's total is a
+    *lower_bound* (see ``SearchService.hybrid_page``), it and every per-type
+    count read ``N+``: they count the same fused lists. Filter and tag
     listings count exactly.
     """
     capped = bool(q.strip()) and mode != "hybrid"
-    return {
-        "total_label": f"{total}+" if lower_bound else count_label(total, capped=capped),
-        "count_labels": {name: count_label(n, capped=capped) for name, n in type_counts.items()},
-    }
+
+    def label(n: int) -> str:
+        return f"{n}+" if lower_bound else count_label(n, capped=capped)
+
+    return {"total_label": label(total), "count_labels": {name: label(n) for name, n in type_counts.items()}}
 
 
 async def _metadata_filter_labels(

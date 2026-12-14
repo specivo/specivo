@@ -19,7 +19,15 @@ from specivo.core.constants import SEMANTIC_EXACT_PASS_MAX_CHUNKS
 from specivo.search import vectors
 from specivo.services import search_semantic_scan as scan_module
 from specivo.services.search_keyword import SearchTimeoutError
-from specivo.services.search_semantic_scan import Ranked, VectorScan, next_candidates, run_rounds, scan_params
+from specivo.services.search_semantic_scan import (
+    Ranked,
+    VectorScan,
+    choose_scan,
+    next_candidates,
+    run_rounds,
+    scan_params,
+)
+from specivo.services.search_semantic_sql import Prefilter
 
 pytestmark = pytest.mark.unit
 
@@ -171,6 +179,75 @@ async def test_no_exact_round_over_a_scope_past_the_bound(
     answers = [_answer(40, 0), _answer(100, 2)]
     outcome = await _rounds(monkeypatch, _scan(projects), answers, scope_chunks=SEMANTIC_EXACT_PASS_MAX_CHUNKS + 1)
     assert (outcome.rows, outcome.matches, outcome.exhaustive, outcome.asked) == (2, 2, False, [40, 100])
+
+
+# ---------------------------------------------------------------------------
+# The prefilter count, under the search's time limit
+# ---------------------------------------------------------------------------
+
+_PREFILTER = "SELECT sc.id FROM search_chunks sc WHERE sc.source_type = 'issue'"
+
+
+def _bounded(monkeypatch: pytest.MonkeyPatch, counted: int | None) -> list[str]:
+    """The bounded runner answers the prefilter count with *counted* (None: it times out); the statements it ran."""
+    ran: list[str] = []
+
+    async def run_bounded(_session: Any, sql: str, params: dict[str, Any]) -> list[tuple[int]]:
+        ran.append(sql)
+        if counted is None:
+            raise SearchTimeoutError
+        return [(min(counted, params["count_cap"]),)]
+
+    monkeypatch.setattr(scan_module, "run_bounded", run_bounded)
+    return ran
+
+
+async def _choose(monkeypatch: pytest.MonkeyPatch) -> VectorScan | None:
+    async def index_scans(_session: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(scan_module.vectors, "prepare_index_scan", index_scans)
+    model = type("Model", (), {"id": 7})()
+    return await choose_scan(None, model, [1], Prefilter(("issue",)), {})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("counted", "exact"), [(10, True), (scan_module.SEMANTIC_EXACT_MAX_CHUNKS + 1, False)])
+async def test_a_prefilter_within_the_bound_is_ranked_exactly(
+    monkeypatch: pytest.MonkeyPatch, counted: int, exact: bool
+) -> None:
+    ran = _bounded(monkeypatch, counted)
+    scan = await _choose(monkeypatch)
+    assert scan is not None and scan.chunks_in is not None
+    assert scan.exact is exact
+    assert len(ran) == 1 and "ce.chunk_id IN (" in ran[0]
+
+
+async def test_a_prefilter_count_that_times_out_falls_back_to_index_rounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A filter whose matching chunks are too costly to count is treated as too large: no exact path."""
+    ran = _bounded(monkeypatch, None)
+    scan = await _choose(monkeypatch)
+    assert scan is not None and scan.chunks_in is not None
+    assert (scan.exact, len(ran)) == (False, 1)
+
+
+async def test_a_prefilter_count_that_times_out_keeps_the_index_rows_as_a_lower_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Past the candidate cap the count of the filtered chunks times out: no exact round, the rows found so far."""
+    monkeypatch.setattr(scan_module, "SEMANTIC_MAX_INDEX_CANDIDATES", 100)
+    ran = _bounded(monkeypatch, None)
+    scan = VectorScan([1], exact=False, model_id=7, chunks_in=_PREFILTER)
+    outcome = await _rounds(monkeypatch, scan, [_answer(40, 0), _answer(100, 2)])
+    assert (outcome.rows, outcome.matches, outcome.exhaustive, outcome.asked) == (2, 2, False, [40, 100])
+    assert len(ran) == 1
+
+
+async def test_a_counted_prefilter_within_the_bound_gets_its_exact_round(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scan_module, "SEMANTIC_MAX_INDEX_CANDIDATES", 100)
+    _bounded(monkeypatch, 500)
+    scan = VectorScan([1], exact=False, model_id=7, chunks_in=_PREFILTER)
+    outcome = await _rounds(monkeypatch, scan, [_answer(40, 0), _answer(100, 2), _answer(500, 4)])
+    assert (outcome.rows, outcome.exhaustive, outcome.asked) == (4, True, [40, 100, None])
 
 
 async def test_an_exact_round_runs_at_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:

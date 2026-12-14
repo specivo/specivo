@@ -44,6 +44,7 @@ from specivo.services import (
     search_person_binding,
 )
 from specivo.services import search_semantic_scan as semantic_scan
+from specivo.services import search_semantic_sql as semantic_sql
 from specivo.services.api_key_scope import acts_as_admin, scope_project_ids
 from specivo.services.permission_service import Permission
 from specivo.services.search_attachment_gate import admin_comment_file_sql
@@ -1295,11 +1296,11 @@ class SearchService:
         # (within the scope asked for); each hit is still checked against its
         # live owner by the ranked query (search_semantic_scan).
         projects = await self._keyword_scope(session, cte_prefix, params, project_id, project_ids)
-        scan = await semantic_scan.choose_scan(session, model, projects)
+        scan = await semantic_scan.choose_scan(session, model, projects, sem_where_or.prefilter, params)
         if scan is None:
             return SemanticPage(pinned[pinned_slice], len(pinned))
         params.update(semantic_scan.scan_params(scan))
-        ranked_sql = _semantic_ranked_sql(project_filter, score_filter, sem_where_or)
+        ranked_sql = semantic_sql.ranked_sql(project_filter, score_filter, sem_where_or.branches)
 
         # Rank the first offset + limit entities; the page is cut in Python.
         # The one-row ``fetched`` side reports how many candidates the round
@@ -1357,11 +1358,13 @@ class SearchService:
         params: dict[str, Any],
         pinned: list[SearchResult],
         scope: str,
-    ) -> str | None:
+    ) -> semantic_sql.SemanticWhere | None:
         """The ``WHERE`` alternatives per source type for the ranked query (which also counts the matches).
 
-        ``None`` when *scope* leaves no source type to search. Fills *params*
-        with the tag filter, pinned issue and issue filter parameters.
+        With them, the prefilter of the exact rounds when the scope, an issue
+        filter or a tag narrows the sources. ``None`` when *scope* leaves no
+        source type to search. Fills *params* with the tag filter, pinned issue
+        and issue filter parameters.
         """
         issue_vis = self._issue_visibility_cte_clause(user, alias="i2")
         wiki_vis = self._wiki_visibility_cte_clause(user, alias="w2")
@@ -1418,16 +1421,21 @@ class SearchService:
         att_branch = f"""(ss.source_type = '{_SST_ATTACHMENT}' AND att.id IS NOT NULL
                      {att_sem_vis})"""
 
-        _or_join = "\n                    OR\n                    "
         in_scope = _SEMANTIC_SCOPES.get(scope, _SEMANTIC_SCOPES["all"])
-        _result_branches = [b for kind, b in (("issue", issue_branch), ("wiki", wiki_branch)) if kind in in_scope]
+        branches = {"issue": issue_branch, "wiki": wiki_branch}
         if not tags_active:
-            decision = ("decision", search_decisions.semantic_branch(user))
-            branches = (("comment", comment_branch), ("att", att_branch), decision)
-            _result_branches += [b for kind, b in branches if kind in in_scope]
-        if not _result_branches:
+            decision_branch = search_decisions.semantic_branch(user)
+            branches |= {"comment": comment_branch, "att": att_branch, "decision": decision_branch}
+        kinds = tuple(kind for kind in branches if kind in in_scope)
+        if not kinds:
             return None
-        return "(\n                    " + _or_join.join(_result_branches) + "\n                )"
+        # A scope, an issue filter or a tag narrows the chunks the exact rounds score (search_semantic_sql).
+        narrowed = scope != "all" or tags_active or bool(issue_field_filter.strip())
+        or_join = "\n                    OR\n                    "
+        return semantic_sql.SemanticWhere(
+            "(\n                    " + or_join.join(branches[k] for k in kinds) + ")",
+            semantic_sql.Prefilter(kinds, issue_field_filter, wiki_tag_vis) if narrowed else None,
+        )
 
     async def hybrid_search(
         self,
@@ -1579,94 +1587,6 @@ def _semantic_project_filter(project_id: int | None, project_ids: list[int] | No
         params["project_id"] = project_id
         return "AND ss.project_id = :project_id"
     return ""
-
-
-def _semantic_ranked_sql(project_filter: str, score_filter: str, sem_where_or: str) -> str:
-    """The query ranking the visible ``nearest`` chunks: the best chunk per entity, at most ``:needed`` rows.
-
-    ``match_count`` on every row is the number of visible entities among the
-    candidates before the ``LIMIT``: the total the rounds report
-    (``search_semantic_scan``).
-    """
-    return f"""
-            SELECT result_type, id, title, subtitle, snippet, score, project_key,
-                count(*) OVER () AS match_count
-            FROM (
-                SELECT DISTINCT ON (ss.source_type, ss.entity_id)
-                    CASE ss.source_type
-                        WHEN '{_SST_WIKI_PAGE}' THEN '{_SRT_WIKI}'
-                        WHEN '{_SST_JOURNAL}' THEN '{_SRT_COMMENT}'
-                        ELSE ss.source_type
-                    END as result_type,
-                    ss.entity_id as id,
-                    CASE
-                        WHEN ss.source_type = '{_SST_ISSUE}' THEN
-                            iss.project_key || '-' || iss.sequence_number
-                        WHEN ss.source_type = '{_SST_WIKI_PAGE}' THEN
-                            wp.title
-                        WHEN ss.source_type = '{_SST_JOURNAL}' THEN
-                            cmt_iss.project_key || '-' || cmt_iss.sequence_number
-                        WHEN ss.source_type = '{_SST_ATTACHMENT}' THEN
-                            CASE
-                                WHEN att.container_type = 'Issue' THEN
-                                    att_iss.project_key || '-' || CAST(att_iss.sequence_number AS text)
-                                WHEN att.container_type = 'WikiPage' THEN att_wp.title
-                                ELSE CAST(att.container_id AS text)
-                            END
-                        {search_decisions.SEMANTIC_TITLE}
-                        ELSE CAST(ss.entity_id AS text)
-                    END as title,
-                    CASE
-                        WHEN ss.source_type = '{_SST_ISSUE}' THEN
-                            iss.subject
-                        WHEN ss.source_type = '{_SST_WIKI_PAGE}' THEN
-                            wp.slug
-                        WHEN ss.source_type = '{_SST_JOURNAL}' THEN
-                            left(sc.content, {SEARCH_SNIPPET_MAX_CHARS})
-                        WHEN ss.source_type = '{_SST_ATTACHMENT}' THEN
-                            att.filename
-                        {search_decisions.SEMANTIC_SUBTITLE}
-                        ELSE NULL
-                    END as subtitle,
-                    left(sc.content, {SEARCH_SNIPPET_MAX_CHARS}) as snippet,
-                    n.score,
-                    CASE
-                        WHEN ss.source_type = '{_SST_ISSUE}' THEN
-                            iss.project_key
-                        WHEN ss.source_type = '{_SST_WIKI_PAGE}' THEN
-                            wp_proj.key
-                        WHEN ss.source_type = '{_SST_JOURNAL}' THEN
-                            cmt_iss.project_key
-                        WHEN ss.source_type = '{_SST_ATTACHMENT}' THEN
-                            COALESCE(att_iss_p.key, att_wp_p.key)
-                        {search_decisions.SEMANTIC_PROJECT_KEY}
-                        ELSE ''
-                    END as project_key
-                FROM nearest n
-                JOIN search_chunks sc ON sc.id = n.chunk_id
-                JOIN search_sources ss ON ss.id = sc.source_id
-                LEFT JOIN issues iss ON ss.source_type = '{_SST_ISSUE}' AND iss.id = ss.entity_id
-                LEFT JOIN wiki_pages wp ON ss.source_type = '{_SST_WIKI_PAGE}' AND wp.id = ss.entity_id
-                LEFT JOIN wikis wp_w ON wp_w.id = wp.wiki_id
-                LEFT JOIN projects wp_proj ON wp_proj.id = wp_w.project_id
-                LEFT JOIN journals cmt_j ON ss.source_type = '{_SST_JOURNAL}' AND cmt_j.id = ss.entity_id
-                LEFT JOIN issues cmt_iss ON cmt_iss.id = cmt_j.issue_id
-                LEFT JOIN attachments att ON ss.source_type = '{_SST_ATTACHMENT}' AND att.id = ss.entity_id
-                LEFT JOIN issues att_iss ON att.container_type = 'Issue' AND att_iss.id = att.container_id
-                LEFT JOIN projects att_iss_p ON att_iss_p.id = att_iss.project_id
-                LEFT JOIN wiki_pages att_wp ON att.container_type = 'WikiPage' AND att_wp.id = att.container_id
-                LEFT JOIN wikis att_w ON att_w.id = att_wp.wiki_id
-                LEFT JOIN projects att_wp_p ON att_wp_p.id = att_w.project_id
-                {search_decisions.SEMANTIC_JOINS}
-                WHERE 1=1
-                {project_filter}
-                {score_filter}
-                AND {sem_where_or}
-                ORDER BY ss.source_type, ss.entity_id, n.score DESC
-            ) deduped
-            ORDER BY score DESC, result_type, id
-            LIMIT :needed
-        """  # noqa: S608
 
 
 def _semantic_result(row: Any) -> SearchResult:

@@ -15,9 +15,9 @@ exactly as it did when the candidates came from the whole instance.
 
 :func:`choose_scan` picks one of three ways, per search:
 
-- **exact** when the reader's projects hold at most
-  ``SEMANTIC_EXACT_MAX_CHUNKS`` embedded chunks (counted up to that
-  cap through the project index): every one of them is scored, which is
+- **exact** when the reader's projects, or the chunks the search's filters
+  leave, hold at most ``SEMANTIC_EXACT_MAX_CHUNKS`` embedded chunks (counted
+  up to that cap): every one of them is scored, which is
   cheap at that size and finds every match. Also the way for a database
   whose pgvector cannot run iterative index scans.
 - **index, filtered** for a reader whose projects hold more: pgvector's
@@ -30,10 +30,16 @@ found: more candidates when the visible share was too small, a higher
 projects are a small share of the instance). When the widest round still
 finds too few, which happens when most of the reader's candidates fail the
 search's own filters (a status, a tag, comments only, their own issues
-only), one exact round scores every chunk of the reader's projects, so the
-pages and the count agree; but only while those hold at most
-``SEMANTIC_EXACT_PASS_MAX_CHUNKS`` embedded chunks. Past that the rows of the
-widest index round are the result. Every round runs under keyword search's
+only), one exact round scores every chunk the search may rank, so the pages
+and the count agree; but only while there are at most
+``SEMANTIC_EXACT_PASS_MAX_CHUNKS`` of them. Those are the chunks the search's
+own filters leave when they narrow its sources (a status, a tracker, a tag, a
+scope: :class:`~specivo.services.search_semantic_sql.Prefilter`), else every
+chunk of the reader's projects. Past the bound the rows of the widest index
+round are the result. A prefiltered search whose filters leave at most
+``SEMANTIC_EXACT_MAX_CHUNKS`` chunks skips the index and ranks them exactly
+from the start: a selective filter gets the true nearest results and an exact
+total however large the instance. Every round runs under keyword search's
 statement timeout (``search_keyword.run_bounded``); when that exact round runs
 out of time the rounds' rows are the result too.
 
@@ -44,7 +50,8 @@ round's statement also reports how many visible entities its candidates hold
 - an exact round (the exact scan, or the last exact round) saw every match:
   its count is the total;
 - an index round that read every candidate there is saw every match too: its
-  lowest score is below the minimum similarity (the chunks after it are
+  lowest score is clearly below the minimum similarity
+  (``SEMANTIC_EXHAUSTED_SCORE_MARGIN`` under it; the chunks after it are
   further away), or, unfiltered, it returned fewer candidates than it asked
   for (the index holds no more). Its count is the total;
 - any other round only saw the closest candidates: its count is a lower
@@ -78,12 +85,14 @@ from specivo.core.constants import (
     SEMANTIC_CANDIDATE_GROWTH,
     SEMANTIC_EXACT_MAX_CHUNKS,
     SEMANTIC_EXACT_PASS_MAX_CHUNKS,
+    SEMANTIC_EXHAUSTED_SCORE_MARGIN,
     SEMANTIC_MAX_INDEX_CANDIDATES,
     SEMANTIC_MAX_SCAN_TUPLES,
 )
 from specivo.models.search import EmbeddingModel
 from specivo.search import vectors
-from specivo.services.search_keyword import SearchTimeoutError
+from specivo.services.search_keyword import SearchTimeoutError, run_bounded
+from specivo.services.search_semantic_sql import Prefilter
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +119,9 @@ class VectorScan:
     exact: bool
     #: The embedding model searched.
     model_id: int
+    #: A ``SELECT`` of the chunk ids the search's own filters leave (``search_semantic_sql.Prefilter``), or None.
+    #: The exact rounds score only those; index rounds read the index as usual.
+    chunks_in: str | None = None
 
     @property
     def by_project(self) -> bool:
@@ -117,17 +129,32 @@ class VectorScan:
 
 
 async def choose_scan(
-    session: AsyncSession, model: EmbeddingModel, projects: Sequence[int] | None
+    session: AsyncSession,
+    model: EmbeddingModel,
+    projects: Sequence[int] | None,
+    prefilter: Prefilter | None = None,
+    params: dict[str, Any] | None = None,
 ) -> VectorScan | None:
     """The scan for a reader of *projects* (None: every project); None when there is no project to read.
 
-    Sets this transaction up for index scans (:func:`vectors.prepare_index_scan`).
+    With a *prefilter* (the search's filters narrow its sources; *params*
+    binds them), the scan is exact when the chunks it leaves number at most
+    ``SEMANTIC_EXACT_MAX_CHUNKS``, whatever the size of the projects; a
+    count that outlasts the search's time limit counts as too many. Sets
+    this transaction up for index scans (:func:`vectors.prepare_index_scan`).
     """
     if projects is not None and not projects:
         return None
     scope = None if projects is None else sorted(set(projects))
+    chunks_in = None if prefilter is None else prefilter.sql(by_project=scope is not None)
     if not await vectors.prepare_index_scan(session):
-        return VectorScan(scope, exact=True, model_id=model.id)
+        return VectorScan(scope, exact=True, model_id=model.id, chunks_in=chunks_in)
+    if chunks_in is not None:
+        matching = await _count_matching(
+            session, model.id, scope, chunks_in, params or {}, SEMANTIC_EXACT_MAX_CHUNKS + 1
+        )
+        exact = matching is not None and matching <= SEMANTIC_EXACT_MAX_CHUNKS
+        return VectorScan(scope, exact=exact, model_id=model.id, chunks_in=chunks_in)
     if scope is None:
         return VectorScan(None, exact=False, model_id=model.id)
     chunks = await vectors.count_in_projects(session, model.id, scope, cap=SEMANTIC_EXACT_MAX_CHUNKS + 1)
@@ -148,7 +175,7 @@ def nearest_cte(
     if scan.exact if exact is None else exact:
         body = f"""nearest AS MATERIALIZED (
                 SELECT ce.chunk_id, ce.score
-                FROM ({vectors.scored_sql(model, by_project=scan.by_project)}) ce
+                FROM ({vectors.scored_sql(model, by_project=scan.by_project, chunks_in=scan.chunks_in)}) ce
                 WHERE true
                 {exact_score_filter}
             )"""  # noqa: S608
@@ -231,13 +258,15 @@ class _Rounds:
     def exhausted(self, first: Any) -> bool:
         """Whether the round whose first row is *first* read every candidate that could match.
 
-        Its lowest score is below the cut-off (wider rounds would only add
-        chunks further away), or, unfiltered, it got fewer candidates than it
-        asked for (the index holds no more). A filtered round that came back
+        Its lowest score is below the cut-off by SEMANTIC_EXHAUSTED_SCORE_MARGIN
+        (wider rounds would only add chunks further away; the margin covers the
+        rough order of a relaxed scan), or, unfiltered, it got fewer candidates
+        than it asked for (the index holds no more). A filtered round that came back
         short may have stopped at ``hnsw.max_scan_tuples``: not exhausted.
         """
         lowest = first._mapping["lowest_score"]
-        if self.min_similarity is not None and lowest is not None and lowest < self.min_similarity:
+        cut_off = None if self.min_similarity is None else self.min_similarity - SEMANTIC_EXHAUSTED_SCORE_MARGIN
+        if cut_off is not None and lowest is not None and lowest < cut_off:
             return True
         return not self.scan.by_project and first._mapping["candidate_count"] < self.candidates
 
@@ -349,16 +378,27 @@ async def _count_round(run: RunRound, params: dict[str, Any], rounds: _Rounds, f
 async def _last_exact_round(
     session: AsyncSession, run: RunRound, params: dict[str, Any], scan: VectorScan, needed: int, found: Ranked
 ) -> Ranked:
-    """Score every chunk of the scan's projects, if they hold at most SEMANTIC_EXACT_PASS_MAX_CHUNKS.
+    """Score every chunk the scan may rank, if there are at most SEMANTIC_EXACT_PASS_MAX_CHUNKS of them.
 
-    The rows *found* by the widest index round, as a lower bound, when the
-    scope is larger (scoring it would grow with the store) or the exact round
-    times out.
+    Those are the chunks the search's filters leave (:attr:`VectorScan.chunks_in`)
+    or else every chunk of the scan's projects. The rows *found* by the widest
+    index round, as a lower bound, when there are more (scoring them would
+    grow with the store), or counting them or the exact round times out.
     """
-    chunks = await vectors.count_in_scope(session, scan.model_id, scan.projects, SEMANTIC_EXACT_PASS_MAX_CHUNKS + 1)
+    cap = SEMANTIC_EXACT_PASS_MAX_CHUNKS + 1
+    if scan.chunks_in is not None:
+        chunks = await _count_matching(session, scan.model_id, scan.projects, scan.chunks_in, params, cap)
+    else:
+        chunks = await vectors.count_in_scope(session, scan.model_id, scan.projects, cap)
+    if chunks is None:
+        logger.info(
+            "Semantic search: counting the filtered chunks timed out; %d matches reported as a lower bound",
+            found.matches,
+        )
+        return found
     if chunks > SEMANTIC_EXACT_PASS_MAX_CHUNKS:
         logger.info(
-            "Semantic search: the scope holds over %d chunks, no exact round; %d matches reported as a lower bound",
+            "Semantic search: over %d chunks to score, no exact round; %d matches reported as a lower bound",
             SEMANTIC_EXACT_PASS_MAX_CHUNKS,
             found.matches,
         )
@@ -370,6 +410,28 @@ async def _last_exact_round(
         logger.info("Semantic search: the exact round timed out; %d matches reported as a lower bound", found.matches)
         return found
     return Ranked(rows, _matches(first, rows))
+
+
+async def _count_matching(
+    session: AsyncSession,
+    model_id: int,
+    projects: Sequence[int] | None,
+    chunks_in: str,
+    params: dict[str, Any],
+    cap: int,
+) -> int | None:
+    """The chunks the prefilter *chunks_in* leaves, counted up to *cap*; None when the count times out.
+
+    The prefilter is as costly as the search's own filters, so it runs under
+    the search's time limit (:func:`search_keyword.run_bounded`) like the
+    search statement itself.
+    """
+    sql, bound = vectors.count_matching_sql(model_id, projects, chunks_in, params, cap)
+    try:
+        rows = await run_bounded(session, sql, bound)
+    except SearchTimeoutError:
+        return None
+    return int(rows[0][0])
 
 
 def _matches(first: Any, rows: list[Any]) -> int:

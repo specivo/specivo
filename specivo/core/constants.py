@@ -55,6 +55,12 @@ SEMANTIC_EXACT_MAX_CHUNKS = 50_000
 # at the widest index round and reports its total as a lower bound, so its cost
 # never grows with the size of the model's whole store.
 SEMANTIC_EXACT_PASS_MAX_CHUNKS = 4 * SEMANTIC_EXACT_MAX_CHUNKS
+# How far below the minimum similarity an index round's lowest candidate must be
+# for the round to count as having seen every match (an exact total). An
+# iterative scan in relaxed order returns its candidates only roughly sorted,
+# so one whose lowest is just under the cut-off may still have missed a few
+# above it; such a round's total stays a lower bound.
+SEMANTIC_EXHAUSTED_SCORE_MARGIN = 0.02
 # The most tuples a project-filtered index scan may visit (``hnsw.max_scan_tuples``),
 # raised in rounds from 40,000 when a scan stops there: the reader's projects are
 # a small share of the instance and the scan walks past other projects' vectors.

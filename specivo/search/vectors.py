@@ -24,8 +24,8 @@ Storage:
 Chunks: :func:`nearest_sql` and :func:`scored_sql` build the statements search
 ranks with, optionally limited to some projects (search applies visibility to
 their rows in its own SQL); :func:`count_in_projects` tells search which of
-the two to use, and :func:`count_in_scope` whether its last exact round may
-run; :func:`nearest` runs the first; :func:`upsert`, :func:`upsert_many`,
+the two to use, and :func:`count_in_scope` and :func:`count_matching_sql` whether
+an exact round may run; :func:`nearest` runs the first; :func:`upsert`, :func:`upsert_many`,
 :func:`delete_for_chunks`, :func:`lacks_embedding`, :func:`source_has_embedding`
 and :func:`count_embeddings` cover writing and coverage. Each embedding
 carries its chunk's ``project_id`` (set and moved by triggers, migration
@@ -84,6 +84,7 @@ __all__ = [
     "count_embeddings",
     "count_in_projects",
     "count_in_scope",
+    "count_matching_sql",
     "delete_for_chunks",
     "ensure_model_storage",
     "ensure_model_storage_with_retries",
@@ -303,18 +304,22 @@ def nearest_sql(model: EmbeddingModel, *, by_project: bool = False) -> str:
                 LIMIT :candidates"""  # noqa: S608 - integers only
 
 
-def scored_sql(model: EmbeddingModel, *, by_project: bool = False) -> str:
+def scored_sql(model: EmbeddingModel, *, by_project: bool = False, chunks_in: str | None = None) -> str:
     """``SELECT chunk_id, score`` for every chunk the model embedded, scored against ``:query_vector`` exactly.
 
     For a caller that narrows the chunks first (a reader with few chunks,
     where an index scan would read past too many it cannot show), and for
     counts. With *by_project*, only the chunks of the projects in
     ``:vector_projects``, read through ``ix_chunk_embeddings_project_id``.
+    With *chunks_in* (a ``SELECT`` of chunk ids, the caller's prefilter), only
+    those chunks: each is looked up by its key, so the cost follows their
+    number, not the model's.
     """
     projects = f"AND ce.project_id = ANY(:{PROJECTS_PARAM})" if by_project else ""
+    chunks = f"AND ce.chunk_id IN ({chunks_in})" if chunks_in is not None else ""
     return f"""SELECT ce.chunk_id, (1 - (ce.embedding <=> CAST(:query_vector AS halfvec))) AS score
                 FROM chunk_embeddings ce
-                WHERE ce.model_id = {int(model.id)} {projects}"""  # noqa: S608 - integers only
+                WHERE ce.model_id = {int(model.id)} {projects} {chunks}"""  # noqa: S608 - integers and the caller's SQL
 
 
 async def count_in_projects(session: AsyncSession, model_id: int, project_ids: Sequence[int], cap: int) -> int:
@@ -329,6 +334,32 @@ async def count_in_projects(session: AsyncSession, model_id: int, project_ids: S
         .subquery()
     )
     return int((await session.execute(select(func.count()).select_from(capped))).scalar_one())
+
+
+def count_matching_sql(
+    model_id: int,
+    project_ids: Sequence[int] | None,
+    chunks_in: str,
+    params: dict[str, Any],
+    cap: int,
+) -> tuple[str, dict[str, Any]]:
+    """The statement counting the chunks *chunks_in* selects that the model embedded (in *project_ids*), up to *cap*.
+
+    Returns the SQL and its parameters (*params*, which bind *chunks_in*, plus
+    the cap and projects). *chunks_in* is a ``SELECT`` of chunk ids (a
+    search's prefilter) that can be as costly as the search's filters, so the
+    caller runs it under the search's time limit.
+    """
+    projects = f"AND ce.project_id = ANY(:{PROJECTS_PARAM})" if project_ids is not None else ""
+    bound = {**params, "count_cap": cap}
+    if project_ids is not None:
+        bound[PROJECTS_PARAM] = list(project_ids)
+    sql = f"""SELECT count(*) FROM (
+                SELECT 1 FROM chunk_embeddings ce
+                WHERE ce.model_id = {int(model_id)} {projects} AND ce.chunk_id IN ({chunks_in})
+                LIMIT :count_cap
+            ) capped"""  # noqa: S608 - integers and the caller's SQL
+    return sql, bound
 
 
 async def count_in_scope(session: AsyncSession, model_id: int, project_ids: Sequence[int] | None, cap: int) -> int:
