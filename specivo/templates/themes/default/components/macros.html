@@ -160,7 +160,7 @@
    query: an urlencoded query string (no "?") kept on every link, such as active filters;
    it never holds page or per_page.
 #}
-{% macro pagination(total, paging, base_url, query="") %}
+{% macro pagination(total, paging, base_url, query="", total_label=none) %}
 {% set last_page = paging.last_page(total) %}
 {% if paging.past_end(total) %}
 <div class="sp-pagination sp-pagination-past-end" role="status" data-testid="pagination-past-end">
@@ -172,7 +172,7 @@
 {% elif total > 0 %}
 <nav class="sp-pagination" aria-label="{{ _('Pagination') }}">
   <div class="sp-pagination-info">
-    {% trans first=paging.first_row(total), last=paging.last_row(total), total=total %}%(first)s–%(last)s of %(total)s{% endtrans %}
+    {% trans first=paging.first_row(total), last=paging.last_row(total), total=(total_label or total) %}%(first)s–%(last)s of %(total)s{% endtrans %}
     {% if last_page > 1 %}<span class="sp-pagination-page-of">· {% trans page=paging.page, pages=last_page %}Page %(page)s of %(pages)s{% endtrans %}</span>{% endif %}
   </div>
   {% if last_page > 1 %}

@@ -15,8 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import MAX_SEARCH_OFFSET, MCP_SEARCH_MAX_LIMIT
 from specivo.models.user import User
-from specivo.services import search_service
+from specivo.services import search_keyword
 from specivo.services.search_service import SearchService
+from tests.factories.project import ProjectFactory
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -88,8 +89,11 @@ class TestService:
 
         monkeypatch.setattr(db_session, "execute", _capture)
         user: User = admin_client.state.user
+        # A search with no project in scope runs no keyword statement at all.
+        db_session.add(ProjectFactory.build(key="BOUND", identifier="bound"))
+        await db_session.flush()
         results, _, _ = await SearchService().search(db_session, "budget", user=user, offset=10_000_000, limit=25)
 
         assert results == []
         assert captured
-        assert max(p["part_limit"] for p in captured) <= search_service._MAX_PART_ROWS
+        assert max(p["part_limit"] for p in captured) <= search_keyword.MAX_PART_ROWS

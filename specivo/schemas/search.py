@@ -8,6 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from specivo.core.constants import SEARCH_COUNT_CAP
 from specivo.schemas.common import PaginatedResponse
 from specivo.schemas.links import LinkGraphOut
 
@@ -87,6 +88,24 @@ class SearchResult(BaseModel):
 
 class SearchResponse(PaginatedResponse[SearchResult]):
     """Paginated search results."""
+
+    total_is_lower_bound: bool = Field(
+        default=False,
+        description=(
+            f"True when keyword search stopped counting at {SEARCH_COUNT_CAP} matches: "
+            f"total_count is then {SEARCH_COUNT_CAP} and there are more (shown as {SEARCH_COUNT_CAP}+)."
+        ),
+    )
+
+
+def count_is_lower_bound(count: int) -> bool:
+    """Whether a keyword-search count stopped at the cap, so there are more matches than it says."""
+    return count > SEARCH_COUNT_CAP
+
+
+def count_label(count: int) -> str:
+    """A search count as shown: ``1000+`` past the cap, else the number."""
+    return f"{SEARCH_COUNT_CAP}+" if count_is_lower_bound(count) else str(count)
 
 
 class SearchFilters(BaseModel):

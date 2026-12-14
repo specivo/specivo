@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Awaitable
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import HTMLResponse
@@ -15,7 +15,7 @@ from specivo.core.constants import MAX_SEARCH_OFFSET
 from specivo.core.database import DB_SESSION
 from specivo.core.search_limits import enforce_search_rate_limit
 from specivo.core.security import ANONYMOUS_SEARCH_MAX_LIMIT, ANONYMOUS_SEARCH_MAX_OFFSET
-from specivo.schemas.search import SearchFilters
+from specivo.schemas.search import SearchFilters, count_label
 from specivo.services.project_service import ProjectService
 from specivo.services.search_service import SearchService
 from specivo.services.security_audit_service import SecurityAuditService
@@ -160,10 +160,19 @@ async def search_page(  # noqa: PLR0913
             "tags": [{"name": n} for n in tag_clean],
             "results": results,
             "total": total,
+            **_count_labels(total, type_counts),
             "paging": paging,
             "type_counts": type_counts,
         },
     )
+
+
+def _count_labels(total: int, type_counts: dict[str, int]) -> dict[str, Any]:
+    """The total and per-type counts as shown: ``1000+`` once keyword search stopped counting."""
+    return {
+        "total_label": count_label(total),
+        "count_labels": {name: count_label(n) for name, n in type_counts.items()},
+    }
 
 
 async def _metadata_filter_labels(
