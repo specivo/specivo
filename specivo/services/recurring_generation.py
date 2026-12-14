@@ -109,12 +109,13 @@ import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import Table, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.utils import utcnow
@@ -245,15 +246,30 @@ class RecurringGenerator(RecurringOccurrenceReader):
     async def _record_run(
         session: AsyncSession, pattern: RecurringPattern, now: datetime, created: list[Issue]
     ) -> None:
-        """Bookkeeping of a run (observability only — never used for dedupe)."""
-        pattern.last_run_at = now
+        """Bookkeeping of a run (observability only — never used for dedupe), outside the optimistic lock.
+
+        ``last_run_at``, ``last_generated_occurrence_at`` and the rotation
+        cursor are written by a plain ``UPDATE`` that leaves ``lock_version``
+        and ``updated_at`` alone, and set on *pattern* as committed values, so
+        the ORM never flushes them: every poll would otherwise bump the
+        version and turn a save made with the version read before the poll
+        into a 409.
+        """
+        values: dict[str, Any] = {"last_run_at": now, "rotation_index": pattern.rotation_index}
         max_occ = max((i.original_occurrence_at for i in created if i.original_occurrence_at is not None), default=None)
         if max_occ is not None and (
             pattern.last_generated_occurrence_at is None or max_occ > pattern.last_generated_occurrence_at
         ):
-            pattern.last_generated_occurrence_at = max_occ
-        session.add(pattern)
-        await session.flush()
+            values["last_generated_occurrence_at"] = max_occ
+        table = cast("Table", RecurringPattern.__table__)
+        await session.execute(
+            update(table)
+            .where(table.c.id == pattern.id)
+            # ``updated_at`` has an ``onupdate``; keep it for the saves people make.
+            .values(**values, updated_at=table.c.updated_at)
+        )
+        for key, value in values.items():
+            set_committed_value(pattern, key, value)
 
     async def _materialize_fixed(self, session: AsyncSession, run: _Run) -> list[Issue]:
         """Fixed-mode generation: fill in every missing in-window occurrence.
@@ -361,7 +377,7 @@ class RecurringGenerator(RecurringOccurrenceReader):
             exc = RecurrenceException(recurring_pattern_id=run.pattern.id, occurrence_at=occurrence)
         exc.kind = "skip"
         exc.override_payload = None
-        exc.reason = refusal.code
+        exc.reason = refusal.skip_reason
         exc.missing_permission = refusal.missing_permission
         session.add(exc)
         await session.flush()
@@ -514,7 +530,8 @@ class RecurringGenerator(RecurringOccurrenceReader):
             roster = rotation_user_ids(pattern.assignee_rotation)
             run.roster_assignable = await assignable_ids(session, project, roster, run.author)
         pick = next_assignable(pattern.assignee_rotation, pattern.rotation_index, run.roster_assignable)
-        pattern.rotation_index = pick.next_index
+        # Committed, not dirty: ``_record_run`` stores it outside the optimistic lock.
+        set_committed_value(pattern, "rotation_index", pick.next_index)
         if not used:
             return pick.user_id
         details = {
