@@ -86,7 +86,10 @@ class WikiContent(Base, TimestampMixin):
 
     __tablename__ = "wiki_contents"
 
-    __table_args__ = (UniqueConstraint("page_id", "version", name="uq_wiki_contents_page_version"),)
+    __table_args__ = (
+        UniqueConstraint("page_id", "version", name="uq_wiki_contents_page_version"),
+        Index("uq_wiki_contents_current_page", "page_id", unique=True, postgresql_where=text("is_current")),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     # Led by uq_wiki_contents_page_version (page_id, version).
@@ -95,6 +98,10 @@ class WikiContent(Base, TimestampMixin):
     text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     comments: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    # True on the page's highest version only. Kept by the database (trg_wiki_contents_current
+    # and trg_wiki_contents_current_moved, migration 0142) for every path that writes a
+    # version; keyword search reads only current versions. Never set it from Python.
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
 
     page: Mapped[WikiPage] = relationship("WikiPage", back_populates="contents", lazy="raise")
     author: Mapped[User] = relationship("User", lazy="raise")

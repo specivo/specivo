@@ -27,7 +27,7 @@ _MIGRATION_ONLY: dict[str, frozenset[str]] = {
     "column": frozenset({"issues.search_vector", "wiki_contents.search_vector"}),
     # The HNSW index of each embedding model is on its partition of the vector tables,
     # which the partition filter below skips with its indexes.
-    "index": frozenset({"ix_issues_search_gin", "ix_wiki_contents_search_gin"}),
+    "index": frozenset({"ix_issues_search_gin", "ix_wiki_contents_search_gin_current"}),
 }
 
 #: The schemas the models live in: the core and the conversations (``specivo.conversations``).
