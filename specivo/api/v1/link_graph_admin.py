@@ -134,7 +134,7 @@ _RESTART = Query(
 _FORCE = Query(
     False,
     description="Rebuild every source, also those whose text is unchanged since their links were built "
-    "(skipped by default, unless they hold an unresolved link).",
+    "(skipped by default, unless a target may have changed: see the configuration guide).",
 )
 
 

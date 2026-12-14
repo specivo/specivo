@@ -507,11 +507,20 @@ command line says another run holds the scope.
 
 **Unchanged link sources are skipped.** The link graph rebuild remembers what each issue
 description, comment and wiki page looked like when its links were last built, and skips the ones
-whose text has not changed since. A text is rebuilt anyway when it still holds a link to something
-missing (the target may exist by now), or when something it links to changed after its links were
-built: a page moved to the trash, renamed or moved, an issue moved or renumbered. A second rebuild with nothing changed therefore only
-reads. To rebuild everything anyway, for example when links look wrong, add `?force=true` or
-`--force` (`make rebuild-links ARGS=--force`).
+whose text has not changed since. A text is rebuilt anyway when:
+
+- it holds a link to something missing, or names a project key or a `[[Word:Page]]` page that did
+  not exist when it was built: the target may exist by now;
+- something it links to changed after its links were built (a page moved to the trash, renamed or
+  moved, an issue moved or renumbered), it reaches a page through a redirect left by a rename, or a
+  newer file with the name it links to was uploaded;
+- a project was created or a project key changed since it was built: a key may name another
+  project now. The first rebuild after such a change therefore rebuilds every text once.
+
+Changes up to 10 minutes before a text's last build count as after it, so a change that was still
+being saved while the rebuild read the text is never missed. A second rebuild with nothing changed
+otherwise only reads. To rebuild everything anyway, for example when links look wrong, add
+`?force=true` or `--force` (`make rebuild-links ARGS=--force`).
 
 **Progress.** The settings cards show the running count, and a job that stopped part-way shows
 *Stopped after N of about M; the next run resumes there.* Administrators can read the same
@@ -530,9 +539,15 @@ worker; start it again to resume. The status endpoints of each job carry the sam
 `.../search/reindex/status/`, `.../links/rebuild/status/` and
 `/api/v1/admin/embedding-models/{id}/backfill/status/`.
 
-A project manager who is not an administrator sees a project's link rebuild progress and source
-count, but not how many sources were rebuilt or skipped, nor the per-source errors: those depend on
-links into projects the manager may not see.
+A project manager who is not an administrator sees a project's search index and link rebuild
+progress (`state`, `processed`, `total`, `resumable`) and source count, but not the job's `cursor`,
+`params` or `task_id`, nor how many link sources were rebuilt or skipped and the per-source errors:
+those depend on links into projects the manager may not see.
+
+A failed embedding backfill is retried once after a minute. Until then it keeps the model's run
+lock, so no other backfill of the model starts in between, and the retry resumes only if the job is
+still the one that failed. A backfill whose model produces no vectors (its files were removed) stops
+with `EmbeddingUnavailableError` rather than finishing with nothing embedded.
 
 ## Email (SMTP)
 

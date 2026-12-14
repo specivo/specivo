@@ -18,22 +18,36 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable, Sequence
+from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.models.entity_link import SOURCE_ISSUE, SOURCE_JOURNAL, SOURCE_WIKI_PAGE, EntityLink
+from specivo.models.attachment import Attachment
+from specivo.models.entity_link import (
+    KIND_ATTACHMENT_LINK,
+    SOURCE_ISSUE,
+    SOURCE_JOURNAL,
+    SOURCE_WIKI_PAGE,
+    EntityLink,
+)
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.link_source_digest import LinkSourceDigest
+from specivo.models.project import Project, ProjectKeyAlias
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 
 #: Bump when the links a given text yields change (the parser, the resolution rules): every
 #: stored digest then differs, and the next full rebuild rebuilds every source.
 LINK_EXTRACTION_VERSION = 1
+
+#: How long before a build a change to a target still makes the source stale. A change is
+#: stamped with its transaction's start, which can precede a build that read the target
+#: before the change committed; no write transaction is expected to run this long.
+STALE_MARGIN = timedelta(minutes=10)
 
 _UNRESOLVED = and_(
     EntityLink.target_issue_id.is_(None),
@@ -66,11 +80,20 @@ def text_digest(project_id: int, owner: tuple[str, int | None], text: str) -> by
     return digest.digest()
 
 
-async def record(session: AsyncSession, source_type: str, source_id: int, digest: bytes) -> None:
-    """Remember that the source's links were just built from *digest*."""
-    stmt = pg_insert(LinkSourceDigest).values(source_type=source_type, source_id=source_id, digest=digest)
+async def record(
+    session: AsyncSession, source_type: str, source_id: int, digest: bytes, *, dropped: bool = False
+) -> None:
+    """Remember that the source's links were just built from *digest*; *dropped*: a candidate stored no row."""
+    stmt = pg_insert(LinkSourceDigest).values(
+        source_type=source_type, source_id=source_id, digest=digest, has_dropped_candidates=dropped
+    )
     stmt = stmt.on_conflict_do_update(
-        index_elements=["source_type", "source_id"], set_={"digest": stmt.excluded.digest, "built_at": func.now()}
+        index_elements=["source_type", "source_id"],
+        set_={
+            "digest": stmt.excluded.digest,
+            "has_dropped_candidates": stmt.excluded.has_dropped_candidates,
+            "built_at": func.now(),
+        },
     )
     await session.execute(stmt)
 
@@ -85,42 +108,67 @@ async def forget(session: AsyncSession, source_type: str, source_id: int) -> Non
 
 
 async def sources_to_rebuild(session: AsyncSession, source_type: str, ids: Sequence[int]) -> list[int]:
-    """The ids among *ids* to rebuild: text changed since the links were built, never built, or a link unresolved."""
+    """The ids among *ids* whose links may differ from what a rebuild would store now.
+
+    A source is rebuilt when its text changed since its links were built (or
+    they never were), when it holds an unresolved link or dropped a candidate
+    (the target may exist by now), when it was built before the newest project
+    or key change (a key may name another project now), or when a target it
+    links to changed (``_stale_targets``).
+    """
     if not ids:
         return []
     current = await current_digests(session, source_type, ids)
-    stored_rows = await session.execute(
-        select(LinkSourceDigest.source_id, LinkSourceDigest.digest).where(
-            LinkSourceDigest.source_type == source_type, LinkSourceDigest.source_id.in_(ids)
+    stored = {
+        source_id: (digest, dropped, built_at)
+        for source_id, digest, dropped, built_at in await session.execute(
+            select(
+                LinkSourceDigest.source_id,
+                LinkSourceDigest.digest,
+                LinkSourceDigest.has_dropped_candidates,
+                LinkSourceDigest.built_at,
+            ).where(LinkSourceDigest.source_type == source_type, LinkSourceDigest.source_id.in_(ids))
         )
-    )
-    stored = _pairs(stored_rows)
+    }
+    epoch = await _key_epoch(session)
     column = _SOURCE_COLUMNS[source_type]
     unresolved = set((await session.execute(select(column).where(column.in_(ids), _UNRESOLVED).distinct())).scalars())
     stale = await _stale_targets(session, source_type, ids)
-    return [
-        source_id
-        for source_id in ids
-        if source_id in unresolved
-        or source_id in stale
-        or current.get(source_id) is None
-        or stored.get(source_id) != current[source_id]
-    ]
+
+    def changed(source_id: int) -> bool:
+        row, now = stored.get(source_id), current.get(source_id)
+        if row is None or now is None:
+            return True
+        digest, dropped, built_at = row
+        return digest != now or dropped or (epoch is not None and built_at - STALE_MARGIN < epoch)
+
+    return [source_id for source_id in ids if source_id in unresolved or source_id in stale or changed(source_id)]
+
+
+async def _key_epoch(session: AsyncSession) -> datetime | None:
+    """When a project key last came into use: the newest project, or the newest key change."""
+    created = await session.scalar(select(func.max(Project.created_at)))
+    renamed = await session.scalar(select(func.max(ProjectKeyAlias.renamed_at)))
+    return max((t for t in (created, renamed) if t is not None), default=None)
 
 
 async def _stale_targets(session: AsyncSession, source_type: str, ids: Sequence[int]) -> set[int]:
-    """Sources with a link whose target changed after the links were built.
+    """Sources with a link whose target changed, or may resolve elsewhere, since the links were built.
 
-    The text alone does not fix a link: a target page moved to the trash,
-    renamed or moved to another wiki, or an issue moved or renumbered (a
-    project key change rewrites its issues) changes what the same text
-    resolves to. Projects are not compared: their row changes for unrelated
-    reasons, the end of every rebuild among them, which would make every
-    source look stale; a link left unresolved by a missing project is
-    rebuilt anyway.
+    The text alone does not fix a link. A target page moved to the trash,
+    renamed or moved to another wiki, or an issue moved or renumbered changes
+    what the same text resolves to; so does a page reached through a redirect
+    (a new page may take the old slug) and a newer file of the same name (the
+    newest wins). Projects are not compared here: their row changes for
+    unrelated reasons, the end of every rebuild among them; a new project or
+    key change is caught by the key epoch in ``sources_to_rebuild``.
+
+    A change counts from ``STALE_MARGIN`` before the build: its timestamp is
+    its transaction's start, which can be earlier than a build that read the
+    target before the change committed.
     """
     column = _SOURCE_COLUMNS[source_type]
-    built = LinkSourceDigest.built_at
+    since = LinkSourceDigest.built_at - STALE_MARGIN
     stmt = (
         select(column)
         .join(
@@ -133,13 +181,45 @@ async def _stale_targets(session: AsyncSession, source_type: str, ids: Sequence[
             column.in_(ids),
             or_(
                 WikiPage.deleted_at.is_not(None),
-                WikiPage.updated_at > built,
-                Issue.updated_at > built,
+                WikiPage.updated_at > since,
+                WikiPage.slug != EntityLink.target_ref,
+                Issue.updated_at > since,
+                and_(EntityLink.kind == KIND_ATTACHMENT_LINK, _newer_file(since)),
             ),
         )
         .distinct()
     )
     return {source_id for source_id in (await session.execute(stmt)).scalars() if source_id is not None}
+
+
+def _newer_file(since: Any) -> Any:
+    """A file named like the link's target, added to the source's project after *since*.
+
+    The project's issue, comment and wiki-page files: every file the resolver
+    may pick for the source (an issue's text looks only at its own issue's,
+    a subset).
+    """
+    project = EntityLink.source_project_id
+    return exists().where(
+        Attachment.filename == EntityLink.target_ref,
+        Attachment.created_at > since,
+        or_(
+            and_(
+                Attachment.container_type == "Issue",
+                Attachment.container_id.in_(select(Issue.id).where(Issue.project_id == project)),
+            ),
+            and_(
+                Attachment.container_type == "Journal",
+                Attachment.container_id.in_(select(Journal.id).where(Journal.project_id == project)),
+            ),
+            and_(
+                Attachment.container_type == "WikiPage",
+                Attachment.container_id.in_(
+                    select(WikiPage.id).join(Wiki, Wiki.id == WikiPage.wiki_id).where(Wiki.project_id == project)
+                ),
+            ),
+        ),
+    )
 
 
 async def current_digests(session: AsyncSession, source_type: str, ids: Sequence[int]) -> dict[int, bytes]:

@@ -257,16 +257,23 @@ async def _rebuild_in_batches(
                 await session.commit()
             if not ids:
                 break
-            await _rebuild_page(factory, run, source_type, ids, force=force)
+            await _rebuild_page(factory, run, source_type, ids, progress, force=force)
             after = ids[-1]
-            if progress is not None:
-                await progress(run.processed, max(run.total or 0, run.processed))
 
 
 async def _rebuild_page(
-    factory: async_sessionmaker[AsyncSession], run: jobs.JobRun, source_type: str, ids: list[int], *, force: bool
+    factory: async_sessionmaker[AsyncSession],
+    run: jobs.JobRun,
+    source_type: str,
+    ids: list[int],
+    progress: Callable[[int, int], Awaitable[None]] | None,
+    *,
+    force: bool,
 ) -> None:
     """Rebuild the sources of a page that need it, ``LINK_REBUILD_BATCH`` per transaction, moving the cursor with each.
+
+    *progress* runs after every batch: it also keeps the run lock alive, so a
+    page of slow sources cannot outlast the lock.
 
     A source that fails inside a batch (a lock timeout, a deadlock with a
     queued per-source rebuild) is tried again on its own once the batch is
@@ -293,8 +300,21 @@ async def _rebuild_page(
             await jobs.advance(session, run, {"phase": source_type, "last_id": last_id}, upto - counted, stats)
             await session.commit()
         counted = upto
-        if failed:
-            await _retry_alone(factory, service, run, [key for key, _reason in failed])
+        await _after_batch(factory, service, run, failed, progress)
+
+
+async def _after_batch(
+    factory: async_sessionmaker[AsyncSession],
+    service: Any,
+    run: jobs.JobRun,
+    failed: list[tuple[tuple[str, int], str]],
+    progress: Callable[[int, int], Awaitable[None]] | None,
+) -> None:
+    """Retry the batch's failed sources one by one, then report progress (which keeps the run lock alive)."""
+    if failed:
+        await _retry_alone(factory, service, run, [key for key, _reason in failed])
+    if progress is not None:
+        await progress(run.processed, max(run.total or 0, run.processed))
 
 
 async def _retry_alone(
@@ -412,7 +432,8 @@ def job_for_viewer(job: dict[str, Any] | None, user: User) -> dict[str, Any] | N
     """A serialized link rebuild job (``maintenance_jobs.serialize``) as *user* may see it."""
     if job is None or is_global_admin(user):
         return job
-    return {**job, "stats": for_viewer(job.get("stats") or {}, user)}
+    shown = jobs.for_viewer(job, user) or {}
+    return {**shown, "stats": for_viewer(job.get("stats") or {}, user)}
 
 
 async def last_result(session: AsyncSession, project_id: int | None) -> dict[str, Any] | None:

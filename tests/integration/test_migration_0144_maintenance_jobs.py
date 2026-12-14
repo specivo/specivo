@@ -71,6 +71,10 @@ async def test_tables_are_created_and_dropped() -> None:
         await _execute(
             "INSERT INTO link_source_digests (source_type, source_id, digest) VALUES ('issue', 1, :d)", d=b"\x00" * 16
         )
+        [(dropped, built)] = await _execute(
+            "SELECT has_dropped_candidates, built_at IS NOT NULL FROM link_source_digests WHERE source_id = 1"
+        )
+        assert (dropped, built) == (False, True)
 
         _alembic("downgrade", "0143")
         assert await _tables() == set()

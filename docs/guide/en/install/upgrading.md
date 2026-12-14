@@ -251,8 +251,9 @@ migration runs when the `api` container starts.
 
 Migration `0144` adds two empty tables: `maintenance_jobs`, where the search index rebuild, the link
 graph rebuild and the embedding backfill record their progress, and `link_source_digests`, where the
-link graph rebuild remembers what each text looked like when its links were built. The migration
-takes moments and needs nothing from you.
+link graph rebuild remembers what each text looked like when its links were built (and whether it
+named a key or page that did not exist yet). The migration takes moments and needs nothing from
+you.
 
 These jobs now commit in small batches and resume where they stopped when started again; see
 [Long-running maintenance jobs](configuration.md#maintenance-jobs). The first full link graph

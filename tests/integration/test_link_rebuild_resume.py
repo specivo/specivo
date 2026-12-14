@@ -11,18 +11,22 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from specivo.models.attachment import Attachment
 from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
 from specivo.models.link_source_digest import LinkSourceDigest
-from specivo.models.project import Project
+from specivo.models.project import EnabledModule, Project
+from specivo.models.wiki import WikiPage, WikiRedirect
+from specivo.services import entity_link_digest as link_digest
 from specivo.services import link_graph_admin_service as admin
 from specivo.services import maintenance_jobs
 from specivo.services.entity_link_digest import sources_to_rebuild
 from specivo.services.entity_link_service import EntityLinkService
 from specivo.services.wiki_service import WikiService
+from tests.factories.project import ProjectFactory
 from tests.factories.user import TEST_PASSWORD, UserFactory
 from tests.integration.link_graph_helpers import World, build_world, comment, grant, issue, page, rebuild
 
@@ -32,6 +36,12 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 @pytest.fixture
 async def world(db_session: AsyncSession) -> World:
     return await build_world(db_session, "LRR")
+
+
+@pytest.fixture(autouse=True)
+def no_margin(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every write of a test shares one transaction and so one ``now()``: no margin, or every link looks stale."""
+    monkeypatch.setattr(link_digest, "STALE_MARGIN", timedelta(0))
 
 
 def _factory(db: AsyncSession) -> async_sessionmaker[AsyncSession]:
@@ -120,6 +130,101 @@ class TestDigests:
             select(LinkSourceDigest.source_id).where(LinkSourceDigest.source_id == 987_654_321)
         )
         assert stored is None
+
+
+class TestResolutionChanges:
+    """What the same text resolves to can change without the text: those sources are rebuilt."""
+
+    async def test_a_key_no_project_had_resolves_once_the_project_exists(self, db_session, world):
+        source = await issue(db_session, world, world.home, "Ahead", "Waits for LRRN-1 and [[LRRN:Plan]].")
+        await rebuild(db_session, source)
+        digest = await db_session.get(LinkSourceDigest, ("issue", source.id))
+        assert digest is not None and digest.has_dropped_candidates
+        assert await sources_to_rebuild(db_session, "issue", [source.id]) == [source.id]
+
+        newp = ProjectFactory.build(key="LRRN", name="LRR New", is_public=False)
+        db_session.add(newp)
+        await db_session.flush()
+        db_session.add_all(
+            [EnabledModule(project_id=newp.id, name="wiki"), EnabledModule(project_id=newp.id, name="issue_tracking")]
+        )
+        await db_session.commit()
+        target = await issue(db_session, world, newp, "First of the new project")
+        plan = await page(db_session, world, newp, "Plan")
+
+        await admin.run_full_rebuild(_factory(db_session), world.home.id, triggered_by="test")
+        rows = (
+            await db_session.execute(
+                select(EntityLink.target_issue_id, EntityLink.target_wiki_page_id).where(
+                    EntityLink.source_issue_id == source.id
+                )
+            )
+        ).all()
+        assert {r.target_issue_id for r in rows} - {None} == {target.id}
+        assert {r.target_wiki_page_id for r in rows} - {None} == {plan.id}
+
+    async def test_a_new_project_or_key_change_makes_built_sources_stale(self, db_session, world):
+        guide, setup, first, second, note = await _content(db_session, world)
+        await rebuild(db_session, guide, setup, first, second, note)
+        assert await sources_to_rebuild(db_session, "journal", [note.id]) == []
+
+        later = datetime.now(UTC) + timedelta(hours=1)
+        await db_session.execute(update(Project).where(Project.id == world.hidden.id).values(created_at=later))
+        await db_session.commit()
+        assert await sources_to_rebuild(db_session, "journal", [note.id]) == [note.id]
+
+    async def test_a_link_reached_through_a_redirect_is_always_rebuilt(self, db_session, world):
+        old = await page(db_session, world, world.home, "Old Name")
+        source = await page(db_session, world, world.home, "Pointer", "See [[Old Name]].")
+        await rebuild(db_session, source)
+        assert await sources_to_rebuild(db_session, "wiki_page", [source.id]) == []
+
+        # Renamed: the link now reaches the page through the redirect, and a new page may take the old slug.
+        await db_session.execute(update(WikiPage).where(WikiPage.id == old.id).values(slug="new-name"))
+        db_session.add(WikiRedirect(wiki_id=old.wiki_id, title_from="old-name", redirected_to="new-name"))
+        await db_session.commit()
+        await rebuild(db_session, source)
+        target = await db_session.scalar(
+            select(EntityLink.target_wiki_page_id).where(EntityLink.source_wiki_page_id == source.id)
+        )
+        assert target == old.id
+        assert await sources_to_rebuild(db_session, "wiki_page", [source.id]) == [source.id]
+
+    async def test_a_newer_file_of_the_same_name_makes_the_source_stale(self, db_session, world):
+        source = await issue(db_session, world, world.home, "With a file", "[notes](notes.txt)")
+        db_session.add(_file(source.id, world, "lrr-notes-1"))
+        await db_session.commit()
+        await rebuild(db_session, source)
+        assert await sources_to_rebuild(db_session, "issue", [source.id]) == []
+
+        newer = _file(source.id, world, "lrr-notes-2")
+        newer.created_at = datetime.now(UTC) + timedelta(hours=1)
+        db_session.add(newer)
+        await db_session.commit()
+        assert await sources_to_rebuild(db_session, "issue", [source.id]) == [source.id]
+
+    async def test_a_change_just_before_the_build_counts_within_the_margin(self, db_session, world, monkeypatch):
+        guide, setup, first, second, note = await _content(db_session, world)
+        await rebuild(db_session, guide, setup, first, second, note)
+        # Stamped a minute before the build (its transaction began earlier) but committed after the build read it.
+        await db_session.execute(
+            update(Issue).where(Issue.id == second.id).values(updated_at=func.now() - timedelta(minutes=1))
+        )
+        await db_session.commit()
+        assert await sources_to_rebuild(db_session, "journal", [note.id]) == []
+        monkeypatch.setattr(link_digest, "STALE_MARGIN", timedelta(minutes=10))
+        assert await sources_to_rebuild(db_session, "journal", [note.id]) == [note.id]
+
+
+def _file(issue_id: int, world: World, disk_name: str) -> Attachment:
+    return Attachment(
+        container_type="Issue",
+        container_id=issue_id,
+        filename="notes.txt",
+        disk_filename=disk_name,
+        filesize=1,
+        author_id=world.admin.id,
+    )
 
 
 class TestSkipUnchanged:
@@ -227,6 +332,19 @@ class TestResume:
         assert (summary["skipped"], summary["rebuilt"]) == (2, 3)
         assert (await _job(db_session, world.home.id))["attempts"] == 1
 
+    async def test_progress_runs_after_every_batch(self, db_session, world, monkeypatch):
+        """Progress also refreshes the run lock: once per batch, not once per scanned page."""
+        await _content(db_session, world)
+        monkeypatch.setattr(admin, "LINK_REBUILD_BATCH", 1)
+        reports: list[tuple[int, int]] = []
+
+        async def report(processed: int, total: int) -> None:
+            reports.append((processed, total))
+
+        await admin.run_full_rebuild(_factory(db_session), world.home.id, progress=report)
+        # Each type fits one scanned page; reported after each of the five one-source batches.
+        assert [processed for processed, _total in reports] == [1, 2, 3, 4, 5]
+
     async def test_a_batch_failure_is_retried_alone(self, db_session, world, monkeypatch):
         _guide, _setup, first, _second, _note = await _content(db_session, world)
         original = EntityLinkService.rebuild_source
@@ -304,6 +422,7 @@ class TestFiguresByViewer:
         payload = await self._status(client, manager, world)
         for result in (payload["last_result"], payload["last_rebuild"], payload["job"]["stats"]):
             assert not {"rebuilt", "skipped", "errors"} & set(result), result
+        assert not {"cursor", "params", "task_id"} & set(payload["job"])
         assert payload["last_result"]["sources"] == 5 and payload["job"]["processed"] == 5
 
     async def test_a_global_admin_sees_every_figure(self, client, db_session, world):
@@ -313,3 +432,26 @@ class TestFiguresByViewer:
         payload = await self._status(client, world.admin, world)
         assert (payload["last_result"]["rebuilt"], payload["last_result"]["skipped"]) == (5, 0)
         assert payload["job"]["stats"]["rebuilt"] == 5 and payload["last_rebuild"]["rebuilt"] == 5
+        assert {"cursor", "params", "task_id"} <= set(payload["job"])
+
+    @pytest.mark.parametrize("as_admin", [False, True])
+    async def test_the_search_reindex_job_shows_its_progress_only_to_a_manager(
+        self, client, db_session, world, manager, as_admin
+    ):
+        from specivo.services.search_reindex_service import reindex_fts
+
+        await _content(db_session, world)
+        await reindex_fts(db_session, project_id=world.home.id, task_id="lrr-fts")
+        user = world.admin if as_admin else manager
+        resp = await client.post("/api/v1/auth/login/", json={"login": user.login, "password": TEST_PASSWORD})
+        headers = {"Authorization": f"Bearer {resp.json()['access_token']}"}
+        for url in (
+            f"/api/v1/projects/{world.home.key}/search/reindex/status/",
+            f"/api/v1/projects/{world.home.key}/search/fts/",
+        ):
+            resp = await client.get(url, headers=headers)
+            assert resp.status_code == 200, resp.text
+            job = resp.json()["job"]
+            assert (job["state"], job["resumable"]) == ("done", False) and job["processed"] >= 1
+            hidden = {"cursor", "params", "task_id"} & set(job)
+            assert hidden == ({"cursor", "params", "task_id"} if as_admin else set())

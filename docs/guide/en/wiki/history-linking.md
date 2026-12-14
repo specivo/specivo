@@ -156,8 +156,8 @@ scheduler to be running.
 it: imports rebuild the graph themselves. Use it after a large data import from outside Specivo, after
 an upgrade that changes what counts as a link, or when links look out of date. The rebuild runs in the
 background with a progress count, and only one runs per project at a time. It skips the texts that have
-not changed since their links were last built (unless they link to something missing or to a page or
-issue that changed since), and a
+not changed since their links were last built (unless they link to something missing, name a key or
+page that did not exist yet, or link to a page or issue that changed since), and a
 rebuild that stopped part-way resumes where it stopped the next time you start it. From the command
 line, `make rebuild-links` (or `make rebuild-links PROJECT=ACME`) does the same; add `ARGS=--force` to
 rebuild every text and `ARGS=--restart` to start from the beginning. See

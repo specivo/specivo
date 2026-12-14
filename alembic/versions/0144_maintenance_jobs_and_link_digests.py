@@ -56,6 +56,7 @@ def upgrade() -> None:
         sa.Column("source_type", sa.String(16), primary_key=True),
         sa.Column("source_id", sa.Integer(), primary_key=True),
         sa.Column("digest", sa.LargeBinary(16), nullable=False),
+        sa.Column("has_dropped_candidates", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column("built_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
 
