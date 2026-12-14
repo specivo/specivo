@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.constants import MAX_SEARCH_OFFSET
+from specivo.core.constants import MAX_SEARCH_OFFSET, SEARCH_COUNT_CAP
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import (
     AnonymousAccessDeniedError,
@@ -29,7 +29,7 @@ from specivo.core.security import (
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.links import LinkGraphOut
-from specivo.schemas.search import SearchFilters, SearchResponse, SearchResult
+from specivo.schemas.search import SearchFilters, SearchResponse, SearchResult, count_is_lower_bound
 from specivo.services.entity_link_query import expand_hits
 from specivo.services.project_service import ProjectService
 from specivo.services.search_service import SearchService
@@ -275,6 +275,16 @@ async def _audit_search(
         logger.warning("Failed to log search query audit", exc_info=True)
 
 
+def _reported_total(query: str, mode: str, total: int) -> tuple[int, bool]:
+    """The total a search response reports, and whether more match than it says.
+
+    Keyword search stops counting past ``SEARCH_COUNT_CAP`` and reports the
+    cap; the other listings count exactly.
+    """
+    lower_bound = mode == "keyword" and bool(query.strip()) and count_is_lower_bound(total)
+    return (SEARCH_COUNT_CAP if lower_bound else total), lower_bound
+
+
 @router.get(
     "/search/",
     response_model=SearchResponse,
@@ -428,8 +438,10 @@ async def search(  # noqa: PLR0913
         for index, graph in (await expand_hits(db, user, items)).items():
             items[index].links = LinkGraphOut.model_validate(graph.as_dict())
 
+    total_count, lower_bound = _reported_total(q, mode, total_count)
     return SearchResponse(
         total_count=total_count,
+        total_is_lower_bound=lower_bound,
         offset=offset,
         limit=limit,
         items=items,

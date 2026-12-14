@@ -15,6 +15,7 @@ working after the migration.
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
 
@@ -28,6 +29,9 @@ from specivo.models.watcher import Watcher
 from specivo.models.wiki import WikiContent, WikiPage, WikiRedirect
 from specivo.services.wiki_service import WikiService
 from specivo.services.wiki_utils import slugify
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -60,13 +64,29 @@ async def _add_new_revisions(ctx: PhaseContext, page_id: int, ir: IRWikiPage) ->
     history again; what was imported before is in the identifier map and is
     skipped, and a revision made since then becomes the page's newest version.
     """
-    page = await ctx.session.get(WikiPage, page_id)
+    page, next_version = await lock_page_for_revisions(ctx.session, page_id)
     if page is None:
         return
+    await _replay_revisions(ctx, page, ir.versions or [], next_version=next_version)
+
+
+async def lock_page_for_revisions(session: AsyncSession, page_id: int) -> tuple[WikiPage | None, int]:
+    """Lock the page row, then read the number its next version takes: (page, number); None if it is gone.
+
+    The lock comes first: an editor saving the page at the same time would
+    otherwise take the same number, or the current mark, and one of the two
+    writes would fail. The editor's save waits for the import's transaction,
+    and the import waits for a save already under way, then numbers after it.
+    """
+    page = await session.scalar(
+        select(WikiPage).where(WikiPage.id == page_id).with_for_update().execution_options(populate_existing=True)
+    )
+    if page is None:
+        return None, 0
     last = (
-        await ctx.session.execute(select(func.max(WikiContent.version)).where(WikiContent.page_id == page_id))
+        await session.execute(select(func.max(WikiContent.version)).where(WikiContent.page_id == page_id))
     ).scalar_one()
-    await _replay_revisions(ctx, page, ir.versions or [], next_version=(last or 0) + 1)
+    return page, (last or 0) + 1
 
 
 async def _create_page(ctx: PhaseContext, project_id: int, ir: IRWikiPage) -> WikiPage | None:

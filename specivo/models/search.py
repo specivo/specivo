@@ -9,6 +9,7 @@ from __future__ import annotations
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    FetchedValue,
     ForeignKey,
     Index,
     Integer,
@@ -112,6 +113,8 @@ class SearchChunk(Base, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("source_id", "chunk_index", name="uq_search_chunk"),
         Index("ix_search_chunks_fts", "search_vector", postgresql_using="gin"),
+        # A project's keyword search walks its chunks of one type, newest first.
+        Index("ix_search_chunks_type_project_id", "source_type", "project_id", "id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -119,6 +122,11 @@ class SearchChunk(Base, TimestampMixin):
     source_id: Mapped[int] = mapped_column(ForeignKey("search_sources.id", ondelete="CASCADE"), nullable=False)
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    # Copies of the source's project and type, so keyword search filters chunks without a
+    # join. The trg_search_chunks_search_vector trigger sets both from search_sources on
+    # every insert and content update (see migration 0141); whatever is written is replaced.
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False, server_default=FetchedValue())
+    source_type: Mapped[str] = mapped_column(String(30), nullable=False, server_default=FetchedValue())
     # Maintained by the trg_search_chunks_search_vector trigger using the
     # per-project FTS language (see migration 0025). Previously a generated
     # column hardcoded to 'english'.

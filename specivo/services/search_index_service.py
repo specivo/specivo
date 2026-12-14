@@ -259,6 +259,9 @@ def write_source_chunks(conn: Connection, source_type: str, entity_id: int, proj
                 "source_id": source_id,
                 "chunk_index": idx,
                 "content": text,
+                # The chunk FTS trigger sets these from the source as well.
+                "project_id": project_id,
+                "source_type": source_type,
                 "metadata_json": {"source_type": source_type, "entity_id": entity_id, "project_id": project_id},
             }
             for idx, text in enumerate(chunks)

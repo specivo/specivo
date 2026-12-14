@@ -59,7 +59,7 @@
       <button type="button" class="scope-tab{{ ' active' if scope == s_val else '' }}" :disabled="submitting"
               @click="$refs.scopeInput.value = '{{ s_val }}'; submitting = true; $el.closest('form').submit()">
         <span class="scope-tab-icon">{{ tab_icons[s_val] | safe }}</span>
-        {{ s_label }}{% if (query or mf or tags) and s_count is not none and s_count != '' %} ({{ s_count }}){% endif %}
+        {{ s_label }}{% if (query or mf or tags) and s_count is not none and s_count != '' %} ({{ count_labels.get(s_val, s_count) if count_labels is defined else s_count }}){% endif %}
       </button>
       {% endfor %}
     </div>
@@ -150,7 +150,9 @@
 {% if query or mf or tags %}
 {# Results header #}
 <div class="search-results-header">
-  {% if query %}
+  {% if query and total_label is defined and total_label != (total | string) %}
+  {% trans label=total_label, query=query %}%(label)s results for &ldquo;%(query)s&rdquo;{% endtrans %}
+  {% elif query %}
   {% trans count=total, query=query %}%(count)s result for &ldquo;%(query)s&rdquo;{% pluralize %}%(count)s results for &ldquo;%(query)s&rdquo;{% endtrans %}
   {% elif tags %}
   {% set tag_list = tags | map(attribute='name') | join(', ') %}
@@ -299,10 +301,10 @@
   {% endfor %}
 </div>
 
-{{ pagination(total, paging, base ~ "/search/", ns.params | urlencode) }}
+{{ pagination(total, paging, base ~ "/search/", ns.params | urlencode, total_label) }}
 
 {% elif paging.past_end(total) %}
-{{ pagination(total, paging, base ~ "/search/", ns.params | urlencode) }}
+{{ pagination(total, paging, base ~ "/search/", ns.params | urlencode, total_label) }}
 {% else %}
 <div class="card search-empty">
   {% if query %}

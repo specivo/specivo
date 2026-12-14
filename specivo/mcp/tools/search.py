@@ -15,6 +15,7 @@ from specivo.mcp.tools._common import _log_tool, _project_svc, _search_svc
 from specivo.mcp.tools.links import _one_line_in_place
 from specivo.mcp.untrusted import content_block, one_line
 from specivo.models.user import User
+from specivo.schemas.search import count_label
 from specivo.services.entity_link_compact import compact_edges
 from specivo.services.entity_link_model import LinkGraph
 from specivo.services.entity_link_query import expand_hits
@@ -73,7 +74,7 @@ async def _search(
             hits.extend(_context_lines(context[index]))
     # The hits are one block: titles and snippets are what people wrote, each on a line of its own.
     lines = [
-        f"Search results for '{one_line(query)}' [mode={mode}] ({total} total):",
+        f"Search results for '{one_line(query)}' [mode={mode}] ({count_label(total, capped=mode == 'keyword')} total):",
         "",
         *(content_block(hits, "search results") or ["  (no results)"]),
     ]

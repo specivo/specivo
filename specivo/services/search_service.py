@@ -26,10 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.constants import (
-    MAX_PAGE_LIMIT,
-    MAX_SEARCH_OFFSET,
     RRF_K,
-    SEARCH_FTS_HEADLINE_OPTIONS,
     SEARCH_HYBRID_PREFETCH_LIMIT,
     SEARCH_SNIPPET_MAX_CHARS,
     SEMANTIC_CANDIDATE_GROWTH,
@@ -47,7 +44,7 @@ from specivo.schemas.search import (
     SearchSourceType,
 )
 from specivo.search import vectors
-from specivo.services import issue_ownership, search_decisions, search_person_binding
+from specivo.services import issue_ownership, search_decisions, search_keyword, search_person_binding
 from specivo.services.api_key_scope import acts_as_admin, scope_project_ids
 from specivo.services.permission_service import Permission
 from specivo.services.search_attachment_gate import admin_comment_file_sql
@@ -176,9 +173,6 @@ MAX_QUERY_CHARS = 1000
 
 _PG_INT_MAX = 2**31 - 1
 
-# Most rows one keyword-search part ranks: the deepest offset plus one page.
-_MAX_PART_ROWS = MAX_SEARCH_OFFSET + MAX_PAGE_LIMIT
-
 
 def extract_identifiers(query: str) -> list[str]:
     """Return the distinct identifier tokens in *query*, uppercased, in order of appearance."""
@@ -239,24 +233,6 @@ class _ParsedQuery:
     @property
     def has_text(self) -> bool:
         return bool(self.text.strip())
-
-    def tsquery_from_sql(self, cfg: str) -> str:
-        """Return a ``LATERAL`` FROM item exposing the tsquery as column ``query``.
-
-        *cfg* is the regconfig expression for the row. Free text goes through
-        ``plainto_tsquery`` (bound as ``:query``), after ``specivo_fts_text``
-        so the parser reads it in linear time, as it does indexed text;
-        identifiers are ANDed in as
-        exact lexemes (bound as ``:identifier_query``). Each operand is
-        emitted only when present, since an empty tsquery operand makes
-        PostgreSQL log a notice per row.
-        """
-        if not self.identifiers:
-            return f"plainto_tsquery({cfg}, specivo_fts_text(:query)) AS query"
-        identifier_query = "CAST(:identifier_query AS tsquery)"
-        if not self.has_text:
-            return f"(SELECT {identifier_query} AS query) AS query_src"
-        return f"(SELECT plainto_tsquery({cfg}, specivo_fts_text(:query)) && {identifier_query} AS query) AS query_src"
 
     def bind_params(self) -> dict[str, Any]:
         # Identifiers match [A-Za-z0-9_-] only, so quoting them as tsquery
@@ -368,35 +344,6 @@ def _empty_type_counts(*, include_all: bool = False) -> dict[str, int]:
     if include_all:
         counts["all"] = 0
     return counts
-
-
-#: Keyword-search result types, in the order their parts are joined.
-_FTS_TYPES: tuple[str, ...] = ("issues", "wiki", "comments", "attachments", "decisions")
-#: Types that cannot carry tags: left out while a tag filter is on.
-_UNTAGGABLE_TYPES = frozenset({"comments", "attachments", "decisions"})
-
-
-@dataclass
-class _FtsQuery:
-    """The SQL fragments the keyword-search parts and counts of one query share."""
-
-    user: User
-    parsed: _ParsedQuery
-    issue_project_filter: str
-    wiki_project_filter: str
-    comment_project_filter: str
-    issue_visibility: str
-    wiki_visibility: str
-    comment_visibility: str
-    issue_filter_sql: str
-    tsq_i: str
-    tsq_w: str
-    tsq_ci: str
-    pinned_exclusion: str = ""
-    wiki_tag_filter: str = ""
-    tags_active: bool = False
-    decision_project_filter: str = ""
-    tsq_d: str = ""
 
 
 def _fts_result(row: Any) -> SearchResult:
@@ -641,98 +588,6 @@ class SearchService:
     def _attachment_visibility_cte_clause(self, user: User) -> str:
         """Attachment visibility for keyword search (aliases ``att``, ``ai``, ``awp``, ``aw``)."""
         return self._attachment_visibility_sql(user, "att", "ai", "awp", "aw")
-
-    @staticmethod
-    def _att_project_filter(project_filter: str) -> str:
-        """Adapt an issue/wiki project filter to attachment-resolved project.
-
-        The input ``project_filter`` always uses ``i.project_id`` as the
-        column reference (from the caller).  We replace it with
-        ``COALESCE(ai.project_id, aw.project_id)`` for the attachment query.
-        """
-        att_col = "COALESCE(ai.project_id, aw.project_id)"
-        # Only replace the exact issue alias — avoid cascading replacements
-        # (e.g. replacing "w.project_id" inside "aw.project_id").
-        return project_filter.replace("i.project_id", att_col)
-
-    def _attachment_fts_sql(
-        self,
-        user: User,
-        project_filter: str,
-        parsed: _ParsedQuery,
-    ) -> str:
-        """Build the FTS UNION ALL branch for attachment search.
-
-        The FTS analyzer language is resolved per-row from the attachment's
-        owning project: ``specivo_fts_config(COALESCE(ai.project_id,
-        aw.project_id))`` — issue container via the ``ai`` join, wiki-page
-        container via the ``aw`` join.
-        """
-        att_vis = self._attachment_visibility_cte_clause(user)
-        att_project_filter = self._att_project_filter(project_filter)
-        tsquery = parsed.tsquery_from_sql("specivo_fts_config(COALESCE(ai.project_id, aw.project_id))")
-
-        return f"""
-            SELECT * FROM (
-                SELECT
-                    '{_SRT_ATTACHMENT}' as result_type,
-                    att.id,
-                    CASE
-                        WHEN att.container_type = 'Issue' THEN
-                            ai_p.key || '-' || CAST(ai.sequence_number AS text)
-                        WHEN att.container_type = 'WikiPage' THEN awp.title
-                        ELSE CAST(att.container_id AS text)
-                    END as title,
-                    att.filename as subtitle,
-                    ts_headline(specivo_fts_config(COALESCE(ai.project_id, aw.project_id)),
-                        specivo_fts_text(sc.content), query,
-                        '{SEARCH_FTS_HEADLINE_OPTIONS}') as snippet,
-                    ts_rank_cd(sc.search_vector, query) as score,
-                    COALESCE(ai_p.key, aw_p.key) as project_key
-                FROM search_chunks sc
-                JOIN search_sources ss ON ss.id = sc.source_id AND ss.source_type = '{_SST_ATTACHMENT}'
-                JOIN attachments att ON att.id = ss.entity_id
-                LEFT JOIN issues ai ON att.container_type = 'Issue' AND ai.id = att.container_id
-                LEFT JOIN projects ai_p ON ai_p.id = ai.project_id
-                LEFT JOIN wiki_pages awp ON att.container_type = 'WikiPage' AND awp.id = att.container_id
-                LEFT JOIN wikis aw ON aw.id = awp.wiki_id
-                LEFT JOIN projects aw_p ON aw_p.id = aw.project_id
-                CROSS JOIN LATERAL {tsquery}
-                WHERE sc.search_vector @@ query
-                {att_vis}
-                {att_project_filter}
-                ORDER BY score DESC LIMIT :part_limit
-            ) attachments_sub
-        """  # noqa: S608
-
-    def _attachment_fts_count_sql(
-        self,
-        user: User,
-        project_filter: str,
-        parsed: _ParsedQuery,
-    ) -> str:
-        """Build the FTS COUNT query for attachment search.
-
-        Uses the same per-row language resolution as
-        :meth:`_attachment_fts_sql` so counts match the result rows.
-        """
-        att_vis = self._attachment_visibility_cte_clause(user)
-        att_project_filter = self._att_project_filter(project_filter)
-        tsquery = parsed.tsquery_from_sql("specivo_fts_config(COALESCE(ai.project_id, aw.project_id))")
-
-        return f"""
-            SELECT COUNT(*) as cnt
-            FROM search_chunks sc
-            JOIN search_sources ss ON ss.id = sc.source_id AND ss.source_type = '{_SST_ATTACHMENT}'
-            JOIN attachments att ON att.id = ss.entity_id
-            LEFT JOIN issues ai ON att.container_type = 'Issue' AND ai.id = att.container_id
-            LEFT JOIN wiki_pages awp ON att.container_type = 'WikiPage' AND awp.id = att.container_id
-            LEFT JOIN wikis aw ON aw.id = awp.wiki_id
-            CROSS JOIN LATERAL {tsquery}
-            WHERE sc.search_vector @@ query
-            {att_vis}
-            {att_project_filter}
-        """  # noqa: S608
 
     def _attachment_semantic_vis(self, user: User) -> str:
         """Attachment visibility for semantic search (aliases ``att``, ``att_iss``, ``att_wp``, ``att_w``)."""
@@ -1048,7 +903,8 @@ class SearchService:
         # so the CTE prefix is required whenever the user is non-admin (even
         # for single-project searches).
         cte_prefix = self._visibility_cte_sql(user)
-        fts = self._fts_query(user, parsed, params, project_id, project_ids, filters)
+        scope_ids = await self._keyword_scope(session, cte_prefix, params, project_id, project_ids)
+        fts = self._fts_query(user, parsed, params, scope_ids, filters)
 
         # Issues the query names by reference lead the results, and are kept
         # out of the ranked issue rows and their count so they appear once.
@@ -1074,253 +930,100 @@ class SearchService:
         fts.wiki_tag_filter = self._tag_exists_clauses(filters, params, "wiki_page_id", "wp")
         fts.tags_active = bool(filters and filters.tag_names)
 
-        # Result parts are scope-gated (only fetch rows for the active scope).
-        parts = [sql for sql in (self._fts_part(fts, type_name, scope) for type_name in _FTS_TYPES) if sql]
-        if not parts:
+        branches = await search_keyword.language_branches(session, parsed, scope_ids)
+        if not branches:  # No project in scope, or none the user may read.
+            return [], 0, ({} if skip_count else _empty_type_counts(include_all=True))
+        sql = search_keyword.statement(fts, scope, branches, cte_prefix, with_counts=not skip_count)
+        if sql is None:
             return [], 0, {}
+        for branch in branches:
+            branch.bind(params)
+        rows, results = await self._keyword_page(session, sql, params, pinned, offset, limit)
 
-        # Combined query with UNION ALL, ordered by score desc. The pinned
-        # issues take the first places, so the ranked rows start after them.
+        # Per-type counts come with the rows (skipped when called from hybrid_search)
+        if skip_count:
+            return results, 0, {}
+        type_counts = search_keyword.cap_counts(rows[0], len(pinned))
+        # Total for the current scope: sum of active scope types only
+        total = type_counts["all"] if scope == "all" else type_counts.get(scope, 0)
+        return results, total, type_counts
+
+    async def _keyword_page(
+        self,
+        session: AsyncSession,
+        sql: str,
+        params: dict[str, Any],
+        pinned: list[SearchResult],
+        offset: int,
+        limit: int,
+    ) -> tuple[Sequence[Any], list[SearchResult]]:
+        """Run the keyword statement for one page: its rows (with the counts) and the page's results, pinned first."""
+        # The pinned issues take the first places, so the ranked rows start after them.
         pinned_slice, ranked_offset, ranked_limit = _page_window(len(pinned), offset, limit)
-        union_sql = " UNION ALL ".join(parts)
-        full_sql = f"""
-            {cte_prefix}
-            SELECT * FROM ({union_sql}) combined
-            ORDER BY score DESC
-            LIMIT :limit OFFSET :offset
-        """  # noqa: S608
         params["limit"] = ranked_limit
         params["offset"] = ranked_offset
         # Each part must supply every row up to the end of the page, not just
         # one page's worth, or later pages come back short. Capped whatever the
         # caller passes, so no request makes a part rank more than the deepest
         # page search serves; a page past the cap comes back empty.
-        params["part_limit"] = min(ranked_offset + ranked_limit, _MAX_PART_ROWS)
+        params["part_limit"] = min(ranked_offset + ranked_limit, search_keyword.MAX_PART_ROWS)
+        params["rank_candidates"] = search_keyword.RANK_CANDIDATES
 
-        result = await session.execute(text(full_sql), params)
-        results = [_fts_result(row) for row in result]
+        rows = await search_keyword.run_bounded(session, sql, params)
+        results = [_fts_result(row) for row in rows if row._mapping["result_type"] is not None]
         await search_decisions.fill_statuses(session, results)
         if pinned:
             results = self._rank_pinned_first(pinned[pinned_slice], results)
+        return rows, results
 
-        # Per-type counts in a single query (skipped when called from hybrid_search)
-        if skip_count:
-            return results, 0, {}
-        type_counts = await self._fts_type_counts(session, cte_prefix, self._fts_count_parts(fts), params)
-        type_counts["issues"] += len(pinned)
-        type_counts["all"] = sum(type_counts.values())
-        # Total for the current scope: sum of active scope types only
-        total = type_counts["all"] if scope == "all" else type_counts.get(scope, 0)
-        return results, total, type_counts
+    async def _keyword_scope(
+        self,
+        session: AsyncSession,
+        cte_prefix: str,
+        params: dict[str, Any],
+        project_id: int | None,
+        project_ids: list[int] | None,
+    ) -> list[int] | None:
+        """The projects a keyword search reads: None for every project (an administrator's global search).
+
+        A non-administrator's search is limited to the projects
+        ``user_visibility`` gives them something to read in (issues or the
+        wiki), within *project_id* / *project_ids*. Each result is still
+        checked by the full visibility rules; the list lets the statement
+        start from those projects' rows instead of testing every match.
+        """
+        scope = [project_id] if project_id is not None else project_ids
+        if not cte_prefix:
+            return scope
+        where = "" if scope is None else "AND uv.project_id = ANY(:keyword_scope)"
+        sql = (
+            f"{cte_prefix} SELECT DISTINCT uv.project_id FROM user_visibility uv"  # noqa: S608
+            f" WHERE (uv.visibility_level > 0 OR uv.can_view_wiki) {where} ORDER BY 1"
+        )
+        bound = dict(params) if scope is None else {**params, "keyword_scope": scope}
+        return list((await session.scalars(text(sql), bound)).all())
 
     def _fts_query(
         self,
         user: User,
         parsed: _ParsedQuery,
         params: dict[str, Any],
-        project_id: int | None,
-        project_ids: list[int] | None,
+        scope_ids: list[int] | None,
         filters: SearchFilters | None,
-    ) -> _FtsQuery:
+    ) -> search_keyword.FtsQuery:
         """The SQL fragments every keyword-search part shares; binds the project and issue filter parameters."""
-        project_filters = {"i": "", "w": "", "ci": "", "d": ""}
-        if project_ids is not None:
-            # Multi-project: use IN clause
-            project_filters = {alias: f"AND {alias}.project_id = ANY(:project_ids)" for alias in project_filters}
-            params["project_ids"] = project_ids
-        elif project_id is not None:
-            project_filters = {alias: f"AND {alias}.project_id = :project_id" for alias in project_filters}
-            params["project_id"] = project_id
-        return _FtsQuery(
+        if scope_ids is not None:
+            params["project_ids"] = scope_ids
+        return search_keyword.FtsQuery(
             user=user,
             parsed=parsed,
-            issue_project_filter=project_filters["i"],
-            wiki_project_filter=project_filters["w"],
-            comment_project_filter=project_filters["ci"],
+            scoped=scope_ids is not None,
             issue_visibility=self._issue_visibility_cte_clause(user, alias="i"),
             wiki_visibility=self._wiki_visibility_cte_clause(user, alias="w"),
             comment_visibility=self._comment_visibility_clause(user, journal_alias="j", issue_alias="ci"),
+            attachment_visibility=self._attachment_visibility_cte_clause(user),
             issue_filter_sql=self._build_issue_filters(filters, params),
-            tsq_i=parsed.tsquery_from_sql("specivo_fts_config(i.project_id)"),
-            tsq_w=parsed.tsquery_from_sql("specivo_fts_config(w.project_id)"),
-            tsq_ci=parsed.tsquery_from_sql("specivo_fts_config(ci.project_id)"),
-            decision_project_filter=project_filters["d"],
-            tsq_d=parsed.tsquery_from_sql("specivo_fts_config(d.project_id)"),
         )
-
-    def _fts_part(self, q: _FtsQuery, type_name: str, scope: str) -> str | None:
-        """The ranked rows of *type_name* when *scope* covers it (and, for untaggable types, no tag filter is on)."""
-        if scope not in ("all", type_name):
-            return None
-        if type_name in _UNTAGGABLE_TYPES and q.tags_active:
-            return None
-        builders: dict[str, Callable[[_FtsQuery], str]] = {
-            "issues": self._fts_part_issue,
-            "wiki": self._fts_part_wiki,
-            "comments": self._fts_part_comment,
-            "attachments": self._fts_part_attachment,
-            "decisions": self._fts_part_decision,
-        }
-        return builders[type_name](q)
-
-    @staticmethod
-    def _fts_part_issue(q: _FtsQuery) -> str:
-        return f"""
-                SELECT * FROM (
-                    SELECT
-                        '{_SRT_ISSUE}' as result_type,
-                        i.id,
-                        i.project_key || '-' || i.sequence_number as title,
-                        i.subject as subtitle,
-                        ts_headline(specivo_fts_config(i.project_id),
-                            specivo_fts_text(i.description), query,
-                            '{SEARCH_FTS_HEADLINE_OPTIONS}') as snippet,
-                        ts_rank_cd(i.search_vector, query) as score,
-                        i.project_key
-                    FROM issues i
-                    CROSS JOIN LATERAL {q.tsq_i}
-                    WHERE i.search_vector @@ query
-                    {q.issue_project_filter}
-                    {q.issue_visibility}
-                    {q.issue_filter_sql}
-                    {q.pinned_exclusion}
-                    ORDER BY score DESC LIMIT :part_limit
-                ) issues_sub
-            """  # noqa: S608
-
-    @staticmethod
-    def _fts_part_wiki(q: _FtsQuery) -> str:
-        return f"""
-                SELECT * FROM (
-                    SELECT
-                        '{_SRT_WIKI}' as result_type,
-                        wp.id,
-                        wp.title,
-                        wp.slug as subtitle,
-                        ts_headline(specivo_fts_config(w.project_id), specivo_fts_text(wc.text), query,
-                            '{SEARCH_FTS_HEADLINE_OPTIONS}') as snippet,
-                        ts_rank_cd(wc.search_vector, query) as score,
-                        p.key as project_key
-                    FROM wiki_contents wc
-                    JOIN wiki_pages wp ON wp.id = wc.page_id
-                    JOIN wikis w ON w.id = wp.wiki_id
-                    JOIN projects p ON p.id = w.project_id
-                    CROSS JOIN LATERAL {q.tsq_w}
-                    JOIN (
-                        SELECT page_id, MAX(version) as max_ver
-                        FROM wiki_contents
-                        GROUP BY page_id
-                    ) wc_latest ON wc_latest.page_id = wc.page_id AND wc_latest.max_ver = wc.version
-                    WHERE wc.search_vector @@ query
-                    AND wp.deleted_at IS NULL
-                    {q.wiki_project_filter}
-                    {q.wiki_visibility}
-                    {q.wiki_tag_filter}
-                    ORDER BY score DESC LIMIT :part_limit
-                ) wiki_sub
-            """  # noqa: S608
-
-    @staticmethod
-    def _fts_part_comment(q: _FtsQuery) -> str:
-        """Comments: search_chunks of source_type ``journal``, visible as their parent issue is."""
-        return f"""
-                SELECT * FROM (
-                    SELECT
-                        '{_SRT_COMMENT}' as result_type,
-                        j.id,
-                        ci.project_key || '-' || ci.sequence_number as title,
-                        left(sc.content, {SEARCH_SNIPPET_MAX_CHARS}) as subtitle,
-                        ts_headline(specivo_fts_config(ci.project_id), specivo_fts_text(sc.content), query,
-                            '{SEARCH_FTS_HEADLINE_OPTIONS}') as snippet,
-                        ts_rank_cd(sc.search_vector, query) as score,
-                        ci.project_key
-                    FROM search_chunks sc
-                    JOIN search_sources ss ON ss.id = sc.source_id
-                    JOIN journals j ON j.id = ss.entity_id AND ss.source_type = '{_SST_JOURNAL}'
-                    JOIN issues ci ON ci.id = j.issue_id
-                    CROSS JOIN LATERAL {q.tsq_ci}
-                    WHERE sc.search_vector @@ query
-                    AND ss.source_type = '{_SST_JOURNAL}'
-                    {q.comment_project_filter}
-                    {q.comment_visibility}
-                    ORDER BY score DESC LIMIT :part_limit
-                ) comments_sub
-            """  # noqa: S608
-
-    def _fts_part_attachment(self, q: _FtsQuery) -> str:
-        """Attachments: search_chunks of source_type ``attachment`` (the issue project filter, re-aliased)."""
-        return self._attachment_fts_sql(q.user, q.issue_project_filter, q.parsed)
-
-    @staticmethod
-    def _fts_part_decision(q: _FtsQuery) -> str:
-        """Decisions: search_chunks of source_type ``decision`` (``search_decisions``)."""
-        return search_decisions.fts_part(q.user, q.tsq_d, q.decision_project_filter)
-
-    def _fts_count_parts(self, q: _FtsQuery) -> dict[str, str]:
-        """COUNT SQL of every type, whatever the scope, so one query gives the filter tabs their totals."""
-        counts = {
-            "issues": f"""
-            SELECT COUNT(*) as cnt
-            FROM issues i
-            CROSS JOIN LATERAL {q.tsq_i}
-            WHERE i.search_vector @@ query
-            {q.issue_project_filter}
-            {q.issue_visibility}
-            {q.issue_filter_sql}
-            {q.pinned_exclusion}
-        """,  # noqa: S608
-            "wiki": f"""
-            SELECT COUNT(*) as cnt
-            FROM wiki_contents wc
-            JOIN wiki_pages wp ON wp.id = wc.page_id
-            JOIN wikis w ON w.id = wp.wiki_id
-            CROSS JOIN LATERAL {q.tsq_w}
-            JOIN (
-                SELECT page_id, MAX(version) as max_ver
-                FROM wiki_contents
-                GROUP BY page_id
-            ) wc_latest ON wc_latest.page_id = wc.page_id AND wc_latest.max_ver = wc.version
-            WHERE wc.search_vector @@ query
-            AND wp.deleted_at IS NULL
-            {q.wiki_project_filter}
-            {q.wiki_visibility}
-            {q.wiki_tag_filter}
-        """,  # noqa: S608
-        }
-        if q.tags_active:
-            # Comments, attachments and decisions cannot carry tags — report zero for their tabs.
-            counts["comments"] = "SELECT 0 as cnt"
-            counts["attachments"] = "SELECT 0 as cnt"
-            counts["decisions"] = "SELECT 0 as cnt"
-            return counts
-        counts["comments"] = f"""
-                SELECT COUNT(*) as cnt
-                FROM search_chunks sc
-                JOIN search_sources ss ON ss.id = sc.source_id
-                JOIN journals j ON j.id = ss.entity_id AND ss.source_type = '{_SST_JOURNAL}'
-                JOIN issues ci ON ci.id = j.issue_id
-                CROSS JOIN LATERAL {q.tsq_ci}
-                WHERE sc.search_vector @@ query
-                AND ss.source_type = '{_SST_JOURNAL}'
-                {q.comment_project_filter}
-                {q.comment_visibility}
-            """  # noqa: S608
-        counts["attachments"] = self._attachment_fts_count_sql(q.user, q.issue_project_filter, q.parsed)
-        counts["decisions"] = search_decisions.fts_count(q.user, q.tsq_d, q.decision_project_filter)
-        return counts
-
-    @staticmethod
-    async def _fts_type_counts(
-        session: AsyncSession, cte_prefix: str, count_parts: dict[str, str], params: dict[str, Any]
-    ) -> dict[str, int]:
-        """The per-type totals in one SELECT of scalar subqueries (PostgreSQL can run them in parallel)."""
-        subquery_parts = [f"({count_sql}) as {type_name}_count" for type_name, count_sql in count_parts.items()]
-        combined_count_sql = f"""
-                {cte_prefix}
-                SELECT {", ".join(subquery_parts)}
-            """
-        row = (await session.execute(text(combined_count_sql), params)).one()
-        return {type_name: row._mapping[f"{type_name}_count"] for type_name in count_parts}
 
     async def filter_issues(
         self,

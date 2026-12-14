@@ -31,6 +31,12 @@ notifications, "related issues" or the board, uses them.
 Issue keys such as `ACME-42` are matched directly and put first in every mode, with or without a
 model.
 
+Keyword search counts matches up to 1,000 of each kind (issues, wiki pages, comments, files,
+decisions). Past that, the result count and the filter tabs show **1000+**, the REST API returns
+`total_count: 1000` with `total_is_lower_bound: true`, and MCP says `1000+ total`. When a word
+matches more than about 1,200 items of one kind, only the newest of them are ranked: add a second
+word or narrow to a project to reach older ones.
+
 Where each mode is offered:
 
 - The **web search page** offers *Hybrid* (the default) and *Keyword*, to people without an account
