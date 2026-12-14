@@ -26,13 +26,13 @@ import logging
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
-from specivo.models.notification import NotificationCategory, NotificationKind, NotificationReason, change_entry
+from specivo.models.notification import NotificationCategory, NotificationKind, NotificationReason
 from specivo.models.project import Project
 from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
@@ -63,7 +63,7 @@ def record_writer(pattern: RecurringPattern, actor: User) -> None:
 async def audit_non_author_write(
     session: AsyncSession, pattern: RecurringPattern, actor: User, action: str, **extra: Any
 ) -> None:
-    """Audit *action* (``update``, ``override``, ``split``) on *pattern* by *actor* when *actor* is not its author.
+    """Audit *action* (``update``, ``override``, ``split``, ``skip``, ``delete``) on *pattern* by a non-author *actor*.
 
     ``recurring_pattern_written_by_other``: ``user_id`` the writer,
     ``resource_id`` the pattern; ``details``: ``action``, ``author_id``,
@@ -148,7 +148,9 @@ async def already_authored(session: AsyncSession, pattern: RecurringPattern, act
 async def make_author(session: AsyncSession, project: Project, pattern: RecurringPattern, actor: User) -> None:
     """Make *actor* the author and last writer of *pattern*, for its current person; audited, previous author told.
 
-    The caller checked *actor*'s author rights and flushes the change.
+    The caller checked *actor*'s author rights. The change is flushed
+    before the notification, so a save that raced the take-over fails here
+    (``StaleDataError``, a 409 for the caller) and not inside it.
     Audited as ``recurring_pattern_taken_over`` with the previous author and
     the person recorded for them; a previous author other than *actor* gets
     a notification (:func:`notify_previous_author`).
@@ -174,6 +176,7 @@ async def make_author(session: AsyncSession, project: Project, pattern: Recurrin
         actor.id,
         pattern.author_person_id,
     )
+    await session.flush()
     if previous != actor.id:
         await notify_previous_author(session, project, pattern, previous, actor)
 
@@ -186,14 +189,15 @@ async def notify_previous_author(
     Only an active previous author who may still see the pattern
     (``pattern_visibility``) and wants ``system`` notifications in the app
     gets it; an automation's take-over follows their ``agent_activity``.
-    The row stores the pattern and the change of author as ids, never text;
-    it is rendered for the reader when read (``notification_render``). It is
-    not mailed. Never raises for a rule problem (logged); a database error is
-    raised, as the transaction is lost anyway.
+    The row stores the pattern and the new author (its actor) as ids, never
+    text; it is rendered for the reader when read (``notification_render``).
+    It is not mailed. Never raises for a rule problem (logged); a database
+    or ORM error (``SQLAlchemyError``, a ``StaleDataError`` from an autoflush
+    included) is raised, as the session cannot go on after it.
     """
     try:
         await _notify(session, project, pattern, previous_id, actor)
-    except DBAPIError:
+    except SQLAlchemyError:
         raise
     except Exception:  # a notification never fails the take-over
         logger.exception("Could not notify the previous author of recurring pattern %s", pattern.id)
@@ -218,7 +222,6 @@ async def _notify(
         journal_id=None,
         actor_id=actor.id,
         at=utcnow(),
-        changes=[change_entry("author_id", previous.id, actor.id)],
         subject=(SUBJECT_TYPE, pattern.id),
     )
     await store(session, [row])

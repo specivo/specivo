@@ -445,10 +445,11 @@ class AuditEvent(StrEnum):
     # author, ``resource_id`` the pattern; ``details``: ``previous_author_id``, ``previous_author_person_id``.
     # Also written when an agent author updates its series for another person than the recorded one.
     RECURRING_PATTERN_TAKEN_OVER = "recurring_pattern_taken_over"
-    # Someone other than a recurring pattern's author saved it: an update, an occurrence override, or a
-    # split (the old series is cut; ``new_pattern_id`` names the new one). ``user_id`` the writer,
-    # ``resource_id`` the pattern; ``details``: ``action`` (``update``, ``override``, ``split``),
-    # ``author_id``, ``author_person_id``, ``on_behalf_of`` (the writer's person, for an agent).
+    # Someone other than a recurring pattern's author wrote it: an update, an occurrence override or skip,
+    # a split (the old series is cut; ``new_pattern_id`` names the new one) or a delete. ``user_id`` the
+    # writer, ``resource_id`` the pattern; ``details``: ``action`` (``update``, ``override``, ``skip``,
+    # ``split``, ``delete``), ``author_id``, ``author_person_id``, ``on_behalf_of`` (the writer's person,
+    # for an agent).
     RECURRING_PATTERN_WRITTEN_BY_OTHER = "recurring_pattern_written_by_other"
     # An upgrade (migration 0136) dropped fields of a stored occurrence override that no longer pass
     # the override checks: no ``user_id``; ``resource_type`` ``recurrence_exception``, ``resource_id``

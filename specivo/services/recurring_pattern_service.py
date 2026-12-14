@@ -62,9 +62,7 @@ Skips and overrides of generated occurrences
 
 from __future__ import annotations
 
-import functools
 import logging
-from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -72,9 +70,8 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm.exc import StaleDataError
 
-from specivo.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
+from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
@@ -97,6 +94,7 @@ from specivo.services.metadata_schema_service import MetadataSchemaService
 from specivo.services.occurrence_issues import occurrence_issue, seen_latest_generated
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.recurrence import RecurrenceSpec, expand_occurrences
+from specivo.services.recurring_conflicts import conflict_on_stale, pattern_write, stale, stale_as_conflict, stale_issue
 from specivo.services.recurring_generation import RecurringGenerator
 from specivo.services.recurring_override import OccurrenceChange, checked_override_payload
 from specivo.services.recurring_take_over import (
@@ -116,27 +114,9 @@ _WORKFLOW = WorkflowService()
 _VALIDATION_WINDOW_DAYS = 1
 
 
-def _stale(current_lock_version: int | None = None) -> ConflictError:
-    """The 409 of a save made with a ``lock_version`` that is no longer the pattern's."""
-    details = None if current_lock_version is None else {"current_lock_version": current_lock_version}
-    return ConflictError(message=_("This pattern was changed by someone else. Reload and try again."), details=details)
-
-
-def _stale_as_conflict[**P, R](method: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
-    """Answer a write that lost the optimistic lock between its check and its flush with 409, not 500.
-
-    ``lock_version`` is a ``version_id_col``: SQLAlchemy raises
-    ``StaleDataError`` when the row's version moved after it was read.
-    """
-
-    @functools.wraps(method)
-    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        try:
-            return await method(*args, **kwargs)
-        except StaleDataError as exc:
-            raise _stale() from exc
-
-    return wrapper
+def _resaved_for_new_person(pattern: RecurringPattern, actor: User) -> bool:
+    """Whether *actor*, the author, saves *pattern* for another person than the one recorded: a take-over for them."""
+    return pattern.author_id == actor.id and pattern.author_person_id != acting_principal.account_person_id(actor)
 
 
 class RecurringPatternService(RecurringGenerator):
@@ -298,7 +278,7 @@ class RecurringPatternService(RecurringGenerator):
         """Ids of *patterns* whose ``last_generated_occurrence_at`` *reader* may be shown (``occurrence_issues``)."""
         return await seen_latest_generated(session, reader, patterns)
 
-    @_stale_as_conflict
+    @stale_as_conflict
     async def update(
         self,
         session: AsyncSession,
@@ -337,16 +317,20 @@ class RecurringPatternService(RecurringGenerator):
         agent's edit of someone else's series is checked for its person at
         generation (module docstring), and is audited when *actor* is not the
         author. A ``StaleDataError`` (the row changed between the check and
-        the flush) answers 409 too.
+        the flush) answers 409 too. An update that changes no field is a
+        no-op: no last writer, no audit, no new version.
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         check_markdown_length(data.template_description, "template_description")
         if data.lock_version != pattern.lock_version:
-            raise _stale(pattern.lock_version)
+            raise stale(pattern.lock_version)
 
         # ``lock_version`` is the optimistic-locking column managed by
         # SQLAlchemy's ``version_id_col``; it is never a writable field.
         updates = data.model_dump(exclude_unset=True, exclude={"lock_version"})
+        if not updates and not _resaved_for_new_person(pattern, actor):
+            # Nothing to change: no last writer, no audit, no new version.
+            return pattern
 
         # Validate the template keys this update changes, against the schemas
         # of the effective tracker. As for issues, keys left as they were are
@@ -391,11 +375,17 @@ class RecurringPatternService(RecurringGenerator):
 
         await self._check_updated_template(session, pattern, updates, actor)
 
+        return await self._save_update(session, pattern, updates, actor)
+
+    async def _save_update(
+        self, session: AsyncSession, pattern: RecurringPattern, updates: dict[str, Any], actor: User
+    ) -> RecurringPattern:
+        """Write the checked *updates* to *pattern* as *actor*, its last writer; audited for a non-author."""
         for field, value in updates.items():
             setattr(pattern, field, value)
         record_writer(pattern, actor)
         await audit_non_author_write(session, pattern, actor, "update", fields=sorted(updates))
-        if pattern.author_id == actor.id and pattern.author_person_id != acting_principal.account_person_id(actor):
+        if _resaved_for_new_person(pattern, actor):
             # An agent author saving its series for another person than before: a take-over for that person.
             project = await self._resolve_project(session, pattern.project_id)
             await require_authorship(session, project, pattern, actor)
@@ -459,7 +449,7 @@ class RecurringPatternService(RecurringGenerator):
             actor,
         )
 
-    @_stale_as_conflict
+    @stale_as_conflict
     async def take_over(
         self, session: AsyncSession, pattern: RecurringPattern, actor: User, *, lock_version: int
     ) -> RecurringPattern:
@@ -491,7 +481,7 @@ class RecurringPatternService(RecurringGenerator):
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         if lock_version != pattern.lock_version:
-            raise _stale(pattern.lock_version)
+            raise stale(pattern.lock_version)
         project = await self._resolve_project(session, pattern.project_id)
         await require_authorship(session, project, pattern, actor)
         if await already_authored(session, pattern, actor):
@@ -512,14 +502,17 @@ class RecurringPatternService(RecurringGenerator):
             raise PermissionDeniedError(_("You may not add issues in this project, so you cannot author its series"))
         await agent_write_guard.require_in_project(session, author, Permission.ADD_ISSUES, project.id)
 
-    @_stale_as_conflict
+    @stale_as_conflict
     async def delete(self, session: AsyncSession, pattern: RecurringPattern, actor: User) -> None:
         """Delete a pattern, as *actor* (the "on behalf of" guard, module docstring).
 
         Generated issues survive (``recurring_pattern_id`` is SET NULL on the
-        issues FK); the pattern's RecurrenceExceptions cascade-delete.
+        issues FK); the pattern's RecurrenceExceptions cascade-delete. A
+        delete by someone other than the author is audited
+        (``recurring_pattern_written_by_other``).
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
+        await audit_non_author_write(session, pattern, actor, "delete")
         await session.delete(pattern)
         await session.flush()
 
@@ -527,7 +520,7 @@ class RecurringPatternService(RecurringGenerator):
     # Edit-scope methods
     # ------------------------------------------------------------------
 
-    @_stale_as_conflict
+    @stale_as_conflict
     async def skip_occurrence(
         self,
         session: AsyncSession,
@@ -553,10 +546,12 @@ class RecurringPatternService(RecurringGenerator):
         person that person must also hold ``delete_issues`` and see the issue
         (403 ``on_behalf_of_not_permitted``, nothing stored). The actor's own
         right to remove an untouched generated issue comes with
-        ``manage_recurring_tasks``, as before.
+        ``manage_recurring_tasks``, as before. A skip by someone other than
+        the author is audited (``recurring_pattern_written_by_other``).
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         exc = await self._upsert_exception(session, pattern, occurrence_at, kind="skip", payload=None)
+        await audit_non_author_write(session, pattern, actor, "skip", occurrence_at=occurrence_at.isoformat())
 
         project = await self._resolve_project(session, pattern.project_id)
         existing = await occurrence_issue(session, pattern, project, occurrence_at, actor, Permission.DELETE_ISSUES)
@@ -571,7 +566,7 @@ class RecurringPatternService(RecurringGenerator):
         await session.flush()
         return OccurrenceChange(exc, exc.materialized_issue_id)
 
-    @_stale_as_conflict
+    @conflict_on_stale(stale_issue)
     async def override_occurrence(
         self,
         session: AsyncSession,
@@ -593,6 +588,9 @@ class RecurringPatternService(RecurringGenerator):
         issue *actor* (or an agent's person) may not see is left alone and its
         id is not returned (:class:`OccurrenceChange`); the override is still
         recorded.
+
+        A save that raced the pattern answers 409 for the pattern; one that
+        raced the generated issue, 409 for the issue.
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         project = await self._resolve_project(session, pattern.project_id)
@@ -601,11 +599,14 @@ class RecurringPatternService(RecurringGenerator):
             await _WORKFLOW.check_template_status(
                 session, project.id, pattern.template_tracker_id, pattern.template_status_id, actor
             )
+        # Flushed first, so the pattern's lost lock is told apart from the issue's (``stale_issue``).
+        with pattern_write():
+            # An override adds content the generator writes as the author: *actor* is the last writer, as for an update.
+            record_writer(pattern, actor)
+            await audit_non_author_write(session, pattern, actor, "override", occurrence_at=occurrence_at.isoformat())
+            session.add(pattern)
+            await session.flush()
         exc = await self._upsert_exception(session, pattern, occurrence_at, kind="override", payload=stored)
-        # An override adds content the generator writes as the author: *actor* is the last writer, as for an update.
-        record_writer(pattern, actor)
-        await audit_non_author_write(session, pattern, actor, "override", occurrence_at=occurrence_at.isoformat())
-        session.add(pattern)
 
         existing = await occurrence_issue(session, pattern, project, occurrence_at, actor, Permission.EDIT_ISSUES)
         if existing is None:
@@ -629,7 +630,7 @@ class RecurringPatternService(RecurringGenerator):
         update = IssueUpdate(**fields, lock_version=issue.lock_version)
         await self._issue_service.update(session, issue, update, actor)
 
-    @_stale_as_conflict
+    @stale_as_conflict
     async def split_from(
         self,
         session: AsyncSession,
