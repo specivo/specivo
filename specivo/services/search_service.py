@@ -15,22 +15,18 @@ from __future__ import annotations
 import html
 import json
 import logging
-import math
 import re
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Hashable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.config import get_settings
 from specivo.core.constants import (
     RRF_K,
     SEARCH_HYBRID_PREFETCH_LIMIT,
     SEARCH_SNIPPET_MAX_CHARS,
-    SEMANTIC_CANDIDATE_GROWTH,
-    SEMANTIC_MAX_INDEX_CANDIDATES,
 )
 from specivo.models.project import PROJECT_STATUS_ACTIVE
 from specivo.models.role import RoleBuiltin
@@ -44,7 +40,13 @@ from specivo.schemas.search import (
     SearchSourceType,
 )
 from specivo.search import vectors
-from specivo.services import issue_ownership, search_decisions, search_keyword, search_person_binding
+from specivo.services import (
+    issue_ownership,
+    search_decisions,
+    search_keyword,
+    search_person_binding,
+)
+from specivo.services import search_semantic_scan as semantic_scan
 from specivo.services.api_key_scope import acts_as_admin, scope_project_ids
 from specivo.services.permission_service import Permission
 from specivo.services.search_attachment_gate import admin_comment_file_sql
@@ -1330,36 +1332,35 @@ class SearchService:
             return [], 0
         sem_where_or, count_where_or = branches
 
-        # The exact ranking first narrows the rows to the projects in scope and,
-        # for a non-admin, to projects where the user can see something at all
-        # (every visibility rule needs such a ``user_visibility`` row), so the
-        # planner can skip the distance for chunks that could never be shown.
-        # That narrowing stays out of the index rounds: there it makes the
-        # planner drop the index for a join plan (see _nearest_cte).
-        exact_scope = project_filter.replace("ss.", "ss0.")
-        if not acts_as_admin(user):
-            exact_scope += """
-                  AND ss0.project_id IN (SELECT uv0.project_id FROM user_visibility uv0
-                                         WHERE uv0.visibility_level > 0 OR uv0.can_view_wiki)"""
+        # Candidates come from the projects the reader can read something in
+        # (within the scope asked for); each hit is still checked against its
+        # live owner by the ranked query (search_semantic_scan).
+        projects = await self._keyword_scope(session, cte_prefix, params, project_id, project_ids)
+        scan = await semantic_scan.choose_scan(session, model, projects)
+        if scan is None:
+            return pinned[pinned_slice], len(pinned)
+        params.update(semantic_scan.scan_params(scan))
         ranked_sql = _semantic_ranked_sql(project_filter, score_filter, sem_where_or)
 
         # Rank the first offset + limit entities; the page is cut in Python.
         # The one-row ``fetched`` side reports how many candidates the round
         # read and the lowest score among them, even when none is visible.
-        def semantic_sql(candidates: int | None) -> str:
-            return f"""
-            {_nearest_cte(model, cte_prefix, exact_scope, exact_score_filter, candidates)}
+        semantic_sql = text(f"""
+            {semantic_scan.nearest_cte(model, cte_prefix, scan, exact_score_filter)}
             SELECT fetched.n AS candidate_count, fetched.lowest AS lowest_score, page.*
             FROM (SELECT count(*) AS n, min(score) AS lowest FROM nearest) fetched
             LEFT JOIN ({ranked_sql}) page ON true
             ORDER BY page.score DESC NULLS LAST, page.result_type, page.id
-        """  # noqa: S608
+        """)  # noqa: S608
+
+        async def run(bound: dict[str, Any]) -> Sequence[Any]:
+            return (await session.execute(semantic_sql, bound)).all()
 
         needed = ranked_offset + ranked_limit
         params["needed"] = needed
         rows: list[Any] = []
         if needed > 0:
-            rows = await self._run_semantic_rounds(session, params, needed, min_similarity, semantic_sql)
+            rows = await semantic_scan.run_rounds(session, scan, params, needed, min_similarity, run)
 
         results = [_semantic_result(row) for row in rows[ranked_offset:]]
         await search_decisions.fill_statuses(session, results)
@@ -1372,7 +1373,7 @@ class SearchService:
             count_sql = f"""
                 {cte_prefix}
                 SELECT COUNT(DISTINCT (ss.source_type, ss.entity_id))
-                FROM ({vectors.scored_sql(model)}) ce
+                FROM ({vectors.scored_sql(model, by_project=scan.by_project)}) ce
                 JOIN search_chunks sc ON sc.id = ce.chunk_id
                 JOIN search_sources ss ON ss.id = sc.source_id
                 LEFT JOIN attachments att_c ON ss.source_type = '{_SST_ATTACHMENT}' AND att_c.id = ss.entity_id
@@ -1468,7 +1469,7 @@ class SearchService:
         wiki_branch = f"""(ss.source_type = '{_SST_WIKI_PAGE}' AND EXISTS (
                         SELECT 1 FROM wiki_pages wp2
                         JOIN wikis w2 ON w2.id = wp2.wiki_id
-                        WHERE wp2.id = ss.entity_id
+                        WHERE wp2.id = ss.entity_id AND wp2.deleted_at IS NULL
                         {wiki_vis}
                         {wiki_tag_vis}
                     ))"""  # noqa: S608
@@ -1498,47 +1499,6 @@ class SearchService:
         sem_where_or = "(\n                    " + _or_join.join(_result_branches) + "\n                )"
         count_where_or = "(\n                    " + _or_join.join(_count_branches) + "\n                )"
         return sem_where_or, count_where_or
-
-    async def _run_semantic_rounds(
-        self,
-        session: AsyncSession,
-        params: dict[str, Any],
-        needed: int,
-        min_similarity: float | None,
-        semantic_sql: Callable[[int | None], str],
-    ) -> list[Any]:
-        """The visible ranked rows, widening the index candidates until *needed* rows are visible.
-
-        Through the HNSW index, each round ranks the closest ``candidates``
-        chunks and applies visibility afterwards. When too few are visible the
-        round is repeated with a wider set, and once that grows past
-        SEMANTIC_MAX_INDEX_CANDIDATES (or the index scan returns fewer rows than
-        asked) every embedding is ranked exactly. Without the index the exact
-        ranking is used straight away.
-        """
-        candidates: int | None = None
-        if await vectors.prepare_index_scan(session):
-            candidates = needed * get_settings().search_semantic_overfetch
-        while True:
-            if candidates is not None and candidates > SEMANTIC_MAX_INDEX_CANDIDATES:
-                candidates = None
-            params["candidates"] = candidates
-            fetched = (await session.execute(text(semantic_sql(candidates)), params)).all()
-            rows = [row for row in fetched if row._mapping["result_type"] is not None]
-            logger.debug(
-                "Semantic search round: %s candidates, %d of %d results",
-                "all" if candidates is None else candidates,
-                len(rows),
-                needed,
-            )
-            if candidates is None or len(rows) >= needed:
-                return rows
-            lowest = fetched[0]._mapping["lowest_score"]
-            if min_similarity is not None and lowest is not None and lowest < min_similarity:
-                # The round already reached chunks below the cut-off; the
-                # wider rounds would only add chunks further away still.
-                return rows
-            candidates = _next_candidates(candidates, fetched[0]._mapping["candidate_count"], len(rows), needed)
 
     async def hybrid_search(
         self,
@@ -1759,36 +1719,6 @@ def _semantic_project_filter(project_id: int | None, project_ids: list[int] | No
     return ""
 
 
-def _nearest_cte(
-    model: EmbeddingModel, cte_prefix: str, exact_scope: str, exact_score_filter: str, candidates: int | None
-) -> str:
-    """The ``WITH`` clause whose ``nearest`` CTE picks the candidate chunks by cosine distance alone.
-
-    Two phases: ``nearest`` picks candidates, then the outer query joins them
-    to their entities, applies visibility, keeps the best chunk per entity and
-    ranks. With *candidates*, ``nearest`` holds the closest ``candidates``
-    chunks through the model's HNSW index (:func:`vectors.nearest_sql`); with
-    ``None`` it ranks every embedding of the model exactly
-    (:func:`vectors.scored_sql`), narrowed by *exact_scope*.
-    """
-    if candidates is None:
-        body = f"""nearest AS MATERIALIZED (
-                SELECT ce.chunk_id, ce.score
-                FROM ({vectors.scored_sql(model)}) ce
-                JOIN search_chunks sc0 ON sc0.id = ce.chunk_id
-                JOIN search_sources ss0 ON ss0.id = sc0.source_id
-                WHERE true
-                {exact_scope}
-                {exact_score_filter}
-            )"""  # noqa: S608
-    else:
-        body = f"""nearest AS MATERIALIZED (
-                {vectors.nearest_sql(model)}
-            )"""
-    # cte_prefix is "WITH user_visibility AS (...)" or empty (admins).
-    return f"{cte_prefix},\n            {body}" if cte_prefix else f"WITH {body}"
-
-
 def _semantic_ranked_sql(project_filter: str, score_filter: str, sem_where_or: str) -> str:
     """The query ranking the visible ``nearest`` chunks: the best chunk per entity, at most ``:needed`` rows."""
     return f"""
@@ -1869,18 +1799,6 @@ def _semantic_ranked_sql(project_filter: str, score_filter: str, sem_where_or: s
             ORDER BY score DESC, result_type, id
             LIMIT :needed
         """  # noqa: S608
-
-
-def _next_candidates(candidates: int, candidate_count: int, visible: int, needed: int) -> int | None:
-    """The candidate count for the next semantic round; ``None`` ranks every embedding exactly."""
-    if candidate_count < candidates:
-        # The index ran out before the limit: the table holds fewer
-        # rows, or the scan hit pgvector's hnsw.max_scan_tuples.
-        return None
-    if visible:
-        # Widen by at least the share still missing, twice over.
-        return candidates * max(SEMANTIC_CANDIDATE_GROWTH, math.ceil(2 * needed / visible))
-    return candidates * SEMANTIC_CANDIDATE_GROWTH**2
 
 
 def _semantic_result(row: Any) -> SearchResult:

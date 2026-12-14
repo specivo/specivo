@@ -41,6 +41,18 @@ def test_the_exact_scores_need_no_size() -> None:
     assert "WHERE ce.model_id = 12" in sql
 
 
+def test_the_project_limit_is_applied_inside_the_index_scan_or_through_the_project_index() -> None:
+    model = SimpleNamespace(id=7, dimensions=384)
+    unfiltered = vectors.nearest_sql(model)  # type: ignore[arg-type]
+    assert "vector_projects" not in unfiltered
+    filtered = vectors.nearest_sql(model, by_project=True)  # type: ignore[arg-type]
+    assert "WHERE ce.model_id = 7 AND ce.project_id = ANY(:vector_projects)" in filtered
+    assert "ORDER BY ce.embedding::halfvec(384) <=>" in filtered
+    exact = vectors.scored_sql(model, by_project=True)  # type: ignore[arg-type]
+    assert "WHERE ce.model_id = 7 AND ce.project_id = ANY(:vector_projects)" in exact
+    assert "vector_projects" not in vectors.scored_sql(model)  # type: ignore[arg-type]
+
+
 def test_names_per_model_and_schema() -> None:
     assert vectors.CHUNKS.partition(5) == "chunk_embeddings_m5"
     assert vectors.ENTITIES.partition(5) == "entity_vectors_m5"

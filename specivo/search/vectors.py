@@ -19,10 +19,14 @@ Storage:
   table, never a row-by-row delete.
 
 Chunks: :func:`nearest_sql` and :func:`scored_sql` build the statements search
-ranks with (search applies visibility to their rows in its own SQL);
-:func:`nearest` runs the first; :func:`upsert`, :func:`upsert_many`, :func:`delete_for_chunks`,
-:func:`lacks_embedding`, :func:`source_has_embedding` and
-:func:`count_embeddings` cover writing and coverage.
+ranks with, optionally limited to some projects (search applies visibility to
+their rows in its own SQL); :func:`count_in_projects` tells search which of
+the two to use; :func:`nearest` runs the first; :func:`upsert`,
+:func:`upsert_many`, :func:`delete_for_chunks`, :func:`lacks_embedding`,
+:func:`source_has_embedding` and :func:`count_embeddings` cover writing and
+coverage. Each embedding carries its chunk's ``project_id`` (set and moved by
+triggers, migration 0147), so the project limit is applied inside the index
+scan.
 
 Document vectors: :func:`refresh_entity_vectors`, :func:`entity_neighbours`,
 :func:`rescope_entity_vectors`, :func:`centred_to_root` (the context pack), and the two
@@ -73,6 +77,7 @@ __all__ = [
     "best_chunk_ranking",
     "chunk_mean_ranking",
     "count_embeddings",
+    "count_in_projects",
     "delete_for_chunks",
     "ensure_model_storage",
     "entity_neighbours",
@@ -102,9 +107,12 @@ PARTITIONED_TABLES: tuple[str, ...] = tuple(table.parent for table in _TABLES)
 #: Callers pass ``vector`` (single precision) expressions: differences of ``halfvec`` lose digits.
 CENTRED_COSINE_SQL = "1 - (({a} - {m}) <=> ({b} - {m}))"
 
-#: Tuples an iterative index scan may visit (``hnsw.max_scan_tuples``, default 20,000): enough for the
-#: largest candidate round, so a scan that stops at the cap is not taken for an index that ran out.
-_MAX_SCAN_TUPLES = 4 * SEMANTIC_MAX_INDEX_CANDIDATES
+#: Tuples an iterative index scan may visit at first (``hnsw.max_scan_tuples``, pgvector's default
+#: 20,000): enough for the largest unfiltered candidate round. A scan filtered by project visits the
+#: other projects' tuples too; search raises the limit for it in rounds (:func:`set_max_scan_tuples`).
+MAX_SCAN_TUPLES = 4 * SEMANTIC_MAX_INDEX_CANDIDATES
+#: The bound parameter holding the project ids of a limited ranking (:func:`nearest_sql`, :func:`scored_sql`).
+PROJECTS_PARAM = "vector_projects"
 
 # Whether the database's pgvector supports iterative index scans, read once per
 # process by :func:`prepare_index_scan` (None until then).
@@ -170,37 +178,67 @@ async def prepare_index_scan(session: AsyncSession) -> bool:
             "set_config('hnsw.iterative_scan', 'relaxed_order', true), "
             "set_config('hnsw.max_scan_tuples', :max_scan, true)"
         ),
-        {"ef_search": str(get_settings().search_hnsw_ef_search), "max_scan": str(_MAX_SCAN_TUPLES)},
+        {"ef_search": str(get_settings().search_hnsw_ef_search), "max_scan": str(MAX_SCAN_TUPLES)},
     )
     return True
 
 
-def nearest_sql(model: EmbeddingModel) -> str:
+async def set_max_scan_tuples(session: AsyncSession, tuples: int) -> None:
+    """Let the iterative index scans of this transaction visit up to *tuples* tuples (``hnsw.max_scan_tuples``)."""
+    await session.execute(text("SELECT set_config('hnsw.max_scan_tuples', :max_scan, true)"), {"max_scan": str(tuples)})
+
+
+def nearest_sql(model: EmbeddingModel, *, by_project: bool = False) -> str:
     """``SELECT chunk_id, score``: the ``:candidates`` chunks closest to ``:query_vector``, through the model's index.
 
     The distance repeats the index's expression (the vector cast to the
     model's size), so the planner scans the HNSW index of the model's
     partition. With ``hnsw.iterative_scan = relaxed_order`` the rows may come
     slightly out of order; callers sort by ``score``.
+
+    With *by_project*, only chunks of the projects in ``:vector_projects``:
+    the iterative scan applies the condition while it walks the graph and goes
+    on until it has the candidates or reaches ``hnsw.max_scan_tuples``. The
+    planner sees the condition with the project statistics, so where the
+    projects hold few of the partition's rows it may rank them exactly through
+    ``ix_chunk_embeddings_project_id`` instead, the cheaper and exact plan there.
     """
     dims = check_dimensions(model.dimensions)
     distance = f"{vector_cast('ce.embedding', dims)} <=> CAST(:query_vector AS halfvec({dims}))"
+    projects = f"AND ce.project_id = ANY(:{PROJECTS_PARAM})" if by_project else ""
     return f"""SELECT ce.chunk_id, (1 - ({distance})) AS score
                 FROM chunk_embeddings ce
-                WHERE ce.model_id = {int(model.id)}
+                WHERE ce.model_id = {int(model.id)} {projects}
                 ORDER BY {distance}
                 LIMIT :candidates"""  # noqa: S608 - integers only
 
 
-def scored_sql(model: EmbeddingModel) -> str:
+def scored_sql(model: EmbeddingModel, *, by_project: bool = False) -> str:
     """``SELECT chunk_id, score`` for every chunk the model embedded, scored against ``:query_vector`` exactly.
 
-    For a caller that narrows the chunks first (by project, by visibility),
-    where an index scan would read past too many it cannot show, and for counts.
+    For a caller that narrows the chunks first (a reader with few chunks,
+    where an index scan would read past too many it cannot show), and for
+    counts. With *by_project*, only the chunks of the projects in
+    ``:vector_projects``, read through ``ix_chunk_embeddings_project_id``.
     """
+    projects = f"AND ce.project_id = ANY(:{PROJECTS_PARAM})" if by_project else ""
     return f"""SELECT ce.chunk_id, (1 - (ce.embedding <=> CAST(:query_vector AS halfvec))) AS score
                 FROM chunk_embeddings ce
-                WHERE ce.model_id = {int(model.id)}"""  # noqa: S608 - integers only
+                WHERE ce.model_id = {int(model.id)} {projects}"""  # noqa: S608 - integers only
+
+
+async def count_in_projects(session: AsyncSession, model_id: int, project_ids: Sequence[int], cap: int) -> int:
+    """How many chunks of *project_ids* the model embedded, counted up to *cap* (an index scan that long at most)."""
+    if not project_ids:
+        return 0
+    capped = (
+        select(literal(1))
+        .select_from(ChunkEmbedding)
+        .where(ChunkEmbedding.model_id == model_id, id_in(ChunkEmbedding.project_id, project_ids))
+        .limit(cap)
+        .subquery()
+    )
+    return int((await session.execute(select(func.count()).select_from(capped))).scalar_one())
 
 
 async def nearest(

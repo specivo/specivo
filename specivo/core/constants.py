@@ -41,11 +41,18 @@ SEARCH_FTS_HEADLINE_OPTIONS = "MaxWords=35, MinWords=15, StartSel=<mark>, StopSe
 # is embedded once, from its latest text.
 SEARCH_EMBED_DEBOUNCE_SECONDS = 5
 # Semantic search reads candidates from the index in widening rounds (times
-# this factor) until enough of them are visible to the user. Past this many
-# candidates it ranks every embedding exactly instead, so a user who can see
-# only a sliver of the instance never loses a match that ranks behind hidden ones.
+# this factor) until enough of them are visible to the user, up to this many
+# candidates (specivo.services.search_semantic_scan). The index scan is limited
+# to the reader's projects; a reader whose projects hold at most
+# SEMANTIC_EXACT_MAX_CHUNKS embedded chunks gets an exact ranking of all of
+# them instead: cheap at that size, and it finds every match.
 SEMANTIC_CANDIDATE_GROWTH = 4
 SEMANTIC_MAX_INDEX_CANDIDATES = 10_000
+SEMANTIC_EXACT_MAX_CHUNKS = 50_000
+# The most tuples a project-filtered index scan may visit (``hnsw.max_scan_tuples``),
+# raised in rounds from 40,000 when a scan stops there: the reader's projects are
+# a small share of the instance and the scan walks past other projects' vectors.
+SEMANTIC_MAX_SCAN_TUPLES = 640_000
 
 # Hierarchy
 MAX_HIERARCHY_DEPTH = 10  # Issue nesting (parent/child issues)
