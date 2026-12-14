@@ -50,12 +50,14 @@ async def _search(
             raise NotFoundError(f"Project '{project_key}' not found") from None
         project_id = project.id
 
+    # Semantic search that ran out of time reports the matches it found, as a lower bound.
+    lower_bound = False
     if mode == "hybrid":
         results, total, _type_counts = await _search_svc.hybrid_search(
             session, query, user=user, project_id=project_id, scope=scope, limit=limit
         )
     elif mode == "semantic":
-        results, total = await _search_svc.semantic_search(
+        results, total, lower_bound = await _search_svc.semantic_search(
             session, query, user=user, project_id=project_id, limit=limit, scope=scope
         )
     else:
@@ -74,7 +76,7 @@ async def _search(
             hits.extend(_context_lines(context[index]))
     # The hits are one block: titles and snippets are what people wrote, each on a line of its own.
     lines = [
-        f"Search results for '{one_line(query)}' [mode={mode}] ({count_label(total, capped=mode == 'keyword')} total):",
+        f"Search results for '{one_line(query)}' [mode={mode}] ({_total_label(total, mode, lower_bound)} total):",
         "",
         *(content_block(hits, "search results") or ["  (no results)"]),
     ]
@@ -86,6 +88,11 @@ async def _search(
         {"query": query, "scope": scope, "mode": mode, "result_count": total, "expand": expand},
     )
     return "\n".join(lines)
+
+
+def _total_label(total: int, mode: str, lower_bound: bool) -> str:
+    """The total as shown: ``1000+`` past keyword search's cap, ``N+`` when semantic search ran out of time."""
+    return f"{total}+" if lower_bound else count_label(total, capped=mode == "keyword")
 
 
 def _context_lines(graph: LinkGraph) -> list[str]:

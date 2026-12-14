@@ -83,12 +83,35 @@ nearest chunks without comparing the query with every stored embedding. A model 
 4,000 numbers is indexed, and two models never share an index. Deleting a model drops its
 partition, and with it all of its vectors, at once.
 
-Search reads the nearest chunks from the index first and only then removes what the reader may not
-see: other projects, private issues, the trash. When too few of those chunks are visible, it reads a
-wider set from the index, and in the end compares every embedding in the projects the reader can
-see. A visible match is never dropped because content the reader cannot see ranks ahead of it. The
-cost is that someone who can see only a small part of a large instance gets slower semantic queries
-than an administrator.
+Each embedding also carries its project, so search reads candidates only from the projects the
+reader can read something in:
+
+- When those projects hold at most 50,000 embedded chunks, search compares the query with every
+  one of them. At that size this is fast, and it finds every match.
+- Otherwise it reads the nearest chunks of those projects from the index: pgvector skips other
+  projects' vectors while it walks the index, so a project-scoped search, or one by someone who sees
+  a few projects of a large instance, costs about as much as an administrator's.
+- An administrator searching every project reads the index without a project condition.
+
+Search then removes what the reader may not see in those projects: private issues and notes,
+pages in the trash, modules that are off. Every hit is checked against the issue, comment or page
+as it is now, so an item that just moved to another project never shows up in its old one. When
+too few of the candidates are visible, search reads a wider set from the index, up to 10,000
+chunks. If that is still not enough, which happens when a filter, a scope or a tag keeps few of the
+candidates (a status filter, comments only, someone who sees only their own issues), search compares
+the query once with every chunk of the reader's projects (of every project, for an administrator's
+search), so the pages and the total agree.
+
+Every semantic search statement runs under the same time limit as keyword search. When that last
+exact comparison runs out of time, search returns the matches the index rounds found and reports
+their number as a lower bound: `total_is_lower_bound` is true in the REST response, and the MCP
+`search` tool shows the total with a `+`.
+
+A filtered index scan visits more index entries than an unfiltered one before it has its candidates:
+up to 640,000 for a reader whose projects are a small share of a large instance. pgvector also ends a
+scan when its memory reaches `work_mem` times `hnsw.scan_mem_multiplier`; search raises that
+multiplier for its own transaction so the entry limit is what ends the scan, at about 150 MB
+for the widest scan. Such a scan takes a few seconds.
 
 The index needs pgvector **0.8 or later**, for its iterative index scans; the bundled database image
 has it. On an older pgvector, search compares every embedding and logs a warning once per process.
@@ -96,7 +119,7 @@ has it. On an older pgvector, search compares every embedding and logs a warning
 | Variable | Default | Effect |
 |---|---|---|
 | `SEARCH_HNSW_EF_SEARCH` | `100` | Candidates pgvector keeps per index scan (`hnsw.ef_search`). Higher finds the true nearest chunks more reliably, at some speed |
-| `SEARCH_SEMANTIC_OVERFETCH` | `4` | Nearest chunks read per wanted result before invisible ones are removed. Raise it if many readers see only a few projects |
+| `SEARCH_SEMANTIC_OVERFETCH` | `4` | Nearest chunks read per wanted result before invisible ones are removed. Raise it if many readers see only part of their projects (their own issues, no private ones) |
 
 Index lookups are approximate: on a large instance a close match can rank a place or two
 differently than an exact comparison would. Raising `SEARCH_HNSW_EF_SEARCH` narrows that.
@@ -437,10 +460,12 @@ slowly with the number of chunks. Check that each model's index exists and is va
 [backfill](#index-existing-content), which builds it (content saves wait while it does). `f` means it is broken; rebuild it without blocking search with
 `REINDEX INDEX CONCURRENTLY ix_chunk_embeddings_m<id>_hnsw` in the same `psql`. Check the pgvector
 version too (`SELECT extversion FROM pg_extension WHERE extname = 'vector'`): before 0.8 the index
-is not used. With the index in place, a reader who can see only a few projects of a large instance is the
-slow case, because search widens its candidate set until it has enough results they may see; a
-higher `SEARCH_SEMANTIC_OVERFETCH` gets there in fewer steps. Hybrid search also runs a keyword
-search, which is often the larger part of its time.
+is not used. Check that the embeddings carry their project index too (`\d chunk_embeddings` lists
+`ix_chunk_embeddings_project_id`); without it a reader with few chunks is slow. With the indexes in
+place, a reader who sees only part of their projects (their own issues, say) is the slow case,
+because search widens its candidate set until it has enough results they may see; a higher
+`SEARCH_SEMANTIC_OVERFETCH` gets there in fewer steps. Hybrid search also runs a keyword search,
+which is often the larger part of its time.
 
 **The `api` or `celery-embeddings` container uses a lot of memory.**
 The model is loaded into each process the first time it embeds something and stays loaded. This is

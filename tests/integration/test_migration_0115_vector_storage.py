@@ -172,7 +172,7 @@ async def _new_ranking(model_id: int, query: str) -> list[tuple[int, float]]:
             user = (await session.execute(text("SELECT id FROM users WHERE login = 'm115_admin'"))).scalar_one()
             admin = await session.get(User, user)
             assert admin is not None
-            results, _ = await SearchService().semantic_search(
+            results, _, _ = await SearchService().semantic_search(
                 session, query, admin, limit=10, skip_count=True, resolve_identifiers=False
             )
             await session.rollback()

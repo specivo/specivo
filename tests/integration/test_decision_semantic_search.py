@@ -59,19 +59,19 @@ async def world(db_session: AsyncSession, client: AsyncClient, monkeypatch: pyte
 async def test_semantic_hit_scope_and_visibility(db_session: AsyncSession, world: World) -> None:
     w = world
     service = SearchService()
-    hits, total = await service.semantic_search(db_session, QUERY, user=w.user("reader"), project_id=w.project.id)
+    hits, total, _ = await service.semantic_search(db_session, QUERY, user=w.user("reader"), project_id=w.project.id)
     assert [(h.result_type, h.title, h.status) for h in hits] == [("decision", f"decision:{w.prefix}/1", "accepted")]
     assert total == 1
-    only, only_total = await service.semantic_search(
+    only, only_total, _ = await service.semantic_search(
         db_session, QUERY, user=w.user("reader"), project_id=w.project.id, scope="decisions"
     )
     assert [(h.result_type, h.title) for h in only] == [("decision", f"decision:{w.prefix}/1")]
     assert only_total == 1
-    issues, issues_total = await service.semantic_search(
+    issues, issues_total, _ = await service.semantic_search(
         db_session, QUERY, user=w.user("reader"), project_id=w.project.id, scope="issues"
     )
     assert (issues, issues_total) == ([], 0)
-    hidden, hidden_total = await service.semantic_search(
+    hidden, hidden_total, _ = await service.semantic_search(
         db_session, QUERY, user=w.user("outsider"), project_id=w.project.id
     )
     assert (hidden, hidden_total) == ([], 0)

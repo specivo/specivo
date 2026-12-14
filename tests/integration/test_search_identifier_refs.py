@@ -93,7 +93,7 @@ async def _run(
             filters=filters,
         )
     elif mode == "semantic":
-        results, total = await svc.semantic_search(
+        results, total, _ = await svc.semantic_search(
             session, query, user=user, offset=offset, limit=limit, project_id=project_id, filters=filters
         )
     else:

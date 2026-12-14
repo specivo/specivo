@@ -286,6 +286,35 @@ If a concurrent build fails, it leaves an invalid index behind: drop it
 (`DROP INDEX CONCURRENTLY ix_issues_subject_trgm`) and run the command again. Otherwise you don't
 need to run anything: the migrations run when the `api` container starts.
 
+### Semantic search is locked while migration `0147` runs
+
+Semantic and hybrid search now read candidates only from the projects the reader can see (see
+[Vector index](semantic-search.md#vector-index)). For that, migration `0147` copies each chunk's
+project onto its embeddings (`chunk_embeddings.project_id`, kept up to date by triggers from then
+on) and indexes it. It rewrites every embedding row: per model it drops the HNSW vector index,
+copies the project in batches, and builds the index again, which is far quicker than updating the
+rows under the index.
+
+The migration takes an exclusive lock on the embeddings, and locks the search chunks against
+writes so no chunk changes project while its embeddings are copied. All pending migrations run in
+one transaction, so the locks are held until the whole upgrade commits: semantic and hybrid search,
+the indexing of new content and its embedding wait until then. The time is mostly the index build: on a test
+instance with 300,000 embeddings (384 numbers each) the copy took under 2 seconds and the
+index build about 4 minutes.
+Plan for about as long as the first backfill of your model took to build its index, plus well
+under a minute per million embeddings for the copy. Instances without an embedding model, or with
+few embeddings, finish in seconds. You don't need to run anything: the migration runs when the `api`
+container starts. After the upgrade, give the space of the rewritten rows back once:
+
+```bash
+docker compose exec db psql -U specivo specivo -c "VACUUM (ANALYZE) chunk_embeddings"
+```
+
+From then on, moving an issue or a wiki page to another project also updates the project on its
+embeddings, in one statement. Each updated embedding is inserted into the HNSW index again, so moving
+many items at once (a bulk move of thousands of issues) costs about as much index work as embedding
+them did.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again

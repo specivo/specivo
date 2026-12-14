@@ -33,7 +33,7 @@ from specivo.core.config import get_settings
 from specivo.models.project import Project
 from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
-from specivo.services import search_service as search_module
+from specivo.services import search_semantic_scan
 from specivo.services.embedding_service import EmbeddingService
 from specivo.services.search_service import SearchService
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -167,7 +167,7 @@ async def _add_issues(db: AsyncSession, world: World, similarities: list[float],
 
 
 async def _semantic(db: AsyncSession, world: World, query: str = "vector query", **kwargs) -> tuple[list[int], int]:
-    results, total = await SearchService().semantic_search(
+    results, total, _ = await SearchService().semantic_search(
         db, query, world.admin, project_id=world.project.id, resolve_identifiers=False, **kwargs
     )
     return [r.id for r in results], total
@@ -191,7 +191,7 @@ async def test_related_query_finds_only_chunks_above_the_cut_off(db_session: Asy
     related = await _add_issues(db_session, world, [RELATED, 0.83], subject="Related")
     await _add_issues(db_session, world, [NOISE, 0.81, 0.60], subject="Noise")
 
-    results, total = await SearchService().semantic_search(
+    results, total, _ = await SearchService().semantic_search(
         db_session, "vector query", world.admin, project_id=world.project.id, resolve_identifiers=False
     )
 
@@ -260,15 +260,17 @@ async def test_pagination_total_counts_only_hits_above_the_cut_off(db_session: A
 
 @pytest.mark.serial
 async def test_index_rounds_stop_at_the_cut_off(
-    db_session: AsyncSession, world: World, caplog: pytest.LogCaptureFixture
+    db_session: AsyncSession, world: World, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Once a round reaches chunks below the cut-off, a wider round cannot add hits."""
+    # The project holds a few chunks, which are ranked exactly; send the search through the index instead.
+    monkeypatch.setattr(search_semantic_scan, "SEMANTIC_EXACT_MAX_CHUNKS", 0)
     related = await _add_issues(db_session, world, [RELATED], subject="Related")
     await _add_issues(db_session, world, [NOISE - i * 0.001 for i in range(60)], subject="Noise")
 
     # A freshly built index with sequential scans off: on a few rows the planner skips it (see the helper).
     async with private_index_scans(db_session, world.model):
-        with caplog.at_level(logging.DEBUG, logger=search_module.__name__):
+        with caplog.at_level(logging.DEBUG, logger=search_semantic_scan.__name__):
             ids, _ = await _semantic(db_session, world, limit=10, skip_count=True)
 
     rounds = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Semantic search round")]

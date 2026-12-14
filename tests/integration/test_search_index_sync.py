@@ -606,7 +606,7 @@ async def test_upgrade_creates_chunks_for_existing_comments(db_session, world, n
 
 
 async def _semantic_ids(db: AsyncSession, user: User, query: str) -> set[int]:
-    results, _total = await _search.semantic_search(db, query, user, limit=50)
+    results, _total, _ = await _search.semantic_search(db, query, user, limit=50)
     return {r.id for r in results if r.result_type == "attachment"}
 
 

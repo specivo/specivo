@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.exceptions import AppError
+from specivo.core.sql_ids import id_in
 from specivo.models.attachment import MEETING_CONTAINER
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.schemas.search import SearchSourceType
@@ -48,11 +49,24 @@ class EmbeddingUnavailableError(RuntimeError):
 
 
 async def _still_there(session: AsyncSession, rows: list[tuple[int, list[float]]]) -> list[tuple[int, list[float]]]:
-    """The *rows* whose chunk still exists, kept from deletion until the transaction ends (``FOR KEY SHARE``)."""
+    """The *rows* whose chunk still exists, kept from deletion and moves until the transaction ends.
+
+    ``FOR SHARE``, taken in chunk id order: the embeddings' project copy is
+    read from the chunk under that lock (``trg_chunk_embeddings_project``), so
+    a chunk cannot move to another project between that read and the commit.
+    A move locks its chunks (``FOR NO KEY UPDATE``) in the same order before
+    it rewrites them (``search_index_service.lock_moving_chunks`` and
+    ``_rescope_sources``), so a move of one batch and an embedding write
+    never wait on each other in a cycle.
+    """
     if not rows:
         return rows
-    stmt = select(SearchChunk.id).where(SearchChunk.id.in_([chunk_id for chunk_id, _vector in rows]))
-    present = set((await session.execute(stmt.with_for_update(key_share=True))).scalars())
+    stmt = (
+        select(SearchChunk.id)
+        .where(id_in(SearchChunk.id, [chunk_id for chunk_id, _vector in rows]))
+        .order_by(SearchChunk.id)
+    )
+    present = set((await session.execute(stmt.with_for_update(read=True))).scalars())
     return [row for row in rows if row[0] in present]
 
 
