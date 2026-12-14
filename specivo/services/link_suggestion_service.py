@@ -61,6 +61,7 @@ from specivo.core.constants import (
     SIMILAR_LINKS_TOP_K,
 )
 from specivo.core.lock_namespaces import LockNamespace
+from specivo.core.sql_ids import id_in
 from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -141,7 +142,7 @@ async def refresh_vectors(
     if not changed_ids:
         return set()
     rows = await session.execute(
-        select(SearchSource.source_type, SearchSource.entity_id).where(SearchSource.id.in_(changed_ids))
+        select(SearchSource.source_type, SearchSource.entity_id).where(id_in(SearchSource.id, changed_ids))
     )
     changed = {(t, i) for t, i in rows}
     # A removed vector's source may be gone (a deleted issue): report the items asked about too.
@@ -214,15 +215,15 @@ async def _stored_link_pairs(
         conditions = []
         if issue_ids:
             conditions += [
-                EntityLink.source_issue_id.in_(issue_ids),
-                Journal.issue_id.in_(issue_ids),
-                EntityLink.target_issue_id.in_(issue_ids),
+                id_in(EntityLink.source_issue_id, issue_ids),
+                id_in(Journal.issue_id, issue_ids),
+                id_in(EntityLink.target_issue_id, issue_ids),
             ]
         if page_ids:
             conditions += [
-                EntityLink.source_wiki_page_id.in_(page_ids),
-                Journal.wiki_page_id.in_(page_ids),
-                EntityLink.target_wiki_page_id.in_(page_ids),
+                id_in(EntityLink.source_wiki_page_id, page_ids),
+                id_in(Journal.wiki_page_id, page_ids),
+                id_in(EntityLink.target_wiki_page_id, page_ids),
             ]
         stmt = stmt.where(or_(*conditions))
     pairs: set[Pair] = set()
@@ -242,12 +243,12 @@ async def _structured_pairs(
     issue_scope: Any = select(Issue.id).where(Issue.project_id == project_id) if project_id is not None else issue_ids
     if project_id is not None or issue_ids:
         relations = select(IssueRelation.issue_from_id, IssueRelation.issue_to_id).where(
-            or_(IssueRelation.issue_from_id.in_(issue_scope), IssueRelation.issue_to_id.in_(issue_scope))
+            or_(id_in(IssueRelation.issue_from_id, issue_scope), id_in(IssueRelation.issue_to_id, issue_scope))
         )
         for a, b in await session.execute(relations):
             pairs.add(pair_key((ITEM_ISSUE, a), (ITEM_ISSUE, b)))
         hierarchy = select(Issue.id, Issue.parent_id).where(
-            Issue.parent_id.is_not(None), or_(Issue.id.in_(issue_scope), Issue.parent_id.in_(issue_scope))
+            Issue.parent_id.is_not(None), or_(id_in(Issue.id, issue_scope), id_in(Issue.parent_id, issue_scope))
         )
         for child, parent in await session.execute(hierarchy):
             pairs.add(pair_key((ITEM_ISSUE, child), (ITEM_ISSUE, int(parent or 0))))
@@ -258,7 +259,7 @@ async def _structured_pairs(
     )
     if project_id is not None or page_ids:
         hierarchy = select(WikiPage.id, WikiPage.parent_id).where(
-            WikiPage.parent_id.is_not(None), or_(WikiPage.id.in_(page_scope), WikiPage.parent_id.in_(page_scope))
+            WikiPage.parent_id.is_not(None), or_(id_in(WikiPage.id, page_scope), id_in(WikiPage.parent_id, page_scope))
         )
         for child, parent in await session.execute(hierarchy):
             pairs.add(pair_key((ITEM_WIKI_PAGE, child), (ITEM_WIKI_PAGE, int(parent or 0))))
@@ -274,11 +275,14 @@ def _involving(items: Iterable[Item]) -> Any:
     issue_ids, page_ids = _ids(item_list, ITEM_ISSUE), _ids(item_list, ITEM_WIKI_PAGE)
     conditions = []
     if issue_ids:
-        conditions += [EntitySuggestion.source_issue_id.in_(issue_ids), EntitySuggestion.target_issue_id.in_(issue_ids)]
+        conditions += [
+            id_in(EntitySuggestion.source_issue_id, issue_ids),
+            id_in(EntitySuggestion.target_issue_id, issue_ids),
+        ]
     if page_ids:
         conditions += [
-            EntitySuggestion.source_wiki_page_id.in_(page_ids),
-            EntitySuggestion.target_wiki_page_id.in_(page_ids),
+            id_in(EntitySuggestion.source_wiki_page_id, page_ids),
+            id_in(EntitySuggestion.target_wiki_page_id, page_ids),
         ]
     return or_(*conditions) if conditions else false()
 

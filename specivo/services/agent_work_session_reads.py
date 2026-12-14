@@ -51,6 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from specivo.core.exceptions import NotFoundError
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
 from specivo.models.agent_work_activity import AgentWorkActivity
@@ -648,7 +649,7 @@ async def _children(
             func.row_number().over(partition_by=child.root_id, order_by=order).label("rank"),
             func.count().over(partition_by=child.root_id).label("visible"),
         )
-        .where(child.root_id.in_(list(root_ids)), child.id != child.root_id, _row_visible(child, link_visible))
+        .where(id_in(child.root_id, root_ids), child.id != child.root_id, _row_visible(child, link_visible))
         .subquery("ranked_children")
     )
     rows = (
@@ -1221,7 +1222,7 @@ async def measured_by_session(
         tuple_(AiUsageEntry.user_id, AiUsageEntry.external_session_id).in_(wanted),
     ]
     if issue_ids is not None:
-        where.append(AiUsageEntry.issue_id.in_(list(issue_ids)))
+        where.append(id_in(AiUsageEntry.issue_id, issue_ids))
     issues = await visible_issue_ids(session, viewer, project)
     if issues is not None:
         where.append(or_(AiUsageEntry.issue_id.is_(None), AiUsageEntry.issue_id.in_(issues)))
@@ -1354,7 +1355,7 @@ def on_issues_clause(issue_ids: Sequence[int]) -> ColumnElement[bool]:
     """
     from sqlalchemy import true
 
-    return or_(names_issue_clause(Issue.id.in_(list(issue_ids))), not_(names_issue_clause(true())))
+    return or_(names_issue_clause(id_in(Issue.id, issue_ids)), not_(names_issue_clause(true())))
 
 
 __all__ = [

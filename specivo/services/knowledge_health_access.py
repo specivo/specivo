@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import ColumnElement, and_, or_, true
 
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.services import decision_access
@@ -69,7 +70,7 @@ class ReaderAccess:
 
     def visible_issue(self) -> ColumnElement[bool]:
         """The issues (``Issue``, unaliased) the reader may see, in any project."""
-        where: ColumnElement[bool] = Issue.project_id.in_(sorted(self.issue_projects))
+        where: ColumnElement[bool] = id_in(Issue.project_id, sorted(self.issue_projects))
         return where if self.issue_clause is None else and_(where, self.issue_clause)
 
     def readable_note(self) -> ColumnElement[bool]:

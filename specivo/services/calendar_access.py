@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, ValidationError
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.project import EnabledModule, Project
 from specivo.models.user import User
@@ -181,5 +182,5 @@ async def readable_project_ids(session: AsyncSession, reader: User, project_ids:
     ids = sorted(set(project_ids))
     if not ids:
         return set()
-    projects = list((await session.execute(select(Project).where(Project.id.in_(ids)))).scalars())
+    projects = list((await session.execute(select(Project).where(id_in(Project.id, ids)))).scalars())
     return await projects_granting(session, reader, projects, Permission.VIEW_ISSUES, module=ISSUE_MODULE)

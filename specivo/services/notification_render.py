@@ -45,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import notification_templates as tpl
 from specivo.core.i18n import get_locale
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.meeting import Meeting
@@ -242,7 +243,7 @@ class NotificationRenderer:
             return {}
         from specivo.services.issue_service import IssueService
 
-        stmt = select(Issue, Project).join(Project, Project.id == Issue.project_id).where(Issue.id.in_(issue_ids))
+        stmt = select(Issue, Project).join(Project, Project.id == Issue.project_id).where(id_in(Issue.id, issue_ids))
         clause = await IssueService().visible_issues_clause(session, reader)
         if clause is not None:
             stmt = stmt.where(clause)
@@ -259,7 +260,7 @@ class NotificationRenderer:
         wanted = {r.journal_id: r.issue_id for r in rows if r.journal_id is not None and r.issue_id is not None}
         if not wanted:
             return {}
-        stmt = select(Journal).where(Journal.id.in_(wanted))
+        stmt = select(Journal).where(id_in(Journal.id, wanted))
         found = {j.id: j for j in (await session.execute(stmt)).scalars() if wanted.get(j.id) == j.issue_id}
         private_projects = {
             j.project_id for j in found.values() if j.is_private and j.user_id != reader.id and j.issue_id in issues
@@ -292,7 +293,7 @@ class NotificationRenderer:
         """The actors every one of *viewers* may list, by id; anyone missing renders as "Someone"."""
         if not ids:
             return {}
-        stmt = select(User.id, User.display_name, User.login, User.is_service_account).where(User.id.in_(ids))
+        stmt = select(User.id, User.display_name, User.login, User.is_service_account).where(id_in(User.id, ids))
         for viewer in viewers:
             visible = await visible_users_clause(session, viewer)
             if visible is not None:

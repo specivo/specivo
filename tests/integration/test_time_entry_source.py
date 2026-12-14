@@ -38,7 +38,8 @@ from specivo.models.user import User
 from specivo.schemas.time_entry import TimeEntryCreate, TimeEntryUpdate
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.auth_service import _make_access_token
-from specivo.services.dashboard_service import activity_groups, load_scope, logged_hours
+from specivo.services.dashboard_activity import activity_groups
+from specivo.services.dashboard_service import load_scope, logged_hours
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.time_entry_service import (
     IMPORT_ORIGIN,

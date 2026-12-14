@@ -35,6 +35,7 @@ from sqlalchemy import and_, exists, func, literal, or_, select, union_all
 
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import ngettext
+from specivo.core.sql_ids import id_in
 from specivo.models.attachment import Attachment
 from specivo.models.decision import DecisionLink
 from specivo.models.entity_link import (
@@ -154,7 +155,7 @@ def _broken(ctx: RuleContext) -> ColumnElement[bool]:
         or_(
             and_(
                 EntityLink.target_type == TARGET_ISSUE,
-                EntityLink.target_project_id.in_(sorted(access.issue_projects)),
+                id_in(EntityLink.target_project_id, sorted(access.issue_projects)),
                 or_(
                     EntityLink.target_issue_id.is_(None),
                     ~_visible_issue_exists(ctx, EntityLink.target_issue_id),
@@ -162,7 +163,7 @@ def _broken(ctx: RuleContext) -> ColumnElement[bool]:
             ),
             and_(
                 EntityLink.target_type == TARGET_WIKI_PAGE,
-                EntityLink.target_project_id.in_(sorted(access.wiki_projects)),
+                id_in(EntityLink.target_project_id, sorted(access.wiki_projects)),
                 EntityLink.target_wiki_page_id.is_(None),
             ),
             and_(

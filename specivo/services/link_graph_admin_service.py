@@ -47,6 +47,7 @@ from sqlalchemy import Select, and_, exists, false, func, or_, select, true, upd
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from specivo.core.lock_namespaces import LockNamespace
+from specivo.core.sql_ids import id_in, id_not_in
 from specivo.models.attachment import Attachment
 from specivo.models.entity_link import SOURCE_ISSUE, SOURCE_JOURNAL, SOURCE_TYPES, EntityLink
 from specivo.models.issue import Issue
@@ -498,21 +499,21 @@ async def visible_targets_clause(session: AsyncSession, user: User, project_id: 
                 )
             ).scalars()
         )
-        projects = list((await session.execute(select(Project).where(Project.id.in_(target_ids)))).scalars())
+        projects = list((await session.execute(select(Project).where(id_in(Project.id, target_ids)))).scalars())
     wiki_ok = await projects_granting(session, user, projects, Permission.VIEW_WIKI, module=True)
     if is_global_admin(user):
         return and_(
             own_reading,
-            or_(EntityLink.target_type != "wiki_page", EntityLink.target_project_id.in_(wiki_ok)),
+            or_(EntityLink.target_type != "wiki_page", id_in(EntityLink.target_project_id, wiki_ok)),
         )
     issue_ok = await projects_granting(session, user, projects, Permission.VIEW_ISSUES)
     return and_(
         own_reading,
         or_(
             EntityLink.target_project_id == project_id if project_id is not None else false(),
-            and_(EntityLink.target_type == "issue", EntityLink.target_project_id.in_(issue_ok)),
-            and_(EntityLink.target_type == "wiki_page", EntityLink.target_project_id.in_(wiki_ok)),
-            and_(EntityLink.target_type == "attachment", EntityLink.target_project_id.in_(issue_ok | wiki_ok)),
+            and_(EntityLink.target_type == "issue", id_in(EntityLink.target_project_id, issue_ok)),
+            and_(EntityLink.target_type == "wiki_page", id_in(EntityLink.target_project_id, wiki_ok)),
+            and_(EntityLink.target_type == "attachment", id_in(EntityLink.target_project_id, issue_ok | wiki_ok)),
         ),
     )
 
@@ -538,7 +539,7 @@ async def own_reading_clause(session: AsyncSession, user: User, project_id: int 
         if prefix_id is not None
     }
     readable = await readable_wiki_projects(session, user, prefix_ids)
-    return or_(EntityLink.prefix_project_id.is_(None), EntityLink.prefix_project_id.not_in(readable))
+    return or_(EntityLink.prefix_project_id.is_(None), id_not_in(EntityLink.prefix_project_id, readable))
 
 
 async def edge_counts(session: AsyncSession, project_id: int | None, targets: Any = None) -> dict[str, Any]:
@@ -644,7 +645,7 @@ async def top_unresolved(
     wiki_branch = and_(
         or_(EntityLink.source_wiki_page_id.is_not(None), journal.c.wiki_page_id.is_not(None)),
         page.c.deleted_at.is_(None),
-        page_wiki.c.project_id.in_(wiki_projects),
+        id_in(page_wiki.c.project_id, wiki_projects),
     )
     stmt = (
         select(EntityLink.target_type, EntityLink.target_ref, EntityLink.kind, func.count().label("n"))

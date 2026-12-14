@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.cross_schema_allowlist import comment
 from specivo.conversations.models.passage import STATE_LIVE, Passage, Speaker
+from specivo.core.sql_ids import id_in
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,7 +184,7 @@ async def user_speaker_counts(
         .where(
             Passage.kind == kind,
             Passage.state == STATE_LIVE,
-            Speaker.conversation_id.in_(ids),
+            id_in(Speaker.conversation_id, ids),
             Speaker.user_id.is_not(None),
         )
         .group_by(Speaker.conversation_id, Speaker.user_id)
@@ -200,7 +201,7 @@ async def conversations_spoken_in(session: AsyncSession, kind: str, user_ids: It
     rows = await session.execute(
         select(Speaker.user_id, Speaker.conversation_id)
         .where(
-            Speaker.user_id.in_(ids),
+            id_in(Speaker.user_id, ids),
             exists(
                 select(Passage.id).where(
                     Passage.kind == kind,

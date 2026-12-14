@@ -57,6 +57,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import api as conversations
 from specivo.core.after_commit import AfterCommitQueue
+from specivo.core.sql_ids import id_in
 from specivo.models.decision import Decision
 from specivo.models.meeting_action_item import MeetingActionItem
 from specivo.models.passage_link import RULE_ISSUE_KEY, PassageLink
@@ -185,17 +186,17 @@ async def excerpts_removed(session: AsyncSession, ids: Sequence[int], actor: Use
     from specivo.services import passage_link_audit
 
     wanted = list(ids)
-    dropped = await passage_link_audit.delete_links(session, PassageLink.excerpt_id.in_(wanted))
+    dropped = await passage_link_audit.delete_links(session, id_in(PassageLink.excerpt_id, wanted))
     await passage_link_audit.audit_dropped(session, actor, dropped, trigger)
     await session.execute(
         update(Decision)
-        .where(Decision.source_excerpt_id.in_(wanted))
+        .where(id_in(Decision.source_excerpt_id, wanted))
         .values(source_excerpt_id=None)
         .execution_options(synchronize_session=False)
     )
     await session.execute(
         update(MeetingActionItem)
-        .where(MeetingActionItem.excerpt_id.in_(wanted))
+        .where(id_in(MeetingActionItem.excerpt_id, wanted))
         .values(excerpt_id=None)
         .execution_options(synchronize_session=False)
     )

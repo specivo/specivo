@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.user import User
 from specivo.schemas.bulk import BulkResult, BulkResultItem
@@ -162,7 +163,7 @@ class BulkService:
         # An issue with subtasks cannot be deleted, so delete deepest first: in
         # a nested set a subtask's lft is above its parent's, and a selection
         # holding a parent with all its subtasks is deleted whole, in any order.
-        lft_by_id = dict((await session.execute(select(Issue.id, Issue.lft).where(Issue.id.in_(issue_ids)))).all())
+        lft_by_id = dict((await session.execute(select(Issue.id, Issue.lft).where(id_in(Issue.id, issue_ids)))).all())
         ordered = sorted(issue_ids, key=lambda i: lft_by_id.get(i) or 0, reverse=True)
 
         for issue_id in ordered:

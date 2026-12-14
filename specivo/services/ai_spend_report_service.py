@@ -150,6 +150,7 @@ from specivo.core.exchange import (
     summarize,
 )
 from specivo.core.money import Money, format_decimal_plain
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.ai_subscription import AiSubscription, AiSubscriptionMember
 from specivo.models.ai_usage_entry import AI_USAGE_COST_TYPES, AiUsageEntry
@@ -461,7 +462,7 @@ class ReportFilters:
         if self.unassigned:
             out.append(AiUsageEntry.project_id.is_(None))
         if self.entry_ids is not None:
-            out.append(AiUsageEntry.id.in_(list(self.entry_ids)))
+            out.append(id_in(AiUsageEntry.id, list(self.entry_ids)))
         if self.issue_tree_id is not None:
             out.append(issue_subtree_clause(self.issue_tree_id))
         if self.unattended is not None:
@@ -1410,7 +1411,7 @@ class AiSpendReportService:
 
         if not issue_ids:
             return set()
-        stmt = select(Issue.id).where(Issue.id.in_(issue_ids))
+        stmt = select(Issue.id).where(id_in(Issue.id, issue_ids))
         clause = await IssueService().visible_issues_clause(session, viewer)
         if clause is not None:
             stmt = stmt.where(clause)
@@ -1689,15 +1690,15 @@ class AiSpendReportService:
         issue_ids = {r.key.get("issue") for r in rows if r.key.get("issue")}
         users: dict[int, str] = {}
         if "user" in dims and user_ids:
-            for u in (await session.execute(select(User).where(User.id.in_(user_ids)))).scalars():
+            for u in (await session.execute(select(User).where(id_in(User.id, user_ids)))).scalars():
                 users[u.id] = u.display_name or u.login
         projects: dict[int, str] = {}
         if "project" in dims and project_ids:
-            stmt = select(Project.id, Project.key).where(Project.id.in_(project_ids))
+            stmt = select(Project.id, Project.key).where(id_in(Project.id, project_ids))
             projects = {pid: key for pid, key in (await session.execute(stmt)).all()}
         issues: dict[int, str] = {}
         if "issue" in dims and issue_ids:
-            stmt_i = select(Issue.id, Issue.project_key, Issue.sequence_number).where(Issue.id.in_(issue_ids))
+            stmt_i = select(Issue.id, Issue.project_key, Issue.sequence_number).where(id_in(Issue.id, issue_ids))
             issues = {iid: f"{key}-{n}" for iid, key, n in (await session.execute(stmt_i)).all()}
         tools: dict[str, str] = {}
         if "tool" in dims:

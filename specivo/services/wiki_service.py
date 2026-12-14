@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError, PermissionDeniedError, ValidationError
+from specivo.core.sql_ids import id_in
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
 from specivo.schemas.search import SearchSourceType
@@ -311,7 +312,7 @@ class WikiService:
             all_descendant_ids: set[int] = set()
             while ids_to_check:
                 stmt = select(WikiPage.id).where(
-                    WikiPage.parent_id.in_(ids_to_check),
+                    id_in(WikiPage.parent_id, ids_to_check),
                     WikiPage.deleted_at.is_(None),
                 )
                 result = await session.execute(stmt)
@@ -323,7 +324,7 @@ class WikiService:
             if all_descendant_ids:
                 await session.execute(
                     update(WikiPage)
-                    .where(WikiPage.id.in_(all_descendant_ids))
+                    .where(id_in(WikiPage.id, all_descendant_ids))
                     .values(deleted_at=now, deleted_by_id=deleted_by.id)
                 )
                 deleted_ids.extend(all_descendant_ids)
@@ -553,14 +554,14 @@ class WikiService:
         if not expired_ids:
             return WikiTrashPurge(page_ids=[], files=[])
 
-        comment_ids = select(Journal.id).where(Journal.wiki_page_id.in_(expired_ids))
-        owned = (Attachment.container_type == "WikiPage") & Attachment.container_id.in_(expired_ids)
+        comment_ids = select(Journal.id).where(id_in(Journal.wiki_page_id, expired_ids))
+        owned = (Attachment.container_type == "WikiPage") & id_in(Attachment.container_id, expired_ids)
         owned |= (Attachment.container_type == "Journal") & Attachment.container_id.in_(comment_ids)
         attachments = (await session.execute(select(Attachment.id, Attachment.disk_filename).where(owned))).all()
 
         if attachments:
-            await session.execute(delete(Attachment).where(Attachment.id.in_([a.id for a in attachments])))
-        await session.execute(delete(WikiPage).where(WikiPage.id.in_(expired_ids)))
+            await session.execute(delete(Attachment).where(id_in(Attachment.id, [a.id for a in attachments])))
+        await session.execute(delete(WikiPage).where(id_in(WikiPage.id, expired_ids)))
         await session.flush()
 
         # Bulk deletes are invisible to the session events that keep search in

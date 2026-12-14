@@ -56,6 +56,7 @@ from specivo.conversations.models.passage import REDACTED_PLACEHOLDER, Passage
 from specivo.conversations.services import excerpt_reads, excerpts
 from specivo.conversations.services.excerpt_extents import Extent, Merge, MergeLayout, merged_extent
 from specivo.conversations.services.transcript_text import remap_spans
+from specivo.core.sql_ids import id_in
 
 if TYPE_CHECKING:
     from specivo.models.user import User
@@ -438,7 +439,7 @@ async def _move_ends(session: AsyncSession, passage: Passage, previous: Passage)
 async def _without_parts(session: AsyncSession, ids: set[int]) -> list[int]:
     if not ids:
         return []
-    kept = set((await session.execute(select(P.excerpt_id).where(P.excerpt_id.in_(sorted(ids))))).scalars())
+    kept = set((await session.execute(select(P.excerpt_id).where(id_in(P.excerpt_id, sorted(ids))))).scalars())
     return sorted(ids - kept)
 
 

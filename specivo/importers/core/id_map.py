@@ -27,6 +27,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.sql_ids import values_in
 from specivo.importers.core.ir import EntityType
 from specivo.models.import_id_map import ImportIdMapping
 from specivo.models.issue_source_ref import IssueSourceRef
@@ -131,7 +132,7 @@ class ImportIdMap:
             ImportIdMapping.source_system == self.source_system,
             ImportIdMapping.source_instance == self.source_instance,
             ImportIdMapping.entity_type == entity_type,
-            ImportIdMapping.source_id.in_(missing),
+            values_in(ImportIdMapping.source_id, missing),
         )
         for source_id, target_id in (await session.execute(stmt)).all():
             self._remember(entity_type, source_id, target_id)

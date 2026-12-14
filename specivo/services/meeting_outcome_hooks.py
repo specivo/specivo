@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete, select, update
 
 from specivo.conversations import api as conversations
+from specivo.core.sql_ids import values_in
 from specivo.models.concept import ConceptMention
 from specivo.models.decision import Decision
 from specivo.models.meeting import Meeting
@@ -84,7 +85,7 @@ class OutcomeHooks:
         ids = list(passage_ids)
         if not ids:
             return
-        await _drop_mentions(session, ConceptMention.source_passage_id.in_(ids))
+        await _drop_mentions(session, values_in(ConceptMention.source_passage_id, ids))
 
     async def on_clear(self, session: AsyncSession, conversation_id: int, actor: User) -> None:  # noqa: ARG002
         meeting_id = await session.scalar(select(Meeting.id).where(Meeting.conversation_id == conversation_id))

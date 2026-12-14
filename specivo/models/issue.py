@@ -79,6 +79,9 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
         Index("ix_issues_category_id", "category_id"),
         Index("ix_issues_sprint_id", "sprint_id"),
         Index("ix_issues_updated_at", "updated_at"),
+        # Autocomplete matches subjects with ILIKE '%q%' (3 characters or more);
+        # pg_trgm's operator class serves it without a table scan (migration 0146).
+        Index("ix_issues_subject_trgm", "subject", postgresql_using="gin", postgresql_ops={"subject": "gin_trgm_ops"}),
         Index("ix_issues_project_created", "project_id", "created_at"),
         # GIN index on metadata JSONB for key/value queries
         Index("ix_issues_metadata_gin", "issue_metadata", postgresql_using="gin"),

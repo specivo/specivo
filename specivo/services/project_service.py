@@ -22,6 +22,7 @@ from specivo.core.exceptions import (
     PermissionDeniedError,
     ValidationError,
 )
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
@@ -1224,7 +1225,7 @@ class ProjectService:
                 func.count().label("total"),
                 func.count().filter(Issue.status_id.in_(done_sub)).label("done_count"),
             )
-            .where(Issue.project_id.in_(project_ids))
+            .where(id_in(Issue.project_id, project_ids))
             .group_by(Issue.project_id)
         )
         from specivo.services.issue_service import IssueService
@@ -1255,7 +1256,7 @@ class ProjectService:
                 User.preferences,
             )
             .join(User, Member.user_id == User.id)
-            .where(Member.project_id.in_(project_ids), real_users_clause())
+            .where(id_in(Member.project_id, project_ids), real_users_clause())
             .order_by(Member.project_id, Member.id)
         )
         via_group_stmt = (
@@ -1268,7 +1269,7 @@ class ProjectService:
             )
             .join(UserGroupMember, UserGroupMember.group_id == Member.group_id)
             .join(User, User.id == UserGroupMember.user_id)
-            .where(Member.project_id.in_(project_ids))
+            .where(id_in(Member.project_id, project_ids))
             .order_by(Member.project_id, User.id)
         )
 
@@ -1296,19 +1297,19 @@ class ProjectService:
         # --- Group-held membership rows per project ---
         group_stmt = (
             select(Member.project_id, func.count().label("group_count"))
-            .where(Member.project_id.in_(project_ids), Member.group_id.is_not(None))
+            .where(id_in(Member.project_id, project_ids), Member.group_id.is_not(None))
             .group_by(Member.project_id)
         )
         for group_row in (await session.execute(group_stmt)).all():
             stats[group_row.project_id]["group_count"] = group_row.group_count
 
         # --- Wiki page counts, where *reader* may read the wiki and its module is on ---
-        listed = (await session.execute(select(Project).where(Project.id.in_(project_ids)))).scalars().all()
+        listed = (await session.execute(select(Project).where(id_in(Project.id, project_ids)))).scalars().all()
         wiki_readable = await projects_granting(session, reader, listed, Permission.VIEW_WIKI, module=True)
         wiki_stmt = (
             select(Wiki.project_id, func.count(WikiPage.id).label("page_count"))
             .join(WikiPage, Wiki.id == WikiPage.wiki_id)
-            .where(Wiki.project_id.in_(sorted(wiki_readable)), WikiPage.deleted_at.is_(None))
+            .where(id_in(Wiki.project_id, sorted(wiki_readable)), WikiPage.deleted_at.is_(None))
             .group_by(Wiki.project_id)
         )
         wiki_rows = (await session.execute(wiki_stmt)).all()
@@ -1317,7 +1318,7 @@ class ProjectService:
 
         # --- Enabled modules ---
         module_stmt = select(EnabledModule.project_id, EnabledModule.name).where(
-            EnabledModule.project_id.in_(project_ids)
+            id_in(EnabledModule.project_id, project_ids)
         )
         module_rows = (await session.execute(module_stmt)).all()
         for module_row in module_rows:

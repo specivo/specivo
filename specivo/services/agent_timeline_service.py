@@ -60,6 +60,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from specivo.core.constants import MAX_HIERARCHY_DEPTH
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
 from specivo.models.agent_work_activity import AgentWorkActivity
@@ -292,7 +293,7 @@ def _issue_tree_ids(issue_id: int) -> Any:
 
 def _on_issues(issue_ids: Any, link_visible: ColumnElement[bool]) -> list[ColumnElement[bool]]:
     """The links that make a tree the issue's: role ``worked``, to one of *issue_ids*, visible to the reader."""
-    return [AgentWorkSessionIssue.issue_id.in_(issue_ids), AgentWorkSessionIssue.role == ROLE_WORKED, link_visible]
+    return [id_in(AgentWorkSessionIssue.issue_id, issue_ids), AgentWorkSessionIssue.role == ROLE_WORKED, link_visible]
 
 
 def _main_id(row: AgentWorkSession) -> int:
@@ -717,7 +718,7 @@ class AgentTimelineService:
         conditions: list[ColumnElement[bool]] = [
             tuple_(AiUsageEntry.user_id, AiUsageEntry.external_session_id).in_(list(block_of)),
             AiUsageEntry.project_id == project.id,
-            AiUsageEntry.issue_id.in_(list(issue_ids)),
+            id_in(AiUsageEntry.issue_id, list(issue_ids)),
             AiUsageEntry.excluded_at.is_(None),
         ]
         visible = await AiUsageService().visible_entries_clause(session, user, project)
@@ -848,7 +849,7 @@ class AgentTimelineService:
                 .join(AiUsageEntry, AiUsageEntry.id == AgentWorkActivity.usage_entry_id)
                 .where(
                     or_(*which),
-                    AiUsageEntry.issue_id.in_(list(issue_ids)),
+                    id_in(AiUsageEntry.issue_id, list(issue_ids)),
                     AiUsageEntry.project_id == project.id,
                     AiUsageEntry.excluded_at.is_(None),
                     await AgentActivityService().visible_clause(session, user, project),

@@ -54,6 +54,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import Text, and_, cast, exists, false, func, literal, literal_column, not_, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY, JSONPATH
 
+from specivo.core.sql_ids import id_in
 from specivo.models.project import Project, ProjectKeyAlias
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.security_audit_service import AuditEvent
@@ -113,7 +114,7 @@ async def _read_hidden_wikis(session: AsyncSession, viewer: User) -> HiddenWikis
     readable = await projects_granting(session, viewer, projects, Permission.VIEW_WIKI, module=True)
     hidden = {project.id: project.key for project in projects if project.id not in readable}
     retired = (
-        (await session.execute(select(ProjectKeyAlias.old_key).where(ProjectKeyAlias.project_id.in_(hidden))))
+        (await session.execute(select(ProjectKeyAlias.old_key).where(id_in(ProjectKeyAlias.project_id, hidden))))
         .scalars()
         .all()
         if hidden
@@ -177,7 +178,7 @@ def _row_project_hidden(hidden: HiddenWikis) -> ColumnElement[bool]:
     named = details.op("->>", return_type=Text)(literal_column("'project_key'"))
     param = details.op("#>>", return_type=Text)(literal_column("'{params,project_key}'::text[]"))
     return or_(
-        func.coalesce(SecurityAuditLog.project_id.in_(hidden.ids), false()),
+        func.coalesce(id_in(SecurityAuditLog.project_id, hidden.ids), false()),
         func.coalesce(_key(named).in_(hidden.keys), false()),
         func.coalesce(_key(param).in_(hidden.keys), false()),
     )

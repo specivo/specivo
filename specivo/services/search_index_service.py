@@ -42,6 +42,7 @@ from sqlalchemy.orm import Session
 
 from specivo.core.config import get_settings
 from specivo.core.constants import SEARCH_EMBED_DEBOUNCE_SECONDS
+from specivo.core.sql_ids import id_in
 from specivo.models.attachment import Attachment
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
@@ -279,11 +280,11 @@ def _rescope_sources(conn: Connection, source_ids: list[int], project_id: int) -
     """Move sources to *project_id* with their document vectors, re-running the chunk FTS trigger for its language."""
     if not source_ids:
         return
-    conn.execute(update(_sources).where(_sources.c.id.in_(source_ids)).values(project_id=project_id))
+    conn.execute(update(_sources).where(id_in(_sources.c.id, source_ids)).values(project_id=project_id))
     vectors.rescope_entity_vectors(conn, source_ids, project_id)
     conn.execute(
         update(_chunks)
-        .where(_chunks.c.source_id.in_(source_ids))
+        .where(id_in(_chunks.c.source_id, source_ids))
         .values(
             # Assigning content fires the trigger (BEFORE UPDATE OF content).
             content=_chunks.c.content,
@@ -394,7 +395,9 @@ def _sync_in_session(
     page_ids = sorted(set(trashed_pages))
     if page_ids:
         attachment_ids = conn.execute(
-            select(Attachment.id).where(Attachment.container_type == "WikiPage", Attachment.container_id.in_(page_ids))
+            select(Attachment.id).where(
+                Attachment.container_type == "WikiPage", id_in(Attachment.container_id, page_ids)
+            )
         ).scalars()
         keys.update((_ATTACHMENT, attachment_id) for attachment_id in attachment_ids)
 

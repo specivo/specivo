@@ -56,6 +56,7 @@ from specivo.core.constants import (
     REPOSITORY_SWEEP_AGE_SECONDS,
     REPOSITORY_SWEEP_BATCH,
 )
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.hooks.providers import CommitData, PushEvent, get_provider
 from specivo.hooks.refs import Keyword, Ref, extract_branch_refs, extract_ignored, extract_refs
@@ -360,7 +361,7 @@ async def scope_project_keys(session: AsyncSession, integration: RepositoryInteg
     if allowed:
         aliases = await session.execute(
             select(ProjectKeyAlias.old_key, ProjectKeyAlias.project_id).where(
-                ProjectKeyAlias.project_id.in_(set(allowed.values()))
+                id_in(ProjectKeyAlias.project_id, set(allowed.values()))
             )
         )
         for old_key, project_id in aliases.all():
@@ -418,7 +419,7 @@ async def resolve_references(
         return {(key, number) for key, number in wanted if f"{key}-{number}" not in resolved}
 
     async def collect(stmt: Any) -> None:
-        for issue_id, key, number in (await session.execute(stmt.where(Issue.project_id.in_(project_ids)))).all():
+        for issue_id, key, number in (await session.execute(stmt.where(id_in(Issue.project_id, project_ids)))).all():
             resolved.setdefault(f"{key}-{number}", issue_id)
 
     if not wanted or not project_ids:
@@ -766,7 +767,7 @@ async def _record_links(
     issues = {
         issue.id: issue
         for issue in (
-            await session.execute(select(Issue).where(Issue.id.in_(issue_ids)).order_by(Issue.id).with_for_update())
+            await session.execute(select(Issue).where(id_in(Issue.id, issue_ids)).order_by(Issue.id).with_for_update())
         )
         .scalars()
         .all()

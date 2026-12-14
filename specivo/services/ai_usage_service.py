@@ -132,6 +132,7 @@ from specivo.core.ai_usage_ingest import ActiveTime
 from specivo.core.constants import MAX_HIERARCHY_DEPTH
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.money import Money, MoneyError, format_decimal_plain
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_model_price import AiModelPrice
@@ -2233,13 +2234,13 @@ class AiUsageService:
             rows_k = await session.execute(select(ApiKey.id, ApiKey.name).where(ApiKey.id.in_(key_ids)))
             refs.key_names = {kid: name for kid, name in rows_k.all()}
         if user_ids:
-            rows = (await session.execute(select(User).where(User.id.in_(user_ids)))).scalars().all()
+            rows = (await session.execute(select(User).where(id_in(User.id, user_ids)))).scalars().all()
             refs.users = {u.id: u for u in rows}
         if project_ids:
-            rows_p = await session.execute(select(Project.id, Project.key).where(Project.id.in_(project_ids)))
+            rows_p = await session.execute(select(Project.id, Project.key).where(id_in(Project.id, project_ids)))
             refs.project_keys = {pid: key for pid, key in rows_p.all()}
         if issue_ids:
-            stmt = select(Issue.id, Issue.project_key, Issue.sequence_number).where(Issue.id.in_(issue_ids))
+            stmt = select(Issue.id, Issue.project_key, Issue.sequence_number).where(id_in(Issue.id, issue_ids))
             clause = await IssueService().visible_issues_clause(session, viewer)
             if clause is not None:
                 stmt = stmt.where(clause)

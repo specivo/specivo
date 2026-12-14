@@ -20,6 +20,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from specivo.core.after_commit import AfterCommitQueue
 from specivo.core.config import get_settings
 from specivo.core.exceptions import NotFoundError
+from specivo.core.sql_ids import id_in
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.journal import Journal
 from specivo.models.project import Project
@@ -1063,7 +1064,7 @@ class AttachmentService:
             return {}
         rows = await session.execute(
             select(Attachment)
-            .where(Attachment.container_type == "Journal", Attachment.container_id.in_(ids))
+            .where(Attachment.container_type == "Journal", id_in(Attachment.container_id, ids))
             .order_by(Attachment.created_at.asc(), Attachment.id.asc())
         )
         by_journal: dict[int, list[Attachment]] = {}
