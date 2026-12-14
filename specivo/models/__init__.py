@@ -34,8 +34,10 @@ from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.kill_switch import KillEvent, KillTriggerConfig
 from specivo.models.knowledge_health import KnowledgeFindingDismissal
+from specivo.models.link_source_digest import LinkSourceDigest
 from specivo.models.link_suggestion import EntitySuggestion
 from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
+from specivo.models.maintenance_job import MaintenanceJob
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, MeetingParticipant
 from specivo.models.meeting_action_item import MeetingActionItem
 from specivo.models.meeting_series import (
@@ -162,6 +164,8 @@ __all__ = [
     "EnabledModule",
     "EntityLink",
     "EntitySuggestion",
+    "LinkSourceDigest",
+    "MaintenanceJob",
     "EntityConcept",
     "ConceptMention",
     "ConceptTerm",
