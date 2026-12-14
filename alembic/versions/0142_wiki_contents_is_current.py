@@ -13,9 +13,9 @@ it had to read and throw away (about ten versions per page on a busy wiki).
   of each page, and on no other (``uq_wiki_contents_current_page``, unique on
   ``page_id`` where current).
 - The database keeps it so, whatever writes a version (editor, API, MCP,
-  import, restore through a new version): ``trg_wiki_contents_current`` makes
-  an inserted version current unless its page already has a higher one, and
-  takes the mark off the previous one; ``trg_wiki_contents_current_moved``
+  import, restore through a new version): ``trg_wiki_contents_current``
+  (after insert) makes an inserted version current unless its page already
+  has a higher one, and takes the mark off the previous one; ``trg_wiki_contents_current_moved``
   hands it to the highest remaining version when the current one is deleted
   or a version is renumbered or moved to another page. History, diffs and
   version reads do not look at the mark and still read every version.
@@ -24,8 +24,10 @@ it had to read and throw away (about ten versions per page on a busy wiki).
   keyword search reads through.
 
 Upgrade, on a large instance: one row per page is updated (in page id
-batches), under an ``ACCESS EXCLUSIVE`` lock on ``wiki_contents`` until the
-migration commits, so wiki pages cannot be read or saved meanwhile. The old
+batches), under an ``ACCESS EXCLUSIVE`` lock on ``wiki_contents``. All pending
+migrations run in one transaction (``alembic/env.py``), so the lock is held
+until the whole upgrade commits, not only while this migration runs: wiki
+pages cannot be read or saved until then. The old
 GIN index is dropped first so the update does not maintain it; the partial one
 is built afterwards over the current versions only. Budget about a minute per
 million versions.
@@ -60,6 +62,21 @@ _BACKFILL = """
     WHERE wc.id = latest.id
 """
 
+# The functions pin their search_path, so a caller's search_path cannot swap the
+# tables or functions they name.
+#
+# What the triggers do not cover:
+#
+# - Two transactions that each add a version to one page at the same time
+#   both mark theirs, and the second to commit fails on
+#   uq_wiki_contents_current_page (or on uq_wiki_contents_page_version, if they
+#   picked the same number). Writers serialise on the page instead: the editor
+#   through the page's lock_version, the importer by locking the page row; the
+#   wiki service answers a collision with a conflict (409).
+# - Moving the current version of a page to another page that has a current
+#   version (UPDATE ... SET page_id) fails on the unique index, which is not
+#   deferrable, before the AFTER trigger could take the mark off. Nothing in
+#   Specivo moves versions between pages; clear is_current first if you must.
 _FUNCTIONS = (
     """
     CREATE OR REPLACE FUNCTION wiki_contents_mark_current(p_page_id integer) RETURNS void AS $$
@@ -73,20 +90,18 @@ _FUNCTIONS = (
         WHERE page_id = p_page_id AND is_current AND id IS DISTINCT FROM v_latest;
         UPDATE wiki_contents SET is_current = true WHERE id = v_latest AND NOT is_current;
     END;
-    $$ LANGUAGE plpgsql
+    $$ LANGUAGE plpgsql SET search_path = pg_catalog, public
     """,
+    # AFTER INSERT, not BEFORE: a row an INSERT ... ON CONFLICT DO NOTHING skips
+    # fires no AFTER trigger, so its page keeps its current version. A version is
+    # inserted unmarked (the column default) and marked here, if it is the newest.
     """
     CREATE OR REPLACE FUNCTION wiki_contents_current_on_insert() RETURNS trigger AS $$
     BEGIN
-        IF EXISTS (SELECT 1 FROM wiki_contents WHERE page_id = NEW.page_id AND version > NEW.version) THEN
-            NEW.is_current := false;
-        ELSE
-            UPDATE wiki_contents SET is_current = false WHERE page_id = NEW.page_id AND is_current;
-            NEW.is_current := true;
-        END IF;
-        RETURN NEW;
+        PERFORM wiki_contents_mark_current(NEW.page_id);
+        RETURN NULL;
     END;
-    $$ LANGUAGE plpgsql
+    $$ LANGUAGE plpgsql SET search_path = pg_catalog, public
     """,
     """
     CREATE OR REPLACE FUNCTION wiki_contents_current_on_move() RETURNS trigger AS $$
@@ -103,14 +118,14 @@ _FUNCTIONS = (
         END IF;
         RETURN NULL;
     END;
-    $$ LANGUAGE plpgsql
+    $$ LANGUAGE plpgsql SET search_path = pg_catalog, public
     """,
 )
 
 _TRIGGERS = (
     """
     CREATE TRIGGER trg_wiki_contents_current
-        BEFORE INSERT ON wiki_contents
+        AFTER INSERT ON wiki_contents
         FOR EACH ROW EXECUTE FUNCTION wiki_contents_current_on_insert()
     """,
     """

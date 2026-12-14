@@ -100,7 +100,9 @@ class WikiContent(Base, TimestampMixin):
     comments: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     # True on the page's highest version only. Kept by the database (trg_wiki_contents_current
     # and trg_wiki_contents_current_moved, migration 0142) for every path that writes a
-    # version; keyword search reads only current versions. Never set it from Python.
+    # version; keyword search reads only current versions. Never set it from Python. A new
+    # version is marked after its insert, so the value an object holds right after its flush
+    # is stale: read the column from the database.
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
 
     page: Mapped[WikiPage] = relationship("WikiPage", back_populates="contents", lazy="raise")

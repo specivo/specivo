@@ -37,6 +37,16 @@ class WikiTrashPurge:
     files: list[Path]
 
 
+#: The unique indexes two versions written to one page at the same time can collide on.
+_VERSION_COLLISION_INDEXES = ("uq_wiki_contents_page_version", "uq_wiki_contents_current_page")
+
+
+def is_version_collision(exc: IntegrityError) -> bool:
+    """Whether *exc* is a new wiki version colliding with one written concurrently to the same page."""
+    message = str(exc.orig) if exc.orig else ""
+    return any(f'"{name}"' in message for name in _VERSION_COLLISION_INDEXES)
+
+
 class WikiService:
     """Service layer for wiki operations."""
 
@@ -230,6 +240,13 @@ class WikiService:
             await session.flush()
         except StaleDataError:
             # Another save changed the page between the check above and this write.
+            raise ConflictError("Page has been modified by another user. Please refresh and try again.") from None
+        except IntegrityError as exc:
+            # A version written at the same moment by something that does not bump
+            # lock_version (an import adding revisions) took this number or the
+            # current mark first.
+            if not is_version_collision(exc):
+                raise
             raise ConflictError("Page has been modified by another user. Please refresh and try again.") from None
         await session.refresh(page)
 

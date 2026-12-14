@@ -24,8 +24,10 @@ Upgrade, on a large instance: the full-text GIN index is dropped before the
 backfill and built again after it, since updating every row with the index in
 place would add every lexeme of every chunk to it a second time. The backfill
 runs in id batches inside the migration's transaction, which holds an
-``ACCESS EXCLUSIVE`` lock on ``search_chunks`` throughout: keyword, semantic
-and hybrid search and content indexing wait until it commits. Budget roughly
+``ACCESS EXCLUSIVE`` lock on ``search_chunks``. All pending migrations run in
+one transaction (``alembic/env.py``), so the lock is held until the whole
+upgrade commits, not only while this migration runs: keyword, semantic and
+hybrid search and content indexing wait until then. Budget roughly
 one to two minutes per million chunks for the update and the two index builds.
 The update leaves one dead row version per chunk; ``VACUUM (ANALYZE)
 search_chunks`` afterwards gives the space back to the table.
@@ -71,7 +73,7 @@ _TRIGGER_FUNCTION = """
             specivo_fts_identifiers(NEW.content);
         RETURN NEW;
     END;
-    $$ LANGUAGE plpgsql
+    $$ LANGUAGE plpgsql SET search_path = pg_catalog, public
 """
 
 # As migration 0040 left it.
