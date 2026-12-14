@@ -93,6 +93,23 @@ async def test_a_key_and_a_subject_both_match(db_session: AsyncSession, w: World
     assert await _keys(db_session, w.admin, "rotate") == ["AKA-3"]
 
 
+@pytest.mark.parametrize("q", ["ak", "AK", "aka"])
+async def test_the_start_of_a_project_key_lists_its_projects_issues(db_session: AsyncSession, w: World, q: str) -> None:
+    keys = await _keys(db_session, w.admin, q)
+    assert set(keys) == {"AKA-1", "AKA-2", "AKA-3", "AKA-12", "AKA-21", "AKA-120", "AKA-1234"}
+
+
+async def test_the_start_of_a_project_key_with_a_number(db_session: AsyncSession, w: World) -> None:
+    """``AK-12`` combines the key prefix (AKA, AKB) with the number prefix; no exact key, so newest first."""
+    assert await _keys(db_session, w.admin, "ak-12") == ["AKA-120", "AKA-1234", "AKA-12"]
+    assert await _keys(db_session, w.alice, "AK-2") == ["AKA-21"]
+
+
+@pytest.mark.parametrize("q", ["٠", "٠٠", "０", "AKA-０", "AKA-" + "1" * 5000])
+async def test_odd_digits_answer_without_matching_a_key(db_session: AsyncSession, w: World, q: str) -> None:
+    assert await _keys(db_session, w.admin, q) == []
+
+
 async def test_a_leading_zero_or_an_unknown_project_matches_no_key(db_session: AsyncSession, w: World) -> None:
     assert await _keys(db_session, w.admin, "AKA-012") == []
     assert await _keys(db_session, w.admin, "NOPE-12") == []

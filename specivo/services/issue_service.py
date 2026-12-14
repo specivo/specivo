@@ -1918,9 +1918,9 @@ class IssueService:
     ) -> list[dict]:
         """Search issues by key or subject for autocomplete (``specivo.services.issue_autocomplete``).
 
-        A key matches by project key and number prefix (``ACME-12``,
-        ``acme-1``, ``12``, ``ACME-``); the subject only for text of three
-        characters or more, so shorter text matches keys only, or nothing.
+        A key matches by project key prefix and number prefix (``ACME-12``,
+        ``acme-1``, ``ac``, ``ACM-1``, ``12``, ``ACME-``); the subject only for
+        text of three characters or more, so shorter text matches keys only.
         An exact key comes first, then the most recently updated.
 
         With *module_gate* only issues of projects with issue tracking on are offered (the link pickers).

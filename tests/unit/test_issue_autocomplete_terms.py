@@ -21,6 +21,12 @@ from specivo.services.issue_autocomplete import KeyTerm, number_ranges, parse_ke
         ("fix login", None),
         ("ACME-12x", None),
         ("-12", None),
+        ("٠", None),
+        ("٠٠", None),
+        ("０", None),
+        ("１２", None),
+        ("ACME-０", None),
+        ("ACME-٣", None),
     ],
 )
 def test_parse_key_term(text: str, term: KeyTerm | None) -> None:
@@ -45,4 +51,10 @@ def test_number_ranges_stop_at_the_column_maximum() -> None:
 
 @pytest.mark.parametrize("digits", ["", "0", "012"])
 def test_number_ranges_of_nothing_or_a_leading_zero(digits: str) -> None:
+    assert number_ranges(digits) == []
+
+
+@pytest.mark.parametrize("digits", ["٠", "٠٠", "０", "１２", "0" * 5000, "1" * 5000, "99999999999"])
+def test_number_ranges_end_for_any_digits(digits: str) -> None:
+    """Non-ASCII digits, a zero and numbers past the column never loop: they give no range."""
     assert number_ranges(digits) == []

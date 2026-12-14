@@ -4,12 +4,15 @@ What the typed text matches:
 
 - a key, whole or begun: ``ACME-12`` or ``acme-12`` matches ``ACME-12`` and
   the ``ACME`` issues whose number starts with 12 (``ACME-120``,
-  ``ACME-1234``); ``ACME-`` matches every ``ACME`` issue. The project key is
-  compared exactly (keys are upper case), the number as ranges of
+  ``ACME-1234``); ``ACME-`` matches every ``ACME`` issue. The key part may be
+  the start of a project key: ``ac`` or ``ACM-1`` match the projects whose key
+  begins ``AC`` / ``ACM`` (looked up in ``projects``, then compared as
+  ``project_key = ANY(...)``). The number is compared as ranges of
   ``sequence_number`` (``12``, ``120-129``, ``1200-1299`` ...), so the
-  ``(project_key, sequence_number)`` index serves it;
+  ``(project_key, sequence_number)`` index serves it. Only ASCII digits count;
 - a bare number (``12``): the issues of any project with such a number;
-- a bare word that could be a project key (``acme``): that project's issues;
+- a bare word of two or more letters and digits (``acme``, ``ac``): the issues
+  of the projects whose key begins with it;
 - the subject: ``ILIKE '%text%'``, only for text of at least
   :data:`MIN_SUBJECT_TERM` characters, which the trigram index
   ``ix_issues_subject_trgm`` serves. Shorter text matches keys only, or
@@ -33,9 +36,10 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.core.sql_ids import id_in
+from specivo.core.sql_ids import id_in, values_in
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
+from specivo.models.project import Project
 
 #: The shortest text matched against subjects; a trigram index cannot serve less.
 MIN_SUBJECT_TERM = 3
@@ -45,14 +49,17 @@ CANDIDATE_CAP = 2000
 
 #: The largest ``sequence_number`` (an ``integer`` column).
 _MAX_NUMBER = 2**31 - 1
-_KEY = re.compile(r"^([A-Za-z][A-Za-z0-9]*)-(\d*)$")
-_NUMBER = re.compile(r"^\d+$")
+#: Digits of a number no larger than :data:`_MAX_NUMBER`.
+_MAX_DIGITS = len(str(_MAX_NUMBER))
+# ASCII only: ``\d`` would admit other scripts' digits ("٠", "０"), which int() reads as numbers.
+_KEY = re.compile(r"^([A-Za-z][A-Za-z0-9]*)-([0-9]*)$")
+_NUMBER = re.compile(r"^[0-9]+$")
 _PROJECT_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9]+$")
 
 
 @dataclass(frozen=True)
 class KeyTerm:
-    """A key the text may be the start of: the project key (None: any project) and the digits typed."""
+    """A key the text may be the start of: the start of a project key (None: any project) and the digits typed."""
 
     project_key: str | None
     digits: str
@@ -70,10 +77,12 @@ def parse_key_term(text: str) -> KeyTerm | None:
 
 
 def number_ranges(digits: str) -> list[tuple[int, int]]:
-    """The ``sequence_number`` ranges whose numbers start with *digits* (none for a leading zero)."""
-    if not digits or digits.startswith("0"):
+    """The ``sequence_number`` ranges whose numbers start with *digits* (none for a leading zero or too many digits)."""
+    if not digits or digits.startswith("0") or len(digits) > _MAX_DIGITS or not digits.isascii():
         return []
     low, width = int(digits), 1
+    if low <= 0:
+        return []
     ranges: list[tuple[int, int]] = []
     while low <= _MAX_NUMBER:
         ranges.append((low, min(low + width - 1, _MAX_NUMBER)))
@@ -81,11 +90,15 @@ def number_ranges(digits: str) -> list[tuple[int, int]]:
     return ranges
 
 
-def _key_clauses(term: KeyTerm) -> tuple[ColumnElement[bool], ColumnElement[bool] | None] | None:
-    """``(matches, exact)`` for *term*; None when no issue can match it."""
+def _key_clauses(
+    term: KeyTerm, project_keys: list[str] | None
+) -> tuple[ColumnElement[bool], ColumnElement[bool] | None] | None:
+    """``(matches, exact)`` for *term* and the project keys its key part begins; None when no issue can match."""
     parts: list[ColumnElement[bool]] = []
     if term.project_key is not None:
-        parts.append(Issue.project_key == term.project_key)
+        if not project_keys:
+            return None
+        parts.append(values_in(Issue.project_key, project_keys))
     if not term.digits:
         return and_(*parts), None
     ranges = number_ranges(term.digits)
@@ -102,8 +115,13 @@ def _escape_like(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _filters(
-    query: str, visibility: ColumnElement[bool] | None, project_keys: Collection[str] | None
+async def _keys_beginning(session: AsyncSession, prefix: str) -> list[str]:
+    """The project keys that start with *prefix* (keys are ``[A-Z0-9]``, so it holds no LIKE wildcard)."""
+    return list((await session.scalars(select(Project.key).where(Project.key.like(f"{prefix}%")))).all())
+
+
+async def _filters(
+    session: AsyncSession, query: str, visibility: ColumnElement[bool] | None, project_keys: Collection[str] | None
 ) -> tuple[list[ColumnElement[bool]], ColumnElement[bool] | None, bool] | None:
     """``(where, exact key, whether text was typed)`` for *query*; None when nothing can match."""
     text = query.strip()
@@ -112,7 +130,10 @@ def _filters(
     if text:
         matches: list[ColumnElement[bool]] = []
         term = parse_key_term(text)
-        key = _key_clauses(term) if term is not None else None
+        key = None
+        if term is not None:
+            begun = await _keys_beginning(session, term.project_key) if term.project_key is not None else None
+            key = _key_clauses(term, begun)
         if key is not None:
             matches.append(key[0])
             exact = key[1]
@@ -166,7 +187,7 @@ async def autocomplete_rows(
     is common enough that walking ``updated_at`` newest first finds a page
     quickly. Either way the page is the same.
     """
-    filters = _filters(query, visibility, project_keys)
+    filters = await _filters(session, query, visibility, project_keys)
     if filters is None:
         return []
     where, exact, typed = filters
