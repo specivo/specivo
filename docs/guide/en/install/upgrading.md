@@ -321,9 +321,16 @@ them did.
   its matches. The total comes from the index reads that found the results, so on a large instance
   it can be a lower bound, shown as `120+` (see
   [The total of a semantic search](semantic-search.md#the-total-of-a-semantic-search)).
+- **Selective filters** (a status few issues have, a tag, comments only) are ranked exactly over the
+  chunks they leave, so they find their true nearest matches and an exact total on any instance size.
 - **Deleting a model** (`DELETE /api/v1/admin/embedding-models/{id}/`) now answers `202` and retires
   the model in a worker task, without locking the embeddings table; follow it at
   `.../embedding-models/{id}/retire/status/`. Scripts that expected `204` need the new status code.
+  Saving content can take up to 3 seconds longer while a detach finishes (see
+  [Changing the model](semantic-search.md#changing-the-model)).
+- **Audit log**: retire requests, their outcome and background backfill starts are recorded
+  (`embedding_model_retire_requested`, `embedding_model_retired`, `embedding_model_retire_failed`,
+  `embedding_backfill_started`, under Administration).
 - **New settings**: `VECTOR_INDEX_BUILD_MEMORY` (default `256MB`) and
   `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` (default `0`) for a model's index build, the same values as
   before. See [Building the index](semantic-search.md#building-the-index).

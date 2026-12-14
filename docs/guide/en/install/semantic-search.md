@@ -99,10 +99,23 @@ as it is now, so an item that just moved to another project never shows up in it
 too few of the candidates are visible, search reads a wider set from the index, up to 10,000
 chunks. If that is still not enough, which happens when a filter, a scope or a tag keeps few of the
 candidates (a status filter, comments only, someone who sees only their own issues), search compares
-the query once with every chunk of the reader's projects, so the pages and the total agree. It does
-that only while those projects hold at most 200,000 embedded chunks (for an administrator's search
-of every project: the whole model). Past that, the comparison would cost more the more content the
-instance has, so search returns what the widest index read found instead.
+the query once with every chunk that can still match, so the pages and the total agree:
+
+- when the search has a filter of its own (an issue filter such as status, tracker or assignee, a
+  tag, a scope such as comments only), the chunks of the items that filter leaves: the issues of
+  that status, all the comments;
+- otherwise every chunk of the reader's projects (for an administrator's search of every project:
+  the whole model).
+
+It does that only while there are at most 200,000 of those chunks. Past that, the comparison would
+cost more the more content the instance has, so search returns what the widest index read found
+instead. A filter that leaves at most 50,000 chunks skips the index altogether: search compares the
+query with each of them from the start. So a selective filter, such as a status few issues have,
+finds the true nearest matches and their exact number however large the instance is. A filter on
+issues does not narrow the other kinds of results in an "all" search (wiki pages, comments,
+attachments): those still count toward the chunks. Counting the chunks a filter leaves runs under
+the same time limit as the search; a count that takes longer is treated as too many, so the search
+reads the index, and its total is a lower bound.
 
 #### The total of a semantic search
 
@@ -113,8 +126,9 @@ The total comes from the same reads as the results:
   last comparison above), the total is exact.
 - When it read the index, the total is the number of visible matches among the chunks it read. It
   is exact when that read reached every chunk that could match: the last chunks read were already
-  below the [minimum similarity](#minimum-similarity), or the index holds fewer chunks than were
-  asked for. Otherwise there may be more matches further away. If the first page filled up from a
+  clearly below the [minimum similarity](#minimum-similarity) (by 0.02: the index returns its chunks
+  only roughly in order, so a read that ends just under it may have missed one or two), or the
+  index holds fewer chunks than were asked for. Otherwise there may be more matches further away. If the first page filled up from a
   narrower read, search reads the widest set (10,000 chunks) once more to count, so the total is
   either exact or as large as that set allows.
 - When there may be more, the total is a **lower bound**: `total_is_lower_bound` is true in the REST
@@ -126,7 +140,8 @@ semantic search statement runs under the same time limit as keyword search.
 
 Hybrid search counts the results of its fused lists, each of up to 100 keyword and 100 semantic
 hits. Its total is a lower bound when either list was full, or when its semantic side stopped short
-as described above.
+as described above; the search page then shows the counts per kind (issues, wiki pages, comments)
+with a `+` as well, since they count the same lists.
 
 A filtered index scan visits more index entries than an unfiltered one before it has its candidates:
 up to 640,000 for a reader whose projects are a small share of a large instance. pgvector also ends a
@@ -152,14 +167,15 @@ creates its storage, or when a lost index is rebuilt. Two settings govern that b
 
 | Variable | Default | Effect |
 |---|---|---|
-| `VECTOR_INDEX_BUILD_MEMORY` | `256MB` | Memory of the build (`maintenance_work_mem`, for example `1GB`, at least `64MB`). An index whose graph fits builds several times faster; one million 384-number vectors take about 1.2 GB |
+| `VECTOR_INDEX_BUILD_MEMORY` | `256MB` | Memory of the build (`maintenance_work_mem`, for example `1GB`, at least `64MB`). An index whose graph fits builds several times faster. In our test, a `1GB` build held the graph of about 740,000 384-number vectors, so one million need about 1.4 GB |
 | `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` | `0` | Extra processes the build may use (`max_parallel_maintenance_workers`, up to `64`, still limited by the server's `max_parallel_workers`). `0` builds in one process |
 
 A parallel build keeps its graph in shared memory of about the build memory, in the database
 container's `/dev/shm`. Docker gives a container 64 MB there by default, which is why the defaults
 build without workers. The bundled `db` service sets `shm_size` from `DB_SHM_SIZE` (default `1g`);
 before you turn workers on, make it larger than `VECTOR_INDEX_BUILD_MEMORY`, and make sure the
-database container has that memory to spare. The settings are read by the `api` container (the seed)
+database container has that memory to spare. A parallel build whose memory does not fit in
+`/dev/shm` fails, and the backfill that started it fails with it. The settings are read by the `api` container (the seed)
 and by the workers (the backfill). With your own database, size `/dev/shm` on that server.
 
 Searches read the planner statistics of the embeddings table as a whole. PostgreSQL's autovacuum
@@ -451,10 +467,24 @@ supported either. There is no setting for it and no screen for it.
   embeddings table, so searches and indexing carry on, then drops them with their vectors and index
   and deletes the model. Follow it at `GET /api/v1/admin/embedding-models/{id}/retire/status/`
   (`job.state` is `done` once the model is gone); the model list marks the model `retiring` until
-  then, and a backfill of it is refused. When the tables are busy the task tries again later, with
-  growing pauses; a detach that was interrupted is finished by the next try. If it still fails
-  (`job.state` is `failed`), send the `DELETE` again. A model that is being backfilled cannot be
+  then, a backfill of it is refused, and the seed leaves it alone (it does not make it the default
+  or give it storage again). When the tables are busy the task tries again later, with growing
+  pauses (from 30 seconds up to 30 minutes, for about three and a half hours); a detach that was
+  interrupted is finished by the next try, and so is another model's interrupted detach, since
+  PostgreSQL detaches one partition of a table at a time. If it still fails (`job.state` is
+  `failed`), send the `DELETE` again. The task is given back to the queue if its worker dies; if it
+  is lost anyway (the queue was flushed), the status shows `stale: true` once it has not moved for
+  45 minutes, and another `DELETE` starts it again. A model that is being backfilled cannot be
   deleted until the backfill ends (`409`). The vectors of the other models are not touched.
+- The end of each detach, and the drop after it, lock the search chunks and the models table
+  against writes for a moment: PostgreSQL moves the foreign keys of the detached table. A detach
+  waits for content being saved at that moment, at most 3 seconds, and saving content waits
+  behind it as long: a save can take up to 3 seconds longer, once per try. A detach that cannot
+  get the lock in time leaves the partition half-detached, and the next try finishes it.
+- If someone makes a model the default by hand while it is being retired, its row is kept, it gets
+  empty storage again, and the job fails with `embedding_model_made_default`: run a
+  [backfill](#index-existing-content) of it. Retire requests and their outcomes, and backfill
+  starts, are in the [audit log](audit-log.md#embedding-models).
 - Vectors from different models cannot be compared. Each model has its own
   [vector index](#vector-index), whatever its size; moving to another model means embedding all
   content again with it, and this page will describe it if that becomes supported.

@@ -23,7 +23,7 @@ The viewer groups event types into categories:
 | Access | Refused permission checks (`access_denied`), resource views through the API, searches, project membership and group changes, roles created, changed or deleted (see [Roles and permissions](roles.md#audit-log)), anonymous access settings. |
 | Agents | What only agents do over MCP: reading and listing issues, wiki pages, projects, members and versions, and creating or changing issues, comments, wiki pages, versions, relations, recurring patterns, time entries and AI subscriptions. |
 | Issues and wiki | Attachments, wiki page deletion and restore, sprint start and completion, tags, discarded timers. Rows written by an agent are marked **MCP**. |
-| Administration | Project key renames, repository integrations moved to another provider, metadata schema changes, deactivated accounts, currencies switched on or off, reporting currency changes, exchange rates added, edited, deleted or imported, exchange rate settings and the rate fetch switched on or off, AI model prices added, changed or deleted, bundled prices loaded, other people's AI subscriptions added, changed or deleted by an administrator, and AI subscription self-service switched on or off. Admin actions on users (created, locked, password reset, API keys) are under Access as `member_change`. |
+| Administration | Project key renames, repository integrations moved to another provider, metadata schema changes, deactivated accounts, currencies switched on or off, reporting currency changes, exchange rates added, edited, deleted or imported, exchange rate settings and the rate fetch switched on or off, AI model prices added, changed or deleted, bundled prices loaded, other people's AI subscriptions added, changed or deleted by an administrator, AI subscription self-service switched on or off, embedding models retired and background embedding backfills started. Admin actions on users (created, locked, password reset, API keys) are under Access as `member_change`. |
 | Single sign-on | Single sign-on sign-ins and failures, accounts created, linked or unlinked, role sync, provider configuration. |
 | Provisioning | SCIM user and group changes, refused SCIM requests, SCIM token changes. |
 | Sessions | Revoked sessions, single sign-on logouts (including back-channel), sessions the identity provider refused to renew. |
@@ -405,6 +405,19 @@ See [Hermes events](../ai-agents/hermes-events.md) and [Agent sessions](../ai-ag
 | `access_denied` on a `recurring_pattern` | whoever tried to take the series over | the pattern, its project, the permission they lack themselves (`add_issues` or `set_issues_private`), `action` `take_over` and `author_id`; throttled. A refusal for the person an agent works for is `on_behalf_of_refused` instead |
 | `on_behalf_of_refused` on a `recurring_pattern` | the agent that authored or last saved the pattern (the generator ran, nobody signed in) | the pattern, its project, the `reason` (`on_behalf_of_inactive`, `on_behalf_of_not_permitted` with the permission, or `on_behalf_of_reassigned`), `author_id`, and `via`: `author` when the agent authored the pattern, `last_writer` when it saved someone else's pattern last. Throttled per agent and pattern |
 | `on_behalf_of_refused` with `reason` `on_behalf_of_reassigned` | the agent that authored or last saved the pattern (the generator ran, nobody signed in) | its project, `on_behalf_of` (the person the agent saved the pattern for) and `works_for` (the person it works for now, or none). Written by a generation run that skipped something while the agent works for somebody else, throttled like the agent's other `on_behalf_of_refused` rows; see [Recurring tasks](../projects/recurring-tasks.md#through-an-ai-agent) |
+
+### Embedding models
+
+| Event | Account | Details |
+|---|---|---|
+| `embedding_model_retire_requested` | the administrator who sent the `DELETE` | `model_id`, `model_name`, `task_id`, `restarted` (a failed or lost retire started again); through an API key also `api_key_id`, `agent_session` and `on_behalf_of` or `autonomous` |
+| `embedding_model_retired` | none (the worker task) | `model_id`, `task_id`, `requested_by` (the administrator's id), `dropped` (the tables whose partition was dropped), `autonomous` |
+| `embedding_model_retire_failed` | none (the worker task) | `model_id`, `task_id`, `requested_by`, `error` (the error's name and code only), `autonomous`; written when the last try fails, and when the model is, or was made, the default |
+| `embedding_backfill_started` | the administrator who started it | `model_id`, `model_name`, `task_id`, `reembed`, `restart`, and the key's principal as above |
+
+The rows name the model (`embedding_model` and its id). See
+[Changing the model](semantic-search.md#changing-the-model) and
+[Index existing content](semantic-search.md#index-existing-content).
 
 ## Personal data
 
