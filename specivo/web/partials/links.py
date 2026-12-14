@@ -114,7 +114,8 @@ async def render_links_block(
     from specivo.core.i18n import gettext as _
     from specivo.models.provenance import ORIGIN_RULE
     from specivo.services.entity_link_concepts import KIND_MENTIONS
-    from specivo.services.entity_link_service import TEXT_LINK_KINDS, _Reader  # the reader the three reads share
+    from specivo.services.entity_link_kinds import TEXT_LINK_KINDS
+    from specivo.services.entity_link_service import _Reader  # the reader the three reads share
     from specivo.services.link_review import mention_review_rights
     from specivo.services.typed_link_service import ItemProjects
     from specivo.web.partials.typed_links import typed_rows
@@ -246,7 +247,7 @@ async def _render_suggestions(
     """The "Possibly related" list: issues and wiki pages apart, at most ``SIMILAR_LINKS_WEB_LIMIT_PER_TYPE``
     of each, best score first, each with a plain-text preview of its content."""
     from specivo.core.constants import SIMILAR_LINKS_PREVIEW_CHARS, SIMILAR_LINKS_WEB_LIMIT_PER_TYPE
-    from specivo.services.entity_link_service import KIND_SIMILAR
+    from specivo.services.entity_link_kinds import KIND_SIMILAR
     from specivo.services.link_suggestion_service import item_previews
 
     root = await _item_root(db, user, ref)

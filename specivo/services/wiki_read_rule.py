@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import and_, false, func, literal, or_, select, true, union_all
 
+from specivo.core.sql_ids import id_in
 from specivo.models.journal import Journal
 from specivo.models.project import EnabledModule, Project
 from specivo.models.wiki import Wiki, WikiPage
@@ -131,13 +132,13 @@ async def readable_wiki_containers(
     pages = (
         select(literal(PAGE_CONTAINER).label("ctype"), WikiPage.id.label("cid"), *columns, false().label("on_comment"))
         .join(Wiki, live)
-        .where(WikiPage.id.in_(page_ids))
+        .where(id_in(WikiPage.id, page_ids))
     )
     comments = (
         select(literal(COMMENT_CONTAINER).label("ctype"), Journal.id.label("cid"), *columns, true().label("on_comment"))
         .join(WikiPage, WikiPage.id == Journal.wiki_page_id)
         .join(Wiki, live)
-        .where(Journal.id.in_(journal_ids))
+        .where(id_in(Journal.id, journal_ids))
     )
     rows = (await session.execute(union_all(pages, comments))).all()
     files = [WikiFile((r.ctype, r.cid), r.project_id, bool(r.wiki_on), bool(r.on_comment)) for r in rows]

@@ -73,6 +73,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, PermissionDeniedError
+from specivo.core.sql_ids import id_in
 from specivo.models.attachment import Attachment
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
@@ -236,7 +237,7 @@ class IssueType(ItemType):
     async def load_visible(self, reader: VisibilityReader, ids: set[Any]) -> set[Any]:
         from specivo.services.issue_module_clause import module_visible_issues_clause
 
-        stmt = select(Issue.id).where(Issue.id.in_(ids))
+        stmt = select(Issue.id).where(id_in(Issue.id, ids))
         stmt = stmt.where(await module_visible_issues_clause(reader.session, reader.user))
         return set((await reader.session.execute(stmt)).scalars().all())
 
@@ -254,7 +255,7 @@ class IssueType(ItemType):
                 Issue.project_key,
             )
             .join(IssueStatus, IssueStatus.id == Issue.status_id)
-            .where(Issue.id.in_(ids))
+            .where(id_in(Issue.id, ids))
         ):
             out[(ISSUE, issue_id)] = LinkNode(key, ISSUE, subject, status, issue_url(key), project_key)
         return out
@@ -325,7 +326,7 @@ class WikiPageType(ItemType):
                 select(WikiPage.id, Project)
                 .join(Wiki, Wiki.id == WikiPage.wiki_id)
                 .join(Project, Project.id == Wiki.project_id)
-                .where(WikiPage.id.in_(ids), WikiPage.deleted_at.is_(None))
+                .where(id_in(WikiPage.id, ids), WikiPage.deleted_at.is_(None))
             )
         ).all()
         projects = {project.id: project for _, project in rows}
@@ -343,7 +344,7 @@ class WikiPageType(ItemType):
             select(WikiPage.id, WikiPage.slug, WikiPage.title, Project.key)
             .join(Wiki, Wiki.id == WikiPage.wiki_id)
             .join(Project, Project.id == Wiki.project_id)
-            .where(WikiPage.id.in_(ids))
+            .where(id_in(WikiPage.id, ids))
         ):
             out[(WIKI_PAGE, page_id)] = LinkNode(
                 wiki_ref(project_key, slug), WIKI_PAGE, title, None, wiki_url(project_key, slug), project_key
@@ -384,7 +385,9 @@ class AttachmentType(ItemType):
         session = reader.session
         rows = (
             await session.execute(
-                select(Attachment.id, Attachment.container_type, Attachment.container_id).where(Attachment.id.in_(ids))
+                select(Attachment.id, Attachment.container_type, Attachment.container_id).where(
+                    id_in(Attachment.id, ids)
+                )
             )
         ).all()
         comments = await issue_comment_parents(session, {cid for _, ctype, cid in rows if ctype == "Journal"})
@@ -413,7 +416,7 @@ class AttachmentType(ItemType):
 
         out: dict[NodeKey, LinkNode] = {}
         for attachment_id, filename in await session.execute(
-            select(Attachment.id, Attachment.filename).where(Attachment.id.in_(ids))
+            select(Attachment.id, Attachment.filename).where(id_in(Attachment.id, ids))
         ):
             out[(ATTACHMENT, attachment_id)] = LinkNode(
                 item_ref(ATTACHMENT, None, attachment_id),
@@ -448,7 +451,7 @@ class CommitType(ItemType):
 
         pairs = (
             await reader.session.execute(
-                select(IssueCommitLink.commit_id, IssueCommitLink.issue_id).where(IssueCommitLink.commit_id.in_(ids))
+                select(IssueCommitLink.commit_id, IssueCommitLink.issue_id).where(id_in(IssueCommitLink.commit_id, ids))
             )
         ).all()
         return await _linked_to_visible_issue(reader, pairs)
@@ -461,7 +464,7 @@ class CommitType(ItemType):
         out: dict[NodeKey, LinkNode] = {}
         for commit_id, sha, message, url in await session.execute(
             select(RepositoryCommit.id, RepositoryCommit.sha, RepositoryCommit.message, RepositoryCommit.url).where(
-                RepositoryCommit.id.in_(ids)
+                id_in(RepositoryCommit.id, ids)
             )
         ):
             first = (message or "").splitlines()[0] if message else ""
@@ -485,7 +488,7 @@ class PullRequestType(ItemType):
         pairs = (
             await reader.session.execute(
                 select(IssuePullRequestLink.pull_request_id, IssuePullRequestLink.issue_id).where(
-                    IssuePullRequestLink.pull_request_id.in_(ids)
+                    id_in(IssuePullRequestLink.pull_request_id, ids)
                 )
             )
         ).all()
@@ -499,7 +502,7 @@ class PullRequestType(ItemType):
         out: dict[NodeKey, LinkNode] = {}
         for pr_id, number, title, url, state in await session.execute(
             select(PullRequest.id, PullRequest.number, PullRequest.title, PullRequest.url, PullRequest.state).where(
-                PullRequest.id.in_(ids)
+                id_in(PullRequest.id, ids)
             )
         ):
             out[(PULL_REQUEST, pr_id)] = LinkNode(
@@ -561,7 +564,7 @@ class MeetingType(ItemType):
             Meeting.transcript_status,
         )
         rows = await session.execute(
-            select(*columns, Project.key).join(Project, Project.id == Meeting.project_id).where(Meeting.id.in_(ids))
+            select(*columns, Project.key).join(Project, Project.id == Meeting.project_id).where(id_in(Meeting.id, ids))
         )
         return {
             (MEETING, mid): LinkNode(
@@ -616,7 +619,7 @@ class DecisionType(ItemType):
             await reader.session.execute(
                 select(Decision.id, Project)
                 .join(Project, Project.id == Decision.project_id)
-                .where(Decision.id.in_(ids))
+                .where(id_in(Decision.id, ids))
             )
         ).all()
         readable = await readable_project_ids(reader.session, reader.user, {p.id: p for _, p in rows}.values())
@@ -630,7 +633,7 @@ class DecisionType(ItemType):
         for decision_id, number, title, status, project_key in await session.execute(
             select(Decision.id, Decision.number, Decision.title, Decision.status, Project.key)
             .join(Project, Project.id == Decision.project_id)
-            .where(Decision.id.in_(ids))
+            .where(id_in(Decision.id, ids))
         ):
             out[(DECISION, decision_id)] = LinkNode(
                 decision_ref(project_key, number),

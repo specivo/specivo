@@ -21,6 +21,7 @@ from collections.abc import Awaitable, Callable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.sql_ids import id_in
 from specivo.models.attachment import MEETING_CONTAINER
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -90,7 +91,7 @@ async def issue_comment_parents(session: AsyncSession, journal_ids: set[int]) ->
         return {}
     rows = await session.execute(
         select(Journal.id, Journal.issue_id, Journal.project_id, Journal.is_private).where(
-            Journal.id.in_(journal_ids), Journal.issue_id.is_not(None)
+            id_in(Journal.id, journal_ids), Journal.issue_id.is_not(None)
         )
     )
     return {

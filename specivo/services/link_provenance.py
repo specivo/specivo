@@ -57,6 +57,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 
+from specivo.core.sql_ids import id_in
 from specivo.models.agent_session import AgentSession
 from specivo.models.auth import ApiKey
 from specivo.models.concept import ConceptMention
@@ -166,7 +167,7 @@ async def fill(session: AsyncSession, reader: User, pairs: Iterable[tuple[_RawEd
     rows: dict[tuple[str, int], Any] = {}
     for prefix, ids in by_prefix.items():
         model = _PROVENANCE_MODEL_OF_PREFIX[prefix]
-        for row in (await session.execute(select(model).where(model.id.in_(sorted(ids))))).scalars():
+        for row in (await session.execute(select(model).where(id_in(model.id, sorted(ids))))).scalars():
             rows[(prefix, row.id)] = row
     people = shows_people(reader)
     names = await _Names.load(session, rows.values(), reader=reader)
@@ -255,7 +256,7 @@ async def _lookup(
     wanted = sorted({i for i in ids if i is not None})
     if not wanted:
         return {}
-    rows = await session.execute(select(id_column, value_column).where(id_column.in_(wanted)))
+    rows = await session.execute(select(id_column, value_column).where(id_in(id_column, wanted)))
     return {row_id: value for row_id, value in rows if value}
 
 
@@ -300,7 +301,7 @@ async def _issue_authors(session: AsyncSession, ids: set[int]) -> dict[int, Any]
 async def _page_authors(session: AsyncSession, ids: set[int]) -> dict[int, Any]:
     latest = (
         select(WikiContent.page_id, func.max(WikiContent.version).label("version"))
-        .where(WikiContent.page_id.in_(ids))
+        .where(id_in(WikiContent.page_id, ids))
         .group_by(WikiContent.page_id)
         .subquery()
     )

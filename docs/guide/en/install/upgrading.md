@@ -236,6 +236,17 @@ Keyword search counts now stop at 1,000 matches per kind and show **1000+** beyo
 [Semantic search](semantic-search.md#keyword-semantic-and-hybrid)). REST clients read the new
 `total_is_lower_bound` field of `GET /api/v1/search/`.
 
+### The link graph is locked while migration `0143` runs
+
+Migration `0143` replaces two indexes of the stored text links (`entity_links`) with ones that
+also hold the link's id, so the link graph of an item with thousands of links reads only the
+links it shows. It builds the new indexes first, which blocks writes to the links, and then drops
+the old ones, which takes an exclusive lock that blocks reads too. All pending migrations run in
+one transaction, so the lock is held until the whole upgrade commits: link graphs, backlinks and
+the background task that updates the links of an edited issue, comment or wiki page wait until
+then. Plan for about a minute per ten million links. You don't need to run anything: the
+migration runs when the `api` container starts.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again

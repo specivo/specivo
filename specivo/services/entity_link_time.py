@@ -61,6 +61,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import String, cast, func, or_, select, true, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.sql_ids import id_in
 from specivo.core.time_window import TimeWindow
 from specivo.models.attachment import Attachment
 from specivo.models.concept import ConceptMention
@@ -73,6 +74,16 @@ from specivo.models.relation import IssueRelation
 from specivo.models.tag import TagLink
 from specivo.models.wiki import WikiPage
 from specivo.services.entity_link_concepts import KIND_MENTIONS
+from specivo.services.entity_link_kinds import (
+    KIND_ATTACHMENT,
+    KIND_CHILD,
+    KIND_COMMIT,
+    KIND_PARENT,
+    KIND_PULL_REQUEST,
+    KIND_RELATION,
+    KIND_SIMILAR,
+    STORED_LINK_KINDS,
+)
 from specivo.services.entity_link_model import LinkGraph, LinkNode, NodeKey, _RawEdge
 from specivo.services.entity_link_nodes import (
     COMMITS_KEY,
@@ -82,16 +93,6 @@ from specivo.services.entity_link_nodes import (
     KIND_IN_SPRINT,
     KIND_TAGGED,
     KIND_TARGETS_VERSION,
-)
-from specivo.services.entity_link_service import (
-    KIND_ATTACHMENT,
-    KIND_CHILD,
-    KIND_COMMIT,
-    KIND_PARENT,
-    KIND_PULL_REQUEST,
-    KIND_RELATION,
-    KIND_SIMILAR,
-    STORED_LINK_KINDS,
 )
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 
@@ -129,7 +130,7 @@ def _visible_history() -> ColumnElement[bool]:
 async def _by_id(session: AsyncSession, edges: list[_RawEdge], id_column: Any, at_column: Any, key: Any) -> None:
     """Set ``at`` from one row per edge: ``key(edge)`` is the row's id."""
     ids = {key(edge) for edge in edges}
-    rows = await session.execute(select(id_column, at_column).where(id_column.in_(ids)))
+    rows = await session.execute(select(id_column, at_column).where(id_in(id_column, ids)))
     times: dict[Any, datetime] = {row_id: at for row_id, at in rows}
     for edge in edges:
         edge.at = times.get(key(edge))
@@ -178,8 +179,8 @@ async def _tags(session: AsyncSession, edges: list[_RawEdge], _clock: EdgeClock)
     items = [source for _edge, source, _tag in ends]
     rows = await session.execute(
         select(TagLink.tag_id, TagLink.issue_id, TagLink.wiki_page_id, TagLink.created_at).where(
-            TagLink.tag_id.in_({tag[1] for _edge, _item, tag in ends}),
-            or_(TagLink.issue_id.in_(_ids(items, ISSUE)), TagLink.wiki_page_id.in_(_ids(items, WIKI_PAGE))),
+            id_in(TagLink.tag_id, {tag[1] for _edge, _item, tag in ends}),
+            or_(id_in(TagLink.issue_id, _ids(items, ISSUE)), id_in(TagLink.wiki_page_id, _ids(items, WIKI_PAGE))),
         )
     )
     times: dict[tuple[Any, NodeKey], datetime] = {}
@@ -322,7 +323,7 @@ async def _metadata_history(session: AsyncSession, issues: set[int], keys: set[s
         )
         .join(Journal, Journal.id == JournalDetail.journal_id)
         .where(
-            Journal.issue_id.in_(issues),
+            id_in(Journal.issue_id, issues),
             or_(
                 (JournalDetail.property == _ATTR) & (JournalDetail.prop_key == _METADATA_FIELD),
                 (JournalDetail.property == _CUSTOM_FIELD) & JournalDetail.prop_key.in_(keys),
@@ -373,7 +374,7 @@ class EdgeClock:
             ids = by_type.get(node_type)
             if not ids:
                 continue
-            rows = await self.session.execute(select(model.id, model.created_at).where(model.id.in_(ids)))
+            rows = await self.session.execute(select(model.id, model.created_at).where(id_in(model.id, ids)))
             found: dict[int, datetime] = {row_id: at for row_id, at in rows}
             for item_id in ids:
                 self._created[(node_type, item_id)] = found.get(item_id)
@@ -408,7 +409,7 @@ class EdgeClock:
             .join(Journal, Journal.id == JournalDetail.journal_id)
             .where(
                 JournalDetail.property == _ATTR,
-                Journal.issue_id.in_({w[0] for w in wanted}),
+                id_in(Journal.issue_id, {w[0] for w in wanted}),
                 tuple_(Journal.issue_id, JournalDetail.prop_key, JournalDetail.new_value).in_(wanted),
                 _visible_history(),
                 parent_rule,
@@ -532,7 +533,7 @@ async def statuses_at(session: AsyncSession, issue_ids: set[int], moment: dateti
         select(Journal.issue_id, Journal.created_at, JournalDetail.old_value, JournalDetail.new_value)
         .join(Journal, Journal.id == JournalDetail.journal_id)
         .where(
-            Journal.issue_id.in_(issue_ids),
+            id_in(Journal.issue_id, issue_ids),
             JournalDetail.property == _ATTR,
             JournalDetail.prop_key == _STATUS_FIELD,
             _visible_history(),

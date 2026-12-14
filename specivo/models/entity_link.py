@@ -99,8 +99,9 @@ class EntityLink(Base, ProvenanceMixin):
         Index("ix_entity_links_source_journal_id", "source_journal_id"),
         Index("ix_entity_links_source_wiki_page_id", "source_wiki_page_id"),
         Index("ix_entity_links_source_project_id", "source_project_id"),
-        Index("ix_entity_links_target_issue_id", "target_issue_id"),
-        Index("ix_entity_links_target_wiki_page_id", "target_wiki_page_id"),
+        # Target, then id: a capped read of the links into one item takes them in order (``entity_link_neighbours``).
+        Index("ix_entity_links_target_issue_id_id", "target_issue_id", "id"),
+        Index("ix_entity_links_target_wiki_page_id_id", "target_wiki_page_id", "id"),
         Index("ix_entity_links_target_attachment_id", "target_attachment_id"),
         Index("ix_entity_links_target_project_id", "target_project_id"),
         Index(

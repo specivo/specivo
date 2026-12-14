@@ -23,16 +23,9 @@ from specivo.models.journal import Journal
 from specivo.models.relation import IssueRelation
 from specivo.models.wiki import WikiPage
 from specivo.services.entity_link_decisions import DecisionEdges
-from specivo.services.entity_link_model import NodeKey, _RawEdge
-from specivo.services.entity_link_service import (
-    KIND_CHILD,
-    KIND_PARENT,
-    KIND_RELATION,
-    STORED_LINK_KINDS,
-    _hierarchy_edge,
-    _target_node,
-    link_label,
-)
+from specivo.services.entity_link_kinds import KIND_CHILD, KIND_PARENT, KIND_RELATION, STORED_LINK_KINDS
+from specivo.services.entity_link_model import _RawEdge
+from specivo.services.entity_link_neighbours import hierarchy_edge, link_label, link_source, target_node
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 
 
@@ -135,7 +128,7 @@ async def _hierarchy_of(
     )
     rows = cap.check((await session.execute(stmt)).all())
     return [
-        _hierarchy_edge(node_type, child_id, parent_id, from_child=from_child)
+        hierarchy_edge(node_type, child_id, parent_id, from_child=from_child)
         for child_id, parent_id in rows
         if parent_id is not None
     ]
@@ -179,8 +172,8 @@ async def _text_edges(
     rows = cap.check((await session.execute(stmt)).all())
     edges: list[_RawEdge] = []
     for link, journal_issue_id, journal_page_id in rows:
-        source = _link_source(link, journal_issue_id, journal_page_id)
-        target = _target_node(link)
+        source = link_source(link, journal_issue_id, journal_page_id)
+        target = target_node(link)
         if source is None or target is None or target[0] not in (ISSUE, WIKI_PAGE) or source == target:
             continue
         edges.append(
@@ -195,16 +188,3 @@ async def _text_edges(
             )
         )
     return edges
-
-
-def _link_source(link: EntityLink, journal_issue_id: int | None, journal_page_id: int | None) -> NodeKey | None:
-    """The issue or page whose text (or comment) holds *link*."""
-    if link.source_issue_id is not None:
-        return (ISSUE, link.source_issue_id)
-    if link.source_wiki_page_id is not None:
-        return (WIKI_PAGE, link.source_wiki_page_id)
-    if journal_issue_id is not None:
-        return (ISSUE, journal_issue_id)
-    if journal_page_id is not None:
-        return (WIKI_PAGE, journal_page_id)
-    return None

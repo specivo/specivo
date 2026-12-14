@@ -51,7 +51,7 @@ async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) 
     """
     from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
     from specivo.models.entity_link import KIND_TYPED_LINK
-    from specivo.services.entity_link_service import KIND_RELATION, STORED_LINK_KINDS
+    from specivo.services.entity_link_kinds import KIND_RELATION, STORED_LINK_KINDS
 
     graph = await _link_svc.get_links(
         session,
@@ -170,7 +170,7 @@ def _marker(edge: Any) -> str:
 async def _suggestion_lines(session: AsyncSession, user: User, root: tuple[str, int]) -> list[str]:
     """``Possibly related (suggested, not linked):`` with the best few suggested links the reader may see."""
     from specivo.core.constants import SIMILAR_LINKS_INLINE_LIMIT
-    from specivo.services.entity_link_service import KIND_SIMILAR
+    from specivo.services.entity_link_kinds import KIND_SIMILAR
 
     graph = await _link_svc.get_links(
         session, user, root, direction="both", kinds=[KIND_SIMILAR], limit=SIMILAR_LINKS_INLINE_LIMIT
@@ -289,8 +289,9 @@ async def _get_links(  # noqa: PLR0913 - one parameter per tool argument
     from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
     from specivo.services.entity_link_compact import compact_graph, compact_path
     from specivo.services.entity_link_concepts import KIND_MENTIONS, NODE_CONCEPT
+    from specivo.services.entity_link_kinds import KIND_SIMILAR
     from specivo.services.entity_link_query import apply_filter, cap_nodes, find_path
-    from specivo.services.entity_link_service import AGENT_DEFAULT_KINDS, KIND_SIMILAR, resolve_root
+    from specivo.services.entity_link_service import AGENT_DEFAULT_KINDS, resolve_root
 
     flt, window = _checked_read(user, format, filter, (since, until, as_of))
     root = await resolve_root(session, user, ref, hubs=True)
