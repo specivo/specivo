@@ -162,8 +162,11 @@ def backfill_model_embeddings(self, model_id: int, reembed: bool = False, restar
 
     Dispatched by the admin API after it took the model's Redis run lock
     under this task's id (``backfill_lock_key``). Resumes an unfinished run
-    with the same *reembed* unless *restart* (``EmbeddingService.backfill_model``);
-    its retry always resumes.
+    with the same *reembed* unless *restart* (``EmbeddingService.backfill_model``).
+
+    A failed attempt that will be retried keeps the run lock, so no other
+    backfill of the model starts in between; the retry (same task id) resumes
+    only if the job is still the one this task left failed.
 
     Args:
         model_id: ID of the EmbeddingModel to backfill.
@@ -172,8 +175,18 @@ def backfill_model_embeddings(self, model_id: int, reembed: bool = False, restar
     """
     from specivo.services.search_index_service import describe_error
 
+    retries = int(self.request.retries or 0)
     try:
-        run_async(_backfill_async(self.request.id, model_id, reembed, restart))
+        run_async(
+            _backfill_async(
+                self.request.id,
+                model_id,
+                reembed,
+                restart,
+                retrying=retries > 0,
+                keep_lock_on_error=retries < int(self.max_retries or 0),
+            )
+        )
     except Exception as exc:
         # As in embed_search_sources: a database error's message quotes chunk content.
         reason = describe_error(exc)
@@ -182,23 +195,37 @@ def backfill_model_embeddings(self, model_id: int, reembed: bool = False, restar
         raise self.retry(args=[model_id, reembed, False], exc=RuntimeError(reason)) from None
 
 
-async def _backfill_async(task_id: str | None, model_id: int, reembed: bool = False, restart: bool = False) -> None:
+async def _backfill_async(
+    task_id: str | None,
+    model_id: int,
+    reembed: bool = False,
+    restart: bool = False,
+    *,
+    retrying: bool = False,
+    keep_lock_on_error: bool = False,
+) -> None:
     """Run the backfill under the model's advisory lock, refreshing and finally releasing its Redis run lock.
 
     A second message for the same model (a redelivery, or a run started from
-    the command line) finds the advisory lock held and does nothing.
+    the command line) finds the advisory lock held and does nothing. With
+    *keep_lock_on_error* a failure leaves the Redis run lock held for the
+    retry; a *retrying* run does nothing unless the job is still the one this
+    task left failed and the run lock is still its own.
     """
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
 
     from specivo.core.config import get_settings
     from specivo.core.lock_namespaces import LockNamespace
-    from specivo.core.locks import TokenLock, try_advisory_lock
+    from specivo.core.locks import LockLostError, TokenLock, try_advisory_lock
     from specivo.core.redis import get_redis
     from specivo.services.embedding_service import backfill_lock_key
 
     lock = TokenLock(await get_redis(), backfill_lock_key(model_id))
     token = task_id or ""
+    if retrying and not await _retry_still_due(lock, token, model_id):
+        logger.info("Embedding backfill of model %d moved on since this task failed; not retrying", model_id)
+        return
     # Errors from this engine reach logs and job rows: keep row content out of their messages.
     engine = create_async_engine(get_settings().database_url, poolclass=NullPool, hide_parameters=True)
     try:
@@ -206,12 +233,53 @@ async def _backfill_async(task_id: str | None, model_id: int, reembed: bool = Fa
             if not acquired:
                 logger.info("Embedding backfill of model %d already running; nothing to do", model_id)
                 return
+            keep = False
             try:
                 await _backfill_locked(model_id, reembed, restart, task_id, lock, token)
+            except LockLostError:
+                raise
+            except Exception:
+                keep = keep_lock_on_error
+                raise
             finally:
-                await lock.release(token)
+                if keep:
+                    await _keep_for_retry(lock, token)
+                else:
+                    await lock.release(token)
     finally:
         await engine.dispose()
+
+
+async def _retry_still_due(lock, token: str, model_id: int) -> bool:
+    """Whether a retry should resume: the run lock is still (or again) this task's, and the job is its failed run."""
+    from specivo.services.embedding_service import EMBED_BACKFILL_LOCK_TTL
+
+    holder = await lock.holder()
+    if holder not in (None, token) or (holder is None and not await lock.acquire(token, EMBED_BACKFILL_LOCK_TTL)):
+        return False
+    if await _failed_by(model_id, token):
+        return True
+    await lock.release(token)
+    return False
+
+
+async def _failed_by(model_id: int, token: str) -> bool:
+    from specivo.services import maintenance_jobs as jobs
+
+    async with task_session() as session:
+        row = await jobs.describe(session, jobs.JOB_EMBEDDING_BACKFILL, jobs.model_scope(model_id))
+    return row is not None and row["state"] == "failed" and row["task_id"] == token
+
+
+async def _keep_for_retry(lock, token: str) -> None:
+    """Hold the run lock through the retry delay; it expires on its own if no retry comes."""
+    from specivo.core.locks import LockUnavailableError
+    from specivo.services.embedding_service import EMBED_BACKFILL_LOCK_TTL
+
+    try:
+        await lock.hold(token, EMBED_BACKFILL_LOCK_TTL)
+    except LockUnavailableError:
+        logger.warning("Could not reach Redis to keep %s for the retry", lock.key)
 
 
 async def _backfill_locked(model_id: int, reembed: bool, restart: bool, task_id: str | None, lock, token: str) -> None:

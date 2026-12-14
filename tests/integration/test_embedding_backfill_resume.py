@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from specivo.core.config import get_settings
@@ -21,7 +21,12 @@ from specivo.core.redis import get_redis
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.search import vectors
 from specivo.services import embedding_service, maintenance_jobs
-from specivo.services.embedding_service import EMBED_ENCODE_BATCH, EmbeddingService, backfill_lock_key
+from specivo.services.embedding_service import (
+    EMBED_ENCODE_BATCH,
+    EmbeddingService,
+    EmbeddingUnavailableError,
+    backfill_lock_key,
+)
 from tests.factories.project import ProjectFactory
 from tests.integration.vector_storage import ensure_storage
 
@@ -224,3 +229,97 @@ async def test_the_mock_provider_still_goes_through_generate_embedding(db_sessio
     monkeypatch.setattr(EmbeddingService, "generate_embedding", fixed)
     assert await EmbeddingService().generate_embeddings(["a", "b"], mock) == [[0.0] * DIMS, [0.0] * DIMS]
     assert texts == ["a", "b"] and encoder.calls == []
+
+
+async def test_a_chunk_deleted_while_encoding_is_left_out(db_session, model, encoder, monkeypatch):
+    """A source edited during the encode deletes its chunks: the batch stores the rest instead of failing."""
+    ids = await _chunks(db_session, 5)
+    original = EmbeddingService.generate_embeddings
+
+    async def deleting(self, texts, model_, **kwargs):
+        await db_session.execute(delete(SearchChunk).where(SearchChunk.id == ids[2]))
+        await db_session.commit()
+        return await original(self, texts, model_, **kwargs)
+
+    monkeypatch.setattr(EmbeddingService, "generate_embeddings", deleting)
+    assert await EmbeddingService().backfill_model(db_session, model.id, batch_size=10) == 4
+    assert await _embedded(db_session, model) == 4
+    assert (await _job(db_session, model))["state"] == "done"
+
+
+async def test_a_model_that_yields_no_vectors_fails_the_run(db_session, model, encoder, monkeypatch):
+    """Model files gone mid-run: the job fails where it stood instead of finishing with nothing embedded."""
+    await _chunks(db_session, 5)
+
+    async def nothing(self, texts, model_, **_kwargs):
+        return None
+
+    monkeypatch.setattr(EmbeddingService, "generate_embeddings", nothing)
+    with pytest.raises(EmbeddingUnavailableError):
+        await EmbeddingService().backfill_model(db_session, model.id, batch_size=10)
+    job = await _job(db_session, model)
+    assert (job["state"], job["processed"], job["error"]) == ("failed", 0, "EmbeddingUnavailableError")
+
+
+class TestRetry:
+    async def test_a_failed_attempt_keeps_the_run_lock_for_its_retry(self, monkeypatch):
+        from specivo.tasks.embeddings import _backfill_async
+
+        async def failing(*_args, **_kwargs):
+            raise RuntimeError("encoder crashed")
+
+        monkeypatch.setattr(EmbeddingService, "backfill_model", failing)
+        lock = TokenLock(await get_redis(), backfill_lock_key(987_303))
+        assert await lock.acquire("ebr-retry", 300)
+        try:
+            with pytest.raises(RuntimeError):
+                await _backfill_async("ebr-retry", 987_303, keep_lock_on_error=True)
+            assert await lock.holder() == "ebr-retry"
+        finally:
+            await lock.release("ebr-retry")
+
+    async def test_a_retry_after_another_run_moved_on_does_nothing(self, monkeypatch):
+        from specivo.tasks import embeddings as tasks
+
+        called: list[int] = []
+
+        async def backfill(*_args, **_kwargs):
+            called.append(1)
+            return 0
+
+        monkeypatch.setattr(EmbeddingService, "backfill_model", backfill)
+        lock = TokenLock(await get_redis(), backfill_lock_key(987_304))
+
+        # Another run holds the lock now: the retry leaves it alone.
+        assert await lock.acquire("ebr-other", 300)
+        try:
+            await tasks._backfill_async("ebr-mine", 987_304, retrying=True)
+            assert called == [] and await lock.holder() == "ebr-other"
+        finally:
+            await lock.release("ebr-other")
+
+        # The lock is free, but the job is no longer this task's failed run: nothing runs, the lock is freed.
+        async def not_mine(_model_id, _token):
+            return False
+
+        monkeypatch.setattr(tasks, "_failed_by", not_mine)
+        await tasks._backfill_async("ebr-mine", 987_304, retrying=True)
+        assert called == [] and await lock.holder() is None
+
+    async def test_a_retry_of_its_own_failed_run_resumes(self, monkeypatch):
+        from specivo.tasks import embeddings as tasks
+
+        called: list[dict] = []
+
+        async def backfill(_self, _session, model_id, **kwargs):
+            called.append(kwargs)
+            return 0
+
+        async def mine(_model_id, token):
+            return token == "ebr-mine"
+
+        monkeypatch.setattr(EmbeddingService, "backfill_model", backfill)
+        monkeypatch.setattr(tasks, "_failed_by", mine)
+        await tasks._backfill_async("ebr-mine", 987_305, retrying=True)
+        assert len(called) == 1 and called[0]["restart"] is False
+        assert await TokenLock(await get_redis(), backfill_lock_key(987_305)).holder() is None

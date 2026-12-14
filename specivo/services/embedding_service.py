@@ -43,6 +43,19 @@ EMBED_BACKFILL_LOCK_TTL = 300
 BackfillProgress = Callable[[jobs.JobRun], Awaitable[None]]
 
 
+class EmbeddingUnavailableError(RuntimeError):
+    """The model produced no vectors (its files are gone, or its provider cannot run): a backfill stops."""
+
+
+async def _still_there(session: AsyncSession, rows: list[tuple[int, list[float]]]) -> list[tuple[int, list[float]]]:
+    """The *rows* whose chunk still exists, kept from deletion until the transaction ends (``FOR KEY SHARE``)."""
+    if not rows:
+        return rows
+    stmt = select(SearchChunk.id).where(SearchChunk.id.in_([chunk_id for chunk_id, _vector in rows]))
+    present = set((await session.execute(stmt.with_for_update(key_share=True))).scalars())
+    return [row for row in rows if row[0] in present]
+
+
 def backfill_lock_key(model_id: int) -> str:
     """Redis key of the run lock of a model's backfill: one backfill per model at a time."""
     return f"embeddings:backfill:{model_id}"
@@ -404,11 +417,24 @@ class EmbeddingService:
         return None
 
     async def _store_embeddings(
-        self, session: AsyncSession, model: EmbeddingModel, rows: list[tuple[int, str]], *, replace: bool
+        self,
+        session: AsyncSession,
+        model: EmbeddingModel,
+        rows: list[tuple[int, str]],
+        *,
+        replace: bool,
+        required: bool = False,
     ) -> int:
-        """Embed the ``(chunk id, content)`` *rows* and store their vectors in one statement; how many were written."""
+        """Embed the ``(chunk id, content)`` *rows* and store their vectors in one statement; how many were written.
+
+        No vectors at all write nothing, or raise ``EmbeddingUnavailableError``
+        when *required* (a backfill must not move past chunks it did not embed).
+        Chunks deleted while the encoder ran (their source was edited) are left out.
+        """
         found = await self.generate_embeddings([content for _chunk_id, content in rows], model)
         if not found:
+            if required:
+                raise EmbeddingUnavailableError(f"Embedding model {model.name} produced no vectors")
             return 0
         kept: list[tuple[int, list[float]]] = []
         for (chunk_id, _content), vector in zip(rows, found, strict=True):
@@ -425,6 +451,7 @@ class EmbeddingService:
                 )
                 continue
             kept.append((chunk_id, vector))
+        kept = await _still_there(session, kept)
         await vectors.upsert_many(session, model.id, kept, replace=replace)
         return len(kept)
 
@@ -535,7 +562,7 @@ class EmbeddingService:
         await session.commit()
         if not rows:
             return False
-        written = await self._store_embeddings(session, model, rows, replace=reembed)
+        written = await self._store_embeddings(session, model, rows, replace=reembed, required=True)
         stats = {**run.stats, "embedded": int(run.stats.get("embedded", 0)) + written}
         await jobs.advance(session, run, {"last_id": rows[-1][0]}, len(rows), stats)
         await session.commit()
