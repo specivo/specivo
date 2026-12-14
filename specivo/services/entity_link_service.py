@@ -353,8 +353,10 @@ class EntityLinkService:
             except Exception as exc:  # one bad text must not stop the others
                 if savepoint.is_active:
                     await savepoint.rollback()
-                logger.warning("Could not rebuild links of %s %d", source_type, source_id, exc_info=exc)
-                failures.append(((source_type, source_id), describe_error(exc)))
+                reason = describe_error(exc)
+                logger.warning("Could not rebuild links of %s %d: %s", source_type, source_id, reason)
+                logger.debug("Link rebuild failure of %s %d", source_type, source_id, exc_info=exc)
+                failures.append(((source_type, source_id), reason))
             else:
                 await savepoint.commit()
             if commit_each:

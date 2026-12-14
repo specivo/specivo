@@ -207,7 +207,8 @@ async def _full_rebuild_async(
                     task_id=task_id,
                 )
             except Exception as exc:
-                logger.exception("Link graph rebuild failed (project_id=%s)", project_id)
+                logger.error("Link graph rebuild failed (project_id=%s): %s", project_id, describe_error(exc))
+                logger.debug("Link graph rebuild failure", exc_info=True)
                 async with factory() as session:
                     await store_last_result(
                         session,

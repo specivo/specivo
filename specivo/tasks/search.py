@@ -150,7 +150,8 @@ async def _locked_reindex(
                     try:
                         return await _reindex_async(project_id, report, restart=restart, task_id=task_id)
                     except Exception as exc:
-                        logger.exception("FTS reindex failed (project_id=%s)", project_id)
+                        logger.error("FTS reindex failed (project_id=%s): %s", project_id, describe_error(exc))
+                        logger.debug("FTS reindex failure", exc_info=True)
                         await _store_result(project_id, {"status": "failed", "error": describe_error(exc)})
                         raise
                     finally:

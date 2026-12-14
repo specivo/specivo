@@ -49,7 +49,9 @@ async def task_session():
     """
     from specivo.realtime.publisher import drain
 
-    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+    # A task's errors reach logs, Celery results and stored job rows: keep the
+    # statement parameters (row content) out of their messages.
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool, hide_parameters=True)
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:
             yield session

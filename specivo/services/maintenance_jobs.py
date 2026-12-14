@@ -190,11 +190,13 @@ async def fail(session: AsyncSession, run: JobRun, exc: BaseException) -> None:
 
     Only the error's name is stored (``describe_error``): admins see the row,
     and a database error's message quotes the statement's parameters. The full
-    exception goes to the server log. Leaves the row alone when another run
-    owns it now.
+    exception goes to the server log at DEBUG only, for the same reason. Leaves
+    the row alone when another run owns it now.
     """
-    logger.error("Maintenance job %s (%s) failed", run.job, run.scope, exc_info=exc)
-    await _set_state(session, run, JOB_FAILED, describe_error(exc)[:_ERROR_MAX] or "failed")
+    reason = describe_error(exc)
+    logger.error("Maintenance job %s (%s) failed: %s", run.job, run.scope, reason)
+    logger.debug("Maintenance job %s (%s) failure", run.job, run.scope, exc_info=exc)
+    await _set_state(session, run, JOB_FAILED, reason[:_ERROR_MAX] or "failed")
 
 
 def _owned_by(run: JobRun) -> Any:
