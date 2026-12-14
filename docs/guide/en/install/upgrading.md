@@ -192,6 +192,16 @@ fill reads the audit log once. On a large log this takes minutes; requests that 
 wait meanwhile. Plan the upgrade for a quiet time. You don't need to run anything: the migration
 runs when the `api` container starts.
 
+### Recurring patterns keep the person an agent saved them for
+
+Migration `0140` drops the foreign keys (and their indexes) from the two columns that record the
+person an agent worked for when it saved a recurring pattern, so deleting that person no longer
+restarts a stopped series. It also moves the skip reasons recorded for the agent that saved someone
+else's pattern last to the new `last_writer_*` codes where that can be told (patterns a person
+authored). You don't need to run anything. A series that already resumed because its person was
+deleted before the upgrade can't be found by the migration; if you deleted such a person, check the
+patterns their agents saved and take them over or disable them.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again

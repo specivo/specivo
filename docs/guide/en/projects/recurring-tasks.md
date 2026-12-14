@@ -239,20 +239,30 @@ created after the fact. This applies to people, to agents that work for a person
 work for nobody alike.
 
 To hand a series over, someone who has **Manage recurring tasks** and **Add issues** in the project
-takes it over: they become the author, and the next due occurrence is created as them. Use the MCP
-tool `specivo_take_over_recurring_pattern` or the REST endpoint
+takes it over: they become the author, and the next due occurrence is created as them. The pattern's
+detail page shows its **Author** (and, when someone else saved it last, **Last saved by**) and, for
+people with **Manage recurring tasks**, a **Take over** button next to **Edit**. When **Skipped
+occurrences** lists a reason a take-over clears, a notice at the top of the page says the series is
+being skipped and carries the button. Confirm the dialog and the page reloads with you as the author.
+Agents use the MCP tool `specivo_take_over_recurring_pattern`, and scripts the REST endpoint
 `POST /api/v1/projects/{key}/recurring-patterns/{id}/take-over/` with the pattern's current
-`lock_version`. A pattern whose privacy differs from its tracker's default also needs **Make issues
+`lock_version`. The previous author gets an in-app notification ("… took over a recurring series you
+authored") if they are active and can still see the pattern. A pattern whose privacy differs from its tracker's default also needs **Make issues
 private**. An agent that works for a person can take a series over only if that person has the same
 permissions. An agent that authors a series and has since been made to work for another person can
 take its own series over to have it run for that person, and the author of a series stopped because
 the agent that edited it last was moved to another person can take it over to clear that. Taking a
 series over works whether or not its author is still active, so it can also hand over a series of
 someone who stays; the change and the previous author are recorded in the
-[audit log](../install/audit-log.md#recurring-patterns) as `recurring_pattern_taken_over`. The
-default assignee and the rotation are then judged for the new author at every run: someone they may
-not assign issues to is left out. There is no take-over on the web page yet; there,
-delete the pattern and create it again under your name.
+[audit log](../install/audit-log.md#recurring-patterns) as `recurring_pattern_taken_over`. A
+take-over refused because you lack **Add issues** or **Make issues private** yourself is recorded as
+`access_denied` on the pattern. The default assignee and the rotation are then judged for the new
+author at every run: someone they may not assign issues to is left out.
+
+Generation's bookkeeping (when a run last happened, the rotation's place) does not count as a change
+of the pattern: a form or request that read the pattern before a generation run still saves. Two
+people saving the same pattern at once still get "This pattern was changed by someone else" (409)
+for the second save.
 
 ### Splits and edits by someone else
 
@@ -269,11 +279,17 @@ worked for when it saved the pattern (else the due occurrences are skipped with 
 `on_behalf_of_reassigned`), and, if that is a person, checks them as for an agent's own pattern (see
 [Through an AI agent](#through-an-ai-agent)): they must be active, have **Add issues** in the project
 and, for a pattern whose privacy differs from its tracker's default, **Make issues private**. If not, the due occurrences are skipped with the reason
-`on_behalf_of_inactive` or `on_behalf_of_not_permitted`, and the
-[audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused` for the agent
-that made the edit. Only the person counts; whether that agent itself is still active does not, as
+`last_writer_inactive` or `last_writer_not_permitted` ("The person the agent that saved the
+pattern last works for …"), or `last_writer_reassigned` when the agent now works for another
+person, and the [audit log](../install/audit-log.md#what-is-recorded) records `on_behalf_of_refused`
+for the agent that made the edit, naming the pattern and its author with `via` `last_writer`. The
+pattern's detail page shows that agent as **Last saved by**. Only the person counts; whether that agent itself is still active does not, as
 the issues are created as the author. When the author or another person saves the pattern again, or
 someone takes it over, they become the last writer and this extra check no longer applies.
+
+Only the last writer is kept on the pattern, so every update, occurrence override and split by
+someone other than the author is also recorded in the
+[audit log](../install/audit-log.md#recurring-patterns) as `recurring_pattern_written_by_other`.
 
 ## Skipping a single occurrence
 
@@ -327,7 +343,8 @@ nobody a person, no issue is created: each occurrence whose date has passed is s
 `on_behalf_of_reassigned`, and the [audit log](../install/audit-log.md#what-is-recorded) records
 `on_behalf_of_refused` for the agent (throttled like its other rows, at most one a minute) with the
 person it works for now. The issues the series would create were written for the first person, so
-they are never created for the second. The series resumes when the agent works for that person
+they are never created for the second. Deleting that person keeps the series stopped: the pattern
+keeps the deleted person's id, which no agent can work for. The series resumes when the agent works for that person
 again, when the agent edits the pattern again (this needs the same rights as taking it over and is
 recorded as `recurring_pattern_taken_over`), or when someone takes the series over
 ([When the author leaves](#when-the-author-leaves)); the occurrences skipped in the meantime are not
