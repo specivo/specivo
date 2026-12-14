@@ -37,7 +37,8 @@ export function linkGraphRebuild(initial) {
         justNow: 'just now',
         minutesAgo: '%(count)s min ago',
         hoursAgo: '%(count)s h ago',
-        daysAgo: '%(count)s d ago'
+        daysAgo: '%(count)s d ago',
+        resumeHint: 'Stopped after %(done)s of about %(total)s; the next run resumes there.'
     }, initial.i18n || {});
 
     function fmt(n) {
@@ -55,6 +56,7 @@ export function linkGraphRebuild(initial) {
         running: false,
         progress: null,
         lastResult: null,
+        job: null,
         stats: null,
         loaded: false,
         starting: false,
@@ -134,6 +136,13 @@ export function linkGraphRebuild(initial) {
             return !!this.lastResult && this.lastResult.status !== 'success';
         },
 
+        // A rebuild that stopped part-way (failed, or its worker died): the next one resumes there.
+        get resumeText() {
+            var job = this.job;
+            if (this.busy || !job || !job.resumable) return '';
+            return i18n.resumeHint.replace('%(done)s', fmt(job.processed)).replace('%(total)s', fmt(job.total));
+        },
+
         refFor: function (item) {
             return item.target_type === 'wiki_page' ? '[[' + item.target_ref + ']]' : item.target_ref;
         },
@@ -145,6 +154,7 @@ export function linkGraphRebuild(initial) {
             this.progress = data.progress || null;
             if (Object.prototype.hasOwnProperty.call(data, 'last_result')) this.lastResult = data.last_result || null;
             if (data.stats) this.stats = data.stats;
+            if (Object.prototype.hasOwnProperty.call(data, 'job')) this.job = data.job || null;
             this.loaded = true;
         },
 

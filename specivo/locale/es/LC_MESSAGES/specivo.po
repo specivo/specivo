@@ -26056,3 +26056,8 @@ msgstr "La subida no es un formulario válido."
 #~ msgid "%(start)s–%(end)s of %(total)s"
 #~ msgstr "%(start)s–%(end)s de %(total)s"
 
+#: specivo/templates/themes/default/pages/_fts_i18n.html:21
+#: specivo/templates/themes/default/pages/_link_graph_card.html:36
+#, python-format
+msgid "Stopped after %(done)s of about %(total)s; the next run resumes there."
+msgstr "Se detuvo tras %(done)s de unos %(total)s; la siguiente ejecución continuará desde ahí."

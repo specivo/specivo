@@ -26185,3 +26185,8 @@ msgstr "L'envoi n'est pas un formulaire valide."
 #~ msgid "%(start)s–%(end)s of %(total)s"
 #~ msgstr "%(start)s–%(end)s sur %(total)s"
 
+#: specivo/templates/themes/default/pages/_fts_i18n.html:21
+#: specivo/templates/themes/default/pages/_link_graph_card.html:36
+#, python-format
+msgid "Stopped after %(done)s of about %(total)s; the next run resumes there."
+msgstr "Arrêté après %(done)s sur environ %(total)s ; la prochaine exécution reprendra à cet endroit."
