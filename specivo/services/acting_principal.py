@@ -705,18 +705,26 @@ async def audit_refusal(
     code: str,
     *,
     extra: dict[str, Any] | None = None,
+    resource: tuple[str, int] | None = None,
+    details: dict[str, Any] | None = None,
 ) -> None:
     """Audit a refusal on behalf of a person: ``on_behalf_of_refused``, throttled, never in the caller's transaction.
 
     The row names the actor, the project and the permission (None for a whole
     call refused), and in ``details`` the reason code, the person acted for
     and the API key, plus *extra* (``works_for``, the agent's current person,
-    for ``on_behalf_of_reassigned``); the IP address, request id and user agent come from the
-    bound audit context.
+    for ``on_behalf_of_reassigned``) and *details*; the IP address, request id
+    and user agent come from the bound audit context. *resource*
+    (``(resource_type, resource_id)``) names the item the refusal was about,
+    for a refusal that is not a call's (the recurring generator names the
+    pattern whose run was refused); *details* describe it further
+    (``author_id``, ``via``) and must be the same for every refusal of that
+    resource.
 
     An agent that keeps retrying would write a row per call, so the rows are
-    throttled per actor, API key, reason, project, permission and *extra*
-    (so a second reassignment is never folded into the first): one a
+    throttled per actor, API key, reason, project, permission, *resource* and
+    *extra* (so a second reassignment is never folded into the first, nor one
+    pattern's refusal into another's): one a
     minute, the next one carrying how many were left out and their
     distinct addresses (``details["suppressed"]``, ``details["ips"]``;
     ``specivo.services.audit_throttle``), or, when the agent stops, a
@@ -725,7 +733,8 @@ async def audit_refusal(
     trail, with the time of its first refusal; only repeats of the same
     refusal are counted instead of written. The keys stay bounded: a
     project here is one the agent reached (an unknown one is refused
-    before), and permissions are a fixed set. In a request the row is kept back
+    before), permissions are a fixed set, and a resource is one the agent
+    wrote. In a request the row is kept back
     and written after the response by the request's audit flush, so the
     refusal holds no second connection and costs the same before the
     response whether a row is written or not. Elsewhere it goes through a
@@ -735,22 +744,41 @@ async def audit_refusal(
     from specivo.services import audit_throttle
     from specivo.services.security_audit_service import AuditEvent
 
+    resource_type, resource_id = resource if resource is not None else (None, None)
     await audit_throttle.write(
         session,
-        f"{AuditEvent.ON_BEHALF_OF_REFUSED}:{actor.id}:{principal.api_key_id or '-'}:{code}"
-        f":{project_id or '-'}:{permission or '-'}"
-        + "".join(f":{key}={value}" for key, value in sorted((extra or {}).items())),
+        _refusal_key(AuditEvent.ON_BEHALF_OF_REFUSED, actor, principal, permission, project_id, code, resource, extra),
         AuditEvent.ON_BEHALF_OF_REFUSED,
         user_id=actor.id,
         project_id=project_id,
         permission=None if permission is None else str(permission),
+        resource_type=resource_type,
+        resource_id=resource_id,
         details={
             "reason": code,
             "on_behalf_of": principal.on_behalf_of_id,
             "api_key_id": principal.api_key_id,
+            **(details or {}),
             **(extra or {}),
         },
     )
+
+
+def _refusal_key(
+    event: str,
+    actor: User,
+    principal: ActingPrincipal,
+    permission: Permission | str | None,
+    project_id: int | None,
+    code: str,
+    resource: tuple[str, int] | None,
+    extra: dict[str, Any] | None,
+) -> str:
+    """The throttle key of :func:`audit_refusal`: one per actor, key, reason, project, permission, resource, *extra*."""
+    key = f"{event}:{actor.id}:{principal.api_key_id or '-'}:{code}:{project_id or '-'}:{permission or '-'}"
+    if resource is not None:
+        key += f":{resource[0]}={resource[1]}"
+    return key + "".join(f":{name}={value}" for name, value in sorted((extra or {}).items()))
 
 
 # The listeners recording the person on journals, files and time entries register with this module.
