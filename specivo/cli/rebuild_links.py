@@ -7,17 +7,23 @@ backfill task when a Celery worker and beat run; run this by hand when they do
 not, or whenever the graph is suspected stale, for example after queued
 rebuilds were lost with a dead broker. A finished run stamps
 ``projects.links_rebuilt_at`` like a rebuild started from settings. Safe to
-re-run: the result depends only on the text. Work is committed in batches, so
-an interrupted run loses little.
+re-run: the result depends only on the text.
+
+Work is committed in batches, each with the run's cursor, so an interrupted
+run (Ctrl-C, a lost connection) resumes after its last committed batch when
+started again; ``--restart`` starts from the first source instead. Sources
+whose text has not changed since their links were built are skipped unless
+they hold an unresolved link; ``--force`` rebuilds them all.
 
 Exit status: 0 on success, 1 when some sources could not be rebuilt or the run failed.
 
 Usage:
     python -m specivo.cli.rebuild_links                 # whole instance
     python -m specivo.cli.rebuild_links --project ACME  # one project
+    python -m specivo.cli.rebuild_links --restart --force
     # or via Makefile:
     make rebuild-links
-    make rebuild-links PROJECT=ACME
+    make rebuild-links PROJECT=ACME ARGS=--force
 """
 
 from __future__ import annotations
@@ -30,7 +36,7 @@ import sys
 logger = logging.getLogger("specivo.cli.rebuild_links")
 
 
-async def _main(project_key: str | None) -> int:
+async def _main(project_key: str | None, restart: bool = False, force: bool = False) -> int:
     from specivo.core.database import get_engine, get_session_factory
     from specivo.core.locks import try_advisory_lock
     from specivo.services.link_graph_admin_service import LINK_REBUILD_LOCK_NAMESPACE, run_full_rebuild
@@ -51,12 +57,17 @@ async def _main(project_key: str | None) -> int:
         if not acquired:
             logger.error("A link graph rebuild is already running for this scope.")
             return 1
-        summary = await run_full_rebuild(factory, project_id, triggered_by="command line", progress=progress)
+        summary = await run_full_rebuild(
+            factory, project_id, triggered_by="command line", progress=progress, restart=restart, force=force
+        )
     for error in summary["errors"]:
         logger.error("  %s", error)
     logger.info(
-        "Done: %d sources, %d failed, %d links (%d unresolved), in %.1fs.",
+        "Done: %d sources (%d rebuilt, %d unchanged and skipped%s), %d failed, %d links (%d unresolved), in %.1fs.",
         summary["sources"],
+        summary["rebuilt"],
+        summary["skipped"],
+        ", resumed" if summary["resumed"] else "",
         summary["failed"],
         summary["edges"],
         summary["unresolved"],
@@ -69,9 +80,15 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description="Rebuild the links stored for issues, comments and wiki pages.")
     parser.add_argument("--project", help="Project key to rebuild (default: whole instance).")
+    parser.add_argument(
+        "--restart", action="store_true", help="Start from the first source instead of resuming an unfinished run."
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="Rebuild every source, also those whose text is unchanged."
+    )
     args = parser.parse_args()
     try:
-        sys.exit(asyncio.run(_main(args.project)))
+        sys.exit(asyncio.run(_main(args.project, args.restart, args.force)))
     except Exception as exc:  # pragma: no cover - CLI surface  # noqa: BLE001
         logger.error("Rebuilding links failed: %s", exc)
         sys.exit(1)

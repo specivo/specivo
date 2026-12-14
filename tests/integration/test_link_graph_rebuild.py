@@ -134,7 +134,7 @@ class TestTask:
         calls: list[int | None] = []
         stored: list[dict] = []
 
-        async def work(factory, project_id, *, triggered_by=None, progress=None):
+        async def work(factory, project_id, *, triggered_by=None, progress=None, **_options):
             calls.append(project_id)
             if progress is not None:
                 await progress(1, 1)
@@ -163,7 +163,7 @@ class TestTask:
     async def test_releases_its_lock_and_records_a_failure(self, monkeypatch, fake_work):
         _calls, stored = fake_work
 
-        async def broken(factory, project_id, *, triggered_by=None, progress=None):
+        async def broken(factory, project_id, *, triggered_by=None, progress=None, **_options):
             raise RuntimeError("parser exploded")
 
         monkeypatch.setattr("specivo.services.link_graph_admin_service.run_full_rebuild", broken)
@@ -184,7 +184,7 @@ class TestTask:
         lock = TokenLock(redis, rebuild_lock_key(987004))
         assert await lock.acquire("task-run", 300)
 
-        async def work(factory, project_id, *, triggered_by=None, progress=None):
+        async def work(factory, project_id, *, triggered_by=None, progress=None, **_options):
             await redis.set(rebuild_lock_key(987004), "task-intruder")
             await progress(1, 2)
             return {"status": "success"}
@@ -205,7 +205,7 @@ class TestTask:
         assert await lock.acquire("task-slow", 300)
         seen: list[str | None] = []
 
-        async def work(factory, project_id, *, triggered_by=None, progress=None):
+        async def work(factory, project_id, *, triggered_by=None, progress=None, **_options):
             await redis.delete(rebuild_lock_key(987005))
             await progress(1, 2)
             seen.append(await lock.holder())

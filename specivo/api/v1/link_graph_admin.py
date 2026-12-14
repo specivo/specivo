@@ -12,7 +12,7 @@ import uuid
 from typing import Any
 
 from celery.result import AsyncResult
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.v1.admin import require_global_admin
@@ -23,7 +23,7 @@ from specivo.core.redis import get_redis
 from specivo.core.security import get_current_user
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services import agent_read_guard, agent_write_guard
+from specivo.services import agent_read_guard, agent_write_guard, maintenance_jobs
 from specivo.services.link_graph_admin_service import (
     LINK_REBUILD_LOCK_TTL,
     last_result,
@@ -74,10 +74,15 @@ async def _status_payload(db: AsyncSession, project_id: int | None) -> dict[str,
         "progress": progress,
         "lock_unavailable": lock_error,
         "last_result": await last_result(db, project_id),
+        "job": await maintenance_jobs.describe(
+            db, maintenance_jobs.JOB_LINK_REBUILD, maintenance_jobs.project_scope(project_id)
+        ),
     }
 
 
-async def _dispatch(db: AsyncSession, project_id: int | None, user: User) -> dict[str, Any]:
+async def _dispatch(
+    db: AsyncSession, project_id: int | None, user: User, *, restart: bool = False, force: bool = False
+) -> dict[str, Any]:
     from specivo.tasks.entity_links import rebuild_link_graph_task
 
     task_id = str(uuid.uuid4())
@@ -98,7 +103,9 @@ async def _dispatch(db: AsyncSession, project_id: int | None, user: User) -> dic
             details=await _status_payload(db, project_id),
         )
     try:
-        rebuild_link_graph_task.apply_async(args=[project_id, user.login], task_id=task_id)
+        rebuild_link_graph_task.apply_async(
+            args=[project_id, user.login], kwargs={"restart": restart, "force": force}, task_id=task_id
+        )
     except Exception as exc:
         await lock.release(task_id)
         raise AppError(
@@ -114,15 +121,29 @@ async def _dispatch(db: AsyncSession, project_id: int | None, user: User) -> dic
 # ---------------------------------------------------------------------------
 
 
+_RESTART = Query(
+    False,
+    description="Start from the first source. By default a rebuild of the scope that did not finish "
+    "resumes after its last committed batch.",
+)
+_FORCE = Query(
+    False,
+    description="Rebuild every source, also those whose text is unchanged since their links were built "
+    "(skipped by default, unless they hold an unresolved link).",
+)
+
+
 @router.post("/projects/{project_key}/links/rebuild/", status_code=status.HTTP_202_ACCEPTED)
 async def rebuild_project_links(
     project_key: str,
+    restart: bool = _RESTART,
+    force: bool = _FORCE,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> dict:
     """Start rebuilding every stored link of the project (issue descriptions, comments, wiki pages)."""
     project = await _require_project_write(project_key, current_user, db)
-    return await _dispatch(db, project.id, current_user)
+    return await _dispatch(db, project.id, current_user, restart=restart, force=force)
 
 
 @router.get("/projects/{project_key}/links/rebuild/status/")
@@ -156,12 +177,14 @@ async def project_link_stats(
 
 @router.post("/admin/links/rebuild/", status_code=status.HTTP_202_ACCEPTED)
 async def rebuild_instance_links(
+    restart: bool = _RESTART,
+    force: bool = _FORCE,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> dict:
     """Start rebuilding every stored link of the instance."""
     await require_global_admin(db, current_user, "Administrator access required")
-    return await _dispatch(db, None, current_user)
+    return await _dispatch(db, None, current_user, restart=restart, force=force)
 
 
 @router.get("/admin/links/rebuild/status/")

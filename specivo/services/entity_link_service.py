@@ -65,6 +65,7 @@ from specivo.models.project import Project
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
+from specivo.services import entity_link_digest as link_digest
 from specivo.services.api_key_scope import admin_reaches, is_global_admin
 from specivo.services.entity_link_decisions import DECISION_KINDS, DecisionEdges, frontier_decision_edges
 from specivo.services.entity_link_kinds import (
@@ -200,13 +201,7 @@ async def _lock_source(session: AsyncSession, source_type: str, source_id: int) 
     await session.execute(select(func.pg_advisory_xact_lock(namespace, source_id)))
 
 
-def _instance_origin() -> str | None:
-    from specivo.core.config import get_settings
-
-    try:
-        return get_settings().app_url
-    except Exception:  # outside a configured environment no URL is this instance's  # noqa: BLE001
-        return None
+_instance_origin = link_digest.instance_origin
 
 
 class EntityLinkService:
@@ -250,12 +245,15 @@ class EntityLinkService:
         source = await self._load_source(session, source_type, source_id)
         if source is None:
             await delete_text_links(session, source_type, source_id)
+            await link_digest.forget(session, source_type, source_id)
             await self._resolve_self(session, source_type, source_id)
             return 0
 
         rows = await self._resolve(session, source, extract_links(source.text, _instance_origin()))
         await _lock_projects(session, [source.project_id, *(r.target_project_id for r in rows)])
         await store_text_links(session, source.source_type, source.source_id, source.project_id, rows)
+        digest = link_digest.text_digest(source.project_id, source.owner, source.text)
+        await link_digest.record(session, source.source_type, source.source_id, digest)
         await session.flush()
         await self._resolve_self(session, source_type, source_id)
         return len(rows)
@@ -337,10 +335,12 @@ class EntityLinkService:
 
         Each source is rebuilt in a savepoint, so one that fails leaves the
         others alone. With ``commit_each`` every source is also committed on
-        its own, which releases its locks at once: the queued task, the full
-        rebuild and the CLI do this, so they never hold one source's lock
-        while waiting for another's. The import pipeline cannot (its phase is
-        one transaction) and runs while no queued rebuild touches its rows.
+        its own, which releases its locks at once: the queued task does this,
+        so it never holds one source's lock while waiting for another's. A
+        full rebuild commits a small batch at a time and retries the sources
+        that failed in it one by one (``link_graph_admin_service``). The
+        import pipeline cannot (its phase is one transaction) and runs while
+        no queued rebuild touches its rows.
         """
         failures: list[tuple[SourceKey, str]] = []
         for source_type, source_id in keys:

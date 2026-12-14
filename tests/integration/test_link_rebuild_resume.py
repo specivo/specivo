@@ -1,0 +1,252 @@
+"""The full link graph rebuild pages by id, skips unchanged sources, commits by batch and resumes.
+
+The digest a rebuild compares (``entity_link_digest.current_digests``, read in
+batches) must be the one ``rebuild_source`` stores, or every source would look
+changed on every run: the first tests check that for each source type.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from specivo.models.entity_link import EntityLink
+from specivo.models.issue import Issue
+from specivo.models.link_source_digest import LinkSourceDigest
+from specivo.services import link_graph_admin_service as admin
+from specivo.services import maintenance_jobs
+from specivo.services.entity_link_digest import sources_to_rebuild
+from specivo.services.entity_link_service import EntityLinkService
+from specivo.services.wiki_service import WikiService
+from tests.integration.link_graph_helpers import World, build_world, comment, issue, page, rebuild
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+
+
+@pytest.fixture
+async def world(db_session: AsyncSession) -> World:
+    return await build_world(db_session, "LRR")
+
+
+def _factory(db: AsyncSession) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint")
+
+
+async def _content(db: AsyncSession, world: World):
+    """Five sources; ``guide`` and ``second`` hold an unresolved link, the other three do not."""
+    guide = await page(db, world, world.home, "Guide", "See [[Setup]] and [[Missing Page]].")
+    setup = await page(db, world, world.home, "Setup", "Plain text.")
+    first = await issue(db, world, world.home, "First", "Read [[Guide]]")
+    second = await issue(db, world, world.home, "Second", f"After {first.display_key} and {world.home.key}-999")
+    note = await comment(db, world, first, f"Ping {second.display_key}")
+    return guide, setup, first, second, note
+
+
+@pytest.fixture
+def rebuilt(monkeypatch) -> list[tuple[str, int]]:
+    """Every source a rebuild touches, in order."""
+    seen: list[tuple[str, int]] = []
+    original = EntityLinkService.rebuild_source
+
+    async def spy(self, session, source_type, source_id):
+        seen.append((source_type, source_id))
+        return await original(self, session, source_type, source_id)
+
+    monkeypatch.setattr(EntityLinkService, "rebuild_source", spy)
+    return seen
+
+
+async def _job(db: AsyncSession, project_id: int) -> dict:
+    row = await maintenance_jobs.describe(db, maintenance_jobs.JOB_LINK_REBUILD, f"project:{project_id}")
+    assert row is not None
+    return row
+
+
+class TestDigests:
+    async def test_a_rebuilt_source_is_unchanged_until_its_text_changes(self, db_session, world):
+        guide, setup, first, second, note = await _content(db_session, world)
+        await rebuild(db_session, guide, setup, first, second, note)
+
+        assert await sources_to_rebuild(db_session, "issue", [first.id]) == []
+        assert await sources_to_rebuild(db_session, "journal", [note.id]) == []
+        assert await sources_to_rebuild(db_session, "wiki_page", [setup.id]) == []
+
+        await db_session.execute(update(Issue).where(Issue.id == first.id).values(description="Now [[Setup]]"))
+        await db_session.commit()
+        assert await sources_to_rebuild(db_session, "issue", [first.id]) == [first.id]
+
+    async def test_a_source_with_an_unresolved_link_is_always_rebuilt(self, db_session, world):
+        guide, setup, first, second, note = await _content(db_session, world)
+        await rebuild(db_session, guide, setup, first, second, note)
+        assert await sources_to_rebuild(db_session, "wiki_page", [guide.id, setup.id]) == [guide.id]
+        assert await sources_to_rebuild(db_session, "issue", [first.id, second.id]) == [second.id]
+
+    async def test_a_source_whose_target_changed_after_the_build_is_rebuilt(self, db_session, world):
+        guide, setup, first, second, note = await _content(db_session, world)
+        await rebuild(db_session, guide, setup, first, second, note)
+        assert await sources_to_rebuild(db_session, "journal", [note.id]) == []
+
+        # The linked issue changed (moved, renamed key) after the comment's links were built.
+        later = datetime.now(UTC) + timedelta(hours=1)
+        await db_session.execute(update(Issue).where(Issue.id == second.id).values(updated_at=later))
+        await db_session.commit()
+        assert await sources_to_rebuild(db_session, "journal", [note.id]) == [note.id]
+
+        # The linked page went to the trash: the same text no longer links to it.
+        assert await sources_to_rebuild(db_session, "issue", [first.id]) == []
+        await WikiService().delete_page(db_session, guide.id, world.admin)
+        await db_session.commit()
+        assert await sources_to_rebuild(db_session, "issue", [first.id]) == [first.id]
+
+    async def test_a_source_never_built_or_gone_is_rebuilt_and_its_digest_dropped(self, db_session, world):
+        _guide, _setup, first, _second, _note = await _content(db_session, world)
+        assert await sources_to_rebuild(db_session, "issue", [first.id, 987_654_321]) == [first.id, 987_654_321]
+
+        await rebuild(db_session, first)
+        assert await db_session.scalar(select(LinkSourceDigest.digest).where(LinkSourceDigest.source_id == first.id))
+        await EntityLinkService().rebuild_sources(db_session, [("issue", 987_654_321)])
+        stored = await db_session.scalar(
+            select(LinkSourceDigest.source_id).where(LinkSourceDigest.source_id == 987_654_321)
+        )
+        assert stored is None
+
+
+class TestSkipUnchanged:
+    async def test_a_second_rebuild_skips_what_did_not_change(self, db_session, world, rebuilt):
+        guide, setup, first, second, note = await _content(db_session, world)
+        factory = _factory(db_session)
+
+        summary = await admin.run_full_rebuild(factory, world.home.id, triggered_by="test")
+        assert (summary["sources"], summary["rebuilt"], summary["skipped"]) == (5, 5, 0)
+
+        rebuilt.clear()
+        summary = await admin.run_full_rebuild(factory, world.home.id, triggered_by="test")
+        assert (summary["sources"], summary["rebuilt"], summary["skipped"]) == (5, 2, 3)
+        assert set(rebuilt) == {("issue", second.id), ("wiki_page", guide.id)}
+        assert (summary["edges"], summary["unresolved"], summary["status"]) == (6, 2, "success")
+
+        # A text changed behind the graph's back (no queued rebuild ran): the next run picks it up.
+        await db_session.execute(update(Issue).where(Issue.id == first.id).values(description="Now [[Setup]]"))
+        await db_session.commit()
+        rebuilt.clear()
+        await admin.run_full_rebuild(factory, world.home.id, triggered_by="test")
+        assert ("issue", first.id) in rebuilt
+        target = await db_session.scalar(
+            select(EntityLink.target_wiki_page_id).where(EntityLink.source_issue_id == first.id)
+        )
+        assert target == setup.id
+        assert note.id
+
+    async def test_force_rebuilds_every_source(self, db_session, world, rebuilt):
+        await _content(db_session, world)
+        factory = _factory(db_session)
+        await admin.run_full_rebuild(factory, world.home.id)
+        rebuilt.clear()
+
+        summary = await admin.run_full_rebuild(factory, world.home.id, force=True)
+        assert (summary["rebuilt"], summary["skipped"]) == (5, 0)
+        assert len(rebuilt) == 5
+
+
+class TestResume:
+    async def test_a_failure_keeps_the_committed_batches_and_a_rerun_resumes(
+        self, db_session, world, rebuilt, monkeypatch
+    ):
+        guide, setup, first, second, note = await _content(db_session, world)
+        monkeypatch.setattr(admin, "LINK_SCAN_PAGE", 1)
+        factory = _factory(db_session)
+        reports: list[tuple[int, int]] = []
+
+        async def failing(processed: int, total: int) -> None:
+            reports.append((processed, total))
+            if len(reports) == 2:
+                raise RuntimeError("worker lost")
+
+        with pytest.raises(RuntimeError, match="worker lost"):
+            await admin.run_full_rebuild(factory, world.home.id, progress=failing)
+
+        # Sources go issues first, then comments, then pages, each by id.
+        assert rebuilt == [("issue", first.id), ("issue", second.id)]
+        assert reports == [(1, 5), (2, 5)]
+        job = await _job(db_session, world.home.id)
+        assert (job["state"], job["processed"], job["cursor"]) == (
+            "failed",
+            2,
+            {"phase": "issue", "last_id": second.id},
+        )
+        assert job["error"] == "worker lost" and job["resumable"]
+        # The two committed batches stay rebuilt.
+        assert await db_session.scalar(select(EntityLink.id).where(EntityLink.source_issue_id == first.id))
+
+        rebuilt.clear()
+        reports.clear()
+
+        async def report(processed: int, total: int) -> None:
+            reports.append((processed, total))
+
+        summary = await admin.run_full_rebuild(factory, world.home.id, progress=report)
+        assert rebuilt == [("journal", note.id), ("wiki_page", guide.id), ("wiki_page", setup.id)]
+        assert reports == [(3, 5), (4, 5), (5, 5)]
+        assert (summary["sources"], summary["rebuilt"], summary["resumed"], summary["status"]) == (
+            5,
+            5,
+            True,
+            "success",
+        )
+        job = await _job(db_session, world.home.id)
+        assert (job["state"], job["processed"], job["attempts"], job["percent"]) == ("done", 5, 2, 100.0)
+
+    async def test_restart_begins_again(self, db_session, world, rebuilt, monkeypatch):
+        await _content(db_session, world)
+        monkeypatch.setattr(admin, "LINK_SCAN_PAGE", 1)
+        factory = _factory(db_session)
+
+        async def failing(processed: int, _total: int) -> None:
+            if processed == 3:
+                raise RuntimeError("stop")
+
+        with pytest.raises(RuntimeError):
+            await admin.run_full_rebuild(factory, world.home.id, progress=failing)
+        rebuilt.clear()
+
+        summary = await admin.run_full_rebuild(factory, world.home.id, restart=True)
+        assert summary["resumed"] is False and summary["sources"] == 5
+        # Visited from the first source on: the issue and comment built before are unchanged and
+        # skipped; the issue with an unresolved link and both pages (one unresolved, one never built) are rebuilt.
+        assert (summary["skipped"], summary["rebuilt"]) == (2, 3)
+        assert (await _job(db_session, world.home.id))["attempts"] == 1
+
+    async def test_a_batch_failure_is_retried_alone(self, db_session, world, monkeypatch):
+        _guide, _setup, first, _second, _note = await _content(db_session, world)
+        original = EntityLinkService.rebuild_source
+        attempts: list[int] = []
+
+        async def flaky(self, session, source_type, source_id):
+            if (source_type, source_id) == ("issue", first.id):
+                attempts.append(1)
+                if len(attempts) == 1:
+                    raise RuntimeError("deadlock detected")
+            return await original(self, session, source_type, source_id)
+
+        monkeypatch.setattr(EntityLinkService, "rebuild_source", flaky)
+        summary = await admin.run_full_rebuild(_factory(db_session), world.home.id)
+        assert attempts == [1, 1]
+        assert (summary["failed"], summary["rebuilt"], summary["status"]) == (0, 5, "success")
+
+
+async def test_the_status_payload_carries_the_job(admin_client, db_session, world):
+    await _content(db_session, world)
+    await admin.run_full_rebuild(_factory(db_session), None, triggered_by="test")
+    resp = await admin_client.get("/api/v1/admin/links/rebuild/status/")
+    assert resp.status_code == 200, resp.text
+    job = resp.json()["job"]
+    assert (job["job"], job["scope"], job["state"], job["total_is_estimate"]) == (
+        "link_rebuild",
+        "instance",
+        "done",
+        True,
+    )
+    assert job["processed"] >= 5
