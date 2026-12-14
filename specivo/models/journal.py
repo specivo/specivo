@@ -65,6 +65,10 @@ class Journal(Base, TimestampMixin):
         Index("idx_journals_created_at_brin", "created_at", postgresql_using="brin"),
         # Composite index for project activity feed (I10 fix)
         Index("idx_journals_project_created", "project_id", "created_at"),
+        # The dashboard activity feed: the newest entries of the whole instance in
+        # order, so a feed read stops after its page instead of sorting every
+        # journal the reader can reach (migration 0145).
+        Index("ix_journals_created_at_id", text("created_at DESC"), text("id DESC")),
         # The user foreign keys without an index of their own: deleting a user
         # clears them (SET NULL). Partial, as most entries hold neither.
         Index("ix_journals_edited_by_id", "edited_by_id", postgresql_where=text("edited_by_id IS NOT NULL")),

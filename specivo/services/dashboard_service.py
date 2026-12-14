@@ -21,7 +21,8 @@ full pages apply:
   commits linked to visible issues.
 
 Every query is bounded (``LIMIT`` or an aggregate), and lookups are batched,
-so the page costs the same number of queries whatever the data volume.
+so the page costs the same number of queries whatever the data volume. The
+journal feed reads recent windows first (:data:`ACTIVITY_WINDOWS`).
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from specivo.core.config import get_settings
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
 from specivo.models.agent_work_session import ROLE_WORKED, AgentWorkSession, AgentWorkSessionIssue
@@ -57,6 +59,7 @@ from specivo.services.api_key_scope import acts_as_admin, is_global_admin
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, entry_visibility_projects, projects_granting
 from specivo.services.project_service import ProjectService
+from specivo.services.recent_windows import newest_in_windows
 from specivo.services.time_entry_service import TimeEntryService, agent_logged_clause, split_hours_columns
 
 #: Spend periods of the dashboard switch: today, the last seven days, the running month (UTC days).
@@ -72,6 +75,8 @@ AGENT_ISSUES_LIMIT = 6
 ACTIVITY_SOURCE_LIMIT = 60
 #: Events the grouped feed is built from.
 ACTIVITY_EVENTS_LIMIT = 60
+#: Windows the journal feed reads until one holds a page (``recent_windows``; None: no bound).
+ACTIVITY_WINDOWS: tuple[timedelta | None, ...] = (timedelta(days=7), timedelta(days=90), None)
 #: Groups shown.
 ACTIVITY_GROUPS_LIMIT = 8
 #: Rows per spend breakdown.
@@ -105,9 +110,13 @@ class DashboardScope:
     def is_admin(self) -> bool:
         return is_global_admin(self.user)
 
+    def issue_visible(self) -> ColumnElement[bool]:
+        """A predicate on ``Issue``: the viewer may see the issue (a reachable project and the visibility rule)."""
+        return and_(id_in(Issue.project_id, self.project_ids), _visible(self.issue_visibility))
+
     def visible_issue_ids(self) -> Any:
         """A subquery of the ids of the issues the viewer may see."""
-        return select(Issue.id).where(Issue.project_id.in_(self.project_ids), _visible(self.issue_visibility))
+        return select(Issue.id).where(self.issue_visible())
 
 
 async def load_scope(session: AsyncSession, user: User) -> DashboardScope:
@@ -182,7 +191,7 @@ async def attention_counts(session: AsyncSession, scope: DashboardScope, today: 
             .join(IssueStatus, Issue.status_id == IssueStatus.id)
             .where(
                 Issue.assigned_to_id == scope.user.id,
-                Issue.project_id.in_(scope.project_ids),
+                id_in(Issue.project_id, scope.project_ids),
                 _visible(scope.issue_visibility),
             )
         )
@@ -199,7 +208,7 @@ async def my_open_issues(
     where = (
         Issue.assigned_to_id == scope.user.id,
         IssueStatus.category.not_in(_CLOSED),
-        Issue.project_id.in_(scope.project_ids),
+        id_in(Issue.project_id, scope.project_ids),
         _visible(scope.issue_visibility),
     )
     total = (
@@ -301,7 +310,7 @@ def _agent_accounts(scope: DashboardScope) -> Any:
     member = (
         select(Member.id)
         .where(
-            Member.project_id.in_(scope.project_ids),
+            id_in(Member.project_id, scope.project_ids),
             or_(Member.user_id == User.id, Member.group_id.in_(groups)),
         )
         .exists()
@@ -317,7 +326,7 @@ def _link_visible(scope: DashboardScope, link: Any = AgentWorkSessionIssue) -> C
     if scope.is_admin:
         return true()
     return and_(
-        link.project_id.in_(scope.project_ids),
+        id_in(link.project_id, scope.project_ids),
         or_(link.issue_id.is_(None), link.issue_id.in_(scope.visible_issue_ids())),
     )
 
@@ -510,7 +519,7 @@ async def agent_issues(
     where = (
         User.is_service_account.is_(True),
         IssueStatus.category.not_in(_CLOSED),
-        Issue.project_id.in_(scope.project_ids),
+        id_in(Issue.project_id, scope.project_ids),
         _visible(scope.issue_visibility),
     )
     base = (
@@ -659,7 +668,7 @@ async def agent_hours(
     measured = await times.totals(session, usage, wall=False)
     counted = Decimal(0)
     if project_ids:
-        entries: list[Any] = [TimeEntry.spent_on.between(first, last), TimeEntry.project_id.in_(project_ids)]
+        entries: list[Any] = [TimeEntry.spent_on.between(first, last), id_in(TimeEntry.project_id, project_ids)]
         visible = await TimeEntryService().visible_entries_clause_any(session, scope.user)
         if visible is not None:
             entries.append(visible)
@@ -681,7 +690,9 @@ async def logged_hours(
     if not project_ids:
         return Decimal(0), Decimal(0)
     people, agents = split_hours_columns()
-    stmt = select(agents, people).where(TimeEntry.spent_on.between(first, last), TimeEntry.project_id.in_(project_ids))
+    stmt = select(agents, people).where(
+        TimeEntry.spent_on.between(first, last), id_in(TimeEntry.project_id, project_ids)
+    )
     visible = await TimeEntryService().visible_entries_clause_any(session, scope.user)
     if visible is not None:
         stmt = stmt.where(visible)
@@ -780,28 +791,27 @@ async def activity_groups(
         return []
     who = who if who in ACTIVITY_FILTERS else "all"
     visible_issues = scope.visible_issue_ids()
-    events = await _journal_events(session, scope, who, visible_issues, actor_id)
+    events = await _journal_events(session, scope, who, actor_id)
     events += await _time_events(session, scope, who, visible_issues, actor_id)
-    events += await _created_events(session, who, visible_issues, actor_id)
+    events += await _created_events(session, scope, who, actor_id)
     events += await _commit_events(session, who, visible_issues, actor_id)
     events.sort(key=lambda e: e.ts, reverse=True)
     events = events[:ACTIVITY_EVENTS_LIMIT]
     return await _fold(session, scope, events, groups_limit)
 
 
-async def _journal_events(
-    session: AsyncSession, scope: DashboardScope, who: str, visible_issues: Any, actor_id: int | None = None
-) -> list[ActivityEvent]:
-    """Issue changes and comments, and wiki edits."""
-    journal_stmt = (
+def _journal_feed_stmt(scope: DashboardScope, who: str, actor_id: int | None) -> Any:
+    """The newest journals the viewer may read, newest first: visible issues (joined) and readable wikis."""
+    stmt = (
         select(Journal)
         .join(User, User.id == Journal.user_id)
+        .outerjoin(Issue, Issue.id == Journal.issue_id)
         .options(selectinload(Journal.details))
         .where(
-            Journal.project_id.in_(scope.project_ids),
+            id_in(Journal.project_id, scope.project_ids),
             or_(
-                Journal.issue_id.in_(visible_issues),
-                and_(Journal.wiki_page_id.is_not(None), Journal.project_id.in_(scope.wiki_project_ids or {0})),
+                and_(Journal.issue_id.is_not(None), scope.issue_visible()),
+                and_(Journal.wiki_page_id.is_not(None), id_in(Journal.project_id, scope.wiki_project_ids)),
             ),
             *_actor_filter(who, User.is_service_account, Journal.api_key_id),
             *([Journal.user_id == actor_id] if actor_id is not None else []),
@@ -811,8 +821,20 @@ async def _journal_events(
     )
     # Private notes are shown to administrators only, as on the issue page.
     if not acts_as_admin(scope.user):
-        journal_stmt = journal_stmt.where(Journal.is_private.is_(False))
-    journals = list((await session.execute(journal_stmt)).scalars().all())
+        stmt = stmt.where(Journal.is_private.is_(False))
+    return stmt
+
+
+async def _newest_journals(session: AsyncSession, stmt: Any) -> list[Journal]:
+    """*stmt*'s rows, read window by window (:data:`ACTIVITY_WINDOWS`) until one holds a full page."""
+    return await newest_in_windows(session, stmt, Journal.created_at, ACTIVITY_SOURCE_LIMIT, ACTIVITY_WINDOWS)
+
+
+async def _journal_events(
+    session: AsyncSession, scope: DashboardScope, who: str, actor_id: int | None = None
+) -> list[ActivityEvent]:
+    """Issue changes and comments, and wiki edits."""
+    journals = await _newest_journals(session, _journal_feed_stmt(scope, who, actor_id))
     finished = {
         str(sid): name
         for sid, name in (
@@ -859,7 +881,7 @@ async def _time_events(
         .join(User, User.id == TimeEntry.user_id)
         .options(selectinload(TimeEntry.activity))
         .where(
-            TimeEntry.project_id.in_(scope.project_ids),
+            id_in(TimeEntry.project_id, scope.project_ids),
             TimeEntry.issue_id.in_(visible_issues),
             *_time_actor_filter(who),
             *([TimeEntry.user_id == actor_id] if actor_id is not None else []),
@@ -886,14 +908,14 @@ async def _time_events(
 
 
 async def _created_events(
-    session: AsyncSession, who: str, visible_issues: Any, actor_id: int | None = None
+    session: AsyncSession, scope: DashboardScope, who: str, actor_id: int | None = None
 ) -> list[ActivityEvent]:
     """Issues created."""
     created_stmt = (
         select(Issue.id, Issue.author_id, Issue.created_at)
         .join(User, User.id == Issue.author_id)
         .where(
-            Issue.id.in_(visible_issues),
+            scope.issue_visible(),
             *_actor_filter(who, User.is_service_account, None),
             *([Issue.author_id == actor_id] if actor_id is not None else []),
         )
