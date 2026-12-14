@@ -81,7 +81,7 @@ size of full precision, with no noticeable effect on ranking). Each embedding mo
 partition of the embeddings table and its own **HNSW index**, so semantic and hybrid search find the
 nearest chunks without comparing the query with every stored embedding. A model of any size up to
 4,000 numbers is indexed, and two models never share an index. Deleting a model drops its
-partition, and with it all of its vectors, at once.
+partition, and with it all of its vectors, at once (see [Changing the model](#changing-the-model)).
 
 Each embedding also carries its project, so search reads candidates only from the projects the
 reader can read something in:
@@ -99,13 +99,34 @@ as it is now, so an item that just moved to another project never shows up in it
 too few of the candidates are visible, search reads a wider set from the index, up to 10,000
 chunks. If that is still not enough, which happens when a filter, a scope or a tag keeps few of the
 candidates (a status filter, comments only, someone who sees only their own issues), search compares
-the query once with every chunk of the reader's projects (of every project, for an administrator's
-search), so the pages and the total agree.
+the query once with every chunk of the reader's projects, so the pages and the total agree. It does
+that only while those projects hold at most 200,000 embedded chunks (for an administrator's search
+of every project: the whole model). Past that, the comparison would cost more the more content the
+instance has, so search returns what the widest index read found instead.
 
-Every semantic search statement runs under the same time limit as keyword search. When that last
-exact comparison runs out of time, search returns the matches the index rounds found and reports
-their number as a lower bound: `total_is_lower_bound` is true in the REST response, and the MCP
-`search` tool shows the total with a `+`.
+#### The total of a semantic search
+
+Search never counts the matches by comparing the query with every embedding of a large instance.
+The total comes from the same reads as the results:
+
+- When search compared the query with every chunk of the reader's projects (few chunks, or the
+  last comparison above), the total is exact.
+- When it read the index, the total is the number of visible matches among the chunks it read. It
+  is exact when that read reached every chunk that could match: the last chunks read were already
+  below the [minimum similarity](#minimum-similarity), or the index holds fewer chunks than were
+  asked for. Otherwise there may be more matches further away. If the first page filled up from a
+  narrower read, search reads the widest set (10,000 chunks) once more to count, so the total is
+  either exact or as large as that set allows.
+- When there may be more, the total is a **lower bound**: `total_is_lower_bound` is true in the REST
+  response, and the search page and the MCP `search` tool show it as, for example, `120+`. Paging
+  goes on as long as there are results.
+
+The total is also a lower bound when the last exact comparison or the count runs out of time: every
+semantic search statement runs under the same time limit as keyword search.
+
+Hybrid search counts the results of its fused lists, each of up to 100 keyword and 100 semantic
+hits. Its total is a lower bound when either list was full, or when its semantic side stopped short
+as described above.
 
 A filtered index scan visits more index entries than an unfiltered one before it has its candidates:
 up to 640,000 for a reader whose projects are a small share of a large instance. pgvector also ends a
@@ -123,6 +144,28 @@ has it. On an older pgvector, search compares every embedding and logs a warning
 
 Index lookups are approximate: on a large instance a close match can rank a place or two
 differently than an exact comparison would. Raising `SEARCH_HNSW_EF_SEARCH` narrows that.
+
+#### Building the index
+
+A model's index is built once over the vectors already stored: when the first backfill of a model
+creates its storage, or when a lost index is rebuilt. Two settings govern that build:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `VECTOR_INDEX_BUILD_MEMORY` | `256MB` | Memory of the build (`maintenance_work_mem`, for example `1GB`, at least `64MB`). An index whose graph fits builds several times faster; one million 384-number vectors take about 1.2 GB |
+| `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` | `0` | Extra processes the build may use (`max_parallel_maintenance_workers`, up to `64`, still limited by the server's `max_parallel_workers`). `0` builds in one process |
+
+A parallel build keeps its graph in shared memory of about the build memory, in the database
+container's `/dev/shm`. Docker gives a container 64 MB there by default, which is why the defaults
+build without workers. The bundled `db` service sets `shm_size` from `DB_SHM_SIZE` (default `1g`);
+before you turn workers on, make it larger than `VECTOR_INDEX_BUILD_MEMORY`, and make sure the
+database container has that memory to spare. The settings are read by the `api` container (the seed)
+and by the workers (the backfill). With your own database, size `/dev/shm` on that server.
+
+Searches read the planner statistics of the embeddings table as a whole. PostgreSQL's autovacuum
+keeps the statistics of each model's partition but never of the table they belong to, so a worker
+task analyzes it once a day (`analyze-vector-tables`, at 04:00 UTC), the seed does it at start when
+it was never done, and the backfill after each run.
 
 ### Minimum similarity
 
@@ -403,8 +446,15 @@ supported either. There is no setting for it and no screen for it.
   `409`): clear its flag first (`UPDATE embedding_models SET is_default = false WHERE id = <id>;` in
   `psql`), delete the row through the API, and restart the `api` container so the seed makes the local
   model the default again, then run the backfill.
-- Deleting a model through the API drops its vectors at once, with its own partition and index; the
-  vectors of the other models are not touched.
+- Deleting a model through the API (`DELETE /api/v1/admin/embedding-models/{id}/`) retires it in the
+  background and answers `202`. A worker task detaches the model's partitions without locking the
+  embeddings table, so searches and indexing carry on, then drops them with their vectors and index
+  and deletes the model. Follow it at `GET /api/v1/admin/embedding-models/{id}/retire/status/`
+  (`job.state` is `done` once the model is gone); the model list marks the model `retiring` until
+  then, and a backfill of it is refused. When the tables are busy the task tries again later, with
+  growing pauses; a detach that was interrupted is finished by the next try. If it still fails
+  (`job.state` is `failed`), send the `DELETE` again. A model that is being backfilled cannot be
+  deleted until the backfill ends (`409`). The vectors of the other models are not touched.
 - Vectors from different models cannot be compared. Each model has its own
   [vector index](#vector-index), whatever its size; moving to another model means embedding all
   content again with it, and this page will describe it if that becomes supported.

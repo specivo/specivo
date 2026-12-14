@@ -315,6 +315,27 @@ embeddings, in one statement. Each updated embedding is inserted into the HNSW i
 many items at once (a bulk move of thousands of issues) costs about as much index work as embedding
 them did.
 
+### Semantic totals, model deletion and vector index builds
+
+- **Totals.** A semantic or hybrid search no longer compares the query with every embedding to count
+  its matches. The total comes from the index reads that found the results, so on a large instance
+  it can be a lower bound, shown as `120+` (see
+  [The total of a semantic search](semantic-search.md#the-total-of-a-semantic-search)).
+- **Deleting a model** (`DELETE /api/v1/admin/embedding-models/{id}/`) now answers `202` and retires
+  the model in a worker task, without locking the embeddings table; follow it at
+  `.../embedding-models/{id}/retire/status/`. Scripts that expected `204` need the new status code.
+- **New settings**: `VECTOR_INDEX_BUILD_MEMORY` (default `256MB`) and
+  `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` (default `0`) for a model's index build, the same values as
+  before. See [Building the index](semantic-search.md#building-the-index).
+- **Compose change**: the `db` service gets `shm_size: ${DB_SHM_SIZE:-1g}`, so parallel index builds
+  have shared memory. It takes effect when the `db` container is recreated (`docker compose up -d`
+  does it after you pull the new `docker-compose.yml`).
+- A daily worker task (`analyze-vector-tables`, 04:00 UTC) keeps the planner statistics of the
+  embeddings tables; the first start analyzes them once if they have none.
+
+On an existing instance, after the upgrade: `docker compose up -d db` (recreates the database with the
+new shared memory; a short pause of every service).
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again
