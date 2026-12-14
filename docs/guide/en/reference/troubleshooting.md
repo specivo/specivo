@@ -41,7 +41,10 @@ fixes are in
 If searching for an issue key like `ACME-42` finds the issue itself but not older issues or wiki pages
 that mention it, the search index predates key matching. An administrator can rebuild it with
 **Reindex now** under **Administration → Settings**, or `make reindex-fts` from the command line. The
-reindex runs in the background in small batches. Content you edit is updated as you save it.
+reindex runs in the background in small batches, each committed on its own; if it stops, starting it
+again resumes where it stopped (see
+[Long-running maintenance jobs](../install/configuration.md#maintenance-jobs)). Content you edit is
+updated as you save it.
 
 ## An AI agent gets a permission error
 

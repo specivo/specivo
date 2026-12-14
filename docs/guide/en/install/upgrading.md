@@ -247,6 +247,20 @@ the background task that updates the links of an edited issue, comment or wiki p
 then. Plan for about a minute per ten million links. You don't need to run anything: the
 migration runs when the `api` container starts.
 
+### Maintenance jobs resume, and the link rebuild skips unchanged texts
+
+Migration `0144` adds two empty tables: `maintenance_jobs`, where the search index rebuild, the link
+graph rebuild and the embedding backfill record their progress, and `link_source_digests`, where the
+link graph rebuild remembers what each text looked like when its links were built. The migration
+takes moments and needs nothing from you.
+
+These jobs now commit in small batches and resume where they stopped when started again; see
+[Long-running maintenance jobs](configuration.md#maintenance-jobs). The first full link graph
+rebuild after the upgrade still reads and rebuilds every text, because no digests exist yet; the
+ones after it skip the texts that did not change. Scripts that start a job through the REST API
+keep working; the new `restart` (and, for the link rebuild, `force`) parameters are optional. The
+embedding backfill endpoint now answers `409` while a backfill of the same model runs.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again

@@ -306,8 +306,13 @@ An administrator can also start a backfill for one registered model in the backg
 embeds the chunks that have none for that model; add `?reembed=true` to recompute every embedding,
 for example after replacing the model files. It does not rebuild chunk text (that is kept current
 as content is saved, and the command above rebuilds it). It answers `409` when the model cannot run
-here, for example because its files are missing. It needs an administrator account; there is no
-button for it in the web UI.
+here, for example because its files are missing, and when a backfill of that model is already
+running. It needs an administrator account; there is no button for it in the web UI.
+
+The background backfill commits every 256 chunks. If it stops part-way, starting it again resumes
+after the last committed batch; `?restart=true` starts from the first chunk. Follow it at
+`GET /api/v1/admin/embedding-models/{id}/backfill/status/`: see
+[Long-running maintenance jobs](configuration.md#maintenance-jobs).
 
 ## Check that it works
 
@@ -414,7 +419,7 @@ example because a proxy altered it; it was discarded and nothing was replaced. A
 leaves no partial file, and running the command again skips the files that are already complete.
 
 **Indexing is slow.**
-Embedding is one chunk at a time on the CPU. Raise `EMBEDDING_ONNX_THREADS` while you backfill, and
+Embedding runs on the CPU, 32 chunks per model call. Raise `EMBEDDING_ONNX_THREADS` while you backfill, and
 give the `api` and `celery-embeddings` containers more cores, or raise
 `EMBEDDING_WORKER_CONCURRENCY` if you have memory for another copy of the model. Saving is not slowed down: content is
 embedded by the worker after it is saved, so a burst of changes only means semantic search catches up
