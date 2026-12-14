@@ -1,6 +1,6 @@
-"""The cap of the neighbour reads (``entity_link_neighbours``): what the reader may see, as SQL, and the limit.
+"""The cap of the neighbour reads (``entity_link_frontier``): what the reader may see, as SQL, and the limit.
 
-:class:`NeighbourCap` gives each edge-family query of one node:
+:class:`NeighbourCap` gives each edge-family read, for each node of the frontier:
 
 - the reader's checks as SQL, applied before the limit, mirroring
   ``_Reader.filter`` (the issue visibility predicate, live pages of readable
@@ -9,7 +9,7 @@
   where the reader may open their container). A row the reader cannot see
   never takes a place under the cap and never marks the read truncated;
 - the read's time window;
-- the limit, counted in distinct neighbours (:meth:`NeighbourCap.ranked`):
+- the limit, counted in distinct neighbours (``entity_link_frontier_ranks``):
   the first ``limit`` far ends in order of their first edge, each with at
   most ``ENTITY_LINKS_EDGES_PER_NEIGHBOUR`` edges, found among a bounded
   batch of the family's first rows. ``hit`` records that more neighbours,
@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, exists, false, func, or_, select, true
+from sqlalchemy import String, and_, cast, exists, false, or_, select, true
 from sqlalchemy.orm import aliased
 
 from specivo.core.constants import ENTITY_LINKS_EDGES_PER_NEIGHBOUR
@@ -36,7 +36,6 @@ from specivo.models.wiki import Wiki, WikiPage
 from specivo.services.api_key_scope import acts_as_admin, is_global_admin, scope_clause
 
 if TYPE_CHECKING:
-    from sqlalchemy import Select, Subquery
     from sqlalchemy.sql.elements import ColumnElement
 
     from specivo.services.entity_link_decisions import DecisionEdges
@@ -82,35 +81,6 @@ class NeighbourCap:
     def batch(self) -> int:
         """The rows a ranked read looks at first: room for every kept neighbour with all its edges."""
         return self.fetch * (self.per_neighbour + 1)
-
-    def ranked(self, stmt: Select[Any], row_id: Any, neighbour: Any, *, whole: bool = False) -> Subquery:
-        """*stmt*'s rows ranked by neighbour: ``rid``, ``rn`` (edge within its neighbour), ``dr`` (neighbour), ``n``.
-
-        Neighbours come in order of their first row. Only the first
-        :attr:`batch` rows by id are ranked (``n`` is how many there were),
-        unless *whole*: the neighbours seen in those rows are exactly the
-        first ones of the family, so a hub of tens of thousands of edges
-        reads a bounded set. :meth:`needs_whole` says when the batch was too
-        small to tell; :meth:`keep_ranked` reads the ranks back.
-        """
-        base = stmt.with_only_columns(row_id.label("rid"), neighbour.label("nkey"), maintain_column_froms=True)
-        if not whole:
-            base = base.order_by(row_id).limit(self.batch)
-        rows = base.subquery()
-        inner = select(
-            rows.c.rid,
-            func.row_number().over(partition_by=rows.c.nkey, order_by=rows.c.rid).label("rn"),
-            func.min(rows.c.rid).over(partition_by=rows.c.nkey).label("first"),
-            func.count().over().label("n"),
-        ).subquery()
-        ranks = select(
-            inner.c.rid, inner.c.rn, inner.c.n, func.dense_rank().over(order_by=inner.c.first).label("dr")
-        ).subquery()
-        return (
-            select(ranks.c.rid, ranks.c.rn, ranks.c.dr, ranks.c.n)
-            .where(ranks.c.rn <= self.per_neighbour + 1, ranks.c.dr <= self.fetch)
-            .subquery()
-        )
 
     def needs_whole(self, ranks: Sequence[tuple[int, int, int]]) -> bool:
         """The batch (``(rn, dr, n)`` per row) was full yet held too few neighbours: rank the whole family.
@@ -231,12 +201,13 @@ class NeighbourCap:
         """A child page's edge is dated by its creation (``entity_link_time``): the whole window applies."""
         return self.window.clause(WikiPage.created_at)
 
-    def child_issue_window(self, parent_id: int) -> ColumnElement[bool]:
+    def child_issue_window(self, parent_id: Any) -> ColumnElement[bool]:
         """A child issue's edge is dated by its newest change of parent, else its creation; never before creation.
 
         So ``until`` and ``as_of`` bound the creation, and ``since`` keeps a child
-        created since, or one moved under *parent_id* since (``EdgeClock`` then
-        dates it exactly). Never stricter than the clock, which checks again.
+        created since, or one moved under *parent_id* (an id, or the node column
+        of a per-node read) since (``EdgeClock`` then dates it exactly). Never
+        stricter than the clock, which checks again.
         """
         from specivo.models.journal import JournalDetail
 
@@ -254,8 +225,9 @@ class NeighbourCap:
                     Journal.is_private.is_(False),
                     JournalDetail.property == "attr",
                     JournalDetail.prop_key == "parent_id",
-                    JournalDetail.new_value == str(parent_id),
+                    JournalDetail.new_value == cast(parent_id, String),
                 )
+                .correlate_except(JournalDetail, Journal)
             )
             parts.append(or_(Issue.created_at >= window.since, moved))
         return and_(true(), *parts)

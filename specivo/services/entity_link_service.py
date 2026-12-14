@@ -32,7 +32,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, false, func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import (
@@ -62,17 +62,14 @@ from specivo.models.entity_link import (
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.project import Project
-from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
 from specivo.services import entity_link_digest as link_digest
 from specivo.services.api_key_scope import admin_reaches, is_global_admin
 from specivo.services.entity_link_decisions import DECISION_KINDS, DecisionEdges, frontier_decision_edges
+from specivo.services.entity_link_frontier import frontier_edges
 from specivo.services.entity_link_kinds import (
     KIND_ATTACHMENT,
-    KIND_CHILD,
-    KIND_PARENT,
-    KIND_RELATION,
     KIND_SIMILAR,
     STORED_LINK_KINDS,
     STRUCTURED_KINDS,
@@ -91,14 +88,6 @@ from specivo.services.entity_link_model import (
     _RawEdge,
 )
 from specivo.services.entity_link_neighbour_cap import NeighbourCap
-from specivo.services.entity_link_neighbours import (
-    attachment_edges,
-    hierarchy_edges,
-    issue_edges_out,
-    structured_edges_in,
-    text_edges_in,
-    text_edges_out,
-)
 from specivo.services.entity_link_nodes import (
     HUB_KINDS,
     HUB_KINDS_OF,
@@ -106,19 +95,17 @@ from specivo.services.entity_link_nodes import (
     HubReader,
     attachment_counts,
     is_hub_ref,
-    item_hub_edges,
     member_kinds,
     resolve_hub_root,
 )
 from specivo.services.entity_link_people import frontier_people_edges
+from specivo.services.entity_link_project_seeds import project_seeds
 from specivo.services.entity_link_store import TextLinkRow as _Row
 from specivo.services.entity_link_store import delete_text_links, link_rows, resolve_issue_keys, store_text_links
 from specivo.services.entity_link_types import (
-    DECISION,
     EXPANDING_TYPES,
     ISSUE,
     ITEM_TYPES,
-    MEETING,
     WIKI_PAGE,
     issue_ref,
     issue_url,
@@ -666,9 +653,7 @@ class EntityLinkService:
         cap = NeighbourCap(limit + 1, reader.decisions)
         frontier: list[NodeKey] = [root]
         for hop in range(depth):
-            raw: list[_RawEdge] = []
-            for node in frontier:
-                raw.extend(await self._raw_edges(session, node, direction, wanted, cap=cap, model_id=model_id))
+            raw = await frontier_edges(session, frontier, direction, wanted, cap, model_id)
             raw.extend(await reader.batched_edges(frontier, direction, wanted, limit + 1))
             if not suggestions:
                 raw = [e for e in raw if not e.suggested or e.kind == KIND_SIMILAR]
@@ -720,7 +705,7 @@ class EntityLinkService:
         clock = _clock(session, window, reader)
         wanted = _kinds_in(wanted, window)
         reader.hubs.kinds = wanted
-        seeds = await self._project_seeds(
+        seeds = await project_seeds(
             session, reader, project_id, wanted, min(limit, ENTITY_LINKS_MAX_EXPANDED), window or TimeWindow()
         )
 
@@ -731,9 +716,7 @@ class EntityLinkService:
         walk.order.extend(seeds)
         model_id = await _similar_model(session, wanted)
         cap = NeighbourCap(limit + 1, reader.decisions)
-        raw: list[_RawEdge] = []
-        for seed in seeds:
-            raw.extend(await self._raw_edges(session, seed, "out", wanted, cap=cap, model_id=model_id))
+        raw = await frontier_edges(session, seeds, "out", wanted, cap, model_id)
         raw.extend(await reader.batched_edges(seeds, "out", wanted, limit + 1))
         walk.take(await _in_window(clock, await reader.filter(raw)), 1, frozenset())
         # A read (a seed's edge family, people, decisions) that stopped at its cap: some seeds lost edges.
@@ -743,154 +726,6 @@ class EntityLinkService:
         await reader.describe(walk.graph, no_root, [node for node in walk.order if node in linked])
         await _finish(clock, walk.graph)
         return walk.graph
-
-    async def _project_seeds(
-        self,
-        session: AsyncSession,
-        reader: _Reader,
-        project_id: int,
-        wanted: frozenset[str],
-        count: int,
-        window: TimeWindow,
-    ) -> list[NodeKey]:
-        """The *count* most linked issues and live wiki pages of the project that the reader may see.
-
-        Only links between two items of the project that the reader may see
-        are counted, so what the reader may not see (a private issue, another
-        project, a comment) never decides which items are picked. The seeds
-        come back sorted by type and id, not by their score. With a *window*,
-        only text links and relations made inside it count, and only items
-        that existed at its ``as_of``.
-        """
-        from specivo.services.issue_module_clause import module_visible_issues_clause
-
-        visible = await module_visible_issues_clause(session, reader.user)
-        issue_query = select(Issue.id).where(Issue.project_id == project_id, window.created_clause(Issue.created_at))
-        if visible is not None:
-            issue_query = issue_query.where(visible)
-        issue_ids = issue_query.scalar_subquery()
-        page_query = (
-            select(WikiPage.id)
-            .join(Wiki, Wiki.id == WikiPage.wiki_id)
-            .where(
-                Wiki.project_id == project_id,
-                WikiPage.deleted_at.is_(None),
-                window.created_clause(WikiPage.created_at),
-            )
-        )
-        if not await reader.hubs.wiki_readable(project_id):
-            page_query = page_query.where(false())
-        page_ids = page_query.scalar_subquery()
-
-        issue_parts: list[Any] = []
-        page_parts: list[Any] = []
-        text_kinds = wanted & STORED_LINK_KINDS
-        if text_kinds:
-            # A text link counts for both of its ends when both are visible items of the project.
-            both_ends = and_(
-                EntityLink.kind.in_(text_kinds),
-                window.clause(EntityLink.created_at),
-                or_(EntityLink.source_issue_id.in_(issue_ids), EntityLink.source_wiki_page_id.in_(page_ids)),
-                or_(EntityLink.target_issue_id.in_(issue_ids), EntityLink.target_wiki_page_id.in_(page_ids)),
-            )
-            for column, parts in (
-                (EntityLink.source_issue_id, issue_parts),
-                (EntityLink.target_issue_id, issue_parts),
-                (EntityLink.source_wiki_page_id, page_parts),
-                (EntityLink.target_wiki_page_id, page_parts),
-            ):
-                parts.append(select(column.label("id")).where(both_ends, column.is_not(None)))
-        if KIND_RELATION in wanted:
-            both_issues = and_(
-                IssueRelation.issue_from_id.in_(issue_ids),
-                IssueRelation.issue_to_id.in_(issue_ids),
-                window.clause(IssueRelation.created_at),
-            )
-            for column in (IssueRelation.issue_from_id, IssueRelation.issue_to_id):
-                issue_parts.append(select(column.label("id")).where(both_issues))  # noqa: PERF401
-        if wanted & {KIND_PARENT, KIND_CHILD}:
-            for model, ids, parts in ((Issue, issue_ids, issue_parts), (WikiPage, page_ids, page_parts)):
-                parts.append(select(model.parent_id.label("id")).where(model.id.in_(ids), model.parent_id.in_(ids)))
-                parts.append(select(model.id.label("id")).where(model.id.in_(ids), model.parent_id.in_(ids)))
-
-        ranked: list[tuple[int, NodeKey]] = []
-        for node_type, parts in ((ISSUE, issue_parts), (WIKI_PAGE, page_parts)):
-            if not parts:
-                continue
-            union = parts[0].union_all(*parts[1:]).subquery()
-            rows = await session.execute(
-                select(union.c.id, func.count().label("score"))
-                .group_by(union.c.id)
-                .order_by(func.count().desc(), union.c.id)
-                .limit(count)
-            )
-            ranked.extend((score, (node_type, item_id)) for item_id, score in rows)
-        ranked.sort(key=lambda pair: (-pair[0], pair[1][0], pair[1][1]))
-        nodes = [node for _score, node in ranked][:count]
-
-        if len(nodes) < count and wanted - STORED_LINK_KINDS - {KIND_RELATION, KIND_PARENT, KIND_CHILD, KIND_SIMILAR}:
-            room = count - len(nodes)
-            taken = set(nodes)
-            recent_issues = await session.execute(
-                select(Issue.id)
-                .where(Issue.id.in_(issue_ids))
-                .order_by(Issue.updated_at.desc(), Issue.id.desc())
-                .limit(room)
-            )
-            recent_pages = await session.execute(
-                select(WikiPage.id).where(WikiPage.id.in_(page_ids)).order_by(WikiPage.id.desc()).limit(room)
-            )
-            recent: list[NodeKey] = [(ISSUE, i) for i in recent_issues.scalars()]
-            recent += [(WIKI_PAGE, p) for p in recent_pages.scalars()]
-            for node in recent:
-                if len(nodes) >= count:
-                    break
-                if node not in taken:
-                    nodes.append(node)
-                    taken.add(node)
-
-        # The reader's own checks still decide (the same ones as every edge's ends).
-        await reader.load(nodes)
-        return sorted(node for node in nodes if reader.visible(node))
-
-    async def _raw_edges(
-        self,
-        session: AsyncSession,
-        node: NodeKey,
-        direction: str,
-        kinds: frozenset[str],
-        *,
-        cap: NeighbourCap | None = None,
-        model_id: int | None = None,
-    ) -> list[_RawEdge]:
-        """The edges of one node, each family read up to *cap* (``entity_link_neighbours``); hubs need *cap*."""
-        if node[0] in HUB_TYPES:
-            # A hub's members point at it; the reader's hubs list only those the reader may see.
-            if direction == "out" or cap is None:
-                return []
-            return await cap.items.hubs.member_edges(node, kinds, cap.limit)
-        if node[0] in (DECISION, MEETING):
-            # Their edges are all read in batches (``entity_link_decisions``, ``entity_link_meetings``).
-            return []
-        edges: list[_RawEdge] = []
-        if KIND_SIMILAR in kinds and model_id is not None:
-            # A suggestion has no direction: it is read from either end, whatever *direction*.
-            edges.extend(await _similar_edges(session, node, model_id))
-        text_kinds = kinds & STORED_LINK_KINDS
-        if text_kinds and direction in ("out", "both"):
-            edges.extend(await text_edges_out(session, node, text_kinds, cap))
-        if text_kinds and direction in ("in", "both"):
-            edges.extend(await text_edges_in(session, node, text_kinds, cap))
-        if direction == "in":
-            edges.extend(await structured_edges_in(session, node, kinds, cap))
-            return edges
-        if node[0] == ISSUE:
-            edges.extend(await issue_edges_out(session, node, kinds, cap))
-        elif node[0] == WIKI_PAGE:
-            edges.extend(await hierarchy_edges(session, WikiPage, node, kinds, cap))
-            edges.extend(await attachment_edges(session, "WikiPage", node, kinds, cap))
-            edges.extend(await item_hub_edges(session, node, kinds))
-        return edges
 
     # -- wiki graph (GET /projects/{key}/wiki/graph/) -------------------------
 
@@ -1131,25 +966,6 @@ def _first_sighting(seen: set[tuple[Any, ...]], edge: _RawEdge) -> bool:
         return False
     seen.add(edge.identity)
     return True
-
-
-async def _similar_edges(session: AsyncSession, node: NodeKey, model_id: int) -> list[_RawEdge]:
-    """The open suggested links of an issue or page, labelled with their score; the reader filters them."""
-    if node[0] not in (ISSUE, WIKI_PAGE):
-        return []
-    from specivo.services.link_suggestion_service import pending_suggestions
-
-    return [
-        _RawEdge(
-            node,
-            suggestion.other,
-            KIND_SIMILAR,
-            label=f"{suggestion.score:.3f}",
-            identity=(KIND_SIMILAR, suggestion.id),
-            suggested=True,
-        )
-        for suggestion in await pending_suggestions(session, (node[0], int(node[1])), model_id)
-    ]
 
 
 class _Reader:

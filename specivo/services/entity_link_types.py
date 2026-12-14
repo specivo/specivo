@@ -59,7 +59,7 @@ Adding a type
 Write one ``ItemType`` subclass with its ``name``, ``parse_ref``, ``resolve``
 (if it can be a root), ``load_visible`` and ``describe``, and add an instance
 to :data:`ITEM_TYPES`. The edges that reach the new type are written by the
-edge readers (``entity_link_service._raw_edges`` and the batched path readers
+edge readers (``entity_link_frontier.frontier_edges`` and the batched path readers
 of ``entity_link_query``), which are separate on purpose.
 """
 
