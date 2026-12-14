@@ -476,6 +476,79 @@ docker compose exec -e NEW_DATABASE_URL="$NEW_DATABASE_URL" api \
 
 Without `--database-url` it checks `DATABASE_URL`.
 
+## Long-running maintenance jobs {#maintenance-jobs}
+
+Three jobs go through a whole table, or a project's share of it:
+
+- the **search index rebuild** (**Reindex now** under **Administration → Settings** or in a
+  project's search settings, `make reindex-fts`);
+- the **link graph rebuild** (**Rebuild link graph** on the project or instance settings,
+  `make rebuild-links`, and the hourly backfill of projects never indexed);
+- the **embedding backfill of a model** (`POST /api/v1/admin/embedding-models/{id}/backfill/`).
+
+Each works in small batches in id order and commits every batch on its own: about 1,000 rows of the
+search index, 100 changed link sources, or 256 chunks to embed. No batch keeps a transaction open
+for more than a few seconds, so vacuum keeps up and the database does not pile up write-ahead log
+while a job runs on a large instance.
+
+**Resuming.** Each batch also records where the job stands. If a job stops part-way (a failure, a
+restarted worker or container, Ctrl-C on the command), starting the same job again for the same
+scope continues after the last batch it committed instead of starting over. A new run starts from the
+beginning when:
+
+- the previous run finished;
+- you ask for it: `?restart=true` on the REST call that starts the job, or `--restart` on the
+  command (`make reindex-fts ARGS=--restart`, `make rebuild-links ARGS=--restart`);
+- it was asked differently: an embedding backfill with another `reembed`, a link rebuild with
+  another `force`, or a search index rebuild after a search language changed.
+
+Only one run of a job per scope can be active at a time. Asking for a second one answers `409`, and the
+command line says another run holds the scope.
+
+**Unchanged link sources are skipped.** The link graph rebuild remembers what each issue
+description, comment and wiki page looked like when its links were last built, and skips the ones
+whose text has not changed since. A text is rebuilt anyway when:
+
+- it holds a link to something missing, or names a project key or a `[[Word:Page]]` page that did
+  not exist when it was built: the target may exist by now;
+- something it links to changed after its links were built (a page moved to the trash, renamed or
+  moved, an issue moved or renumbered), it reaches a page through a redirect left by a rename, or a
+  newer file with the name it links to was uploaded;
+- a project was created or a project key changed since it was built: a key may name another
+  project now. The first rebuild after such a change therefore rebuilds every text once.
+
+Changes up to 10 minutes before a text's last build count as after it, so a change that was still
+being saved while the rebuild read the text is never missed. A second rebuild with nothing changed
+otherwise only reads. To rebuild everything anyway, for example when links look wrong, add
+`?force=true` or `--force` (`make rebuild-links ARGS=--force`).
+
+**Progress.** The settings cards show the running count, and a job that stopped part-way shows
+*Stopped after N of about M; the next run resumes there.* Administrators can read the same
+records over the REST API:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" https://specivo.example.com/api/v1/admin/maintenance-jobs/
+```
+
+Each entry names the job (`embedding_backfill`, `fts_reindex`, `link_rebuild`) and its scope
+(`instance`, `project:<id>`, `model:<id>`), with `state` (`running`, `done` or `failed`, with the
+`error`: the error's type only, the full error is in the worker log), `processed` out of `total` (an estimate from the database statistics for an instance-wide
+run, flagged by `total_is_estimate`), `percent`, `started_at`, `last_batch_at` and `attempts`
+(1 plus one per resume). A job that still says `running` but whose `last_batch_at` is old lost its
+worker; start it again to resume. The status endpoints of each job carry the same record as `job`:
+`.../search/reindex/status/`, `.../links/rebuild/status/` and
+`/api/v1/admin/embedding-models/{id}/backfill/status/`.
+
+A project manager who is not an administrator sees a project's search index and link rebuild
+progress (`state`, `processed`, `total`, `resumable`) and source count, but not the job's `cursor`,
+`params` or `task_id`, nor how many link sources were rebuilt or skipped and the per-source errors:
+those depend on links into projects the manager may not see.
+
+A failed embedding backfill is retried once after a minute. Until then it keeps the model's run
+lock, so no other backfill of the model starts in between, and the retry resumes only if the job is
+still the one that failed. A backfill whose model produces no vectors (its files were removed) stops
+with `EmbeddingUnavailableError` rather than finishing with nothing embedded.
+
 ## Email (SMTP)
 
 Specivo can send e-mail for [notifications](../notifications/index.md) (mentions, assignments,

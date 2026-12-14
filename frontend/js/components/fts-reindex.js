@@ -1,3 +1,8 @@
+function RAW(value) { return value; }
+function FLAG(value) { return !!value; }
+function TEXT(value) { return value || ''; }
+function OBJECT(value) { return value || null; }
+
 export function ftsReindex(initial) {
         initial = initial || {};
         // User-facing strings are translated in the template and handed in via
@@ -20,7 +25,8 @@ export function ftsReindex(initial) {
             justNow: 'just now',
             minutesAgo: '%(count)s min ago',
             hoursAgo: '%(count)s h ago',
-            daysAgo: '%(count)s d ago'
+            daysAgo: '%(count)s d ago',
+            resumeHint: 'Stopped after %(done)s of about %(total)s; the next run resumes there.'
         }, initial.i18n || {});
 
         return {
@@ -41,6 +47,7 @@ export function ftsReindex(initial) {
             state: '',
             running: !!initial.running,
             progress: null,
+            job: null,
             saving: false,
             starting: false,
             message: '',
@@ -84,33 +91,25 @@ export function ftsReindex(initial) {
 
             _applyState: function (data) {
                 if (!data) return;
-                if (Object.prototype.hasOwnProperty.call(data, 'language')) {
+                var has = function (key) { return Object.prototype.hasOwnProperty.call(data, key); };
+                if (has('language')) {
                     this.selected = data.language == null ? '' : data.language;
                     this.savedLanguage = this.selected;
                 }
-                if (Object.prototype.hasOwnProperty.call(data, 'effective')) {
-                    this.effective = data.effective;
-                }
-                if (Object.prototype.hasOwnProperty.call(data, 'instance_default')) {
-                    this.instanceDefault = data.instance_default;
-                }
-                if (Object.prototype.hasOwnProperty.call(data, 'allowed')) {
-                    this.allowed = data.allowed;
-                }
-                if (Object.prototype.hasOwnProperty.call(data, 'running')) {
-                    this.running = !!data.running;
-                }
-                if (Object.prototype.hasOwnProperty.call(data, 'state')) {
-                    this.state = data.state || '';
-                }
-                if (Object.prototype.hasOwnProperty.call(data, 'progress')) {
-                    this.progress = data.progress || null;
-                }
-                if (Object.prototype.hasOwnProperty.call(data, 'last_result')) {
-                    this.lastResult = data.last_result || null;
-                }
-                if (Object.prototype.hasOwnProperty.call(data, 'reindex_needed')) {
-                    this.reindexNeeded = !!data.reindex_needed;
+                // Server key -> [component property, how the value is taken].
+                var fields = {
+                    effective: ['effective', RAW],
+                    instance_default: ['instanceDefault', RAW],
+                    allowed: ['allowed', RAW],
+                    running: ['running', FLAG],
+                    state: ['state', TEXT],
+                    progress: ['progress', OBJECT],
+                    last_result: ['lastResult', OBJECT],
+                    job: ['job', OBJECT],
+                    reindex_needed: ['reindexNeeded', FLAG]
+                };
+                for (var key in fields) {
+                    if (has(key)) this[fields[key][0]] = fields[key][1](data[key]);
                 }
             },
 
@@ -216,6 +215,15 @@ export function ftsReindex(initial) {
                         }
                     }
                 } catch (_e) { /* keep polling */ }
+            },
+
+            // A run that stopped part-way (failed, or its worker died): the next one resumes there.
+            get resumeText() {
+                var job = this.job;
+                if (this.busy || !job || !job.resumable) return '';
+                return i18n.resumeHint
+                    .replace('%(done)s', this._fmt(job.processed || 0))
+                    .replace('%(total)s', this._fmt(job.total || 0));
             },
 
             resultSummary: function () {

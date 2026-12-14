@@ -20,7 +20,7 @@ Storage:
 
 Chunks: :func:`nearest_sql` and :func:`scored_sql` build the statements search
 ranks with (search applies visibility to their rows in its own SQL);
-:func:`nearest` runs the first; :func:`upsert`, :func:`delete_for_chunks`,
+:func:`nearest` runs the first; :func:`upsert`, :func:`upsert_many`, :func:`delete_for_chunks`,
 :func:`lacks_embedding`, :func:`source_has_embedding` and
 :func:`count_embeddings` cover writing and coverage.
 
@@ -228,7 +228,18 @@ async def upsert(
     *vector* must have the model's size (the caller holds the model): the
     index's cast would refuse any other, aborting the transaction.
     """
-    stmt = pg_insert(ChunkEmbedding).values(chunk_id=chunk_id, model_id=model_id, embedding=list(vector))
+    await upsert_many(session, model_id, [(chunk_id, vector)], replace=replace)
+
+
+async def upsert_many(
+    session: AsyncSession, model_id: int, rows: Sequence[tuple[int, Sequence[float]]], *, replace: bool = False
+) -> None:
+    """Store the embeddings of several chunks in one statement; see :func:`upsert`."""
+    if not rows:
+        return
+    stmt = pg_insert(ChunkEmbedding).values(
+        [{"chunk_id": chunk_id, "model_id": model_id, "embedding": list(vector)} for chunk_id, vector in rows]
+    )
     if replace:
         stmt = stmt.on_conflict_do_update(
             index_elements=["chunk_id", "model_id"],

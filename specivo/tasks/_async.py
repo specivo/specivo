@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from typing import NoReturn
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -49,10 +50,25 @@ async def task_session():
     """
     from specivo.realtime.publisher import drain
 
-    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+    # A task's errors reach logs, Celery results and stored job rows: keep the
+    # statement parameters (row content) out of their messages.
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool, hide_parameters=True)
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:
             yield session
     finally:
         await drain()
         await engine.dispose()
+
+
+def raise_named(exc: Exception) -> NoReturn:
+    """Re-raise a failed run's error for Celery: by name only, its message can quote row content.
+
+    ``LockLostError`` (our own message) goes through as itself.
+    """
+    from specivo.core.locks import LockLostError
+    from specivo.services.search_index_service import describe_error
+
+    if isinstance(exc, LockLostError):
+        raise exc
+    raise RuntimeError(describe_error(exc)) from None

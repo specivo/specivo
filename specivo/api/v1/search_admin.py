@@ -14,7 +14,7 @@ import json
 import uuid
 
 from celery.result import AsyncResult
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -35,7 +35,7 @@ from specivo.core.redis import get_redis
 from specivo.core.security import get_current_user
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services import agent_read_guard, agent_write_guard
+from specivo.services import agent_read_guard, agent_write_guard, maintenance_jobs
 from specivo.services.permission_service import Permission
 from specivo.services.settings_service import SettingsService
 from specivo.tasks import celery_app
@@ -174,7 +174,7 @@ async def _take_run_lock(redis: Redis, project_id: int | None, task_id: str) -> 
     return "PENDING_INSTANCE"
 
 
-async def _dispatch_reindex(db: AsyncSession, project_id: int | None) -> dict:
+async def _dispatch_reindex(db: AsyncSession, project_id: int | None, restart: bool = False) -> dict:
     """Queue one reindex of the scope (see ``_take_run_lock``); 409 when refused, 503 without Redis.
 
     The run lock is taken atomically (``SET NX EX`` holding the new task id)
@@ -191,7 +191,7 @@ async def _dispatch_reindex(db: AsyncSession, project_id: int | None) -> dict:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         ) from exc
     try:
-        reindex_fts_task.apply_async(args=[project_id], task_id=task_id)
+        reindex_fts_task.apply_async(args=[project_id], kwargs={"restart": restart}, task_id=task_id)
     except Exception as exc:
         await TokenLock(redis, fts_lock_key(project_id)).release(task_id)
         await TokenLock(redis, FTS_INSTANCE_PENDING_KEY).release(task_id)
@@ -205,7 +205,7 @@ async def _dispatch_reindex(db: AsyncSession, project_id: int | None) -> dict:
     return {"task_id": task_id, "state": state}
 
 
-async def _status_payload(db: AsyncSession, project_id: int | None) -> dict:
+async def _status_payload(db: AsyncSession, project_id: int | None, user: User) -> dict:
     running, task_id = await _running(db, project_id)
     meta: dict | None = None
     state = "IDLE"
@@ -222,6 +222,12 @@ async def _status_payload(db: AsyncSession, project_id: int | None) -> dict:
         "progress": meta,
         "last_result": await _last_result(db, project_id),
         "reindex_needed": await _reindex_needed(db, project_id),
+        "job": maintenance_jobs.for_viewer(
+            await maintenance_jobs.describe(
+                db, maintenance_jobs.JOB_FTS_REINDEX, maintenance_jobs.project_scope(project_id)
+            ),
+            user,
+        ),
     }
 
 
@@ -240,7 +246,7 @@ async def get_instance_fts(
     return {
         "language": language,
         "allowed": sorted(_ALLOWED_FTS_LANGUAGES),
-        **await _status_payload(db, None),
+        **await _status_payload(db, None, current_user),
     }
 
 
@@ -257,13 +263,21 @@ async def set_instance_fts(
     return await get_instance_fts(current_user, db)
 
 
+_RESTART = Query(
+    False,
+    description="Start from the first row. By default a reindex of the scope that did not finish resumes "
+    "after its last committed batch (unless a search language changed since it began).",
+)
+
+
 @router.post("/admin/search/reindex/", status_code=status.HTTP_202_ACCEPTED)
 async def reindex_instance(
+    restart: bool = _RESTART,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> dict:
     await require_global_admin(db, current_user, "Administrator access required")
-    return await _dispatch_reindex(db, None)
+    return await _dispatch_reindex(db, None, restart)
 
 
 @router.get("/admin/search/reindex/status/")
@@ -272,7 +286,7 @@ async def reindex_instance_status(
     db: AsyncSession = DB_SESSION,
 ) -> dict:
     await require_global_admin(db, current_user, "Administrator access required")
-    return await _status_payload(db, None)
+    return await _status_payload(db, None, current_user)
 
 
 # ---------------------------------------------------------------------------
@@ -293,7 +307,7 @@ async def get_project_fts(
         "effective": project.fts_language or instance_default,
         "instance_default": instance_default,
         "allowed": sorted(_ALLOWED_FTS_LANGUAGES),
-        **await _status_payload(db, project.id),
+        **await _status_payload(db, project.id, current_user),
     }
 
 
@@ -316,11 +330,12 @@ async def set_project_fts(
 @router.post("/projects/{project_key}/search/reindex/", status_code=status.HTTP_202_ACCEPTED)
 async def reindex_project(
     project_key: str,
+    restart: bool = _RESTART,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> dict:
     project = await _require_project_write(project_key, current_user, db)
-    return await _dispatch_reindex(db, project.id)
+    return await _dispatch_reindex(db, project.id, restart)
 
 
 @router.get("/projects/{project_key}/search/reindex/status/")
@@ -330,4 +345,4 @@ async def reindex_project_status(
     db: AsyncSession = DB_SESSION,
 ) -> dict:
     project = await _require_project_manage(project_key, current_user, db)
-    return await _status_payload(db, project.id)
+    return await _status_payload(db, project.id, current_user)

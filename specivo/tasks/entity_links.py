@@ -14,7 +14,7 @@ import logging
 from specivo.core.constants import CELERY_MAX_RETRIES, CELERY_RETRY_DELAY_LINK_GRAPH
 from specivo.core.locks import beat_lock
 from specivo.tasks import celery_app
-from specivo.tasks._async import run_async
+from specivo.tasks._async import raise_named, run_async
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +80,12 @@ async def _match_glossary(session, sources: list[tuple[str, int]]) -> list[tuple
 
 @celery_app.task(bind=True)
 def rebuild_link_graph_task(
-    self, project_id: int | None = None, triggered_by: str | None = None, backfill: bool = False
+    self,
+    project_id: int | None = None,
+    triggered_by: str | None = None,
+    backfill: bool = False,
+    restart: bool = False,
+    force: bool = False,
 ):
     """Rebuild every stored link of a project (or the instance), reporting progress.
 
@@ -90,12 +95,20 @@ def rebuild_link_graph_task(
     stores as the last result, or ``{"status": "skipped"}`` when another run
     (or an import) holds the project's advisory lock, or when a backfill
     finds the project already rebuilt.
+
+    Resumes a rebuild of the scope that did not finish unless *restart*, and
+    skips sources unchanged since their links were built unless *force*
+    (``link_graph_admin_service.run_full_rebuild``).
     """
 
     async def progress(processed: int, total: int) -> None:
         self.update_state(state="PROGRESS", meta={"processed": processed, "total": total})
 
-    return run_async(_full_rebuild_async(self.request.id, project_id, triggered_by, progress, backfill=backfill))
+    return run_async(
+        _full_rebuild_async(
+            self.request.id, project_id, triggered_by, progress, backfill=backfill, restart=restart, force=force
+        )
+    )
 
 
 @celery_app.task
@@ -122,7 +135,14 @@ async def _queue_backfill_async() -> list[int]:
 
 
 async def _full_rebuild_async(
-    task_id: str | None, project_id: int | None, triggered_by: str | None, progress, *, backfill: bool = False
+    task_id: str | None,
+    project_id: int | None,
+    triggered_by: str | None,
+    progress,
+    *,
+    backfill: bool = False,
+    restart: bool = False,
+    force: bool = False,
 ) -> dict:
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
@@ -139,10 +159,12 @@ async def _full_rebuild_async(
         run_full_rebuild,
         store_last_result,
     )
+    from specivo.services.search_index_service import describe_error
 
     lock = TokenLock(await get_redis(), rebuild_lock_key(project_id))
     token = task_id or ""
-    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+    # Errors from this engine reach logs and job rows: keep row content out of their messages.
+    engine = create_async_engine(get_settings().database_url, poolclass=NullPool, hide_parameters=True)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with try_advisory_lock(engine, LINK_REBUILD_LOCK_NAMESPACE, project_id or 0) as acquired:
@@ -170,27 +192,36 @@ async def _full_rebuild_async(
                     held = True
                 if not held:
                     # Another rebuild holds this scope's run lock now: stop
-                    # rather than carry on unguarded (each source is committed
-                    # on its own, so what was rebuilt stays rebuilt).
+                    # rather than carry on unguarded (each batch is committed
+                    # with the cursor, so what was rebuilt stays rebuilt).
                     raise LockLostError(f"The run lock {lock.key} was taken over")
 
             try:
-                return await run_full_rebuild(factory, project_id, triggered_by=triggered_by, progress=report)
+                return await run_full_rebuild(
+                    factory,
+                    project_id,
+                    triggered_by=triggered_by,
+                    progress=report,
+                    restart=restart,
+                    force=force,
+                    task_id=task_id,
+                )
             except Exception as exc:
-                logger.exception("Link graph rebuild failed (project_id=%s)", project_id)
+                logger.error("Link graph rebuild failed (project_id=%s): %s", project_id, describe_error(exc))
+                logger.debug("Link graph rebuild failure", exc_info=True)
                 async with factory() as session:
                     await store_last_result(
                         session,
                         project_id,
                         {
                             "status": "failed",
-                            "error": str(exc)[:500],
+                            "error": describe_error(exc),
                             "finished_at": utcnow().isoformat(),
                             "triggered_by": triggered_by,
                         },
                     )
                     await session.commit()
-                raise
+                raise_named(exc)
             finally:
                 await lock.release(token)
     finally:

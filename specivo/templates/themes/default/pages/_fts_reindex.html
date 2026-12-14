@@ -15,7 +15,7 @@
     <template x-if="progress">
       <span>
         <span x-text="progressDone.toLocaleString()"></span>
-        <template x-if="progress.total"><span> / <span x-text="progress.total.toLocaleString()"></span></span></template>
+        <template x-if="progress.estimated_total"><span> / ~<span x-text="progress.estimated_total.toLocaleString()"></span></span></template>
         {% trans %}items indexed{% endtrans %}
       </span>
     </template>
@@ -33,6 +33,8 @@
     <span class="sp-msg-danger">{% trans %}Last reindex failed.{% endtrans %}</span>
   </template>
 </div>
+
+<div class="sp-fts-result" x-show="resumeText" x-cloak x-text="resumeText" data-testid="fts-resume-hint"></div>
 
 <div x-show="message" x-cloak class="sp-fts-result"
      :class="messageError ? 'sp-msg-danger' : 'sp-msg-success'" x-text="message"></div>

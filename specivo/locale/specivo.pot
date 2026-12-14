@@ -24236,3 +24236,8 @@ msgstr ""
 msgid "The upload is not a valid form."
 msgstr ""
 
+#: specivo/templates/themes/default/pages/_fts_i18n.html:21
+#: specivo/templates/themes/default/pages/_link_graph_card.html:36
+#, python-format
+msgid "Stopped after %(done)s of about %(total)s; the next run resumes there."
+msgstr ""

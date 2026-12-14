@@ -122,6 +122,40 @@ class LocalEmbedder:
         result: list[float] = vector.tolist()
         return result
 
+    def encode_batch(self, texts: list[str]) -> list[list[float]]:
+        """Encode several texts in one inference call; the same vectors :meth:`encode` gives one by one.
+
+        The texts are padded to the longest of them (at most 512 tokens) and
+        the mean pooling counts only real tokens, through the attention mask,
+        so padding does not move a vector. Memory grows with ``len(texts)``
+        times the longest text: callers pass bounded batches
+        (``EMBED_ENCODE_BATCH`` in ``embedding_service``).
+        """
+        import numpy as np
+
+        if not texts:
+            return []
+        self._ensure_loaded()
+        assert self._tokenizer is not None and self._session is not None  # noqa: S101 - set by _ensure_loaded
+
+        encoded = self._tokenizer.encode_batch(texts)
+        width = max(len(e.ids) for e in encoded)
+        input_ids = np.zeros((len(encoded), width), dtype=np.int64)
+        attention_mask = np.zeros((len(encoded), width), dtype=np.int64)
+        for row, item in enumerate(encoded):
+            input_ids[row, : len(item.ids)] = item.ids
+            attention_mask[row, : len(item.attention_mask)] = item.attention_mask
+        outputs = self._session.run(
+            None,
+            {"input_ids": input_ids, "attention_mask": attention_mask, "token_type_ids": np.zeros_like(input_ids)},
+        )
+        mask = attention_mask[:, :, None].astype(outputs[0].dtype)
+        pooled = (outputs[0] * mask).sum(axis=1) / np.maximum(mask.sum(axis=1), 1)
+        norms = np.linalg.norm(pooled, axis=1, keepdims=True)
+        pooled = pooled / np.where(norms > 0, norms, 1)
+        result: list[list[float]] = pooled.tolist()
+        return result
+
 
 def get_local_embedder(model_name: str = "multilingual-e5-small") -> LocalEmbedder:
     """Get or create a cached LocalEmbedder instance.

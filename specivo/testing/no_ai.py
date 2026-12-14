@@ -53,6 +53,7 @@ def install_guard(monkeypatch: pytest.MonkeyPatch) -> AiGuard:
     """Make every embedding call and every chat client construction fail (and be recorded)."""
     guard = AiGuard()
     monkeypatch.setattr(EmbeddingService, "generate_embedding", guard.refuse("EmbeddingService.generate_embedding"))
+    monkeypatch.setattr(EmbeddingService, "generate_embeddings", guard.refuse("EmbeddingService.generate_embeddings"))
     monkeypatch.setattr(
         "specivo.services.llm_client.OpenAICompatibleClient.__init__", guard.refuse("OpenAICompatibleClient")
     )

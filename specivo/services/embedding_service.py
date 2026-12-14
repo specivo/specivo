@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+from collections.abc import Awaitable, Callable
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,10 +24,41 @@ from specivo.models.attachment import MEETING_CONTAINER
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.schemas.search import SearchSourceType
 from specivo.search import vectors
+from specivo.services import maintenance_jobs as jobs
 from specivo.services.local_embedder import get_local_embedder
 from specivo.services.prefix_registry import get_effective_prefix
 
 logger = logging.getLogger(__name__)
+
+#: Texts per encoder call. ONNX memory grows with the batch times its longest text
+#: (512 tokens at most): 32 such chunks take some tens of MB of activations.
+EMBED_ENCODE_BATCH = 32
+#: Chunks per committed batch of the model backfill: a few encoder calls, so a
+#: batch's write transaction is short and a failure loses little.
+EMBED_BACKFILL_BATCH = 256
+
+#: Seconds the Redis run lock of a model backfill lives without a refresh; refreshed after every batch.
+EMBED_BACKFILL_LOCK_TTL = 300
+
+BackfillProgress = Callable[[jobs.JobRun], Awaitable[None]]
+
+
+class EmbeddingUnavailableError(RuntimeError):
+    """The model produced no vectors (its files are gone, or its provider cannot run): a backfill stops."""
+
+
+async def _still_there(session: AsyncSession, rows: list[tuple[int, list[float]]]) -> list[tuple[int, list[float]]]:
+    """The *rows* whose chunk still exists, kept from deletion until the transaction ends (``FOR KEY SHARE``)."""
+    if not rows:
+        return rows
+    stmt = select(SearchChunk.id).where(SearchChunk.id.in_([chunk_id for chunk_id, _vector in rows]))
+    present = set((await session.execute(stmt.with_for_update(key_share=True))).scalars())
+    return [row for row in rows if row[0] in present]
+
+
+def backfill_lock_key(model_id: int) -> str:
+    """Redis key of the run lock of a model's backfill: one backfill per model at a time."""
+    return f"embeddings:backfill:{model_id}"
 
 
 async def resolve_attachment_project_id(
@@ -351,78 +383,144 @@ class EmbeddingService:
             )
             if not reembed:
                 stmt = stmt.where(vectors.lacks_embedding(model.id))
-            for chunk_id, content in (await session.execute(stmt)).all():
-                if await self._store_embedding(session, model, chunk_id, content, replace=reembed):
-                    count += 1
+            rows = [(chunk_id, content) for chunk_id, content in (await session.execute(stmt)).all()]
+            count += await self._store_embeddings(session, model, rows, replace=reembed)
         return count
 
-    async def _store_embedding(
-        self, session: AsyncSession, model: EmbeddingModel, chunk_id: int, content: str, *, replace: bool
-    ) -> bool:
-        """Embed one chunk and store the vector; True when a vector was written."""
-        vector = await self.generate_embedding(content, model)
-        if vector is None:
-            return False
-        if len(vector) != model.dimensions:
-            # The model's index takes vectors of its size only; one of another size would abort the batch.
-            logger.warning(
-                "Embedding model %s returned %d numbers, not %d; chunk %d left unembedded",
-                model.name,
-                len(vector),
-                model.dimensions,
-                chunk_id,
-            )
-            return False
-        await vectors.upsert(session, model.id, chunk_id, vector, replace=replace)
-        return True
+    async def generate_embeddings(
+        self, texts: list[str], model: EmbeddingModel, *, intent: str = "passage"
+    ) -> list[list[float] | None] | None:
+        """Embed several texts, at most ``EMBED_ENCODE_BATCH`` per encoder call; one vector (or None) per text.
+
+        The local model encodes each slice in one inference call
+        (``LocalEmbedder.encode_batch``). The mock provider goes text by text
+        through :meth:`generate_embedding`, which tests replace with vectors of
+        their own. None when the model cannot run here.
+        """
+        if not texts:
+            return []
+        if model.provider == "local":
+            embedder = get_local_embedder(model.model_name)
+            if not embedder.is_available():
+                logger.warning(
+                    "Local embedding model %r is not available (missing ONNX/tokenizer files)", model.model_name
+                )
+                return None
+            prefixed = [self._apply_prefix(text, model, intent) for text in texts]
+            encoded: list[list[float] | None] = []
+            for start in range(0, len(prefixed), EMBED_ENCODE_BATCH):
+                encoded.extend(embedder.encode_batch(prefixed[start : start + EMBED_ENCODE_BATCH]))
+            return encoded
+        if model.provider == "mock":
+            return [await self.generate_embedding(text, model, intent=intent) for text in texts]
+        warn_unsupported_provider(model)
+        return None
+
+    async def _store_embeddings(
+        self,
+        session: AsyncSession,
+        model: EmbeddingModel,
+        rows: list[tuple[int, str]],
+        *,
+        replace: bool,
+        required: bool = False,
+    ) -> int:
+        """Embed the ``(chunk id, content)`` *rows* and store their vectors in one statement; how many were written.
+
+        No vectors at all write nothing, or raise ``EmbeddingUnavailableError``
+        when *required* (a backfill must not move past chunks it did not embed).
+        Chunks deleted while the encoder ran (their source was edited) are left out.
+        """
+        found = await self.generate_embeddings([content for _chunk_id, content in rows], model)
+        if not found:
+            if required:
+                raise EmbeddingUnavailableError(f"Embedding model {model.name} produced no vectors")
+            return 0
+        kept: list[tuple[int, list[float]]] = []
+        for (chunk_id, _content), vector in zip(rows, found, strict=True):
+            if vector is None:
+                continue
+            if len(vector) != model.dimensions:
+                # The model's index takes vectors of its size only; one of another size would abort the batch.
+                logger.warning(
+                    "Embedding model %s returned %d numbers, not %d; chunk %d left unembedded",
+                    model.name,
+                    len(vector),
+                    model.dimensions,
+                    chunk_id,
+                )
+                continue
+            kept.append((chunk_id, vector))
+        kept = await _still_there(session, kept)
+        await vectors.upsert_many(session, model.id, kept, replace=replace)
+        return len(kept)
 
     async def backfill_model(
-        self, session: AsyncSession, model_id: int, batch_size: int = 1000, *, reembed: bool = False
+        self,
+        session: AsyncSession,
+        model_id: int,
+        batch_size: int = EMBED_BACKFILL_BATCH,
+        *,
+        reembed: bool = False,
+        restart: bool = False,
+        task_id: str | None = None,
+        progress: BackfillProgress | None = None,
     ) -> int:
         """Embed every chunk that has no embedding for *model_id*, or all of them with *reembed*.
+
+        Walks the chunks in id order, *batch_size* at a time, and commits each
+        batch on its own together with the job's cursor (``maintenance_jobs``,
+        job ``embedding_backfill``, scope ``model:<id>``): the chunks are read
+        and that read's transaction ends, the texts are encoded with no
+        transaction open, then the vectors and the cursor are written and
+        committed. A run that stops (a failure, a dead worker) keeps every
+        committed batch, and the next run with the same *reembed* resumes after
+        the last one; *restart* starts from the first chunk instead.
+        *progress* is awaited after each batch (the task refreshes its run lock
+        there; raising stops the run, keeping what was committed).
 
         Re-embedding replaces each stored vector in place, so semantic search
         keeps working while it runs. The model's vector storage must exist
         (:func:`specivo.search.vectors.ensure_model_storage`, in a transaction of
-        its own: it holds locks that stop content writes until it commits). Processes chunks in id order and in batches
-        to keep memory flat. Does nothing when the model cannot run here.
-
-        Args:
-            session: Async DB session.
-            model_id: The model to generate embeddings for.
-            batch_size: Number of chunks to process per batch.
-            reembed: Recompute existing embeddings too.
+        its own: it holds locks that stop content writes until it commits).
+        Does nothing when the model cannot run here.
 
         Returns:
-            Number of embeddings written.
+            Number of embeddings written by this run and the runs it resumed.
         """
-        model_result = await session.execute(select(EmbeddingModel).where(EmbeddingModel.id == model_id))
-        model = model_result.scalar_one_or_none()
+        model = await self._usable_model(session, model_id)
         if model is None:
-            logger.error("Embedding model %d not found for backfill", model_id)
-            return 0
-        if not self.is_model_usable(model):
-            logger.warning(
-                "Embedding model %s cannot run here (missing model files or unsupported provider); nothing embedded",
-                model.name,
-            )
             return 0
 
-        count = 0
-        last_id = 0
-        while True:
-            stmt = select(SearchChunk.id, SearchChunk.content).where(SearchChunk.id > last_id)
-            if not reembed:
-                stmt = stmt.where(vectors.lacks_embedding(model.id))
-            batch = (await session.execute(stmt.order_by(SearchChunk.id).limit(batch_size))).all()
-            if not batch:
-                break
-            for chunk_id, content in batch:
-                if await self._store_embedding(session, model, chunk_id, content, replace=reembed):
-                    count += 1
-                last_id = chunk_id
-            await session.flush()
+        async def total() -> tuple[int | None, bool]:
+            chunks = await jobs.estimate_rows(session, "search_chunks")
+            if reembed:
+                return chunks, True
+            return max(chunks - await vectors.count_embeddings(session, model.id), 0), True
 
+        run = await jobs.start(
+            session,
+            jobs.JOB_EMBEDDING_BACKFILL,
+            jobs.model_scope(model.id),
+            params={"reembed": reembed},
+            restart=restart,
+            task_id=task_id,
+            total=total,
+        )
+        await session.commit()
+        try:
+            while await self._backfill_batch(session, model, run, batch_size, reembed=reembed):
+                if progress is not None:
+                    await progress(run)
+        except Exception as exc:
+            await session.rollback()
+            await jobs.fail(session, run, exc)
+            await session.commit()
+            raise
+        await jobs.finish(session, run)
+        await session.commit()
+
+        count = int(run.stats.get("embedded", 0))
         logger.info(
             "%s %d embeddings for model %s (id=%d)",
             "Re-embedded" if reembed else "Backfilled",
@@ -431,3 +529,41 @@ class EmbeddingService:
             model.id,
         )
         return count
+
+    async def _usable_model(self, session: AsyncSession, model_id: int) -> EmbeddingModel | None:
+        """The model to backfill, or None (logged) when it is missing or cannot run here."""
+        model = (
+            await session.execute(select(EmbeddingModel).where(EmbeddingModel.id == model_id))
+        ).scalar_one_or_none()
+        if model is None:
+            logger.error("Embedding model %d not found for backfill", model_id)
+            return None
+        if not self.is_model_usable(model):
+            logger.warning(
+                "Embedding model %s cannot run here (missing model files or unsupported provider); nothing embedded",
+                model.name,
+            )
+            return None
+        return model
+
+    async def _backfill_batch(
+        self, session: AsyncSession, model: EmbeddingModel, run: jobs.JobRun, batch_size: int, *, reembed: bool
+    ) -> bool:
+        """Embed the next *batch_size* chunks after the run's cursor and commit them; False when none are left."""
+        last_id = int(run.cursor.get("last_id", 0))
+        stmt = select(SearchChunk.id, SearchChunk.content).where(SearchChunk.id > last_id)
+        if not reembed:
+            stmt = stmt.where(vectors.lacks_embedding(model.id))
+        rows = [
+            (chunk_id, content)
+            for chunk_id, content in await session.execute(stmt.order_by(SearchChunk.id).limit(batch_size))
+        ]
+        # End the read's transaction before the encoder runs: no snapshot is held while it works.
+        await session.commit()
+        if not rows:
+            return False
+        written = await self._store_embeddings(session, model, rows, replace=reembed, required=True)
+        stats = {**run.stats, "embedded": int(run.stats.get("embedded", 0)) + written}
+        await jobs.advance(session, run, {"last_id": rows[-1][0]}, len(rows), stats)
+        await session.commit()
+        return True

@@ -24270,3 +24270,8 @@ msgstr "上传内容不是有效的表单。"
 #~ msgid "%(start)s–%(end)s of %(total)s"
 #~ msgstr "第 %(start)s–%(end)s 条，共 %(total)s 条"
 
+#: specivo/templates/themes/default/pages/_fts_i18n.html:21
+#: specivo/templates/themes/default/pages/_link_graph_card.html:36
+#, python-format
+msgid "Stopped after %(done)s of about %(total)s; the next run resumes there."
+msgstr "已在约 %(total)s 项中的第 %(done)s 项后停止；下次运行将从此处继续。"

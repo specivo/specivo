@@ -65,6 +65,7 @@ from specivo.models.project import Project
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
+from specivo.services import entity_link_digest as link_digest
 from specivo.services.api_key_scope import admin_reaches, is_global_admin
 from specivo.services.entity_link_decisions import DECISION_KINDS, DecisionEdges, frontier_decision_edges
 from specivo.services.entity_link_kinds import (
@@ -111,7 +112,7 @@ from specivo.services.entity_link_nodes import (
 )
 from specivo.services.entity_link_people import frontier_people_edges
 from specivo.services.entity_link_store import TextLinkRow as _Row
-from specivo.services.entity_link_store import delete_text_links, resolve_issue_keys, store_text_links, wiki_link_rows
+from specivo.services.entity_link_store import delete_text_links, link_rows, resolve_issue_keys, store_text_links
 from specivo.services.entity_link_types import (
     DECISION,
     EXPANDING_TYPES,
@@ -129,6 +130,7 @@ from specivo.services.entity_link_types import (
 from specivo.services.link_provenance import fill as fill_provenance
 from specivo.services.markdown_service import FoundLink, extract_links
 from specivo.services.project_keys import resolve_project_keys
+from specivo.services.search_index_service import describe_error
 
 if TYPE_CHECKING:
     from specivo.services.entity_link_time import EdgeClock
@@ -200,13 +202,7 @@ async def _lock_source(session: AsyncSession, source_type: str, source_id: int) 
     await session.execute(select(func.pg_advisory_xact_lock(namespace, source_id)))
 
 
-def _instance_origin() -> str | None:
-    from specivo.core.config import get_settings
-
-    try:
-        return get_settings().app_url
-    except Exception:  # outside a configured environment no URL is this instance's  # noqa: BLE001
-        return None
+_instance_origin = link_digest.instance_origin
 
 
 class EntityLinkService:
@@ -250,12 +246,15 @@ class EntityLinkService:
         source = await self._load_source(session, source_type, source_id)
         if source is None:
             await delete_text_links(session, source_type, source_id)
+            await link_digest.forget(session, source_type, source_id)
             await self._resolve_self(session, source_type, source_id)
             return 0
 
-        rows = await self._resolve(session, source, extract_links(source.text, _instance_origin()))
+        rows, dropped = await self._resolve(session, source, extract_links(source.text, _instance_origin()))
         await _lock_projects(session, [source.project_id, *(r.target_project_id for r in rows)])
         await store_text_links(session, source.source_type, source.source_id, source.project_id, rows)
+        digest = link_digest.text_digest(source.project_id, source.owner, source.text)
+        await link_digest.record(session, source.source_type, source.source_id, digest, dropped=dropped)
         await session.flush()
         await self._resolve_self(session, source_type, source_id)
         return len(rows)
@@ -333,14 +332,16 @@ class EntityLinkService:
     async def rebuild_sources(
         self, session: AsyncSession, keys: Iterable[SourceKey], *, commit_each: bool = False
     ) -> list[tuple[SourceKey, str]]:
-        """Rebuild several sources; return the ones that failed with the reason.
+        """Rebuild several sources; return the ones that failed with the reason (``describe_error``).
 
         Each source is rebuilt in a savepoint, so one that fails leaves the
         others alone. With ``commit_each`` every source is also committed on
-        its own, which releases its locks at once: the queued task, the full
-        rebuild and the CLI do this, so they never hold one source's lock
-        while waiting for another's. The import pipeline cannot (its phase is
-        one transaction) and runs while no queued rebuild touches its rows.
+        its own, which releases its locks at once: the queued task does this,
+        so it never holds one source's lock while waiting for another's. A
+        full rebuild commits a small batch at a time and retries the sources
+        that failed in it one by one (``link_graph_admin_service``). The
+        import pipeline cannot (its phase is one transaction) and runs while
+        no queued rebuild touches its rows.
         """
         failures: list[tuple[SourceKey, str]] = []
         for source_type, source_id in keys:
@@ -349,11 +350,13 @@ class EntityLinkService:
             savepoint = await session.begin_nested()
             try:
                 await self.rebuild_source(session, source_type, source_id)
-            except Exception as exc:  # one bad text must not stop the others  # noqa: BLE001
+            except Exception as exc:  # one bad text must not stop the others
                 if savepoint.is_active:
                     await savepoint.rollback()
-                logger.warning("Could not rebuild links of %s %d: %s", source_type, source_id, exc)
-                failures.append(((source_type, source_id), str(exc)))
+                reason = describe_error(exc)
+                logger.warning("Could not rebuild links of %s %d: %s", source_type, source_id, reason)
+                logger.debug("Link rebuild failure of %s %d", source_type, source_id, exc_info=exc)
+                failures.append(((source_type, source_id), reason))
             else:
                 await savepoint.commit()
             if commit_each:
@@ -468,9 +471,16 @@ class EntityLinkService:
             return _Source(source_type, source_id, page.project_id, text or "", (WIKI_PAGE, source_id), "project")
         raise ValueError(f"Unknown link source type: {source_type!r}")
 
-    async def _resolve(self, session: AsyncSession, source: _Source, found: Sequence[FoundLink]) -> list[_Row]:
-        """Turn what the parse found into rows, resolving each target that exists now."""
+    async def _resolve(
+        self, session: AsyncSession, source: _Source, found: Sequence[FoundLink]
+    ) -> tuple[list[_Row], bool]:
+        """Turn what the parse found into rows, resolving each target that exists now.
+
+        Also whether a candidate stored no row (a key no project has, a missing
+        ``[[Word:Page]]`` own-wiki page): it may resolve once that exists.
+        """
         rows: dict[tuple[str, str, int | None, str], _Row] = {}
+        dropped = False
         project_ids = await self._project_ids_by_key(session, _named_keys(found))
 
         written: set[tuple[str, str, str | None, tuple[str, str] | None]] = set()
@@ -478,29 +488,10 @@ class EntityLinkService:
         try:
             for link in found:
                 _charge(written, link)
-                if link.kind == "wiki":
-                    for row in wiki_link_rows(link, source.project_id, project_ids):
-                        _merge(rows, row)
-                elif link.kind == "issue":
-                    key = link.target.rpartition("-")[0]
-                    project_id = project_ids.get(key)
-                    if project_id is None:
-                        # Not a project key (``UTF-8``, ``SHA-256``): not an issue reference.
-                        continue
-                    _merge(rows, _Row(KIND_MENTION, TARGET_ISSUE, project_id, link.target, _clip(link.label)))
-                elif link.kind == "file":
-                    _merge(
-                        rows,
-                        _Row(
-                            KIND_ATTACHMENT_LINK,
-                            TARGET_ATTACHMENT,
-                            source.project_id,
-                            link.target[:255],
-                            _clip(link.label),
-                        ),
-                    )
-                elif link.kind == "attachment":
-                    _merge(rows, _Row(KIND_MENTION, TARGET_ATTACHMENT, None, link.target, _clip(link.label)))
+                found_rows = link_rows(link, source.project_id, project_ids)
+                dropped = dropped or (not found_rows and link.kind in ("wiki", "issue"))
+                for row in found_rows:
+                    _merge(rows, row)
         except _CapReachedError:
             logger.warning(
                 "Link cap reached (%d): stopped storing links of %s %d",
@@ -515,7 +506,8 @@ class EntityLinkService:
         await self._resolve_attachment_targets(
             session, source, [r for r in result if r.target_type == TARGET_ATTACHMENT]
         )
-        return [r for r in result if _kept(r, source.owner)]
+        kept = [r for r in result if _kept(r, source.owner)]
+        return kept, dropped or any(r.only_if_resolved and r.target_wiki_page_id is None for r in result)
 
     async def _project_ids_by_key(self, session: AsyncSession, keys: set[str]) -> dict[str, int]:
         """The project each key names (a current key, else a retired one), by the key in upper case."""

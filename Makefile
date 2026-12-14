@@ -386,8 +386,8 @@ download-model:  ## Download the embedding model (~487 MB, checksum-verified) in
 backfill-embeddings:  ## Rebuild search chunks and embed them (ARGS='--reembed --require-model')
 	$(APP_COMPOSE) exec api python -m specivo.cli.backfill_embeddings $(ARGS)
 
-rebuild-links:  ## Rebuild the stored links of issues, comments and wiki pages (optionally PROJECT=KEY)
-	$(APP_COMPOSE) exec api python -m specivo.cli.rebuild_links $(if $(PROJECT),--project $(PROJECT),)
+rebuild-links:  ## Rebuild the stored links of issues, comments and wiki pages (optionally PROJECT=KEY, ARGS='--restart --force')
+	$(APP_COMPOSE) exec api python -m specivo.cli.rebuild_links $(if $(PROJECT),--project $(PROJECT),) $(ARGS)
 
 rebuild-agent-sessions:  ## Build agent sessions from stored usage and windows (dry run; ARGS='--apply [--user LOGIN] [--since DATE]')
 	$(APP_COMPOSE) exec api python -m specivo.cli.rebuild_agent_sessions $(ARGS)
@@ -395,8 +395,8 @@ rebuild-agent-sessions:  ## Build agent sessions from stored usage and windows (
 attribute-unattended-usage:  ## Give stored unattended usage the one issue its session created (dry run; ARGS='--apply [--since DATE]')
 	$(APP_COMPOSE) exec api python -m specivo.cli.attribute_unattended_usage $(ARGS)
 
-reindex-fts:  ## Rebuild FTS vectors (optionally PROJECT=KEY) after a language change
-	$(APP_COMPOSE) exec api python -m specivo.cli.reindex_fts $(if $(PROJECT),--project $(PROJECT),)
+reindex-fts:  ## Rebuild FTS vectors (optionally PROJECT=KEY, ARGS=--restart) after a language change
+	$(APP_COMPOSE) exec api python -m specivo.cli.reindex_fts $(if $(PROJECT),--project $(PROJECT),) $(ARGS)
 
 import-data:  ## Import a bundle (SOURCE=bundle ARGS='--path /import/x.zip --dry-run'; ARGS=--help for the options)
 	$(APP_COMPOSE) exec api python -m specivo.cli.import_data $(if $(SOURCE),--source $(SOURCE),--list-sources) $(ARGS)

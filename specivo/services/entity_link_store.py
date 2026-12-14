@@ -29,11 +29,14 @@ from sqlalchemy import Select, delete, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.entity_link import (
+    KIND_ATTACHMENT_LINK,
     KIND_MENTION,
     KIND_WIKI_LINK,
     SOURCE_ISSUE,
     SOURCE_JOURNAL,
     SOURCE_WIKI_PAGE,
+    TARGET_ATTACHMENT,
+    TARGET_ISSUE,
     TARGET_WIKI_PAGE,
     TEXT_KINDS,
     EntityLink,
@@ -122,6 +125,25 @@ def wiki_link_rows(link: FoundLink, own_project_id: int, project_ids: dict[str, 
         own.prefix_project_id = prefix_id
         rows.append(own)
     return rows
+
+
+def link_rows(link: FoundLink, own_project_id: int, project_ids: dict[str, int]) -> list[TextLinkRow]:
+    """The rows one link the parse found makes; none when it names nothing stored (see ``wiki_link_rows``).
+
+    An issue reference whose key no project has (``UTF-8``, ``SHA-256``, or a
+    project not created yet) makes none.
+    """
+    label = link.label[:255] if link.label else None
+    if link.kind == "wiki":
+        return wiki_link_rows(link, own_project_id, project_ids)
+    if link.kind == "issue":
+        project_id = project_ids.get(link.target.rpartition("-")[0])
+        return [] if project_id is None else [TextLinkRow(KIND_MENTION, TARGET_ISSUE, project_id, link.target, label)]
+    if link.kind == "file":
+        return [TextLinkRow(KIND_ATTACHMENT_LINK, TARGET_ATTACHMENT, own_project_id, link.target[:255], label)]
+    if link.kind == "attachment":
+        return [TextLinkRow(KIND_MENTION, TARGET_ATTACHMENT, None, link.target, label)]
+    return []
 
 
 def _source_column(source_type: str) -> str:
