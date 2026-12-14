@@ -134,10 +134,10 @@ async def issue_autocomplete(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> list[dict]:
-    """Lightweight issue autocomplete — searches by key and subject via SQL ILIKE.
+    """Issue autocomplete by key prefix (``ACME-12``, ``12``) and, from three characters, by subject.
 
     Returns only issues the user may see, with the same visibility rules as
-    issue listing. No FTS, no vectors — a fast query for autocomplete dropdowns.
+    issue listing. An exact key comes first, then the most recently updated.
     """
     return await _service.autocomplete(db, q, current_user, limit=limit)
 

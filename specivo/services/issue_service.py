@@ -1916,7 +1916,12 @@ class IssueService:
         offset: int = 0,
         module_gate: bool = False,
     ) -> list[dict]:
-        """Search issues by key or subject for autocomplete.
+        """Search issues by key or subject for autocomplete (``specivo.services.issue_autocomplete``).
+
+        A key matches by project key and number prefix (``ACME-12``,
+        ``acme-1``, ``12``, ``ACME-``); the subject only for text of three
+        characters or more, so shorter text matches keys only, or nothing.
+        An exact key comes first, then the most recently updated.
 
         With *module_gate* only issues of projects with issue tracking on are offered (the link pickers).
 
@@ -1928,51 +1933,21 @@ class IssueService:
         recently updated issues, so a picker can show suggestions before the
         user types. *offset* pages through the matches.
         """
-        q = query.strip()
+        from specivo.services.issue_autocomplete import autocomplete_rows
+
         if project_keys is not None and not project_keys:
             return []
-        if not q and project_keys is None:
+        if not query.strip() and project_keys is None:
             return []
-
-        # Escape LIKE wildcards in user input
-        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-        # display_key is a Python property (project_key + '-' + sequence_number),
-        # so we construct it as a SQL expression for filtering and selection.
-        display_key_expr = func.concat(Issue.project_key, "-", Issue.sequence_number)
-
-        stmt = (
-            select(
-                display_key_expr.label("display_key"),
-                Issue.project_key,
-                Issue.subject,
-                IssueStatus.name.label("status_name"),
-            )
-            .join(IssueStatus, Issue.status_id == IssueStatus.id)
-            .order_by(Issue.updated_at.desc(), Issue.id.desc())
-            .offset(offset)
-            .limit(limit)
-        )
-        if q:
-            stmt = stmt.where(
-                or_(
-                    display_key_expr.ilike(f"%{escaped}%", escape="\\"),
-                    Issue.subject.ilike(f"%{escaped}%", escape="\\"),
-                )
-            )
-        if project_keys is not None:
-            stmt = stmt.where(Issue.project_key.in_(sorted(project_keys)))
-
         if module_gate:
             from specivo.services.issue_module_clause import module_visible_issues_clause
 
-            stmt = stmt.where(await module_visible_issues_clause(session, user))
+            visibility: ColumnElement[bool] | None = await module_visible_issues_clause(session, user)
         else:
             visibility = await self.visible_issues_clause(session, user)
-            if visibility is not None:
-                stmt = stmt.where(visibility)
-
-        rows = (await session.execute(stmt)).all()
+        rows = await autocomplete_rows(
+            session, query, visibility, limit=limit, offset=offset, project_keys=project_keys
+        )
         return [
             {
                 "key": row.display_key,
