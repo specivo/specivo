@@ -216,14 +216,21 @@ search data once:
 - `0142` marks the current version of each wiki page (`wiki_contents.is_current`) and replaces the
   full-text index over all wiki versions with one over current versions only.
 
-Both hold an exclusive lock on their table until they finish: search, indexing of new content, and
-reading or saving wiki pages wait meanwhile. Plan for about one to two minutes per million search
-chunks and about a minute per million wiki versions. You don't need to run anything: the migrations run when the `api` container starts. After
-the upgrade, give the space of the rewritten rows back once:
+Each takes an exclusive lock on its table. All pending migrations run in one transaction, so both
+locks are held until the whole upgrade commits, not only while `0141` and `0142` run: search,
+indexing of new content, and reading or saving wiki pages wait until then. Plan for about one to
+two minutes per million search chunks and about a minute per million wiki versions. You don't need
+to run anything: the migrations run when the `api` container starts. After the upgrade, give the
+space of the rewritten rows back once:
 
 ```bash
 docker compose exec db psql -U specivo specivo -c "VACUUM (ANALYZE) search_chunks" -c "VACUUM (ANALYZE) wiki_contents"
 ```
+
+After a large wiki import (thousands of pages with their history), run
+`docker compose exec db psql -U specivo specivo -c "VACUUM (ANALYZE) wiki_contents"` once it has
+finished: each imported version is written twice (inserted, then marked as the current one), and
+the vacuum gives the space back and refreshes the statistics wiki search is planned with.
 
 Keyword search counts now stop at 1,000 matches per kind and show **1000+** beyond that (see
 [Semantic search](semantic-search.md#keyword-semantic-and-hybrid)). REST clients read the new
