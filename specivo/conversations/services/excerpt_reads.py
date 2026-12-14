@@ -21,7 +21,7 @@ from sqlalchemy.orm import aliased
 from specivo.conversations.models.excerpt import Excerpt, ExcerptPart
 from specivo.conversations.models.passage import Passage
 from specivo.conversations.services.transcript_text import BadSplitPointError, safe_split_point
-from specivo.core.sql_ids import id_in
+from specivo.core.sql_ids import id_in, values_in
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,7 +204,7 @@ async def ids_ending_on(session: AsyncSession, passage_ids: Iterable[uuid.UUID])
         return set()
     rows = await session.scalars(
         select(ExcerptPart.excerpt_id)
-        .where(or_(ExcerptPart.passage_id.in_(wanted), ExcerptPart.end_passage_id.in_(wanted)))
+        .where(or_(values_in(ExcerptPart.passage_id, wanted), values_in(ExcerptPart.end_passage_id, wanted)))
         .distinct()
     )
     return set(rows)

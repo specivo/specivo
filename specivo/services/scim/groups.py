@@ -33,6 +33,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.sql_ids import values_in
 from specivo.models.scim import ScimResource
 from specivo.models.sso import SsoProvider
 from specivo.models.user import User
@@ -184,7 +185,7 @@ class ScimGroupService:
                 ScimResource.provider_id == provider.id,
                 ScimResource.resource_type == "User",
                 ScimResource.deleted_at.is_(None),
-                ScimResource.scim_id.in_(list(scim_ids)),
+                values_in(ScimResource.scim_id, scim_ids),
             )
         )
         found = {scim_id: user_id for scim_id, user_id in rows.all()}
