@@ -287,8 +287,8 @@ pattern's detail page shows that agent as **Last saved by**. Only the person cou
 the issues are created as the author. When the author or another person saves the pattern again, or
 someone takes it over, they become the last writer and this extra check no longer applies.
 
-Only the last writer is kept on the pattern, so every update, occurrence override and split by
-someone other than the author is also recorded in the
+Only the last writer is kept on the pattern, so every update, occurrence override or skip, split
+and delete by someone other than the author is also recorded in the
 [audit log](../install/audit-log.md#recurring-patterns) as `recurring_pattern_written_by_other`.
 
 ## Skipping a single occurrence

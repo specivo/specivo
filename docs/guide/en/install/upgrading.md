@@ -202,6 +202,10 @@ authored). You don't need to run anything. A series that already resumed because
 deleted before the upgrade can't be found by the migration; if you deleted such a person, check the
 patterns their agents saved and take them over or disable them.
 
+Don't downgrade below `0140` once you have deleted a person whose agent saved recurring patterns:
+the downgrade clears the deleted person's id, and the series stopped for them resume as an
+autonomous agent's.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again
