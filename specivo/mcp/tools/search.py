@@ -74,7 +74,7 @@ async def _search(
             hits.extend(_context_lines(context[index]))
     # The hits are one block: titles and snippets are what people wrote, each on a line of its own.
     lines = [
-        f"Search results for '{one_line(query)}' [mode={mode}] ({count_label(total)} total):",
+        f"Search results for '{one_line(query)}' [mode={mode}] ({count_label(total, capped=mode == 'keyword')} total):",
         "",
         *(content_block(hits, "search results") or ["  (no results)"]),
     ]

@@ -34,18 +34,28 @@ results, in the same statement, and stop at the candidate cap. Counts above
 Snippets (``ts_headline``, which parses the whole text) are made only for the
 rows of the page returned, in the outermost ``SELECT``.
 
+**Readable projects first.** For a non-administrator the search first lists
+the projects they may read anything in (``user_visibility``) and limits every
+branch to them (``project_id = ANY(...)``, on the indexed project columns).
+Without it, a common word walked the newest matches of the whole instance
+testing visibility row by row, nearly all of it in projects the reader
+cannot see. The same list scopes the language lookup, which so never reads
+another project. The statement runs under a time limit
+(:data:`~specivo.core.constants.SEARCH_STATEMENT_TIMEOUT_MS`, :func:`run_bounded`).
+
 Visibility is unchanged: every branch carries the same visibility, module
 gate, project and filter clauses the search built before, applied before the
-``LIMIT``.
+``LIMIT``; the readable-project list only narrows the rows they test.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
-from sqlalchemy import text
+from sqlalchemy import Row, text
+from sqlalchemy.exc import DBAPIError
 
 from specivo.core.constants import (
     MAX_PAGE_LIMIT,
@@ -53,7 +63,9 @@ from specivo.core.constants import (
     SEARCH_COUNT_CAP,
     SEARCH_FTS_HEADLINE_OPTIONS,
     SEARCH_SNIPPET_MAX_CHARS,
+    SEARCH_STATEMENT_TIMEOUT_MS,
 )
+from specivo.core.exceptions import AppError
 from specivo.schemas.search import SearchResultType, SearchSourceType
 from specivo.services import search_decisions
 
@@ -145,26 +157,37 @@ class LanguageBranch:
         return f"AND {column} = ANY(:fts_projects_{self.index})"
 
 
-async def language_branches(
-    session: AsyncSession,
-    parsed: _Parsed,
-    project_id: int | None,
-    project_ids: list[int] | None,
-) -> list[LanguageBranch]:
-    """The language branches of a search over *project_id* / *project_ids* (every project when both are None).
+#: A project's full-text language as a ``regconfig`` OID, in plain SQL (alias ``p``): what
+#: ``specivo_fts_config(p.id)``, which the index triggers call, returns. The project's own
+#: language when it names a configuration, else (when blank) the instance default
+#: (``search_fts_language``), else ``english``; an unknown name falls back to ``english``.
+#: Plain SQL lets the planner run it as a join, where the plpgsql function would be
+#: called once per project.
+PROJECT_FTS_CONFIG_SQL = """CAST(COALESCE(
+        (SELECT CAST(l.lang AS regconfig)
+         FROM (SELECT CASE WHEN COALESCE(p.fts_language, '') <> '' THEN CAST(p.fts_language AS text)
+                           ELSE (SELECT s.value FROM settings s WHERE s.key = 'search_fts_language')
+                      END AS lang) l
+         WHERE EXISTS (SELECT 1 FROM pg_ts_config c WHERE c.cfgname = l.lang)),
+        CAST('english' AS regconfig)) AS oid)"""
 
-    Empty when the scope holds no project. The languages are read through
-    ``specivo_fts_config``, the function the index triggers use, so the query
-    side cannot disagree with the index side.
+
+async def language_branches(session: AsyncSession, parsed: _Parsed, scope: list[int] | None) -> list[LanguageBranch]:
+    """The language branches of a search over the projects *scope* (every project when None).
+
+    Empty when the scope holds no project. A non-administrator's scope is
+    already narrowed to the projects they may read, so the languages of
+    other projects are neither looked up nor revealed by the branches.
     """
+    if scope is not None and not scope:
+        return []
     if not parsed.has_text:
         return [LanguageBranch(index=0, cfg_oid=None)]
-    scope = [project_id] if project_id is not None else project_ids
     where = "" if scope is None else "WHERE p.id = ANY(:scope)"
     rows = (
         await session.execute(
             text(
-                "SELECT CAST(specivo_fts_config(p.id) AS oid) AS cfg, array_agg(p.id ORDER BY p.id) AS ids "  # noqa: S608
+                f"SELECT {PROJECT_FTS_CONFIG_SQL} AS cfg, array_agg(p.id ORDER BY p.id) AS ids "  # noqa: S608
                 f"FROM projects p {where} GROUP BY 1 ORDER BY 1"
             ),
             {} if scope is None else {"scope": scope},
@@ -175,15 +198,51 @@ async def language_branches(
     return [LanguageBranch(index=i, cfg_oid=int(row.cfg), project_ids=list(row.ids)) for i, row in enumerate(rows)]
 
 
-async def force_custom_plans(session: AsyncSession) -> None:
-    """Plan the rest of this transaction's statements with their parameter values.
+class SearchTimeoutError(AppError):
+    """The keyword statement ran past :data:`~specivo.core.constants.SEARCH_STATEMENT_TIMEOUT_MS`."""
 
-    Prepared statements switch to a generic plan after a few runs, and a
-    generic plan cannot see how common a search word is: it would pick one
-    access path (GIN bitmap, or walking the primary key) for rare and common
-    words alike.
+    def __init__(self) -> None:
+        super().__init__(
+            code="search_timeout",
+            message="The search took too long. Narrow it: add words, or search one project or one kind of result.",
+            status_code=503,
+        )
+
+
+#: Sets, for the savepoint the keyword statement runs in, its time limit (the lower of
+#: the search's and one already in force, e.g. an anonymous reader's) and custom plans:
+#: prepared statements switch to a generic plan after a few runs, and a generic plan
+#: cannot see how common a search word is, so it would pick one access path (GIN bitmap,
+#: or walking the primary key) for rare and common words alike.
+_BOUND_STATEMENT = text(
+    "SELECT set_config('statement_timeout',"
+    " CAST(CASE WHEN CAST(s.setting AS integer) BETWEEN 1 AND :limit_ms"
+    " THEN CAST(s.setting AS integer) ELSE :limit_ms END AS text), true),"
+    " set_config('plan_cache_mode', 'force_custom_plan', true)"
+    " FROM pg_settings s WHERE s.name = 'statement_timeout'"
+)
+_QUERY_CANCELED = "57014"
+
+
+async def run_bounded(session: AsyncSession, sql: str, params: dict[str, Any]) -> Sequence[Row[Any]]:
+    """Run the keyword statement *sql* with a time limit and custom plans; its rows.
+
+    It runs in a savepoint, always rolled back afterwards (the statement only
+    reads), so neither setting outlives it. Past the limit it raises
+    :class:`SearchTimeoutError`, which the API answers with a 503 rather than an
+    internal error; any signed-in caller can send a query, so none runs unbounded.
     """
-    await session.execute(text("SELECT set_config('plan_cache_mode', 'force_custom_plan', true)"))
+    savepoint = await session.begin_nested()
+    try:
+        await session.execute(_BOUND_STATEMENT, {"limit_ms": SEARCH_STATEMENT_TIMEOUT_MS})
+        return (await session.execute(text(sql), params)).all()
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != _QUERY_CANCELED:
+            raise
+        raise SearchTimeoutError from None
+    finally:
+        if savepoint.is_active:
+            await savepoint.rollback()
 
 
 # ---------------------------------------------------------------------------
@@ -197,8 +256,9 @@ class FtsQuery:
 
     user: User
     parsed: _Parsed
-    #: How the search is scoped: ``"one"`` (``:project_id``), ``"many"`` (``:project_ids``) or ``"all"``.
-    project_scope: str
+    #: Whether the search is limited to ``:project_ids``: a project scope, an API key's
+    #: project limit, or the projects a non-administrator may read.
+    scoped: bool
     issue_visibility: str
     wiki_visibility: str
     comment_visibility: str
@@ -209,11 +269,7 @@ class FtsQuery:
     tags_active: bool = False
 
     def project_filter(self, column: str) -> str:
-        if self.project_scope == "one":
-            return f"AND {column} = :project_id"
-        if self.project_scope == "many":
-            return f"AND {column} = ANY(:project_ids)"
-        return ""
+        return f"AND {column} = ANY(:project_ids)" if self.scoped else ""
 
 
 #: A type's candidate rows for one branch: ``id`` (the result), ``doc_id`` (the row its text is in),
@@ -280,7 +336,8 @@ def _attachment_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str
     """Attachments: chunks of source type ``attachment``, judged by their container.
 
     The search's project filter reads the container's project, as it always
-    has; the language branch reads the chunk's.
+    has; the chunk's copy only narrows the rows early, for the indexes, and
+    picks the language branch (as for comments).
     """
     return f"""
         SELECT att.id, sc.id AS doc_id, sc.project_id AS pid, sc.search_vector AS sv, {tsq} AS query
@@ -292,6 +349,7 @@ def _attachment_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str
         LEFT JOIN wikis aw ON aw.id = awp.wiki_id
         WHERE sc.source_type = '{_SST_ATTACHMENT}' AND sc.search_vector @@ {tsq}
         {branch.project_filter("sc.project_id")}
+        {q.project_filter("sc.project_id")}
         {q.project_filter("COALESCE(ai.project_id, aw.project_id)")}
         {q.attachment_visibility}
         ORDER BY sc.id DESC LIMIT :rank_candidates
@@ -299,9 +357,10 @@ def _attachment_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str
 
 
 def _decision_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str:
-    return search_decisions.fts_candidates(
-        q.user, tsq, branch.project_filter("sc.project_id") + "\n" + q.project_filter("d.project_id")
+    project_filter = "\n".join(
+        (branch.project_filter("sc.project_id"), q.project_filter("sc.project_id"), q.project_filter("d.project_id"))
     )
+    return search_decisions.fts_candidates(q.user, tsq, project_filter)
 
 
 #: The best ``:part_limit`` hits of a type as result rows: ``result_type, id, title, subtitle, doc, doc_id,
@@ -456,7 +515,9 @@ __all__ = [
     "LanguageBranch",
     "cap_count",
     "cap_counts",
-    "force_custom_plans",
+    "PROJECT_FTS_CONFIG_SQL",
+    "SearchTimeoutError",
     "language_branches",
+    "run_bounded",
     "statement",
 ]

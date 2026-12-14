@@ -103,9 +103,13 @@ def count_is_lower_bound(count: int) -> bool:
     return count > SEARCH_COUNT_CAP
 
 
-def count_label(count: int) -> str:
-    """A search count as shown: ``1000+`` past the cap, else the number."""
-    return f"{SEARCH_COUNT_CAP}+" if count_is_lower_bound(count) else str(count)
+def count_label(count: int, *, capped: bool) -> str:
+    """A search count as shown: ``1000+`` past the cap when keyword search made it (*capped*), else the number.
+
+    Only keyword search stops counting at the cap; filter and tag listings,
+    semantic and hybrid search count exactly, and their counts are shown as they are.
+    """
+    return f"{SEARCH_COUNT_CAP}+" if capped and count_is_lower_bound(count) else str(count)
 
 
 class SearchFilters(BaseModel):

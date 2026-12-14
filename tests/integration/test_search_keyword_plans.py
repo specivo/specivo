@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.models.project import Project
 from specivo.services.search_service import SearchService
 from tests.integration.decision_world import World, build_world
 
@@ -54,14 +55,19 @@ def _nodes(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-async def _seed(db: AsyncSession, w: World) -> None:
+async def _seed(db: AsyncSession, w: World, project: Project) -> None:
+    """Issues, wiki versions and comments in *project*, every one holding the word ``common``.
+
+    The rare word is in one issue, one page's current version and one comment.
+    """
     open_issue = w.issues["open"]
     columns = (
         await db.execute(
             text(
                 "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public'"
                 " AND table_name = 'issues' AND is_generated = 'NEVER'"
-                " AND column_name NOT IN ('id', 'sequence_number', 'subject', 'description', 'search_vector')"
+                " AND column_name NOT IN ('id', 'sequence_number', 'subject', 'description', 'search_vector',"
+                " 'project_id', 'project_key')"
                 " ORDER BY ordinal_position"
             )
         )
@@ -69,44 +75,50 @@ async def _seed(db: AsyncSession, w: World) -> None:
     names = ", ".join(columns)
     await db.execute(
         text(
-            f"INSERT INTO issues ({names}, sequence_number, subject, description)"
-            f" SELECT {names}, 1000 + g, 'Ticket ' || md5(g::text), 'Common words for ticket ' || g"
+            f"INSERT INTO issues ({names}, project_id, project_key, sequence_number, subject, description)"
+            f" SELECT {names}, :project, :key, 1000 + g, 'Ticket ' || md5(g::text), 'Common words for ticket ' || g"
             " FROM issues, generate_series(1, :rows) g WHERE id = :id"
         ),
-        {"rows": _ROWS, "id": open_issue.id},
+        {"rows": _ROWS, "id": open_issue.id, "project": project.id, "key": project.key},
     )
     await db.execute(
         text(f"UPDATE issues SET subject = 'Ticket {_RARE}' WHERE project_id = :p AND sequence_number = 1500"),
-        {"p": w.project.id},
+        {"p": project.id},
     )
+    issue_id = await db.scalar(
+        text("SELECT id FROM issues WHERE project_id = :p AND sequence_number = 1001"), {"p": project.id}
+    )
+    wiki_id = await db.scalar(text("SELECT id FROM wikis WHERE project_id = :p"), {"p": project.id})
+    if wiki_id is None:
+        wiki_id = await db.scalar(text("INSERT INTO wikis (project_id) VALUES (:p) RETURNING id"), {"p": project.id})
     # Wiki pages with three versions each; the rare word only in one page's current version.
     await db.execute(
         text(
-            "INSERT INTO wiki_pages (wiki_id, title, slug) SELECT wp.wiki_id, 'Page ' || g, 'page-' || g"
-            " FROM wiki_pages wp, generate_series(1, :pages) g WHERE wp.id = :page"
+            "INSERT INTO wiki_pages (wiki_id, title, slug) SELECT :wiki, 'Page ' || g, 'page-' || g"
+            " FROM generate_series(1, :pages) g"
         ),
-        {"pages": _ROWS // 3, "page": w.page.id},  # type: ignore[union-attr]
+        {"pages": _ROWS // 3, "wiki": wiki_id},
     )
     await db.execute(
         text(
             "INSERT INTO wiki_contents (page_id, author_id, text, version)"
             " SELECT wp.id, :author,"
-            " CASE WHEN v = 3 AND wp.slug = 'page-7' THEN :rare ELSE 'Text ' || md5(wp.id || '-' || v) END, v"
-            " FROM wiki_pages wp, generate_series(1, 3) v WHERE wp.slug LIKE 'page-%'"
+            " CASE WHEN v = 3 AND wp.slug = 'page-7' THEN :rare ELSE 'Common text ' || md5(wp.id || '-' || v) END, v"
+            " FROM wiki_pages wp, generate_series(1, 3) v WHERE wp.wiki_id = :wiki AND wp.slug LIKE 'page-%'"
         ),
-        {"author": w.user("manager").id, "rare": f"Notes {_RARE}"},
+        {"author": w.user("manager").id, "rare": f"Notes {_RARE}", "wiki": wiki_id},
     )
     # Comments with their chunks; the rare word in one.
     await db.execute(
         text(
             "INSERT INTO journals (issue_id, project_id, user_id, notes, sequence)"
             " SELECT :issue, :project, :user,"
-            " CASE WHEN g = 77 THEN :rare ELSE 'Comment ' || md5(g::text) END, 100 + g"
+            " CASE WHEN g = 77 THEN :rare ELSE 'Common comment ' || md5(g::text) END, 100 + g"
             " FROM generate_series(1, :rows) g"
         ),
         {
-            "issue": open_issue.id,
-            "project": w.project.id,
+            "issue": issue_id,
+            "project": project.id,
             "user": w.user("manager").id,
             "rare": f"Seen a {_RARE} today",
             "rows": _ROWS,
@@ -118,7 +130,7 @@ async def _seed(db: AsyncSession, w: World) -> None:
             " SELECT 'journal', j.id, j.project_id FROM journals j"
             " WHERE j.issue_id = :issue AND j.sequence > 100"
         ),
-        {"issue": open_issue.id},
+        {"issue": issue_id},
     )
     await db.execute(
         text(
@@ -126,24 +138,33 @@ async def _seed(db: AsyncSession, w: World) -> None:
             " SELECT ss.id, 0, j.notes FROM search_sources ss JOIN journals j ON j.id = ss.entity_id"
             " WHERE ss.source_type = 'journal' AND j.issue_id = :issue AND j.sequence > 100"
         ),
-        {"issue": open_issue.id},
+        {"issue": issue_id},
     )
     # The rows just written sit in the GIN indexes' pending lists, which make the planner shun them;
     # autovacuum moves them into the index on a live instance.
     for index in ("ix_issues_search_gin", "ix_wiki_contents_search_gin_current", "ix_search_chunks_fts"):
         await db.execute(text("SELECT gin_clean_pending_list(CAST(:index AS regclass))"), {"index": index})
-    for table in ("issues", "wiki_pages", "wiki_contents", "journals", "search_sources", "search_chunks"):
+    for table in ("issues", "wikis", "wiki_pages", "wiki_contents", "journals", "search_sources", "search_chunks"):
         await db.execute(text(f"ANALYZE {table}"))
 
 
-async def _plan_nodes(db: AsyncSession, w: World, who: str, scope: str, **kwargs: Any) -> list[dict[str, Any]]:
+async def _plan_nodes(
+    db: AsyncSession, w: World, who: str, query: str, scope: str, **kwargs: Any
+) -> tuple[list[Any], list[dict[str, Any]]]:
     with _keyword_statements(db) as statements:
-        results, _total, _counts = await SearchService().search(db, _RARE, user=w.user(who), scope=scope, **kwargs)
-    assert len(results) == 1, (who, scope, results)
+        results, _total, _counts = await SearchService().search(db, query, user=w.user(who), scope=scope, **kwargs)
     [(statement, parameters)] = statements
     connection = await db.connection()
     plan = (await connection.exec_driver_sql(f"EXPLAIN (FORMAT JSON) {statement}", parameters)).scalar_one()
-    return _nodes(plan[0]["Plan"])
+    return results, _nodes(plan[0]["Plan"])
+
+
+def _shape(nodes: list[dict[str, Any]]) -> list[tuple[str, str | None]]:
+    return [(n["Node Type"], n.get("Index Name") or n.get("Relation Name")) for n in nodes]
+
+
+def _seq_scanned(nodes: list[dict[str, Any]]) -> set[str | None]:
+    return {node.get("Relation Name") for node in nodes if node["Node Type"] == "Seq Scan"}
 
 
 @pytest.mark.parametrize(
@@ -158,11 +179,26 @@ async def test_a_rare_word_is_found_through_the_gin_index(
     db_session: AsyncSession, scope: str, index: str, table: str
 ) -> None:
     w = await build_world(db_session, "SKP")
-    await _seed(db_session, w)
+    await _seed(db_session, w, w.project)
     for who, kwargs in (("admin", {}), ("manager", {}), ("manager", {"project_id": w.project.id})):
-        nodes = await _plan_nodes(db_session, w, who, scope, **kwargs)
+        results, nodes = await _plan_nodes(db_session, w, who, _RARE, scope, **kwargs)
+        assert len(results) == 1, (who, scope, results)
         used = {node.get("Index Name") for node in nodes if node["Node Type"] == "Bitmap Index Scan"}
-        shape = [(n["Node Type"], n.get("Index Name") or n.get("Relation Name")) for n in nodes]
-        assert index in used, (who, kwargs, shape)
-        scanned = {node.get("Relation Name") for node in nodes if node["Node Type"] == "Seq Scan"}
-        assert table not in scanned, (who, kwargs, scanned)
+        assert index in used, (who, kwargs, _shape(nodes))
+        assert table not in _seq_scanned(nodes), (who, kwargs, _shape(nodes))
+
+
+async def test_a_reader_of_a_small_project_never_scans_the_big_ones(db_session: AsyncSession) -> None:
+    """A common word, searched by someone who reads one small project, starts from that project's rows.
+
+    The rows sit in a project the reader cannot see (``<P>H``); without the
+    readable-project list, the plan walked every match newest first and
+    tested visibility row by row.
+    """
+    w = await build_world(db_session, "SKR")
+    await _seed(db_session, w, w.hidden)
+    for scope in ("issues", "wiki", "comments", "all"):
+        results, nodes = await _plan_nodes(db_session, w, "reader", "common", scope)
+        assert all(r.project_key != w.hidden.key for r in results), scope
+        scanned = _seq_scanned(nodes) & {"issues", "wiki_contents", "search_chunks"}
+        assert not scanned, (scope, _shape(nodes))

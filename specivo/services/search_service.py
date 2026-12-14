@@ -903,7 +903,8 @@ class SearchService:
         # so the CTE prefix is required whenever the user is non-admin (even
         # for single-project searches).
         cte_prefix = self._visibility_cte_sql(user)
-        fts = self._fts_query(user, parsed, params, project_id, project_ids, filters)
+        scope_ids = await self._keyword_scope(session, cte_prefix, params, project_id, project_ids)
+        fts = self._fts_query(user, parsed, params, scope_ids, filters)
 
         # Issues the query names by reference lead the results, and are kept
         # out of the ranked issue rows and their count so they appear once.
@@ -929,8 +930,8 @@ class SearchService:
         fts.wiki_tag_filter = self._tag_exists_clauses(filters, params, "wiki_page_id", "wp")
         fts.tags_active = bool(filters and filters.tag_names)
 
-        branches = await search_keyword.language_branches(session, parsed, project_id, project_ids)
-        if not branches:  # No project in scope.
+        branches = await search_keyword.language_branches(session, parsed, scope_ids)
+        if not branches:  # No project in scope, or none the user may read.
             return [], 0, ({} if skip_count else _empty_type_counts(include_all=True))
         sql = search_keyword.statement(fts, scope, branches, cte_prefix, with_counts=not skip_count)
         if sql is None:
@@ -968,35 +969,55 @@ class SearchService:
         params["part_limit"] = min(ranked_offset + ranked_limit, search_keyword.MAX_PART_ROWS)
         params["rank_candidates"] = search_keyword.RANK_CANDIDATES
 
-        await search_keyword.force_custom_plans(session)
-        rows = (await session.execute(text(sql), params)).all()
+        rows = await search_keyword.run_bounded(session, sql, params)
         results = [_fts_result(row) for row in rows if row._mapping["result_type"] is not None]
         await search_decisions.fill_statuses(session, results)
         if pinned:
             results = self._rank_pinned_first(pinned[pinned_slice], results)
         return rows, results
 
+    async def _keyword_scope(
+        self,
+        session: AsyncSession,
+        cte_prefix: str,
+        params: dict[str, Any],
+        project_id: int | None,
+        project_ids: list[int] | None,
+    ) -> list[int] | None:
+        """The projects a keyword search reads: None for every project (an administrator's global search).
+
+        A non-administrator's search is limited to the projects
+        ``user_visibility`` gives them something to read in (issues or the
+        wiki), within *project_id* / *project_ids*. Each result is still
+        checked by the full visibility rules; the list lets the statement
+        start from those projects' rows instead of testing every match.
+        """
+        scope = [project_id] if project_id is not None else project_ids
+        if not cte_prefix:
+            return scope
+        where = "" if scope is None else "AND uv.project_id = ANY(:keyword_scope)"
+        sql = (
+            f"{cte_prefix} SELECT DISTINCT uv.project_id FROM user_visibility uv"  # noqa: S608
+            f" WHERE (uv.visibility_level > 0 OR uv.can_view_wiki) {where} ORDER BY 1"
+        )
+        bound = dict(params) if scope is None else {**params, "keyword_scope": scope}
+        return list((await session.scalars(text(sql), bound)).all())
+
     def _fts_query(
         self,
         user: User,
         parsed: _ParsedQuery,
         params: dict[str, Any],
-        project_id: int | None,
-        project_ids: list[int] | None,
+        scope_ids: list[int] | None,
         filters: SearchFilters | None,
     ) -> search_keyword.FtsQuery:
         """The SQL fragments every keyword-search part shares; binds the project and issue filter parameters."""
-        project_scope = "all"
-        if project_ids is not None:
-            project_scope = "many"
-            params["project_ids"] = project_ids
-        elif project_id is not None:
-            project_scope = "one"
-            params["project_id"] = project_id
+        if scope_ids is not None:
+            params["project_ids"] = scope_ids
         return search_keyword.FtsQuery(
             user=user,
             parsed=parsed,
-            project_scope=project_scope,
+            scoped=scope_ids is not None,
             issue_visibility=self._issue_visibility_cte_clause(user, alias="i"),
             wiki_visibility=self._wiki_visibility_cte_clause(user, alias="w"),
             comment_visibility=self._comment_visibility_clause(user, journal_alias="j", issue_alias="ci"),

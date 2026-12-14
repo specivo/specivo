@@ -34,7 +34,9 @@ from specivo.mcp.tools.search import _search as mcp_search
 from specivo.models.journal import Journal
 from specivo.models.project import Project
 from specivo.models.search import SearchChunk, SearchSource
+from specivo.models.tag import Tag
 from specivo.models.wiki import Wiki, WikiContent
+from specivo.services import search_keyword
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.issue_service import IssueService
 from specivo.services.search_reindex_service import reindex_fts
@@ -151,6 +153,90 @@ async def test_a_reference_only_query_needs_no_language(db_session: AsyncSession
     assert f"{w.other.key}-12" in _hits(results)
 
 
+async def test_the_language_lookup_agrees_with_the_index_side(db_session: AsyncSession, world: World) -> None:
+    """The plain-SQL language of a project is what ``specivo_fts_config`` (the index triggers) gives it."""
+    w = world
+    w.project.fts_language = ""
+    w.hidden.fts_language = "no_such_configuration"
+    await db_session.flush()
+    compare = text(
+        f"SELECT p.id, CAST(specivo_fts_config(p.id) AS oid) AS fn, {search_keyword.PROJECT_FTS_CONFIG_SQL} AS sql"
+        " FROM projects p WHERE p.id = ANY(:ids)"
+    )
+    ids = [w.project.id, w.other.id, w.hidden.id]
+    for default in (None, "simple", "no_such_configuration", ""):
+        await db_session.execute(text("DELETE FROM settings WHERE key = 'search_fts_language'"))
+        if default is not None:
+            await db_session.execute(
+                text(
+                    "INSERT INTO settings (key, value, created_at, updated_at)"
+                    " VALUES ('search_fts_language', :v, now(), now())"
+                ),
+                {"v": default},
+            )
+        rows = (await db_session.execute(compare, {"ids": ids})).all()
+        assert len(rows) == 3
+        assert all(row.fn == row.sql for row in rows), (default, rows)
+
+
+async def test_a_reader_searches_only_the_projects_they_may_read(db_session: AsyncSession, running: World) -> None:
+    """The statement and the language lookup start from the reader's projects; another project's never enter."""
+    w = running
+    svc = SearchService()
+    seen: dict[str, list[int] | None] = {}
+    for who in ("reader", "scoped", "outsider", "admin"):
+        user = w.user(who)
+        params = await svc._visibility_params(db_session, user)
+        seen[who] = await svc._keyword_scope(db_session, svc._visibility_cte_sql(user), params, None, None)
+    assert seen["admin"] is None
+    assert w.project.id in (seen["reader"] or [])
+    assert {w.other.id, w.hidden.id}.isdisjoint(seen["reader"] or [])
+    assert {w.project.id, w.other.id} <= set(seen["scoped"] or [])
+    assert w.hidden.id not in (seen["scoped"] or [])
+    assert w.hidden.id not in (seen["outsider"] or [])
+    # Within a project scope: the scope itself, if readable, else nothing.
+    user = w.user("reader")
+    params = await svc._visibility_params(db_session, user)
+    cte = svc._visibility_cte_sql(user)
+    assert await svc._keyword_scope(db_session, cte, params, w.project.id, None) == [w.project.id]
+    assert await svc._keyword_scope(db_session, cte, params, w.hidden.id, None) == []
+    results, total, counts = await _search(db_session, w, "reader", "running", project_id=w.hidden.id)
+    assert (results, total, counts["all"]) == ([], 0, 0)
+
+
+async def test_a_statement_past_its_time_limit_is_a_search_timeout(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = await db_session.scalar(text("SHOW statement_timeout"))
+    monkeypatch.setattr(search_keyword, "SEARCH_STATEMENT_TIMEOUT_MS", 50)
+    with pytest.raises(search_keyword.SearchTimeoutError):
+        await search_keyword.run_bounded(db_session, "SELECT pg_sleep(1)", {})
+    # The savepoint took the cancelled statement and the limit with it.
+    assert await db_session.scalar(text("SELECT 1")) == 1
+    assert await db_session.scalar(text("SHOW statement_timeout")) == before
+    # A lower limit already in force (an anonymous reader's) is kept.
+    monkeypatch.setattr(search_keyword, "SEARCH_STATEMENT_TIMEOUT_MS", 60_000)
+    outer = await db_session.begin_nested()
+    await db_session.execute(text("SET LOCAL statement_timeout = 50"))
+    with pytest.raises(search_keyword.SearchTimeoutError):
+        await search_keyword.run_bounded(db_session, "SELECT pg_sleep(1)", {})
+    await outer.rollback()
+    rows = await search_keyword.run_bounded(db_session, "SELECT 2 AS n", {})
+    assert [row.n for row in rows] == [2]
+
+
+async def test_rest_answers_a_search_timeout_with_503(
+    client: AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _too_slow(*_args: Any, **_kwargs: Any) -> Any:
+        raise search_keyword.SearchTimeoutError
+
+    monkeypatch.setattr(search_keyword, "run_bounded", _too_slow)
+    resp = await call(client, world, "reader", "GET", "/api/v1/search/", params={"q": "anything", "mode": "keyword"})
+    assert resp.status_code == 503, resp.text
+    assert "search_timeout" in resp.text
+
+
 # ---------------------------------------------------------------------------
 # Capped counts
 # ---------------------------------------------------------------------------
@@ -234,6 +320,38 @@ async def test_rest_mcp_and_web_say_1000_plus(
     assert f"of {SEARCH_COUNT_CAP}+" in page.text
 
 
+async def test_listings_without_a_query_show_exact_counts(
+    client: AsyncClient, admin_client: AsyncClient, db_session: AsyncSession, crowded: World
+) -> None:
+    """Filter and tag listings count exactly: more than 1000 matches read as the number, never ``1000+``."""
+    w = crowded
+    await db_session.execute(
+        text("UPDATE issues SET issue_metadata = '{\"zone\": \"north\"}' WHERE subject LIKE 'Zebra crossing %'")
+    )
+    tag = Tag(project_id=w.project.id, name="Stripes")
+    db_session.add(tag)
+    await db_session.flush()
+    await db_session.execute(
+        text(
+            "INSERT INTO tag_links (tag_id, issue_id) SELECT :tag, id FROM issues WHERE subject LIKE 'Zebra crossing %'"
+        ),
+        {"tag": tag.id},
+    )
+    await db_session.commit()
+
+    cookies = {"access_token": admin_client.state.token}  # type: ignore[attr-defined]
+    for params in ({"mf": "zone", "mv": "north"}, {"tag": "Stripes"}):
+        page = await admin_client.get("/search/", params=params, cookies=cookies)
+        assert page.status_code == 200, page.text
+        flat = " ".join(page.text.split())
+        assert f"of {_MANY}" in flat, params
+        assert f"{SEARCH_COUNT_CAP}+" not in flat, params
+
+    resp = await call(client, w, "admin", "GET", "/api/v1/search/", params={"tag": "Stripes", "mode": "keyword"})
+    assert resp.status_code == 200, resp.text
+    assert (resp.json()["total_count"], resp.json()["total_is_lower_bound"]) == (_MANY, False)
+
+
 # ---------------------------------------------------------------------------
 # Current wiki versions
 # ---------------------------------------------------------------------------
@@ -295,6 +413,15 @@ async def test_current_version_follows_every_write(db_session: AsyncSession, wor
     assert await _versions(db_session, page.id) == [(1, False), (3, True)]
     await db_session.execute(
         text("UPDATE wiki_contents SET version = 9 WHERE page_id = :p AND version = 1"), {"p": page.id}
+    )
+    assert await _versions(db_session, page.id) == [(3, False), (9, True)]
+    # A version an INSERT ... ON CONFLICT DO NOTHING skips leaves the current one marked.
+    await db_session.execute(
+        text(
+            "INSERT INTO wiki_contents (page_id, author_id, text, version) VALUES (:p, :a, 'Again.', 9)"
+            " ON CONFLICT (page_id, version) DO NOTHING"
+        ),
+        {"p": page.id, "a": manager.id},
     )
     assert await _versions(db_session, page.id) == [(3, False), (9, True)]
     # The trash and the purge leave nothing current behind.

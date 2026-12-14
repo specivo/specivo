@@ -17,6 +17,7 @@ from specivo.core.search_limits import enforce_search_rate_limit
 from specivo.core.security import ANONYMOUS_SEARCH_MAX_LIMIT, ANONYMOUS_SEARCH_MAX_OFFSET
 from specivo.schemas.search import SearchFilters, count_label
 from specivo.services.project_service import ProjectService
+from specivo.services.search_keyword import SearchTimeoutError
 from specivo.services.search_service import SearchService
 from specivo.services.security_audit_service import SecurityAuditService
 from specivo.web.deps import get_templates, get_web_reader, refuse_anonymous_web
@@ -160,18 +161,23 @@ async def search_page(  # noqa: PLR0913
             "tags": [{"name": n} for n in tag_clean],
             "results": results,
             "total": total,
-            **_count_labels(total, type_counts),
+            **_count_labels(q, mode, total, type_counts),
             "paging": paging,
             "type_counts": type_counts,
         },
     )
 
 
-def _count_labels(total: int, type_counts: dict[str, int]) -> dict[str, Any]:
-    """The total and per-type counts as shown: ``1000+`` once keyword search stopped counting."""
+def _count_labels(q: str, mode: str, total: int, type_counts: dict[str, int]) -> dict[str, Any]:
+    """The total and per-type counts as shown: ``1000+`` once keyword search stopped counting.
+
+    Only keyword search caps its counts: a query *q* in any *mode* but hybrid
+    (see :func:`_keyword_or_hybrid`). Filter and tag listings count exactly.
+    """
+    capped = bool(q.strip()) and mode != "hybrid"
     return {
-        "total_label": count_label(total),
-        "count_labels": {name: count_label(n) for name, n in type_counts.items()},
+        "total_label": count_label(total, capped=capped),
+        "count_labels": {name: count_label(n, capped=capped) for name, n in type_counts.items()},
     }
 
 
@@ -281,6 +287,10 @@ async def _guarded(run: Awaitable[_SearchOutcome], message: str, *args: object) 
     """Await a search; a failure is logged with *message* and shows as no results."""
     try:
         return await run
+    except SearchTimeoutError:
+        # Expected under load or for a very broad query: no stack trace for it.
+        logging.getLogger(__name__).warning("Search timed out")
+        return [], 0, {}
     except Exception:
         logging.getLogger(__name__).exception(message, *args)
         return [], 0, {}

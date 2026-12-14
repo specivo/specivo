@@ -32,6 +32,8 @@ MAX_SEARCH_OFFSET = 1000
 # reports more as "1000+": counting every match of a common word costs as much
 # as the search itself, and nobody pages that far.
 SEARCH_COUNT_CAP = 1000
+#: Longest a keyword-search statement may run before it is cancelled (a 503 for the caller).
+SEARCH_STATEMENT_TIMEOUT_MS = 15_000
 # Results the MCP search tool returns at most.
 MCP_SEARCH_MAX_LIMIT = 50
 SEARCH_FTS_HEADLINE_OPTIONS = "MaxWords=35, MinWords=15, StartSel=<mark>, StopSel=</mark>"
