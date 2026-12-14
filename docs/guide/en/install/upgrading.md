@@ -206,6 +206,29 @@ Don't downgrade below `0140` once you have deleted a person whose agent saved re
 the downgrade clears the deleted person's id, and the series stopped for them resume as an
 autonomous agent's.
 
+### Search is locked while migrations `0141` and `0142` run
+
+Keyword search now uses its full-text indexes for every query. For that, two migrations rewrite
+search data once:
+
+- `0141` copies each search chunk's project and type onto the chunk (`search_chunks`). It drops
+  the chunk full-text index, updates every chunk in batches, and builds the index again.
+- `0142` marks the current version of each wiki page (`wiki_contents.is_current`) and replaces the
+  full-text index over all wiki versions with one over current versions only.
+
+Both hold an exclusive lock on their table until they finish: search, indexing of new content, and
+reading or saving wiki pages wait meanwhile. Plan for about one to two minutes per million search
+chunks and about a minute per million wiki versions. You don't need to run anything: the migrations run when the `api` container starts. After
+the upgrade, give the space of the rewritten rows back once:
+
+```bash
+docker compose exec db psql -U specivo specivo -c "VACUUM (ANALYZE) search_chunks" -c "VACUUM (ANALYZE) wiki_contents"
+```
+
+Keyword search counts now stop at 1,000 matches per kind and show **1000+** beyond that (see
+[Semantic search](semantic-search.md#keyword-semantic-and-hybrid)). REST clients read the new
+`total_is_lower_bound` field of `GET /api/v1/search/`.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again
