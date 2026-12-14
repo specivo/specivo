@@ -107,8 +107,9 @@ async def search_page(  # noqa: PLR0913
         else:
             active_filters = active_filters.model_copy(update={"tag_names": tag_clean})
 
+    lower_bound = False
     if q.strip():
-        results, total, type_counts = await _keyword_or_hybrid(
+        results, total, type_counts, lower_bound = await _keyword_or_hybrid(
             db, user, q, mode, scope, project_id, offset, limit, active_filters
         )
     elif active_filters is not None and tag_clean:
@@ -161,24 +162,30 @@ async def search_page(  # noqa: PLR0913
             "tags": [{"name": n} for n in tag_clean],
             "results": results,
             "total": total,
-            **_count_labels(q, mode, total, type_counts),
+            **_count_labels(q, mode, total, type_counts, lower_bound=lower_bound),
             "paging": paging,
             "type_counts": type_counts,
         },
     )
 
 
-def _count_labels(q: str, mode: str, total: int, type_counts: dict[str, int]) -> dict[str, Any]:
+def _count_labels(
+    q: str, mode: str, total: int, type_counts: dict[str, int], *, lower_bound: bool = False
+) -> dict[str, Any]:
     """The total and per-type counts as shown: ``1000+`` once keyword search stopped counting.
 
     Only keyword search caps its counts: a query *q* in any *mode* but hybrid
-    (see :func:`_keyword_or_hybrid`). Filter and tag listings count exactly.
+    (see :func:`_keyword_or_hybrid`). When hybrid search's total is a
+    *lower_bound* (see ``SearchService.hybrid_page``), it and every per-type
+    count read ``N+``: they count the same fused lists. Filter and tag
+    listings count exactly.
     """
     capped = bool(q.strip()) and mode != "hybrid"
-    return {
-        "total_label": count_label(total, capped=capped),
-        "count_labels": {name: count_label(n, capped=capped) for name, n in type_counts.items()},
-    }
+
+    def label(n: int) -> str:
+        return f"{n}+" if lower_bound else count_label(n, capped=capped)
+
+    return {"total_label": label(total), "count_labels": {name: label(n) for name, n in type_counts.items()}}
 
 
 async def _metadata_filter_labels(
@@ -306,16 +313,27 @@ async def _keyword_or_hybrid(
     offset: int,
     limit: int,
     filters: SearchFilters | None,
-) -> _SearchOutcome:
-    """A full-text search: hybrid when *mode* asks for it, else keyword."""
-    search_fn = _search_svc.hybrid_search if mode == "hybrid" else _search_svc.search
-    return await _guarded(
-        search_fn(db, q, user=user, project_id=project_id, scope=scope, offset=offset, limit=limit, filters=filters),
-        "Search failed for q=%r scope=%s mode=%s",
-        q,
-        scope,
-        mode,
-    )
+) -> tuple[list, int, dict[str, int], bool]:
+    """A full-text search: hybrid when *mode* asks for it, else keyword; True last when the total is a lower bound."""
+    kwargs: dict[str, Any] = {
+        "user": user,
+        "project_id": project_id,
+        "scope": scope,
+        "offset": offset,
+        "limit": limit,
+        "filters": filters,
+    }
+    lower_bound = False
+
+    async def hybrid() -> _SearchOutcome:
+        nonlocal lower_bound
+        page = await _search_svc.hybrid_page(db, q, **kwargs)
+        lower_bound = page.total_is_lower_bound
+        return page.results, page.total, page.type_counts
+
+    run = hybrid() if mode == "hybrid" else _search_svc.search(db, q, **kwargs)
+    outcome = await _guarded(run, "Search failed for q=%r scope=%s mode=%s", q, scope, mode)
+    return *outcome, lower_bound
 
 
 async def _audit_search(

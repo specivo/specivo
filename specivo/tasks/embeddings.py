@@ -286,6 +286,7 @@ async def _backfill_locked(model_id: int, reembed: bool, restart: bool, task_id:
     from specivo.core.locks import LockLostError, LockUnavailableError
     from specivo.models.search import EmbeddingModel
     from specivo.search import vectors
+    from specivo.services import embedding_model_retire
     from specivo.services.embedding_service import EMBED_BACKFILL_LOCK_TTL, EmbeddingService
 
     embedding = EmbeddingService()
@@ -303,9 +304,13 @@ async def _backfill_locked(model_id: int, reembed: bool, restart: bool, task_id:
     # The model's partitions first, committed on their own: creating them stops
     # content writes until the transaction ends, so not for the whole backfill.
     async with task_session() as session:
+        if await embedding_model_retire.is_retiring(session, model_id):
+            # Its partitions may be half gone: writing would bring them back.
+            logger.info("Embedding model %d is being retired; not backfilling it", model_id)
+            return
         model = await session.get(EmbeddingModel, model_id)
         if model is not None and embedding.is_model_usable(model):
-            await vectors.ensure_model_storage(session, model)
+            await vectors.ensure_model_storage_with_retries(session, model)
             await session.commit()
 
     async with task_session() as session:

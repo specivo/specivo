@@ -216,8 +216,8 @@ async def _run_search(
     ``(items, total, counts per type, whether the total is a lower bound)``.
     Without a query it is a filter listing (tagged items, else issues);
     with one, the mode picks keyword, semantic or hybrid search. Semantic
-    search reports no counts per type, and a lower-bound total when it ran
-    out of time before it could rank or count every match.
+    search reports no counts per type. Semantic and hybrid search report a
+    lower-bound total when they stopped before they saw every match.
     """
     common: dict[str, Any] = {
         "session": db,
@@ -237,8 +237,9 @@ async def _run_search(
     if req.mode == "semantic":
         page = await _service.semantic_search(**common, query=req.query, scope=req.scope)
         return page.results, page.total, {}, page.total_is_lower_bound
-    run = _service.hybrid_search if req.mode == "hybrid" else _service.search
-    return *await run(**common, query=req.query, scope=req.scope), False
+    if req.mode == "hybrid":
+        return await _service.hybrid_page(**common, query=req.query, scope=req.scope)
+    return *await _service.search(**common, query=req.query, scope=req.scope), False
 
 
 async def _audit_search(
@@ -281,8 +282,9 @@ def _reported_total(query: str, mode: str, total: int, lower_bound: bool) -> tup
     """The total a search response reports, and whether more match than it says.
 
     Keyword search stops counting past ``SEARCH_COUNT_CAP`` and reports the
-    cap; semantic search reports the matches it found when it ran out of time
-    (*lower_bound*); the other listings count exactly.
+    cap; semantic and hybrid search report the matches they saw when they
+    stopped before seeing every match (*lower_bound*); the other listings
+    count exactly.
     """
     if mode == "keyword" and bool(query.strip()) and count_is_lower_bound(total):
         return SEARCH_COUNT_CAP, True

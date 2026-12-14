@@ -1,14 +1,16 @@
 """Admin API for embedding model management.
 
 Only the bundled local model, registered by the seed command, can run, so the
-API cannot register models: it lists them, deletes one and starts a backfill.
+API cannot register models: it lists them, retires (deletes) one and starts a
+backfill. Retiring runs as a task (``specivo.services.embedding_model_retire``):
+the ``DELETE`` answers 202 and ``.../retire/status/`` follows it.
 """
 
 from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,10 +20,13 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.locks import LockUnavailableError, TokenLock, acquire_run_lock
 from specivo.core.redis import get_redis
+from specivo.models.maintenance_job import JOB_DONE
 from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
+from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 router = APIRouter(tags=["admin"])
+_audit = SecurityAuditService()
 
 
 # ---------------------------------------------------------------------------
@@ -38,6 +43,8 @@ class EmbeddingModelOut(BaseModel):
     is_default: bool
     passage_prefix: str | None = None
     query_prefix: str | None = None
+    #: A retire was asked and has not finished (running, or failed: ``DELETE`` again to retry).
+    retiring: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -51,32 +58,110 @@ class EmbeddingModelOut(BaseModel):
 async def list_embedding_models(
     current_user: User = Depends(require_admin_api),
     db: AsyncSession = DB_SESSION,
-) -> list[EmbeddingModel]:
-    """List all registered embedding models (admin only)."""
+) -> list[EmbeddingModelOut]:
+    """List all registered embedding models (admin only), each saying whether it is being retired."""
+    from specivo.services import embedding_model_retire
+
     result = await db.execute(select(EmbeddingModel).order_by(EmbeddingModel.id))
-    return list(result.scalars().all())
+    retiring = await embedding_model_retire.retiring_ids(db)
+    return [
+        EmbeddingModelOut.model_validate(model).model_copy(update={"retiring": model.id in retiring})
+        for model in result.scalars().all()
+    ]
 
 
-@router.delete("/admin/embedding-models/{model_id}/", status_code=204)
+@router.delete("/admin/embedding-models/{model_id}/", status_code=202)
 async def delete_embedding_model(
     model_id: int,
     current_user: User = Depends(require_admin_api),
     db: AsyncSession = DB_SESSION,
-) -> Response:
-    """Delete an embedding model and its vectors (admin only); the default model is refused (409)."""
-    from specivo.services.embedding_service import EmbeddingService
+) -> dict:
+    """Retire an embedding model: its vectors are dropped and the model deleted, in the background (admin only).
 
-    result = await db.execute(select(EmbeddingModel).where(EmbeddingModel.id == model_id))
-    model = result.scalar_one_or_none()
-    if model is None:
+    Answers 202 with the retire's status; follow it at ``.../retire/status/``
+    (``job.state`` ``done`` once the model is gone). The vector partitions are
+    detached concurrently, so searches and writes carry on; a busy table makes
+    the task try again later. Refused with 409 for the default model and while
+    a backfill of the model runs. Asked again while a retire runs, it answers
+    with that retire's status; after a failed one, or a running one whose task
+    was lost (``stale``), it starts it again. The request is audited
+    (``embedding_model_retire_requested``), and so is how the task ends.
+    """
+    from specivo.services import embedding_model_retire
+    from specivo.tasks.vector_storage import retire_embedding_model
+
+    model = await _model_or_404(db, model_id)
+    embedding_model_retire.refuse_default(model)
+    if (await _backfill_status(db, model_id))["running"]:
+        raise AppError(
+            code="embedding_backfill_running",
+            message=f"A backfill of embedding model {model.name} is running; retire it once that is done.",
+            status_code=409,
+        )
+    current = await _retire_status(db, model_id)
+    if current["running"]:
+        return current
+
+    task_id = str(uuid.uuid4())
+    restarted = current["job"] is not None and current["job"]["state"] != JOB_DONE
+    await embedding_model_retire.request(db, model, current_user, task_id, restarted=restarted)
+    await db.commit()
+    try:
+        retire_embedding_model.apply_async(args=[model_id], task_id=task_id)
+    except Exception as exc:
+        await embedding_model_retire.fail_request(db, model_id, task_id, exc)
+        await db.commit()
+        raise AppError(
+            code="queue_unavailable",
+            message="Cannot retire the model right now: the task queue is unavailable.",
+            status_code=503,
+        ) from exc
+    return await _retire_status(db, model_id)
+
+
+@router.get("/admin/embedding-models/{model_id}/retire/status/")
+async def retire_model_status(
+    model_id: int,
+    current_user: User = Depends(require_admin_api),
+    db: AsyncSession = DB_SESSION,
+) -> dict:
+    """How the retire of a model stands (``job``: steps done, state, error); 404 when neither model nor retire exist."""
+    status = await _retire_status(db, model_id)
+    if status["job"] is None and not status["exists"]:
         raise NotFoundError(f"Embedding model {model_id} not found")
-    await EmbeddingService().delete_model(db, model)
-    return Response(status_code=204)
+    return status
+
+
+async def _retire_status(db: AsyncSession, model_id: int) -> dict:
+    """Whether the model still exists, whether its retire task is running, and the retire job's progress.
+
+    ``stale``: the job says running but its task is gone (``DELETE`` again starts it anew).
+    """
+    from specivo.core.locks import FINISHED_TASK_STATES
+    from specivo.models.maintenance_job import JOB_RUNNING
+    from specivo.services import embedding_model_retire
+
+    job = await embedding_model_retire.status(db, model_id)
+    task_id = job["task_id"] if job else None
+    state = _task_state(task_id) if task_id else "IDLE"
+    stale = embedding_model_retire.is_stale(job, state)
+    exists = await db.scalar(select(EmbeddingModel.id).where(EmbeddingModel.id == model_id)) is not None
+    running = job is not None and job["state"] == JOB_RUNNING and state not in FINISHED_TASK_STATES and not stale
+    return {
+        "model_id": model_id,
+        "exists": exists,
+        "task_id": task_id,
+        "state": state,
+        "running": running,
+        "stale": stale,
+        "job": job,
+    }
 
 
 @router.post("/admin/embedding-models/{model_id}/backfill/", status_code=202)
 async def backfill_model(
     model_id: int,
+    request: Request,
     reembed: bool = Query(
         False, description="Recompute the embedding of every chunk, not only of chunks that have none."
     ),
@@ -99,12 +184,22 @@ async def backfill_model(
     Runs as a task on the embedding queue, in batches committed one by one;
     follow it at ``.../backfill/status/``. Answers 409 when the model cannot
     run, because its files are missing or its provider is not supported, and
-    when a backfill of the model is already running.
+    when a backfill of the model is already running. The start is audited
+    (``embedding_backfill_started``).
     """
     from specivo.services.embedding_service import EMBED_BACKFILL_LOCK_TTL, EmbeddingService, backfill_lock_key
     from specivo.tasks.embeddings import backfill_model_embeddings
 
     model = await _model_or_404(db, model_id)
+    from specivo.services import embedding_model_retire
+
+    if await embedding_model_retire.is_retiring(db, model_id):
+        raise AppError(
+            code="embedding_model_retiring",
+            message=f"Embedding model {model.name} is being retired; it cannot be backfilled.",
+            status_code=409,
+            details={"retire": await embedding_model_retire.status(db, model_id)},
+        )
     if not EmbeddingService().is_model_usable(model):
         raise AppError(
             code="embedding_model_unavailable",
@@ -141,6 +236,16 @@ async def backfill_model(
             message="Cannot start a backfill right now: the task queue is unavailable.",
             status_code=503,
         ) from exc
+    details = {"model_id": model_id, "model_name": model.name, "task_id": task_id, "reembed": reembed}
+    await _audit.log_event(
+        db,
+        AuditEvent.EMBEDDING_BACKFILL_STARTED,
+        user_id=current_user.id,
+        resource_type="embedding_model",
+        resource_id=model_id,
+        details=details | {"restart": restart} | embedding_model_retire.principal_details(current_user),
+        request=request,
+    )
 
     return {"status": "backfill_started", "model_id": model_id, "reembed": reembed, "task_id": task_id}
 

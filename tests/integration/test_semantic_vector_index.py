@@ -16,8 +16,13 @@ the scan while too few candidates are visible. These tests check that:
   wider round;
 - a reader with few chunks is ranked exactly, and past the candidate cap one
   exact round over the reader's projects finds what the index rounds missed;
-- a filtered search whose matches are rare returns them all with a total the
-  pages reach, and a lower-bound total when that exact round times out;
+- a selective filter (an issue status) is ranked exactly over the chunks it
+  leaves, from the start or after the index rounds, with an exact total;
+  the total is a lower bound when that exact round times out or the filter
+  leaves more chunks than an exact round may score;
+- an administrator's total is counted over the widest index window, never
+  over every embedding: a lower bound when the window is full, exact (and
+  reached by the pages) when it holds the whole index;
 - an older pgvector without iterative scans gets the exact ranking;
 - a model of another size (768) is indexed and searched through its own index;
 - hybrid search still fuses keyword and semantic hits through the index.
@@ -588,23 +593,55 @@ async def _semantic_page(db: AsyncSession, user: User, **kwargs: Any) -> tuple[s
 
 
 @pytest.mark.serial
-async def test_a_filtered_search_whose_matches_are_rare_returns_them_all_with_a_matching_total(
+async def test_a_selective_filter_is_ranked_exactly_over_its_own_chunks(
     db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An administrator's status filter keeps 9 of 159 issues: the pages and the total agree."""
+    """An administrator's status filter keeps 9 of 159 issues: one exact round over their chunks, no index round.
+
+    The true nearest results and an exact total, however many chunks the
+    instance holds: the prefilter, not the reader's scope, bounds the round.
+    """
     monkeypatch.setattr(scan_module, "SEMANTIC_MAX_INDEX_CANDIDATES", 100)
     status_id, close, far = await _filtered_admin_world(db_session, world)
 
+    captured = _captures_search(db_session, monkeypatch)
     async with private_index_scans(db_session, world.model):
         found = await _semantic_page(db_session, world.admin, filters=SearchFilters(status_id=status_id))
 
     assert found == (set(close + far), 9, False)
+    assert len(captured) == 1
+    assert "LIMIT :candidates" not in captured[0][0]
+    assert "ce.chunk_id IN (" in captured[0][0]
+
+
+@pytest.mark.serial
+async def test_past_the_candidate_cap_the_exact_round_scores_only_the_filters_chunks(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More filtered chunks than an upfront exact scan takes: index rounds, then one exact round over them.
+
+    The bound of that round is the number of chunks the filter leaves (9),
+    not the administrator's scope (159), which here is over it.
+    """
+    _index_rounds_for_everyone(monkeypatch)
+    monkeypatch.setattr(scan_module, "SEMANTIC_MAX_INDEX_CANDIDATES", 100)
+    monkeypatch.setattr(scan_module, "SEMANTIC_EXACT_PASS_MAX_CHUNKS", 100)
+    status_id, close, far = await _filtered_admin_world(db_session, world)
+
+    captured = _captures_search(db_session, monkeypatch)
+    async with private_index_scans(db_session, world.model):
+        found = await _semantic_page(db_session, world.admin, filters=SearchFilters(status_id=status_id))
+
+    assert found == (set(close + far), 9, False)
+    assert [params.get("candidates") for _, params in captured] == [40, 100, None]
+    assert "ce.chunk_id IN (" in captured[-1][0]
 
 
 @pytest.mark.serial
 async def test_when_the_exact_round_times_out_the_total_is_what_was_found_as_a_lower_bound(
     db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _index_rounds_for_everyone(monkeypatch)
     monkeypatch.setattr(scan_module, "SEMANTIC_MAX_INDEX_CANDIDATES", 100)
     status_id, close, _far = await _filtered_admin_world(db_session, world)
     bounded = search_service_module.run_bounded
@@ -619,6 +656,64 @@ async def test_when_the_exact_round_times_out_the_total_is_what_was_found_as_a_l
         found = await _semantic_page(db_session, world.admin, filters=SearchFilters(status_id=status_id))
 
     assert found == (set(close), 3, True)
+
+
+@pytest.mark.serial
+async def test_past_the_exact_round_bound_the_widest_round_is_a_lower_bound(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The filter leaves more chunks than an exact round may score: no exact round runs."""
+    _index_rounds_for_everyone(monkeypatch)
+    monkeypatch.setattr(scan_module, "SEMANTIC_MAX_INDEX_CANDIDATES", 100)
+    monkeypatch.setattr(scan_module, "SEMANTIC_EXACT_PASS_MAX_CHUNKS", 5)
+    status_id, close, _far = await _filtered_admin_world(db_session, world)
+
+    captured = _captures_search(db_session, monkeypatch)
+    async with private_index_scans(db_session, world.model):
+        found = await _semantic_page(db_session, world.admin, filters=SearchFilters(status_id=status_id))
+
+    assert found == (set(close), 3, True)
+    assert [params["candidates"] for _, params in captured] == [40, 100]
+
+
+@pytest.mark.serial
+async def test_an_administrators_total_is_counted_over_the_widest_window_never_every_embedding(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full first page, more matches than the widest window holds: its count, as a lower bound."""
+    monkeypatch.setattr(scan_module, "SEMANTIC_MAX_INDEX_CANDIDATES", 100)
+    rng = random.Random(23)
+    await _add_issues(db_session, world, world.visible, [_near(_axis(0), 0.05, rng) for _ in range(160)])
+
+    captured = _captures_search(db_session, monkeypatch)
+    async with private_index_scans(db_session, world.model):
+        ids, total, lower_bound = await _semantic_page(db_session, world.admin)
+
+    assert (len(ids), total, lower_bound) == (10, 100, True)
+    # Only index rounds: the page's, then the count over the widest window.
+    assert [params["candidates"] for _, params in captured] == [40, 100]
+    assert all("LIMIT :candidates" in sql for sql, _ in captured)
+
+
+@pytest.mark.serial
+async def test_an_exact_index_total_is_reached_by_the_pages(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The widest window holds the whole index: the total is exact, and paging through finds every match."""
+    monkeypatch.setattr(scan_module, "SEMANTIC_MAX_INDEX_CANDIDATES", 100)
+    rng = random.Random(29)
+    issues = await _add_issues(db_session, world, world.visible, [_near(_axis(0), 0.05, rng) for _ in range(60)])
+
+    seen: set[int] = set()
+    totals: set[tuple[int, bool]] = set()
+    async with private_index_scans(db_session, world.model):
+        for offset in range(0, 60, 10):
+            ids, total, lower_bound = await _semantic_page(db_session, world.admin, offset=offset)
+            seen |= ids
+            totals.add((total, lower_bound))
+
+    assert totals == {(60, False)}
+    assert seen == set(issues)
 
 
 # ---------------------------------------------------------------------------

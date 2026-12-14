@@ -16,7 +16,7 @@ import html
 import json
 import logging
 import re
-from collections.abc import Hashable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,7 +24,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import (
-    RRF_K,
     SEARCH_HYBRID_PREFETCH_LIMIT,
     SEARCH_SNIPPET_MAX_CHARS,
 )
@@ -33,13 +32,11 @@ from specivo.models.role import RoleBuiltin
 from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
 from specivo.schemas.search import (
-    SOURCE_TYPE_TO_DISPLAY,
     SearchFilters,
     SearchResult,
     SearchResultType,
     SearchSourceType,
 )
-from specivo.search import vectors
 from specivo.services import (
     issue_ownership,
     search_decisions,
@@ -47,9 +44,12 @@ from specivo.services import (
     search_person_binding,
 )
 from specivo.services import search_semantic_scan as semantic_scan
+from specivo.services import search_semantic_sql as semantic_sql
 from specivo.services.api_key_scope import acts_as_admin, scope_project_ids
 from specivo.services.permission_service import Permission
 from specivo.services.search_attachment_gate import admin_comment_file_sql
+from specivo.services.search_hybrid import Fused, HybridPage
+from specivo.services.search_hybrid import empty_type_counts as _empty_type_counts
 from specivo.services.search_keyword import run_bounded
 from specivo.services.search_module_gate import WIKI_GATE
 from specivo.services.search_semantic_scan import SemanticPage
@@ -124,29 +124,6 @@ def _role_grants(permission: str, alias: str = "r") -> str:
     interpolating it is safe.
     """
     return f"(jsonb_exists({alias}.permissions, '{permission}') OR jsonb_exists({alias}.permissions, '*'))"
-
-
-def rrf_scores[K: Hashable](fts_ids: Sequence[K], sem_ids: Sequence[K], k: int = RRF_K) -> dict[K, float]:
-    """Reciprocal Rank Fusion scores of the items of two ranked lists, in order of first appearance.
-
-    RRF score for item i = sum over lists L of: 1 / (k + rank_L(i))
-    where rank_L(i) is the 1-based rank in list L (0 if absent).
-    """
-    scores: dict[K, float] = {}
-    for rank_0, item_id in enumerate(fts_ids):
-        scores[item_id] = scores.get(item_id, 0.0) + 1.0 / (k + rank_0 + 1)
-    for rank_0, item_id in enumerate(sem_ids):
-        scores[item_id] = scores.get(item_id, 0.0) + 1.0 / (k + rank_0 + 1)
-    return scores
-
-
-def rrf_fuse[K: Hashable](fts_ids: Sequence[K], sem_ids: Sequence[K], k: int = RRF_K) -> list[K]:
-    """Merge two ranked ID lists using Reciprocal Rank Fusion (:func:`rrf_scores`), best first.
-
-    Items with equal scores keep their order of first appearance.
-    """
-    scores = rrf_scores(fts_ids, sem_ids, k)
-    return sorted(scores, key=lambda x: scores[x], reverse=True)
 
 
 # ---------------------------------------------------------------------------
@@ -334,20 +311,6 @@ def _clean_snippet(snippet: str | None) -> str | None:
     clean = html.escape(clean)
     clean = clean.replace("\x00MARK_OPEN\x00", "<mark>").replace("\x00MARK_CLOSE\x00", "</mark>")
     return clean  # noqa: RET504
-
-
-def _empty_type_counts(*, include_all: bool = False) -> dict[str, int]:
-    """Return a zeroed type_counts dict."""
-    counts = {
-        "issues": 0,
-        "wiki": 0,
-        "comments": 0,
-        "attachments": 0,
-        "decisions": 0,
-    }
-    if include_all:
-        counts["all"] = 0
-    return counts
 
 
 def _fts_result(row: Any) -> SearchResult:
@@ -596,10 +559,6 @@ class SearchService:
     def _attachment_semantic_vis(self, user: User) -> str:
         """Attachment visibility for semantic search (aliases ``att``, ``att_iss``, ``att_wp``, ``att_w``)."""
         return self._attachment_visibility_sql(user, "att", "att_iss", "att_wp", "att_w")
-
-    def _attachment_semantic_count_vis(self, user: User) -> str:
-        """Attachment visibility for the semantic count query (aliases ``att_c``, ``att_c_iss``, ...)."""
-        return self._attachment_visibility_sql(user, "att_c", "att_c_iss", "att_c_wp", "att_c_w")
 
     # ------------------------------------------------------------------
     # Metadata filter builder
@@ -1329,20 +1288,19 @@ class SearchService:
 
         # Visibility filters for semantic search (CTE-optimized)
         cte_prefix = self._visibility_cte_sql(user)
-        branches = self._semantic_branches(user, filters, params, pinned, scope)
-        if branches is None:
+        sem_where_or = self._semantic_branches(user, filters, params, pinned, scope)
+        if sem_where_or is None:
             return SemanticPage([], 0)
-        sem_where_or, count_where_or = branches
 
         # Candidates come from the projects the reader can read something in
         # (within the scope asked for); each hit is still checked against its
         # live owner by the ranked query (search_semantic_scan).
         projects = await self._keyword_scope(session, cte_prefix, params, project_id, project_ids)
-        scan = await semantic_scan.choose_scan(session, model, projects)
+        scan = await semantic_scan.choose_scan(session, model, projects, sem_where_or.prefilter, params)
         if scan is None:
             return SemanticPage(pinned[pinned_slice], len(pinned))
         params.update(semantic_scan.scan_params(scan))
-        ranked_sql = _semantic_ranked_sql(project_filter, score_filter, sem_where_or)
+        ranked_sql = semantic_sql.ranked_sql(project_filter, score_filter, sem_where_or.branches)
 
         # Rank the first offset + limit entities; the page is cut in Python.
         # The one-row ``fetched`` side reports how many candidates the round
@@ -1360,34 +1318,14 @@ class SearchService:
             return await run_bounded(session, statement(exact), bound)
 
         needed = ranked_offset + ranked_limit
-        params["needed"] = needed
-        ranked = semantic_scan.Ranked([])
-        if needed > 0:
-            ranked = await semantic_scan.run_rounds(session, scan, params, needed, min_similarity, run)
+        count = not skip_count
+        ranked = await semantic_scan.rank(session, scan, params, needed, min_similarity, run, count=count)
 
-        results = [_semantic_result(row) for row in ranked.rows[ranked_offset:]]
+        results = [_semantic_result(row) for row in ranked.rows[ranked_offset:needed]]
         await search_decisions.fill_statuses(session, results)
         if pinned:
             results = self._rank_pinned_first(pinned[pinned_slice], results)
-        if skip_count:
-            return SemanticPage(results, 0)
-        count_sql = f"""
-            {cte_prefix}
-            SELECT COUNT(DISTINCT (ss.source_type, ss.entity_id))
-            FROM ({vectors.scored_sql(model, by_project=scan.by_project)}) ce
-            JOIN search_chunks sc ON sc.id = ce.chunk_id
-            JOIN search_sources ss ON ss.id = sc.source_id
-            LEFT JOIN attachments att_c ON ss.source_type = '{_SST_ATTACHMENT}' AND att_c.id = ss.entity_id
-            LEFT JOIN issues att_c_iss ON att_c.container_type = 'Issue' AND att_c_iss.id = att_c.container_id
-            LEFT JOIN wiki_pages att_c_wp ON att_c.container_type = 'WikiPage' AND att_c_wp.id = att_c.container_id
-            LEFT JOIN wikis att_c_w ON att_c_w.id = att_c_wp.wiki_id
-            WHERE true
-            {project_filter}
-            {exact_score_filter}
-            AND {count_where_or}
-        """  # noqa: S608
-        total, lower_bound = await semantic_scan.total(session, count_sql, params, ranked, needed, len(pinned))
-        return SemanticPage(results, total, lower_bound)
+        return ranked.page(results, needed, len(pinned), counted=count)
 
     async def _semantic_pinned(
         self,
@@ -1420,11 +1358,13 @@ class SearchService:
         params: dict[str, Any],
         pinned: list[SearchResult],
         scope: str,
-    ) -> tuple[str, str] | None:
-        """The ``WHERE`` alternatives per source type for the ranked query and for the count.
+    ) -> semantic_sql.SemanticWhere | None:
+        """The ``WHERE`` alternatives per source type for the ranked query (which also counts the matches).
 
-        ``None`` when *scope* leaves no source type to search. Fills *params*
-        with the tag filter, pinned issue and issue filter parameters.
+        With them, the prefilter of the exact rounds when the scope, an issue
+        filter or a tag narrows the sources. ``None`` when *scope* leaves no
+        source type to search. Fills *params* with the tag filter, pinned issue
+        and issue filter parameters.
         """
         issue_vis = self._issue_visibility_cte_clause(user, alias="i2")
         wiki_vis = self._wiki_visibility_cte_clause(user, alias="w2")
@@ -1480,24 +1420,22 @@ class SearchService:
                     ))"""  # noqa: S608
         att_branch = f"""(ss.source_type = '{_SST_ATTACHMENT}' AND att.id IS NOT NULL
                      {att_sem_vis})"""
-        att_count_branch = f"""(ss.source_type = '{_SST_ATTACHMENT}' AND att_c.id IS NOT NULL
-                     {self._attachment_semantic_count_vis(user)})"""
 
-        _or_join = "\n                    OR\n                    "
         in_scope = _SEMANTIC_SCOPES.get(scope, _SEMANTIC_SCOPES["all"])
-        _result_branches = [b for kind, b in (("issue", issue_branch), ("wiki", wiki_branch)) if kind in in_scope]
-        _count_branches = list(_result_branches)
+        branches = {"issue": issue_branch, "wiki": wiki_branch}
         if not tags_active:
-            decision = ("decision", search_decisions.semantic_branch(user))
-            branches = (("comment", comment_branch), ("att", att_branch), decision)
-            counted = (("comment", comment_branch), ("att", att_count_branch), decision)
-            _result_branches += [b for kind, b in branches if kind in in_scope]
-            _count_branches += [b for kind, b in counted if kind in in_scope]
-        if not _result_branches:
+            decision_branch = search_decisions.semantic_branch(user)
+            branches |= {"comment": comment_branch, "att": att_branch, "decision": decision_branch}
+        kinds = tuple(kind for kind in branches if kind in in_scope)
+        if not kinds:
             return None
-        sem_where_or = "(\n                    " + _or_join.join(_result_branches) + "\n                )"
-        count_where_or = "(\n                    " + _or_join.join(_count_branches) + "\n                )"
-        return sem_where_or, count_where_or
+        # A scope, an issue filter or a tag narrows the chunks the exact rounds score (search_semantic_sql).
+        narrowed = scope != "all" or tags_active or bool(issue_field_filter.strip())
+        or_join = "\n                    OR\n                    "
+        return semantic_sql.SemanticWhere(
+            "(\n                    " + or_join.join(branches[k] for k in kinds) + ")",
+            semantic_sql.Prefilter(kinds, issue_field_filter, wiki_tag_vis) if narrowed else None,
+        )
 
     async def hybrid_search(
         self,
@@ -1511,6 +1449,22 @@ class SearchService:
         limit: int = 25,
         filters: SearchFilters | None = None,
     ) -> tuple[list[SearchResult], int, dict[str, int]]:
+        """:meth:`hybrid_page` without whether its total is a lower bound: ``(results, total, type_counts)``."""
+        page = await self.hybrid_page(session, query, user, project_id, project_ids, scope, offset, limit, filters)
+        return page.results, page.total, page.type_counts
+
+    async def hybrid_page(
+        self,
+        session: AsyncSession,
+        query: str,
+        user: User,
+        project_id: int | None = None,
+        project_ids: list[int] | None = None,
+        scope: str = "all",
+        offset: int = 0,
+        limit: int = 25,
+        filters: SearchFilters | None = None,
+    ) -> HybridPage:
         """Hybrid search: semantic (pgvector) + keyword (tsvector), RRF fusion.
 
         1. Run FTS query (existing search logic) -> ranked list with IDs
@@ -1526,9 +1480,11 @@ class SearchService:
         directly and placed ahead of the fused ranking, rather than fused:
         RRF would let a strong semantic neighbour outrank the exact hit.
 
-        Returns:
-            Tuple of (results, total, type_counts). The type_counts are derived
-            from the FTS count query (accurate per-type totals from the DB).
+        The total is the number of fused results. It is a lower bound
+        (``total_is_lower_bound``) when either side may have more than it
+        fetched: a side that filled its ``SEARCH_HYBRID_PREFETCH_LIMIT``, or a
+        semantic side whose rounds stopped short (``search_semantic_scan``).
+        The type counts are those of the fused results.
         """
         # Narrow to the authenticating API key's project limit, if any.
         project_id, project_ids = scope_project_ids(project_id, project_ids)
@@ -1563,26 +1519,25 @@ class SearchService:
             skip_count=True,
             resolve_identifiers=False,
         )
-        sem_results = (
-            await self.semantic_search(
-                session,
-                query,
-                user=user,
-                project_id=project_id,
-                project_ids=project_ids,
-                offset=0,
-                limit=SEARCH_HYBRID_PREFETCH_LIMIT,
-                skip_count=True,
-                filters=filters,
-                resolve_identifiers=False,
-                scope=scope,
-            )
-        )[0]
+        sem_results, _sem_total, sem_short = await self.semantic_search(
+            session,
+            query,
+            user=user,
+            project_id=project_id,
+            project_ids=project_ids,
+            offset=0,
+            limit=SEARCH_HYBRID_PREFETCH_LIMIT,
+            skip_count=True,
+            filters=filters,
+            resolve_identifiers=False,
+            scope=scope,
+        )
+        lower_bound = sem_short or SEARCH_HYBRID_PREFETCH_LIMIT <= max(len(fts_results), len(sem_results))
 
         if not fts_results and not sem_results and not pinned:
-            return [], 0, _empty_type_counts(include_all=True)
+            return HybridPage([], 0, _empty_type_counts(include_all=True), lower_bound)
 
-        fused = _Fused.of(fts_results, sem_results, pinned)
+        fused = Fused.of(fts_results, sem_results, pinned)
         type_counts = fused.type_counts()
         ranked_keys = fused.in_scope(scope)
         type_counts["issues"] += len(pinned)
@@ -1595,93 +1550,7 @@ class SearchService:
         if pinned:
             results = self._rank_pinned_first(pinned[pinned_slice], results)
 
-        return results, total, type_counts
-
-
-# ---------------------------------------------------------------------------
-# Hybrid fusion
-# ---------------------------------------------------------------------------
-
-#: The type_counts key of each displayed result type.
-_COUNT_KEY_OF_TYPE: dict[str, str] = {
-    SearchResultType.ISSUE: "issues",
-    SearchResultType.WIKI: "wiki",
-    SearchResultType.COMMENT: "comments",
-    SearchResultType.ATTACHMENT: "attachments",
-    SearchResultType.DECISION: search_decisions.SCOPE,
-}
-
-
-def _result_key(result: SearchResult) -> str:
-    """The composite ``type:id`` key that tells results of different types apart."""
-    return f"{result.result_type}:{result.id}"
-
-
-@dataclass
-class _Fused:
-    """The keyword and semantic lists of a hybrid search fused by RRF, pinned issues left out."""
-
-    ranked_keys: list[str]
-    scores: dict[str, float]
-    results: dict[str, SearchResult]
-    fts_ranks: dict[str, int]
-    sem_ranks: dict[str, int]
-
-    @classmethod
-    def of(cls, fts_results: list[SearchResult], sem_results: list[SearchResult], pinned: list[SearchResult]) -> _Fused:
-        # The pinned issues lead; drop them from the fused lists.
-        pinned_keys = {_result_key(r) for r in pinned}
-        fts = [r for r in fts_results if _result_key(r) not in pinned_keys]
-        sem = [r for r in sem_results if _result_key(r) not in pinned_keys]
-        fts_keys = [_result_key(r) for r in fts]
-        sem_keys = [_result_key(r) for r in sem]
-        # A result found by both sides is shown as the keyword side has it.
-        results: dict[str, SearchResult] = {}
-        for r in [*fts, *sem]:
-            results.setdefault(_result_key(r), r)
-        scores = rrf_scores(fts_keys, sem_keys, RRF_K)
-        return cls(
-            ranked_keys=sorted(scores, key=lambda x: scores[x], reverse=True),
-            scores=scores,
-            results=results,
-            fts_ranks={key: i + 1 for i, key in enumerate(fts_keys)},
-            sem_ranks={key: i + 1 for i, key in enumerate(sem_keys)},
-        )
-
-    def _display_type(self, key: str) -> str | None:
-        return SOURCE_TYPE_TO_DISPLAY.get(self.results[key].result_type)
-
-    def type_counts(self) -> dict[str, int]:
-        """Per-type counts of the fused results (not of the keyword side alone), without ``all``."""
-        counts = _empty_type_counts()
-        for key in self.ranked_keys:
-            count_key = _COUNT_KEY_OF_TYPE.get(self._display_type(key) or "")
-            if count_key:
-                counts[count_key] += 1
-        return counts
-
-    def in_scope(self, scope: str) -> list[str]:
-        """The ranked keys of *scope*'s type (all of them for ``all``)."""
-        if scope == "all":
-            return self.ranked_keys
-        allowed = {key for key, count_key in _COUNT_KEY_OF_TYPE.items() if count_key == scope}
-        return [key for key in self.ranked_keys if self._display_type(key) in allowed]
-
-    def result(self, key: str) -> SearchResult:
-        """The result of *key* with its RRF score and its rank on each side."""
-        r = self.results[key]
-        return SearchResult(
-            result_type=r.result_type,
-            id=r.id,
-            title=r.title,
-            subtitle=r.subtitle,
-            snippet=r.snippet,
-            score=self.scores[key],
-            project_key=r.project_key,
-            fts_rank=self.fts_ranks.get(key),
-            sem_rank=self.sem_ranks.get(key),
-            status=r.status,
-        )
+        return HybridPage(results, total, type_counts, lower_bound)
 
 
 # ---------------------------------------------------------------------------
@@ -1718,88 +1587,6 @@ def _semantic_project_filter(project_id: int | None, project_ids: list[int] | No
         params["project_id"] = project_id
         return "AND ss.project_id = :project_id"
     return ""
-
-
-def _semantic_ranked_sql(project_filter: str, score_filter: str, sem_where_or: str) -> str:
-    """The query ranking the visible ``nearest`` chunks: the best chunk per entity, at most ``:needed`` rows."""
-    return f"""
-            SELECT result_type, id, title, subtitle, snippet, score, project_key
-            FROM (
-                SELECT DISTINCT ON (ss.source_type, ss.entity_id)
-                    CASE ss.source_type
-                        WHEN '{_SST_WIKI_PAGE}' THEN '{_SRT_WIKI}'
-                        WHEN '{_SST_JOURNAL}' THEN '{_SRT_COMMENT}'
-                        ELSE ss.source_type
-                    END as result_type,
-                    ss.entity_id as id,
-                    CASE
-                        WHEN ss.source_type = '{_SST_ISSUE}' THEN
-                            iss.project_key || '-' || iss.sequence_number
-                        WHEN ss.source_type = '{_SST_WIKI_PAGE}' THEN
-                            wp.title
-                        WHEN ss.source_type = '{_SST_JOURNAL}' THEN
-                            cmt_iss.project_key || '-' || cmt_iss.sequence_number
-                        WHEN ss.source_type = '{_SST_ATTACHMENT}' THEN
-                            CASE
-                                WHEN att.container_type = 'Issue' THEN
-                                    att_iss.project_key || '-' || CAST(att_iss.sequence_number AS text)
-                                WHEN att.container_type = 'WikiPage' THEN att_wp.title
-                                ELSE CAST(att.container_id AS text)
-                            END
-                        {search_decisions.SEMANTIC_TITLE}
-                        ELSE CAST(ss.entity_id AS text)
-                    END as title,
-                    CASE
-                        WHEN ss.source_type = '{_SST_ISSUE}' THEN
-                            iss.subject
-                        WHEN ss.source_type = '{_SST_WIKI_PAGE}' THEN
-                            wp.slug
-                        WHEN ss.source_type = '{_SST_JOURNAL}' THEN
-                            left(sc.content, {SEARCH_SNIPPET_MAX_CHARS})
-                        WHEN ss.source_type = '{_SST_ATTACHMENT}' THEN
-                            att.filename
-                        {search_decisions.SEMANTIC_SUBTITLE}
-                        ELSE NULL
-                    END as subtitle,
-                    left(sc.content, {SEARCH_SNIPPET_MAX_CHARS}) as snippet,
-                    n.score,
-                    CASE
-                        WHEN ss.source_type = '{_SST_ISSUE}' THEN
-                            iss.project_key
-                        WHEN ss.source_type = '{_SST_WIKI_PAGE}' THEN
-                            wp_proj.key
-                        WHEN ss.source_type = '{_SST_JOURNAL}' THEN
-                            cmt_iss.project_key
-                        WHEN ss.source_type = '{_SST_ATTACHMENT}' THEN
-                            COALESCE(att_iss_p.key, att_wp_p.key)
-                        {search_decisions.SEMANTIC_PROJECT_KEY}
-                        ELSE ''
-                    END as project_key
-                FROM nearest n
-                JOIN search_chunks sc ON sc.id = n.chunk_id
-                JOIN search_sources ss ON ss.id = sc.source_id
-                LEFT JOIN issues iss ON ss.source_type = '{_SST_ISSUE}' AND iss.id = ss.entity_id
-                LEFT JOIN wiki_pages wp ON ss.source_type = '{_SST_WIKI_PAGE}' AND wp.id = ss.entity_id
-                LEFT JOIN wikis wp_w ON wp_w.id = wp.wiki_id
-                LEFT JOIN projects wp_proj ON wp_proj.id = wp_w.project_id
-                LEFT JOIN journals cmt_j ON ss.source_type = '{_SST_JOURNAL}' AND cmt_j.id = ss.entity_id
-                LEFT JOIN issues cmt_iss ON cmt_iss.id = cmt_j.issue_id
-                LEFT JOIN attachments att ON ss.source_type = '{_SST_ATTACHMENT}' AND att.id = ss.entity_id
-                LEFT JOIN issues att_iss ON att.container_type = 'Issue' AND att_iss.id = att.container_id
-                LEFT JOIN projects att_iss_p ON att_iss_p.id = att_iss.project_id
-                LEFT JOIN wiki_pages att_wp ON att.container_type = 'WikiPage' AND att_wp.id = att.container_id
-                LEFT JOIN wikis att_w ON att_w.id = att_wp.wiki_id
-                LEFT JOIN projects att_wp_p ON att_wp_p.id = att_w.project_id
-                {search_decisions.SEMANTIC_JOINS}
-                WHERE 1=1
-                {project_filter}
-                {score_filter}
-                AND {sem_where_or}
-                ORDER BY ss.source_type, ss.entity_id, n.score DESC
-            ) deduped
-            ORDER BY score DESC, result_type, id
-            LIMIT :needed
-        """  # noqa: S608
 
 
 def _semantic_result(row: Any) -> SearchResult:

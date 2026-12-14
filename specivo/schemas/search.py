@@ -94,8 +94,10 @@ class SearchResponse(PaginatedResponse[SearchResult]):
         description=(
             f"True when keyword search stopped counting at {SEARCH_COUNT_CAP} matches: "
             f"total_count is then {SEARCH_COUNT_CAP} and there are more (shown as {SEARCH_COUNT_CAP}+). "
-            "Also true when semantic search ran out of time before it could rank or count every match: "
-            "total_count is then the number of matches it found, and there may be more."
+            "Also true when semantic or hybrid search stopped before it saw every match (shown as N+): "
+            "total_count is then the number of matches it saw, and there may be more. Semantic search "
+            "counts the matches among the closest candidates the vector index returns (up to 10,000); "
+            "hybrid search counts the fused results of its two prefetched lists."
         ),
     )
 
@@ -108,8 +110,9 @@ def count_is_lower_bound(count: int) -> bool:
 def count_label(count: int, *, capped: bool) -> str:
     """A search count as shown: ``1000+`` past the cap when keyword search made it (*capped*), else the number.
 
-    Only keyword search stops counting at the cap; filter and tag listings,
-    semantic and hybrid search count exactly, and their counts are shown as they are.
+    Only keyword search stops counting at the cap; filter and tag listings
+    count exactly. Semantic and hybrid search say themselves when their count
+    is a lower bound (shown ``N+``, see ``total_is_lower_bound``).
     """
     return f"{SEARCH_COUNT_CAP}+" if capped and count_is_lower_bound(count) else str(count)
 

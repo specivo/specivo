@@ -50,10 +50,11 @@ async def _search(
             raise NotFoundError(f"Project '{project_key}' not found") from None
         project_id = project.id
 
-    # Semantic search that ran out of time reports the matches it found, as a lower bound.
+    # Semantic and hybrid search that stopped before seeing every match report the matches they saw,
+    # as a lower bound.
     lower_bound = False
     if mode == "hybrid":
-        results, total, _type_counts = await _search_svc.hybrid_search(
+        results, total, _type_counts, lower_bound = await _search_svc.hybrid_page(
             session, query, user=user, project_id=project_id, scope=scope, limit=limit
         )
     elif mode == "semantic":
@@ -91,7 +92,7 @@ async def _search(
 
 
 def _total_label(total: int, mode: str, lower_bound: bool) -> str:
-    """The total as shown: ``1000+`` past keyword search's cap, ``N+`` when semantic search ran out of time."""
+    """The total as shown: ``1000+`` past keyword search's cap, ``N+`` when semantic or hybrid search stopped short."""
     return f"{total}+" if lower_bound else count_label(total, capped=mode == "keyword")
 
 

@@ -42,6 +42,7 @@ from sqlalchemy.orm import Session
 
 from specivo.core.config import get_settings
 from specivo.core.constants import SEARCH_EMBED_DEBOUNCE_SECONDS
+from specivo.core.exceptions import AppError
 from specivo.core.sql_ids import id_in
 from specivo.models.attachment import Attachment
 from specivo.models.decision import Decision
@@ -469,9 +470,13 @@ def describe_error(exc: BaseException) -> str:
     """Name an error without its message, which can quote the content being written.
 
     A database error's message includes the statement's parameters, so only its
-    class and SQLSTATE are given. Log the full exception at DEBUG if needed.
+    class and SQLSTATE are given. Our own :class:`AppError` adds its ``code``
+    (a fixed identifier, never content). Log the full exception at DEBUG if
+    needed.
     """
     name = type(exc).__name__
+    if isinstance(exc, AppError):
+        return f"{name} ({exc.code})"
     if isinstance(exc, DBAPIError):
         orig = exc.orig
         code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)

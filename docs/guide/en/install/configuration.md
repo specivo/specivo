@@ -530,14 +530,17 @@ records over the REST API:
 curl -H "Authorization: Bearer $TOKEN" https://specivo.example.com/api/v1/admin/maintenance-jobs/
 ```
 
-Each entry names the job (`embedding_backfill`, `fts_reindex`, `link_rebuild`) and its scope
+Each entry names the job (`embedding_backfill`, `embedding_model_retire`, `fts_reindex`, `link_rebuild`) and its scope
 (`instance`, `project:<id>`, `model:<id>`), with `state` (`running`, `done` or `failed`, with the
 `error`: the error's type only, the full error is in the worker log), `processed` out of `total` (an estimate from the database statistics for an instance-wide
 run, flagged by `total_is_estimate`), `percent`, `started_at`, `last_batch_at` and `attempts`
 (1 plus one per resume). A job that still says `running` but whose `last_batch_at` is old lost its
 worker; start it again to resume. The status endpoints of each job carry the same record as `job`:
-`.../search/reindex/status/`, `.../links/rebuild/status/` and
-`/api/v1/admin/embedding-models/{id}/backfill/status/`.
+`.../search/reindex/status/`, `.../links/rebuild/status/`,
+`/api/v1/admin/embedding-models/{id}/backfill/status/` and, for a model being deleted,
+`/api/v1/admin/embedding-models/{id}/retire/status/`. A model's retire is a background task that
+tries again with growing pauses; its status says `stale: true` when its task was lost, and another
+`DELETE` of the model starts it again (see [Changing the model](semantic-search.md#changing-the-model)).
 
 A project manager who is not an administrator sees a project's search index and link rebuild
 progress (`state`, `processed`, `total`, `resumable`) and source count, but not the job's `cursor`,
@@ -1339,8 +1342,8 @@ no bring-your-own-key (BYOK) option and no way to switch to another model (see
 [Changing the model](semantic-search.md#changing-the-model)).
 
 Embeddings are stored as half-precision vectors, in a partition of their own per model with its own
-vector index; a model of up to 4,000 numbers is indexed, and deleting a model drops its vectors at
-once. See
+vector index; a model of up to 4,000 numbers is indexed, and deleting a model drops its vectors in
+the background without locking search. See
 [Vector index](semantic-search.md#vector-index).
 
 | Variable | Purpose / default |
@@ -1353,6 +1356,9 @@ once. See
 | `SEARCH_EXCLUDE_BOT_COMMENTS` | Skip comments made through an API key or by a service account. Default `true`. |
 | `SEARCH_HNSW_EF_SEARCH` | Size of pgvector's candidate list for each vector index scan (`hnsw.ef_search`, 10 to 1000). Higher finds the true nearest matches more reliably and is a little slower. Default `100`. |
 | `SEARCH_SEMANTIC_OVERFETCH` | Nearest chunks read from the vector index per wanted result, before results the reader may not see are removed (1 to 50). Default `4`. See [Vector index](semantic-search.md#vector-index). |
+| `VECTOR_INDEX_BUILD_MEMORY` | Memory of a model's vector index build (`maintenance_work_mem`), from `64MB` to `2047GB`, written like `512MB` or `1GB`. Default `256MB`. With parallel workers it must fit in the database container's `/dev/shm` (`DB_SHM_SIZE`), or the build fails. See [Building the index](semantic-search.md#building-the-index). |
+| `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` | Extra processes a vector index build may use (`max_parallel_maintenance_workers`, 0 to 64). Default `0`. Workers need `/dev/shm` larger than the build memory in the database container: raise `DB_SHM_SIZE` first. |
+| `DB_SHM_SIZE` | Shared memory (`shm_size`) of the bundled `db` container, used by parallel index builds and parallel queries. Default `1g`. |
 | `SEARCH_SEMANTIC_MIN_SIMILARITY` | Minimum cosine similarity (-1 to 1) a chunk needs to count as a semantic match; in hybrid search it applies to matches found by meaning alone. Unset by default, which uses the model's own minimum (`0.82` for `multilingual-e5-small`); `-1` turns it off. See [Minimum similarity](semantic-search.md#minimum-similarity). |
 
 See [Semantic search and embeddings](semantic-search.md) for what it is used for, how existing

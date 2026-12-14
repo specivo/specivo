@@ -415,6 +415,17 @@ class AuditEvent(StrEnum):
     # off, no credential is issued for it and the ones issued earlier do not validate.
     EXTERNAL_SYSTEM_DEACTIVATED = "external_system_deactivated"
     EXTERNAL_SYSTEM_REACTIVATED = "external_system_reactivated"
+    # An administrator asked to retire (delete) an embedding model, and how the retire task ended
+    # (``specivo.services.embedding_model_retire``). Details: ``model_id``, ``model_name``, ``task_id``,
+    # ``restarted`` (a failed or stale retire started again) and, through a key, ``api_key_id`` with
+    # ``agent_session`` and ``on_behalf_of`` / ``autonomous``; the outcome rows add ``requested_by`` (the
+    # administrator's id), ``dropped`` (the partitions) or ``error`` (the error's name and code only).
+    EMBEDDING_MODEL_RETIRE_REQUESTED = "embedding_model_retire_requested"
+    EMBEDDING_MODEL_RETIRED = "embedding_model_retired"
+    EMBEDDING_MODEL_RETIRE_FAILED = "embedding_model_retire_failed"
+    # An administrator started a background embedding backfill of a model: ``model_id``, ``model_name``,
+    # ``task_id``, ``reembed``, ``restart`` and the key's principal as above.
+    EMBEDDING_BACKFILL_STARTED = "embedding_backfill_started"
     # The nightly conversations orphan sweep (``specivo.tasks.conversations``).
     CONVERSATION_ORPHAN_FOUND = "conversation_orphan_found"
     CONVERSATION_ACCESS_REPAIRED = "conversation_access_repaired"
@@ -780,6 +791,10 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CONVERSATION_ORPHAN_FOUND,
             AuditEvent.CONVERSATION_ACCESS_REPAIRED,
             AuditEvent.CONVERSATION_PARTITIONS_CREATED,
+            AuditEvent.EMBEDDING_MODEL_RETIRE_REQUESTED,
+            AuditEvent.EMBEDDING_MODEL_RETIRED,
+            AuditEvent.EMBEDDING_MODEL_RETIRE_FAILED,
+            AuditEvent.EMBEDDING_BACKFILL_STARTED,
         ],
         AuditCategory.ADMINISTRATION,
     ),

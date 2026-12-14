@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from specivo.schemas.search import SearchResult
+from specivo.services.search_semantic_scan import SemanticPage
 from specivo.services.search_service import SearchService
 
 # ---------------------------------------------------------------------------
@@ -65,7 +66,7 @@ async def test_hybrid_search_gets_counts_from_fts():
             return_value=(fts_results, 2, mock_type_counts),
         ) as mock_search,
         patch.object(
-            service, "semantic_search", new_callable=AsyncMock, return_value=(sem_results, 0)
+            service, "semantic_search", new_callable=AsyncMock, return_value=SemanticPage(sem_results, 0)
         ) as mock_sem_search,
     ):
         results, total, type_counts = await service.hybrid_search(
@@ -180,7 +181,7 @@ async def test_hybrid_total_uses_rrf_count():
             service,
             "semantic_search",
             new_callable=AsyncMock,
-            return_value=(sem_results, 0),
+            return_value=SemanticPage(sem_results, 0),
         ),
     ):
         results, total, type_counts = await service.hybrid_search(
