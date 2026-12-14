@@ -85,8 +85,12 @@ def reindex_needed_key(project_id: int | None) -> str:
 
 
 @celery_app.task(bind=True)
-def reindex_fts_task(self, project_id: int | None = None):
-    """Rebuild FTS vectors for one project (or all). Returns final counts, or ``{"status": "skipped"}``."""
+def reindex_fts_task(self, project_id: int | None = None, restart: bool = False):
+    """Rebuild FTS vectors for one project (or all). Returns final counts, or ``{"status": "skipped"}``.
+
+    Resumes a run of the scope that did not finish, unless *restart*
+    (``search_reindex_service.reindex_fts``).
+    """
 
     def progress(counts: dict[str, int]) -> None:
         self.update_state(state="PROGRESS", meta=counts)
@@ -94,10 +98,12 @@ def reindex_fts_task(self, project_id: int | None = None):
     def waiting() -> None:
         self.update_state(state="WAITING", meta={"waiting_for": "project reindexes"})
 
-    return run_async(_locked_reindex(self.request.id, project_id, progress, waiting))
+    return run_async(_locked_reindex(self.request.id, project_id, progress, waiting, restart=restart))
 
 
-async def _locked_reindex(task_id: str | None, project_id: int | None, progress_cb, waiting_cb=None) -> dict:
+async def _locked_reindex(
+    task_id: str | None, project_id: int | None, progress_cb, waiting_cb=None, *, restart: bool = False
+) -> dict:
     """Run the reindex under the scope's advisory locks, refreshing and finally releasing the Redis run lock.
 
     A project run that finds its scope held does nothing. An instance run
@@ -136,11 +142,11 @@ async def _locked_reindex(task_id: str | None, project_id: int | None, progress_
                         progress_cb(counts)
                         if not await _keep(lock, token):
                             # Another reindex holds our scope's run lock now: stop
-                            # (the transaction rolls back) rather than run unguarded.
+                            # (the batches committed so far stay) rather than run unguarded.
                             raise LockLostError(f"The run lock {lock.key} was taken over")
 
                     try:
-                        return await _reindex_async(project_id, report)
+                        return await _reindex_async(project_id, report, restart=restart, task_id=task_id)
                     except Exception as exc:
                         logger.exception("FTS reindex failed (project_id=%s)", project_id)
                         await _store_result(project_id, {"status": "failed", "error": str(exc)})
@@ -201,13 +207,17 @@ async def _keep(lock, token: str) -> bool:
         return True
 
 
-async def _reindex_async(project_id: int | None, progress_cb) -> dict:
+async def _reindex_async(
+    project_id: int | None, progress_cb, *, restart: bool = False, task_id: str | None = None
+) -> dict:
     from specivo.core.utils import utcnow
     from specivo.services.search_reindex_service import reindex_fts
 
     async with task_session() as session:
-        counts = await reindex_fts(session, project_id=project_id, progress_cb=progress_cb)
-        await session.commit()
+        # Commits batch by batch, so a failure keeps the batches done and the next run resumes.
+        counts = await reindex_fts(
+            session, project_id=project_id, progress_cb=progress_cb, restart=restart, task_id=task_id
+        )
 
     summary = {"status": "success", "counts": counts, "finished_at": utcnow().isoformat()}
     await _store_result(project_id, summary)

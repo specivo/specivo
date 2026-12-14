@@ -90,7 +90,7 @@ def work(monkeypatch):
     calls: list[int | None] = []
     stored: list[dict] = []
 
-    async def reindex(project_id, progress_cb):
+    async def reindex(project_id, progress_cb, **_options):
         calls.append(project_id)
         await progress_cb({"issues": 1})
         return {"status": "success"}
@@ -197,7 +197,7 @@ class TestTask:
     async def test_releases_the_run_lock_on_failure(self, work, monkeypatch):
         _, stored = work
 
-        async def broken(project_id, progress_cb):
+        async def broken(project_id, progress_cb, **_options):
             raise RuntimeError("tokenizer exploded")
 
         monkeypatch.setattr("specivo.tasks.search._reindex_async", broken)
@@ -292,7 +292,7 @@ class TestInstanceWait:
         assert await _locked_reindex("fts-instance", None, lambda counts: None) == {"status": "success"}
         assert await marker.holder() is None and await lock.holder() is None
 
-        async def broken(project_id, progress_cb):
+        async def broken(project_id, progress_cb, **_options):
             raise RuntimeError("tokenizer exploded")
 
         monkeypatch.setattr("specivo.tasks.search._reindex_async", broken)
@@ -373,7 +373,7 @@ class TestInstanceWaitKeepsItsLocks:
         lock = TokenLock(redis, fts_lock_key(987107))
         assert await lock.acquire("fts-run", 300)
 
-        async def reindex(project_id, progress_cb):
+        async def reindex(project_id, progress_cb, **_options):
             await redis.set(fts_lock_key(987107), "fts-intruder")
             await progress_cb({"issues": 1})
             return {"status": "success"}
