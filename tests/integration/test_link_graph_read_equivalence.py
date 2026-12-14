@@ -97,7 +97,10 @@ async def _graph(db: AsyncSession, user: User, root: Any, **options: Any) -> Any
 
 
 async def _neighbour_reads(db: AsyncSession, user: User, root: Any) -> dict[str, Any]:
-    since = TimeWindow(since=datetime.now(UTC) - timedelta(days=1))
+    now = datetime.now(UTC)
+    since = TimeWindow(since=now - timedelta(days=1))
+    before = TimeWindow(until=now - timedelta(days=5))
+    then = TimeWindow(as_of=now - timedelta(days=5))
     return {
         "both_1_all": await _graph(db, user, root, kinds=ALL_KINDS, limit=50, count_attachments=True),
         "both_2_items": await _graph(db, user, root, depth=2, default_kinds=ITEM_KINDS, limit=50),
@@ -109,6 +112,9 @@ async def _neighbour_reads(db: AsyncSession, user: User, root: Any) -> dict[str,
             db, user, root, direction="out", depth=2, kinds=ALL_KINDS, suggestions=True, limit=50
         ),
         "both_1_window": await _graph(db, user, root, default_kinds=ALL_KINDS, window=since, limit=50),
+        # The world's backdated history (``link_reads_world._backdate``) is what these keep.
+        "both_1_until": await _graph(db, user, root, default_kinds=ALL_KINDS, window=before, limit=50),
+        "both_2_as_of": await _graph(db, user, root, depth=2, default_kinds=ITEM_KINDS, window=then, limit=50),
         "text_only": await _graph(db, user, root, depth=2, kinds=STORED_LINK_KINDS, limit=2),
     }
 

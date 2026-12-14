@@ -9,7 +9,11 @@ graph and the link suggestions all meet content a reader may not see:
   to a page, a missing page, a trashed page, the private issue, issues and pages of the other projects,
   carries tags, a version, an assignee, files (on the issue, the page and a private comment), commits and
   pull requests, three children (one private), relations (one to a private issue) and similar-item
-  suggestions (one between two items that are linked already).
+  suggestions (one between two items that are linked already, one of root to itself), and hand-typed
+  commit SHAs (one naming its linked commit; ``m1``, two hops from the hub, names the private one).
+- Older history, so the time windows decide: ``root``, ``c1``, ``hub`` and ``m1`` created weeks ago,
+  ``c1`` moved under ``root`` (a journal) two hours ago, root's link to the hub and its relation to
+  ``m1`` ten days old.
 - ``<P>X``: a hidden issue that mentions ``hub``, and a page.
 - ``<P>P``: a public project the outsider (no membership) reads through the Non member role; its
   issues mention ``root`` and each other.
@@ -24,14 +28,17 @@ two project-limited API keys (an admin's limited to ``<P>H``, the reader's limit
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.attachment import Attachment
 from specivo.models.concept import ConceptMention, EntityConcept
+from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
+from specivo.models.journal import JournalDetail
 from specivo.models.link_suggestion import EntitySuggestion
 from specivo.models.project import EnabledModule, Project
 from specivo.models.relation import IssueRelation
@@ -42,6 +49,7 @@ from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.models.wiki import WikiPage
 from specivo.schemas.glossary import GlossaryConceptCreate
+from specivo.services.entity_link_nodes import COMMITS_KEY
 from specivo.services.glossary_rematch import rematch_project
 from specivo.services.glossary_service import GlossaryService
 from specivo.services.permission_service import clear_role_cache
@@ -217,9 +225,14 @@ async def build_reads_world(db: AsyncSession, prefix: str) -> ReadsWorld:
     db.add(IssueCommitLink(commit_id=commits[1].id, issue_id=i["secret"].id, source="message"))
     db.add(IssuePullRequestLink(pull_request_id=prs[0].id, issue_id=i["root"].id, source="branch"))
     db.add(IssuePullRequestLink(pull_request_id=prs[1].id, issue_id=i["secret"].id, source="branch"))
+    # Hand-typed SHAs: root's first names the commit it is linked to already, m1 (two hops from the
+    # hub) names the private one, and one names no commit at all.
+    i["root"].issue_metadata = {COMMITS_KEY: ["c0ffee001111", "abcdef1234567"]}
+    i["m1"].issue_metadata = {COMMITS_KEY: ["deadbeef2222", "c0ffee00"]}
     await db.commit()
 
-    # Similar-item suggestions of the default model: one to a private issue, one between linked items.
+    # Similar-item suggestions of the default model: one to a private issue, one between linked items,
+    # one of root to itself.
     model = await default_model(db, f"{low}-model")
     for other, score, kind in (
         (i["m4"], 0.91, "issue"),
@@ -227,6 +240,7 @@ async def build_reads_world(db: AsyncSession, prefix: str) -> ReadsWorld:
         (i["hub"], 0.87, "issue"),
         (p["notes"], 0.86, "page"),
         (i["c3"], 0.80, "issue"),
+        (i["root"], 0.50, "issue"),
     ):
         db.add(
             EntitySuggestion(
@@ -264,6 +278,7 @@ async def build_reads_world(db: AsyncSession, prefix: str) -> ReadsWorld:
     )
     await rematch_project(db, home.id)
     await db.commit()
+    await _backdate(db, base, i)
     rw.ids = {
         "home": home.id,
         "pub": pub.id,
@@ -284,3 +299,29 @@ def scoped(project_ids: list[int]) -> Any:
     from specivo.services.api_key_scope import ProjectScope
 
     return ProjectScope(frozenset(project_ids))
+
+
+async def _backdate(db: AsyncSession, base: World, i: dict[str, Issue]) -> None:
+    """Older history, so the windows decide: root, c1, the hub and m1 created weeks ago, c1 moved under
+    root two hours ago, root's link to the hub and its relation to m1 written ten days ago."""
+    now = datetime.now(UTC)
+    for name in ("root", "c1", "hub", "m1"):
+        i[name].created_at = now - timedelta(days=20)
+    moved = await comment(db, base, i["c1"], "Moved under the root")
+    moved.created_at = now - timedelta(hours=2)
+    db.add(
+        JournalDetail(
+            journal_id=moved.id, property="attr", prop_key="parent_id", old_value=None, new_value=str(i["root"].id)
+        )
+    )
+    await db.execute(
+        update(EntityLink)
+        .where(EntityLink.source_issue_id == i["root"].id, EntityLink.target_issue_id == i["hub"].id)
+        .values(created_at=now - timedelta(days=10))
+    )
+    await db.execute(
+        update(IssueRelation)
+        .where(IssueRelation.issue_from_id == i["root"].id, IssueRelation.issue_to_id == i["m1"].id)
+        .values(created_at=now - timedelta(days=10))
+    )
+    await db.commit()
