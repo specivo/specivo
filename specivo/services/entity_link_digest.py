@@ -24,13 +24,11 @@ from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from specivo.models.entity_link import SOURCE_ISSUE, SOURCE_JOURNAL, SOURCE_WIKI_PAGE, EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.link_source_digest import LinkSourceDigest
-from specivo.models.project import Project
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 
 #: Bump when the links a given text yields change (the parser, the resolution rules): every
@@ -114,12 +112,14 @@ async def _stale_targets(session: AsyncSession, source_type: str, ids: Sequence[
     """Sources with a link whose target changed after the links were built.
 
     The text alone does not fix a link: a target page moved to the trash,
-    renamed or moved to another wiki, an issue moved, or a project whose key
-    changed all change what the same text resolves to.
+    renamed or moved to another wiki, or an issue moved or renumbered (a
+    project key change rewrites its issues) changes what the same text
+    resolves to. Projects are not compared: their row changes for unrelated
+    reasons, the end of every rebuild among them, which would make every
+    source look stale; a link left unresolved by a missing project is
+    rebuilt anyway.
     """
     column = _SOURCE_COLUMNS[source_type]
-    target_project = aliased(Project)
-    prefix_project = aliased(Project)
     built = LinkSourceDigest.built_at
     stmt = (
         select(column)
@@ -129,16 +129,12 @@ async def _stale_targets(session: AsyncSession, source_type: str, ids: Sequence[
         )
         .outerjoin(WikiPage, WikiPage.id == EntityLink.target_wiki_page_id)
         .outerjoin(Issue, Issue.id == EntityLink.target_issue_id)
-        .outerjoin(target_project, target_project.id == EntityLink.target_project_id)
-        .outerjoin(prefix_project, prefix_project.id == EntityLink.prefix_project_id)
         .where(
             column.in_(ids),
             or_(
                 WikiPage.deleted_at.is_not(None),
                 WikiPage.updated_at > built,
                 Issue.updated_at > built,
-                target_project.updated_at > built,
-                prefix_project.updated_at > built,
             ),
         )
         .distinct()

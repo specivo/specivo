@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
 from specivo.models.link_source_digest import LinkSourceDigest
+from specivo.models.project import Project
 from specivo.services import link_graph_admin_service as admin
 from specivo.services import maintenance_jobs
 from specivo.services.entity_link_digest import sources_to_rebuild
@@ -96,6 +97,11 @@ class TestDigests:
         await db_session.execute(update(Issue).where(Issue.id == second.id).values(updated_at=later))
         await db_session.commit()
         assert await sources_to_rebuild(db_session, "journal", [note.id]) == [note.id]
+
+        # A change to the project row (every rebuild stamps it at the end) leaves its sources alone.
+        await db_session.execute(update(Project).where(Project.id == world.home.id).values(updated_at=later))
+        await db_session.commit()
+        assert await sources_to_rebuild(db_session, "issue", [first.id]) == []
 
         # The linked page went to the trash: the same text no longer links to it.
         assert await sources_to_rebuild(db_session, "issue", [first.id]) == []

@@ -509,7 +509,7 @@ command line says another run holds the scope.
 description, comment and wiki page looked like when its links were last built, and skips the ones
 whose text has not changed since. A text is rebuilt anyway when it still holds a link to something
 missing (the target may exist by now), or when something it links to changed after its links were
-built: a page moved to the trash, renamed or moved, an issue moved, a project key changed. A second rebuild with nothing changed therefore only
+built: a page moved to the trash, renamed or moved, an issue moved or renumbered. A second rebuild with nothing changed therefore only
 reads. To rebuild everything anyway, for example when links look wrong, add `?force=true` or
 `--force` (`make rebuild-links ARGS=--force`).
 
