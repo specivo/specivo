@@ -14,7 +14,7 @@ import logging
 from specivo.core.constants import CELERY_MAX_RETRIES, CELERY_RETRY_DELAY_LINK_GRAPH
 from specivo.core.locks import beat_lock
 from specivo.tasks import celery_app
-from specivo.tasks._async import run_async
+from specivo.tasks._async import raise_named, run_async
 
 logger = logging.getLogger(__name__)
 
@@ -221,7 +221,7 @@ async def _full_rebuild_async(
                         },
                     )
                     await session.commit()
-                raise
+                raise_named(exc)
             finally:
                 await lock.release(token)
     finally:

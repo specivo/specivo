@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from typing import NoReturn
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -58,3 +59,16 @@ async def task_session():
     finally:
         await drain()
         await engine.dispose()
+
+
+def raise_named(exc: Exception) -> NoReturn:
+    """Re-raise a failed run's error for Celery: by name only, its message can quote row content.
+
+    ``LockLostError`` (our own message) goes through as itself.
+    """
+    from specivo.core.locks import LockLostError
+    from specivo.services.search_index_service import describe_error
+
+    if isinstance(exc, LockLostError):
+        raise exc
+    raise RuntimeError(describe_error(exc)) from None

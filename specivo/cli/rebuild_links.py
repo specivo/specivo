@@ -13,7 +13,8 @@ Work is committed in batches, each with the run's cursor, so an interrupted
 run (Ctrl-C, a lost connection) resumes after its last committed batch when
 started again; ``--restart`` starts from the first source instead. Sources
 whose text has not changed since their links were built are skipped unless
-they hold an unresolved link; ``--force`` rebuilds them all.
+a target may have changed (``entity_link_digest.sources_to_rebuild``);
+``--force`` rebuilds them all.
 
 Exit status: 0 on success, 1 when some sources could not be rebuilt or the run failed.
 
@@ -32,17 +33,23 @@ import argparse
 import asyncio
 import logging
 import sys
+import uuid
 
 logger = logging.getLogger("specivo.cli.rebuild_links")
 
 
 async def _main(project_key: str | None, restart: bool = False, force: bool = False) -> int:
-    from specivo.core.database import get_engine, get_session_factory
+    from specivo.cli._job_engine import job_engine
+
+    async with job_engine() as (engine, factory):
+        return await _rebuild(engine, factory, project_key, restart=restart, force=force)
+
+
+async def _rebuild(engine, factory, project_key: str | None, *, restart: bool, force: bool) -> int:
     from specivo.core.locks import try_advisory_lock
     from specivo.services.link_graph_admin_service import LINK_REBUILD_LOCK_NAMESPACE, run_full_rebuild
     from specivo.services.project_service import ProjectService
 
-    factory = get_session_factory()
     project_id: int | None = None
     if project_key:
         async with factory() as session:
@@ -53,12 +60,19 @@ async def _main(project_key: str | None, restart: bool = False, force: bool = Fa
         logger.info("  %d / %d sources", processed, total)
 
     # The lock a rebuild started from project settings takes: one run per scope.
-    async with try_advisory_lock(get_engine(), LINK_REBUILD_LOCK_NAMESPACE, project_id or 0) as acquired:
+    async with try_advisory_lock(engine, LINK_REBUILD_LOCK_NAMESPACE, project_id or 0) as acquired:
         if not acquired:
             logger.error("A link graph rebuild is already running for this scope.")
             return 1
         summary = await run_full_rebuild(
-            factory, project_id, triggered_by="command line", progress=progress, restart=restart, force=force
+            factory,
+            project_id,
+            triggered_by="command line",
+            progress=progress,
+            restart=restart,
+            force=force,
+            # Its own id, as a worker's: two runs never pass for the same one.
+            task_id=f"cli-{uuid.uuid4()}",
         )
     for error in summary["errors"]:
         logger.error("  %s", error)
@@ -90,7 +104,9 @@ def main() -> None:
     try:
         sys.exit(asyncio.run(_main(args.project, args.restart, args.force)))
     except Exception as exc:  # pragma: no cover - CLI surface  # noqa: BLE001
-        logger.error("Rebuilding links failed: %s", exc)
+        from specivo.services.search_index_service import describe_error
+
+        logger.error("Rebuilding links failed: %s", describe_error(exc))
         sys.exit(1)
 
 

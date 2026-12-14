@@ -35,7 +35,7 @@ import logging
 
 from specivo.core.lock_namespaces import LockNamespace
 from specivo.tasks import celery_app
-from specivo.tasks._async import run_async, task_session
+from specivo.tasks._async import raise_named, run_async, task_session
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +153,7 @@ async def _locked_reindex(
                         logger.error("FTS reindex failed (project_id=%s): %s", project_id, describe_error(exc))
                         logger.debug("FTS reindex failure", exc_info=True)
                         await _store_result(project_id, {"status": "failed", "error": describe_error(exc)})
-                        raise
+                        raise_named(exc)
                     finally:
                         await lock.release(token)
             if project_id is not None:
@@ -214,24 +214,29 @@ async def _reindex_async(
     project_id: int | None, progress_cb, *, restart: bool = False, task_id: str | None = None
 ) -> dict:
     from specivo.core.utils import utcnow
-    from specivo.services.search_reindex_service import reindex_fts
+    from specivo.services.search_reindex_service import language_fingerprint, reindex_fts
 
     async with task_session() as session:
+        languages = await language_fingerprint(session, project_id)
+        await session.commit()
         # Commits batch by batch, so a failure keeps the batches done and the next run resumes.
         counts = await reindex_fts(
             session, project_id=project_id, progress_cb=progress_cb, restart=restart, task_id=task_id
         )
+        # A language changed during the run: rows done before it are stale, so the scope still needs a reindex.
+        current = languages == await language_fingerprint(session, project_id)
+        await session.commit()
 
     summary = {"status": "success", "counts": counts, "finished_at": utcnow().isoformat()}
-    await _store_result(project_id, summary)
+    await _store_result(project_id, summary, current=current)
     return summary
 
 
-async def _store_result(project_id: int | None, summary: dict) -> None:
+async def _store_result(project_id: int | None, summary: dict, *, current: bool = True) -> None:
     from specivo.services.settings_service import SettingsService
 
     updates: dict[str, str | None] = {last_result_key(project_id): json.dumps(summary)}
-    if summary.get("status") == "success":
+    if summary.get("status") == "success" and current:
         updates[reindex_needed_key(project_id)] = "0"
     async with task_session() as session:
         await SettingsService().set_many(session, updates)

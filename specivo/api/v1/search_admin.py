@@ -205,7 +205,7 @@ async def _dispatch_reindex(db: AsyncSession, project_id: int | None, restart: b
     return {"task_id": task_id, "state": state}
 
 
-async def _status_payload(db: AsyncSession, project_id: int | None) -> dict:
+async def _status_payload(db: AsyncSession, project_id: int | None, user: User) -> dict:
     running, task_id = await _running(db, project_id)
     meta: dict | None = None
     state = "IDLE"
@@ -222,8 +222,11 @@ async def _status_payload(db: AsyncSession, project_id: int | None) -> dict:
         "progress": meta,
         "last_result": await _last_result(db, project_id),
         "reindex_needed": await _reindex_needed(db, project_id),
-        "job": await maintenance_jobs.describe(
-            db, maintenance_jobs.JOB_FTS_REINDEX, maintenance_jobs.project_scope(project_id)
+        "job": maintenance_jobs.for_viewer(
+            await maintenance_jobs.describe(
+                db, maintenance_jobs.JOB_FTS_REINDEX, maintenance_jobs.project_scope(project_id)
+            ),
+            user,
         ),
     }
 
@@ -243,7 +246,7 @@ async def get_instance_fts(
     return {
         "language": language,
         "allowed": sorted(_ALLOWED_FTS_LANGUAGES),
-        **await _status_payload(db, None),
+        **await _status_payload(db, None, current_user),
     }
 
 
@@ -283,7 +286,7 @@ async def reindex_instance_status(
     db: AsyncSession = DB_SESSION,
 ) -> dict:
     await require_global_admin(db, current_user, "Administrator access required")
-    return await _status_payload(db, None)
+    return await _status_payload(db, None, current_user)
 
 
 # ---------------------------------------------------------------------------
@@ -304,7 +307,7 @@ async def get_project_fts(
         "effective": project.fts_language or instance_default,
         "instance_default": instance_default,
         "allowed": sorted(_ALLOWED_FTS_LANGUAGES),
-        **await _status_payload(db, project.id),
+        **await _status_payload(db, project.id, current_user),
     }
 
 
@@ -342,4 +345,4 @@ async def reindex_project_status(
     db: AsyncSession = DB_SESSION,
 ) -> dict:
     project = await _require_project_manage(project_key, current_user, db)
-    return await _status_payload(db, project.id)
+    return await _status_payload(db, project.id, current_user)

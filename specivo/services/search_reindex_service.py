@@ -73,7 +73,7 @@ async def reindex_fts(
         session,
         jobs.JOB_FTS_REINDEX,
         jobs.project_scope(project_id),
-        params={"languages": await _language_fingerprint(session, project_id)},
+        params={"languages": await language_fingerprint(session, project_id)},
         restart=restart,
         task_id=task_id,
         total=lambda: _expected_rows(session, project_id),
@@ -158,7 +158,7 @@ async def _expected_rows(session: AsyncSession, project_id: int | None) -> tuple
     return total, False
 
 
-async def _language_fingerprint(session: AsyncSession, project_id: int | None) -> str:
+async def language_fingerprint(session: AsyncSession, project_id: int | None) -> str:
     """A digest of the search languages that decide the scope's vectors: the instance default and project choices."""
     default = await session.scalar(text("SELECT value FROM settings WHERE key = 'search_fts_language'"))
     stmt = "SELECT string_agg(id || ':' || coalesce(fts_language, ''), ',' ORDER BY id) FROM projects"

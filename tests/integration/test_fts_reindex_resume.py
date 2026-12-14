@@ -105,3 +105,33 @@ async def test_the_status_payload_carries_the_job(admin_client, db_session, worl
     assert resp.status_code == 200, resp.text
     job = resp.json()["job"]
     assert (job["job"], job["state"], job["percent"]) == ("fts_reindex", "done", 100.0)
+
+
+@pytest.mark.parametrize(("prints", "cleared"), [(["same", "same"], True), (["before", "after"], False)])
+async def test_a_language_change_during_the_run_leaves_the_reindex_needed(monkeypatch, prints, cleared):
+    """Rows done before the change were tokenised in the old language: the scope still needs a reindex."""
+    from specivo.services import search_reindex_service as service
+    from specivo.services.settings_service import SettingsService
+    from specivo.tasks import search as tasks
+
+    answers = iter(prints)
+
+    async def fingerprint(_session, _project_id):
+        return next(answers)
+
+    async def reindex(_session, **_kwargs):
+        return {"total": 0}
+
+    written: list[dict] = []
+
+    async def set_many(_self, _session, updates):
+        written.append(dict(updates))
+
+    monkeypatch.setattr(service, "language_fingerprint", fingerprint)
+    monkeypatch.setattr(service, "reindex_fts", reindex)
+    monkeypatch.setattr(SettingsService, "set_many", set_many)
+    summary = await tasks._reindex_async(987_201, lambda counts: None)
+
+    assert summary["status"] == "success"
+    [updates] = written
+    assert (tasks.reindex_needed_key(987_201) in updates) is cleared

@@ -30,6 +30,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.maintenance_job import JOB_DONE, JOB_FAILED, JOB_RUNNING, MaintenanceJob
+from specivo.models.user import User
+from specivo.services.api_key_scope import is_global_admin
 from specivo.services.search_index_service import describe_error
 
 logger = logging.getLogger(__name__)
@@ -256,12 +258,24 @@ def serialize(row: MaintenanceJob) -> dict[str, Any]:
         "resumable": row.state != JOB_DONE and bool(row.cursor),
         "cursor": row.cursor,
         "params": row.params,
+        "task_id": row.task_id,
         "stats": row.stats,
         "error": row.error,
         "started_at": _iso(row.started_at),
         "last_batch_at": _iso(row.last_batch_at),
         "finished_at": _iso(row.finished_at),
     }
+
+
+#: What a job row tells beyond its progress: shown to global admins only (``for_viewer``).
+_ADMIN_ONLY_FIELDS = frozenset({"cursor", "params", "task_id"})
+
+
+def for_viewer(job: dict[str, Any] | None, user: User) -> dict[str, Any] | None:
+    """A serialized job as *user* may see it: a viewer who is not a global admin gets the progress only."""
+    if job is None or is_global_admin(user):
+        return job
+    return {key: value for key, value in job.items() if key not in _ADMIN_ONLY_FIELDS}
 
 
 def _iso(value: datetime | None) -> str | None:

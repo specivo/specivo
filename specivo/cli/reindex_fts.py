@@ -27,6 +27,7 @@ import asyncio
 import logging
 import sys
 import time
+import uuid
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger(__name__)
@@ -45,13 +46,18 @@ def _log_progress(counts: dict[str, int]) -> None:
 
 
 async def _reindex(project_key: str | None, restart: bool) -> int:
-    from specivo.core.database import get_engine, get_session_factory
+    from specivo.cli._job_engine import job_engine
+
+    async with job_engine() as (engine, factory):
+        return await _reindex_with(engine, factory, project_key, restart)
+
+
+async def _reindex_with(engine, factory, project_key: str | None, restart: bool) -> int:
     from specivo.core.locks import try_advisory_locks
     from specivo.services.project_service import ProjectService
     from specivo.services.search_reindex_service import reindex_fts
     from specivo.tasks.search import fts_advisory_keys
 
-    factory = get_session_factory()
     project_id: int | None = None
     if project_key:
         async with factory() as session:
@@ -69,13 +75,20 @@ async def _reindex(project_key: str | None, restart: bool) -> int:
         if batches % 20 == 1:
             _log_progress(counts)
 
-    async with try_advisory_locks(get_engine(), fts_advisory_keys(project_id)) as acquired:
+    async with try_advisory_locks(engine, fts_advisory_keys(project_id)) as acquired:
         if not acquired:
             logger.error("Another FTS reindex is running for this scope (or the whole instance).")
             return 1
         start = time.monotonic()
         async with factory() as session:
-            counts = await reindex_fts(session, project_id=project_id, progress_cb=progress, restart=restart)
+            counts = await reindex_fts(
+                session,
+                project_id=project_id,
+                progress_cb=progress,
+                restart=restart,
+                # Its own id, as a worker's: two runs never pass for the same one.
+                task_id=f"cli-{uuid.uuid4()}",
+            )
     _log_progress(counts)
     logger.info("Done in %.1fs.", time.monotonic() - start)
     return 0
@@ -91,7 +104,9 @@ def main() -> None:
     try:
         sys.exit(asyncio.run(_reindex(args.project, args.restart)))
     except Exception as exc:  # pragma: no cover - CLI surface  # noqa: BLE001
-        logger.error("Reindex failed: %s", exc)
+        from specivo.services.search_index_service import describe_error
+
+        logger.error("Reindex failed: %s", describe_error(exc))
         sys.exit(1)
 
 
