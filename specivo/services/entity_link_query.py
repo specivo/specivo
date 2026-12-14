@@ -93,6 +93,7 @@ from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.services.entity_link_decisions import DECISION_KINDS
+from specivo.services.entity_link_kinds import KIND_CHILD, KIND_PARENT, KIND_RELATION, STORED_LINK_KINDS
 from specivo.services.entity_link_meetings import MEETING_ITEM_KINDS
 from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode, NodeKey, _RawEdge, ids_of
 from specivo.services.entity_link_nodes import (
@@ -111,10 +112,6 @@ from specivo.services.entity_link_people import PEOPLE_KINDS
 from specivo.services.entity_link_service import (
     AGENT_DEFAULT_KINDS,
     ALL_KINDS,
-    KIND_CHILD,
-    KIND_PARENT,
-    KIND_RELATION,
-    STORED_LINK_KINDS,
     EntityLinkService,
     _clock,
     _finish,

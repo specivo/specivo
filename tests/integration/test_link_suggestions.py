@@ -26,7 +26,8 @@ from specivo.models.relation import IssueRelation
 from specivo.models.search import SearchSource
 from specivo.models.vectors import EntityVector
 from specivo.services import link_suggestion_service as svc
-from specivo.services.entity_link_service import KIND_SIMILAR, EntityLinkService
+from specivo.services.entity_link_kinds import KIND_SIMILAR
+from specivo.services.entity_link_service import EntityLinkService
 from specivo.services.link_suggestion_decisions import decide
 from tests.integration.link_graph_helpers import World, build_world, comment, grant, issue, page, rebuild, wiki_ref
 from tests.integration.link_suggestion_helpers import (

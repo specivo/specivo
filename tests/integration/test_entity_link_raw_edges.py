@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.attachment import Attachment
 from specivo.models.relation import IssueRelation
-from specivo.services.entity_link_service import (
+from specivo.services.entity_link_kinds import (
     KIND_ATTACHMENT,
     KIND_CHILD,
     KIND_COMMIT,

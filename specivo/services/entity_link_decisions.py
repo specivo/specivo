@@ -55,6 +55,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import false, func, or_, select, true
 from sqlalchemy.orm import aliased
 
+from specivo.core.sql_ids import id_in
 from specivo.models.decision import Decision, DecisionLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -66,6 +67,7 @@ if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
 
     from specivo.core.time_window import TimeWindow
+    from specivo.models.project import Project
     from specivo.services.entity_link_meetings import MeetingEdges
     from specivo.services.entity_link_nodes import HubReader
 
@@ -127,39 +129,47 @@ class DecisionEdges:
         self._loaded = False
         self._decision_projects: set[int] = set()
         self._wiki_projects: set[int] = set()
+        self._candidates: list[Project] | None = None
         self.meeting_edges: MeetingEdges | None = None
 
     async def _load(self) -> None:
         if self._loaded:
             return
-        from specivo.services.decision_access import candidate_projects, readable_project_ids
-        from specivo.services.permission_service import Permission, projects_granting
+        from specivo.services.decision_access import readable_project_ids
 
-        session, user = self.hubs.session, self.hubs.user
-        projects = await candidate_projects(session, user)
-        self._decision_projects = await readable_project_ids(session, user, projects)
-        self._wiki_projects = await projects_granting(session, user, projects, Permission.VIEW_WIKI, module=True)
+        projects = await self._load_wikis()
+        self._decision_projects = await readable_project_ids(self.hubs.session, self.hubs.user, projects)
         self._loaded = True
+
+    async def _load_wikis(self) -> list[Project]:
+        """The reader's candidate projects, read once; on the first call, also which wikis they may read."""
+        if self._candidates is None:
+            from specivo.services.decision_access import candidate_projects
+            from specivo.services.permission_service import Permission, projects_granting
+
+            session, user = self.hubs.session, self.hubs.user
+            self._candidates = await candidate_projects(session, user)
+            self._wiki_projects = await projects_granting(
+                session, user, self._candidates, Permission.VIEW_WIKI, module=True
+            )
+        return self._candidates
 
     # -- what the reader may see, as SQL ------------------------------------------
 
     def _decision_ok(self, project_id: Any) -> ColumnElement[bool]:
-        projects = sorted(self._decision_projects)
-        clause: ColumnElement[bool] = project_id.in_(projects) if projects else false()
-        return clause
+        return id_in(project_id, self._decision_projects) if self._decision_projects else false()
 
     async def _issue_ok(self, issue_id: Any) -> ColumnElement[bool]:
         clause = await self.hubs.issue_clause()
         return true() if clause is None else issue_id.in_(select(Issue.id).where(clause))
 
     def _page_ok(self, page_id: Any) -> ColumnElement[bool]:
-        wikis = sorted(self._wiki_projects)
-        if not wikis:
+        if not self._wiki_projects:
             return false()
         live = (
             select(WikiPage.id)
             .join(Wiki, Wiki.id == WikiPage.wiki_id)
-            .where(WikiPage.deleted_at.is_(None), Wiki.project_id.in_(wikis))
+            .where(WikiPage.deleted_at.is_(None), id_in(Wiki.project_id, self._wiki_projects))
         )
         clause: ColumnElement[bool] = page_id.in_(live)
         return clause
@@ -177,6 +187,11 @@ class DecisionEdges:
         """*page_id* (a column) names a live page of a wiki the reader may read (module on)."""
         await self._load()
         return self._page_ok(page_id)
+
+    async def readable_wiki_ids(self) -> set[int]:
+        """The projects whose wiki the reader may read (``view_wiki``, module on), for another batched reader."""
+        await self._load_wikis()
+        return self._wiki_projects
 
     def note_clause(self, journal: Any) -> ColumnElement[bool]:
         """No comment (*journal*'s id is NULL in an outer join), or one the reader may read."""

@@ -200,12 +200,12 @@ async def _sees(reader: Any, prefix: str, found: _Found) -> bool:
 
 
 async def _find_link(session: AsyncSession, link: EntityLink) -> _Found | None:
-    from specivo.services.entity_link_service import EntityLinkService
+    from specivo.services.entity_link_neighbours import text_edges_out
 
     source = await _link_source(session, link)
     if source is None:
         return None
-    edges = await EntityLinkService()._text_edges_out(session, source, frozenset({link.kind}), link_id=link.id)
+    edges = await text_edges_out(session, source, frozenset({link.kind}), link_id=link.id)
     raw = next((e for e in edges if e.identity == ("text", link.id)), None)
     if raw is None:
         return None
@@ -253,10 +253,10 @@ async def _link_source(session: AsyncSession, link: EntityLink) -> NodeKey | Non
 
 
 async def _find_relation(session: AsyncSession, relation: IssueRelation) -> _Found | None:
-    from specivo.services.entity_link_service import _relation_edges
+    from specivo.services.entity_link_neighbours import relation_edges
 
     source: NodeKey = ("issue", relation.issue_from_id)
-    edges = await _relation_edges(session, source)
+    edges = await relation_edges(session, source)
     raw = next((e for e in edges if e.identity == ("relation", relation.id)), None)
     if raw is None:
         return None
