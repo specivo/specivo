@@ -85,6 +85,7 @@ from specivo.core.constants import (
     SEARCH_EXPAND_HITS,
     SEARCH_EXPAND_NEIGHBOURS,
 )
+from specivo.core.sql_ids import id_in
 from specivo.core.time_window import TimeWindow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus, StatusCategory, Tracker
@@ -354,7 +355,7 @@ class _PathSearch:
                 await self.session.execute(
                     select(Tag.project_id)
                     .join(TagLink, TagLink.tag_id == Tag.id)
-                    .where(or_(TagLink.issue_id.in_(issues), TagLink.wiki_page_id.in_(pages)))
+                    .where(or_(id_in(TagLink.issue_id, issues), id_in(TagLink.wiki_page_id, pages)))
                     .distinct()
                 )
             ).scalars()
@@ -521,7 +522,7 @@ async def _issue_facts(session: AsyncSession, ids: set[int]) -> dict[int, _Issue
         .join(Project, Project.id == Issue.project_id)
         .outerjoin(Version, Version.id == Issue.fixed_version_id)
         .outerjoin(User, User.id == Issue.assigned_to_id)
-        .where(Issue.id.in_(ids))
+        .where(id_in(Issue.id, ids))
     )
     return {
         issue_id: _IssueFacts(

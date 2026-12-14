@@ -78,6 +78,7 @@ from specivo.models.relation import IssueRelation
 from specivo.models.search import EmbeddingModel, SearchSource
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.search import vectors
+from specivo.services.entity_link_neighbours import links_touching
 from specivo.services.wiki_utils import WIKI_LINK_RE
 
 logger = logging.getLogger(__name__)
@@ -212,20 +213,7 @@ async def _stored_link_pairs(
     if project_id is not None:
         stmt = stmt.where(or_(EntityLink.source_project_id == project_id, EntityLink.target_project_id == project_id))
     else:
-        conditions = []
-        if issue_ids:
-            conditions += [
-                id_in(EntityLink.source_issue_id, issue_ids),
-                id_in(Journal.issue_id, issue_ids),
-                id_in(EntityLink.target_issue_id, issue_ids),
-            ]
-        if page_ids:
-            conditions += [
-                id_in(EntityLink.source_wiki_page_id, page_ids),
-                id_in(Journal.wiki_page_id, page_ids),
-                id_in(EntityLink.target_wiki_page_id, page_ids),
-            ]
-        stmt = stmt.where(or_(*conditions))
+        stmt = stmt.where(EntityLink.id.in_(links_touching(issue_ids, page_ids)))
     pairs: set[Pair] = set()
     for src_issue, src_page, j_issue, j_page, dst_issue, dst_page in await session.execute(stmt):
         source = _link_source_item(src_issue, src_page, j_issue, j_page)
@@ -505,6 +493,19 @@ async def pending_suggestions(session: AsyncSession, item: Item, model_id: int) 
     Not filtered for any reader: the link graph reader drops the pairs whose
     other end the reader may not see.
     """
+    return (await pending_suggestions_of(session, [item], model_id)).get(item, [])
+
+
+async def pending_suggestions_of(
+    session: AsyncSession, items: Iterable[Item], model_id: int
+) -> dict[Item, list[PendingSuggestion]]:
+    """:func:`pending_suggestions` of many items in two queries: each item's list as it would be alone.
+
+    A suggestion between two of *items* is listed for both. The pairs linked
+    since are read once for all the items: a pair that touches an item is in
+    that set exactly when it is linked.
+    """
+    wanted = list(dict.fromkeys(items))
     rows = (
         (
             await session.execute(
@@ -512,7 +513,7 @@ async def pending_suggestions(session: AsyncSession, item: Item, model_id: int) 
                 .where(
                     EntitySuggestion.model_id == model_id,
                     EntitySuggestion.status == STATUS_SUGGESTED,
-                    _involving([item]),
+                    _involving(wanted),
                 )
                 .order_by(EntitySuggestion.score.desc(), EntitySuggestion.id)
             )
@@ -521,15 +522,16 @@ async def pending_suggestions(session: AsyncSession, item: Item, model_id: int) 
         .all()
     )
     if not rows:
-        return []
-    linked = await linked_pairs(session, items=[item])
-    out: list[PendingSuggestion] = []
+        return {}
+    linked = await linked_pairs(session, items=wanted)
+    members = set(wanted)
+    out: dict[Item, list[PendingSuggestion]] = {}
     for row in rows:
-        pair = _row_pair(row)
-        if pair in linked:
+        if _row_pair(row) in linked:
             continue
-        other = row.target if row.source == item else row.source
-        out.append(PendingSuggestion(row.id, other, row.score))
+        for end, other in ((row.source, row.target), (row.target, row.source)):
+            if end in members:
+                out.setdefault(end, []).append(PendingSuggestion(row.id, other, row.score))
     return out
 
 

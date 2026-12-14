@@ -10,7 +10,8 @@ does not fit the column's type is dropped, like None: it matches no row, so
 an id taken from a request never makes the statement fail.
 
 :func:`values_in` does the same for a column of any other type (``text``,
-``varchar``, ``uuid``): the array is of the column's own type.
+``varchar``, ``uuid``): the array is of the column's own type. :func:`id_rows`
+turns an id set into rows (``unnest``), for a read capped per id.
 """
 
 from __future__ import annotations
@@ -18,9 +19,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import BigInteger, Integer, String, all_, any_, bindparam
+from sqlalchemy import BigInteger, Integer, String, all_, any_, bindparam, func
+from sqlalchemy import column as sql_column
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.sql.elements import ClauseElement, ColumnElement
+from sqlalchemy.sql.selectable import TableValuedAlias
 
 _INT32 = (-(2**31), 2**31 - 1)
 _INT64 = (-(2**63), 2**63 - 1)
@@ -74,3 +77,17 @@ def values_in(column: Any, values: Iterable[Any]) -> ColumnElement[bool]:
     wanted = list(dict.fromkeys(v for v in values if v is not None))
     clause: ColumnElement[bool] = column == any_(bindparam(None, wanted, type_=ARRAY(element)))
     return clause
+
+
+def id_rows(column: Any, ids: Iterable[int | None], name: str = "ids") -> TableValuedAlias:
+    """``unnest(:ids) AS name(node)``: the distinct integer *ids* as rows of one column ``node``.
+
+    The array is typed like *column* (see :func:`id_in`). A ``LATERAL`` subquery
+    that refers to ``node`` then runs once per id, so a read capped per item
+    (its first rows by id) reads many items in one statement.
+    """
+    element, _bounds = _element_type(column)
+    rows: TableValuedAlias = (
+        func.unnest(_ids_param(column, ids)).table_valued(sql_column("node", element)).render_derived(name=name)
+    )
+    return rows

@@ -82,7 +82,6 @@ from specivo.services.entity_link_concepts import (
     concept_member_edges,
     concept_projects,
     describe_concepts,
-    item_concept_edges,
     resolve_concept,
     visible_concepts,
 )
@@ -182,7 +181,7 @@ def _metadata_match(key: str, value: str) -> ColumnElement[bool]:
     return or_(Issue.issue_metadata.contains({key: value}), Issue.issue_metadata.contains({key: [value]}))
 
 
-def _hub_edge(source: NodeKey, hub: NodeKey, kind: str) -> _RawEdge:
+def hub_edge(source: NodeKey, hub: NodeKey, kind: str) -> _RawEdge:
     from specivo.services.entity_link_model import _RawEdge
 
     return _RawEdge(source, hub, kind, identity=(kind, source, hub))
@@ -193,30 +192,7 @@ def _hub_edge(source: NodeKey, hub: NodeKey, kind: str) -> _RawEdge:
 # ---------------------------------------------------------------------------
 
 
-async def item_hub_edges(
-    session: AsyncSession, node: NodeKey, kinds: frozenset[str], linked_commits: Iterable[Any] = ()
-) -> list[_RawEdge]:
-    """The tags of an issue or page and, for an issue, its version, sprint, assignee, metadata values and commits.
-
-    *linked_commits* are the commit nodes the issue already has from a
-    connected repository; a hand-entered SHA naming one of them is not
-    listed twice.
-    """
-    edges: list[_RawEdge] = []
-    if KIND_TAGGED in kinds:
-        column = TagLink.issue_id if node[0] == "issue" else TagLink.wiki_page_id
-        tag_ids = (
-            await session.execute(select(TagLink.tag_id).where(column == node[1]).order_by(TagLink.tag_id))
-        ).scalars()
-        edges.extend(_hub_edge(node, (NODE_TAG, tag_id), KIND_TAGGED) for tag_id in tag_ids)
-    if node[0] == "issue" and kinds & (FIELD_KINDS | {"commit"}):
-        edges.extend(await _issue_field_edges(session, node, kinds, set(linked_commits)))
-    if KIND_MENTIONS in kinds:
-        edges.extend(await item_concept_edges(session, node))
-    return edges
-
-
-_FIELD_COLUMNS = (
+FIELD_COLUMNS = (
     Issue.id,
     Issue.project_id,
     Issue.fixed_version_id,
@@ -227,27 +203,8 @@ _FIELD_COLUMNS = (
 )
 
 
-async def _issue_field_edges(
-    session: AsyncSession, node: NodeKey, kinds: frozenset[str], linked_commits: set[Any]
-) -> list[_RawEdge]:
-    row = (
-        await session.execute(
-            select(*_FIELD_COLUMNS).join(Project, Project.id == Issue.project_id).where(Issue.id == node[1])
-        )
-    ).one_or_none()
-    if row is None:
-        return []
-    edges = _field_edges(row, kinds)
-    if "commit" in kinds:
-        metadata = row.issue_metadata or {}
-        edges.extend(
-            await _metadata_commit_edges(session, node, row.project_id, metadata.get(COMMITS_KEY), linked_commits)
-        )
-    return edges
-
-
-def _field_edges(row: Any, kinds: frozenset[str]) -> list[_RawEdge]:
-    """The version, sprint, assignee and metadata-value edges of one issue row (``_FIELD_COLUMNS``)."""
+def field_edges(row: Any, kinds: frozenset[str]) -> list[_RawEdge]:
+    """The version, sprint, assignee and metadata-value edges of one issue row (``FIELD_COLUMNS``)."""
     node: NodeKey = ("issue", row.id)
     metadata = row.issue_metadata or {}
     edges: list[_RawEdge] = []
@@ -257,12 +214,12 @@ def _field_edges(row: Any, kinds: frozenset[str]) -> list[_RawEdge]:
         (KIND_ASSIGNED_TO, NODE_USER, row.assigned_to_id),
     ):
         if kind in kinds and target_id is not None:
-            edges.append(_hub_edge(node, (node_type, target_id), kind))
+            edges.append(hub_edge(node, (node_type, target_id), kind))
     for key in graph_metadata_keys(row.settings):
         hub_kind = KIND_IN_COMPONENT if key == COMPONENT_KEY else KIND_IN_METADATA
         if hub_kind in kinds:
             edges.extend(
-                _hub_edge(node, metadata_node(row.project_id, key, v), hub_kind)
+                hub_edge(node, metadata_node(row.project_id, key, v), hub_kind)
                 for v in metadata_values(metadata.get(key))
             )
     return edges
@@ -272,16 +229,16 @@ async def _tag_edges(
     session: AsyncSession, issues: set[int], pages: set[int], limit: int, tag_projects: set[int] | None
 ) -> tuple[list[_RawEdge], bool]:
     """The ``tagged`` edges of many issues and pages, at most *limit* rows, only of *tag_projects* when given."""
-    conditions: list[ColumnElement[bool]] = [TagLink.issue_id.in_(issues)] if issues else []
-    conditions += [TagLink.wiki_page_id.in_(pages)] if pages else []
+    conditions: list[ColumnElement[bool]] = [id_in(TagLink.issue_id, issues)] if issues else []
+    conditions += [id_in(TagLink.wiki_page_id, pages)] if pages else []
     stmt = select(TagLink.tag_id, TagLink.issue_id, TagLink.wiki_page_id).where(or_(*conditions))
     if tag_projects is not None:
-        stmt = stmt.join(Tag, Tag.id == TagLink.tag_id).where(Tag.project_id.in_(tag_projects))
+        stmt = stmt.join(Tag, Tag.id == TagLink.tag_id).where(id_in(Tag.project_id, tag_projects))
     rows = (await session.execute(stmt.order_by(TagLink.tag_id, TagLink.id).limit(limit))).all()
     edges: list[_RawEdge] = []
     for tag_id, issue_id, page_id in rows:
         item: NodeKey = ("issue", issue_id) if issue_id is not None else ("wiki_page", page_id)
-        edges.append(_hub_edge(item, (NODE_TAG, tag_id), KIND_TAGGED))
+        edges.append(hub_edge(item, (NODE_TAG, tag_id), KIND_TAGGED))
     return edges, len(rows) >= limit
 
 
@@ -307,16 +264,16 @@ async def hub_edges_of(
     if issues and kinds & FIELD_KINDS:
         rows = (
             await session.execute(
-                select(*_FIELD_COLUMNS)
+                select(*FIELD_COLUMNS)
                 .join(Project, Project.id == Issue.project_id)
-                .where(Issue.id.in_(issues))
+                .where(id_in(Issue.id, issues))
                 .order_by(Issue.id)
                 .limit(limit)
             )
         ).all()
         hit = hit or len(rows) >= limit
         for row in rows:
-            edges.extend(_field_edges(row, kinds))
+            edges.extend(field_edges(row, kinds))
     if KIND_MENTIONS in kinds and (issues or pages):
         concept_edges, concept_hit = await concept_edges_of(session, issues, pages, limit)
         edges.extend(concept_edges)
@@ -324,7 +281,7 @@ async def hub_edges_of(
     return edges, hit
 
 
-async def _metadata_commit_edges(
+async def metadata_commit_edges(
     session: AsyncSession, node: NodeKey, project_id: int, raw: Any, linked: set[Any]
 ) -> list[_RawEdge]:
     """``commit`` edges for the SHAs in the issue's ``commits`` metadata, merged with known repository commits."""
@@ -517,7 +474,7 @@ class HubReader:
             )
             tagged = (await self.session.execute(pages.order_by(WikiPage.id.desc()).limit(cap))).scalars().all()
             members += [("wiki_page", page_id) for page_id in self.count_cap(tagged, cap)]
-        return [_hub_edge(member, hub, kind) for member in members]
+        return [hub_edge(member, hub, kind) for member in members]
 
     def count_cap[T](self, rows: Sequence[T], cap: int) -> Sequence[T]:
         """Note when a member read with a window stopped at *cap* (see ``capped``); returns *rows*."""

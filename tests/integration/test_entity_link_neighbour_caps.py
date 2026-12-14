@@ -1,6 +1,6 @@
 """Neighbour reads of one node are capped per edge family and filtered for the reader before the cap.
 
-``entity_link_neighbours``: each family (text links in and out, relations,
+``entity_link_frontier``: each family (text links in and out, relations,
 children, files) reads at most ``limit + 1`` rows, and a family with more marks
 the graph ``truncated``. Rows the reader may not see are left out in SQL, so
 they never take a place under the cap and are never counted. A node with tens
@@ -31,6 +31,7 @@ from specivo.models.tag import Tag
 from specivo.models.user import User
 from specivo.models.wiki import WikiPage
 from specivo.services.anonymous_user_service import get_anonymous_user
+from specivo.services.entity_link_frontier import frontier_edges
 from specivo.services.entity_link_kinds import (
     KIND_ATTACHMENT,
     KIND_CHILD,
@@ -208,11 +209,11 @@ async def test_each_family_reads_at_most_the_cap_and_notes_more(db_session, worl
         ("out", frozenset({KIND_ATTACHMENT})),
     ):
         cap = NeighbourCap(2, reader.decisions)
-        edges = await links._raw_edges(db, node, direction, kinds, cap=cap)
+        edges = await frontier_edges(db, [node], direction, kinds, cap)
         assert len(edges) == 2, (direction, kinds)
         assert cap.hit, (direction, kinds)
         roomy = NeighbourCap(3, reader.decisions)
-        assert len(await links._raw_edges(db, node, direction, kinds, cap=roomy)) == 3, (direction, kinds)
+        assert len(await frontier_edges(db, [node], direction, kinds, roomy)) == 3, (direction, kinds)
         assert not roomy.hit, (direction, kinds)
 
 
@@ -245,11 +246,11 @@ async def test_edges_to_one_neighbour_stop_at_their_own_bound(db_session, world)
     reader = _Reader(db, world.reader)
 
     cap = NeighbourCap(5, reader.decisions, per_neighbour=3)
-    edges = await links._raw_edges(db, ("issue", root.id), "in", MENTIONS, cap=cap)
+    edges = await frontier_edges(db, [("issue", root.id)], "in", MENTIONS, cap)
     assert len(edges) == 3
     assert cap.hit
     roomy = NeighbourCap(5, reader.decisions, per_neighbour=5)
-    assert len(await links._raw_edges(db, ("issue", root.id), "in", MENTIONS, cap=roomy)) == 5
+    assert len(await frontier_edges(db, [("issue", root.id)], "in", MENTIONS, roomy)) == 5
     assert not roomy.hit
 
 
@@ -264,7 +265,7 @@ async def test_a_batch_of_one_neighbour_reads_on_to_the_next(db_session, world):
 
     cap = NeighbourCap(2, _Reader(db, world.reader).decisions, per_neighbour=1)
     assert cap.batch == 6
-    edges = await links._raw_edges(db, ("issue", root.id), "in", MENTIONS, cap=cap)
+    edges = await frontier_edges(db, [("issue", root.id)], "in", MENTIONS, cap)
     assert sorted(edge.source[1] for edge in edges) == sorted([talker.id, late.id])
     assert cap.hit  # B has more than one edge
 
@@ -398,7 +399,7 @@ async def test_an_anonymous_reader_gets_no_files_and_no_more_hint(db_session, wo
     anonymous = await get_anonymous_user(db)
     assert anonymous is not None
     cap = NeighbourCap(2, _Reader(db, anonymous).decisions)
-    assert await links._raw_edges(db, ("issue", root.id), "out", frozenset({KIND_ATTACHMENT}), cap=cap) == []
+    assert await frontier_edges(db, [("issue", root.id)], "out", frozenset({KIND_ATTACHMENT}), cap) == []
     assert not cap.hit
 
 
@@ -566,3 +567,33 @@ async def test_a_tag_and_an_epic_with_more_members_than_asyncpg_can_bind(db_sess
     deeper = await links.get_links(db, world.reader, ("tag", tag.id), depth=2, limit=200)
     assert len(deeper.nodes) == 200
     assert deeper.truncated
+
+
+async def test_each_node_of_a_frontier_keeps_its_own_cap(db_session, world):
+    """Three issues read in one frontier: each keeps its own first two neighbours, as if read alone."""
+    db = db_session
+    roots = [await issue(db, world, world.home, f"Root {n}") for n in range(3)]
+    sources = []
+    for n, root in enumerate(roots):
+        for i in range(n + 1):
+            sources.append(await issue(db, world, world.home, f"About {n}.{i}", f"See {root.display_key}"))
+    await rebuild(db, *sources)
+    reader = _Reader(db, world.reader)
+    nodes = [("issue", root.id) for root in roots]
+
+    alone: list = []
+    hits = []
+    for node in nodes:
+        cap = NeighbourCap(2, reader.decisions)
+        alone.extend(await frontier_edges(db, [node], "in", MENTIONS, cap))
+        hits.append(cap.hit)
+    together = NeighbourCap(2, reader.decisions)
+    with recorded_statements(db) as statements:
+        batched = await frontier_edges(db, nodes, "in", MENTIONS, together)
+
+    assert [(e.source, e.target, e.identity) for e in batched] == [(e.source, e.target, e.identity) for e in alone]
+    assert [len([e for e in batched if e.target == node]) for node in nodes] == [1, 2, 2]
+    assert hits == [False, False, True]
+    assert together.hit
+    # One statement for the three nodes' inbound text links.
+    assert len(statements) == 1

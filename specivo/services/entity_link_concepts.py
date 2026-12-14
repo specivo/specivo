@@ -45,6 +45,7 @@ from specivo.core.constants import (
     CONCEPT_MAX_CONFIDENCE_THRESHOLD,
     CONCEPT_MIN_CONFIDENCE_THRESHOLD,
 )
+from specivo.core.sql_ids import id_in
 from specivo.models.concept import ConceptMention, EntityConcept
 from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting
@@ -181,6 +182,24 @@ async def item_concept_edges(session: AsyncSession, node: NodeKey, *, rejected: 
     ]
 
 
+async def items_concept_edges(
+    session: AsyncSession, issues: set[int], pages: set[int]
+) -> dict[NodeKey, list[_RawEdge]]:
+    """``item_concept_edges`` of many issues and pages: one query per item type, each item's edges in its order."""
+    edges: dict[NodeKey, list[_RawEdge]] = {}
+    for ids, node_type, pages_side in ((issues, "issue", False), (pages, "wiki_page", True)):
+        if not ids:
+            continue
+        column = ConceptMention.source_wiki_page_id if pages_side else ConceptMention.source_issue_id
+        stmt = _mentions((*_EDGE_COLUMNS, column), pages=pages_side).where(id_in(column, ids))
+        rows = await session.execute(stmt.order_by(column, ConceptMention.confidence.desc(), ConceptMention.id))
+        for mention_id, concept_id, confidence, passage, settings, item_id in rows:
+            node: NodeKey = (node_type, item_id)
+            edge = _edge(node, concept_id, mention_id, confidence, passage, _threshold(settings))
+            edges.setdefault(node, []).append(edge)
+    return edges
+
+
 async def concept_edges_of(
     session: AsyncSession, issues: set[int], pages: set[int], limit: int
 ) -> tuple[list[_RawEdge], bool]:
@@ -194,7 +213,7 @@ async def concept_edges_of(
         column = ConceptMention.source_wiki_page_id if pages_side else ConceptMention.source_issue_id
         rows = (
             await session.execute(
-                _mentions(columns, pages=pages_side).where(column.in_(ids)).order_by(ConceptMention.id).limit(limit)
+                _mentions(columns, pages=pages_side).where(id_in(column, ids)).order_by(ConceptMention.id).limit(limit)
             )
         ).all()
         hit = hit or len(rows) >= limit
@@ -240,7 +259,7 @@ async def visible_concepts(hubs: HubReader, ids: Iterable[int], wiki_projects: s
     rest = [i for i in wanted if i not in visible]
     if rest and wiki_projects:
         by_page = _mentions([ConceptMention.concept_id], pages=True).where(
-            ConceptMention.concept_id.in_(rest), EntityConcept.project_id.in_(sorted(wiki_projects))
+            ConceptMention.concept_id.in_(rest), id_in(EntityConcept.project_id, wiki_projects)
         )
         visible |= set((await hubs.session.execute(by_page.distinct())).scalars())
     rest = [i for i in wanted if i not in visible]
@@ -299,17 +318,17 @@ async def concept_degrees(hubs: HubReader, ids: list[int], wiki_projects: set[in
     clause = await hubs.issue_clause()
     columns = (ConceptMention.concept_id,)
     confident = ConceptMention.confidence >= threshold_clause()
-    by_issue = _mentions(columns, pages=False).where(ConceptMention.concept_id.in_(ids), confident)
+    by_issue = _mentions(columns, pages=False).where(id_in(ConceptMention.concept_id, ids), confident)
     if clause is not None:
         by_issue = by_issue.where(clause)
     statements = [by_issue]
     if wiki_projects:
         statements.append(
             _mentions(columns, pages=True).where(
-                ConceptMention.concept_id.in_(ids), EntityConcept.project_id.in_(sorted(wiki_projects)), confident
+                id_in(ConceptMention.concept_id, ids), id_in(EntityConcept.project_id, wiki_projects), confident
             )
         )
-    statements.append((await _passage_mentions(hubs, columns)).where(ConceptMention.concept_id.in_(ids), confident))
+    statements.append((await _passage_mentions(hubs, columns)).where(id_in(ConceptMention.concept_id, ids), confident))
     # A mention has one source, so UNION ALL counts each once.
     mentions = union_all(*statements).subquery()
     grouped = select(mentions.c.concept_id, func.count()).group_by(mentions.c.concept_id)
