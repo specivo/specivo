@@ -27,6 +27,7 @@ from specivo.models.sprint import Sprint
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
+from specivo.services import dashboard_activity as activity
 from specivo.services import dashboard_service as dash
 from specivo.services.ai_spend_report_service import ReportRow
 from specivo.services.project_service import ProjectService
@@ -294,7 +295,7 @@ async def spend_context(
     }
 
 
-def _group_summary(group: dash.ActivityGroup, locale: str) -> str:
+def _group_summary(group: activity.ActivityGroup, locale: str) -> str:
     """What a group holds, in words: "4 updates, 1 comment, 2.5h logged (Development), resolved"."""
     parts: list[str] = []
     if group.count("created"):
@@ -317,7 +318,7 @@ def _group_summary(group: dash.ActivityGroup, locale: str) -> str:
 
 async def activity_context(db: AsyncSession, scope: dash.DashboardScope, who: str, actor: str = "") -> dict[str, Any]:
     """The activity block's context; *actor* is a login to show one account's activity only."""
-    who = who if who in dash.ACTIVITY_FILTERS else "all"
+    who = who if who in activity.ACTIVITY_FILTERS else "all"
     locale = get_locale()
     actor = actor.strip()[:100]
     actor_id: int | None = None
@@ -325,7 +326,7 @@ async def activity_context(db: AsyncSession, scope: dash.DashboardScope, who: st
         # An unknown login shows nothing (-1 matches no account), like an account without activity.
         found = await db.scalar(select(User.id).where(func.lower(User.login) == actor.lower()))
         actor_id = found if found is not None else -1
-    groups = await dash.activity_groups(db, scope, who, actor_id=actor_id)
+    groups = await activity.activity_groups(db, scope, who, actor_id=actor_id)
     views = []
     for group in groups:
         views.append(  # noqa: PERF401
@@ -337,7 +338,7 @@ async def activity_context(db: AsyncSession, scope: dash.DashboardScope, who: st
                 ],
             }
         )
-    return {"activity": {"who": who, "actor": actor, "filters": dash.ACTIVITY_FILTERS, "groups": views}}
+    return {"activity": {"who": who, "actor": actor, "filters": activity.ACTIVITY_FILTERS, "groups": views}}
 
 
 async def _active_versions(db: AsyncSession, scope: dash.DashboardScope, today: datetime.date) -> list[dict]:

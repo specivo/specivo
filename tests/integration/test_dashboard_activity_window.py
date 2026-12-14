@@ -24,7 +24,7 @@ from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
-from specivo.services import dashboard_service
+from specivo.services import dashboard_activity
 from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.dashboard_service import DashboardScope, load_scope
 from specivo.services.permission_service import clear_role_cache
@@ -111,7 +111,7 @@ def _reference_stmt(scope: DashboardScope) -> object:
             ),
         )
         .order_by(Journal.created_at.desc(), Journal.id.desc())
-        .limit(dashboard_service.ACTIVITY_SOURCE_LIMIT)
+        .limit(dashboard_activity.ACTIVITY_SOURCE_LIMIT)
     )
     if not acts_as_admin(scope.user):
         stmt = stmt.where(Journal.is_private.is_(False))
@@ -119,8 +119,8 @@ def _reference_stmt(scope: DashboardScope) -> object:
 
 
 async def _feed_ids(db: AsyncSession, scope: DashboardScope) -> list[int]:
-    stmt = dashboard_service._journal_feed_stmt(scope, "all", None)
-    return [j.id for j in await dashboard_service._newest_journals(db, stmt)]
+    stmt = dashboard_activity._journal_feed_stmt(scope, "all", None)
+    return [j.id for j in await dashboard_activity._newest_journals(db, stmt)]
 
 
 @pytest.mark.parametrize("page", [2, 4, 7, 12, 60])
@@ -128,7 +128,7 @@ async def test_windows_return_exactly_the_unwindowed_feed_for_every_viewer(
     db_session: AsyncSession, w: World, monkeypatch: pytest.MonkeyPatch, page: int
 ) -> None:
     await _seed(db_session, w)
-    monkeypatch.setattr(dashboard_service, "ACTIVITY_SOURCE_LIMIT", page)
+    monkeypatch.setattr(dashboard_activity, "ACTIVITY_SOURCE_LIMIT", page)
     seen_any = False
     for name in ("admin", "mgr", "alice", "carol", "dave"):
         user = getattr(w, name)
@@ -145,10 +145,10 @@ async def test_old_journals_are_found_when_the_recent_windows_are_short(
 ) -> None:
     """With a page larger than the 7- and 90-day windows hold, the feed reaches back years."""
     await _seed(db_session, w)
-    monkeypatch.setattr(dashboard_service, "ACTIVITY_SOURCE_LIMIT", 1000)
+    monkeypatch.setattr(dashboard_activity, "ACTIVITY_SOURCE_LIMIT", 1000)
     scope = await load_scope(db_session, w.admin)
-    journals = await dashboard_service._newest_journals(
-        db_session, dashboard_service._journal_feed_stmt(scope, "all", None)
+    journals = await dashboard_activity._newest_journals(
+        db_session, dashboard_activity._journal_feed_stmt(scope, "all", None)
     )
     oldest = min(j.created_at for j in journals)
     assert utcnow() - oldest > timedelta(days=800)
@@ -160,8 +160,8 @@ async def test_private_issues_and_notes_stay_hidden_from_a_member_who_sees_own_i
 ) -> None:
     await _seed(db_session, w)
     scope = await load_scope(db_session, w.alice)
-    journals = await dashboard_service._newest_journals(
-        db_session, dashboard_service._journal_feed_stmt(scope, "all", None)
+    journals = await dashboard_activity._newest_journals(
+        db_session, dashboard_activity._journal_feed_stmt(scope, "all", None)
     )
     assert journals
     assert all(not j.is_private for j in journals)
@@ -184,4 +184,4 @@ async def test_a_project_set_past_the_bind_parameter_limit_reads_the_feed(db_ses
     ids = await _feed_ids(db_session, wide)
     assert ids == await _feed_ids(db_session, scope)
     assert ids
-    assert await dashboard_service.activity_groups(db_session, wide)
+    assert await dashboard_activity.activity_groups(db_session, wide)

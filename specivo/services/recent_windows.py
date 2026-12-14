@@ -22,11 +22,15 @@ from specivo.core.utils import utcnow
 async def newest_in_windows(
     session: AsyncSession, stmt: Any, ts_column: Any, limit: int, windows: Sequence[timedelta | None]
 ) -> list[Any]:
-    """*stmt*'s scalars, read under each window in turn until one holds *limit* rows (None: no bound)."""
+    """*stmt*'s first *limit* scalars, read under each window in turn until one holds *limit* rows (None: no bound).
+
+    *stmt* is ordered newest first by *ts_column* and carries no ``LIMIT``: this applies *limit* itself, so the
+    page size and the "window is full" test cannot disagree.
+    """
     now = utcnow()
     rows: list[Any] = []
     for window in windows:
-        windowed = stmt if window is None else stmt.where(ts_column >= now - window)
+        windowed = (stmt if window is None else stmt.where(ts_column >= now - window)).limit(limit)
         rows = list((await session.execute(windowed)).scalars().all())
         if len(rows) >= limit:
             break
