@@ -18,17 +18,18 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.sql.elements import ColumnElement
 
 
-def _ids_param(ids: Iterable[int]) -> Any:
-    return bindparam(None, sorted(set(ids)), type_=ARRAY(BigInteger))
+def _ids_param(ids: Iterable[int | None]) -> Any:
+    """The distinct ids as one ``bigint[]``; a None among them is dropped (it would match nothing anyway)."""
+    return bindparam(None, sorted({i for i in ids if i is not None}), type_=ARRAY(BigInteger))
 
 
-def id_in(column: Any, ids: Iterable[int]) -> ColumnElement[bool]:
+def id_in(column: Any, ids: Iterable[int | None]) -> ColumnElement[bool]:
     """``column = ANY(:ids)``: *column* is one of the integer *ids* (false for none)."""
     clause: ColumnElement[bool] = column == any_(_ids_param(ids))
     return clause
 
 
-def id_not_in(column: Any, ids: Iterable[int]) -> ColumnElement[bool]:
+def id_not_in(column: Any, ids: Iterable[int | None]) -> ColumnElement[bool]:
     """``column <> ALL(:ids)``: *column* is none of the integer *ids* (true for none; NULL for a NULL column)."""
     clause: ColumnElement[bool] = column != all_(_ids_param(ids))
     return clause

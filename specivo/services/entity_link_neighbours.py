@@ -27,15 +27,12 @@ read whole and unfiltered.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, any_, exists, false, func, or_, select
+from sqlalchemy import any_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from specivo.core.sql_ids import id_in, id_not_in
-from specivo.core.time_window import TimeWindow
 from specivo.models.attachment import Attachment
 from specivo.models.entity_link import (
     KIND_ATTACHMENT_LINK,
@@ -47,7 +44,7 @@ from specivo.models.entity_link import (
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.relation import IssueRelation
-from specivo.models.wiki import Wiki, WikiPage
+from specivo.models.wiki import WikiPage
 from specivo.services.entity_link_kinds import (
     KIND_ATTACHMENT,
     KIND_CHILD,
@@ -57,66 +54,12 @@ from specivo.services.entity_link_kinds import (
     KIND_RELATION,
 )
 from specivo.services.entity_link_model import NodeKey, _RawEdge
+from specivo.services.entity_link_neighbour_cap import NeighbourCap
 from specivo.services.entity_link_nodes import item_hub_edges
 from specivo.services.entity_link_types import ATTACHMENT, COMMIT, ISSUE, PULL_REQUEST, WIKI_PAGE, item_ref
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
-
-    from specivo.services.entity_link_decisions import DecisionEdges
-
-
-@dataclass(slots=True)
-class NeighbourCap:
-    """At most ``limit`` rows of each edge family of a node, each filtered for the reader in SQL first.
-
-    *items* is the reader's ``DecisionEdges``: it gives the issue, page and
-    comment checks as SQL, and (through its ``HubReader``) the read's window.
-    ``hit`` records that a family had more rows than ``limit``.
-    """
-
-    limit: int
-    items: DecisionEdges
-    hit: bool = False
-
-    @property
-    def window(self) -> TimeWindow:
-        return self.items.hubs.window
-
-    def keep[T](self, rows: Sequence[T]) -> Sequence[T]:
-        """The first ``limit`` of *rows* (read with :meth:`fetch`, so at most one more); note when one was left out."""
-        if len(rows) > self.limit:
-            self.hit = True
-            return rows[: self.limit]
-        return rows
-
-    @property
-    def fetch(self) -> int:
-        """The rows a query reads: one more than it keeps, to tell "exactly the limit" from "more"."""
-        return self.limit + 1
-
-    async def issue_ok(self, issue_id: Any) -> ColumnElement[bool]:
-        """*issue_id* (a column) names an issue the reader may see: one primary-key probe per row."""
-        clause = await self.items.hubs.issue_clause()
-        found = select(Issue.id).where(Issue.id == issue_id)
-        return exists(found if clause is None else found.where(clause))
-
-    async def page_ok(self, page_id: Any) -> ColumnElement[bool]:
-        """*page_id* (a column) names a live page of a wiki the reader may read (module on)."""
-        wikis = await self.items.readable_wiki_ids()
-        if not wikis:
-            return false()
-        found = (
-            select(WikiPage.id)
-            .join(Wiki, Wiki.id == WikiPage.wiki_id)
-            .where(WikiPage.id == page_id, WikiPage.deleted_at.is_(None), id_in(Wiki.project_id, wikis))
-        )
-        return exists(found)
-
-    async def own_reading(self) -> ColumnElement[bool]:
-        """Not the own-wiki reading of a ``[[KEY:Page]]`` link whose ``KEY`` wiki the reader may read."""
-        readable = await self.items.readable_wiki_ids()
-        return or_(EntityLink.prefix_project_id.is_(None), id_not_in(EntityLink.prefix_project_id, readable))
 
 
 # ---------------------------------------------------------------------------
@@ -145,26 +88,50 @@ async def text_edges_out(
         return []
     # ``= ANY(ARRAY(...))``: an index condition, so the two sources are read through their indexes.
     in_comments = EntityLink.source_journal_id == any_(func.array(journals.scalar_subquery()))
-    stmt = select(EntityLink).where(or_(own, in_comments), EntityLink.kind.in_(kinds))
+    where = [or_(own, in_comments), EntityLink.kind.in_(kinds)]
     if link_id is not None:
-        stmt = stmt.where(EntityLink.id == link_id)
-    stmt = stmt.order_by(EntityLink.id)
-    if cap is not None:
-        stmt = (
-            stmt.outerjoin(Journal, Journal.id == EntityLink.source_journal_id)
-            .where(
-                cap.items.note_clause(Journal),
-                or_(EntityLink.target_issue_id.is_(None), await cap.issue_ok(EntityLink.target_issue_id)),
-                or_(EntityLink.target_wiki_page_id.is_(None), await cap.page_ok(EntityLink.target_wiki_page_id)),
-                await cap.own_reading(),
-                cap.window.clause(EntityLink.created_at),
-            )
-            .limit(cap.fetch)
-        )
-    links: Sequence[EntityLink] = (await session.execute(stmt)).scalars().all()
-    if cap is not None:
-        links = cap.keep(links)
-    return [_out_edge(node, link) for link in links]
+        where.append(EntityLink.id == link_id)
+    if cap is None:
+        stmt = select(EntityLink).where(*where).order_by(EntityLink.id)
+        return [_out_edge(node, link) for link in (await session.execute(stmt)).scalars()]
+    visible = select(EntityLink.id).outerjoin(Journal, Journal.id == EntityLink.source_journal_id)
+    visible = visible.where(
+        *where,
+        cap.note_ok(),
+        await cap.target_ok(),
+        await cap.own_reading(),
+        cap.window.clause(EntityLink.created_at),
+    )
+    rows = await _by_neighbour(session, cap, visible, EntityLink.id, _target_key(), select(EntityLink))
+    return [_out_edge(node, row[0]) for row in rows]
+
+
+def _target_key() -> ColumnElement[Any]:
+    """What an outgoing text link points at, as one value: the far end its edges share."""
+    missing = func.concat_ws(
+        ":", "b", EntityLink.kind, EntityLink.target_type, EntityLink.target_project_id, EntityLink.target_ref
+    )
+    return case(
+        (EntityLink.target_issue_id.is_not(None), func.concat("i", EntityLink.target_issue_id)),
+        (EntityLink.target_wiki_page_id.is_not(None), func.concat("p", EntityLink.target_wiki_page_id)),
+        (EntityLink.target_attachment_id.is_not(None), func.concat("a", EntityLink.target_attachment_id)),
+        else_=missing,
+    )
+
+
+async def _by_neighbour(
+    session: AsyncSession, cap: NeighbourCap, visible: Any, row_id: Any, neighbour: Any, stmt: Any
+) -> list[Any]:
+    """The rows of *stmt* among the *visible* ones, within the cap's neighbours and edges per neighbour, by id."""
+    rows = await _ranked_rows(session, cap.ranked(visible, row_id, neighbour), row_id, stmt)
+    if cap.needs_whole([row[-3:] for row in rows]):
+        rows = await _ranked_rows(session, cap.ranked(visible, row_id, neighbour, whole=True), row_id, stmt)
+    return [row[:-3] for row in cap.keep_ranked(rows, lambda row: (row[-3], row[-2]))]
+
+
+async def _ranked_rows(session: AsyncSession, ranks: Any, row_id: Any, stmt: Any) -> list[Any]:
+    joined = stmt.add_columns(ranks.c.rn, ranks.c.dr, ranks.c.n).join(ranks, ranks.c.rid == row_id)
+    return list((await session.execute(joined.order_by(row_id))).all())
 
 
 def _out_edge(node: NodeKey, link: EntityLink) -> _RawEdge:
@@ -195,13 +162,18 @@ async def text_edges_in(
         select(EntityLink, Journal.issue_id, Journal.wiki_page_id)
         .outerjoin(Journal, Journal.id == EntityLink.source_journal_id)
         .where(column == node_id, EntityLink.kind.in_(kinds))
-        .order_by(EntityLink.id)
     )
-    if cap is not None:
-        stmt = stmt.where(await _visible_source(cap, node), *await _visible_link(cap)).limit(cap.fetch)
-    rows: Sequence[Any] = (await session.execute(stmt)).all()
-    if cap is not None:
-        rows = cap.keep(rows)
+    rows: Sequence[Any]
+    if cap is None:
+        rows = (await session.execute(stmt.order_by(EntityLink.id))).all()
+    else:
+        visible = (
+            select(EntityLink.id)
+            .outerjoin(Journal, Journal.id == EntityLink.source_journal_id)
+            .where(column == node_id, EntityLink.kind.in_(kinds), *await _visible_source(cap, node))
+            .where(cap.note_ok(), await cap.own_reading(), cap.window.clause(EntityLink.created_at))
+        )
+        rows = await _by_neighbour(session, cap, visible, EntityLink.id, _source_key(), stmt)
     edges = []
     for link, journal_issue_id, journal_page_id in rows:
         source = link_source(link, journal_issue_id, journal_page_id)
@@ -221,23 +193,31 @@ async def text_edges_in(
     return edges
 
 
-async def _visible_source(cap: NeighbourCap, node: NodeKey) -> ColumnElement[bool]:
+def _source_columns() -> tuple[Any, Any]:
+    """The issue and the page whose text (or comment) holds a link; exactly one is set."""
+    return (
+        func.coalesce(EntityLink.source_issue_id, Journal.issue_id),
+        func.coalesce(EntityLink.source_wiki_page_id, Journal.wiki_page_id),
+    )
+
+
+def _source_key() -> ColumnElement[Any]:
+    """The source of an incoming text link, as one value: the far end its edges share."""
+    source_issue, source_page = _source_columns()
+    return case((source_issue.is_not(None), func.concat("i", source_issue)), else_=func.concat("p", source_page))
+
+
+async def _visible_source(cap: NeighbourCap, node: NodeKey) -> list[ColumnElement[bool]]:
     """The issue or page whose text (or comment) holds the link: one the reader may see, and not *node* itself."""
-    source_issue = func.coalesce(EntityLink.source_issue_id, Journal.issue_id)
-    source_page = func.coalesce(EntityLink.source_wiki_page_id, Journal.wiki_page_id)
+    source_issue, source_page = _source_columns()
     own = source_issue if node[0] == ISSUE else source_page
-    return and_(
+    return [
         or_(
             source_issue.is_not(None) & await cap.issue_ok(source_issue),
             source_page.is_not(None) & await cap.page_ok(source_page),
         ),
         func.coalesce(own, 0) != node[1],
-    )
-
-
-async def _visible_link(cap: NeighbourCap) -> list[ColumnElement[bool]]:
-    """A text link's comment the reader may read, its own-wiki reading, and the read's window."""
-    return [cap.items.note_clause(Journal), await cap.own_reading(), cap.window.clause(EntityLink.created_at)]
+    ]
 
 
 def link_source(link: EntityLink, journal_issue_id: int | None, journal_page_id: int | None) -> NodeKey | None:
@@ -307,15 +287,12 @@ async def _repository_edges(
     """The commits or pull requests a repository linked to the issue (visible with it)."""
     from specivo.models.repository import IssueCommitLink, IssuePullRequestLink
 
-    if kind == KIND_COMMIT:
-        item_type, column, issue_column = COMMIT, IssueCommitLink.commit_id, IssueCommitLink.issue_id
-    else:
-        item_type, column, issue_column = (
-            PULL_REQUEST,
-            IssuePullRequestLink.pull_request_id,
-            IssuePullRequestLink.issue_id,
-        )
-    stmt = select(column).where(issue_column == node[1]).order_by(column)
+    link: Any = IssueCommitLink if kind == KIND_COMMIT else IssuePullRequestLink
+    item_type, column = (COMMIT, link.commit_id) if kind == KIND_COMMIT else (PULL_REQUEST, link.pull_request_id)
+    stmt = select(column).where(link.issue_id == node[1]).order_by(column)
+    if cap is not None:
+        # The edge is dated by the repository's link row (``entity_link_time``).
+        stmt = stmt.where(cap.window.clause(link.created_at))
     ids: Sequence[Any] = (await session.execute(_limited(stmt, cap))).scalars().all()
     return [_RawEdge(node, (item_type, item_id), kind) for item_id in _kept(ids, cap)]
 
@@ -361,15 +338,20 @@ async def _relations_in(session: AsyncSession, node: NodeKey, cap: NeighbourCap 
     symmetric = [name for name, info in RELATION_TYPES.items() if info["sym"] == name]
     towards = IssueRelation.issue_to_id == node_id
     both_ways = (IssueRelation.issue_from_id == node_id) & IssueRelation.relation_type.in_(symmetric)
-    if cap is not None:
-        towards &= await cap.issue_ok(IssueRelation.issue_from_id)
-        both_ways &= await cap.issue_ok(IssueRelation.issue_to_id)
-    stmt = select(IssueRelation).where(or_(towards, both_ways)).order_by(IssueRelation.id)
-    if cap is not None:
-        stmt = stmt.where(cap.window.clause(IssueRelation.created_at))
-    rels: Sequence[IssueRelation] = (await session.execute(_limited(stmt, cap))).scalars().all()
+    if cap is None:
+        stmt = select(IssueRelation).where(or_(towards, both_ways)).order_by(IssueRelation.id)
+        rels: Sequence[IssueRelation] = (await session.execute(stmt)).scalars().all()
+    else:
+        visible = select(IssueRelation.id).where(
+            or_(
+                towards & await cap.issue_ok(IssueRelation.issue_from_id),
+                both_ways & await cap.issue_ok(IssueRelation.issue_to_id),
+            ),
+            cap.window.clause(IssueRelation.created_at),
+        )
+        rels = [row[0] for row in await _relation_rows(session, cap, visible, node_id)]
     edges = []
-    for rel in _kept(rels, cap):
+    for rel in rels:
         other = rel.issue_from_id if rel.issue_to_id == node_id else rel.issue_to_id
         edges.append(
             _RawEdge(
@@ -379,6 +361,12 @@ async def _relations_in(session: AsyncSession, node: NodeKey, cap: NeighbourCap 
     return edges
 
 
+async def _relation_rows(session: AsyncSession, cap: NeighbourCap, visible: Any, node_id: int) -> list[Any]:
+    """The *visible* relations of *node_id*, within the cap's neighbours (the other issue) and edges per neighbour."""
+    other = case((IssueRelation.issue_from_id == node_id, IssueRelation.issue_to_id), else_=IssueRelation.issue_from_id)
+    return await _by_neighbour(session, cap, visible, IssueRelation.id, other, select(IssueRelation))
+
+
 async def relation_edges(session: AsyncSession, node: NodeKey, cap: NeighbourCap | None = None) -> list[_RawEdge]:
     """The issue's relations, each labelled as seen from the issue."""
     from specivo.services.relation_service import RELATION_TYPES
@@ -386,20 +374,20 @@ async def relation_edges(session: AsyncSession, node: NodeKey, cap: NeighbourCap
     node_id = node[1]
     outgoing = IssueRelation.issue_from_id == node_id
     incoming = IssueRelation.issue_to_id == node_id
-    stmt = select(IssueRelation).order_by(IssueRelation.id)
     if cap is None:
-        stmt = stmt.where(or_(outgoing, incoming))
+        stmt = select(IssueRelation).where(or_(outgoing, incoming)).order_by(IssueRelation.id)
+        rels: Sequence[IssueRelation] = (await session.execute(stmt)).scalars().all()
     else:
-        stmt = stmt.where(
+        visible = select(IssueRelation.id).where(
             or_(
                 outgoing & await cap.issue_ok(IssueRelation.issue_to_id),
                 incoming & await cap.issue_ok(IssueRelation.issue_from_id),
             ),
             cap.window.clause(IssueRelation.created_at),
         )
-    rels: Sequence[IssueRelation] = (await session.execute(_limited(stmt, cap))).scalars().all()
+        rels = [row[0] for row in await _relation_rows(session, cap, visible, node_id)]
     edges: list[_RawEdge] = []
-    for rel in _kept(rels, cap):
+    for rel in rels:
         label: str | None
         if rel.issue_from_id == node_id:
             other, label = rel.issue_to_id, rel.relation_type
@@ -438,17 +426,18 @@ async def _children(
 ) -> Sequence[int]:
     """The children of an issue or page, oldest first: with *cap*, only those the reader may see, at most its limit.
 
-    A child page is in its parent's wiki, which the reader reads (they see
-    the parent), so only the trash decides; a child issue may be private or
-    in another project.
+    Each child is one neighbour with one edge, so a plain limit counts
+    neighbours. The window applies as the edge's time allows
+    (``NeighbourCap.child_page_window``, ``child_issue_window``).
     """
     stmt = select(model.id).where(model.parent_id == parent_id).order_by(model.id)
     if cap is not None:
-        stmt = stmt.where(cap.window.created_clause(model.created_at))
         if model is WikiPage:
-            stmt = stmt.where(WikiPage.deleted_at.is_(None))
-        elif (clause := await cap.items.hubs.issue_clause()) is not None:
-            stmt = stmt.where(clause)
+            stmt = stmt.where(await cap.page_ok(WikiPage.id), cap.child_page_window())
+        else:
+            stmt = stmt.where(cap.child_issue_window(parent_id))
+            if (clause := await cap.items.hubs.issue_clause()) is not None:
+                stmt = stmt.where(clause)
     return _kept((await session.execute(_limited(stmt, cap))).scalars().all(), cap)
 
 
@@ -456,7 +445,8 @@ async def attachment_edges(
     session: AsyncSession, container_type: str, node: NodeKey, kinds: frozenset[str], cap: NeighbourCap | None = None
 ) -> list[_RawEdge]:
     """The attachments of the issue or page, when *kinds* asks for them."""
-    if KIND_ATTACHMENT not in kinds:
+    if KIND_ATTACHMENT not in kinds or (cap is not None and cap.anonymous):
+        # The API leaves attachments out of every anonymous answer (``AttachmentType.load_visible``).
         return []
     stmt = (
         select(Attachment.id)

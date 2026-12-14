@@ -89,8 +89,8 @@ from specivo.services.entity_link_model import (
     NodeKey,
     _RawEdge,
 )
+from specivo.services.entity_link_neighbour_cap import NeighbourCap
 from specivo.services.entity_link_neighbours import (
-    NeighbourCap,
     attachment_edges,
     hierarchy_edges,
     issue_edges_out,

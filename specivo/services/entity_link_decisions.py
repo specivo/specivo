@@ -130,6 +130,7 @@ class DecisionEdges:
         self._decision_projects: set[int] = set()
         self._wiki_projects: set[int] = set()
         self._candidates: list[Project] | None = None
+        self._issue_projects: frozenset[int] | None = None
         self.meeting_edges: MeetingEdges | None = None
 
     async def _load(self) -> None:
@@ -188,10 +189,23 @@ class DecisionEdges:
         await self._load()
         return self._page_ok(page_id)
 
-    async def readable_wiki_ids(self) -> set[int]:
+    async def readable_wiki_ids(self) -> frozenset[int]:
         """The projects whose wiki the reader may read (``view_wiki``, module on), for another batched reader."""
         await self._load_wikis()
-        return self._wiki_projects
+        return frozenset(self._wiki_projects)
+
+    async def readable_issue_ids(self) -> frozenset[int]:
+        """The projects whose issues the reader may view (``view_issues``, module on), read once when asked."""
+        if self._issue_projects is None:
+            from specivo.services.permission_service import Permission, projects_granting
+
+            candidates = await self._load_wikis()
+            self._issue_projects = frozenset(
+                await projects_granting(
+                    self.hubs.session, self.hubs.user, candidates, Permission.VIEW_ISSUES, module=True
+                )
+            )
+        return self._issue_projects
 
     def note_clause(self, journal: Any) -> ColumnElement[bool]:
         """No comment (*journal*'s id is NULL in an outer join), or one the reader may read."""

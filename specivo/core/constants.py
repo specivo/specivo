@@ -159,6 +159,9 @@ ENTITY_LINKS_MAX_LIMIT = 200
 # Edges a link graph read returns at most (more are cut, and the read says it was truncated),
 # so a densely linked project cannot send the browser thousands of edges to lay out.
 ENTITY_LINKS_MAX_EDGES = 1000
+# Edges a link graph read keeps between a node and one neighbour per edge family (seven comments of one
+# issue mentioning the node are seven edges); more mark the read truncated.
+ENTITY_LINKS_EDGES_PER_NEIGHBOUR = 20
 # Refs one ``resolve_refs`` call (REST, MCP specivo_resolve_refs) checks at most.
 RESOLVE_REFS_MAX = 100
 # Neighbours of the first hop expanded when depth=2.
