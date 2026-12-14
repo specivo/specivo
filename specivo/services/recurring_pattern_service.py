@@ -25,7 +25,9 @@ Handing a series over
     stops while the author is not active or may not add issues in the
     project (``recurring_generation``). :meth:`RecurringPatternService.take_over`
     lets someone who manages the project's recurring tasks make themselves
-    the author, held to their own rights (and an agent's to its person's).
+    the author, held to their own rights (and an agent's to its person's);
+    the previous author is notified. The rules live in
+    ``recurring_take_over``.
 
 Who a write makes the author, and the last writer
     Create and take-over make the caller the author; so does a split, for
@@ -34,7 +36,10 @@ Who a write makes the author, and the last writer
     override, records the caller as the pattern's ``last_written_by_id``: when that is an agent working for
     a person other than the author, generation checks that person too
     (``recurring_generation``), so an agent's edit of someone else's series
-    stops counting once its person loses access.
+    stops counting once its person loses access. An update, override or
+    split by someone other than the author is audited
+    (``recurring_pattern_written_by_other``), so every writer stays on
+    record, not only the latest.
 
     Each of them also records the person the caller works for at that
     moment (:func:`record_writer`): ``last_writer_person_id``, and
@@ -66,7 +71,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
+from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
@@ -81,7 +86,6 @@ from specivo.services import (
     agent_write_guard,
     issue_privacy,
     pattern_visibility,
-    recurring_refusal,
 )
 from specivo.services.issue_assignees import assignable_ids, check_assignee
 from specivo.services.issue_priorities import require_priority
@@ -90,9 +94,16 @@ from specivo.services.metadata_schema_service import MetadataSchemaService
 from specivo.services.occurrence_issues import occurrence_issue, seen_latest_generated
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.recurrence import RecurrenceSpec, expand_occurrences
+from specivo.services.recurring_conflicts import conflict_on_stale, pattern_write, stale, stale_as_conflict, stale_issue
 from specivo.services.recurring_generation import RecurringGenerator
 from specivo.services.recurring_override import OccurrenceChange, checked_override_payload
-from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+from specivo.services.recurring_take_over import (
+    already_authored,
+    audit_non_author_write,
+    make_author,
+    record_writer,
+    require_authorship,
+)
 from specivo.services.workflow_service import WorkflowService
 
 logger = logging.getLogger(__name__)
@@ -103,15 +114,9 @@ _WORKFLOW = WorkflowService()
 _VALIDATION_WINDOW_DAYS = 1
 
 
-def record_writer(pattern: RecurringPattern, actor: User) -> None:
-    """Record *actor* as *pattern*'s last writer, with the person it works for now (module docstring).
-
-    The person recorded for the author is left alone: only an update by the
-    author itself, a take-over, a create or a split changes it
-    (:meth:`RecurringPatternService.update`, :meth:`RecurringPatternService.take_over`).
-    """
-    pattern.last_written_by_id = actor.id
-    pattern.last_writer_person_id = acting_principal.account_person_id(actor)
+def _resaved_for_new_person(pattern: RecurringPattern, actor: User) -> bool:
+    """Whether *actor*, the author, saves *pattern* for another person than the one recorded: a take-over for them."""
+    return pattern.author_id == actor.id and pattern.author_person_id != acting_principal.account_person_id(actor)
 
 
 class RecurringPatternService(RecurringGenerator):
@@ -273,6 +278,7 @@ class RecurringPatternService(RecurringGenerator):
         """Ids of *patterns* whose ``last_generated_occurrence_at`` *reader* may be shown (``occurrence_issues``)."""
         return await seen_latest_generated(session, reader, patterns)
 
+    @stale_as_conflict
     async def update(
         self,
         session: AsyncSession,
@@ -309,19 +315,22 @@ class RecurringPatternService(RecurringGenerator):
 
         The author stays; *actor* becomes the pattern's last writer, so an
         agent's edit of someone else's series is checked for its person at
-        generation (module docstring).
+        generation (module docstring), and is audited when *actor* is not the
+        author. A ``StaleDataError`` (the row changed between the check and
+        the flush) answers 409 too. An update that changes no field is a
+        no-op: no last writer, no audit, no new version.
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         check_markdown_length(data.template_description, "template_description")
         if data.lock_version != pattern.lock_version:
-            raise ConflictError(
-                message=_("This pattern was changed by someone else. Reload and try again."),
-                details={"current_lock_version": pattern.lock_version},
-            )
+            raise stale(pattern.lock_version)
 
         # ``lock_version`` is the optimistic-locking column managed by
         # SQLAlchemy's ``version_id_col``; it is never a writable field.
         updates = data.model_dump(exclude_unset=True, exclude={"lock_version"})
+        if not updates and not _resaved_for_new_person(pattern, actor):
+            # Nothing to change: no last writer, no audit, no new version.
+            return pattern
 
         # Validate the template keys this update changes, against the schemas
         # of the effective tracker. As for issues, keys left as they were are
@@ -366,14 +375,21 @@ class RecurringPatternService(RecurringGenerator):
 
         await self._check_updated_template(session, pattern, updates, actor)
 
+        return await self._save_update(session, pattern, updates, actor)
+
+    async def _save_update(
+        self, session: AsyncSession, pattern: RecurringPattern, updates: dict[str, Any], actor: User
+    ) -> RecurringPattern:
+        """Write the checked *updates* to *pattern* as *actor*, its last writer; audited for a non-author."""
         for field, value in updates.items():
             setattr(pattern, field, value)
         record_writer(pattern, actor)
-        if pattern.author_id == actor.id and pattern.author_person_id != acting_principal.account_person_id(actor):
+        await audit_non_author_write(session, pattern, actor, "update", fields=sorted(updates))
+        if _resaved_for_new_person(pattern, actor):
             # An agent author saving its series for another person than before: a take-over for that person.
             project = await self._resolve_project(session, pattern.project_id)
-            await self._require_authorship(session, project, pattern, actor)
-            await self._make_author(session, project, pattern, actor)
+            await require_authorship(session, project, pattern, actor)
+            await make_author(session, project, pattern, actor)
         session.add(pattern)
         await session.flush()
         return pattern
@@ -433,6 +449,7 @@ class RecurringPatternService(RecurringGenerator):
             actor,
         )
 
+    @stale_as_conflict
     async def take_over(
         self, session: AsyncSession, pattern: RecurringPattern, actor: User, *, lock_version: int
     ) -> RecurringPattern:
@@ -457,79 +474,22 @@ class RecurringPatternService(RecurringGenerator):
         reassignment (the take-over makes *actor* the last writer instead).
         A real take-over also makes *actor* the last writer (:func:`record_writer`).
         Audited as ``recurring_pattern_taken_over`` with the previous author
-        and the person recorded for them.
+        and the person recorded for them, who is notified
+        (``recurring_take_over.make_author``). A refusal for *actor*'s own
+        ``add_issues`` or ``set_issues_private`` is audited as
+        ``access_denied`` (``recurring_take_over.require_authorship``).
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         if lock_version != pattern.lock_version:
-            raise ConflictError(
-                message=_("This pattern was changed by someone else. Reload and try again."),
-                details={"current_lock_version": pattern.lock_version},
-            )
+            raise stale(pattern.lock_version)
         project = await self._resolve_project(session, pattern.project_id)
-        await self._require_authorship(session, project, pattern, actor)
-        if await self._already_authored(session, pattern, actor):
+        await require_authorship(session, project, pattern, actor)
+        if await already_authored(session, pattern, actor):
             return pattern
-        await self._make_author(session, project, pattern, actor)
-        return pattern
-
-    @staticmethod
-    async def _already_authored(session: AsyncSession, pattern: RecurringPattern, actor: User) -> bool:
-        """Whether a take-over by *actor* would change nothing (:meth:`take_over`).
-
-        True when *actor* is the author, recorded for the person it works for
-        now, and the last writer is not an agent stopped by a reassignment
-        (``on_behalf_of_reassigned``), which the take-over would clear.
-        """
-        if pattern.author_id != actor.id or pattern.author_person_id != acting_principal.account_person_id(actor):
-            return False
-        return not await recurring_refusal.last_writer_reassigned(session, pattern)
-
-    @staticmethod
-    async def _make_author(session: AsyncSession, project: Project, pattern: RecurringPattern, actor: User) -> None:
-        """Make *actor* the author and last writer of *pattern*, for its current person; audited.
-
-        The caller checked *actor*'s author rights. Audited as
-        ``recurring_pattern_taken_over`` with the previous author and the
-        person recorded for them.
-        """
-        previous, previous_person = pattern.author_id, pattern.author_person_id
-        pattern.author_id = actor.id
-        pattern.author_person_id = acting_principal.account_person_id(actor)
-        record_writer(pattern, actor)
+        await make_author(session, project, pattern, actor)
         session.add(pattern)
         await session.flush()
-        await SecurityAuditService().log_event(
-            session,
-            AuditEvent.RECURRING_PATTERN_TAKEN_OVER,
-            user_id=actor.id,
-            resource_type="recurring_pattern",
-            resource_id=pattern.id,
-            project_id=project.id,
-            details={"previous_author_id": previous, "previous_author_person_id": previous_person},
-        )
-        logger.info(
-            "Recurring pattern %d: author %d (for %s) handed over to %d (for %s)",
-            pattern.id,
-            previous,
-            previous_person,
-            actor.id,
-            pattern.author_person_id,
-        )
-
-    async def _require_authorship(
-        self, session: AsyncSession, project: Project, pattern: RecurringPattern, actor: User
-    ) -> None:
-        """What *actor* must hold to become *pattern*'s author (every caller of :meth:`_make_author`).
-
-        The author's rights (:meth:`_require_author_rights`), the pattern's
-        privacy (``issue_privacy.resolve``) and its template status
-        (``WorkflowService.check_template_status``), each for an agent's person too.
-        """
-        await self._require_author_rights(session, project, actor)
-        await issue_privacy.resolve(session, project, pattern.template_tracker_id, pattern.is_private, actor)
-        await _WORKFLOW.check_template_status(
-            session, project.id, pattern.template_tracker_id, pattern.template_status_id, actor
-        )
+        return pattern
 
     @staticmethod
     async def _require_author_rights(session: AsyncSession, project: Project, author: User) -> None:
@@ -542,13 +502,17 @@ class RecurringPatternService(RecurringGenerator):
             raise PermissionDeniedError(_("You may not add issues in this project, so you cannot author its series"))
         await agent_write_guard.require_in_project(session, author, Permission.ADD_ISSUES, project.id)
 
+    @stale_as_conflict
     async def delete(self, session: AsyncSession, pattern: RecurringPattern, actor: User) -> None:
         """Delete a pattern, as *actor* (the "on behalf of" guard, module docstring).
 
         Generated issues survive (``recurring_pattern_id`` is SET NULL on the
-        issues FK); the pattern's RecurrenceExceptions cascade-delete.
+        issues FK); the pattern's RecurrenceExceptions cascade-delete. A
+        delete by someone other than the author is audited
+        (``recurring_pattern_written_by_other``).
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
+        await audit_non_author_write(session, pattern, actor, "delete")
         await session.delete(pattern)
         await session.flush()
 
@@ -556,6 +520,7 @@ class RecurringPatternService(RecurringGenerator):
     # Edit-scope methods
     # ------------------------------------------------------------------
 
+    @stale_as_conflict
     async def skip_occurrence(
         self,
         session: AsyncSession,
@@ -581,10 +546,12 @@ class RecurringPatternService(RecurringGenerator):
         person that person must also hold ``delete_issues`` and see the issue
         (403 ``on_behalf_of_not_permitted``, nothing stored). The actor's own
         right to remove an untouched generated issue comes with
-        ``manage_recurring_tasks``, as before.
+        ``manage_recurring_tasks``, as before. A skip by someone other than
+        the author is audited (``recurring_pattern_written_by_other``).
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         exc = await self._upsert_exception(session, pattern, occurrence_at, kind="skip", payload=None)
+        await audit_non_author_write(session, pattern, actor, "skip", occurrence_at=occurrence_at.isoformat())
 
         project = await self._resolve_project(session, pattern.project_id)
         existing = await occurrence_issue(session, pattern, project, occurrence_at, actor, Permission.DELETE_ISSUES)
@@ -599,6 +566,7 @@ class RecurringPatternService(RecurringGenerator):
         await session.flush()
         return OccurrenceChange(exc, exc.materialized_issue_id)
 
+    @conflict_on_stale(stale_issue)
     async def override_occurrence(
         self,
         session: AsyncSession,
@@ -620,6 +588,9 @@ class RecurringPatternService(RecurringGenerator):
         issue *actor* (or an agent's person) may not see is left alone and its
         id is not returned (:class:`OccurrenceChange`); the override is still
         recorded.
+
+        A save that raced the pattern answers 409 for the pattern; one that
+        raced the generated issue, 409 for the issue.
         """
         await agent_write_guard.recurring_pattern_write(session, actor, pattern.project_id)
         project = await self._resolve_project(session, pattern.project_id)
@@ -628,10 +599,14 @@ class RecurringPatternService(RecurringGenerator):
             await _WORKFLOW.check_template_status(
                 session, project.id, pattern.template_tracker_id, pattern.template_status_id, actor
             )
+        # Flushed first, so the pattern's lost lock is told apart from the issue's (``stale_issue``).
+        with pattern_write():
+            # An override adds content the generator writes as the author: *actor* is the last writer, as for an update.
+            record_writer(pattern, actor)
+            await audit_non_author_write(session, pattern, actor, "override", occurrence_at=occurrence_at.isoformat())
+            session.add(pattern)
+            await session.flush()
         exc = await self._upsert_exception(session, pattern, occurrence_at, kind="override", payload=stored)
-        # An override adds content the generator writes as the author: *actor* is the last writer, as for an update.
-        record_writer(pattern, actor)
-        session.add(pattern)
 
         existing = await occurrence_issue(session, pattern, project, occurrence_at, actor, Permission.EDIT_ISSUES)
         if existing is None:
@@ -655,6 +630,7 @@ class RecurringPatternService(RecurringGenerator):
         update = IssueUpdate(**fields, lock_version=issue.lock_version)
         await self._issue_service.update(session, issue, update, actor)
 
+    @stale_as_conflict
     async def split_from(
         self,
         session: AsyncSession,
@@ -686,6 +662,9 @@ class RecurringPatternService(RecurringGenerator):
         # clear any COUNT so UNTIL is valid, then set UNTIL just before the split.
         pattern.rrule_count = None
         pattern.until = occurrence_at - timedelta(seconds=1)
+        await audit_non_author_write(
+            session, pattern, actor, "split", occurrence_at=occurrence_at.isoformat(), new_pattern_id=new_pattern.id
+        )
         session.add(pattern)
         await session.flush()
         return new_pattern

@@ -109,12 +109,15 @@ import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import Table, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy.orm.exc import StaleDataError
 
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.utils import utcnow
@@ -153,6 +156,10 @@ _GENERATED_CHECKS = CreateChecks(
     module=False,
     workflow=False,
 )
+
+
+#: What a run writes outside the optimistic lock (``RecurringGenerator._record_run``).
+_RUN_BOOKKEEPING = ("last_run_at", "last_generated_occurrence_at", "rotation_index")
 
 
 @dataclass
@@ -209,10 +216,49 @@ class RecurringGenerator(RecurringOccurrenceReader):
         A pattern whose author, or whose agent's person, may no longer add
         issues in the project creates nothing and records due occurrences as
         skipped (see the module docstring).
+
+        The run reads the pattern again and locks its row first
+        (:meth:`_lock_for_run`): one deleted or disabled since the caller
+        loaded it creates nothing, and one edited or taken over runs as it is
+        now. When the run fails, the values it set on the object are put
+        back (its writes roll back with the caller's savepoint).
         """
         if now.tzinfo is None:
             raise ValidationError(message="now must be timezone-aware")
+        current = await self._lock_for_run(session, pattern.id)
+        if current is None or not current.enabled:
+            return []
+        saved = {key: getattr(current, key) for key in _RUN_BOOKKEEPING}
+        try:
+            return await self._materialize_locked(session, current, now, locale)
+        except BaseException:
+            # The run's writes roll back with it; so must the values it set on the object.
+            for key, value in saved.items():
+                set_committed_value(current, key, value)
+            raise
 
+    @staticmethod
+    async def _lock_for_run(session: AsyncSession, pattern_id: int) -> RecurringPattern | None:
+        """*pattern_id* as stored now, its row locked until the run's transaction ends; None once deleted.
+
+        The poller loads a batch of patterns before it runs them, so a pattern
+        may have been disabled, edited or taken over since: the run reads it
+        again (``populate_existing`` refreshes the object the caller holds) and
+        holds the row, so an edit or a take-over waits for the run instead of
+        racing it.
+        """
+        stmt = (
+            select(RecurringPattern)
+            .where(RecurringPattern.id == pattern_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return (await session.execute(stmt)).scalar_one_or_none()
+
+    async def _materialize_locked(
+        self, session: AsyncSession, pattern: RecurringPattern, now: datetime, locale: str
+    ) -> list[Issue]:
+        """:meth:`materialize` of *pattern*, read afresh and locked."""
         project = await self._resolve_project(session, pattern.project_id)
         author = await self._resolve_author(session, pattern.author_id)
         # Load this pattern's exceptions once: EXDATEs (skip) and override map.
@@ -245,15 +291,33 @@ class RecurringGenerator(RecurringOccurrenceReader):
     async def _record_run(
         session: AsyncSession, pattern: RecurringPattern, now: datetime, created: list[Issue]
     ) -> None:
-        """Bookkeeping of a run (observability only — never used for dedupe)."""
-        pattern.last_run_at = now
+        """Bookkeeping of a run (observability only — never used for dedupe), outside the optimistic lock.
+
+        ``last_run_at``, ``last_generated_occurrence_at`` and the rotation
+        cursor are written by a plain ``UPDATE`` that leaves ``lock_version``
+        and ``updated_at`` alone, and set on *pattern* as committed values, so
+        the ORM never flushes them: every poll would otherwise bump the
+        version and turn a save made with the version read before the poll
+        into a 409.
+        """
+        values: dict[str, Any] = {"last_run_at": now, "rotation_index": pattern.rotation_index}
         max_occ = max((i.original_occurrence_at for i in created if i.original_occurrence_at is not None), default=None)
         if max_occ is not None and (
             pattern.last_generated_occurrence_at is None or max_occ > pattern.last_generated_occurrence_at
         ):
-            pattern.last_generated_occurrence_at = max_occ
-        session.add(pattern)
-        await session.flush()
+            values["last_generated_occurrence_at"] = max_occ
+        table = cast("Table", RecurringPattern.__table__)
+        result = await session.execute(
+            update(table)
+            # The row is locked for the run (``_lock_for_run``): the version cannot have moved; checked anyway.
+            .where(table.c.id == pattern.id, table.c.lock_version == pattern.lock_version)
+            # ``updated_at`` has an ``onupdate``; keep it for the saves people make.
+            .values(**values, updated_at=table.c.updated_at)
+        )
+        if cast("CursorResult[Any]", result).rowcount != 1:
+            raise StaleDataError(f"Recurring pattern {pattern.id} changed during its generation run")
+        for key, value in values.items():
+            set_committed_value(pattern, key, value)
 
     async def _materialize_fixed(self, session: AsyncSession, run: _Run) -> list[Issue]:
         """Fixed-mode generation: fill in every missing in-window occurrence.
@@ -361,7 +425,7 @@ class RecurringGenerator(RecurringOccurrenceReader):
             exc = RecurrenceException(recurring_pattern_id=run.pattern.id, occurrence_at=occurrence)
         exc.kind = "skip"
         exc.override_payload = None
-        exc.reason = refusal.code
+        exc.reason = refusal.skip_reason
         exc.missing_permission = refusal.missing_permission
         session.add(exc)
         await session.flush()
@@ -514,7 +578,8 @@ class RecurringGenerator(RecurringOccurrenceReader):
             roster = rotation_user_ids(pattern.assignee_rotation)
             run.roster_assignable = await assignable_ids(session, project, roster, run.author)
         pick = next_assignable(pattern.assignee_rotation, pattern.rotation_index, run.roster_assignable)
-        pattern.rotation_index = pick.next_index
+        # Committed, not dirty: ``_record_run`` stores it outside the optimistic lock.
+        set_committed_value(pattern, "rotation_index", pick.next_index)
         if not used:
             return pick.user_id
         details = {

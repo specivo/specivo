@@ -47,6 +47,7 @@ from tests.integration.on_behalf_recurring_world import (
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 REASSIGNED = "on_behalf_of_reassigned"
+LAST_WRITER_REASSIGNED = "last_writer_reassigned"
 #: Two days and an hour after the first occurrence: three are due, the fourth is inside the one-day lead time.
 NOW = DTSTART + timedelta(days=2, hours=1)
 DUE = [DTSTART + timedelta(days=d) for d in range(3)]
@@ -106,9 +107,9 @@ async def _resave(client: AsyncClient, db: AsyncSession, w: World, who: str, pat
         await _override(client, w, who, pattern_id)
 
 
-def _reassigned_skips(exceptions: list) -> bool:
+def _reassigned_skips(exceptions: list, reason: str = REASSIGNED) -> bool:
     return [(e.occurrence_at, e.kind, e.reason, e.missing_permission) for e in exceptions] == [
-        (d, "skip", REASSIGNED, None) for d in DUE
+        (d, "skip", reason, None) for d in DUE
     ]
 
 
@@ -357,13 +358,17 @@ async def test_a_last_writer_moved_to_another_person_stops_the_series(
     pattern_id = await _edited_series_moved_to(db_session, client, w, "dana")
 
     assert await issues_of(db_session, pattern_id) == []
-    assert _reassigned_skips(await exceptions_of(db_session, pattern_id))
+    # The skip names the last writer; the audit row keeps the agent's code and says where it came from.
+    assert _reassigned_skips(await exceptions_of(db_session, pattern_id), LAST_WRITER_REASSIGNED)
     [row] = await refusals(db_session, w.user("for_alex"))
     assert row.permission is None
-    assert {k: row.details[k] for k in ("reason", "on_behalf_of", "works_for")} == {
+    assert (row.resource_type, row.resource_id) == ("recurring_pattern", pattern_id)
+    assert {k: row.details[k] for k in ("reason", "on_behalf_of", "works_for", "author_id", "via")} == {
         "reason": REASSIGNED,
         "on_behalf_of": w.user("alex").id,
         "works_for": w.user("dana").id,
+        "author_id": w.user("sam").id,
+        "via": "last_writer",
     }
     assert await refusals(db_session, w.user("sam")) == []
 

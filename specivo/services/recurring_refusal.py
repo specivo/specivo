@@ -46,9 +46,12 @@ The last writer's person
     the author and records the caller as ``last_written_by_id``. When that
     last writer is an agent and is not the author, each run also checks it,
     after the author's checks passed: that it still works for the person it
-    saved the pattern for (``on_behalf_of_reassigned``), and that person, by
-    the same rule as the author's person (the ``on_behalf_of_*`` reasons,
-    audited as the writer's ``on_behalf_of_refused``). The writer agent's
+    saved the pattern for, and that person, by the same rule as the author's
+    person. Its skips record ``last_writer_reassigned``,
+    ``last_writer_inactive`` or ``last_writer_not_permitted``, so the
+    reason tells a series stopped by the agent that edited it from one
+    stopped by its author; the audit row is the writer's
+    ``on_behalf_of_refused`` with the ``on_behalf_of_*`` code. The writer agent's
     own state is not asked: the issues are written as the author, and the
     writer's say came from its person. When a person or the author saves the
     pattern again, they become the last writer and the extra check goes
@@ -59,12 +62,13 @@ The last writer's person
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.project import Project
 from specivo.models.recurrence_exception import (
+    LAST_WRITER_PREFIX,
     REASON_AUTHOR_INACTIVE,
     REASON_AUTHOR_NOT_PERMITTED,
     REASON_ON_BEHALF_OF_REASSIGNED,
@@ -81,6 +85,10 @@ logger = logging.getLogger(__name__)
 _NOT_PERMITTED = frozenset({acting_principal.CODE_NOT_PERMITTED, REASON_AUTHOR_NOT_PERMITTED})
 #: The refusals of the author itself (the others are of the person an agent works for).
 _AUTHOR_REFUSALS = frozenset({REASON_AUTHOR_INACTIVE, REASON_AUTHOR_NOT_PERMITTED})
+#: :attr:`Refusal.via` of a refusal that came from the agent that saved the pattern last.
+VIA_LAST_WRITER = "last_writer"
+VIA_AUTHOR = "author"
+_ON_BEHALF_OF_PREFIX = "on_behalf_of_"
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +102,15 @@ class Refusal:
     #: For a person's refusal or a reassignment: the agent (the author or the last writer) and its principal
     #: (for the person recorded at the save).
     agent: tuple[User, acting_principal.ActingPrincipal] | None = None
+    #: Whose check refused: the author's (``author``, also for an agent author's person) or the last writer's.
+    via: str = VIA_AUTHOR
+
+    @property
+    def skip_reason(self) -> str:
+        """The reason a skip records: :attr:`code`, as ``last_writer_*`` for the last writer's refusal."""
+        if self.via == VIA_LAST_WRITER and self.code.startswith(_ON_BEHALF_OF_PREFIX):
+            return LAST_WRITER_PREFIX + self.code.removeprefix(_ON_BEHALF_OF_PREFIX)
+        return self.code
 
     @property
     def audited_permission(self) -> Permission | None:
@@ -211,7 +228,8 @@ async def _check_last_writer(
     with acting_principal.as_saved_account(writer, pattern.last_writer_person_id) as principal:
         if principal is None:
             return None
-        return await _check_agent(session, pattern, project_id, writer, principal, pattern.last_writer_person_id)
+        refusal = await _check_agent(session, pattern, project_id, writer, principal, pattern.last_writer_person_id)
+    return None if refusal is None else replace(refusal, via=VIA_LAST_WRITER)
 
 
 async def last_writer_reassigned(session: AsyncSession, pattern: RecurringPattern) -> bool:
@@ -261,7 +279,10 @@ async def report(
     The author's own refusal is audited as ``recurring_author_refused``,
     one row per run (a run skips only occurrences not skipped before);
     a person's, and an agent's reassignment, as ``on_behalf_of_refused`` of
-    the agent (the author or the last writer), throttled.
+    the agent (the author or the last writer), throttled per pattern, naming
+    the pattern as its resource and, in ``details``, the author
+    (``author_id``) and which check refused (``via``: ``author`` or
+    ``last_writer``).
     """
     if refusal.code in _AUTHOR_REFUSALS:
         await _report_author_refusal(session, pattern, project, author, refusal, skipped)
@@ -293,7 +314,15 @@ async def report(
             skipped,
         )
     await acting_principal.audit_refusal(
-        session, agent, principal, refusal.audited_permission, project.id, refusal.code, extra=extra
+        session,
+        agent,
+        principal,
+        refusal.audited_permission,
+        project.id,
+        refusal.code,
+        extra=extra,
+        resource=("recurring_pattern", pattern.id),
+        details={"author_id": author.id, "via": refusal.via},
     )
 
 

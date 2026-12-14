@@ -190,7 +190,7 @@ async def test_an_agents_update_of_someone_elses_pattern_is_checked_for_its_pers
     await db_session.commit()
     assert created == []
     assert [(e.reason, e.missing_permission) for e in await exceptions_of(db_session, w.pattern_id)] == [
-        ("on_behalf_of_not_permitted", "add_issues")
+        ("last_writer_not_permitted", "add_issues")
     ]
 
 

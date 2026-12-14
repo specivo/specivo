@@ -11,6 +11,9 @@ current permissions:
 * for a ``meeting`` row, the meeting, only when the reader may open it now
   (``meeting_visibility.visible_meetings_clause``), with the same fallback;
   its changes are field names only;
+* for a ``system`` row about a recurring pattern, the pattern, only when the
+  reader may see it now (``notification_render_patterns``), with the same
+  fallback;
 * the journal, with the private note rule (``view_private_notes`` in the
   project, or the reader wrote it); an unreadable journal gives no excerpt
   and no anchor;
@@ -48,6 +51,7 @@ from specivo.models.meeting import Meeting
 from specivo.models.notification import Notification, NotificationKind, NotificationReason
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services import notification_render_patterns as render_patterns
 from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps, lookup_key
 from specivo.services.metadata_fields import humanise
 from specivo.services.permission_service import Permission, projects_granting
@@ -216,13 +220,16 @@ class NotificationRenderer:
             return []
         issues = await self._visible_issues(session, reader, {r.issue_id for r in rows if r.issue_id is not None})
         meetings = await _visible_meetings(session, reader, rows)
-        accessible = [r for r in rows if _subject_visible(r, issues, meetings)]
+        patterns = await render_patterns.visible_patterns(session, reader, rows)
+        accessible = [
+            r for r in rows if _subject_visible(r, issues, meetings) and render_patterns.subject_visible(r, patterns)
+        ]
         journals = await self._readable_journals(session, reader, accessible, issues)
         actors = await self._row_actors(session, reader, accessible)
         changes = {r.id: _combined_changes(r.data or {}) for r in accessible}
         names = await self._lookups(session, reader, accessible, changes)
         views = [self._view(r, issues, journals, actors.get(r.id, {}), changes.get(r.id, []), names) for r in rows]
-        return _with_meetings(views, rows, meetings)
+        return render_patterns.with_patterns(_with_meetings(views, rows, meetings), rows, patterns)
 
     # ------------------------------------------------------------------
     # Batch loads
