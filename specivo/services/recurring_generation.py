@@ -113,9 +113,11 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Table, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy.orm.exc import StaleDataError
 
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.utils import utcnow
@@ -154,6 +156,10 @@ _GENERATED_CHECKS = CreateChecks(
     module=False,
     workflow=False,
 )
+
+
+#: What a run writes outside the optimistic lock (``RecurringGenerator._record_run``).
+_RUN_BOOKKEEPING = ("last_run_at", "last_generated_occurrence_at", "rotation_index")
 
 
 @dataclass
@@ -210,10 +216,49 @@ class RecurringGenerator(RecurringOccurrenceReader):
         A pattern whose author, or whose agent's person, may no longer add
         issues in the project creates nothing and records due occurrences as
         skipped (see the module docstring).
+
+        The run reads the pattern again and locks its row first
+        (:meth:`_lock_for_run`): one deleted or disabled since the caller
+        loaded it creates nothing, and one edited or taken over runs as it is
+        now. When the run fails, the values it set on the object are put
+        back (its writes roll back with the caller's savepoint).
         """
         if now.tzinfo is None:
             raise ValidationError(message="now must be timezone-aware")
+        current = await self._lock_for_run(session, pattern.id)
+        if current is None or not current.enabled:
+            return []
+        saved = {key: getattr(current, key) for key in _RUN_BOOKKEEPING}
+        try:
+            return await self._materialize_locked(session, current, now, locale)
+        except BaseException:
+            # The run's writes roll back with it; so must the values it set on the object.
+            for key, value in saved.items():
+                set_committed_value(current, key, value)
+            raise
 
+    @staticmethod
+    async def _lock_for_run(session: AsyncSession, pattern_id: int) -> RecurringPattern | None:
+        """*pattern_id* as stored now, its row locked until the run's transaction ends; None once deleted.
+
+        The poller loads a batch of patterns before it runs them, so a pattern
+        may have been disabled, edited or taken over since: the run reads it
+        again (``populate_existing`` refreshes the object the caller holds) and
+        holds the row, so an edit or a take-over waits for the run instead of
+        racing it.
+        """
+        stmt = (
+            select(RecurringPattern)
+            .where(RecurringPattern.id == pattern_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return (await session.execute(stmt)).scalar_one_or_none()
+
+    async def _materialize_locked(
+        self, session: AsyncSession, pattern: RecurringPattern, now: datetime, locale: str
+    ) -> list[Issue]:
+        """:meth:`materialize` of *pattern*, read afresh and locked."""
         project = await self._resolve_project(session, pattern.project_id)
         author = await self._resolve_author(session, pattern.author_id)
         # Load this pattern's exceptions once: EXDATEs (skip) and override map.
@@ -262,12 +307,15 @@ class RecurringGenerator(RecurringOccurrenceReader):
         ):
             values["last_generated_occurrence_at"] = max_occ
         table = cast("Table", RecurringPattern.__table__)
-        await session.execute(
+        result = await session.execute(
             update(table)
-            .where(table.c.id == pattern.id)
+            # The row is locked for the run (``_lock_for_run``): the version cannot have moved; checked anyway.
+            .where(table.c.id == pattern.id, table.c.lock_version == pattern.lock_version)
             # ``updated_at`` has an ``onupdate``; keep it for the saves people make.
             .values(**values, updated_at=table.c.updated_at)
         )
+        if cast("CursorResult[Any]", result).rowcount != 1:
+            raise StaleDataError(f"Recurring pattern {pattern.id} changed during its generation run")
         for key, value in values.items():
             set_committed_value(pattern, key, value)
 
