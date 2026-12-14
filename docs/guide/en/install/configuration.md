@@ -523,12 +523,16 @@ curl -H "Authorization: Bearer $TOKEN" https://specivo.example.com/api/v1/admin/
 
 Each entry names the job (`embedding_backfill`, `fts_reindex`, `link_rebuild`) and its scope
 (`instance`, `project:<id>`, `model:<id>`), with `state` (`running`, `done` or `failed`, with the
-`error`), `processed` out of `total` (an estimate from the database statistics for an instance-wide
+`error`: the error's type only, the full error is in the worker log), `processed` out of `total` (an estimate from the database statistics for an instance-wide
 run, flagged by `total_is_estimate`), `percent`, `started_at`, `last_batch_at` and `attempts`
 (1 plus one per resume). A job that still says `running` but whose `last_batch_at` is old lost its
 worker; start it again to resume. The status endpoints of each job carry the same record as `job`:
 `.../search/reindex/status/`, `.../links/rebuild/status/` and
 `/api/v1/admin/embedding-models/{id}/backfill/status/`.
+
+A project manager who is not an administrator sees a project's link rebuild progress and source
+count, but not how many sources were rebuilt or skipped, nor the per-source errors: those depend on
+links into projects the manager may not see.
 
 ## Email (SMTP)
 
