@@ -206,7 +206,10 @@ the keyboard and screen readers, with a **Show its items** button for each tag, 
 
 The graph shows only what you can open yourself, like the lists above. It is capped so that a densely
 linked project stays readable: a read returns at most 1,000 links (the nearest ones first), and the
-picture holds at most 1,500 links across all the diamonds you open. When the server leaves some out,
+picture holds at most 1,500 links across all the diamonds you open. An item with thousands of links,
+such as an epic with thousands of children or an issue mentioned in thousands of comments, shows as
+many of each kind of link as the read has room for items, the oldest first; links you can't open
+never take one of those places. When the server leaves some out,
 the line above the picture says so; when the picture is full it reads "The graph is full: open an
 item to explore from there." A graph of more than 150 items or 600 links is laid out at once instead
 of settling in an animation. **Show suggestions** adds
