@@ -161,7 +161,7 @@ async def _prepare_model(session: AsyncSession, embedder: Any, report: BackfillR
     if report.model_usable:
         # Repairs a model registered without its storage; nothing when it exists. Committed at
         # once: creating it stops content writes until its transaction ends.
-        await vectors.ensure_model_storage(session, model)
+        await vectors.ensure_model_storage_with_retries(session, model)
         await session.commit()
     return model.id
 

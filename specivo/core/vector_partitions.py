@@ -17,7 +17,15 @@ functions here create and drop them:
   its index. Idempotent, and safe when two calls for one model run at once:
   both take a transaction-level advisory lock per table and model first, and
   the second finds the work done.
-- :func:`drop_partition` detaches and drops it.
+- :func:`retire_partition` detaches it with ``DETACH PARTITION ... CONCURRENTLY``
+  (``SHARE UPDATE EXCLUSIVE`` on the parent: searches and writes go on), then
+  drops it. It runs outside any transaction, so a model is retired by a
+  Celery task, never inside a request. An interrupted detach leaves the
+  partition "pending detach"; the next call finishes it with ``... FINALIZE``.
+- :func:`drop_partition` detaches and drops it inside the caller's
+  transaction, with ``ACCESS EXCLUSIVE`` on the parent (searches queue behind
+  it): for tests, and for a parent that has a default partition, which a
+  concurrent detach refuses.
 - Both lock the tables the foreign keys point at first, in the application's
   write order (:attr:`ModelVectorTable.locks_first`), so they wait once and
   cannot deadlock with a writer. Those locks stop content writes until the
@@ -42,12 +50,14 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from enum import StrEnum
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from specivo.core.lock_namespaces import LockNamespace
+from specivo.core.vector_settings import get_vector_index_settings
 
 logger = logging.getLogger(__name__)
 
@@ -58,10 +68,6 @@ ADVISORY_NAMESPACE = int(LockNamespace.VECTOR_PARTITIONS)
 #: How long creating or dropping a partition waits for each table lock. While it waits, content
 #: writes (and, for a drop, searches) queue behind it, so it gives up rather than stall them.
 LOCK_TIMEOUT = "10s"
-#: ``maintenance_work_mem`` for building an index over rows already loaded (transaction-local). The
-#: build runs without parallel workers: their shared memory segment is this large, and a Docker
-#: container's default 64 MB ``/dev/shm`` cannot hold it.
-INDEX_BUILD_MEMORY = "256MB"
 
 _NAME = re.compile(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?$")
 
@@ -195,12 +201,17 @@ async def _lock_tables(session: AsyncSession, names: tuple[str, ...], mode: str)
 
 
 async def _set_index_memory(session: AsyncSession) -> None:
+    """The build memory and parallel workers of an index build, for this transaction (:mod:`vector_settings`)."""
+    settings = get_vector_index_settings()
     await session.execute(
         text(
             "SELECT set_config('maintenance_work_mem', :memory, true),"
-            " set_config('max_parallel_maintenance_workers', '0', true)"
+            " set_config('max_parallel_maintenance_workers', :workers, true)"
         ),
-        {"memory": INDEX_BUILD_MEMORY},
+        {
+            "memory": settings.vector_index_build_memory,
+            "workers": str(settings.vector_index_build_parallel_workers),
+        },
     )
 
 
@@ -262,3 +273,133 @@ async def drop_partition(session: AsyncSession, table: ModelVectorTable, model_i
         await session.execute(text(f"DROP TABLE {partition}"))
     logger.info("Dropped vector storage %s", partition)
     return True
+
+
+class PartitionState(StrEnum):
+    """Where a model's partition stands between attached and dropped."""
+
+    MISSING = "missing"
+    ATTACHED = "attached"
+    #: A concurrent detach was interrupted after its first transaction: ``... FINALIZE`` completes it.
+    DETACH_PENDING = "detach_pending"
+    #: Detached, not yet dropped.
+    DETACHED = "detached"
+
+
+#: Errors of a statement that lost to other sessions and may succeed later: a lock it waited for too
+#: long, a deadlock it was chosen to break, another partition of the parent still pending detach
+#: (PostgreSQL detaches one partition of a table concurrently at a time).
+_BUSY_ERRORS = ("lock timeout", "deadlock detected", "pending detach")
+
+
+async def partition_state(
+    conn: AsyncConnection | AsyncSession, table: ModelVectorTable, model_id: int
+) -> PartitionState:
+    """The state of *model_id*'s partition of *table*, as committed when this statement starts."""
+    schema, bare = _schema_and_name(table.partition(model_id))
+    row = (
+        await conn.execute(
+            text(
+                "SELECT i.inhrelid IS NOT NULL AS attached, coalesce(i.inhdetachpending, false) AS pending"
+                " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+                " LEFT JOIN pg_inherits i ON i.inhrelid = c.oid"
+                " WHERE c.relname = :name AND n.nspname = coalesce(:schema, current_schema())"
+            ),
+            {"name": bare, "schema": schema},
+        )
+    ).first()
+    if row is None:
+        return PartitionState.MISSING
+    if row.pending:
+        return PartitionState.DETACH_PENDING
+    return PartitionState.ATTACHED if row.attached else PartitionState.DETACHED
+
+
+async def has_default_partition(conn: AsyncConnection | AsyncSession, table: ModelVectorTable) -> bool:
+    """Whether *table* has a default partition (a concurrent detach is then refused)."""
+    return bool(
+        await conn.scalar(
+            text("SELECT partdefid <> 0 FROM pg_partitioned_table WHERE partrelid = to_regclass(:parent)"),
+            {"parent": _checked(table.parent)},
+        )
+    )
+
+
+@asynccontextmanager
+async def _busy_as(what: str) -> AsyncIterator[None]:
+    """Turn an error of a statement that lost to other sessions into :class:`VectorStorageBusyError`."""
+    try:
+        yield
+    except DBAPIError as exc:
+        if any(marker in str(exc) for marker in _BUSY_ERRORS):
+            raise VectorStorageBusyError(f"{what}: the tables were busy; try again") from exc
+        raise
+
+
+async def retire_partition(engine: AsyncEngine, table: ModelVectorTable, model_id: int) -> bool:
+    """Detach *model_id*'s partition of *table* concurrently and drop it; True when it existed.
+
+    Runs on connections of its own, outside any transaction: ``DETACH
+    PARTITION ... CONCURRENTLY`` commits a first transaction that marks the
+    partition pending detach (new queries stop reading it), waits for the
+    transactions that still use the parent, then completes in a second one;
+    neither takes more than ``SHARE UPDATE EXCLUSIVE`` on the parent, so
+    searches and content writes carry on. Each wait is bounded by
+    :data:`LOCK_TIMEOUT`; a wait that runs out raises
+    :class:`VectorStorageBusyError` and leaves the partition attached or
+    pending detach, which the next call picks up (``... FINALIZE``). The
+    detached table is then dropped in a short transaction that first takes
+    the ``locks_first`` tables, as :func:`drop_partition` does.
+
+    The session-level advisory lock of the table and model keeps
+    :func:`ensure_partition` from re-creating the partition meanwhile.
+    """
+    partition = table.partition(model_id)
+    async with engine.connect() as connection:
+        conn = await connection.execution_options(isolation_level="AUTOCOMMIT")
+        await conn.execute(text("SELECT set_config('lock_timeout', :value, false)"), {"value": LOCK_TIMEOUT})
+        key = {"namespace": ADVISORY_NAMESPACE, "key": f"{table.parent}:{int(model_id)}"}
+        async with _busy_as(f"retiring {partition}"):
+            await conn.execute(text("SELECT pg_advisory_lock(:namespace, hashtext(:key))"), key)
+        try:
+            state = await partition_state(conn, table, model_id)
+            if state is PartitionState.MISSING:
+                return False
+            await _detach(engine, conn, table, model_id, state)
+            await _drop_detached(engine, table, partition)
+        finally:
+            await conn.execute(text("SELECT pg_advisory_unlock(:namespace, hashtext(:key))"), key)
+    logger.info("Dropped vector storage %s", partition)
+    return True
+
+
+async def _detach(
+    engine: AsyncEngine, conn: AsyncConnection, table: ModelVectorTable, model_id: int, state: PartitionState
+) -> None:
+    """Bring an attached or pending partition to detached (*conn* is in autocommit)."""
+    partition, parent = table.partition(model_id), _checked(table.parent)
+    async with _busy_as(f"detaching {partition}"):
+        if state is PartitionState.DETACH_PENDING:
+            logger.info("Finishing the interrupted detach of %s", partition)
+            await conn.execute(text(f"ALTER TABLE {parent} DETACH PARTITION {partition} FINALIZE"))
+        elif state is PartitionState.ATTACHED and await has_default_partition(conn, table):
+            # A concurrent detach is refused here: detach the old way, in a short transaction.
+            logger.warning("%s has a default partition; detaching %s with an exclusive lock", parent, partition)
+            async with engine.begin() as tx, AsyncSession(bind=tx) as session:
+                await _set_local_lock_timeout(session)
+                await _lock_tables(session, table.locks_first, "SHARE ROW EXCLUSIVE")
+                await session.execute(text(f"ALTER TABLE {parent} DETACH PARTITION {partition}"))
+        elif state is PartitionState.ATTACHED:
+            await conn.execute(text(f"ALTER TABLE {parent} DETACH PARTITION {partition} CONCURRENTLY"))
+
+
+async def _drop_detached(engine: AsyncEngine, table: ModelVectorTable, partition: str) -> None:
+    """Drop the detached *partition* in a transaction that takes the ``locks_first`` tables first."""
+    async with _busy_as(f"dropping {partition}"), engine.begin() as tx, AsyncSession(bind=tx) as session:
+        await _set_local_lock_timeout(session)
+        await _lock_tables(session, table.locks_first, "SHARE ROW EXCLUSIVE")
+        await session.execute(text(f"DROP TABLE IF EXISTS {partition}"))
+
+
+async def _set_local_lock_timeout(session: AsyncSession) -> None:
+    await session.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": LOCK_TIMEOUT})

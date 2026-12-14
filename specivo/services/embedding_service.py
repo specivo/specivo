@@ -19,7 +19,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
-from specivo.core.exceptions import AppError
 from specivo.core.sql_ids import id_in
 from specivo.models.attachment import MEETING_CONTAINER
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
@@ -245,24 +244,6 @@ class EmbeddingService:
         """Get the default embedding model."""
         result = await session.execute(select(EmbeddingModel).where(EmbeddingModel.is_default.is_(True)).limit(1))
         return result.scalar_one_or_none()
-
-    async def delete_model(self, session: AsyncSession, model: EmbeddingModel) -> None:
-        """Delete *model* with its vectors: its partitions are dropped, not deleted row by row.
-
-        The default model is refused: search and suggested links read it.
-        """
-        if model.is_default:
-            raise AppError(
-                code="embedding_model_is_default",
-                message=f"Embedding model {model.name} is the default; make another model the default first",
-                status_code=409,
-            )
-        try:
-            await vectors.retire_model_storage(session, model.id)
-        except vectors.VectorStorageBusyError as exc:
-            raise AppError(code="vector_storage_busy", message=str(exc), status_code=409) from exc
-        await session.delete(model)
-        await session.flush()
 
     async def _should_skip_comment(
         self,

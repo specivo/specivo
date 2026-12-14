@@ -12,11 +12,14 @@ module alone.
 Storage:
 
 - :func:`ensure_model_storage` creates a model's partitions and indexes. The
-  seed, the backfill and the test fixtures call it: a fresh install has no
-  model row when the migrations run. Idempotent and safe when two calls run at
-  once.
-- :func:`retire_model_storage` detaches and drops them: one statement per
-  table, never a row-by-row delete.
+  seed and the backfill call it through
+  :func:`ensure_model_storage_with_retries` (tried again while a table lock is
+  busy), the test fixtures directly: a fresh install has no model row when the
+  migrations run. Idempotent and safe when two calls run at once.
+- :func:`retire_model_storage_concurrently` detaches them without blocking
+  searches and drops them (the retire task); :func:`retire_model_storage`
+  does it in the caller's transaction. One statement per table, never a
+  row-by-row delete.
 
 Chunks: :func:`nearest_sql` and :func:`scored_sql` build the statements search
 ranks with, optionally limited to some projects (search applies visibility to
@@ -39,6 +42,7 @@ size as a literal, and a literal model id prunes to the partition at plan time.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Iterable, Sequence
 from typing import Any
@@ -47,7 +51,7 @@ from pgvector.sqlalchemy import HALFVEC
 from sqlalchemy import ColumnElement, Integer, delete, exists, func, literal, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.constants import SEMANTIC_MAX_INDEX_CANDIDATES
@@ -60,6 +64,7 @@ from specivo.core.vector_partitions import (
     check_dimensions,
     drop_partition,
     ensure_partition,
+    retire_partition,
     vector_cast,
 )
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
@@ -81,6 +86,7 @@ __all__ = [
     "count_in_scope",
     "delete_for_chunks",
     "ensure_model_storage",
+    "ensure_model_storage_with_retries",
     "entity_neighbours",
     "lacks_embedding",
     "nearest",
@@ -89,6 +95,7 @@ __all__ = [
     "refresh_entity_vectors",
     "rescope_entity_vectors",
     "retire_model_storage",
+    "retire_model_storage_concurrently",
     "scored_sql",
     "source_has_embedding",
     "upsert",
@@ -141,12 +148,66 @@ async def ensure_model_storage(session: AsyncSession, model: EmbeddingModel, *, 
     return created
 
 
+#: How often :func:`ensure_model_storage_with_retries` tries, and its first pause (doubled after each try).
+STORAGE_ATTEMPTS = 6
+STORAGE_FIRST_PAUSE_SECONDS = 2.0
+_sleep = asyncio.sleep
+
+
+async def ensure_model_storage_with_retries(
+    session: AsyncSession, model: EmbeddingModel, *, build_index: bool = True
+) -> bool:
+    """:func:`ensure_model_storage`, tried again with growing pauses while a table lock stays busy.
+
+    Each try waits ``LOCK_TIMEOUT`` for the locks it needs and runs in a
+    savepoint, so a busy try leaves the caller's transaction usable. Up to
+    :data:`STORAGE_ATTEMPTS` tries, pausing 2, 4, 8... seconds between them
+    (about a minute and a half with the waits); then
+    :class:`VectorStorageBusyError`. For the seed and the backfill, which
+    would otherwise fail their whole run on a moment of heavy writing.
+    """
+    pause = STORAGE_FIRST_PAUSE_SECONDS
+    for attempt in range(1, STORAGE_ATTEMPTS + 1):
+        try:
+            async with session.begin_nested():
+                return await ensure_model_storage(session, model, build_index=build_index)
+        except VectorStorageBusyError:
+            if attempt == STORAGE_ATTEMPTS:
+                raise
+            logger.warning(
+                "Vector storage of model %s is busy (try %d of %d); trying again in %.0f s",
+                model.name,
+                attempt,
+                STORAGE_ATTEMPTS,
+                pause,
+            )
+            await _sleep(pause)
+            pause *= 2
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
 async def retire_model_storage(session: AsyncSession, model_id: int) -> bool:
-    """Detach and drop the partitions holding *model_id*'s vectors; True when any existed."""
+    """Detach and drop the partitions holding *model_id*'s vectors in the caller's transaction; True when any existed.
+
+    Takes ``ACCESS EXCLUSIVE`` on each parent until the transaction ends, so
+    searches queue behind it: for tests and for a database nobody else uses.
+    A model is retired with :func:`retire_model_storage_concurrently`.
+    """
     dropped = False
     for table in _TABLES:
         dropped |= await drop_partition(session, table, model_id)
     return dropped
+
+
+async def retire_model_storage_concurrently(engine: AsyncEngine, model_id: int) -> list[str]:
+    """Detach concurrently and drop the partitions holding *model_id*'s vectors; the parents it dropped one of.
+
+    Outside any transaction, on connections of *engine*
+    (:func:`specivo.core.vector_partitions.retire_partition`): searches and
+    writes carry on. Raises :class:`VectorStorageBusyError` when a lock stayed
+    busy; calling again picks up where it stopped.
+    """
+    return [table.parent for table in _TABLES if await retire_partition(engine, table, model_id)]
 
 
 # ---------------------------------------------------------------------------
@@ -370,10 +431,35 @@ def source_has_embedding(model_id: int) -> ColumnElement[bool]:
     )
 
 
-async def analyze(session: AsyncSession) -> None:
-    """Refresh the planner statistics of both vector tables (autovacuum never analyzes a partitioned parent)."""
+async def analyze(session: AsyncSession, *, unless_analyzed: bool = False) -> list[str]:
+    """Refresh the planner statistics of both vector tables; the tables analyzed.
+
+    Autovacuum analyzes the partitions but never a partitioned parent, whose
+    statistics feed the join estimates of every query on it: the daily
+    ``analyze_vector_tables`` task and the backfill call this. With
+    *unless_analyzed* (the seed, at every start), only a parent that has no
+    statistics yet: a fresh install, or one whose tables were still empty.
+    """
+    analyzed: list[str] = []
     for table in _TABLES:
+        if unless_analyzed and await _has_statistics(session, table.parent):
+            continue
         await session.execute(text(f"ANALYZE {table.parent}"))
+        analyzed.append(table.parent)
+    return analyzed
+
+
+async def _has_statistics(session: AsyncSession, parent: str) -> bool:
+    """Whether *parent* has statistics of its own (``pg_stats`` rows of the whole hierarchy)."""
+    return bool(
+        await session.scalar(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM pg_stats WHERE schemaname = current_schema()"
+                " AND tablename = :parent AND inherited)"
+            ),
+            {"parent": parent},
+        )
+    )
 
 
 async def count_embeddings(session: AsyncSession, model_id: int) -> int:

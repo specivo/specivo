@@ -169,6 +169,12 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.link_suggestions.sweep_similar_links",
                 "schedule": crontab(minute=40, hour=3),
             },
+            # Planner statistics of the vector tables' partitioned parents, which autovacuum never
+            # analyzes (it does their partitions). After the nightly link sweep has written vectors.
+            "analyze-vector-tables": {
+                "task": "specivo.tasks.vector_storage.analyze_vector_tables",
+                "schedule": crontab(minute=0, hour=4),
+            },
             # Concept extraction with each project's own AI provider: only projects that switched
             # it on, and only their changed issues and pages, up to each project's run limit.
             "sweep-concept-extraction": {
@@ -289,5 +295,6 @@ from specivo.tasks import (  # noqa: E402, F401
     repositories,
     search,
     valkey_memory,
+    vector_storage,
     webhooks,
 )

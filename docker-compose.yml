@@ -206,6 +206,11 @@ services:
     # (postgresql/18/docker, postgresql/19/docker). Do not change it by hand on an
     # install that has data: scripts/pg-upgrade.sh moves the data to the new major.
     image: ${SPECIVO_PG_IMAGE:-pgvector/pgvector:pg19}
+    # /dev/shm of the database: parallel queries and parallel index builds keep their
+    # shared memory there, and Docker's default of 64 MB is too small for a parallel
+    # build of a vector index (VECTOR_INDEX_BUILD_PARALLEL_WORKERS above 0 needs more
+    # than VECTOR_INDEX_BUILD_MEMORY). Memory is only used while something runs.
+    shm_size: ${DB_SHM_SIZE:-1g}
     # Refuses to start when the data directory holds a cluster of another major and
     # none of this one: the image would otherwise create an empty database (or,
     # for some images, stop with a message that does not say what to do). Also

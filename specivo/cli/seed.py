@@ -466,7 +466,8 @@ async def seed_embedding_model(session: AsyncSession) -> None:
             logger.info("Embedding model 'multilingual-e5-small' already exists, skipping")
         # Its vector partitions, should they be missing; a missing index is only logged (building
         # it over the rows would hold up the start), and the backfill builds it.
-        await vectors.ensure_model_storage(session, existing, build_index=False)
+        await vectors.ensure_model_storage_with_retries(session, existing, build_index=False)
+        await _analyze_new_vector_tables(session)
         return
 
     model = EmbeddingModel(
@@ -479,8 +480,15 @@ async def seed_embedding_model(session: AsyncSession) -> None:
     session.add(model)
     await session.flush()
     # A fresh install has no model when the migrations run: its vector storage starts here.
-    await vectors.ensure_model_storage(session, model)
+    await vectors.ensure_model_storage_with_retries(session, model)
+    await _analyze_new_vector_tables(session)
     logger.info("Seeded default embedding model: multilingual-e5-small")
+
+
+async def _analyze_new_vector_tables(session: AsyncSession) -> None:
+    """Statistics for the vector tables that have none yet (a fresh install); the daily task keeps them."""
+    for parent in await vectors.analyze(session, unless_analyzed=True):
+        logger.info("Analyzed %s (no statistics yet)", parent)
 
 
 async def seed_settings(session: AsyncSession) -> None:
