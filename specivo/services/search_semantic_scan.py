@@ -31,10 +31,36 @@ projects are a small share of the instance). When the widest round still
 finds too few, which happens when most of the reader's candidates fail the
 search's own filters (a status, a tag, comments only, their own issues
 only), one exact round scores every chunk of the reader's projects, so the
-pages and the count agree. Every round runs under keyword search's statement
-timeout (``search_keyword.run_bounded``); when that exact round runs out of
-time the rounds' rows are returned as incomplete and the caller reports
-their number as a lower bound.
+pages and the count agree; but only while those hold at most
+``SEMANTIC_EXACT_PASS_MAX_CHUNKS`` embedded chunks. Past that the rows of the
+widest index round are the result. Every round runs under keyword search's
+statement timeout (``search_keyword.run_bounded``); when that exact round runs
+out of time the rounds' rows are the result too.
+
+The total comes from the rounds, never from a count of every embedding: each
+round's statement also reports how many visible entities its candidates hold
+(``match_count``, before the page's ``LIMIT``). The rule (:class:`Ranked`):
+
+- an exact round (the exact scan, or the last exact round) saw every match:
+  its count is the total;
+- an index round that read every candidate there is saw every match too: its
+  lowest score is below the minimum similarity (the chunks after it are
+  further away), or, unfiltered, it returned fewer candidates than it asked
+  for (the index holds no more). Its count is the total;
+- any other round only saw the closest candidates: its count is a lower
+  bound (``total_is_lower_bound``). When that round filled the page before
+  the widest window, one count round reads the widest window
+  (``SEMANTIC_MAX_INDEX_CANDIDATES``) for a better bound, or for the exact
+  total when that window turns out to hold every candidate. A filtered round
+  that comes back short stopped at ``hnsw.max_scan_tuples`` (the reader's
+  projects hold more chunks than the window, or the scan would be exact):
+  a lower bound.
+
+So a search reads at most the widest index window plus, for a scope of at
+most ``SEMANTIC_EXACT_PASS_MAX_CHUNKS`` chunks, one exact round: its cost
+does not grow with the model's store. The pages reach an exact total: rows
+past the first page come from the same rounds, up to the window that counted
+them, or from the same exact round.
 """
 
 from __future__ import annotations
@@ -51,12 +77,13 @@ from specivo.core.config import get_settings
 from specivo.core.constants import (
     SEMANTIC_CANDIDATE_GROWTH,
     SEMANTIC_EXACT_MAX_CHUNKS,
+    SEMANTIC_EXACT_PASS_MAX_CHUNKS,
     SEMANTIC_MAX_INDEX_CANDIDATES,
     SEMANTIC_MAX_SCAN_TUPLES,
 )
 from specivo.models.search import EmbeddingModel
 from specivo.search import vectors
-from specivo.services.search_keyword import SearchTimeoutError, run_bounded
+from specivo.services.search_keyword import SearchTimeoutError
 
 logger = logging.getLogger(__name__)
 
@@ -64,11 +91,11 @@ __all__ = [
     "Ranked",
     "RunRound",
     "SemanticPage",
-    "total",
     "VectorScan",
     "choose_scan",
     "nearest_cte",
     "next_candidates",
+    "rank",
     "run_rounds",
 ]
 
@@ -81,6 +108,8 @@ class VectorScan:
     projects: list[int] | None
     #: Score every candidate chunk exactly instead of reading the index.
     exact: bool
+    #: The embedding model searched.
+    model_id: int
 
     @property
     def by_project(self) -> bool:
@@ -98,11 +127,11 @@ async def choose_scan(
         return None
     scope = None if projects is None else sorted(set(projects))
     if not await vectors.prepare_index_scan(session):
-        return VectorScan(scope, exact=True)
+        return VectorScan(scope, exact=True, model_id=model.id)
     if scope is None:
-        return VectorScan(None, exact=False)
+        return VectorScan(None, exact=False, model_id=model.id)
     chunks = await vectors.count_in_projects(session, model.id, scope, cap=SEMANTIC_EXACT_MAX_CHUNKS + 1)
-    return VectorScan(scope, exact=chunks <= SEMANTIC_EXACT_MAX_CHUNKS)
+    return VectorScan(scope, exact=chunks <= SEMANTIC_EXACT_MAX_CHUNKS, model_id=model.id)
 
 
 def nearest_cte(
@@ -145,44 +174,44 @@ def next_candidates(candidates: int, visible: int, needed: int) -> int:
 
 @dataclass(frozen=True, slots=True)
 class Ranked:
-    """The visible ranked rows of a search, and whether they are all there are (up to the rows asked for)."""
+    """The visible ranked rows of a search, how many visible matches the deciding round saw, and whether that is all.
+
+    *matches* is at least the number of rows. *exhaustive* is False when the
+    rounds stopped before they saw every match (a lower bound): the window
+    held more candidates than it read, or the exact round could not run or
+    ran out of time.
+    """
 
     rows: list[Any]
-    complete: bool = True
+    matches: int = 0
+    exhaustive: bool = True
+
+    def missing_rows(self, needed: int) -> bool:
+        """Whether fewer than *needed* rows were ranked although more may match (the rounds stopped short)."""
+        return len(self.rows) < needed and not self.exhaustive
+
+    def page[T](self, results: list[T], needed: int, pinned: int, *, counted: bool) -> SemanticPage[T]:
+        """The page of *results* with the total: the matches seen and the *pinned* issues.
+
+        Not *counted* (hybrid search reports its own total): a total of 0, and
+        as the lower-bound flag whether rows are missing from the *needed*.
+        """
+        if not counted:
+            return SemanticPage(results, 0, self.missing_rows(needed))
+        return SemanticPage(results, self.matches + pinned, not self.exhaustive)
 
 
 class SemanticPage[T](NamedTuple):
     """A page of semantic results, the total, and whether the total is only a lower bound.
 
-    It is a lower bound when the search ran out of time before it could rank
-    or count every match: the total is then the number of matches found, so
-    the pages never promise more than they can show.
+    It is a lower bound when the rounds stopped before they saw every match
+    (see the module docstring): the total is then the number of matches they
+    saw, so the pages never promise more than they can show.
     """
 
     results: list[T]
     total: int
     total_is_lower_bound: bool = False
-
-
-async def total(
-    session: AsyncSession, count_sql: str, params: dict[str, Any], ranked: Ranked, needed: int, pinned: int
-) -> tuple[int, bool]:
-    """The total of a search whose ranked rows are *ranked*, counted by *count_sql*; True when only a lower bound.
-
-    Not counted when fewer than *needed* rows were ranked: they are every
-    match, or, when the rounds ran out of time, the matches found (a lower
-    bound). On a timeout of the count, too, the rows found are the total, as
-    a lower bound.
-    """
-    found = len(ranked.rows) + pinned
-    if len(ranked.rows) < needed or not ranked.complete:
-        return found, not ranked.complete
-    try:
-        rows = await run_bounded(session, count_sql, params)
-    except SearchTimeoutError:
-        logger.info("Semantic search: the count timed out; %d results reported as a lower bound", found)
-        return found, True
-    return int(rows[0][0]) + pinned, False
 
 
 #: A function running the search statement with its parameters; True runs the exact form.
@@ -196,31 +225,59 @@ class _Rounds:
     scan: VectorScan
     needed: int
     candidates: int
+    min_similarity: float | None
     max_scan: int = vectors.MAX_SCAN_TUPLES
 
-    def widen(self, first: Any, visible: int, min_similarity: float | None) -> bool | None:
-        """Set up the next round after one that found *visible* rows (*first* is its first row).
+    def exhausted(self, first: Any) -> bool:
+        """Whether the round whose first row is *first* read every candidate that could match.
 
-        True: run it. False: stop, the rows found are all there are. None: the
-        widest round has run and found too few; only an exact round can tell.
+        Its lowest score is below the cut-off (wider rounds would only add
+        chunks further away), or, unfiltered, it got fewer candidates than it
+        asked for (the index holds no more). A filtered round that came back
+        short may have stopped at ``hnsw.max_scan_tuples``: not exhausted.
         """
         lowest = first._mapping["lowest_score"]
-        if min_similarity is not None and lowest is not None and lowest < min_similarity:
-            # The round already reached chunks below the cut-off; wider rounds would only add chunks further away.
-            return False
+        if self.min_similarity is not None and lowest is not None and lowest < self.min_similarity:
+            return True
+        return not self.scan.by_project and first._mapping["candidate_count"] < self.candidates
+
+    def widen(self, first: Any, visible: int) -> bool:
+        """Set up the next round after one that found *visible* rows (*first* is its first row).
+
+        False when the widest round has run.
+        """
         if first._mapping["candidate_count"] < self.candidates:
-            # The scan stopped short. Unfiltered, the index holds no more rows. Filtered, it may have
-            # reached max_scan_tuples while walking other projects' vectors: let it walk further.
-            if not self.scan.by_project:
-                return False
+            # A filtered scan stopped short: it may have reached max_scan_tuples while walking other
+            # projects' vectors. Let it walk further.
             if self.max_scan >= SEMANTIC_MAX_SCAN_TUPLES:
-                return None
+                return False
             self.max_scan = min(self.max_scan * SEMANTIC_CANDIDATE_GROWTH, SEMANTIC_MAX_SCAN_TUPLES)
             return True
         if self.candidates >= SEMANTIC_MAX_INDEX_CANDIDATES:
-            return None
+            return False
         self.candidates = min(next_candidates(self.candidates, visible, self.needed), SEMANTIC_MAX_INDEX_CANDIDATES)
         return True
+
+
+async def rank(
+    session: AsyncSession,
+    scan: VectorScan,
+    params: dict[str, Any],
+    needed: int,
+    min_similarity: float | None,
+    run: RunRound,
+    *,
+    count: bool = True,
+) -> Ranked:
+    """:func:`run_rounds` for *needed* rows, setting ``params["needed"]``; with *count*, at least one row.
+
+    The rounds report the matches with the rows, so when the pinned issues
+    fill the page one row is still ranked for the total.
+    """
+    params["needed"] = max(needed, 1 if count else 0)
+    if not params["needed"]:
+        return Ranked([])
+    return await run_rounds(session, scan, params, params["needed"], min_similarity, run, count=count)
 
 
 async def run_rounds(
@@ -230,60 +287,107 @@ async def run_rounds(
     needed: int,
     min_similarity: float | None,
     run: RunRound,
+    *,
+    count: bool = True,
 ) -> Ranked:
-    """The visible ranked rows, widening an index scan until *needed* rows are visible.
+    """The visible ranked rows, widening an index scan until *needed* rows are visible, and the matches seen.
 
     *run* executes the search statement with *params* (its exact form when
     asked) and returns its rows: a first row whose ``candidate_count`` and
-    ``lowest_score`` describe the candidates read, and ``result_type`` None
-    when no candidate was visible. An exact scan runs once. An index round
-    that finds too few visible rows is repeated with more candidates, up to
-    SEMANTIC_MAX_INDEX_CANDIDATES (the last round reads exactly that many);
-    one whose filtered scan stopped short (it reached ``hnsw.max_scan_tuples``,
-    or the reader's projects hold no more chunks) is repeated with four times
-    the tuples, up to SEMANTIC_MAX_SCAN_TUPLES. When those are spent, one
-    exact round; if it times out, the rows found so far, marked incomplete.
-    A timeout of any other round is the caller's (``SearchTimeoutError``).
+    ``lowest_score`` describe the candidates read, ``match_count`` the visible
+    entities among them, and ``result_type`` None when no candidate was
+    visible. An exact scan runs once. An index round that finds too few
+    visible rows is repeated with more candidates, up to
+    SEMANTIC_MAX_INDEX_CANDIDATES; one whose filtered scan stopped short is
+    repeated with four times the tuples, up to SEMANTIC_MAX_SCAN_TUPLES. When
+    those are spent, one exact round if the scope is small enough
+    (:func:`_last_exact_round`). With *count*, a page filled before the widest
+    window is followed by one count round over that window (the module
+    docstring has the rule). A timeout of an index round is the caller's
+    (``SearchTimeoutError``).
     """
     if scan.exact:
         params["candidates"] = None
-        return Ranked((await _round(run, params, needed, exact=True))[1])
+        first, rows = await _round(run, params, needed, exact=True)
+        return Ranked(rows, _matches(first, rows))
     overfetch = get_settings().search_semantic_overfetch
-    rounds = _Rounds(scan, needed, min(needed * overfetch, SEMANTIC_MAX_INDEX_CANDIDATES))
+    rounds = _Rounds(scan, needed, min(needed * overfetch, SEMANTIC_MAX_INDEX_CANDIDATES), min_similarity)
     while True:
         params["candidates"] = rounds.candidates
-        fetched, rows = await _round(run, params, needed, exact=False)
+        first, rows = await _round(run, params, needed, exact=False)
+        found = Ranked(rows, _matches(first, rows), exhaustive=rounds.exhausted(first))
+        if found.exhaustive:
+            return found
+        if len(rows) >= needed:
+            return await _count_round(run, params, rounds, found) if count else found
         max_scan = rounds.max_scan
-        step = True if len(rows) >= needed else rounds.widen(fetched[0], len(rows), min_similarity)
-        if len(rows) >= needed or step is False:
-            return Ranked(rows)
-        if step is None:
-            return await _last_exact_round(run, params, needed, rows)
+        if not rounds.widen(first, len(rows)):
+            return await _last_exact_round(session, run, params, scan, needed, found)
         if rounds.max_scan != max_scan:
             logger.debug("Semantic search scan: may visit %d tuples", rounds.max_scan)
             await vectors.set_max_scan_tuples(session, rounds.max_scan)
 
 
-async def _last_exact_round(run: RunRound, params: dict[str, Any], needed: int, found: list[Any]) -> Ranked:
-    """Score every chunk of the scan's projects; the rows *found* by the index, incomplete, if that times out."""
+async def _count_round(run: RunRound, params: dict[str, Any], rounds: _Rounds, found: Ranked) -> Ranked:
+    """The *found* rows with the matches of the widest window: exact when it holds every candidate, else a lower bound.
+
+    Nothing more is read when the round that found them was already the
+    widest, or when the count round runs out of time.
+    """
+    if rounds.candidates >= SEMANTIC_MAX_INDEX_CANDIDATES:
+        return found
+    rounds.candidates = SEMANTIC_MAX_INDEX_CANDIDATES
+    params["candidates"] = rounds.candidates
+    try:
+        first, rows = await _round(run, params, rounds.needed, exact=False, what="count round")
+    except SearchTimeoutError:
+        logger.info("Semantic search: the count round timed out; %d matches reported as a lower bound", found.matches)
+        return found
+    return Ranked(found.rows, max(found.matches, _matches(first, rows)), rounds.exhausted(first))
+
+
+async def _last_exact_round(
+    session: AsyncSession, run: RunRound, params: dict[str, Any], scan: VectorScan, needed: int, found: Ranked
+) -> Ranked:
+    """Score every chunk of the scan's projects, if they hold at most SEMANTIC_EXACT_PASS_MAX_CHUNKS.
+
+    The rows *found* by the widest index round, as a lower bound, when the
+    scope is larger (scoring it would grow with the store) or the exact round
+    times out.
+    """
+    chunks = await vectors.count_in_scope(session, scan.model_id, scan.projects, SEMANTIC_EXACT_PASS_MAX_CHUNKS + 1)
+    if chunks > SEMANTIC_EXACT_PASS_MAX_CHUNKS:
+        logger.info(
+            "Semantic search: the scope holds over %d chunks, no exact round; %d matches reported as a lower bound",
+            SEMANTIC_EXACT_PASS_MAX_CHUNKS,
+            found.matches,
+        )
+        return found
     params["candidates"] = None
     try:
-        return Ranked((await _round(run, params, needed, exact=True))[1])
+        first, rows = await _round(run, params, needed, exact=True)
     except SearchTimeoutError:
-        logger.info(
-            "Semantic search: the exact round timed out; %d of %d results, count is a lower bound", len(found), needed
-        )
-        return Ranked(found, complete=False)
+        logger.info("Semantic search: the exact round timed out; %d matches reported as a lower bound", found.matches)
+        return found
+    return Ranked(rows, _matches(first, rows))
 
 
-async def _round(run: RunRound, params: dict[str, Any], needed: int, *, exact: bool) -> tuple[list[Any], list[Any]]:
-    """One round: every row the statement returned, and the visible ones among them."""
+def _matches(first: Any, rows: list[Any]) -> int:
+    """The visible matches among a round's candidates (``match_count``), at least its *rows*."""
+    return max(int(first._mapping.get("match_count") or 0), len(rows))
+
+
+async def _round(
+    run: RunRound, params: dict[str, Any], needed: int, *, exact: bool, what: str = "round"
+) -> tuple[Any, list[Any]]:
+    """One round: its first row (what it read) and the visible rows."""
     fetched = list(await run(params, exact))
     rows = [row for row in fetched if row._mapping["result_type"] is not None]
     logger.debug(
-        "Semantic search round: %s candidates, %d of %d results",
+        "Semantic search %s: %s candidates, %d of %d results",
+        what,
         "all" if exact else params["candidates"],
         len(rows),
         needed,
     )
-    return fetched, rows
+    return fetched[0], rows

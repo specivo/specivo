@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from specivo.services.search_service import rrf_fuse
+from specivo.services.search_hybrid import rrf_fuse
 
 pytestmark = pytest.mark.unit
 

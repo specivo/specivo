@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from specivo.schemas.search import SearchResult
+from specivo.services.search_semantic_scan import SemanticPage
 from specivo.services.search_service import SearchService
 
 pytestmark = pytest.mark.unit
@@ -108,7 +109,7 @@ async def _run(
     svc = SearchService()
     with (
         patch.object(svc, "search", new=AsyncMock(return_value=(list(_FTS), 0, {}))),
-        patch.object(svc, "semantic_search", new=AsyncMock(return_value=(list(_SEM), 0))),
+        patch.object(svc, "semantic_search", new=AsyncMock(return_value=SemanticPage(list(_SEM), 0))),
         patch.object(svc, "_identifier_hits", new=AsyncMock(return_value=list(pinned))),
     ):
         results, total, counts = await svc.hybrid_search(
@@ -127,10 +128,40 @@ async def test_nothing_found_on_either_side() -> None:
     svc = SearchService()
     with (
         patch.object(svc, "search", new=AsyncMock(return_value=([], 0, {}))),
-        patch.object(svc, "semantic_search", new=AsyncMock(return_value=([], 0))),
+        patch.object(svc, "semantic_search", new=AsyncMock(return_value=SemanticPage([], 0))),
     ):
         assert await svc.hybrid_search(AsyncMock(), "login", AsyncMock()) == (
             [],
             0,
             {"issues": 0, "wiki": 0, "comments": 0, "attachments": 0, "decisions": 0, "all": 0},
         )
+
+
+@pytest.mark.parametrize(
+    ("fts", "sem", "sem_short", "lower_bound"),
+    [
+        (2, 2, False, False),  # both lists hold every match
+        (2, 2, True, True),  # the semantic rounds stopped short
+        (3, 0, False, True),  # the keyword list filled its prefetch: there may be more
+        (0, 3, False, True),  # so did the semantic one
+    ],
+)
+async def test_the_total_is_a_lower_bound_when_a_side_may_hold_more(
+    monkeypatch: pytest.MonkeyPatch, fts: int, sem: int, sem_short: bool, lower_bound: bool
+) -> None:
+    from specivo.services import search_service
+
+    monkeypatch.setattr(search_service, "SEARCH_HYBRID_PREFETCH_LIMIT", 3)
+    svc = SearchService()
+    keyword = [
+        SearchResult(result_type="issue", id=i, title=f"K{i}", score=1.0, project_key="ACME") for i in range(fts)
+    ]
+    semantic = [
+        SearchResult(result_type="issue", id=100 + i, title=f"S{i}", score=0.9, project_key="ACME") for i in range(sem)
+    ]
+    with (
+        patch.object(svc, "search", new=AsyncMock(return_value=(keyword, 0, {}))),
+        patch.object(svc, "semantic_search", new=AsyncMock(return_value=SemanticPage(semantic, 0, sem_short))),
+    ):
+        page = await svc.hybrid_page(AsyncMock(), "login", AsyncMock())
+    assert (page.total, page.total_is_lower_bound) == (fts + sem, lower_bound)

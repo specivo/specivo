@@ -21,12 +21,12 @@ Storage:
 Chunks: :func:`nearest_sql` and :func:`scored_sql` build the statements search
 ranks with, optionally limited to some projects (search applies visibility to
 their rows in its own SQL); :func:`count_in_projects` tells search which of
-the two to use; :func:`nearest` runs the first; :func:`upsert`,
-:func:`upsert_many`, :func:`delete_for_chunks`, :func:`lacks_embedding`,
-:func:`source_has_embedding` and :func:`count_embeddings` cover writing and
-coverage. Each embedding carries its chunk's ``project_id`` (set and moved by
-triggers, migration 0147), so the project limit is applied inside the index
-scan.
+the two to use, and :func:`count_in_scope` whether its last exact round may
+run; :func:`nearest` runs the first; :func:`upsert`, :func:`upsert_many`,
+:func:`delete_for_chunks`, :func:`lacks_embedding`, :func:`source_has_embedding`
+and :func:`count_embeddings` cover writing and coverage. Each embedding
+carries its chunk's ``project_id`` (set and moved by triggers, migration
+0147), so the project limit is applied inside the index scan.
 
 Document vectors: :func:`refresh_entity_vectors`, :func:`entity_neighbours`,
 :func:`rescope_entity_vectors`, :func:`centred_to_root` (the context pack), and the two
@@ -78,6 +78,7 @@ __all__ = [
     "chunk_mean_ranking",
     "count_embeddings",
     "count_in_projects",
+    "count_in_scope",
     "delete_for_chunks",
     "ensure_model_storage",
     "entity_neighbours",
@@ -267,6 +268,25 @@ async def count_in_projects(session: AsyncSession, model_id: int, project_ids: S
         .subquery()
     )
     return int((await session.execute(select(func.count()).select_from(capped))).scalar_one())
+
+
+async def count_in_scope(session: AsyncSession, model_id: int, project_ids: Sequence[int] | None, cap: int) -> int:
+    """How many chunks the model embedded in *project_ids* (None: in every project), up to *cap*.
+
+    For every project, the planner's row estimate of the model's partition
+    (``pg_class.reltuples``, kept by autovacuum) when it has one: counting a
+    large partition up to *cap* would read *cap* rows of vectors.
+    """
+    if project_ids is not None:
+        return await count_in_projects(session, model_id, project_ids, cap)
+    estimate = await session.scalar(
+        text("SELECT reltuples::bigint FROM pg_class WHERE oid = to_regclass(:partition)"),
+        {"partition": CHUNKS.partition(model_id)},
+    )
+    if estimate is not None and estimate >= 0:
+        return min(int(estimate), cap)
+    capped = select(literal(1)).select_from(ChunkEmbedding).where(ChunkEmbedding.model_id == model_id).limit(cap)
+    return int((await session.execute(select(func.count()).select_from(capped.subquery()))).scalar_one())
 
 
 async def nearest(
