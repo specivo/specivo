@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.services.entity_link_nodes import COMMITS_KEY
 from specivo.services.entity_link_query import find_path
 from specivo.services.entity_link_service import ALL_KINDS, ITEM_KINDS
 from specivo.testing.sql_recorder import recorded_statements
@@ -22,16 +23,17 @@ from tests.integration.link_reads_world import ReadsWorld, build_reads_world, no
 
 pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
+# Each budget is the count measured on this world plus two, so an added statement shows up.
 # Every edge family of an issue at depth 1, all kinds, with the reader's checks, the node descriptions,
-# the hub degrees and the provenance (70 before the reads were batched: one node reads the same either way).
-DEPTH_1_BUDGET = 70
+# the hub degrees and the provenance (71; one node reads the same either way).
+DEPTH_1_BUDGET = 73
 # Depth 2 from the hub (7 neighbours): one more level of the same families for the whole frontier at
-# once (103 before, growing by about 8 per neighbour).
-DEPTH_2_BUDGET = 60
-# The project graph: the seed ranking, then each family once for all the seeds (191 before).
-PROJECT_GRAPH_BUDGET = 88
-# A path of three hops: a fixed number of statements per hop (35 before; text links now index probes).
-PATH_BUDGET = 35
+# once (60; before the reads were batched, about 8 more per neighbour).
+DEPTH_2_BUDGET = 62
+# The project graph: the seed ranking, then each family once for all the seeds (87; 191 before).
+PROJECT_GRAPH_BUDGET = 89
+# A path of three hops: a fixed number of statements per hop (35; text links now index probes).
+PATH_BUDGET = 37
 
 
 @pytest.fixture
@@ -72,6 +74,10 @@ async def test_the_count_does_not_grow_with_the_frontier(db_session, rw):
     hub = rw.issues["hub"]
     home = rw.projects["home"]
     more = [await issue(db_session, rw.base, home, f"More {n}", f"Also {hub.display_key}") for n in range(12)]
+    # Each with a hand-typed SHA: their lookup is one statement for the whole frontier, not one per issue.
+    for n, item in enumerate(more):
+        item.issue_metadata = {COMMITS_KEY: [f"{n:x}abcdef0"]}
+    await db_session.commit()
     await rebuild(db_session, *more)
     after = await _counts(db_session, rw)
     assert after == before

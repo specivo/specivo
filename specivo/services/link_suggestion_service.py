@@ -47,7 +47,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, delete, false, func, or_, select, tuple_
+from sqlalchemy import and_, delete, false, func, or_, select, true, tuple_
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -260,18 +260,17 @@ def _row_pair(row: EntitySuggestion) -> Pair:
 
 def _involving(items: Iterable[Item]) -> Any:
     item_list = list(items)
-    issue_ids, page_ids = _ids(item_list, ITEM_ISSUE), _ids(item_list, ITEM_WIKI_PAGE)
+    return or_(_end_in(item_list, "source"), _end_in(item_list, "target"))
+
+
+def _end_in(items: list[Item], end: str) -> Any:
+    """The suggestion's *end* (``source`` or ``target``) is one of *items*."""
+    issue_ids, page_ids = _ids(items, ITEM_ISSUE), _ids(items, ITEM_WIKI_PAGE)
     conditions = []
     if issue_ids:
-        conditions += [
-            id_in(EntitySuggestion.source_issue_id, issue_ids),
-            id_in(EntitySuggestion.target_issue_id, issue_ids),
-        ]
+        conditions.append(id_in(getattr(EntitySuggestion, f"{end}_issue_id"), issue_ids))
     if page_ids:
-        conditions += [
-            id_in(EntitySuggestion.source_wiki_page_id, page_ids),
-            id_in(EntitySuggestion.target_wiki_page_id, page_ids),
-        ]
+        conditions.append(id_in(getattr(EntitySuggestion, f"{end}_wiki_page_id"), page_ids))
     return or_(*conditions) if conditions else false()
 
 
@@ -497,40 +496,37 @@ async def pending_suggestions(session: AsyncSession, item: Item, model_id: int) 
 
 
 async def pending_suggestions_of(
-    session: AsyncSession, items: Iterable[Item], model_id: int
+    session: AsyncSession, items: Iterable[Item], model_id: int, ends_ok: tuple[Any, Any] | None = None
 ) -> dict[Item, list[PendingSuggestion]]:
     """:func:`pending_suggestions` of many items in two queries: each item's list as it would be alone.
 
-    A suggestion between two of *items* is listed for both. The pairs linked
-    since are read once for all the items: a pair that touches an item is in
-    that set exactly when it is linked.
+    A suggestion between two of *items* is listed for both (a suggestion of an
+    item to itself, once). The pairs linked since are read once for all the
+    items: a pair that touches an item is in that set exactly when it is
+    linked. *ends_ok*, the SQL conditions that the source and the target are
+    items a reader may see, keeps only the suggestions whose other end is one
+    (a graph read: its reader drops the others anyway).
     """
     wanted = list(dict.fromkeys(items))
-    rows = (
-        (
-            await session.execute(
-                select(EntitySuggestion)
-                .where(
-                    EntitySuggestion.model_id == model_id,
-                    EntitySuggestion.status == STATUS_SUGGESTED,
-                    _involving(wanted),
-                )
-                .order_by(EntitySuggestion.score.desc(), EntitySuggestion.id)
-            )
-        )
-        .scalars()
-        .all()
+    source_ok, target_ok = ends_ok if ends_ok is not None else (true(), true())
+    involving = or_(_end_in(wanted, "source") & target_ok, _end_in(wanted, "target") & source_ok)
+    result = await session.execute(
+        select(EntitySuggestion, source_ok.label("source_ok"), target_ok.label("target_ok"))
+        .where(EntitySuggestion.model_id == model_id, EntitySuggestion.status == STATUS_SUGGESTED, involving)
+        .order_by(EntitySuggestion.score.desc(), EntitySuggestion.id)
     )
+    rows = result.all()
     if not rows:
         return {}
     linked = await linked_pairs(session, items=wanted)
     members = set(wanted)
     out: dict[Item, list[PendingSuggestion]] = {}
-    for row in rows:
+    for row, source_seen, target_seen in rows:
         if _row_pair(row) in linked:
             continue
-        for end, other in ((row.source, row.target), (row.target, row.source)):
-            if end in members:
+        ends = ((row.source, row.target, target_seen), (row.target, row.source, source_seen))
+        for end, other, other_seen in ends[:1] if row.source == row.target else ends:
+            if end in members and other_seen:
                 out.setdefault(end, []).append(PendingSuggestion(row.id, other, row.score))
     return out
 

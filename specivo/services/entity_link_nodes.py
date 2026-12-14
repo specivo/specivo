@@ -281,28 +281,21 @@ async def hub_edges_of(
     return edges, hit
 
 
-async def metadata_commit_edges(
-    session: AsyncSession, node: NodeKey, project_id: int, raw: Any, linked: set[Any]
+def metadata_shas(raw: Any) -> list[str]:
+    """The commit SHAs (or SHA prefixes) typed in an issue's ``commits`` metadata, lower-cased, in order."""
+    return [sha for sha in (v.lower() for v in metadata_values(raw)) if _SHA.match(sha)]
+
+
+def metadata_commit_edges(
+    node: NodeKey, shas: list[str], known: Sequence[tuple[int, str]], linked: set[Any]
 ) -> list[_RawEdge]:
-    """``commit`` edges for the SHAs in the issue's ``commits`` metadata, merged with known repository commits."""
-    from specivo.models.repository import RepositoryCommit, RepositoryIntegration
+    """``commit`` edges for the typed *shas* of an issue, merged with *known* repository commits of its project.
+
+    *known* are ``(commit id, full SHA)`` in commit id order (the commits these
+    SHAs may name); *linked* the commit nodes the issue already has.
+    """
     from specivo.services.entity_link_model import _RawEdge
 
-    shas = [sha for sha in (v.lower() for v in metadata_values(raw)) if _SHA.match(sha)]
-    if not shas:
-        return []
-    known: list[tuple[int, str]] = [
-        (commit_id, sha)
-        for commit_id, sha in await session.execute(
-            select(RepositoryCommit.id, RepositoryCommit.sha)
-            .join(RepositoryIntegration, RepositoryIntegration.id == RepositoryCommit.integration_id)
-            .where(
-                RepositoryIntegration.project_id == project_id,
-                or_(*(RepositoryCommit.sha.startswith(sha) for sha in shas)),
-            )
-            .order_by(RepositoryCommit.id)
-        )
-    ]
     edges: list[_RawEdge] = []
     # Duplicates are dropped by what was typed, never by the commit it matched: two
     # prefixes of one hidden commit must come out as two bare SHAs, or the output

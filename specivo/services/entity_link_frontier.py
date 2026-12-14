@@ -33,13 +33,15 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Integer, Text, bindparam, func, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.sql_ids import id_in
 from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
 from specivo.models.project import Project
+from specivo.models.repository import RepositoryCommit, RepositoryIntegration
 from specivo.models.tag import TagLink
 from specivo.models.wiki import WikiPage
 from specivo.services.entity_link_concepts import KIND_MENTIONS, items_concept_edges
@@ -74,6 +76,7 @@ from specivo.services.entity_link_nodes import (
     field_edges,
     hub_edge,
     metadata_commit_edges,
+    metadata_shas,
 )
 from specivo.services.entity_link_types import COMMIT, ISSUE, PULL_REQUEST, WIKI_PAGE
 
@@ -285,9 +288,21 @@ class _FrontierRead:
 
     async def _similar(self, model_id: int) -> Family:
         """The open suggested links of each item, labelled with their score; the reader filters them."""
+        from specivo.models.link_suggestion import EntitySuggestion
         from specivo.services.link_suggestion_service import pending_suggestions_of
 
-        found = await pending_suggestions_of(self.session, [(t, int(i)) for t, i in self.items], model_id)
+        ends_ok = []
+        for end in ("source", "target"):
+            issue_id = getattr(EntitySuggestion, f"{end}_issue_id")
+            page_id = getattr(EntitySuggestion, f"{end}_wiki_page_id")
+            ends_ok.append(
+                or_(
+                    issue_id.is_not(None) & await self.cap.issue_ok(issue_id),
+                    page_id.is_not(None) & await self.cap.page_ok(page_id),
+                )
+            )
+        items = [(t, int(i)) for t, i in self.items]
+        found = await pending_suggestions_of(self.session, items, model_id, (ends_ok[0], ends_ok[1]))
         return {
             node: [
                 _RawEdge(
@@ -351,15 +366,56 @@ async def items_hub_edges(
 async def _issuefield_edges(
     session: AsyncSession, ids: list[int], kinds: frozenset[str], linked_commits: Mapping[NodeKey, Iterable[Any]]
 ) -> dict[NodeKey, list[_RawEdge]]:
-    rows = await session.execute(
-        select(*FIELD_COLUMNS).join(Project, Project.id == Issue.project_id).where(id_in(Issue.id, ids))
+    rows = (
+        await session.execute(
+            select(*FIELD_COLUMNS).join(Project, Project.id == Issue.project_id).where(id_in(Issue.id, ids))
+        )
+    ).all()
+    shas = (
+        {row.id: metadata_shas((row.issue_metadata or {}).get(COMMITS_KEY)) for row in rows}
+        if "commit" in kinds
+        else {}
     )
+    known = await _known_commits(session, {(row.project_id, sha) for row in rows for sha in shas.get(row.id, ())})
     edges: dict[NodeKey, list[_RawEdge]] = {}
-    for row in rows.all():
+    for row in rows:
         node: NodeKey = ("issue", row.id)
         found = edges.setdefault(node, field_edges(row, kinds))
-        if "commit" in kinds:
-            metadata = row.issue_metadata or {}
+        if shas.get(row.id):
             linked = set(linked_commits.get(node, ()))
-            found.extend(await metadata_commit_edges(session, node, row.project_id, metadata.get(COMMITS_KEY), linked))
+            found.extend(metadata_commit_edges(node, shas[row.id], known.get(row.project_id, []), linked))
     return edges
+
+
+async def _known_commits(session: AsyncSession, typed: set[tuple[int, str]]) -> dict[int, list[tuple[int, str]]]:
+    """The repository commits each typed ``(project id, SHA prefix)`` may name, per project, in commit id order.
+
+    One statement for the whole frontier: the pairs are two arrays, unnested
+    together (so no bind list grows with them).
+    """
+    if not typed:
+        return {}
+    pairs = sorted(typed)
+    wanted = (
+        func.unnest(
+            bindparam(None, [project for project, _ in pairs], type_=ARRAY(Integer)),
+            bindparam(None, [sha for _, sha in pairs], type_=ARRAY(Text)),
+        )
+        .table_valued("project_id", "prefix")
+        .render_derived(name="typed")
+    )
+    stmt = (
+        select(RepositoryIntegration.project_id, RepositoryCommit.id, RepositoryCommit.sha)
+        .distinct()
+        .join(RepositoryIntegration, RepositoryIntegration.id == RepositoryCommit.integration_id)
+        .join(
+            wanted,
+            (wanted.c.project_id == RepositoryIntegration.project_id)
+            & RepositoryCommit.sha.startswith(wanted.c.prefix, autoescape=False),
+        )
+        .order_by(RepositoryIntegration.project_id, RepositoryCommit.id)
+    )
+    known: dict[int, list[tuple[int, str]]] = {}
+    for project_id, commit_id, sha in await session.execute(stmt):
+        known.setdefault(project_id, []).append((commit_id, sha))
+    return known

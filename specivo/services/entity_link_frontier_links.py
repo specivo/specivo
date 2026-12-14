@@ -67,17 +67,23 @@ async def text_out_of(
             )
         )
 
-    rows = await ranked_per_node(
-        session,
-        cap,
-        ID_COLUMN[node_type],
-        ids,
-        visible,
-        EntityLink.id,
-        lambda _node: target_key(),
-        select(EntityLink),
+    # The link's real source comes back with it: a row whose source is not the node (a subquery that
+    # stopped correlating to it) is dropped rather than drawn from the wrong item.
+    stmt = select(EntityLink, Journal.issue_id, Journal.wiki_page_id).outerjoin(
+        Journal, Journal.id == EntityLink.source_journal_id
     )
-    return {node_id: [out_edge((node_type, node_id), row[0]) for row in found] for node_id, found in rows.items()}
+    rows = await ranked_per_node(
+        session, cap, ID_COLUMN[node_type], ids, visible, EntityLink.id, lambda _node: target_key(), stmt
+    )
+    edges: dict[int, list[_RawEdge]] = {}
+    for node_id, found in rows.items():
+        node: NodeKey = (node_type, node_id)
+        edges[node_id] = [
+            out_edge(node, link)
+            for link, journal_issue_id, journal_page_id in found
+            if link_source(link, journal_issue_id, journal_page_id) == node
+        ]
+    return edges
 
 
 async def text_in_of(
