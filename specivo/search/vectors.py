@@ -175,17 +175,41 @@ async def prepare_index_scan(session: AsyncSession) -> bool:
     await session.execute(
         text(
             "SELECT set_config('hnsw.ef_search', :ef_search, true), "
-            "set_config('hnsw.iterative_scan', 'relaxed_order', true), "
-            "set_config('hnsw.max_scan_tuples', :max_scan, true)"
+            "set_config('hnsw.iterative_scan', 'relaxed_order', true)"
         ),
-        {"ef_search": str(get_settings().search_hnsw_ef_search), "max_scan": str(MAX_SCAN_TUPLES)},
+        {"ef_search": str(get_settings().search_hnsw_ef_search)},
     )
+    await set_max_scan_tuples(session, MAX_SCAN_TUPLES)
     return True
 
 
+#: Memory an iterative HNSW scan keeps per visited tuple, with a margin of two
+#: (about 230 bytes measured on pgvector 1.0).
+SCAN_BYTES_PER_TUPLE = 512
+
+#: The largest ``hnsw.scan_mem_multiplier`` pgvector accepts.
+_MAX_SCAN_MEM_MULTIPLIER = 1000
+
+_SET_SCAN_LIMITS = text(
+    "SELECT set_config('hnsw.max_scan_tuples', CAST(s.tuples AS text), true),"
+    " set_config('hnsw.scan_mem_multiplier', CAST(CAST(LEAST(CAST(:max_multiplier AS integer), GREATEST(1, CEIL("
+    "s.tuples * CAST(:per_tuple AS numeric) / pg_size_bytes(current_setting('work_mem'))))) AS integer) AS text), true)"
+    " FROM (SELECT CAST(:max_scan AS bigint) AS tuples) s"
+)
+
+
 async def set_max_scan_tuples(session: AsyncSession, tuples: int) -> None:
-    """Let the iterative index scans of this transaction visit up to *tuples* tuples (``hnsw.max_scan_tuples``)."""
-    await session.execute(text("SELECT set_config('hnsw.max_scan_tuples', :max_scan, true)"), {"max_scan": str(tuples)})
+    """Let the iterative index scans of this transaction visit up to *tuples* tuples.
+
+    An iterative scan also stops once its memory reaches ``work_mem`` times
+    ``hnsw.scan_mem_multiplier``; the multiplier is raised with the tuples so
+    that ``hnsw.max_scan_tuples`` is the limit reached first. Both settings
+    are transaction-local.
+    """
+    await session.execute(
+        _SET_SCAN_LIMITS,
+        {"max_scan": tuples, "per_tuple": SCAN_BYTES_PER_TUPLE, "max_multiplier": _MAX_SCAN_MEM_MULTIPLIER},
+    )
 
 
 def nearest_sql(model: EmbeddingModel, *, by_project: bool = False) -> str:
@@ -199,13 +223,17 @@ def nearest_sql(model: EmbeddingModel, *, by_project: bool = False) -> str:
     With *by_project*, only chunks of the projects in ``:vector_projects``:
     the iterative scan applies the condition while it walks the graph and goes
     on until it has the candidates or reaches ``hnsw.max_scan_tuples``. The
-    planner sees the condition with the project statistics, so where the
-    projects hold few of the partition's rows it may rank them exactly through
-    ``ix_chunk_embeddings_project_id`` instead, the cheaper and exact plan there.
+    condition is written ``project_id + 0`` so the planner neither estimates
+    it from the project statistics nor reads ``ix_chunk_embeddings_project_id``
+    for it: it keeps the HNSW index whatever share of the rows the projects
+    hold. Readers whose projects hold few rows are ranked exactly instead
+    (:func:`scored_sql`), chosen by the caller from a capped count. On a
+    partition of fewer than about 60,000 rows the planner may still prefer a
+    sequential scan and a sort here: an exact ranking, of a partition that small.
     """
     dims = check_dimensions(model.dimensions)
     distance = f"{vector_cast('ce.embedding', dims)} <=> CAST(:query_vector AS halfvec({dims}))"
-    projects = f"AND ce.project_id = ANY(:{PROJECTS_PARAM})" if by_project else ""
+    projects = f"AND (ce.project_id + 0) = ANY(:{PROJECTS_PARAM})" if by_project else ""
     return f"""SELECT ce.chunk_id, (1 - ({distance})) AS score
                 FROM chunk_embeddings ce
                 WHERE ce.model_id = {int(model.id)} {projects}

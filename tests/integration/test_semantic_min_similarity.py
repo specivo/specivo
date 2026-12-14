@@ -167,7 +167,7 @@ async def _add_issues(db: AsyncSession, world: World, similarities: list[float],
 
 
 async def _semantic(db: AsyncSession, world: World, query: str = "vector query", **kwargs) -> tuple[list[int], int]:
-    results, total = await SearchService().semantic_search(
+    results, total, _ = await SearchService().semantic_search(
         db, query, world.admin, project_id=world.project.id, resolve_identifiers=False, **kwargs
     )
     return [r.id for r in results], total
@@ -191,7 +191,7 @@ async def test_related_query_finds_only_chunks_above_the_cut_off(db_session: Asy
     related = await _add_issues(db_session, world, [RELATED, 0.83], subject="Related")
     await _add_issues(db_session, world, [NOISE, 0.81, 0.60], subject="Noise")
 
-    results, total = await SearchService().semantic_search(
+    results, total, _ = await SearchService().semantic_search(
         db_session, "vector query", world.admin, project_id=world.project.id, resolve_identifiers=False
     )
 

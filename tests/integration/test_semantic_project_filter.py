@@ -248,8 +248,10 @@ async def _content(db: AsyncSession, w: World) -> None:
     await _page(db, w, "b_page", w.b)
     await _issue(db, w, "c_issue", w.c)
     await _page(db, w, "c_page", w.c)
-    # An issue of B whose embedding still says A: a stale copy (say, the issue just moved).
+    # An issue of B whose embedding still says A: a stale copy. The triggers never leave one, so this
+    # writes it with triggers off (replica role), to prove the live owner check does not rely on the copy.
     moved = await _issue(db, w, "moved", w.b)
+    await db.execute(text("SET LOCAL session_replication_role = replica"))
     await db.execute(
         text(
             "UPDATE chunk_embeddings ce SET project_id = :a FROM search_chunks sc JOIN search_sources ss"
@@ -257,6 +259,7 @@ async def _content(db: AsyncSession, w: World) -> None:
         ),
         {"a": w.a.id, "i": moved},
     )
+    await db.execute(text("SET LOCAL session_replication_role = origin"))
     await db.commit()
 
 
@@ -272,7 +275,7 @@ async def _found(db: AsyncSession, w: World, user: User, mode: str, monkeypatch:
     """The names of the items *user*'s semantic search finds, in *mode*."""
     with _mode(mode, monkeypatch):
         async with private_index_scans(db, w.model):
-            results, _ = await SearchService().semantic_search(
+            results, _, _ = await SearchService().semantic_search(
                 db, "vpf query", user, limit=50, skip_count=True, resolve_identifiers=False, **kw
             )
     by_key = {key: name for name, key in w.items.items()}
@@ -314,6 +317,18 @@ async def test_an_administrator_never_gets_trashed_pages_or_pages_of_a_wiki_swit
     # Limited to A (a project search, so filtered by project): B's issue with a stale A copy stays out.
     found = await _found(db_session, world, world.admin, mode, monkeypatch, project_id=world.a.id)
     assert found == {"a_open", "a_private", "a_note", "a_note_private", "a_page"}
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_trashed_wiki_page_is_never_a_semantic_hit(
+    db_session: AsyncSession, world: World, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A page in the trash keeps its chunks until it is purged; no reader, administrators included, gets it."""
+    for reader in (world.viewer, world.person, world.admin):
+        assert "a_trashed" not in await _found(db_session, world, reader, mode, monkeypatch)
+        found = await _found(db_session, world, reader, mode, monkeypatch, project_id=world.a.id)
+        assert "a_trashed" not in found
+        assert "a_page" in found
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -385,6 +400,12 @@ async def test_the_copy_is_set_from_the_chunk_whatever_the_writer_gives(db_sessi
         {"c": chunk_id, "m": world.model.id, "wrong": world.b.id, "v": _near_axis(world.rng)},
     )
     assert kind == "issue"
+    assert await _embedding_project(db_session, world, "late") == world.a.id
+    # An update of the copy is derived from the chunk too.
+    await db_session.execute(
+        text("UPDATE chunk_embeddings SET project_id = :wrong WHERE chunk_id = :c"),
+        {"wrong": world.b.id, "c": chunk_id},
+    )
     assert await _embedding_project(db_session, world, "late") == world.a.id
     # Through the store's own writer too.
     await vectors.upsert(db_session, world.model.id, chunk_id, [1.0] + [0.0] * (DIMS - 1), replace=True)

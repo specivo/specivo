@@ -14,8 +14,10 @@ the scan while too few candidates are visible. These tests check that:
 - another project's chunks never take a filtered round's places, and visible
   results behind hidden ones of the reader's own projects are found by a
   wider round;
-- a reader with few chunks is ranked exactly, and the rounds stop at the
-  candidate cap instead of ranking every embedding;
+- a reader with few chunks is ranked exactly, and past the candidate cap one
+  exact round over the reader's projects finds what the index rounds missed;
+- a filtered search whose matches are rare returns them all with a total the
+  pages reach, and a lower-bound total when that exact round times out;
 - an older pgvector without iterative scans gets the exact ranking;
 - a model of another size (768) is indexed and searched through its own index;
 - hybrid search still fuses keyword and semantic hits through the index.
@@ -50,9 +52,12 @@ from specivo.models.project import Project
 from specivo.models.role import Role
 from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
+from specivo.schemas.search import SearchFilters
 from specivo.search import vectors as vectors_module
 from specivo.services import search_semantic_scan as scan_module
+from specivo.services import search_service as search_service_module
 from specivo.services.embedding_service import EmbeddingService
+from specivo.services.search_keyword import SearchTimeoutError
 from specivo.services.search_service import SearchService
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -254,7 +259,7 @@ async def _bulk_random_issues(db: AsyncSession, world: World, project: Project, 
 
 
 async def _search(db: AsyncSession, user: User, limit: int = 10, **kwargs: Any) -> list[tuple[str, int, float]]:
-    results, _ = await SearchService().semantic_search(
+    results, _, _ = await SearchService().semantic_search(
         db, "vector query", user, limit=limit, skip_count=True, resolve_identifiers=False, **kwargs
     )
     return [(r.result_type, r.id, round(r.score, 5)) for r in results]
@@ -323,10 +328,17 @@ async def test_semantic_query_plans_an_hnsw_index_scan(
 ) -> None:
     """With realistic statistics the planner itself picks the index for the candidate round.
 
-    The same for a reader of one project, whose scan is filtered by project.
+    The same for a reader whose project holds a tenth of the partition, whose
+    scan is filtered by project: the condition (``project_id + 0``) is kept
+    out of the planner's estimates, so it does not trade the index for the
+    project index and a sort at that selectivity. The partition holds 100,000
+    rows: an index scan is only taken for readers with more than
+    SEMANTIC_EXACT_MAX_CHUNKS chunks, and below about 60,000 rows the planner
+    prefers a sequential scan and a sort for the ``+ 0`` form (an exact ranking
+    of a partition that small).
 
     Serial: the index is dropped for the bulk insert and rebuilt afterwards
-    (building is far quicker than 20,000 single inserts into the graph), which
+    (building is far quicker than 100,000 single inserts into the graph), which
     locks ``chunk_embeddings`` until the test's transaction rolls back.
     """
     name = index_name(world.model)
@@ -334,7 +346,8 @@ async def test_semantic_query_plans_an_hnsw_index_scan(
         await db_session.execute(text("SELECT pg_get_indexdef(to_regclass(:name))"), {"name": name})
     ).scalar_one()
     await db_session.execute(text(f"DROP INDEX {name}"))
-    await _bulk_random_issues(db_session, world, world.visible, 20_000)
+    await _bulk_random_issues(db_session, world, world.hidden, 90_000)
+    await _bulk_random_issues(db_session, world, world.visible, 10_000)
     await db_session.execute(text(index_def))
     await db_session.execute(text(f"ANALYZE chunk_embeddings_m{world.model.id}"))
 
@@ -343,7 +356,8 @@ async def test_semantic_query_plans_an_hnsw_index_scan(
     world.query["vector"] = _unit([random.Random(7).gauss(0.0, 1.0) for _ in range(DIMS)])
     results = await _search(db_session, world.admin, limit=10)
     assert len(results) == 10
-    # A reader of one project: the index scan carries the project condition and is still planned on the index.
+    # A reader of one project (10% of the rows; ranked exactly below SEMANTIC_EXACT_MAX_CHUNKS, so lowered):
+    # the index scan carries the project condition and is still planned on the index.
     _index_rounds_for_everyone(monkeypatch)
     assert len(await _search(db_session, world.viewer, limit=10)) == 10
 
@@ -525,16 +539,18 @@ async def test_a_reader_with_few_chunks_is_ranked_exactly(
 
 
 @pytest.mark.serial
-async def test_the_candidate_cap_ends_the_rounds_without_ranking_everything(
+async def test_past_the_candidate_cap_one_exact_round_finds_the_rest(
     db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Past the cap the rounds stop with what they found: a reader of a large project never costs a full scan."""
+    """The widest index round finds too few: one exact round over the reader's projects, never past them."""
     _index_rounds_for_everyone(monkeypatch)
     monkeypatch.setattr(scan_module, "SEMANTIC_MAX_INDEX_CANDIDATES", 100)
     rng = random.Random(19)
     await _add_issues(db_session, world, world.visible, [_near(_axis(0), 0.01, rng) for _ in range(150)], private=True)
     await _add_issues(db_session, world, world.visible, [_near(_axis(0), 0.08, rng) for _ in range(300)])
+    await _add_issues(db_session, world, world.hidden, [_near(_axis(0), 0.01, rng) for _ in range(50)])
 
+    captured = _captures_search(db_session, monkeypatch)
     with caplog.at_level(logging.DEBUG, logger=scan_module.__name__):
         async with private_index_scans(db_session, world.model):
             results = await _search(db_session, world.viewer, limit=10)
@@ -542,8 +558,67 @@ async def test_the_candidate_cap_ends_the_rounds_without_ranking_everything(
     assert _rounds(caplog) == [
         "Semantic search round: 40 candidates, 0 of 10 results",
         "Semantic search round: 100 candidates, 0 of 10 results",
+        "Semantic search round: all candidates, 10 of 10 results",
     ]
-    assert results == []
+    assert captured[-1][1]["vector_projects"] == [world.visible.id]
+    assert "LIMIT :candidates" not in captured[-1][0]
+    assert results == await _exact(db_session, monkeypatch, world.viewer, limit=10)
+
+
+async def _filtered_admin_world(db: AsyncSession, world: World) -> tuple[int, list[int], list[int]]:
+    """Many close issues of one status, a few matching ones of another: three close, six far behind."""
+    rng = random.Random(41)
+    status = StatusFactory.build(name="Vec Waiting")
+    db.add(status)
+    await db.flush()
+    await _add_issues(db, world, world.visible, [_near(_axis(0), 0.01, rng) for _ in range(150)])
+    close = await _add_issues(db, world, world.hidden, [_near(_axis(0), 0.005, rng) for _ in range(3)])
+    far = await _add_issues(db, world, world.hidden, [_near(_axis(0), 0.08, rng) for _ in range(6)])
+    await db.execute(
+        text("UPDATE issues SET status_id = :s WHERE id = ANY(:ids)"), {"s": status.id, "ids": close + far}
+    )
+    return status.id, close, far
+
+
+async def _semantic_page(db: AsyncSession, user: User, **kwargs: Any) -> tuple[set[int], int, bool]:
+    results, total, lower_bound = await SearchService().semantic_search(
+        db, "vector query", user, limit=10, resolve_identifiers=False, **kwargs
+    )
+    return {r.id for r in results}, total, lower_bound
+
+
+@pytest.mark.serial
+async def test_a_filtered_search_whose_matches_are_rare_returns_them_all_with_a_matching_total(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An administrator's status filter keeps 9 of 159 issues: the pages and the total agree."""
+    monkeypatch.setattr(scan_module, "SEMANTIC_MAX_INDEX_CANDIDATES", 100)
+    status_id, close, far = await _filtered_admin_world(db_session, world)
+
+    async with private_index_scans(db_session, world.model):
+        found = await _semantic_page(db_session, world.admin, filters=SearchFilters(status_id=status_id))
+
+    assert found == (set(close + far), 9, False)
+
+
+@pytest.mark.serial
+async def test_when_the_exact_round_times_out_the_total_is_what_was_found_as_a_lower_bound(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scan_module, "SEMANTIC_MAX_INDEX_CANDIDATES", 100)
+    status_id, close, _far = await _filtered_admin_world(db_session, world)
+    bounded = search_service_module.run_bounded
+
+    async def times_out_unless_limited(session: AsyncSession, sql: str, params: dict[str, Any]) -> Any:
+        if "LIMIT :candidates" not in sql:
+            raise SearchTimeoutError
+        return await bounded(session, sql, params)
+
+    monkeypatch.setattr(search_service_module, "run_bounded", times_out_unless_limited)
+    async with private_index_scans(db_session, world.model):
+        found = await _semantic_page(db_session, world.admin, filters=SearchFilters(status_id=status_id))
+
+    assert found == (set(close), 3, True)
 
 
 # ---------------------------------------------------------------------------

@@ -93,7 +93,9 @@ class SearchResponse(PaginatedResponse[SearchResult]):
         default=False,
         description=(
             f"True when keyword search stopped counting at {SEARCH_COUNT_CAP} matches: "
-            f"total_count is then {SEARCH_COUNT_CAP} and there are more (shown as {SEARCH_COUNT_CAP}+)."
+            f"total_count is then {SEARCH_COUNT_CAP} and there are more (shown as {SEARCH_COUNT_CAP}+). "
+            "Also true when semantic search ran out of time before it could rank or count every match: "
+            "total_count is then the number of matches it found, and there may be more."
         ),
     )
 

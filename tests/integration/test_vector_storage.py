@@ -161,7 +161,7 @@ async def _catalogue(db: AsyncSession, model_id: int) -> dict[str, Any]:
 
 
 async def _semantic_ids(db: AsyncSession, user: User) -> list[int]:
-    results, _ = await SearchService().semantic_search(
+    results, _, _ = await SearchService().semantic_search(
         db, "planted", user, limit=10, skip_count=True, resolve_identifiers=False
     )
     return [r.id for r in results]
@@ -483,7 +483,7 @@ async def test_without_a_model_search_never_reaches_the_vector_store(
     service = SearchService()
     keyword, _total, _counts = await service.search(db_session, "gearbox", world.admin)
     hybrid, _total, _counts = await service.hybrid_search(db_session, "gearbox", world.admin)
-    semantic, total = await service.semantic_search(db_session, "gearbox", world.admin)
+    semantic, total, _ = await service.semantic_search(db_session, "gearbox", world.admin)
     assert [r.id for r in keyword] == [issue]
     assert [r.id for r in hybrid] == [issue]
     assert (semantic, total) == ([], 0)

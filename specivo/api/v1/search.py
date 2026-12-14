@@ -210,12 +210,14 @@ class _SearchRequest:
 
 async def _run_search(
     db: AsyncSession, user: User, req: _SearchRequest
-) -> tuple[list[SearchResult], int, dict[str, int]]:
-    """Run *req* in the service method its query and mode call for: ``(items, total, counts per type)``.
+) -> tuple[list[SearchResult], int, dict[str, int], bool]:
+    """Run *req* in the service method its query and mode call for.
 
+    ``(items, total, counts per type, whether the total is a lower bound)``.
     Without a query it is a filter listing (tagged items, else issues);
     with one, the mode picks keyword, semantic or hybrid search. Semantic
-    search reports no counts per type.
+    search reports no counts per type, and a lower-bound total when it ran
+    out of time before it could rank or count every match.
     """
     common: dict[str, Any] = {
         "session": db,
@@ -229,14 +231,14 @@ async def _run_search(
     if not req.query.strip():
         if req.tagged:
             # Tag-only listing — issues + wiki, ordered by recency.
-            return await _service.filter_tagged(**common, scope=req.scope)
+            return *await _service.filter_tagged(**common, scope=req.scope), False
         # Metadata/attribute-only listing — no full-text term.
-        return await _service.filter_issues(**common)
+        return *await _service.filter_issues(**common), False
     if req.mode == "semantic":
-        items, total_count = await _service.semantic_search(**common, query=req.query, scope=req.scope)
-        return items, total_count, {}
+        page = await _service.semantic_search(**common, query=req.query, scope=req.scope)
+        return page.results, page.total, {}, page.total_is_lower_bound
     run = _service.hybrid_search if req.mode == "hybrid" else _service.search
-    return await run(**common, query=req.query, scope=req.scope)
+    return *await run(**common, query=req.query, scope=req.scope), False
 
 
 async def _audit_search(
@@ -275,14 +277,16 @@ async def _audit_search(
         logger.warning("Failed to log search query audit", exc_info=True)
 
 
-def _reported_total(query: str, mode: str, total: int) -> tuple[int, bool]:
+def _reported_total(query: str, mode: str, total: int, lower_bound: bool) -> tuple[int, bool]:
     """The total a search response reports, and whether more match than it says.
 
     Keyword search stops counting past ``SEARCH_COUNT_CAP`` and reports the
-    cap; the other listings count exactly.
+    cap; semantic search reports the matches it found when it ran out of time
+    (*lower_bound*); the other listings count exactly.
     """
-    lower_bound = mode == "keyword" and bool(query.strip()) and count_is_lower_bound(total)
-    return (SEARCH_COUNT_CAP if lower_bound else total), lower_bound
+    if mode == "keyword" and bool(query.strip()) and count_is_lower_bound(total):
+        return SEARCH_COUNT_CAP, True
+    return total, lower_bound
 
 
 @router.get(
@@ -399,7 +403,7 @@ async def search(  # noqa: PLR0913
             field="q",
         )
 
-    items, total_count, type_counts = await _run_search(
+    items, total_count, type_counts, lower_bound = await _run_search(
         db,
         user,
         _SearchRequest(
@@ -438,7 +442,7 @@ async def search(  # noqa: PLR0913
         for index, graph in (await expand_hits(db, user, items)).items():
             items[index].links = LinkGraphOut.model_validate(graph.as_dict())
 
-    total_count, lower_bound = _reported_total(q, mode, total_count)
+    total_count, lower_bound = _reported_total(q, mode, total_count, lower_bound)
     return SearchResponse(
         total_count=total_count,
         total_is_lower_bound=lower_bound,

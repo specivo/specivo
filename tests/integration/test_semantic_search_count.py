@@ -214,7 +214,7 @@ async def test_semantic_search_count_respects_visibility(
 
     # The service, scoped to the private project so seed data from public
     # projects is excluded, still has to count only what the outsider can see.
-    items, total_count = await SearchService().semantic_search(
+    items, total_count, _ = await SearchService().semantic_search(
         session=db_session,
         query="quantum computing consensus",
         user=outsider_user,

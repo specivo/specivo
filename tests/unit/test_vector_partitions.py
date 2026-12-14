@@ -46,7 +46,7 @@ def test_the_project_limit_is_applied_inside_the_index_scan_or_through_the_proje
     unfiltered = vectors.nearest_sql(model)  # type: ignore[arg-type]
     assert "vector_projects" not in unfiltered
     filtered = vectors.nearest_sql(model, by_project=True)  # type: ignore[arg-type]
-    assert "WHERE ce.model_id = 7 AND ce.project_id = ANY(:vector_projects)" in filtered
+    assert "WHERE ce.model_id = 7 AND (ce.project_id + 0) = ANY(:vector_projects)" in filtered
     assert "ORDER BY ce.embedding::halfvec(384) <=>" in filtered
     exact = vectors.scored_sql(model, by_project=True)  # type: ignore[arg-type]
     assert "WHERE ce.model_id = 7 AND ce.project_id = ANY(:vector_projects)" in exact
