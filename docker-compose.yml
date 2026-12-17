@@ -258,7 +258,8 @@ services:
         # medium: 8-16 GB, large: 32 GB and more; none: the image's own). The same
         # values as postgresql.conf lines are in the install guide ("PostgreSQL
         # settings profiles"). They go before the command's own arguments, so a -c
-        # given in docker-compose.override.yml wins.
+        # given in docker-compose.override.yml wins; as -c flags they also win over
+        # postgresql.conf and ALTER SYSTEM (DB_PROFILE=none leaves those in charge).
         if [ "$${1:-}" = postgres ]; then
           shift
           shm_mb=512
@@ -273,6 +274,11 @@ services:
           have_mb="$$(df -Pm /dev/shm 2>/dev/null | awk 'NR == 2 { print $$2 }')"
           if [ -n "$$have_mb" ] && [ "$$have_mb" -lt "$$shm_mb" ]; then
             echo "Specivo: /dev/shm is $$have_mb MB, the $${DB_PROFILE:-small} profile wants $$shm_mb MB or more: raise DB_SHM_SIZE in .env." >&2
+          fi
+          auto="$${PGDATA:-}/postgresql.auto.conf"
+          if [ -n "$$profile" ] && [ -f "$$auto" ] && grep -Eqv '^[[:space:]]*(#|$$)' "$$auto"; then
+            echo "Specivo: $$auto holds settings (ALTER SYSTEM), but a setting the $${DB_PROFILE:-small} profile names" >&2
+            echo "  is given on the command line and wins over it. To manage settings there, set DB_PROFILE=none in .env." >&2
           fi
           echo "Specivo: PostgreSQL settings profile $${DB_PROFILE:-small}" >&2
           # $$profile is split into its -c arguments on purpose (no value holds a space).

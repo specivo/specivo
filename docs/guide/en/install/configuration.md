@@ -489,6 +489,15 @@ services:
 Raising `max_connections` costs memory for each connection the processes open, not for the limit
 itself; see [Connection pool](#connection-pool) for how many Specivo opens.
 
+**`ALTER SYSTEM` and a mounted `postgresql.conf`.** A profile passes its settings on the server's
+command line (`-c`), and PostgreSQL ranks those above `postgresql.conf` and above
+`postgresql.auto.conf`, where `ALTER SYSTEM` writes. A setting the profile names therefore ignores
+both: `ALTER SYSTEM SET work_mem = '64MB'` is stored and reported as pending, but the profile's
+value stays in force. To manage the settings in a file or with `ALTER SYSTEM`, set
+`DB_PROFILE=none`; to change only a few, give them in `command:` as above. When
+`postgresql.auto.conf` holds settings and a profile is on, the database logs a warning at start
+(`docker compose logs db | grep auto.conf`).
+
 ### With your own database {#postgresql-profiles-external}
 
 `DB_PROFILE` applies to the bundled `db` service only. For your [own database](#external-database-and-redis),
@@ -574,15 +583,17 @@ The limit depends on what the request does:
 
 | Request class | Which requests | Variable | Default |
 |---|---|---|---|
-| Read | Pages and API calls with `GET` or `HEAD`, MCP tools that only read (`readOnlyHint`) | `DB_STATEMENT_TIMEOUT_READ_SECONDS` | `10` |
+| Read | Pages and API calls with `GET` or `HEAD`, live updates (the WebSocket), MCP tools that only read (`readOnlyHint`) | `DB_STATEMENT_TIMEOUT_READ_SECONDS` | `10` |
 | Write | Every other method (`POST`, `PATCH`, `PUT`, `DELETE`), MCP tools that change data | `DB_STATEMENT_TIMEOUT_WRITE_SECONDS` | `30` |
-| Report | AI spend reports, the audit log, sprint analytics, exports, and the admin recomputations and imports | `DB_STATEMENT_TIMEOUT_REPORT_SECONDS` | `120` |
+| Report | AI spend reports, the audit log, sprint analytics, reimbursement claim exports, the admin recomputations and imports, deleting a project or issues in bulk, and the MCP tools `specivo_ai_usage_report`, `specivo_knowledge_report` and `specivo_ai_reimbursement_claims` | `DB_STATEMENT_TIMEOUT_REPORT_SECONDS` | `120` |
 | Health | `/health/` | `DB_STATEMENT_TIMEOUT_HEALTH_SECONDS` | `3` |
 | Anonymous | Reads by a visitor without an account | `DB_STATEMENT_TIMEOUT_ANONYMOUS_SECONDS` | `2` |
 
-The values are seconds, fractions allowed (`2.5`); `0` turns the limit of that class off (not for
-anonymous reads). The limit applies to each statement, not to the whole request: a page that runs
-fifty fast queries is not affected. A write is all or nothing: when one of its statements is cut
+The values are seconds, fractions allowed (`2.5`). With `0` Specivo sets no limit for that class
+(not possible for anonymous reads), so the database's own `statement_timeout` applies: none by
+default, or one you set with `ALTER ROLE` or `ALTER DATABASE`. The limit applies to each statement,
+not to the whole request: a page that runs fifty fast queries is not affected. Time a statement
+spends waiting for a row that another change has locked counts toward it. A write is all or nothing: when one of its statements is cut
 off, the whole request is rolled back and nothing of it is saved. A search stops at the lower of its own
 limit (15 seconds) and the request's.
 
@@ -595,7 +606,8 @@ When a statement runs past the limit, PostgreSQL stops it and Specivo answers:
 - **over MCP**, a tool error that says the query took too long and how to narrow it (a filter,
   one project, a smaller `limit`, paging).
 
-Each one is logged by the `api` as a warning with the route, the request class and the limit:
+The limit named in the message is the one that stopped the statement (for an anonymous visitor,
+the anonymous one). Each one is logged by the `api` as a warning with the route, the request class and the limit:
 `docker compose logs api | grep "Statement timeout"`. If people hit it on a normal page, the
 database is usually short of memory or busy with something else: check the
 [settings profile](#postgresql-profiles) first. To raise a limit, set its variable in `.env` and run
@@ -610,7 +622,7 @@ Every background task has a soft and a hard time limit. Past the soft limit the 
 stop: the long [maintenance jobs](#maintenance-jobs) finish the batch in hand, record where they
 are and stop, so the next run resumes there; other tasks stop at once and are retried or run again
 on their schedule. Past the hard limit the worker process is ended. The hard limit is the soft
-limit plus a tenth of it (at least 30 seconds).
+limit plus a tenth of it (at least a minute).
 
 The soft limits are set per family of tasks, in seconds:
 
@@ -627,8 +639,8 @@ The soft limits are set per family of tasks, in seconds:
 A few tasks keep shorter limits of their own (recording metadata, the media worker's report, the
 Valkey memory check, the audit throttle). An embedding backfill that reaches its limit on a large
 instance is retried once and resumes; after that, start it again and it goes on from where it
-stopped. Set the variables in `.env` for the worker containers and restart them
-(`docker compose up -d`).
+stopped. Set the variables in `.env`, which every Specivo container reads (the workers apply
+them), and run `docker compose up -d`.
 
 ## Connection pool {#connection-pool}
 

@@ -513,18 +513,20 @@ version from `.../versions/{version}/`, which still returns its text.
 Three new defaults can change how an install behaves:
 
 - **Every database statement of a request has a time limit.** Reads (pages, `GET` API calls,
-  read-only MCP tools) stop after **10 seconds**, writes after **30 seconds**, reports and admin
-  exports after **120 seconds**, the health check after 3 seconds. Until now only visitors without
+  read-only MCP tools, live updates) stop after **10 seconds**, writes after **30 seconds**,
+  reports, admin exports, project deletes and bulk issue deletes after **120 seconds**, the health
+  check after 3 seconds. Until now only visitors without
   an account had one (2 seconds, unchanged). A request past its limit answers `503` with the code
   `statement_timeout` (a page in the browser, a tool error over MCP) and is logged as a warning
   with its route; a write that is cut off is rolled back whole. If a page that used to load
   slowly now stops with this error, raise the limit in `.env` (for example
-  `DB_STATEMENT_TIMEOUT_READ_SECONDS=30`, or `0` for none) and run `docker compose up -d`, and look
+  `DB_STATEMENT_TIMEOUT_READ_SECONDS=30`, or `0` to leave it to the database's own setting) and
+  run `docker compose up -d`, and look
   at the database's memory settings below. See
   [Request time limits](configuration.md#statement-timeouts).
 - **Every background task has a time limit**: 30 minutes for indexing, 6 hours for backfills and
   rebuilds, less for mail, reports and clean-ups. A maintenance job that reaches it stops after
-  its current batch and resumes on its next run. See
+  its current batch, is recorded as failed where it stopped, and resumes on its retry or next run. See
   [Background task time limits](configuration.md#task-time-limits).
 - **The bundled PostgreSQL starts with the `small` settings profile** instead of the image's
   defaults: `shared_buffers` 256MB (was 128MB), `work_mem` 8MB (was 4MB),
@@ -532,6 +534,12 @@ Three new defaults can change how an install behaves:
   and earlier autovacuum. It is safe on a 2 GB host. On a larger host choose `DB_PROFILE=medium`
   or `large` in `.env`; `DB_PROFILE=none` keeps the image's own settings as before. See
   [PostgreSQL settings profiles](configuration.md#postgresql-profiles).
+
+  **If you tuned the bundled database with `ALTER SYSTEM` or a mounted `postgresql.conf`,** the
+  profile now overrides every setting it names, because it passes them on the command line. Set
+  `DB_PROFILE=none` in `.env` to keep your own settings, or move them to `command:` in
+  `docker-compose.override.yml`. The database logs a warning at start when `postgresql.auto.conf`
+  holds settings and a profile is on: `docker compose logs db | grep auto.conf`.
 
 With your own database, nothing changes on the server: apply the profile's `postgresql.conf` lines
 yourself if they suit it ([With your own database](configuration.md#postgresql-profiles-external)).
