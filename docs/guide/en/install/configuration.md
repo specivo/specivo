@@ -413,7 +413,8 @@ Back this directory up alongside a database dump. See [Backup & restore](backup-
 
 ## PostgreSQL version
 
-Specivo is tested and supported on PostgreSQL **18** and **19**: the full test suite runs on both.
+Specivo supports PostgreSQL **18** and **19**. The full test suite runs on 19.
+PostgreSQL 18 is covered by the external database smoke test and the upgrade smoke test from 18 to 19.
 PostgreSQL 15 to 17 may work but are not tested, and Specivo warns about them at start. Below 15 it
 does not work and does not start (see [Database check](#database-check)).
 

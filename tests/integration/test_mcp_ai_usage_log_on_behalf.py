@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.register.ai_usage import specivo_log_ai_usage
+from specivo.models.agent_session import AgentSession
 from specivo.models.ai_usage_entry import AiUsageEntry
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 from tests.integration.on_behalf_ai_usage_world import REFUSED, World, build_world, grant
@@ -86,6 +87,29 @@ async def test_own_usage_is_refused_when_the_person_may_not_log(db_session: Asyn
 
 async def test_own_usage_on_an_issue_the_person_cannot_see_is_hidden(db_session: AsyncSession, world: World) -> None:
     await _refused(db_session, world, "for_oli", hidden=True, issue_ref=world.seed_key)
+
+
+async def test_usage_stays_unassigned_when_the_person_cannot_see_the_session_issue(
+    db_session: AsyncSession, world: World
+) -> None:
+    agent = world.user("for_oli")
+    await _log(world, "for_oli", project_key=None)
+    session_query = select(AgentSession).where(AgentSession.user_id == agent.id)
+    session = (await db_session.scalars(session_query)).one()
+    session.issue_id = world.seed_id
+    await db_session.commit()
+
+    text = await _log(world, "for_oli", project_key=None, idempotency_key="hidden-session-issue")
+
+    assert "unassigned" in text
+    assert world.seed_key not in text
+    entry_query = select(AiUsageEntry).where(
+        AiUsageEntry.reporter_user_id == agent.id, AiUsageEntry.idempotency_key == "hidden-session-issue"
+    )
+    entry = (await db_session.scalars(entry_query)).one()
+    assert (entry.project_id, entry.issue_id) == (None, None)
+    assert session.issue_id == world.seed_id
+    assert await refusals(db_session, agent) == []
 
 
 async def test_usage_for_somebody_else_needs_the_persons_right(db_session: AsyncSession, world: World) -> None:

@@ -17,11 +17,12 @@ import asyncio
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
 import asyncpg
 import httpx
 import pytest
-from playwright.sync_api import Browser, Locator, Page, expect
+from playwright.sync_api import Browser, Locator, Page, Route, expect
 
 from specivo.testing.e2e_base import create_issue, create_project
 
@@ -67,21 +68,34 @@ def _lane(page: Page, status_id: int) -> Locator:
 
 
 def _card(page: Page, issue: dict) -> Locator:
-    return page.locator(f".kanban-card[data-issue-id='{issue['id']}']")
+    return page.locator(f".kanban-item .kanban-card[data-issue-id='{issue['id']}']")
 
 
 def _online(page: Page) -> None:
     expect(page.locator("html")).to_have_attribute("data-sp-realtime", "online", timeout=15000)
 
 
-def _drag(page: Page, card: Locator, lane: Locator) -> None:
-    start = card.bounding_box()
-    end = lane.locator(".kanban-cards").bounding_box()
-    assert start and end
-    page.mouse.move(start["x"] + 20, start["y"] + 15)
+def _point(locator: Locator) -> tuple[float, float]:
+    locator.scroll_into_view_if_needed()
+    box = locator.bounding_box()
+    assert box is not None
+    return box["x"] + box["width"] / 2, box["y"] + min(20, box["height"] / 2)
+
+
+def _press(page: Page, card: Locator) -> tuple[float, float]:
+    x, y = _point(card)
+    page.mouse.move(x, y)
     page.mouse.down()
-    page.mouse.move(start["x"] + 40, start["y"] + 25, steps=4)
-    page.mouse.move(end["x"] + end["width"] / 2, end["y"] + 30, steps=12)
+    return x, y
+
+
+def _pick_up(page: Page, x: float, y: float) -> None:
+    page.mouse.move(x + 20, y + 10, steps=4)
+    expect(page.locator(".sp-dnd-ghost")).to_have_count(1)
+
+
+def _drop(page: Page, lane: Locator) -> None:
+    page.mouse.move(*_point(lane.locator(".kanban-cards")), steps=12)
     page.mouse.up()
 
 
@@ -103,7 +117,8 @@ def test_a_drag_moves_the_card_and_the_other_browser_sees_it(
     allowed = card.get_attribute("data-allowed").split(",")
     assert str(doing_id) in allowed and str(resolved_id) not in allowed
 
-    _drag(page, card, _lane(page, doing_id))
+    _pick_up(page, *_press(page, card))
+    _drop(page, _lane(page, doing_id))
     moved = _lane(page, doing_id).locator(f".kanban-card[data-issue-id='{issue['id']}']")
     expect(moved).to_be_visible(timeout=5000)
     expect(_lane(page, new_id).locator(".kanban-card")).to_have_count(0)
@@ -134,21 +149,59 @@ def test_a_forbidden_lane_refuses_the_drop(auth_page: Page, api_client: httpx.Cl
     page.goto(f"/projects/{key}/issues/?view=board")
     _online(page)
     card = _card(page, issue)
-    start = card.bounding_box()
     target = _lane(page, resolved_id)
-    page.mouse.move(start["x"] + 20, start["y"] + 15)
-    page.mouse.down()
-    page.mouse.move(start["x"] + 40, start["y"] + 25, steps=4)
+    _pick_up(page, *_press(page, card))
     # While dragging, the forbidden lane is dimmed and an allowed one outlined.
     expect(target).to_have_class(re.compile(r"\bsp-lane-drop-no\b"))
     expect(target).to_have_attribute("aria-disabled", "true")
     expect(_lane(page, _status_id("In Progress"))).to_have_class(re.compile(r"\bsp-lane-drop-ok\b"))
-    end = target.locator(".kanban-cards").bounding_box()
-    page.mouse.move(end["x"] + 20, end["y"] + 30, steps=10)
-    page.mouse.up()
+    _drop(page, target)
     expect(_lane(page, new_id).locator(f".kanban-card[data-issue-id='{issue['id']}']")).to_be_visible()
     expect(target.locator(".kanban-card")).to_have_count(0)
     assert api_client.get(f"/api/v1/issues/{issue['key']}/").json()["status"]["id"] == new_id
+
+
+def test_a_pending_live_refresh_waits_for_the_pointer_gesture(
+    auth_page: Page, api_client: httpx.Client, dnd_project: dict
+) -> None:
+    key = dnd_project["key"]
+    issue = create_issue(api_client, key, "Card to drag")
+    doing_id = _status_id("In Progress")
+    page = auth_page
+    page.set_viewport_size({"width": 1400, "height": 900})
+    page.goto(f"/projects/{key}/issues/?view=board")
+    _online(page)
+    card = _card(page, issue)
+    card.hover()
+    other = create_issue(api_client, key, "Arrives during the drag")
+    pill = page.locator(".sp-live-pill")
+    expect(pill).to_be_visible()
+    fragment_url = page.locator(".sp-live-board").get_attribute("data-fragment-url")
+    assert fragment_url is not None
+    fragment_path = urlsplit(fragment_url).path
+    delayed: list[Route] = []
+
+    def delay_fragment(route: Route) -> None:
+        delayed.append(route)
+
+    page.route(lambda url: urlsplit(url).path == fragment_path, delay_fragment, times=1)
+    with page.expect_request(lambda request: urlsplit(request.url).path == fragment_path):
+        pill.click()
+    expect(pill).to_be_hidden()
+
+    x, y = _press(page, card)
+    [response_route] = delayed
+    response_route.continue_()
+    # The response was processed and put back behind the pill during the press.
+    expect(pill).to_be_visible()
+    expect(_card(page, other)).to_have_count(0)
+    _pick_up(page, x, y)
+    _drop(page, _lane(page, doing_id))
+
+    expect(page.locator("[data-lane-announce]")).to_contain_text("moved to In Progress")
+    expect(_lane(page, doing_id).locator(".kanban-card")).to_have_count(1)
+    expect(_card(page, other)).to_be_visible()
+    assert api_client.get(f"/api/v1/issues/{issue['key']}/").json()["status"]["id"] == doing_id
 
 
 def test_the_move_to_menu_moves_a_card_with_the_keyboard(
@@ -197,26 +250,18 @@ def test_a_press_and_hold_moves_a_card_on_a_phone(
         assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 0
         card = _card(page, issue)
         target = _lane(page, doing_id)
-        target.scroll_into_view_if_needed()
-        card.scroll_into_view_if_needed()
-        box = card.bounding_box()
-        assert box
-        x, y = box["x"] + 20, box["y"] + 15
+        x, y = _point(card)
         # A press and hold with a touch pointer, then a move onto the lane and a release.
         page.evaluate(
             """([x, y]) => {
                 const el = document.elementFromPoint(x, y);
-                window.__dndId = 7;
                 el.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, pointerId: 7, pointerType: 'touch',
                     isPrimary: true, button: 0, clientX: x, clientY: y}));
             }""",
             [x, y],
         )
-        page.wait_for_timeout(500)
         expect(page.locator(".sp-dnd-ghost")).to_have_count(1)
-        lane_box = target.locator(".kanban-cards").bounding_box()
-        assert lane_box
-        tx, ty = lane_box["x"] + 30, lane_box["y"] + 20
+        tx, ty = _point(target.locator(".kanban-cards"))
         page.evaluate(
             """([tx, ty]) => {
                 for (const type of ['pointermove', 'pointerup']) {
@@ -228,6 +273,7 @@ def test_a_press_and_hold_moves_a_card_on_a_phone(
         )
         expect(target.locator(f".kanban-card[data-issue-id='{issue['id']}']")).to_be_visible(timeout=5000)
         expect(page.locator(".sp-dnd-ghost")).to_have_count(0)
+        expect(page.locator("[data-lane-announce]")).to_contain_text("moved to In Progress")
         # The "Move to…" button is a usable touch target and its menu fits the screen.
         button = page.locator(f".kanban-move-btn[data-move-for='{issue['id']}']")
         bb = button.bounding_box()
