@@ -399,19 +399,25 @@ only part of the usage still read the entries (see
 [Large instances](../projects/ai-spend-reports.md#large-instances)).
 
 The migration also adds a check that each usage entry's `long_context` holds whole token counts,
-which is all Specivo has ever written there. If the migration stops on
-`ck_ai_usage_entries_long_context_counts`, an entry was changed by hand; fix or clear its
-`long_context` and run the upgrade again.
+which is all Specivo has ever written there. Before adding it, the migration looks for entries
+that would fail it; if there are any (an entry changed by hand), it stops with their ids and an
+`UPDATE ... SET long_context = NULL WHERE id IN (...)` you can run, and changes nothing. Fix or
+clear those entries and start the upgrade again.
 
-The migration fills the summary from the existing entries in one pass, and blocks writes to the AI
-usage entries while it runs (reads go on). Before it starts, it waits for transactions that are
-writing AI usage entries to finish, so a long open transaction (a cost recomputation of a large
-range, a long import) delays the upgrade until it ends. All pending migrations run in one
-transaction, so requests that write AI usage wait until the whole upgrade commits. On a test
-instance with 3 million entries the whole migration (the fill and the new check) took about 20
-seconds; plan for about a minute per 10 million entries, more on slow disks. You don't need to
-run anything: the migration runs when the `api` container starts, and the beat job starts with
-`celery-beat`.
+The migration locks the AI usage entries for its whole run: **reads and writes of AI usage**
+(reports, the budget check, the usage lists, ingest) wait until the upgrade commits. Before it
+starts, it waits for open transactions that use the entries, so a long one (a cost recomputation
+of a large range, a long import) delays the upgrade until it ends. All pending migrations run in
+one transaction, so the wait lasts until the whole upgrade commits. It takes seconds per million
+entries: on a test instance with 3 million entries the whole migration (the check and the fill)
+took about 20 seconds; plan for about a minute per 10 million entries, more on slow disks. You
+don't need to run anything: the migration runs when the `api` container starts, and the beat job
+starts with `celery-beat`.
+
+The admin dashboard shows an **AI usage summary** card with the changes waiting to be folded in,
+and warns when the oldest has waited more than 15 minutes (`celery-beat` or the worker is not
+running, or the compaction fails; its errors are in the worker log). The hourly budget check also
+folds them before it reads.
 
 To check the summary against the entries at any time, and to rebuild it if they differ (always
 after restoring a **data-only** dump; see
@@ -423,7 +429,7 @@ make ai-usage-rollup ARGS='--compact'   # fold the pending changes now (what the
 make ai-usage-rollup ARGS='--rebuild'   # rebuild from the entries (blocks usage writes meanwhile)
 ```
 
-The rebuild waits up to 30 seconds for transactions that are writing usage to finish; if they are
+While a rebuild runs, usage writes and the reports that read the summary wait for it. The rebuild waits up to 30 seconds for transactions that are writing usage to finish; if they are
 still open it stops without changing anything and says so (exit status 2). Run it again later.
 
 ## Upgrading to 0.18.0
