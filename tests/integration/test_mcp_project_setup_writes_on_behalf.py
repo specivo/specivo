@@ -117,18 +117,14 @@ async def test_version_tools_work_for_an_agent_of_a_member_and_an_autonomous_one
     assert await stored_version(db_session, s.version_id) is None
 
 
-async def test_version_tool_requires_instance_administration_to_retain_system_sharing(
-    db_session: AsyncSession, setup: Setup
-) -> None:
+async def test_version_tool_can_edit_an_existing_system_shared_version(db_session: AsyncSession, setup: Setup) -> None:
     version = await stored_version(db_session, setup.version_id)
     assert version is not None
     version.sharing = "system"
     await db_session.commit()
     params = {"project_key": setup.w.home.key, "version_id": setup.version_id, "name": "Refined plan"}
 
-    with pytest.raises(ToolError, match="System-wide version sharing requires instance administrator rights"):
-        await _call(setup, "for_alex", specivo_update_version, **params)
-    await _call(setup, ADMIN_ALLOWED, specivo_update_version, **params)
+    await _call(setup, "for_alex", specivo_update_version, **params)
     version = await stored_version(db_session, setup.version_id)
     assert version is not None and (version.name, version.sharing) == ("Refined plan", "system")
 

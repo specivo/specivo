@@ -432,6 +432,11 @@ make ai-usage-rollup ARGS='--rebuild'   # rebuild from the entries (blocks usage
 While a rebuild runs, usage writes and the reports that read the summary wait for it. The rebuild waits up to 30 seconds for transactions that are writing usage to finish; if they are
 still open it stops without changing anything and says so (exit status 2). Run it again later.
 
+### System sharing for versions
+
+Only instance administrators can start sharing a version at **System** scope. Existing versions
+keep their sharing scope. Project version managers can still edit them or narrow their scope.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again

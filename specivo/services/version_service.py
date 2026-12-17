@@ -11,6 +11,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
+from specivo.core.i18n import gettext as _
 from specivo.core.natural_sort import natural_sort_key
 from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
@@ -133,11 +134,13 @@ def picker_order(rows: Iterable[Version]) -> list[Version]:
     return active + closed
 
 
-async def _require_system_sharing(session: AsyncSession, actor: User, sharing: str) -> None:
+async def _require_system_sharing(session: AsyncSession, actor: User, sharing: str | None) -> None:
     if sharing != "system" or is_global_admin(actor):
         return
     await acting_principal.refuse_held_back_admin(session, actor)
-    raise PermissionDeniedError("System-wide version sharing requires instance administrator rights", field="sharing")
+    raise PermissionDeniedError(
+        _("System-wide version sharing requires instance administrator rights"), field="sharing"
+    )
 
 
 class VersionService:
@@ -239,8 +242,7 @@ class VersionService:
     ) -> list[tuple[Version, str]]:
         """Page through the versions *reader* may see from *project*, shared ones included.
 
-        For the issue list's release filter: the versions an issue of the
-        project can target (:meth:`visible_versions`), matched
+        For the issue list's release filter, use :meth:`visible_versions` and match
         case-insensitively on name when *query* is non-empty, in picker order
         (open and locked first by version number, then closed newest first; see
         :func:`picker_order`). Returns
@@ -279,9 +281,10 @@ class VersionService:
         actor: User,
     ) -> Version:
         """Apply a partial update to *version*."""
-        # Check the final scope against the latest committed version under the write lock.
+        # Check changes to sharing against the latest committed version under the write lock.
         version = await self.get_by_id(session, version.id, for_update=True)
-        await _require_system_sharing(session, actor, data.sharing if data.sharing is not None else version.sharing)
+        if version.sharing != "system":
+            await _require_system_sharing(session, actor, data.sharing)
         check_markdown_length(data.description, "description")
         if data.name is not None:
             version.name = data.name

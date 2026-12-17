@@ -48,7 +48,7 @@ from tests.integration.on_behalf_setup_world import (
     stored_tag,
     stored_version,
 )
-from tests.integration.on_behalf_writes_world import grant, refusals
+from tests.integration.on_behalf_writes_world import REFUSED, grant, refusals
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -93,17 +93,28 @@ async def test_system_sharing_requires_instance_administration(
     await db_session.commit()
 
     for who in ("alex", ADMIN_BARRED, "scoped_admin"):
-        response = await send(client, w, who, "POST", base, json={"name": "Shared", "sharing": "system"})
-        assert response.status_code == 403, response.text
-        response = await send(client, w, who, "PATCH", path, json={"sharing": "system"})
-        assert response.status_code == 403, response.text
+        create = await send(client, w, who, "POST", base, json={"name": "Shared", "sharing": "system"})
+        update = await send(client, w, who, "PATCH", path, json={"sharing": "system"})
+        for response in (create, update):
+            if who == ADMIN_BARRED:
+                refused(response)
+                continue
+            assert response.status_code == 403, response.text
+            error = response.json()["errors"][0]
+            assert (error["code"], error["field"]) == ("permission_denied", "sharing"), response.text
+    rows = await refusals(db_session, w.user(ADMIN_BARRED))
+    assert rows and {(row.permission, row.details["reason"]) for row in rows} == {("admin", REFUSED)}
 
     response = await send(client, w, ADMIN_ALLOWED, "POST", base, json={"name": "Shared", "sharing": "system"})
     assert response.status_code == 201 and response.json()["sharing"] == "system", response.text
     response = await send(client, w, ADMIN_ALLOWED, "PATCH", path, json={"sharing": "system"})
     assert response.status_code == 200 and response.json()["sharing"] == "system", response.text
     response = await send(client, w, "alex", "PATCH", path, json={"name": "Retain the scope"})
-    assert response.status_code == 403, response.text
+    assert response.status_code == 200 and response.json()["sharing"] == "system", response.text
+    assert response.json()["name"] == "Retain the scope"
+    response = await send(client, w, "alex", "PATCH", path, json={"status": "closed", "sharing": "system"})
+    assert response.status_code == 200 and response.json()["sharing"] == "system", response.text
+    assert response.json()["status"] == "closed"
     response = await send(client, w, "scoped_admin", "PATCH", path, json={"sharing": "none"})
     assert response.status_code == 200 and response.json()["sharing"] == "none", response.text
 
