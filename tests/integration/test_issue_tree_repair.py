@@ -24,6 +24,7 @@ from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate
 from specivo.services.issue_service import IssueService
 from specivo.services.issue_tree_repair import check_trees, rebuild_trees, repair_trees
+from specivo.services.nested_set_service import NestedSetService
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory
@@ -258,3 +259,50 @@ async def test_the_cli_wants_fix_with_all():
     with pytest.raises(SystemExit) as exc:
         main(["--all"])
     assert exc.value.code == 2
+
+
+async def test_a_carried_sibling_goes_back_after_the_left_sibling(db_session, project, ids):
+    """Moving A2 to the top took A3 along; A3's lft (1, in A2's numbering) is below A1's, yet it stays after A1."""
+    await _old_move_to_top(db_session, ids["A2"])
+    corrupted = await _rows(db_session, project.id)
+    assert corrupted[ids["A3"]][1] == ids["A2"] and corrupted[ids["A3"]][2] < corrupted[ids["A1"]][2]
+
+    await repair_trees(db_session)
+    await db_session.commit()
+
+    rows = await _rows(db_session, project.id)
+    _assert_valid(rows, set(rows))
+    assert rows[ids["A3"]][:2] == (ids["A"], ids["A"])
+    assert rows[ids["A1"]][2] < rows[ids["A3"]][2]
+    assert _stamps(rows) == _stamps(corrupted)
+
+
+async def test_a_root_without_a_tree_is_repaired(db_session, project, tracker, admin, ids):
+    lone = await _issue(db_session, project, tracker, admin, "Lone")
+    await db_session.execute(text("UPDATE issues SET root_id = NULL, lft = 7, rgt = 9 WHERE id = :id"), {"id": lone})
+    await db_session.commit()
+
+    found = await check_trees(db_session)
+    assert found.by_reason["bad_root"] == 1 and lone in found.seeds
+
+    await repair_trees(db_session)
+    await db_session.commit()
+
+    rows = await _rows(db_session, project.id)
+    assert rows[lone][:4] == (None, lone, 1, 2)
+    assert (await check_trees(db_session)).ok
+
+
+async def test_tree_queries_read_the_repaired_tree(db_session, project, ids):
+    await _old_move_to_top(db_session, ids["A1"])
+    await repair_trees(db_session)
+    await db_session.commit()
+
+    nested = NestedSetService()
+    a = await db_session.get(Issue, ids["A"], populate_existing=True)
+    a2a = await db_session.get(Issue, ids["A2a"], populate_existing=True)
+    a1 = await db_session.get(Issue, ids["A1"], populate_existing=True)
+
+    assert [i.id for i in await nested.get_descendants(db_session, a)] == [ids["A2"], ids["A2a"], ids["A3"]]
+    assert [i.id for i in await nested.get_ancestors(db_session, a2a)] == [ids["A"], ids["A2"]]
+    assert [i.id for i in await nested.get_descendants(db_session, a1)] == [ids["A1a"]]

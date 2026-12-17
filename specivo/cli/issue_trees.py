@@ -9,7 +9,7 @@ manual change to the database.
 - The check (default) lists, per reason, the issues that disagree with their
   parent or their tree. It only reads.
 - ``--fix`` renumbers the trees the check reports, keeping the order of
-  sibling issues. ``--all`` renumbers every tree. Issue writes wait until it
+  sibling issues where it can be recovered. ``--all`` renumbers every tree. Issue writes wait until it
   commits (reads go on); ``updated_at`` and ``lock_version`` stay unchanged.
   Issues whose parent chain loops are left alone and listed.
 
@@ -38,9 +38,12 @@ _SAMPLE = 20
 
 async def _main(*, fix: bool, all_trees: bool) -> int:
     from specivo.core.database import get_session_factory
-    from specivo.services.issue_tree_repair import check_trees, rebuild_trees
+    from specivo.services.issue_tree_repair import check_trees, lock_issues, rebuild_trees
 
     async with get_session_factory()() as session:
+        if fix:
+            # Before the check, so no issue write lands between it and the rebuild.
+            await lock_issues(session)
         found = await check_trees(session)
         if found.ok and not all_trees:
             logger.info("The issue trees are consistent.")
@@ -48,7 +51,7 @@ async def _main(*, fix: bool, all_trees: bool) -> int:
         if not found.ok:
             reasons = ", ".join(f"{reason}: {count}" for reason, count in sorted(found.by_reason.items()))
             logger.info("Inconsistent trees: %d (%s).", len(found.root_ids), reasons)
-            logger.info("Some of their root issue ids: %s", list(found.root_ids[:_SAMPLE]))
+            logger.info("Some of their stored tree ids: %s", list(found.root_ids[:_SAMPLE]))
         if not fix:
             logger.info("Run again with --fix to rebuild them from the parent links.")
             return 1

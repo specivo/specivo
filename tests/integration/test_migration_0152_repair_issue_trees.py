@@ -166,3 +166,19 @@ async def test_upgrade_rebuilds_the_damaged_trees_only() -> None:
     finally:
         _alembic("upgrade", "head")
         await _cleanup()
+
+
+async def test_the_frozen_statements_match_the_service() -> None:
+    import importlib.util
+
+    from specivo.services import issue_tree_repair
+
+    spec = importlib.util.spec_from_file_location(
+        "migration_0152", _REPO_ROOT / "alembic/versions/0152_repair_issue_trees.py"
+    )
+    assert spec and spec.loader
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    assert migration._CHECK == issue_tree_repair.CHECK_SQL
+    assert migration._UNROOTED == issue_tree_repair.UNROOTED_SEEDS_SQL
+    assert migration._REBUILD == issue_tree_repair.REBUILD_SEEDS_SQL

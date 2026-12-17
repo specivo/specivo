@@ -464,19 +464,24 @@ Metadata filters (`key=value`) now use the metadata index; what they match is un
 
 ### Sub-task trees are repaired (migration `0152`)
 
-Moving a sub-task to the top level could take the sub-tasks after it, under the same parent, into
-the moved issue's new tree. They kept their parent, but lists of sub-tasks and parents no longer
-showed them in the right place. Migration `0152` checks every tree and rebuilds the ones that are
-wrong from the parent links, keeping the order of sub-tasks; it does not change when an issue was
-last updated. The check takes about a quarter of a second for 200,000 issues; you don't need to run
-anything.
+Moving a sub-task to the top level could take sub-tasks after it, under the same parent, into the
+moved issue's new tree. They kept their parent, but lists of sub-tasks and parents no longer showed
+them in the right place. Migration `0152` checks every tree and rebuilds the ones that are wrong
+from the parent links. The order of sub-tasks is kept where it can be recovered; a sub-task that was
+taken along can end up elsewhere among its siblings when the old order is lost. The repair does not
+change when an issue was last updated. The check takes about a quarter of a second for 200,000
+issues; you don't need to run anything.
 
 To check the trees later, for example after restoring a backup, run `make issue-trees`; add
 `ARGS='--fix'` to repair what it reports. Issue edits wait while the repair runs. Issues whose
 parent links form a loop are listed and left alone: give one of them another parent and run it
 again.
 
-Adding or moving a sub-task also no longer marks the other issues of its tree as updated.
+Adding or moving a sub-task also no longer marks the other issues of its tree as updated: the
+issues renumbered around it, parents included, keep their `updated_at` (a parent still gets a new
+one when its dates or progress change with the sub-task). A client that syncs `lft`, `rgt` or
+`root_id` by `updated_after` misses those changes from now on; resync those fields once in full.
+Two sub-tasks created at the same moment in one tree no longer end up in each other's place.
 
 ## Upgrading to 0.18.0
 
