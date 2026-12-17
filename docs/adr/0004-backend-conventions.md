@@ -57,6 +57,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-11 — recorded the permission kinds (read, write, write gating reads) and that reads gated on a write permission bind an agent to its person (§3).
 **Revised:** 2026-12-13 — recorded the audit throttle's claim index and the decision not to claim the admitted event, in-process counts without Valkey, the address cap on played recordings, audited link review refusals and hidden wiki pages in session steps (§18).
 **Revised:** 2026-12-13 — recorded MCP call admission (caps per key, user and process) and how held audit rows of a tool call are queued and written (§4).
+**Revised:** 2026-12-17 — recorded the statement timeout per request class and its middleware (§8, §12), the configurable pool (§12) and the Celery time limits per task family (§14).
 **Status:** Accepted
 **Deciders:** Boris
 
@@ -956,15 +957,16 @@ Implemented in `specivo.core.security`:
 All middleware uses **raw ASGI** (not `BaseHTTPMiddleware`) to avoid event loop issues with asyncpg in tests. Stack order (outermost first, as registered in `create_app()`):
 
 1. `RequestIDMiddleware` -- generates/propagates `X-Request-ID`, adds security headers (CSP, X-Frame-Options, X-Content-Type-Options, etc.).
-2. `CSRFMiddleware` -- double-submit cookie CSRF protection: sets a signed, non-HttpOnly `csrf_token` cookie on GET responses and requires a matching `X-CSRF-Token` header on POST/PATCH/PUT/DELETE. Exempt: requests carrying an `X-API-Key` or `Authorization` header (not cookie-based); the exact auth endpoints `login/`, `refresh/`, `forgot-password/` and `reset-password/` (listed one by one in `_CSRF_EXEMPT_PATHS`, never as an `/api/v1/auth/` prefix, so a new auth route is protected by default); and the MCP mount, which accepts Bearer API keys only.
-3. `AuditBatchMiddleware` -- initializes `scope["state"]["audit_events"]` list and binds the request's audit context (client address, user agent, request id); flushes collected audit events in a single batch INSERT after the response, in a session of its own (`specivo/core/audit_batch.py`). A failed flush is logged and never fails the response; a cancelled request still flushes, within a short grace (§18).
-4. `SQLDebugMiddleware` -- per-request SQL profiler adding `X-SQL-Query-Count` and friends. Registered only when `settings.debug`; the middleware itself does not check the flag.
-5. `RateLimitHeaderMiddleware` -- copies `X-RateLimit-*` headers from `request.state` onto the ASGI response (survives endpoints that return custom `JSONResponse`).
-6. `TokenRefreshMiddleware` -- when `get_current_user_optional()` has transparently rotated an expired access token using the refresh cookie, it parks the new pair on `scope["state"]["refreshed_tokens"]`; this middleware appends the `Set-Cookie` headers for them.
-7. `LocaleMiddleware` -- detects language from cookie (`specivo_lang`) / `Accept-Language` header, activates per-request locale.
-8. `TrustedHostMiddleware` (Starlette) -- only added when `allowed_hosts != ["*"]`.
-9. `CORSMiddleware` -- standard FastAPI/Starlette CORS handling.
-10. `ApiRequestAuditMiddleware` -- registered first, so it is the innermost: it sees the status the application answered with, and after the response writes the audit rows of REST requests made with an API key or token (§18).
+2. `StatementTimeoutMiddleware` -- sets the request class (read, write, report, health) of each HTTP request from its method and `ROUTE_CLASSES` (`specivo/core/statement_timeout.py`); the sessions of `get_session_factory()` give every transaction they begin that class's `SET LOCAL statement_timeout` (§12). Outside the stack below, so streamed bodies and the audit rows written after the response keep it.
+3. `CSRFMiddleware` -- double-submit cookie CSRF protection: sets a signed, non-HttpOnly `csrf_token` cookie on GET responses and requires a matching `X-CSRF-Token` header on POST/PATCH/PUT/DELETE. Exempt: requests carrying an `X-API-Key` or `Authorization` header (not cookie-based); the exact auth endpoints `login/`, `refresh/`, `forgot-password/` and `reset-password/` (listed one by one in `_CSRF_EXEMPT_PATHS`, never as an `/api/v1/auth/` prefix, so a new auth route is protected by default); and the MCP mount, which accepts Bearer API keys only.
+4. `AuditBatchMiddleware` -- initializes `scope["state"]["audit_events"]` list and binds the request's audit context (client address, user agent, request id); flushes collected audit events in a single batch INSERT after the response, in a session of its own (`specivo/core/audit_batch.py`). A failed flush is logged and never fails the response; a cancelled request still flushes, within a short grace (§18).
+5. `SQLDebugMiddleware` -- per-request SQL profiler adding `X-SQL-Query-Count` and friends. Registered only when `settings.debug`; the middleware itself does not check the flag.
+6. `RateLimitHeaderMiddleware` -- copies `X-RateLimit-*` headers from `request.state` onto the ASGI response (survives endpoints that return custom `JSONResponse`).
+7. `TokenRefreshMiddleware` -- when `get_current_user_optional()` has transparently rotated an expired access token using the refresh cookie, it parks the new pair on `scope["state"]["refreshed_tokens"]`; this middleware appends the `Set-Cookie` headers for them.
+8. `LocaleMiddleware` -- detects language from cookie (`specivo_lang`) / `Accept-Language` header, activates per-request locale.
+9. `TrustedHostMiddleware` (Starlette) -- only added when `allowed_hosts != ["*"]`.
+10. `CORSMiddleware` -- standard FastAPI/Starlette CORS handling.
+11. `ApiRequestAuditMiddleware` -- registered first, so it is the innermost: it sees the status the application answered with, and after the response writes the audit rows of REST requests made with an API key or token (§18).
 
 ### 9. Rate Limiting
 
@@ -1063,7 +1065,9 @@ Consequences:
 
 MCP tool calls do not use `get_db`: `_get_session_and_user()` in `specivo.mcp.app` commits inside the tool function, before the tool result is returned.
 
-Engine settings: `pool_pre_ping=True`, `pool_size=10`, `max_overflow=20`, `expire_on_commit=False`.
+Engine settings: `pool_pre_ping=True`, `pool_size=DB_POOL_SIZE` (10), `max_overflow=DB_MAX_OVERFLOW` (20), `pool_timeout=DB_POOL_TIMEOUT_SECONDS` (30), `expire_on_commit=False`.
+
+**Statement timeouts.** `get_session_factory()` makes its sessions on `RequestSession`, whose `after_begin` listener runs `SET LOCAL statement_timeout` with the limit of the current request class (`specivo.core.statement_timeout`): every transaction, a second one after a mid-request commit included. HTTP requests get their class from `StatementTimeoutMiddleware`, MCP tool calls from the tool's `readOnlyHint` (`SpecivoMCPServer.call_tool`); tasks, commands, migrations and WebSocket connections have none and keep the server's setting. A block that needs another limit sets it with `SET LOCAL` inside a savepoint that it rolls back (`run_bounded`, the anonymous reader scope, knowledge health rules), which restores the request's limit. A cancelled statement (SQLSTATE 57014) answers 503 `statement_timeout` (`database_error_handler`: a page, an htmx note or the JSON envelope) or, over MCP, a tool error that says how to narrow the call; other `DBAPIError`s are re-raised to the catch-all handler unchanged. Plain `engine.connect()` users set their own limit (the health check).
 
 ### 13. Logging
 
@@ -1082,6 +1086,8 @@ Celery + Redis for background jobs in `specivo/tasks/`. Constants in `specivo.co
 - Per-task retry delays: email 60s, embedding 30s, link graph 15s. Outgoing webhook deliveries retry on their own schedule (`WEBHOOK_*` constants, see `specivo.services.webhook_delivery`).
 
 Task types: email notifications, webhook delivery, embedding generation, wiki link graph updates, partition management.
+
+**Time limits.** Every task has a soft and a hard time limit: its decorator's, else its family's from `TASK_FAMILIES` (`specivo/core/task_limits.py`, applied through `task_annotations`; soft from `CELERY_SOFT_TIME_LIMIT_<FAMILY>`, hard = soft + max(30 s, soft/10)). `tests/unit/test_task_time_limits.py` fails on a task in no family. In a coroutine run by `run_async`, the soft limit's signal does not raise inside the event loop: it sets `soft_limit_reached()`, `maintenance_jobs.advance`/`heartbeat` raise `SoftTimeLimitExceeded` at the next batch (the job is recorded failed at its last committed cursor and resumes), and the coroutine is cancelled 5 s later if still running so its `finally` blocks release sessions and locks before the hard limit.
 
 ### 15. Web Layer (HTML Pages)
 
