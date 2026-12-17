@@ -313,6 +313,13 @@ Indexing happens in two steps, and only the second needs the model.
    that job has run, usually within seconds. Quick edits in a row are usually embedded once, from
    the latest text.
 
+An edit rewrites only the chunks whose text changed. Editing one section of a long wiki page
+replaces that section's chunk and embeds it again; the other chunks and their embeddings are left
+as they are, even when a new section above them moved them down the page. Saving without a change
+writes nothing. Two exceptions rewrite every chunk of a page: renaming it (each chunk starts with
+the title), and an edit that changes how small sections are merged into chunks (see the table
+above), which can shift the sections after it into other chunks.
+
 This covers every way content changes: the web UI, the REST API, agents over MCP, recurring issues,
 moving an issue to another project (its chunks, comments and attachments move with it) and commit
 messages that reference an issue. An import indexes everything it brought in at the end of the run.

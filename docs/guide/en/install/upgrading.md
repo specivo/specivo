@@ -483,6 +483,28 @@ one when its dates or progress change with the sub-task). A client that syncs `l
 `root_id` by `updated_after` misses those changes from now on; resync those fields once in full.
 Two sub-tasks created at the same moment in one tree no longer end up in each other's place.
 
+### Edits re-embed only changed chunks (migration `0153`, API change)
+
+An edit of an issue, comment, wiki page or attachment now rewrites only the search chunks whose
+text changed, instead of all of them. Unchanged chunks keep their embeddings, so a wiki edit no
+longer embeds the whole page again or leaves dead rows in the vector index.
+
+Migration `0153` adds a `content_hash` column to `search_chunks` (no table rewrite, no backfill:
+existing chunks get their hash when their source is next edited) and rebuilds the unique index on
+`(source_id, chunk_index)` as deferrable. The rebuild reads `search_chunks` once, a few seconds per
+million chunks, and holds back chunk writes (saving content) meanwhile. You don't need to run
+anything.
+
+To give back the space earlier wiki edits left in the vector index, run once after the upgrade:
+
+```bash
+docker compose exec db psql -U specivo specivo -c "VACUUM (ANALYZE) search_chunks" -c "VACUUM (ANALYZE) chunk_embeddings"
+```
+
+Breaking change in `GET /api/v1/projects/{key}/wiki/{slug}/versions/`: the history list no longer
+includes each version's `text` (it is `null`). Pass `include_text=true` to get it, or read one
+version from `.../versions/{version}/`, which still returns its text.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again
