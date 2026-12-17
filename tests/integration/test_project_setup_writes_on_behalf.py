@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.member import Member
 from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
+from specivo.services.api_key_service import ApiKeyService
 from tests.integration.on_behalf_rest import (
     audited_permissions,
     denied_by_own_rules,
@@ -76,6 +77,35 @@ async def _reader_role_id(db: AsyncSession) -> int:
 # ---------------------------------------------------------------------------
 # Versions
 # ---------------------------------------------------------------------------
+
+
+async def test_system_sharing_requires_instance_administration(
+    client: AsyncClient, db_session: AsyncSession, setup: Setup
+) -> None:
+    w = setup.w
+    base = f"/projects/{w.home.key}/versions/"
+    path = f"{base}{setup.version_id}/"
+    await grant(db_session, w, ADMIN_BARRED, "home", SETUP)
+    await grant(db_session, w, "dana", "home", SETUP)
+    _, w.keys["scoped_admin"] = await ApiKeyService().create_key(
+        db_session, w.user(ADMIN_ALLOWED).id, "scoped version manager", scopes={"projects": [w.home.key]}
+    )
+    await db_session.commit()
+
+    for who in ("alex", ADMIN_BARRED, "scoped_admin"):
+        response = await send(client, w, who, "POST", base, json={"name": "Shared", "sharing": "system"})
+        assert response.status_code == 403, response.text
+        response = await send(client, w, who, "PATCH", path, json={"sharing": "system"})
+        assert response.status_code == 403, response.text
+
+    response = await send(client, w, ADMIN_ALLOWED, "POST", base, json={"name": "Shared", "sharing": "system"})
+    assert response.status_code == 201 and response.json()["sharing"] == "system", response.text
+    response = await send(client, w, ADMIN_ALLOWED, "PATCH", path, json={"sharing": "system"})
+    assert response.status_code == 200 and response.json()["sharing"] == "system", response.text
+    response = await send(client, w, "alex", "PATCH", path, json={"name": "Retain the scope"})
+    assert response.status_code == 403, response.text
+    response = await send(client, w, "scoped_admin", "PATCH", path, json={"sharing": "none"})
+    assert response.status_code == 200 and response.json()["sharing"] == "none", response.text
 
 
 @pytest.mark.parametrize("who", BARRED)

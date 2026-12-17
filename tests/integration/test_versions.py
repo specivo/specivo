@@ -582,7 +582,7 @@ async def test_system_shared_version_visible_to_other_project(
     )
 
     svc = VersionService()
-    version = await svc.create(db_session, proj_a, version_create)
+    version = await svc.create(db_session, proj_a, version_create, actor=admin)
     await db_session.commit()
     await db_session.refresh(version)
 
@@ -611,6 +611,7 @@ async def test_none_sharing_not_visible_to_other_project(
         db_session,
         proj_a,
         VersionCreate(name="private-release", sharing="none"),
+        actor=admin,
     )
     await db_session.commit()
     await db_session.refresh(version)
@@ -653,6 +654,7 @@ async def test_descendants_sharing_visible_to_subproject(
         db_session,
         parent,
         VersionCreate(name="parent-release", sharing="descendants"),
+        actor=admin,
     )
     await db_session.commit()
     await db_session.refresh(version)

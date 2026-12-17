@@ -323,6 +323,7 @@ async def load_project_lookups(ctx: PhaseContext) -> None:
                     sharing=_version_sharing(ctx, version_ir.sharing, version_ir.name),
                     wiki_page_title=version_ir.wiki_page_title,
                 ),
+                actor=None,  # The offline import preserves the source scope.
             )
             await backdate(
                 ctx.session,

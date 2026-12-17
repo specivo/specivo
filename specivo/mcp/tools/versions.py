@@ -61,7 +61,7 @@ async def _create_version(
         status=status,
         effective_date=due_date,
     )
-    version = await _version_svc.create(session, project, data)
+    version = await _version_svc.create(session, project, data, actor=user)
     await session.flush()
     await _log_tool(
         session,
@@ -96,7 +96,7 @@ async def _update_version(
         status=status,
         effective_date=due_date,
     )
-    version = await _version_svc.update(session, version, data)
+    version = await _version_svc.update(session, version, data, actor=user)
     await session.flush()
     await _log_tool(
         session,

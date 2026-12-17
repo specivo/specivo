@@ -82,7 +82,7 @@ async def _add_member(db: AsyncSession, user: User, project: Project) -> None:
 
 
 async def _version(db: AsyncSession, project: Project, name: str, sharing: str) -> Version:
-    version = await _svc.create(db, project, VersionCreate(name=name, sharing=sharing))
+    version = await _svc.create(db, project, VersionCreate(name=name, sharing=sharing), actor=None)
     await db.commit()
     return version
 

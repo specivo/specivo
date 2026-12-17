@@ -98,7 +98,7 @@ async def create_version(
 ) -> VersionOut:
     project = await _get_project(project_key, current_user, db)
     await _require_manage_versions(project, current_user, db)
-    version = await _version_service.create(db, project, data)
+    version = await _version_service.create(db, project, data, actor=current_user)
     return _version_out(version, project.key)
 
 
@@ -190,7 +190,7 @@ async def update_version(
     version = await _version_service.get_by_id(db, version_id)
     if version.project_id != project.id:
         raise NotFoundError(f"Version {version_id} not found in project '{project.key}'")
-    version = await _version_service.update(db, version, data)
+    version = await _version_service.update(db, version, data, actor=current_user)
     return _version_out(version, project.key)
 
 
