@@ -138,7 +138,7 @@ export function liveBoard() {
         _inFlight: false,
         _again: false,
         _ids: null,           // ids of every issue on the board (all column pages)
-        _dragging: false,     // a card is being dragged, or its "Move to" menu is open (board-dnd.js)
+        _dragging: false,     // a card is pressed or being dragged, or its "Move to" menu is open
         _own: null,           // issue ids the reader is moving here: their echo is not a remote change
         _stale: false,        // the reader moved a card: the next refresh must happen, whatever else
         _offs: [],
@@ -404,8 +404,8 @@ export function liveBoard() {
             } catch (_e) {
                 html = null;
             }
-            this._inFlight = false;
             if (version !== this._version) return;
+            this._inFlight = false;
             if (html === null) {
                 // The board stays as it is; the batch waits behind the pill, so a
                 // click (or the next event) tries again.

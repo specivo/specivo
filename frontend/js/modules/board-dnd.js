@@ -19,7 +19,7 @@
    issue lacks opens the edit form with that status chosen. After a move the
    live board (liveBoard) refetches, so counts, pagers and lanes are the
    server's; while a card is being dragged the live board holds its
-   refreshes back.
+   refreshes back as soon as the pointer is pressed.
 
    Delegated listeners only, no inline handlers (ADR 0001). */
 
@@ -241,7 +241,6 @@ function startDrag(p, x, y) {
         pointerId: p.pointerId,
     };
     markLanes(board, allowed, drag.from);
-    emit(board, 'sp-board-drag', {active: true});
     announce(board, fill(i18n(board).picked, {key: p.card.getAttribute('data-issue-key')}));
     if (navigator.vibrate && p.type === 'touch') navigator.vibrate(10);
 }
@@ -294,19 +293,36 @@ function endDrag(commit) {
 }
 
 function cancelPress() {
-    if (press && press.timer) clearTimeout(press.timer);
+    if (!press) return;
+    var p = press;
     press = null;
+    clearTimeout(p.timer);
+    emit(p.board, 'sp-board-drag', {active: false});
+}
+
+function cancelGesture() {
+    if (drag) {
+        endDrag(false);
+        return true;
+    }
+    if (!press) return false;
+    cancelPress();
+    return true;
 }
 
 function onPointerDown(e) {
-    if (e.button !== 0 || drag) return;
+    if (!e.isPrimary || e.button !== 0 || drag) return;
+    if (press && e.pointerId !== press.pointerId) return;
+    cancelPress();
     suppressClick = false;
     var card = e.target.closest && e.target.closest('.kanban-card-movable');
     var board = boardOf(card);
     if (!card || !board || !allowedOf(card).length) return;
     if (card.closest('[data-moving]')) return;
+    if (openMenu) dismissMenu(false);
     press = {item: card.closest('.kanban-item'), card: card, board: board, x: e.clientX, y: e.clientY,
         pointerId: e.pointerId, type: e.pointerType, timer: null};
+    emit(board, 'sp-board-drag', {active: true});
     if (e.pointerType === 'touch') {
         var p = press;
         p.timer = setTimeout(function () {
@@ -331,6 +347,10 @@ function onPointerMove(e) {
         else { press.x = e.clientX; press.y = e.clientY; }
         return;
     }
+    if (!(e.buttons & 1)) {
+        cancelPress();
+        return;
+    }
     if (dist >= MOVE_PX) {
         var p = press;
         press = null;
@@ -345,12 +365,12 @@ function onPointerUp(e) {
         endDrag(true);
         return;
     }
-    cancelPress();
+    if (press && e.pointerId === press.pointerId) cancelPress();
 }
 
 function onPointerCancel(e) {
     if (drag && e.pointerId === drag.pointerId) endDrag(false);
-    else cancelPress();
+    else if (press && e.pointerId === press.pointerId) cancelPress();
 }
 
 // -- the "Move to…" menu -----------------------------------------------------
@@ -454,10 +474,7 @@ function onClick(e) {
 }
 
 function onKeyDown(e) {
-    if (drag && e.key === 'Escape') {
-        endDrag(false);
-        return;
-    }
+    if (e.key === 'Escape' && cancelGesture()) return;
     if (!openMenu) return;
     var items = menuItems();
     var at = items.indexOf(document.activeElement);
@@ -499,7 +516,7 @@ export function initBoardDnd() {
     document.addEventListener('lostpointercapture', function (e) {
         if (drag && e.pointerId === drag.pointerId) endDrag(false);
     });
-    window.addEventListener('blur', function () { if (drag) endDrag(false); else cancelPress(); });
+    window.addEventListener('blur', cancelGesture);
     document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKeyDown);
     // While a card is held on touch, the page must not scroll under it.
