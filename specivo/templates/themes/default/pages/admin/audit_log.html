@@ -74,6 +74,7 @@
     <button type="submit" class="sp-btn sp-btn-primary">{% trans %}Filter{% endtrans %}</button>
     <a href="{{ base }}/admin/audit-log/" class="sp-btn sp-btn-ghost">{% trans %}Reset{% endtrans %}</a>
   </div>
+  {% if default_days %}<p class="sp-audit-range-hint" data-testid="audit-default-range">{% trans count=default_days %}Showing the last %(count)s day. Change the From date, or clear it, to see older events.{% pluralize %}Showing the last %(count)s days. Change the From date, or clear it, to see older events.{% endtrans %}</p>{% endif %}
   {% if unmatched_login %}<p class="form-error sp-audit-nomatch" id="sp-audit-login-nomatch">{% trans %}No user has this login.{% endtrans %}</p>{% endif %}
   {% if unmatched_project %}<p class="form-error sp-audit-nomatch" id="sp-audit-project-nomatch">{% trans %}No project has this key.{% endtrans %}</p>{% endif %}
 </form>
@@ -141,7 +142,7 @@
     </table>
   </div>
 </div>
-{{ pagination(total, paging, base ~ "/admin/audit-log/", page_query) }}
+{{ pagination(total, paging, base ~ "/admin/audit-log/", page_query, total_label) }}
 {% elif not errors and not field_errors and paging.past_end(total) %}
 {{ pagination(total, paging, base ~ "/admin/audit-log/", page_query) }}
 {% elif not errors and not field_errors %}

@@ -137,14 +137,20 @@ def ensure_audit_partitions(self) -> None:
 
 
 async def _ensure_audit_partitions_async() -> None:
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
     from specivo.core.config import get_settings
     from specivo.tasks._async import task_session
     from specivo.tasks.partition_management import ensure_partitions, prune_partitions
 
     async with task_session() as session:
         await ensure_partitions(session)
-        await prune_partitions(session, get_settings().audit_log_retention_months)
         await session.commit()
+        # Retention runs in autocommit on a connection of its own (no lock outlives its statement).
+        engine = session.bind
+        if not isinstance(engine, AsyncEngine):
+            raise TypeError("task_session is bound to an engine")
+        await prune_partitions(engine, get_settings().audit_log_retention_months)
 
 
 @worker_ready.connect

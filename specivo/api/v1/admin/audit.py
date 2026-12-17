@@ -12,10 +12,12 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.v1.admin import require_admin_api
+from specivo.core.constants import AUDIT_LOG_DEFAULT_DAYS
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import ValidationError
 from specivo.models.user import User
 from specivo.schemas.security_audit import AuditLogListResponse, AuditLogOut
+from specivo.services.audit_log_paging import default_start
 from specivo.services.security_audit_service import SecurityAuditService, is_audit_event
 
 router = APIRouter(tags=["admin"])
@@ -32,7 +34,13 @@ async def list_audit_logs(  # noqa: PLR0913
     login: str | None = Query(None, description="Filter by the login of an existing user"),
     project_id: int | None = Query(None, description="Filter by project ID"),
     ip_address: str | None = Query(None, max_length=45, description="Filter by client IP address"),
-    after: datetime | None = Query(None, description="Events at or after this datetime"),
+    after: datetime | None = Query(
+        None,
+        description=(
+            f"Events at or after this datetime. Default: {AUDIT_LOG_DEFAULT_DAYS} days before `before` (or now); "
+            "pass an earlier datetime to read further back"
+        ),
+    ),
     before: datetime | None = Query(None, description="Events before this datetime"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
     limit: int = Query(25, ge=1, le=100, description="Pagination limit"),
@@ -43,6 +51,11 @@ async def list_audit_logs(  # noqa: PLR0913
 
     An unknown event type or login is refused with 422 rather than answered
     with an empty page, so a typo cannot pass for "nothing happened".
+
+    Without ``after`` the last ``AUDIT_LOG_DEFAULT_DAYS`` days up to ``before``
+    (or now) are read; the response names the range in ``after`` and
+    ``before``. The count stops past ``AUDIT_LOG_COUNT_CAP`` rows
+    (``total_is_lower_bound``).
     """
     for value in [event_type, *(event_types or [])]:
         if value is not None and not is_audit_event(value):
@@ -55,7 +68,9 @@ async def list_audit_logs(  # noqa: PLR0913
             raise ValidationError("login and user_id name different users", field="login")
         user_id = found
 
-    items, total_count = await _service.list_events(
+    if after is None:
+        after = default_start(before)
+    page = await _service.list_events(
         session=db,
         event_type=event_type,
         event_types=event_types,
@@ -67,9 +82,12 @@ async def list_audit_logs(  # noqa: PLR0913
         offset=offset,
         limit=limit,
     )
-    logins, keys = await _service.names_for(db, items)
+    logins, keys = await _service.names_for(db, page.items)
     return AuditLogListResponse(
-        total_count=total_count,
+        total_count=page.total,
+        total_is_lower_bound=page.total_is_lower_bound,
+        after=after,
+        before=before,
         offset=offset,
         limit=limit,
         items=[
@@ -79,6 +97,6 @@ async def list_audit_logs(  # noqa: PLR0913
                     "project_key": keys.get(item.project_id) if item.project_id is not None else None,
                 }
             )
-            for item in items
+            for item in page.items
         ],
     )

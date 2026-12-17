@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.client_ip import get_client_ip
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.services.audit_log_paging import AuditPage, capped_page
 
 if TYPE_CHECKING:
     from specivo.models.project import Project
@@ -1130,20 +1131,31 @@ def project_rows_clause(
     return or_(in_project, and_(SecurityAuditLog.project_id.is_(None), or_(*extra)))
 
 
-def _names_login_clause(login: str) -> ColumnElement[bool]:
-    """The rows whose details name *login* (case-insensitive): an admin action's target or a failed sign-in.
+def _target_login_clause(login: str) -> ColumnElement[bool]:
+    """The rows whose details name *login* (case-insensitive) as an admin action's target.
+
+    The expression is that of ``ix_security_audit_target_login``, a partial
+    index on the rows that carry a ``target_login``: keep the two the same, or
+    the lookup reads the whole table.
+    """
+    return func.lower(SecurityAuditLog.details["target_login"].astext) == login.strip().lower()
+
+
+def _login_hint_clause(login: str) -> ColumnElement[bool]:
+    """The failed sign-ins that named *login* (case-insensitive).
 
     ``login_hint`` is only written on ``login_failure`` rows; naming the event
-    type lets PostgreSQL use the event type index for that half.
+    type lets PostgreSQL use the event type index.
     """
-    wanted = login.strip().lower()
-    return or_(
-        func.lower(SecurityAuditLog.details["target_login"].astext) == wanted,
-        and_(
-            SecurityAuditLog.event_type == AuditEvent.LOGIN_FAILURE.value,
-            func.lower(SecurityAuditLog.details["login_hint"].astext) == wanted,
-        ),
+    return and_(
+        SecurityAuditLog.event_type == AuditEvent.LOGIN_FAILURE.value,
+        func.lower(SecurityAuditLog.details["login_hint"].astext) == login.strip().lower(),
     )
+
+
+def _names_login_clause(login: str) -> ColumnElement[bool]:
+    """The rows whose details name *login* (case-insensitive): an admin action's target or a failed sign-in."""
+    return or_(_target_login_clause(login), _login_hint_clause(login))
 
 
 class SecurityAuditService:
@@ -2158,8 +2170,12 @@ class SecurityAuditService:
         names_login: str | None = None,
         user_ids: Sequence[int] | None = None,
         extra_conditions: Sequence[ColumnElement[bool]] = (),
-    ) -> tuple[list[SecurityAuditLog], int]:
-        """Query audit logs with optional filters, newest first. Returns (items, total_count).
+    ) -> AuditPage:
+        """Query audit logs with optional filters, newest first: one page and its capped count.
+
+        The count stops one past ``max(AUDIT_LOG_COUNT_CAP, offset + limit)``
+        (:func:`~specivo.services.audit_log_paging.capped_page`), so a page
+        past the cap still has a next one.
 
         *extra_conditions* are added as they are (a caller's visibility rule).
 
@@ -2217,10 +2233,7 @@ class SecurityAuditService:
             .limit(limit)
         )
         items = list((await session.execute(stmt)).scalars().all())
-        total = (
-            await session.execute(select(func.count()).select_from(SecurityAuditLog).where(*conditions))
-        ).scalar_one()
-        return items, total
+        return await capped_page(session, items, conditions, offset=offset, limit=limit)
 
     @staticmethod
     async def user_id_for_login(session: AsyncSession, login: str) -> int | None:
@@ -2245,19 +2258,21 @@ class SecurityAuditService:
 
     @staticmethod
     async def login_is_named(session: AsyncSession, login: str) -> bool:
-        """Whether any audit row names *login* in its details (see ``list_events``' ``names_login``)."""
-        stmt = select(SecurityAuditLog.id).where(_names_login_clause(login)).limit(1)
-        return (await session.scalar(stmt)) is not None
+        """Whether any audit row names *login* in its details (see ``list_events``' ``names_login``).
+
+        One query per half, each on its own index: with the two ORed under
+        ``LIMIT 1`` PostgreSQL bets on finding a row early and reads the whole
+        table when none names the login.
+        """
+        for clause in (_target_login_clause(login), _login_hint_clause(login)):
+            if await session.scalar(select(SecurityAuditLog.id).where(clause).limit(1)) is not None:
+                return True
+        return False
 
     @staticmethod
     async def former_user_ids(session: AsyncSession, login: str) -> list[int]:
         """The ids of the accounts admin actions recorded under *login* (``target_user_id``), e.g. before a rename."""
-        wanted = login.strip().lower()
-        stmt = (
-            select(SecurityAuditLog.details["target_user_id"].astext)
-            .where(func.lower(SecurityAuditLog.details["target_login"].astext) == wanted)
-            .distinct()
-        )
+        stmt = select(SecurityAuditLog.details["target_user_id"].astext).where(_target_login_clause(login)).distinct()
         ids = {int(v) for v in (await session.execute(stmt)).scalars().all() if v is not None and v.isdigit()}
         return sorted(ids)
 

@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import logging
-import re
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -18,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.app_url import prefixed
 from specivo.core.config import get_settings
+from specivo.core.constants import AUDIT_LOG_DEFAULT_DAYS
 from specivo.core.database import DB_SESSION
 from specivo.core.utils import utcnow
 from specivo.models.user import User
@@ -32,7 +31,6 @@ from specivo.services.meeting_media_probe import recent_rejections, rejection_al
 from specivo.services.security_audit_service import (
     EVENT_CATEGORIES,
     AuditCategory,
-    AuditEvent,
     SecurityAuditService,
     events_in,
     is_audit_event,
@@ -42,6 +40,7 @@ from specivo.services.settings_service import SettingsService
 from specivo.services.version_service import VersionService
 from specivo.services.workflow_service import WorkflowService
 from specivo.web.deps import get_current_user_optional, get_templates, redirect_to
+from specivo.web.pages.admin_audit_view import audit_range, audit_row, split_bound
 from specivo.web.pagination import LIST_PAGING, Paging
 
 router = APIRouter(tags=["web-admin"], include_in_schema=False)
@@ -1172,9 +1171,8 @@ async def admin_metadata_presets(
 # Audit log
 # ---------------------------------------------------------------------------
 
-#: Without a "from" date the viewer shows this many days, which also lets
-#: PostgreSQL skip older partitions.
-AUDIT_LOG_DEFAULT_DAYS = 30
+#: Without a "from" date the viewer shows ``AUDIT_LOG_DEFAULT_DAYS`` days (a prefilled From
+#: date), which also lets PostgreSQL skip older partitions.
 
 
 def audit_category_labels() -> dict[AuditCategory, str]:
@@ -1195,53 +1193,11 @@ def audit_category_labels() -> dict[AuditCategory, str]:
     }
 
 
-def _api_route_label(details: dict) -> str | None:
-    """``METHOD /route/template`` of a REST request row, shown in the Resource column."""
-    route = details.get("route")
-    if not isinstance(route, str) or not route:
-        return None
-    method = details.get("method")
-    return f"{method} {route}" if isinstance(method, str) and method else route
-
-
 def _viewer_zone(user: User) -> ZoneInfo:
     try:
         return ZoneInfo(user.timezone or "UTC")
     except ZoneInfoNotFoundError, ValueError:
         return ZoneInfo("UTC")
-
-
-_TIME_OF_DAY = re.compile(r"\d{2}:\d{2}(:\d{2})?")
-
-
-def _parse_day(value: str) -> date | None:
-    try:
-        return date.fromisoformat(value)
-    except ValueError:
-        return None
-
-
-def _parse_time(value: str) -> tuple[time, timedelta] | None:
-    """A time of day (``HH:MM`` or ``HH:MM:SS``) and the span it names, or ``None`` if malformed.
-
-    The span is a minute without seconds and a second with them: To includes it whole.
-    """
-    match = _TIME_OF_DAY.fullmatch(value)
-    if match is None:
-        return None
-    try:
-        at = time.fromisoformat(value)
-    except ValueError:
-        return None
-    return at, timedelta(seconds=1) if match.group(1) else timedelta(minutes=1)
-
-
-def _split_bound(day_text: str, time_text: str) -> tuple[str, str]:
-    """The day and time fields of a bound given as ``date_from=YYYY-MM-DDTHH:MM:SS``."""
-    if "T" in day_text:
-        day_text, _, embedded = day_text.partition("T")
-        return day_text, embedded
-    return day_text, time_text
 
 
 #: The audit log filter parameters, in the order the form and its links list them.
@@ -1341,8 +1297,10 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
     the viewer's timezone, given as ``date_from`` plus ``time_from`` or as one
     ``date_from=YYYY-MM-DDTHH:MM:SS``. A day alone runs from 00:00:00 (From)
     to the end of the day (To); a time is exact, and To includes its whole
-    second. Without ``date_from`` in the query the last 30 days are shown; an
-    empty ``date_from`` (the field cleared) means no lower bound.
+    second. Without ``date_from`` in the query the last ``AUDIT_LOG_DEFAULT_DAYS``
+    days are shown (the From date is prefilled); an empty ``date_from`` (the
+    field cleared) means no lower bound. The count stops past
+    ``AUDIT_LOG_COUNT_CAP`` rows and then reads ``1000+``.
 
     ``login`` and ``project`` are the readable login and key, so links stay
     shareable. A login no user has any more finds the rows that name it; a
@@ -1353,6 +1311,7 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
 
     zone = _viewer_zone(user)
     labels = audit_category_labels()
+    default_range = date_from is None and not time_from.strip()
     if date_from is None:
         # A From time needs its own date; it never applies to the default day.
         date_from = (
@@ -1360,8 +1319,8 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
             if time_from.strip()
             else (datetime.now(zone).date() - timedelta(days=AUDIT_LOG_DEFAULT_DAYS)).isoformat()
         )
-    from_day, from_time = _split_bound(date_from.strip(), time_from.strip())
-    to_day, to_time = _split_bound(date_to.strip(), time_to.strip())
+    from_day, from_time = split_bound(date_from.strip(), time_from.strip())
+    to_day, to_time = split_bound(date_to.strip(), time_to.strip())
     filters = {
         "category": category.strip(),
         "event_type": event_type.strip(),
@@ -1443,39 +1402,15 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
             "clear_url": "/admin/audit-log/?" + _audit_query(filters, paging, without="event_type"),
         }
 
-    after = before = None
-    from_at = _parse_time(filters["time_from"]) if filters["time_from"] else None
-    to_at = _parse_time(filters["time_to"]) if filters["time_to"] else None
-    if filters["time_from"] and from_at is None:
-        errors.append(_("The from time is not a valid time."))
-    if filters["time_to"] and to_at is None:
-        errors.append(_("The to time is not a valid time."))
-    if filters["date_from"]:
-        day = _parse_day(filters["date_from"])
-        if day is None:
-            errors.append(_("The from date is not a valid date."))
-        else:
-            after = datetime.combine(day, from_at[0] if from_at else time.min, tzinfo=zone)
-    elif filters["time_from"]:
-        errors.append(_("Enter a from date for the from time."))
-    if filters["date_to"]:
-        day = _parse_day(filters["date_to"])
-        if day is None:
-            errors.append(_("The to date is not a valid date."))
-        elif to_at is None:
-            before = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone)
-        else:
-            # Exclusive end after the whole To second (or minute, without seconds).
-            before = datetime.combine(day, to_at[0], tzinfo=zone) + to_at[1]
-    elif filters["time_to"]:
-        errors.append(_("Enter a to date for the to time."))
+    after, before = audit_range(filters, zone, errors)
     if len(filters["ip"]) > 45:
         errors.append(_("The IP address is too long."))
 
     rows: list[dict[str, Any]] = []
     total = 0
+    total_label = ""
     if not errors and not field_errors:
-        items, total = await _audit_svc.list_events(
+        page = await _audit_svc.list_events(
             db,
             event_type=filters["event_type"] or None,
             event_types=event_types,
@@ -1490,33 +1425,12 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
             offset=paging.offset,
             limit=paging.limit,
         )
+        items, total = page.items, page.total
+        if page.total_is_lower_bound:
+            # One row past the count, so the pagination offers the next page; the label says "N+".
+            total, total_label = page.total + 1, f"{page.total}+"
         logins, keys = await _audit_svc.names_for(db, items)
-        for item in items:
-            event = AuditEvent(item.event_type) if is_audit_event(item.event_type) else None
-            rows.append(
-                {
-                    "created_at": item.created_at,
-                    "event_type": item.event_type,
-                    "category": labels[EVENT_CATEGORIES[event]] if event is not None else "",
-                    "user_id": item.user_id,
-                    "user_login": logins.get(item.user_id) if item.user_id is not None else None,
-                    "project_id": item.project_id,
-                    "project_key": keys.get(item.project_id) if item.project_id is not None else None,
-                    "resource_type": item.resource_type,
-                    "resource_id": item.resource_id,
-                    "permission": item.permission,
-                    "ip_address": item.ip_address,
-                    "user_agent": item.user_agent,
-                    "request_id": item.request_id,
-                    "from_agent": (item.details or {}).get("source") == "mcp",
-                    "from_api": item.event_type in (AuditEvent.API_REQUEST, AuditEvent.API_KEY_USED),
-                    "api_route": _api_route_label(item.details or {})
-                    if item.event_type == AuditEvent.API_REQUEST
-                    else None,
-                    # Rendered escaped in a <pre>, never as Markdown or HTML.
-                    "details_json": json.dumps(item.details or {}, indent=2, ensure_ascii=False, sort_keys=True),
-                }
-            )
+        rows = [audit_row(item, logins, keys, labels) for item in items]
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -1537,6 +1451,8 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
             "unmatched_login": unmatched_login,
             "rows": rows,
             "total": total,
+            "total_label": total_label or None,
+            "default_days": AUDIT_LOG_DEFAULT_DAYS if default_range else None,
             "paging": paging,
             "zone": zone.key,
             "page_query": urlencode({k: filters[k] for k in _AUDIT_FILTER_KEYS if filters[k] or k == "date_from"}),

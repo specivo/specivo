@@ -28,9 +28,12 @@ partition covers (for example on a fresh install, before the first run).
   others.
 - :func:`prune_partitions` detaches and drops monthly partitions that ended
   before the retention cutoff and deletes older rows from the default
-  partition.
+  partition, each statement in a transaction of its own (autocommit). A
+  table without a default partition is detached ``CONCURRENTLY``; the audit
+  table has one, so its partitions are detached the plain way, with a short
+  lock wait (:data:`DETACH_LOCK_TIMEOUT`).
 
-Both wait at most ``lock_timeout`` for a lock on the parent table and give up
+Both wait a bounded time for a lock on the parent table and give up
 otherwise; the daily task tries again the next day.
 """
 
@@ -41,11 +44,12 @@ import re
 from datetime import date
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.core import partitioning
-from specivo.core.partitioning import LOCK_TIMEOUT, MonthTable, SiblingGroup
+from specivo.core.partitioning import MonthTable, SiblingGroup
 from specivo.search import vectors
 
 logger = logging.getLogger(__name__)
@@ -53,6 +57,11 @@ logger = logging.getLogger(__name__)
 PARENT_TABLE = "security_audit_logs"
 DEFAULT_PARTITION = "security_audit_logs_default"
 _MONTHLY_PARTITION = re.compile(r"^security_audit_logs_(\d{4})_(\d{2})$")
+#: Longest the retention waits for a lock: a plain detach queues audit writes behind it while it waits.
+DETACH_LOCK_TIMEOUT = "1s"
+#: Longest a concurrent detach (or its FINALIZE) waits. Its wait holds nobody up, but it waits for every
+#: transaction older than its first step, anywhere in the database, so a short limit would rarely be met.
+CONCURRENT_DETACH_LOCK_TIMEOUT = "5min"
 
 
 def _add_months(day: date, months: int) -> date:
@@ -120,7 +129,7 @@ async def ensure_partitions(
 
 
 async def prune_partitions(
-    session: AsyncSession,
+    engine: AsyncEngine,
     months: int,
     *,
     today: date | None = None,
@@ -131,51 +140,130 @@ async def prune_partitions(
     with 12, everything before the same month a year ago goes. A monthly
     partition goes when its upper bound is at or before the cutoff; rows
     older than the cutoff in the default partition are deleted. ``0`` keeps
-    everything. Returns the names of the partitions dropped. The caller commits.
+    everything. Returns the names of the partitions dropped.
+
+    Runs on a connection of its own in autocommit, so every statement is a
+    transaction of its own and no lock outlives it. A partition is detached
+    as :func:`_detach` says, then dropped (which locks the detached table
+    only). Each lock wait is bounded (:data:`DETACH_LOCK_TIMEOUT`, or
+    :data:`CONCURRENT_DETACH_LOCK_TIMEOUT` for a concurrent detach); a
+    partition that stays busy is tried again by the next daily run.
     """
     if months <= 0:
         return []
     cutoff = _add_months(today or date.today(), -months)
-    names = (
-        await session.scalars(
-            text(
-                "SELECT child.relname FROM pg_inherits "
-                "JOIN pg_class child ON child.oid = pg_inherits.inhrelid "
-                "JOIN pg_class parent ON parent.oid = pg_inherits.inhparent "
-                "WHERE parent.relname = :parent ORDER BY child.relname"
-            ),
+    dropped: list[str] = []
+    async with engine.connect() as connection:
+        conn = await connection.execution_options(isolation_level="AUTOCOMMIT")
+        await _set_lock_timeout(conn, DETACH_LOCK_TIMEOUT)
+        try:
+            concurrently = not await _has_default_partition(conn)
+            for name in await _expired_partitions(conn, cutoff):
+                if await _detach_and_drop(conn, name, concurrently=concurrently):
+                    dropped.append(name)
+                    logger.info("Dropped audit partition %s (retention %d months)", name, months)
+            await _prune_default(conn, cutoff)
+        finally:
+            await conn.execute(text("RESET lock_timeout"))
+    return dropped
+
+
+async def _expired_partitions(conn: AsyncConnection, cutoff: date) -> list[str]:
+    """The monthly partitions (attached or pending detach) that end at or before *cutoff*, pending ones first.
+
+    PostgreSQL detaches one partition of a table concurrently at a time, so a
+    detach a past run left pending is finished before the next one starts.
+    """
+    rows = await conn.execute(
+        text(
+            "SELECT child.relname, i.inhdetachpending FROM pg_inherits i "
+            "JOIN pg_class child ON child.oid = i.inhrelid "
+            "WHERE i.inhparent = to_regclass(:parent) ORDER BY i.inhdetachpending DESC, child.relname"
+        ),
+        {"parent": PARENT_TABLE},
+    )
+    expired: list[str] = []
+    for name, _pending in rows:
+        match = _MONTHLY_PARTITION.match(name)
+        if match is not None and _add_months(date(int(match[1]), int(match[2]), 1), 1) <= cutoff:
+            expired.append(str(name))
+    return expired
+
+
+async def _has_default_partition(conn: AsyncConnection) -> bool:
+    """Whether the audit table has a default partition, which a concurrent detach refuses."""
+    return bool(
+        await conn.scalar(
+            text("SELECT partdefid <> 0 FROM pg_partitioned_table WHERE partrelid = to_regclass(:parent)"),
             {"parent": PARENT_TABLE},
         )
-    ).all()
-    dropped: list[str] = []
-    for name in names:
-        match = _MONTHLY_PARTITION.match(name)
-        if match is None:
-            continue
-        upper = _add_months(date(int(match[1]), int(match[2]), 1), 1)
-        if upper > cutoff:
-            continue
-        try:
-            async with session.begin_nested():
-                await session.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
-                await session.execute(text(f"ALTER TABLE {PARENT_TABLE} DETACH PARTITION {name}"))
-                await session.execute(text(f"DROP TABLE {name}"))
-        except Exception as exc:  # retried by the next daily run  # noqa: BLE001
-            logger.warning("Could not drop audit partition %s, will retry tomorrow: %s", name, exc)
-            continue
-        dropped.append(name)
-        logger.info("Dropped audit partition %s (retention %d months)", name, months)
+    )
+
+
+async def _is_pending_detach(conn: AsyncConnection, name: str) -> bool:
+    return bool(
+        await conn.scalar(
+            text("SELECT inhdetachpending FROM pg_inherits WHERE inhrelid = to_regclass(:name)"), {"name": name}
+        )
+    )
+
+
+async def _detach(conn: AsyncConnection, name: str, *, concurrently: bool) -> None:
+    """Detach the partition *name* (*conn* is in autocommit).
+
+    - Pending detach (an earlier concurrent detach was interrupted after its
+      first transaction): ``... FINALIZE`` completes it.
+    - No default partition (*concurrently*): ``DETACH PARTITION ...
+      CONCURRENTLY`` takes ``SHARE UPDATE EXCLUSIVE`` on the parent, so audit
+      writes and reads go on while it waits; its second step waits for every
+      transaction older than its first, up to
+      :data:`CONCURRENT_DETACH_LOCK_TIMEOUT`. Interrupted, it leaves the
+      partition pending detach for the next run.
+    - With a default partition, which a concurrent detach refuses (the audit
+      table has one, to catch rows no month covers): a plain detach, whose
+      ``ACCESS EXCLUSIVE`` lock on the parent makes audit writes queue behind
+      it while it waits. The wait is bounded by :data:`DETACH_LOCK_TIMEOUT`
+      and the lock is held for that one statement only.
+    """
+    pending = await _is_pending_detach(conn, name)
+    if not (pending or concurrently):
+        await conn.execute(text(f"ALTER TABLE {PARENT_TABLE} DETACH PARTITION {name}"))
+        return
+    if pending:
+        logger.info("Finishing the interrupted detach of audit partition %s", name)
+    mode = "FINALIZE" if pending else "CONCURRENTLY"
+    await _set_lock_timeout(conn, CONCURRENT_DETACH_LOCK_TIMEOUT)
     try:
-        async with session.begin_nested():
-            await session.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
-            result = await session.execute(
-                text(f"DELETE FROM {DEFAULT_PARTITION} WHERE created_at < :cutoff"),  # constant name  # noqa: S608
-                {"cutoff": cutoff},
-            )
-    except Exception as exc:  # retried by the next daily run  # noqa: BLE001
+        await conn.execute(text(f"ALTER TABLE {PARENT_TABLE} DETACH PARTITION {name} {mode}"))
+    finally:
+        await _set_lock_timeout(conn, DETACH_LOCK_TIMEOUT)
+
+
+async def _set_lock_timeout(conn: AsyncConnection, value: str) -> None:
+    await conn.execute(text("SELECT set_config('lock_timeout', :value, false)"), {"value": value})
+
+
+async def _detach_and_drop(conn: AsyncConnection, name: str, *, concurrently: bool) -> bool:
+    """Detach and drop the partition *name*; False when it stayed busy (logged, retried by the next run)."""
+    try:
+        await _detach(conn, name, concurrently=concurrently)
+        await conn.execute(text(f"DROP TABLE {name}"))
+    except DBAPIError as exc:
+        logger.warning("Could not drop audit partition %s, will retry tomorrow: %s", name, exc)
+        return False
+    return True
+
+
+async def _prune_default(conn: AsyncConnection, cutoff: date) -> None:
+    """Delete the rows older than *cutoff* from the default partition (*conn* is in autocommit)."""
+    try:
+        result = await conn.execute(
+            text(f"DELETE FROM {DEFAULT_PARTITION} WHERE created_at < :cutoff"),  # constant name  # noqa: S608
+            {"cutoff": cutoff},
+        )
+    except DBAPIError as exc:
         logger.warning("Could not prune the default audit partition, will retry tomorrow: %s", exc)
-    else:
-        deleted = getattr(result, "rowcount", 0) or 0
-        if deleted:
-            logger.info("Deleted %d audit rows older than %s from the default partition", deleted, cutoff)
-    return dropped
+        return
+    deleted = getattr(result, "rowcount", 0) or 0
+    if deleted:
+        logger.info("Deleted %d audit rows older than %s from the default partition", deleted, cutoff)

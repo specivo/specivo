@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from specivo.core.constants import AUDIT_LOG_COUNT_CAP, AUDIT_LOG_DEFAULT_DAYS
 from specivo.schemas.common import PaginatedResponse
 
 
@@ -37,4 +38,21 @@ class AuditLogOut(BaseModel):
 
 
 class AuditLogListResponse(PaginatedResponse[AuditLogOut]):
-    """Paginated audit log response."""
+    """Paginated audit log response, with the time range it read."""
+
+    total_is_lower_bound: bool = Field(
+        default=False,
+        description=(
+            f"True when counting stopped: more rows match than total_count says. The count stops at "
+            f"{AUDIT_LOG_COUNT_CAP} matches (shown as {AUDIT_LOG_COUNT_CAP}+), or at the end of the "
+            "requested page when that lies further."
+        ),
+    )
+    after: datetime | None = Field(
+        default=None,
+        description=(
+            f"Start of the range read (inclusive). Without an after parameter it is {AUDIT_LOG_DEFAULT_DAYS} days "
+            "before the end of the range (before, or now)."
+        ),
+    )
+    before: datetime | None = Field(default=None, description="End of the range read (exclusive); none: up to now.")
