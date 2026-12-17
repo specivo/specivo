@@ -108,6 +108,7 @@ async def test_usage_stays_unassigned_when_the_person_cannot_see_the_session_iss
     )
     entry = (await db_session.scalars(entry_query)).one()
     assert (entry.project_id, entry.issue_id) == (None, None)
+    await db_session.refresh(session)
     assert session.issue_id == world.seed_id
     assert await refusals(db_session, agent) == []
 

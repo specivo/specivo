@@ -143,6 +143,7 @@ export function liveBoard() {
         _stale: false,        // the reader moved a card: the next refresh must happen, whatever else
         _offs: [],
         _highlightTimer: null,
+        _touchPointer: false,
 
         init() {
             var el = this.$el;
@@ -186,14 +187,16 @@ export function liveBoard() {
         watchMoves(el) {
             var self = this;
             var onDrag = function (e) {
-                self._dragging = !!(e.detail && e.detail.active);
+                var details = e.detail || {};
+                if (details.pointerType) self._touchPointer = details.pointerType === 'touch';
+                self._dragging = !!details.active;
                 if (self._dragging) {
                     self.hold();
                     return;
                 }
-                // A touch drag leaves no pointer over the board: release unless the reader is still in it.
+                // Browsers can keep :hover after a touch gesture ends.
                 var content = self.content();
-                var inside = content && (content.matches(':hover') || content.contains(document.activeElement));
+                var inside = content && (content.contains(document.activeElement) || self.pointerOver(content));
                 if (!inside) self.becameIdle();
                 else if (self.pendingCount > 0 || self._quiet || self._stale) self.schedule();
             };
@@ -310,7 +313,12 @@ export function liveBoard() {
 
         // -- holding the board while the user is in it ------------------------
 
+        pointerOver(content) {
+            return !this._touchPointer && content.matches(':hover');
+        },
+
         hold(event) {
+            if (event && event.pointerType) this._touchPointer = event.pointerType === 'touch';
             // A tap leaves no pointer behind (touch devices may never send a leave).
             if (event && event.pointerType === 'touch') return;
             this._held = true;
@@ -328,7 +336,7 @@ export function liveBoard() {
         releaseOnBlur(event) {
             var content = this.content();
             if (event && event.relatedTarget && content && content.contains(event.relatedTarget)) return;
-            if (content && content.matches(':hover')) return;
+            if (content && this.pointerOver(content)) return;
             this.becameIdle();
         },
 

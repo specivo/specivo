@@ -238,7 +238,7 @@ function startDrag(p, x, y) {
     drag = {
         item: p.item, card: p.card, board: board, ghost: ghost,
         dx: x - rect.left, dy: y - rect.top, allowed: allowed, from: laneOf(p.item), over: null,
-        pointerId: p.pointerId,
+        pointerId: p.pointerId, pointerType: p.type,
     };
     markLanes(board, allowed, drag.from);
     announce(board, fill(i18n(board).picked, {key: p.card.getAttribute('data-issue-key')}));
@@ -284,7 +284,7 @@ function endDrag(commit) {
     clearLanes(d.board);
     // The click that ends a drag must not open the card (cleared by that click or the next press).
     suppressClick = true;
-    emit(d.board, 'sp-board-drag', {active: false});
+    emit(d.board, 'sp-board-drag', {active: false, pointerType: d.pointerType});
     if (commit && d.over) {
         moveCard(d.board, d.item, d.over);
     } else {
@@ -297,7 +297,7 @@ function cancelPress() {
     var p = press;
     press = null;
     clearTimeout(p.timer);
-    emit(p.board, 'sp-board-drag', {active: false});
+    emit(p.board, 'sp-board-drag', {active: false, pointerType: p.type});
 }
 
 function cancelGesture() {
@@ -322,7 +322,7 @@ function onPointerDown(e) {
     if (openMenu) dismissMenu(false);
     press = {item: card.closest('.kanban-item'), card: card, board: board, x: e.clientX, y: e.clientY,
         pointerId: e.pointerId, type: e.pointerType, timer: null};
-    emit(board, 'sp-board-drag', {active: true});
+    emit(board, 'sp-board-drag', {active: true, pointerType: e.pointerType});
     if (e.pointerType === 'touch') {
         var p = press;
         p.timer = setTimeout(function () {

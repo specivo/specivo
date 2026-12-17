@@ -286,3 +286,55 @@ def test_a_press_and_hold_moves_a_card_on_a_phone(
         assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 0
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("keep_focus", [False, True])
+def test_a_touch_swipe_releases_the_live_board_despite_sticky_hover(
+    browser: Browser,
+    e2e_server: str,
+    _user_auth: tuple[str, list[dict]],
+    api_client: httpx.Client,
+    dnd_project: dict,
+    keep_focus: bool,
+) -> None:
+    key = dnd_project["key"]
+    issue = create_issue(api_client, key, "Swipe over this card")
+    doing_id = _status_id("In Progress")
+    context = browser.new_context(
+        base_url=e2e_server, viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
+    )
+    context.add_cookies(_user_auth[1])
+    page = context.new_page()
+    try:
+        page.goto(f"/projects/{key}/issues/?view=board")
+        _online(page)
+        card = _card(page, issue)
+        expect(card).to_have_class(re.compile(r"\bkanban-card-movable\b"))
+        if keep_focus:
+            card.focus()
+        # Keep :hover in place while sending touch pointer events, as on mobile browsers with sticky hover.
+        x, y = _point(card)
+        page.mouse.move(x, y)
+        assert page.locator(".sp-live-board-content").evaluate("el => el.matches(':hover')")
+        card.evaluate(
+            """(el, [x, y]) => {
+                const pointer = {bubbles: true, pointerId: 7, pointerType: 'touch', isPrimary: true, button: 0};
+                el.dispatchEvent(new PointerEvent('pointerdown', {...pointer, clientX: x, clientY: y}));
+                el.dispatchEvent(new PointerEvent('pointermove', {...pointer, clientX: x + 24, clientY: y}));
+                el.dispatchEvent(new PointerEvent('pointerup', {...pointer, clientX: x + 24, clientY: y}));
+            }""",
+            [x, y],
+        )
+        expect(page.locator(".sp-dnd-ghost")).to_have_count(0)
+        response = api_client.patch(
+            f"/api/v1/issues/{issue['key']}/", json={"status_id": doing_id, "lock_version": issue["lock_version"]}
+        )
+        assert response.status_code == 200, response.text
+        if keep_focus:
+            expect(page.locator(".sp-live-pill")).to_be_visible(timeout=5000)
+            card.evaluate("el => el.blur()")
+        expect(_lane(page, doing_id).locator(f".kanban-card[data-issue-id='{issue['id']}']")).to_be_visible(
+            timeout=5000
+        )
+    finally:
+        context.close()
