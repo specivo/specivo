@@ -180,7 +180,11 @@ def test_a_pending_live_refresh_waits_for_the_pointer_gesture(
     assert fragment_url is not None
     fragment_path = urlsplit(fragment_url).path
     delayed: list[Route] = []
-    page.route(lambda url: urlsplit(url).path == fragment_path, delayed.append, times=1)
+
+    def delay_fragment(route: Route) -> None:
+        delayed.append(route)
+
+    page.route(lambda url: urlsplit(url).path == fragment_path, delay_fragment, times=1)
     with page.expect_request(lambda request: urlsplit(request.url).path == fragment_path):
         pill.click()
     expect(pill).to_be_hidden()
