@@ -75,6 +75,25 @@ docker compose up -d
 
 Sign in and confirm your issues, wiki pages, and attachments are all present.
 
+### 3. After a data-only restore, rebuild the AI usage summary {#ai-usage-summary-after-restore}
+
+A full dump, as above, restores the AI usage summary together with the entries, and nothing more
+is needed. If you loaded **data only** into an existing schema instead (`pg_dump --data-only`,
+`pg_restore --data-only`, or a copy of selected tables), rebuild the summary once the stack is up:
+
+```bash
+make ai-usage-rollup ARGS='--rebuild'
+```
+
+The budget check and the AI spend reports read a daily summary of the usage
+(`ai_usage_daily` and its pending changes, `ai_usage_daily_delta`), which triggers on the usage
+entries keep in step as entries are written. A data-only load writes the entries without those
+triggers (`--disable-triggers`) or loads the summary tables from another moment than the
+entries, so the summary would no longer match them, and budgets and reports would show the wrong
+amounts. The rebuild recomputes the summary from the entries in one transaction; usage writes wait
+until it finishes. Run `make ai-usage-rollup` without arguments to check the summary without
+changing it.
+
 !!! warning "Restore onto a matching version"
     Restore a dump into the **same Specivo version** it came from (the same `SPECIVO_VERSION`). The
     database schema must match the running image. If you need to move data to a newer version,

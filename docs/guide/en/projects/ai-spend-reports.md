@@ -312,15 +312,18 @@ none) and `payer`, `billing_account`, `route` and `scope`. Rows with measured ti
 
 ## Large instances
 
-The budget check and most reports read a **daily summary** of the usage, which Specivo keeps up to
-date in the same step as each usage record is written, changed, excluded or deleted. They open
-quickly whatever the number of entries, and their numbers are exactly those of the entries. A few
-reads still go through every entry of the period:
+The budget check and most reports read a **daily summary** of the usage. Each time a usage record
+is written, changed, excluded or deleted, Specivo notes the change next to the summary in the same
+step, and a background job folds those notes into the summary about once a minute. Reports read
+the summary and the notes not yet folded together, so their numbers are exactly those of the
+entries the moment a change is saved, whether or not the job has run; the job only keeps the notes
+short. Reports open quickly whatever the number of entries. A few reads still go through every
+entry of the period:
 
 - grouping or filtering by **issue**, **branch**, **release** or **sprint**;
 - the [agent hours and wall clock](#agent-hours-and-wall-clock);
-- a project report for someone who may see only part of the project's usage (their own entries,
-  or not every issue).
+- a report for someone who may see only part of the usage (their own entries, not every issue, an
+  agent working for a person, or an API key limited to some projects).
 
 On an instance with millions of entries these take longer over a long period. Administrators can
 check the summary against the entries with `make ai-usage-rollup` (see

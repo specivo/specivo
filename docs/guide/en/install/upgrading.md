@@ -383,28 +383,48 @@ Also in this release:
 The hourly budget check and the AI spend reports no longer add up every usage entry of the period.
 Migration `0149` adds `ai_usage_daily`, the counted (not excluded) usage summed per day and per
 person, project, tool, provider, model, cost type, plan, payer, billing account, route, run kind,
-profile and currency. Triggers on `ai_usage_entries` keep it exactly in step in the same
-transaction as every write: usage sent by the reporter, the REST API, MCP and imports, edits,
-excluding and including, moving to another person or project, deleting, cost recomputation, and the
-deletion of a project, plan or billing account. Reports grouped or filtered by issue, branch,
-release or sprint, the agent hours and wall clock, and project reports of people who see only part
-of the usage still read the entries (see
+profile and currency. Triggers on `ai_usage_entries` record every write as a change in a second
+table, `ai_usage_daily_delta`, in the same transaction: usage sent by the reporter, the REST API,
+MCP and imports, edits, excluding and including, moving to another person or project, deleting,
+cost recomputation, and the deletion of a project, plan or billing account. Writers only add rows
+there, so concurrent ingests and a running cost recomputation never wait for each other.
+
+A new Celery beat job, `compact-ai-usage-rollup`, folds those changes into `ai_usage_daily` every
+minute. Reports and the budget check read the summary and the changes not yet folded together, so
+they are exact as soon as a write commits; the job only keeps the change table short. If
+`celery-beat` is stopped for a long time, reports stay correct but slow down as the change table
+grows; `make ai-usage-rollup ARGS='--compact'` folds it by hand. Reports grouped or filtered by
+issue, branch, release or sprint, the agent hours and wall clock, and reports of people who see
+only part of the usage still read the entries (see
 [Large instances](../projects/ai-spend-reports.md#large-instances)).
 
-The migration fills the summary from the existing entries in one pass, and blocks writes to the AI
-usage entries while it runs (reads go on). All pending migrations run in one transaction, so
-requests that write AI usage wait until the whole upgrade commits. On a test instance with 3
-million entries the fill took about 11 seconds (13 seconds for the whole migration); plan for about
-a minute per 10 million entries, more on slow disks. You don't need to run anything: the migration
-runs when the `api` container starts.
+The migration also adds a check that each usage entry's `long_context` holds whole token counts,
+which is all Specivo has ever written there. If the migration stops on
+`ck_ai_usage_entries_long_context_counts`, an entry was changed by hand; fix or clear its
+`long_context` and run the upgrade again.
 
-To check the summary against the entries at any time (for example after restoring a backup made
-with a data-only dump), and to rebuild it if they differ:
+The migration fills the summary from the existing entries in one pass, and blocks writes to the AI
+usage entries while it runs (reads go on). Before it starts, it waits for transactions that are
+writing AI usage entries to finish, so a long open transaction (a cost recomputation of a large
+range, a long import) delays the upgrade until it ends. All pending migrations run in one
+transaction, so requests that write AI usage wait until the whole upgrade commits. On a test
+instance with 3 million entries the whole migration (the fill and the new check) took about 20
+seconds; plan for about a minute per 10 million entries, more on slow disks. You don't need to
+run anything: the migration runs when the `api` container starts, and the beat job starts with
+`celery-beat`.
+
+To check the summary against the entries at any time, and to rebuild it if they differ (always
+after restoring a **data-only** dump; see
+[Backup & restore](backup-restore.md#ai-usage-summary-after-restore)):
 
 ```bash
 make ai-usage-rollup                    # check; lists a few keys that differ
+make ai-usage-rollup ARGS='--compact'   # fold the pending changes now (what the beat job does)
 make ai-usage-rollup ARGS='--rebuild'   # rebuild from the entries (blocks usage writes meanwhile)
 ```
+
+The rebuild waits up to 30 seconds for transactions that are writing usage to finish; if they are
+still open it stops without changing anything and says so (exit status 2). Run it again later.
 
 ## Upgrading to 0.18.0
 
