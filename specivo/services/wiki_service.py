@@ -7,11 +7,12 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError, PermissionDeniedError, ValidationError
@@ -36,6 +37,35 @@ class WikiTrashPurge:
 
     page_ids: list[int]
     files: list[Path]
+
+
+class WikiPageSummary(NamedTuple):
+    """The columns of a wiki page that page lists and trees show: no ORM object, no content.
+
+    A wiki can hold tens of thousands of pages and every page view draws its
+    tree, so the list is read as plain rows (``WikiService.list_pages``).
+    """
+
+    id: int
+    title: str
+    slug: str
+    parent_id: int | None
+    protected: bool
+    lock_version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+_SUMMARY_COLUMNS = (
+    WikiPage.id,
+    WikiPage.title,
+    WikiPage.slug,
+    WikiPage.parent_id,
+    WikiPage.protected,
+    WikiPage.lock_version,
+    WikiPage.created_at,
+    WikiPage.updated_at,
+)
 
 
 #: The unique indexes two versions written to one page at the same time can collide on.
@@ -572,26 +602,40 @@ class WikiService:
         logger.info("Purged %d wiki pages and %d attachments from the trash", len(expired_ids), len(files))
         return WikiTrashPurge(page_ids=expired_ids, files=files)
 
-    async def list_pages(self, session: AsyncSession, project_id: int) -> list[WikiPage]:
-        """List all pages for a project."""
-        wiki = await self._get_wiki(session, project_id)
-        if wiki is None:
-            return []
+    async def list_pages(self, session: AsyncSession, project_id: int) -> list[WikiPageSummary]:
+        """The live pages of a project's wiki, by title, as summaries (trees, pickers, page lists).
 
+        Pages in the trash are left out. Reads only the summary columns, as
+        rows: no ORM object per page and no content.
+        """
         stmt = (
-            select(WikiPage).where(WikiPage.wiki_id == wiki.id, WikiPage.deleted_at.is_(None)).order_by(WikiPage.title)
+            select(*_SUMMARY_COLUMNS)
+            .join(Wiki, Wiki.id == WikiPage.wiki_id)
+            .where(Wiki.project_id == project_id, WikiPage.deleted_at.is_(None))
+            .order_by(WikiPage.title, WikiPage.id)
         )
         result = await session.execute(stmt)
-        return list(result.scalars().all())
+        return [WikiPageSummary(*row) for row in result]
 
-    async def get_page_history(self, session: AsyncSession, page_id: int) -> list[WikiContent]:
-        """Get all content versions for a page, newest first."""
+    async def get_page_history(
+        self, session: AsyncSession, page_id: int, *, with_text: bool = False
+    ) -> list[WikiContent]:
+        """All content versions of a page, newest first, with their authors.
+
+        The text of each version is not read unless *with_text*: a history list
+        shows the version, author, date and comment, and a long page with a
+        thousand versions would otherwise load all of its text. Reading
+        ``text`` of a version loaded without it raises; load one version with
+        :meth:`get_page_version` instead.
+        """
         stmt = (
             select(WikiContent)
             .where(WikiContent.page_id == page_id)
             .options(selectinload(WikiContent.author))
             .order_by(WikiContent.version.desc())
         )
+        if not with_text:
+            stmt = stmt.options(defer(WikiContent.text, raiseload=True))
         result = await session.execute(stmt)
         return list(result.scalars().all())
 
@@ -659,9 +703,9 @@ class WikiService:
         return page
 
     @staticmethod
-    def build_page_tree(pages: list[WikiPage]) -> dict[int | None, list[WikiPage]]:
+    def build_page_tree(pages: list[WikiPageSummary]) -> dict[int | None, list[WikiPageSummary]]:
         """Group pages by parent_id for tree rendering."""
-        tree: dict[int | None, list[WikiPage]] = {}
+        tree: dict[int | None, list[WikiPageSummary]] = {}
         for p in pages:
             tree.setdefault(p.parent_id, []).append(p)
         return tree

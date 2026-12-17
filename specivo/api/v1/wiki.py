@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
@@ -30,7 +30,7 @@ from specivo.services import agent_read_guard, agent_write_guard
 from specivo.services.entity_link_service import EntityLinkService
 from specivo.services.permission_service import Permission, check_module_permission, check_permission, is_module_enabled
 from specivo.services.project_service import ProjectService
-from specivo.services.wiki_service import WikiService
+from specivo.services.wiki_service import WikiPageSummary, WikiService
 
 router = APIRouter(tags=["wiki"])
 _service = WikiService()
@@ -82,7 +82,7 @@ def _page_with_content(page: WikiPage, content: WikiContent) -> WikiPageWithCont
     return page_with_content(page, content, content.author)
 
 
-def _page_out(page: WikiPage) -> WikiPageOut:
+def _page_out(page: WikiPage | WikiPageSummary) -> WikiPageOut:
     return WikiPageOut(
         id=page.id,
         title=page.title,
@@ -401,16 +401,21 @@ async def rename_wiki_page(
 async def get_wiki_page_history(
     project_key: str,
     slug: str,
+    include_text: bool = Query(
+        False,
+        description="Include each version's full text. Off by default: a long page with many versions"
+        " would send all of them; read one version from /versions/{version_num}/ instead.",
+    ),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> WikiVersionsResponse:
-    """Get version history for a wiki page."""
+    """Get version history for a wiki page (without the versions' text unless ``include_text``)."""
     project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
     await _require_view_wiki(current_user, project.id, db)
 
     page, _ = await _service.get_page(db, project.id, slug)
-    versions = await _service.get_page_history(db, page.id)
+    versions = await _service.get_page_history(db, page.id, with_text=include_text)
 
     return WikiVersionsResponse(
         versions=[
@@ -419,7 +424,7 @@ async def get_wiki_page_history(
                 author=IdName(id=v.author_id, name=v.author.display_name),
                 comments=v.comments,
                 created_at=v.created_at,
-                text=v.text,
+                text=v.text if include_text else None,
             )
             for v in versions
         ]

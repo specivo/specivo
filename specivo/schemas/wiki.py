@@ -88,7 +88,8 @@ class WikiContentVersionOut(BaseModel):
     author: IdName
     comments: str | None
     created_at: datetime
-    text: str
+    # Always set for one version; in a history list only when asked for (``include_text``).
+    text: str | None = None
 
 
 class WikiDeletedPageOut(WikiPageOut):
