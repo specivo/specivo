@@ -75,9 +75,13 @@ refused (`422`, field `cursor`). Treat it as opaque. An issue whose sort value c
 page (sorted by `updated_at` and edited meanwhile) can be skipped or returned twice.
 
 `offset` still works up to 1,000 for short lists; a larger offset, or an offset together with a
-cursor, is refused (`422`, field `offset`). `total_count` stops at 1,001: then
-`total_is_lower_bound` is `true` and the list has more than 1,000 issues. Page until `next_cursor`
-is `null` rather than up to `total_count`.
+cursor, is refused (`422`, field `offset`). Counting stops one issue past 1,000 matches, or one
+past the end of the requested page when that lies further (`offset` + `limit`): then `total_count`
+is that number and `total_is_lower_bound` is `true`, meaning more issues match. Page until
+`next_cursor` is `null` rather than up to `total_count`.
+
+The cursor carries the sort values of the page's last issue (its subject, when you sort by
+subject), encoded but not encrypted, and is at most 16,384 characters long.
 
 ## The board
 

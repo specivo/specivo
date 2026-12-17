@@ -447,8 +447,9 @@ build, run `make migrate` again: an invalid index left behind is dropped and bui
 
 Breaking changes in `GET /api/v1/projects/{key}/issues/`:
 
-- `total_count` stops at 1,001. A new field `total_is_lower_bound` is `true` when the list has
-  more than 1,000 issues.
+- Counting stops one issue past 1,000 matches, or one past the end of the requested page when
+  that lies further (`offset` + `limit`). A new field `total_is_lower_bound` is `true` when it
+  stopped: more issues match than `total_count` says.
 - `offset` above 1,000 is refused (`422`, field `offset`). Page with the new `cursor` parameter:
   pass the `next_cursor` of the previous answer, with the same filters and `sort`. The last page
   has `"next_cursor": null`. See [Paging through the REST API](../issues/finding.md#paging-through-the-rest-api).
