@@ -462,6 +462,22 @@ says it was not summed.
 
 Metadata filters (`key=value`) now use the metadata index; what they match is unchanged.
 
+### Sub-task trees are repaired (migration `0152`)
+
+Moving a sub-task to the top level could take the sub-tasks after it, under the same parent, into
+the moved issue's new tree. They kept their parent, but lists of sub-tasks and parents no longer
+showed them in the right place. Migration `0152` checks every tree and rebuilds the ones that are
+wrong from the parent links, keeping the order of sub-tasks; it does not change when an issue was
+last updated. The check takes about a quarter of a second for 200,000 issues; you don't need to run
+anything.
+
+To check the trees later, for example after restoring a backup, run `make issue-trees`; add
+`ARGS='--fix'` to repair what it reports. Issue edits wait while the repair runs. Issues whose
+parent links form a loop are listed and left alone: give one of them another parent and run it
+again.
+
+Adding or moving a sub-task also no longer marks the other issues of its tree as updated.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again
