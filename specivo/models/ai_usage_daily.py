@@ -32,7 +32,21 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import CHAR, BigInteger, Boolean, Column, Date, Identity, Index, Integer, Numeric, String, Table
+from sqlalchemy import (
+    CHAR,
+    BigInteger,
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    Identity,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Table,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
@@ -117,9 +131,12 @@ class AiUsageDaily(Base):
 
 
 #: The signed deltas the triggers append and the compactor folds into ``ai_usage_daily``: the same
-#: columns, no primary key and no index (an append-only log; see the module docstring).
+#: columns plus when each was appended, no primary key and no index (an append-only log; see the module
+#: docstring). Emptied by every compaction, so autovacuum runs after a fixed number of dead rows.
 ai_usage_daily_delta = Table(
     "ai_usage_daily_delta",
     Base.metadata,
     *(Column(c.name, c.type, nullable=c.nullable) for c in AiUsageDaily.__table__.columns if c.name != "id"),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    postgresql_with={"autovacuum_vacuum_scale_factor": "0", "autovacuum_vacuum_threshold": "1000"},
 )

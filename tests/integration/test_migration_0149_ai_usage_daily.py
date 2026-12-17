@@ -33,7 +33,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _LOGIN = "m149-rollup-user"
 
 
-def _alembic(*args: str) -> None:
+def _alembic(*args: str, ok: bool = True) -> str:
     result = subprocess.run(
         [sys.executable, "-m", "alembic", *args],
         cwd=_REPO_ROOT,
@@ -42,7 +42,9 @@ def _alembic(*args: str) -> None:
         text=True,
         check=False,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    output = result.stdout + result.stderr
+    assert (result.returncode == 0) is ok, output
+    return output
 
 
 async def _execute(sql: str, **params: Any) -> list[Any]:
@@ -155,3 +157,28 @@ async def test_upgrade_fills_the_rollup_and_downgrade_removes_it() -> None:
             await _execute("DELETE FROM ai_usage_entries WHERE user_id = :u", u=user_id)
             await _execute("DELETE FROM users WHERE id = :u", u=user_id)
     assert await _rollup(user_id) == {}
+
+
+async def test_upgrade_stops_with_the_ids_of_entries_the_check_would_refuse() -> None:
+    """A long_context written by hand at 0148 (no check yet): the upgrade names the row and changes nothing."""
+    user_id: int | None = None
+    _alembic("downgrade", "0148")
+    try:
+        user_id = await _user_id()
+        await _entry(user_id, "m-bad", "1")
+        await _execute("UPDATE ai_usage_entries SET long_context = '{\"input\": 1.5}' WHERE user_id = :u", u=user_id)
+        (bad_id,) = (await _execute("SELECT id FROM ai_usage_entries WHERE user_id = :u", u=user_id))[0]
+
+        output = _alembic("upgrade", "0149", ok=False)
+        assert f"ids: {bad_id}" in output
+        assert "SET long_context = NULL WHERE id IN" in output
+        assert await _objects() == set()  # the whole upgrade rolled back
+
+        await _execute("UPDATE ai_usage_entries SET long_context = NULL WHERE id = :i", i=bad_id)
+        _alembic("upgrade", "0149")
+        assert (await _rollup(user_id))["m-bad"][0] == 1
+    finally:
+        _alembic("upgrade", "head")
+        if user_id is not None:
+            await _execute("DELETE FROM ai_usage_entries WHERE user_id = :u", u=user_id)
+            await _execute("DELETE FROM users WHERE id = :u", u=user_id)

@@ -33,10 +33,12 @@ rollup from the entries (``python -m specivo.cli.ai_usage_rollup``).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import BigInteger, Column, Table, cast, func, select, text, true, union_all
@@ -50,6 +52,8 @@ from specivo.core.ai_pricing import TOKEN_CLASSES
 from specivo.core.lock_namespaces import LockNamespace
 from specivo.models.ai_usage_daily import ROLLUP_KEYS, AiUsageDaily, ai_usage_daily_delta
 from specivo.models.ai_usage_entry import AiUsageEntry
+
+logger = logging.getLogger(__name__)
 
 _ENTRIES: Table = AiUsageEntry.__table__  # type: ignore[assignment]
 _ROLLUP: Table = AiUsageDaily.__table__  # type: ignore[assignment]
@@ -368,6 +372,46 @@ async def pending_deltas(session: AsyncSession) -> int:
     return int(await session.scalar(select(func.count()).select_from(_DELTA)) or 0)
 
 
+#: A pending delta older than this means the compactor (beat, every minute) has not been running.
+STALE_AFTER = timedelta(minutes=15)
+#: How long the dashboard waits for the delta log (a rebuild holds it locked) before showing nothing.
+STATUS_LOCK_TIMEOUT = "200ms"
+
+
+@dataclass(frozen=True)
+class RollupStatus:
+    """The delta log at a glance: rows waiting for the compactor and when the oldest was appended."""
+
+    pending: int
+    oldest: datetime | None
+
+    def age(self, now: datetime) -> timedelta | None:
+        return None if self.oldest is None else now - self.oldest
+
+    def age_minutes(self, now: datetime) -> int | None:
+        age = self.age(now)
+        return None if age is None else int(age.total_seconds() // 60)
+
+    def stale(self, now: datetime) -> bool:
+        """Whether the oldest pending delta waited longer than :data:`STALE_AFTER` (the compactor is not running)."""
+        age = self.age(now)
+        return age is not None and age > STALE_AFTER
+
+
+async def rollup_status(session: AsyncSession) -> RollupStatus | None:
+    """:class:`RollupStatus` for the admin dashboard; None (logged) when it cannot be read quickly."""
+    try:
+        async with session.begin_nested():
+            await session.execute(
+                text("SELECT set_config('lock_timeout', :value, true)"), {"value": STATUS_LOCK_TIMEOUT}
+            )
+            count, oldest = (await session.execute(select(func.count(), func.min(_DELTA.c.created_at)))).one()
+    except DBAPIError:
+        logger.warning("Could not read the AI usage delta log", exc_info=True)
+        return None
+    return RollupStatus(pending=int(count or 0), oldest=oldest)
+
+
 async def rollup_drift(session: AsyncSession, *, limit: int = 20) -> tuple[int, list[dict[str, Any]]]:
     """Keys where the rollup plus its pending deltas and the entries disagree: their number, and up to *limit*.
 
@@ -424,7 +468,10 @@ async def rebuild_rollup(session: AsyncSession, *, lock_timeout: str = REBUILD_L
 
     Takes the compactor's lock and blocks writes to the entries until the
     transaction ends (``SHARE ROW EXCLUSIVE``; reads of the entries go on),
-    so no write falls between the truncation and the insert. Waits at most
+    so no write falls between the truncation and the insert. ``TRUNCATE``
+    locks the rollup and the delta log exclusively, so every read that uses
+    the rollup (the budget check, most reports) waits until the rebuild
+    commits, too. Waits at most
     *lock_timeout* for each lock (writers in long transactions), then raises
     :class:`RollupBusyError` with nothing changed.
     """

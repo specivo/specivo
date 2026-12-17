@@ -1374,8 +1374,9 @@ class AiSpendReportService:
         reimbursable part is rounded per that group. When the sums come from
         the entries (a condition or dimension the rollup does not hold, or the
         rollup off: :func:`~specivo.services.ai_usage_rollup.rollup_reads`),
-        both are that one list too: one scan of the entries, not two. The
-        source is decided once, here, for both lists. *dim_columns* holds the
+        both are that one list too: one scan of the entries, not two. Which of
+        the two it is, is settled here from the seat rows' keys before either
+        list is read. *dim_columns* holds the
         expression of each of *dims* and *laterals* the joins they need
         (``_dimension_columns``).
         """

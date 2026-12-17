@@ -40,12 +40,16 @@ of whole, non-negative numbers (or nulls), what ingest writes: the triggers
 and the readers cast each value to ``bigint``, and a stray ``1.5`` or ``"7"``
 would otherwise fail every later write of that row.
 
-The upgrade fills the rollup from the existing entries in one grouped pass,
-with writes to ``ai_usage_entries`` blocked (``SHARE ROW EXCLUSIVE``; reads go
-on) so no write falls between the backfill and the triggers. Taking that lock
-waits for transactions that are writing entries to finish. The backfill took
-about 11 seconds for 3 million entries on a test instance; budget about a
-minute per 10 million entries.
+The upgrade takes ``ACCESS EXCLUSIVE`` on ``ai_usage_entries`` first (the
+check needs it; asking for it up front rather than after a weaker lock avoids
+a lock upgrade), so reads and writes of the AI usage entries wait until the
+whole upgrade commits; taking the lock also waits for open transactions that
+use the entries. It then lists the rows the check would refuse and stops with
+their ids and a repair hint if there are any, adds the check, and fills the
+rollup from the existing entries in one grouped pass. Nothing can write an
+entry between the fill and the triggers. On a test instance with 3 million
+entries the backfill took about 11 seconds and the whole migration about 20;
+budget about a minute per 10 million entries.
 
 No index on ``usage_date`` alone is added for the reads that stay on the
 entries (agent time, issue and branch groupings): on PostgreSQL 18 and later
@@ -56,6 +60,8 @@ Downgrade drops the triggers, their functions, the check and both tables.
 """
 
 from __future__ import annotations
+
+import sqlalchemy as sa
 
 from alembic import op
 
@@ -175,6 +181,23 @@ def _backfill() -> str:
     return f"INSERT INTO {_TABLE} ({_KEY_LIST}, {_SUM_LIST}) {select}"
 
 
+def _refuse_bad_long_context() -> None:
+    """Stop with the ids of entries the long-context check would refuse, rather than a bare constraint error."""
+    bad = [
+        row[0]
+        for row in op.get_bind().execute(
+            sa.text(f"SELECT id FROM {_ENTRIES} WHERE NOT ({_LONG_CONTEXT_CHECK}) ORDER BY id LIMIT 20")  # noqa: S608
+        )
+    ]
+    if bad:
+        ids = ", ".join(str(i) for i in bad)
+        hint = f"UPDATE ai_usage_entries SET long_context = NULL WHERE id IN ({ids})"  # noqa: S608 (ids are ints)
+        raise RuntimeError(
+            f"ai_usage_entries rows with a long_context that is not an object of whole token counts "
+            f"(first {len(bad)} ids: {ids}). Fix or clear them, for example with {hint}, then upgrade again."
+        )
+
+
 def upgrade() -> None:
     columns = [f"{k} {t}{'' if n else ' NOT NULL'}" for k, t, n in _KEYS]
     columns += [f"{s} {t}{'' if n else ' NOT NULL'}" for s, t, n, _e in _SUMS]
@@ -182,10 +205,16 @@ def upgrade() -> None:
         f"CREATE TABLE {_TABLE} (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, {', '.join(columns)}) "
         "WITH (fillfactor = 80)"
     )
-    # Append-only log between the triggers and the compactor: no key, no index.
-    op.execute(f"CREATE TABLE {_DELTA} ({', '.join(columns)})")
-    # Writers wait from here to the end of the upgrade; readers do not.
-    op.execute(f"LOCK TABLE {_ENTRIES} IN SHARE ROW EXCLUSIVE MODE")
+    # Append-only log between the triggers and the compactor: no key, no index. Emptied by every
+    # compaction, so vacuum it after a fixed number of dead rows rather than a fraction of its size.
+    op.execute(
+        f"CREATE TABLE {_DELTA} ({', '.join(columns)}, created_at timestamptz NOT NULL DEFAULT now()) "
+        "WITH (autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 1000)"
+    )
+    # The check below needs ACCESS EXCLUSIVE: take it first, not after a weaker lock. Reads and writes
+    # of the entries wait from here to the end of the upgrade.
+    op.execute(f"LOCK TABLE {_ENTRIES} IN ACCESS EXCLUSIVE MODE")
+    _refuse_bad_long_context()
     op.execute(
         f"ALTER TABLE {_ENTRIES} ADD CONSTRAINT ck_ai_usage_entries_long_context_counts CHECK ({_LONG_CONTEXT_CHECK})"
     )
