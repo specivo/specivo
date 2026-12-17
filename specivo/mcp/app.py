@@ -23,6 +23,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from specivo.core.database import get_session_factory
 from specivo.core.exceptions import AppError
+from specivo.core.statement_timeout import (
+    current_class,
+    current_timeout_ms,
+    is_statement_timeout,
+    timeout_seconds_label,
+)
 from specivo.mcp.audit_hold import held_audit
 from specivo.mcp.auth import authenticate_mcp_tool
 from specivo.mcp.call_admission import admitted
@@ -174,5 +180,29 @@ def _to_tool_error(exc: Exception) -> ToolError:
         return exc if one_line(message) == message else ToolError(one_line(message))
     if isinstance(exc, AppError | ValueError):
         return ToolError(one_line(str(exc)))
+    if is_statement_timeout(exc):
+        return _statement_timeout_error()
     logger.exception("MCP tool failed with an unexpected error")
     return ToolError(_INTERNAL_TOOL_ERROR)
+
+
+def _statement_timeout_error() -> ToolError:
+    """The error of a tool call whose database statement ran past the call's statement timeout.
+
+    Logged as a warning with the tool's request class and limit; the agent is
+    told how to narrow the call rather than to retry it unchanged.
+    """
+    timeout_ms = current_timeout_ms()
+    request_class = current_class()
+    logger.warning(
+        "Statement timeout in an MCP tool call (request class %s, limit %s ms)",
+        request_class.value if request_class is not None else "none",
+        timeout_ms if timeout_ms is not None else "server default",
+    )
+    limit = timeout_seconds_label(timeout_ms)
+    took = f"took longer than {limit} seconds" if limit else "took too long"
+    return ToolError(
+        f"The query {took} and was stopped (statement_timeout). Narrow the call: filter by status, assignee, "
+        "tag or release, search one project, ask for a smaller limit and page with offset or cursor, "
+        "or use a more specific search query."
+    )

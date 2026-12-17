@@ -59,6 +59,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AnonymousAccessDeniedError, AppError
 from specivo.core.middleware import ANONYMOUS_READER_STATE_KEY
 from specivo.core.rate_limit import enforce_rate_limit
+from specivo.core.statement_timeout import anonymous_timeout_ms, set_local_sql
 from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.services.agent_session_service import AgentSessionService
@@ -682,10 +683,6 @@ ANONYMOUS_READ_ROUTES: frozenset[str] = frozenset(
 # are metered separately, for everyone (specivo.core.search_limits).
 ANONYMOUS_READ_RATE_LIMIT = (120, 60)
 
-# How long a single statement may run for an anonymous visitor. Every query on
-# the allowlisted routes is an indexed read that finishes far inside this; the
-# limit is here so a crafted search cannot hold a connection open.
-ANONYMOUS_STATEMENT_TIMEOUT_MS = 2000
 
 # How far a visitor without an account may page through search results. The
 # page is short and close to the surface so the result set cannot be walked
@@ -779,7 +776,7 @@ async def anonymous_read_scope(
     savepoint = await db.begin_nested()
     try:
         await db.execute(text("SET LOCAL transaction_read_only = on"))
-        await db.execute(text(f"SET LOCAL statement_timeout = {ANONYMOUS_STATEMENT_TIMEOUT_MS}"))
+        await db.execute(text(set_local_sql(anonymous_timeout_ms())))
         yield
     finally:
         if savepoint.is_active:

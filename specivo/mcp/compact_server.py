@@ -42,6 +42,7 @@ from mcp.types import CallToolResult, Icon, InputRequiredResult, ToolAnnotations
 from mcp.types import Tool as MCPTool
 from pydantic import ValidationError
 
+from specivo.core.statement_timeout import RequestClass, request_class
 from specivo.mcp.tool_help import (
     LEAN,
     ToolDoc,
@@ -264,7 +265,9 @@ class SpecivoMCPServer(MCPServer):
         keeps its message.
         """
         try:
-            return await super().call_tool(name, arguments, context)
+            # The statement timeout of the call: a read for a read-only tool, else a write.
+            with request_class(_tool_request_class(self._tool_manager.get_tool(name))):
+                return await super().call_tool(name, arguments, context)
         except ToolError as exc:
             if isinstance(exc, UnexpectedToolError) or not isinstance(exc.__cause__, ValidationError):
                 raise
@@ -277,3 +280,12 @@ class SpecivoMCPServer(MCPServer):
             # Pydantic's "For further information visit <url>" lines only cost tokens.
             message = "\n".join(line for line in str(exc).splitlines() if "errors.pydantic.dev" not in line)
             raise ToolError(f"{message}\n\n{docs}") from exc.__cause__
+
+
+def _tool_request_class(tool: Any) -> RequestClass:
+    """The request class of a call to *tool*: a read when it declares ``readOnlyHint``, else a write.
+
+    An unknown tool (the SDK answers it with an error) counts as a write, the larger limit.
+    """
+    annotations = getattr(tool, "annotations", None)
+    return RequestClass.READ if getattr(annotations, "read_only_hint", None) else RequestClass.WRITE
