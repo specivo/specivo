@@ -76,7 +76,7 @@ async def build_setup_world(db: AsyncSession, prefix: str) -> Setup:
     w = await build_world(db, prefix)
     for who in ("alex", "for_alex", "for_priya", "for_dana", "loner"):
         await grant(db, w, who, "home", SETUP)
-    version = await VersionService().create(db, w.home, VersionCreate(name="v1"))
+    version = await VersionService().create(db, w.home, VersionCreate(name="v1"), actor=None)
     tags = TagService()
     tag, _ = await tags.add_to_wiki_page(db, w.home, w.page_id, "kept", w.user("alex"))
     await tags.add_to_issue(db, w.home, w.seed_id, "kept", w.user("alex"))

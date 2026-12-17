@@ -226,7 +226,7 @@ class TestModules:
 
 
 class TestVersionsAndCategories:
-    def _locked_version(self) -> list[IRVersion]:
+    def _locked_version(self, sharing: str = "descendants") -> list[IRVersion]:
         return [
             IRVersion(
                 source_ref="10",
@@ -234,20 +234,21 @@ class TestVersionsAndCategories:
                 name="1.0",
                 description="First",
                 status="locked",
-                sharing="descendants",
+                sharing=sharing,
             )
         ]
 
-    async def test_version_fields_carry_across(self, db_session, loaded):
+    @pytest.mark.parametrize("sharing", ["descendants", "system"])
+    async def test_version_fields_carry_across(self, db_session, loaded, sharing):
         """sharing uses the same vocabulary in both systems."""
-        ctx = await loaded(ProjectAdapter(projects=[_project()], versions=self._locked_version()))
+        ctx = await loaded(ProjectAdapter(projects=[_project()], versions=self._locked_version(sharing)))
         await load_project_lookups(ctx)
 
         version_id = await ctx.id_map.get(db_session, EntityType.VERSION, "10")
         version = await db_session.get(Version, version_id)
         assert version.name == "1.0"
         assert version.description == "First"
-        assert version.sharing == "descendants"
+        assert version.sharing == sharing
 
     async def test_a_locked_version_is_created_open(self, db_session, loaded):
         """Specivo refuses to put an issue on a locked version, and the source
