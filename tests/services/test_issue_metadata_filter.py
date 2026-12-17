@@ -21,7 +21,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.models.issue import Issue
 from specivo.models.project import Project
-from specivo.services.issue_metadata_filter import metadata_match
+from specivo.services.issue_metadata_filter import _is_container_text, _scalar_document, metadata_match
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -170,3 +170,15 @@ async def _indexes(db: AsyncSession, condition: ColumnElement[bool]) -> set[str]
 async def test_the_filter_reads_the_gin_index(db_session: AsyncSession, project: Project, wanted: str) -> None:
     assert "ix_issues_metadata_gin" in await _indexes(db_session, metadata_match("k", wanted))
     assert "ix_issues_metadata_gin" not in await _indexes(db_session, _old_match("k", wanted))
+
+
+def test_a_deeply_nested_value_is_not_container_text() -> None:
+    # Deeper than the JSON parser recurses: compared as a string, not an error.
+    assert _is_container_text("[" * 100_000 + "]" * 100_000) is False
+    assert _is_container_text('["a", "b"]') is True
+
+
+def test_a_very_long_number_is_compared_as_a_string_only() -> None:
+    assert _scalar_document("severity", "1" * 100) is not None
+    assert _scalar_document("severity", "1" * 101) is None
+    assert _scalar_document("flag", "true") is not None

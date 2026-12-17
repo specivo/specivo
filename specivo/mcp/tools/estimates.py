@@ -104,7 +104,9 @@ class HoursTotals:
     """The estimates and spent hours summed over a listing; ``spent`` is None when the reader may not see it.
 
     ``summed`` is false when the listing holds more than ``ISSUE_LIST_SUM_CAP``
-    issues: nothing was summed and the hours are zeros.
+    issues: nothing was summed and the hours are zeros. ``spent_visible`` says
+    whether the reader may see spent hours, summed or not, so the listed issues
+    still show their own.
     """
 
     issues: int
@@ -113,6 +115,7 @@ class HoursTotals:
     remaining: Decimal
     spent: Decimal | None
     summed: bool = True
+    spent_visible: bool = False
 
     def line(self) -> str:
         """``Hours (12 issues): estimated 40h, original 36h, remaining 12h, spent 30.5h``."""
@@ -149,11 +152,14 @@ async def listing_totals(session: AsyncSession, user: User, project: Project, is
             ).where(Issue.id.in_(select(ids.c.id)))
         )
     ).one()
+    visible = await can_see_spent(session, user, project.id)
     if count > ISSUE_LIST_SUM_CAP:
         zero = Decimal(0)
-        return HoursTotals(issues=count, estimated=zero, original=zero, remaining=zero, spent=None, summed=False)
+        return HoursTotals(
+            issues=count, estimated=zero, original=zero, remaining=zero, spent=None, summed=False, spent_visible=visible
+        )
     spent: Decimal | None = None
-    if await can_see_spent(session, user, project.id):
+    if visible:
         stmt = select(func.coalesce(func.sum(TimeEntry.hours), 0)).where(
             TimeEntry.issue_id.in_(select(ids.c.id)), *await _people_hours_where(session, user, project)
         )
@@ -164,6 +170,7 @@ async def listing_totals(session: AsyncSession, user: User, project: Project, is
         original=Decimal(str(original)),
         remaining=Decimal(str(remaining)),
         spent=spent,
+        spent_visible=visible,
     )
 
 

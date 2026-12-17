@@ -6,6 +6,7 @@ from typing import Annotated
 
 from pydantic import Field
 
+from specivo.core.constants import ISSUE_LIST_CURSOR_MAX_LENGTH
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.issues import (
@@ -54,9 +55,7 @@ async def specivo_list_issues(  # noqa: PLR0913
         ),
     ] = "open",
     sort: Annotated[str, Field(description="Sort field:direction, e.g. 'created_at:desc'.")] = "created_at:desc",
-    offset: Annotated[
-        int, Field(description="Issues to skip, at most 1000; page further with cursor.", ge=0, le=1000)
-    ] = 0,
+    offset: Annotated[int, Field(description="Issues to skip, at most 1000; page further with cursor.", ge=0)] = 0,
     limit: Annotated[int, Field(description="Max issues to return (1-100).", ge=1, le=100)] = 25,
     sprint_id: Annotated[
         int | None,
@@ -113,7 +112,7 @@ async def specivo_list_issues(  # noqa: PLR0913
                 "The 'Next page: cursor=...' value of the previous call, with the same sort and filters: "
                 "the page after it. Not with offset."
             ),
-            max_length=8192,
+            max_length=ISSUE_LIST_CURSOR_MAX_LENGTH,
         ),
     ] = None,
 ) -> str:

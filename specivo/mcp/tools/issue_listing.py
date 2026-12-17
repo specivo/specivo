@@ -37,7 +37,7 @@ async def issue_listing_lines(
     if fields != "minimal":
         totals = await listing_totals(session, user, project, all_ids)
         lines.append(totals.line())
-        if totals.spent is not None:
+        if totals.spent_visible:
             spent = await spent_by_issue(session, user, project, [i.id for i in issues])
     lines.append("")
     settings_by_project = {pid: await load_project_settings(session, pid) for pid in {i.project_id for i in issues}}

@@ -79,13 +79,41 @@ def test_a_cursor_is_bound_to_its_sort() -> None:
         _raw({"s": "created_at:desc,id:asc", "v": ["2026-03-01T12:30:15+00:00", "1"]}),
         _raw({"s": "created_at:desc,id:asc", "v": ["2026-03-01T12:30:15+00:00", True]}),
         _raw({"s": "created_at:desc,id:asc", "v": ["2026-03-01T12:30:15+00:00", 2**40]}),
-        "A" * 9000,
+        "A" * 16385,
+        # Moments next to datetime.min and max that overflow when turned into UTC.
+        _raw({"s": "created_at:desc,id:asc", "v": ["0001-01-01T00:00:00+05:00", 1]}),
+        _raw({"s": "created_at:desc,id:asc", "v": ["9999-12-31T23:59:59-05:00", 1]}),
     ],
 )
 def test_a_cursor_that_was_not_made_by_the_list_is_a_422(cursor: str) -> None:
     with pytest.raises(ValidationError) as caught:
         decode_cursor("created_at:desc", cursor)
     assert caught.value.status_code == 422
+
+
+# A NUL PostgreSQL cannot hold, and a lone surrogate the driver cannot encode.
+@pytest.mark.parametrize("subject", ["a\u0000b", "\ud800"])
+def test_a_subject_postgresql_cannot_take_is_a_422(subject: str) -> None:
+    raw = json.dumps({"s": "subject:asc,id:asc", "v": [subject, 1]}).encode()  # ensure_ascii keeps the escapes
+    cursor = base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    with pytest.raises(ValidationError) as caught:
+        decode_cursor("subject:asc", cursor)
+    assert caught.value.status_code == 422
+
+
+def test_the_longest_cursor_the_list_makes_is_accepted() -> None:
+    # The worst case: a subject of 1024 control characters (six JSON bytes each) and every other sort value.
+    sort = "subject:asc,created_at:desc,updated_at:desc,due_date:asc,priority_id:desc,status_id:asc,tracker_id:asc"
+    sort += ",assigned_to_id:asc,done_ratio:asc"
+    issue = _issue(subject="\x01" * 1024, status_id=2**31 - 1, tracker_id=2**31 - 1, done_ratio=100)
+    cursor = encode_cursor(sort, issue)
+    assert len(cursor) > 8192
+    assert decode_cursor(sort, cursor)[0] == "\x01" * 1024
+
+
+def test_a_cursor_time_comes_back_in_utc() -> None:
+    raw = _raw({"s": "created_at:desc,id:asc", "v": ["2026-03-01T19:30:00+07:00", 1]})
+    assert decode_cursor("created_at:desc", raw)[0] == datetime(2026, 3, 1, 12, 30, tzinfo=UTC)
 
 
 def test_a_nullable_sort_value_travels_as_null() -> None:

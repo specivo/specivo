@@ -51,20 +51,29 @@ from specivo.services.metadata_fields import field_labels, humanise, issue_schem
 from specivo.services.permission_service import check_permission
 from specivo.services.security_audit_service import AuditEvent
 
+#: At most this many metadata filters per call, each at most this long (one condition per filter).
+_MAX_METADATA_FILTERS = 20
+_MAX_METADATA_FILTER_LENGTH = 512
+
 
 def _parse_metadata_filters(raw: list[str] | None) -> list[tuple[str, str]]:
     """Parse `["key=value", ...]` MCP input into validated `(key, value)` pairs.
 
     Returns an empty list when *raw* is None or empty. Raises ``ValueError``
     with a caller-actionable message when any item is malformed (no ``=``,
-    empty key, etc.), which reaches the agent as a tool error.
+    empty key, etc.) or there are too many or too long ones, which reaches the
+    agent as a tool error.
     """
     if not raw:
         return []
+    if len(raw) > _MAX_METADATA_FILTERS:
+        raise ValueError(f"at most {_MAX_METADATA_FILTERS} metadata filters per call")
     pairs: list[tuple[str, str]] = []
     for item in raw:
         if not isinstance(item, str) or "=" not in item:
             raise ValueError(f"metadata filter {item!r} must be a 'key=value' string")
+        if len(item) > _MAX_METADATA_FILTER_LENGTH:
+            raise ValueError(f"a metadata filter is at most {_MAX_METADATA_FILTER_LENGTH} characters")
         key, _, value = item.partition("=")
         key = key.strip()
         if not key:
@@ -241,7 +250,7 @@ async def _list_issues(  # noqa: PLR0913
     filtered_ids = await _issue_svc.filtered_issues_select(session, project.id, filters, user, select(Issue.id))
     totals = await listing_totals(session, user, project, filtered_ids)
     lines.extend([totals.line(), ""])
-    lines.extend(await _issue_lines(session, user, project, issues, with_spent=totals.spent is not None))
+    lines.extend(await _issue_lines(session, user, project, issues, with_spent=totals.spent_visible))
     if page.next_cursor:
         lines.extend(["", f"Next page: cursor={page.next_cursor}"])
     await _log_tool(session, user, AuditEvent.ISSUE_LISTED, "list_issues", {"project_key": project_key})

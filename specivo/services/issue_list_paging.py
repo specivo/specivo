@@ -29,7 +29,7 @@ import base64
 import binascii
 import json
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import Date, DateTime, Integer, String, and_, false, or_
@@ -56,8 +56,6 @@ ALLOWED_SORT_FIELDS = frozenset(
 )
 DEFAULT_SORT = "created_at:desc"
 _INT4 = (-(2**31), 2**31 - 1)
-#: Longest cursor accepted: a sort of every allowed field with long subjects fits well under it.
-_MAX_CURSOR_LENGTH = 8192
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,7 +126,8 @@ def _load_datetime(raw: Any) -> datetime:
     moment = datetime.fromisoformat(raw)
     if moment.tzinfo is None:
         raise ValueError("no time zone")
-    return moment
+    # In UTC, as stored; a moment next to datetime.min or max overflows here (OverflowError) rather than in the query.
+    return moment.astimezone(UTC)
 
 
 def _load_int(raw: Any) -> int:
@@ -138,8 +137,9 @@ def _load_int(raw: Any) -> int:
 
 
 def _load_str(raw: Any) -> str:
-    if not isinstance(raw, str):
-        raise ValueError("not a string")
+    if not isinstance(raw, str) or "\x00" in raw:
+        raise ValueError("not a string PostgreSQL can hold")
+    raw.encode()  # a lone surrogate (from a \ud800 escape) fails here, not in the driver
     return raw
 
 
@@ -175,7 +175,7 @@ def decode_cursor(sort: str | None, cursor: str) -> list[Any]:
     """The sort values *cursor* holds, typed like their columns; a 422 for a cursor not made for *sort*."""
     keys = sort_keys(sort)
     try:
-        if len(cursor) > _MAX_CURSOR_LENGTH:
+        if len(cursor) > constants.ISSUE_LIST_CURSOR_MAX_LENGTH:
             raise ValueError("too long")
         payload = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
         if not isinstance(payload, dict) or payload.get("s") != _signature(keys):
@@ -184,7 +184,7 @@ def decode_cursor(sort: str | None, cursor: str) -> list[Any]:
         if not isinstance(raw_values, list) or len(raw_values) != len(keys):
             raise ValueError("values")
         return [_load_value(key, raw) for key, raw in zip(keys, raw_values, strict=True)]
-    except ValueError, TypeError, binascii.Error, UnicodeDecodeError:
+    except ValueError, TypeError, OverflowError, binascii.Error, UnicodeError:
         raise ValidationError(
             "Invalid cursor: pass next_cursor from the previous page unchanged, with the same sort.", field="cursor"
         ) from None
@@ -258,8 +258,8 @@ def check_paging(offset: int, cursor: str | None) -> None:
         raise ValidationError("Pass either cursor or offset, not both.", field="offset")
     if offset > constants.ISSUE_LIST_MAX_OFFSET:
         raise ValidationError(
-            f"offset is limited to {constants.ISSUE_LIST_MAX_OFFSET}: page further with the cursor of the "
-            "previous page (next_cursor).",
+            f"offset is limited to {constants.ISSUE_LIST_MAX_OFFSET}: page further with cursor, set to the "
+            "previous page's next cursor (next_cursor in the API, the 'Next page: cursor=...' line in MCP).",
             field="offset",
         )
 

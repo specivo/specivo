@@ -18,6 +18,7 @@ from specivo.core.constants import (
     DEVELOPMENT_TIMELINE_DEFAULT_LIMIT,
     DEVELOPMENT_TIMELINE_MAX_LIMIT,
     DEVELOPMENT_TIMELINE_MAX_OFFSET,
+    ISSUE_LIST_CURSOR_MAX_LENGTH,
     ISSUE_LIST_MAX_OFFSET,
 )
 from specivo.core.database import DB_SESSION
@@ -301,7 +302,7 @@ async def list_issues(  # noqa: PLR0913
     limit: int = Query(default=25, ge=1, le=200),
     cursor: str | None = Query(
         default=None,
-        max_length=8192,
+        max_length=ISSUE_LIST_CURSOR_MAX_LENGTH,
         description="next_cursor of the previous page (same sort and filters): the page after it.",
     ),
     saved_filter_id: int | None = Query(default=None),
