@@ -183,7 +183,7 @@ from specivo.services.ai_spend_planning import (
     planning_labels,
     planning_visibility,
 )
-from specivo.services.ai_usage_rollup import grouped_sums, rollup_enabled, usage_source
+from specivo.services.ai_usage_rollup import grouped_sums, usage_source
 from specivo.services.ai_usage_service import AiUsageService, issue_subtree_clause, unpriced_models
 from specivo.services.api_key_scope import is_global_admin
 
@@ -1371,10 +1371,13 @@ class AiSpendReportService:
         value only. *with_accounts* (the reimbursable measure) adds the
         billing account (``account``) and project (``project_ref``) and reads
         one list at the seat rows' grain for both, so each share and
-        reimbursable part is rounded per that group. With the rollup off
-        (:func:`~specivo.services.ai_usage_rollup.rollup_reads`) both are that
-        one list, read from the entries. *dim_columns* holds the expression of
-        each of *dims* and *laterals* the joins they need (``_dimension_columns``).
+        reimbursable part is rounded per that group. When the sums come from
+        the entries (a condition or dimension the rollup does not hold, or the
+        rollup off: :func:`~specivo.services.ai_usage_rollup.rollup_reads`),
+        both are that one list too: one scan of the entries, not two. The
+        source is decided once, here, for both lists. *dim_columns* holds the
+        expression of each of *dims* and *laterals* the joins they need
+        (``_dimension_columns``).
         """
         usage_keys: dict[str, Any] = {
             "usage_date": AiUsageEntry.usage_date,
@@ -1395,7 +1398,7 @@ class AiSpendReportService:
         for dim in dims:
             usage_keys.setdefault(dim, dim_columns[dim])
             seat_keys.setdefault(dim, dim_columns[dim])
-        if with_accounts or not rollup_enabled():
+        if with_accounts or not usage_source(conditions, list(seat_keys.values()), laterals).rollup:
             rows = await _group_sums(session, conditions, seat_keys, laterals)
             return rows, rows
         usage = await _group_sums(session, conditions, usage_keys, laterals)
@@ -1594,31 +1597,7 @@ class AiSpendReportService:
         """
         from specivo.services.exchange_rate_service import ExchangeRateService
 
-        keys = [
-            AiUsageEntry.subscription_id,
-            AiUsageEntry.user_id,
-            AiUsageEntry.usage_date,
-            AiUsageEntry.api_equivalent_currency,
-        ]
-        # The amount and its currency are set together: a currency means a value.
-        source = usage_source(
-            [
-                AiUsageEntry.subscription_id.in_(list(subscriptions)),
-                AiUsageEntry.cost_type == "subscription",
-                AiUsageEntry.excluded_at.is_(None),
-                AiUsageEntry.api_equivalent_currency.is_not(None),
-                AiUsageEntry.usage_date.between(first, last),
-            ],
-            keys,
-        )
-        grouped = [source.column(k) for k in keys]
-        stmt: Any = select(*grouped, source.api()).select_from(source.table)
-        stmt = stmt.where(*source.conditions).group_by(*grouped)
-        values: list[tuple[int, int, date, str, Decimal]] = [
-            (sid, uid, day, str(code), amount)
-            for sid, uid, day, code, amount in (await session.execute(stmt)).all()
-            if sid is not None and amount is not None
-        ]
+        values = await _subscription_values(session, list(subscriptions), first, last)
         factors: dict[tuple[str, str, date], Decimal] = {}
         # Values in another currency than their plan's, converted once per plan currency at the entry date.
         foreign: dict[str, list[tuple[Money, date]]] = defaultdict(list)
@@ -1890,6 +1869,37 @@ async def _group_sums(
         for name in (*GROUP_BY, "user", "subscription_id", "account", "project_ref"):
             item.setdefault(name, None)
     return out
+
+
+async def _subscription_values(
+    session: AsyncSession, subscription_ids: list[int], first: date, last: date
+) -> list[tuple[int, int, date, str, Decimal]]:
+    """The API-equivalent value of the counted entries of *subscription_ids*, per plan, person, day and currency."""
+    keys = [
+        AiUsageEntry.subscription_id,
+        AiUsageEntry.user_id,
+        AiUsageEntry.usage_date,
+        AiUsageEntry.api_equivalent_currency,
+    ]
+    # The amount and its currency are set together: a currency means a value.
+    source = usage_source(
+        [
+            AiUsageEntry.subscription_id.in_(subscription_ids),
+            AiUsageEntry.cost_type == "subscription",
+            AiUsageEntry.excluded_at.is_(None),
+            AiUsageEntry.api_equivalent_currency.is_not(None),
+            AiUsageEntry.usage_date.between(first, last),
+        ],
+        keys,
+    )
+    grouped = [source.column(k) for k in keys]
+    stmt: Any = select(*grouped, source.api()).select_from(source.table)
+    stmt = stmt.where(*source.conditions).group_by(*grouped)
+    return [
+        (sid, uid, day, str(code), amount)
+        for sid, uid, day, code, amount in (await session.execute(stmt)).all()
+        if sid is not None and amount is not None
+    ]
 
 
 def _joined(stmt: Any, laterals: list[Any]) -> Any:

@@ -28,6 +28,9 @@ _WEBHOOK_SWEEP_INTERVAL_SECONDS = 60
 _NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS = 60
 # Mirrors specivo.tasks.agent_sessions.REFRESH_INTERVAL_SECONDS; a literal for the same reason.
 _AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS = 300
+#: How often the AI usage deltas are folded into the daily rollup. Reads are exact without it;
+#: it only keeps the delta log (which every report also reads) short.
+_AI_USAGE_COMPACT_INTERVAL_SECONDS = 60
 # Mirrors specivo.core.constants.REPOSITORY_SWEEP_INTERVAL_SECONDS; a literal for the same reason.
 _REPOSITORY_SWEEP_INTERVAL_SECONDS = 300
 # Mirrors specivo.services.audit_throttle.SWEEP_INTERVAL_SECONDS; a literal for the same reason.
@@ -129,6 +132,13 @@ celery_app.config_from_object(
             "check-ai-spend-budgets": {
                 "task": "specivo.tasks.ai_usage.check_ai_spend_budgets",
                 "schedule": 3600,  # hourly
+            },
+            # The AI usage deltas the entry triggers append, folded into ai_usage_daily (one run at a
+            # time under an advisory lock; a run that finds another skips).
+            "compact-ai-usage-rollup": {
+                "task": "specivo.tasks.ai_usage.compact_ai_usage_rollup",
+                "schedule": _AI_USAGE_COMPACT_INTERVAL_SECONDS,
+                "options": {"expires": _AI_USAGE_COMPACT_INTERVAL_SECONDS - 10},
             },
             # Agent sessions read model: rows of the windows active lately (their last activity, end and
             # client are not written live). Bounded per run; reporter data is rebuilt after each ingest.

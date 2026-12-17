@@ -50,6 +50,8 @@ class LockNamespace(enum.IntEnum):
     TABLE_PARTITIONS = 0x5350_0001
     #: A vector partition (``core.vector_partitions``, the second key is a hash of table and model).
     VECTOR_PARTITIONS = 0x5350_0002
+    #: Folding the AI usage deltas into the daily rollup, and its rebuild (``ai_usage_rollup``).
+    AI_USAGE_ROLLUP = 0x5350_0003
 
 
 __all__ = ["LockNamespace"]

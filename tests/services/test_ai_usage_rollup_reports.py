@@ -10,6 +10,11 @@ Every read runs twice: with :func:`rollup_reads` off, which is the previous
 implementation (one grouped query over the entries at the day x user x plan
 grain), and with it on (the default). The results must be identical, and the
 statements show which table each path read.
+
+Each test runs over three states of the rollup: every write still a pending
+delta (the compactor has not run), everything compacted, and compacted then
+changed again (edits, exclusions, moves and deletions whose negative deltas
+are pending against compacted rows).
 """
 
 from __future__ import annotations
@@ -24,16 +29,19 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event
+from sqlalchemy import delete, event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.ai_spend_budget import AiSpendBudget
 from specivo.models.ai_usage_entry import AiUsageEntry
+from specivo.services import acting_principal
 from specivo.services.ai_spend_budget_service import AiSpendBudgetService
 from specivo.services.ai_spend_report_service import AiSpendReportService, ReportFilters, ReportRow, SpendReport
 from specivo.services.ai_usage_chart_service import AiUsageChartService
-from specivo.services.ai_usage_rollup import rollup_reads
+from specivo.services.ai_usage_rollup import compact_rollup, pending_deltas, rollup_drift, rollup_reads, usage_source
+from specivo.services.api_key_scope import ProjectScope, bound_scope
 from specivo.services.permission_service import clear_role_cache
+from tests.factories.user import ServiceAccountFactory
 from tests.services.test_ai_spend_billing_reports import Billing, build_billing
 from tests.services.test_ai_spend_reports import rate
 
@@ -52,13 +60,37 @@ RANGES = (
 )
 
 
-@pytest_asyncio.fixture
-async def world(db_session: AsyncSession) -> Billing:
+async def _change_some(db: AsyncSession, rng: random.Random, users: list[int]) -> None:
+    """Edits, exclusions, moves and deletions of a seeded sample: pending deltas against compacted rows."""
+    ids = list(await db.scalars(select(AiUsageEntry.id).order_by(AiUsageEntry.id)))
+    for entry_id in rng.sample(ids, 120):
+        roll = rng.random()
+        if roll < 0.25:
+            await db.execute(delete(AiUsageEntry).where(AiUsageEntry.id == entry_id))
+            continue
+        values: dict[str, Any]
+        if roll < 0.45:
+            values = {"input": rng.randint(0, 9000), "request_count": rng.randint(0, 5)}
+        elif roll < 0.6:
+            values = {"excluded_at": None if rng.random() < 0.5 else datetime(2026, 5, 3, tzinfo=UTC)}
+        elif roll < 0.8:
+            values = {"user_id": rng.choice(users), "usage_date": MARCH_1 + timedelta(days=rng.randint(0, 60))}
+        else:
+            values = {"model": rng.choice(["lab-model-1", "lab-model-2", "lab-model-3"])}
+        await db.execute(update(AiUsageEntry).where(AiUsageEntry.id == entry_id).values(**values))
+    # The loaded entries are stale now; the world's other objects are not (and stay loaded).
+    for obj in [o for o in db.identity_map.values() if isinstance(o, AiUsageEntry)]:
+        db.expunge(obj)
+
+
+@pytest_asyncio.fixture(params=["pending", "compacted", "compacted_then_changed"])
+async def world(db_session: AsyncSession, request: pytest.FixtureRequest) -> Billing:
     db = db_session
     b = await build_billing(db, "rq")
     w = b.w
     rng = random.Random(_SEED)
     people = [w.alice, w.bob, w.mgr, w.carol]
+    people_ids = [u.id for u in people]
     accounts = [None, b.gateway.id, b.alice_key.id, b.alice_max.id, b.mgr_key.id]
     for _ in range(_ENTRIES):
         user = rng.choice(people)
@@ -109,6 +141,17 @@ async def world(db_session: AsyncSession) -> Billing:
     db.add(AiSpendBudget(billing_account_id=b.gateway.id, amount_amount=Decimal("50"), amount_currency="USD"))
     db.add(AiSpendBudget(billing_account_id=b.alice_key.id, amount_amount=Decimal("40"), amount_currency="EUR"))
     await db.commit()
+    assert await pending_deltas(db) > 0
+    if request.param != "pending":
+        done = await compact_rollup(db)
+        assert done is not None and done.moved > 0
+        assert await pending_deltas(db) == 0
+    if request.param == "compacted_then_changed":
+        await _change_some(db, rng, people_ids)
+        assert await pending_deltas(db) > 0
+    await db.commit()
+    count, sample = await rollup_drift(db)
+    assert count == 0, sample
     clear_role_cache(db)
     return b
 
@@ -360,3 +403,65 @@ async def test_charts_and_drill_facts_match(db_session: AsyncSession, world: Bil
 
         old, new = await _both(db, facts, rollup=None)
         assert old == new, dim
+
+
+async def test_an_agent_viewer_and_a_limited_key_read_the_entries(db_session: AsyncSession, world: Billing) -> None:
+    """Their visibility names the reporter or the reporting key, which the rollup does not hold."""
+    db = db_session
+    w = world.w
+    agent = ServiceAccountFactory.build(login="rq_agent", status="active", is_admin=True, works_for_id=w.alice.id)
+    db.add(agent)
+    await db.flush()
+
+    async def source_of(viewer: Any) -> bool:
+        clear_role_cache(db)
+        conditions = await _svc.conditions(db, viewer, None, MARCH_1, MARCH_31, ReportFilters())
+        return usage_source(conditions).rollup
+
+    assert await source_of(w.admin) is True
+    # An administrator agent working for a person who is not one reads what she reads.
+    with acting_principal.bound(acting_principal.ActingPrincipal(actor_id=agent.id, on_behalf_of_id=w.alice.id)):
+        assert await source_of(agent) is False
+    # An administrator authenticated with a key limited to one project (and the unassigned entries it reported).
+    with bound_scope(ProjectScope(frozenset({w.p.id}), key_id=987_654)):
+        assert await source_of(w.admin) is False
+
+        # A project report within the key's projects: the manager sees all of it, the rollup can answer.
+        async def limited() -> Any:
+            clear_role_cache(db)
+            return _report(
+                await _svc.report(db, w.mgr, project=w.p, date_from=MARCH_1, date_to=MARCH_31, group_by=("user",))
+            )
+
+        old, new = await _both(db, limited, rollup=None)
+        assert old == new
+
+
+async def test_a_report_on_the_entries_reads_them_once(
+    db_session: AsyncSession, world: Billing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Usage and seat rows come from one grouped query at the seat grain when the rollup cannot answer or is off."""
+    from specivo.services import ai_spend_report_service as module
+
+    calls: list[dict[str, Any]] = []
+    real = module._group_sums
+
+    async def counted(session: AsyncSession, conditions: Any, keys: dict[str, Any], laterals: Any) -> Any:
+        calls.append(keys)
+        return await real(session, conditions, keys, laterals)
+
+    monkeypatch.setattr(module, "_group_sums", counted)
+    db = db_session
+    w = world.w
+
+    async def read(group_by: tuple[str, ...]) -> None:
+        await _svc.report(
+            db, w.admin, project=None, date_from=MARCH_1, date_to=MARCH_31, group_by=group_by, with_agent_time=False
+        )
+
+    for group_by, rollup in ((("branch",), True), (("user",), False), (("issue", "model"), True)):
+        calls.clear()
+        with rollup_reads(rollup):
+            await read(group_by)
+        assert len(calls) == 1, (group_by, rollup)
+        assert "subscription_id" in calls[0]  # the seat grain

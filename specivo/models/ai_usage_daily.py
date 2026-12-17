@@ -6,17 +6,22 @@ group and filter by (:data:`ROLLUP_KEYS`). The issue, the branch, the session,
 the source and the measured agent time are not part of it; a report that
 needs them reads the entries (:mod:`specivo.services.ai_usage_rollup`).
 
-The table is derived data and is never written by the application. Three
-statement-level triggers on ``ai_usage_entries`` (migration 0149) keep it in
-step in the same transaction as the write that changes an entry: they sum
-the transition tables per key (the rows a statement inserted, the old and
-new versions it updated, the rows it deleted) into one signed delta per key
-and add it with ``INSERT ... ON CONFLICT DO UPDATE``, so every write path is
-covered, the ORM, bulk ``UPDATE`` statements (cost recomputation, billing
-re-resolution) and the ``ON DELETE CASCADE`` / ``SET NULL`` of the foreign
-keys alike. A key whose last entry goes is deleted. Two transactions adding
-to the same key serialise on its row and each adds its own delta, so no
-update is lost.
+The table is derived data and is never written by the application code
+paths that change entries. Three statement-level triggers on
+``ai_usage_entries`` (migration 0149) sum the transition tables of each
+write per key (the rows a statement inserted, the old and new versions it
+updated, the rows it deleted) and append one signed delta per key to
+``ai_usage_daily_delta`` (:data:`ai_usage_daily_delta`) in the same
+transaction, so every write path is covered: the ORM, bulk ``UPDATE``
+statements (cost recomputation, billing re-resolution) and the ``ON DELETE
+CASCADE`` / ``SET NULL`` of the foreign keys alike. The delta table has no
+key and no index: writers only append, never lock a row, and cannot wait for
+or deadlock with each other there.
+
+The compactor (:func:`specivo.services.ai_usage_rollup.compact_rollup`, from
+Celery beat about every minute) moves the deltas into this table, one upsert
+per key in key order, and deletes a key whose last entry went. Readers sum
+this table and the pending deltas together, so they never wait for it.
 
 No foreign keys: the rows follow the entries, and a cascade that deletes a
 project's entries removes its rows through the same triggers.
@@ -27,12 +32,15 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import CHAR, BigInteger, Boolean, Date, Identity, Index, Integer, Numeric, String
+from sqlalchemy import CHAR, BigInteger, Boolean, Column, Date, Identity, Index, Integer, Numeric, String, Table
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
 
 #: The key columns, named as on ``ai_usage_entries``, in the order of the unique index (day first).
+#: Change them together with migration 0149 (the triggers, the backfill), the model columns below and
+#: the sum expressions in :mod:`specivo.services.ai_usage_rollup`: a key in one and not the others
+#: makes the rollup disagree with the entries.
 ROLLUP_KEYS: tuple[str, ...] = (
     "usage_date",
     "user_id",
@@ -106,3 +114,12 @@ class AiUsageDaily(Base):
 
     def __repr__(self) -> str:
         return f"<AiUsageDaily day={self.usage_date} user_id={self.user_id} model={self.model!r} n={self.entries}>"
+
+
+#: The signed deltas the triggers append and the compactor folds into ``ai_usage_daily``: the same
+#: columns, no primary key and no index (an append-only log; see the module docstring).
+ai_usage_daily_delta = Table(
+    "ai_usage_daily_delta",
+    Base.metadata,
+    *(Column(c.name, c.type, nullable=c.nullable) for c in AiUsageDaily.__table__.columns if c.name != "id"),
+)

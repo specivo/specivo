@@ -2,8 +2,11 @@
 
 Seeded at 0148 with entries of two keys, one of them twice, one excluded and
 one with long-context tokens. After the upgrade the rollup holds exactly their
-sums (the excluded entry left out), the triggers follow a new entry. The
-downgrade removes the table, the triggers and their functions; upgrading again fills the rollup again.
+sums (the excluded entry left out), the triggers follow a new entry through
+the delta log, their functions pin ``search_path``, and the new check refuses
+a ``long_context`` the casts would fail on. The downgrade removes both tables,
+the triggers, their functions and the check; upgrading again fills the rollup
+again.
 
 Runs Alembic in a subprocess against the test database, so it changes schema
 shared by every test and is marked ``serial``. The upgrade always ends at
@@ -21,6 +24,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
@@ -79,21 +83,34 @@ async def _entry(user_id: int, model: str, api: str, *, excluded: bool = False, 
     )
 
 
-async def _rollup(user_id: int) -> dict[str, tuple[int, int, int, Any]]:
+async def _rollup(user_id: int, *, deltas: bool = True) -> dict[str, tuple[int, int, int, Any]]:
+    """Per model, the user's sums in the rollup plus (with *deltas*) the pending deltas."""
+    pending = f" UNION ALL SELECT {_COLUMNS} FROM ai_usage_daily_delta" if deltas else ""
     rows = await _execute(
-        "SELECT model, entries, input, request_count, api_equivalent_amount FROM ai_usage_daily WHERE user_id = :u",
+        "SELECT model, sum(entries), sum(input), sum(request_count), sum(api_equivalent_amount)"
+        f" FROM (SELECT {_COLUMNS} FROM ai_usage_daily{pending}) u"
+        " WHERE user_id = :u GROUP BY model HAVING sum(entries) <> 0",
         u=user_id,
     )
-    return {model: (n, tokens, requests, str(api)) for model, n, tokens, requests, api in rows}
+    return {model: (int(n), int(tokens), int(requests), str(api)) for model, n, tokens, requests, api in rows}
+
+
+_COLUMNS = "user_id, model, entries, input, request_count, api_equivalent_amount"
 
 
 async def _objects() -> set[str]:
     rows = await _execute(
-        "SELECT 'table' FROM pg_class WHERE relname = 'ai_usage_daily'"
+        "SELECT relname FROM pg_class WHERE relname IN ('ai_usage_daily', 'ai_usage_daily_delta')"
         " UNION ALL SELECT tgname FROM pg_trigger WHERE tgname LIKE 'ai_usage_daily_%'"
         " UNION ALL SELECT proname FROM pg_proc WHERE proname LIKE 'ai_usage_daily_%'"
+        " UNION ALL SELECT conname FROM pg_constraint WHERE conname = 'ck_ai_usage_entries_long_context_counts'"
     )
     return {str(name) for (name,) in rows}
+
+
+async def _search_paths() -> set[str]:
+    rows = await _execute("SELECT array_to_string(proconfig, ';') FROM pg_proc WHERE proname LIKE 'ai_usage_daily_%'")
+    return {str(config) for (config,) in rows}
 
 
 async def test_upgrade_fills_the_rollup_and_downgrade_removes_it() -> None:
@@ -108,13 +125,24 @@ async def test_upgrade_fills_the_rollup_and_downgrade_removes_it() -> None:
         await _entry(user_id, "m-b", "0.5")
 
         _alembic("upgrade", "0149")
-        assert {"table", "ai_usage_daily_on_insert", "ai_usage_daily_on_update"} <= await _objects()
-        assert await _rollup(user_id) == {
-            "m-a": (2, 2500, 4, "3.00000001"),
-            "m-b": (1, 1000, 2, "0.50000000"),
+        assert await _objects() == {
+            "ai_usage_daily",
+            "ai_usage_daily_delta",
+            "ck_ai_usage_entries_long_context_counts",
+            *(f"ai_usage_daily_on_{e}" for e in ("insert", "update", "delete", "truncate")),
         }
+        assert await _search_paths() == {"search_path=pg_catalog, public"}
+        backfilled = {"m-a": (2, 2500, 4, "3.00000001"), "m-b": (1, 1000, 2, "0.50000000")}
+        assert await _rollup(user_id, deltas=False) == backfilled
+        assert await _rollup(user_id) == backfilled
         await _entry(user_id, "m-b", "0.25")
+        assert (await _rollup(user_id, deltas=False))["m-b"] == (1, 1000, 2, "0.50000000")  # not compacted yet
         assert (await _rollup(user_id))["m-b"] == (2, 2000, 4, "0.75000000")
+        for bad in ('{"input": 1.5}', '{"input": "7"}', '{"input": -1}', "[1]", '{"input": [1]}'):
+            with pytest.raises(IntegrityError, match="ck_ai_usage_entries_long_context_counts"):
+                await _execute(
+                    "UPDATE ai_usage_entries SET long_context = CAST(:v AS jsonb) WHERE user_id = :u", v=bad, u=user_id
+                )
 
         _alembic("downgrade", "0148")
         assert await _objects() == set()

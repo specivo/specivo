@@ -4,8 +4,10 @@ A seeded random mix of writes (ingest one row or a batch, edit tokens,
 amounts and keys, exclude and include, move to another person or project,
 delete, a bulk price change), then the foreign keys' cascades (a deleted
 subscription and billing account set NULL, a deleted project deletes its
-entries). After each step the rollup must hold exactly the sums of the
-counted entries: :func:`rollup_drift` compares every key and sum.
+entries), with the compactor folding the pending deltas now and then. After
+each step the rollup plus its pending deltas must hold exactly the sums of
+the counted entries (:func:`rollup_drift` compares every key and sum), and
+the rollup alone too right after a compaction.
 
 The world is the spend reports' (``test_ai_spend_reports``) with the prefix
 ``rl``; everything runs in the test's rolled-back transaction.
@@ -19,15 +21,22 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import delete, insert, literal_column, select, update
+from sqlalchemy import column, delete, insert, literal_column, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_subscription import AiSubscription
 from specivo.models.ai_usage_daily import AiUsageDaily
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.project import Project
-from specivo.services.ai_usage_rollup import rebuild_rollup, rollup_drift
+from specivo.services.ai_usage_rollup import (
+    compact_rollup,
+    pending_deltas,
+    rebuild_rollup,
+    rollup_drift,
+    usage_source,
+)
 from tests.services.test_ai_spend_reports import World, build_world
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.service]
@@ -186,6 +195,13 @@ class _Writer:
         )
         self.db.expire_all()
 
+    async def compact(self) -> None:
+        """The beat task's fold, inside the same transaction: the rollup alone must match afterwards."""
+        await self.db.flush()
+        done = await compact_rollup(self.db)
+        assert done is not None
+        assert await pending_deltas(self.db) == 0
+
     async def resend_unchanged(self) -> None:
         """A reporter resending the same totals: an update that changes no sum."""
         row = await self._pick()
@@ -232,6 +248,7 @@ async def test_random_writes_keep_the_rollup_equal_to_the_entries(db_session: As
         (writer.remove, 2),
         (writer.price_change, 1),
         (writer.resend_unchanged, 1),
+        (writer.compact, 1),
     ]
     actions = [action for action, weight in steps for _ in range(weight)]
     for step in range(_STEPS):
@@ -241,6 +258,8 @@ async def test_random_writes_keep_the_rollup_equal_to_the_entries(db_session: As
             await _assert_in_step(db, f"step {step} ({action.__name__})")
     await _assert_in_step(db, "end of the mix")
     assert len(writer.ids) > 50
+    await writer.compact()
+    await _assert_in_step(db, "compacted")
     assert await db.scalar(select(AiUsageDaily.id).limit(1)) is not None
 
     # The foreign keys' own writes: SET NULL from a deleted plan and billing account, CASCADE from a project.
@@ -255,6 +274,8 @@ async def test_random_writes_keep_the_rollup_equal_to_the_entries(db_session: As
     # Every entry gone: so is every row of the world's keys.
     await db.execute(delete(AiUsageEntry).where(AiUsageEntry.user_id.in_(writer.people)))
     await _assert_in_step(db, "all deleted")
+    await writer.compact()
+    await _assert_in_step(db, "all deleted, compacted")
     left = await db.scalar(select(AiUsageDaily.id).where(AiUsageDaily.user_id.in_(writer.people)))
     assert left is None
 
@@ -267,6 +288,7 @@ async def test_an_unchanged_resend_writes_nothing_to_the_rollup(db_session: Asyn
     db.add(row)
     await db.flush()
     writer.ids.append(row.id)
+    await writer.compact()
     # Where the rollup row is stored: any update of it writes a new version elsewhere (a new ctid).
     version: Any = (
         select(literal_column("ctid::text"))
@@ -276,6 +298,8 @@ async def test_an_unchanged_resend_writes_nothing_to_the_rollup(db_session: Asyn
     before = await db.scalar(version)
     assert before is not None
     await writer.resend_unchanged()
+    assert await pending_deltas(db) == 0
+    await writer.compact()
     assert await db.scalar(version) == before
     await _assert_in_step(db, "resent")
 
@@ -286,8 +310,29 @@ async def test_rebuild_restores_a_drifted_rollup(db_session: AsyncSession) -> No
     writer = _Writer(db, w, [], random.Random(_SEED + 2))
     for _ in range(12):
         await writer.ingest_one()
+    await writer.compact()
+    await writer.ingest_one()  # one pending delta, dropped and counted again by the rebuild
     await db.execute(update(AiUsageDaily).values(entries=AiUsageDaily.entries + 1))
     count, _sample = await rollup_drift(db)
     assert count > 0
     await rebuild_rollup(db)
+    assert await pending_deltas(db) == 0
     await _assert_in_step(db, "rebuilt")
+
+
+async def test_unprovable_conditions_read_the_entries() -> None:
+    """Fail closed: raw text, a column without a table and an alias of the entries never reach the rollup."""
+    day = AiUsageEntry.usage_date >= date(2026, 3, 1)
+    assert usage_source([day, AiUsageEntry.excluded_at.is_(None)]).rollup is True
+    other = aliased(AiUsageEntry)
+    unprovable: list[Any] = [
+        text("issue_id IS NULL"),
+        literal_column("issue_id").is_(None),
+        column("reporter_user_id") == 1,
+        other.user_id == 1,
+        AiUsageEntry.user_id.in_(select(other.user_id).where(other.issue_id.is_(None))),
+        AiUsageEntry.user_id.in_(select(AiUsageEntry.user_id).where(AiUsageEntry.git_branch == "main")),
+    ]
+    for condition in unprovable:
+        assert usage_source([day, condition]).rollup is False, condition
+        assert usage_source([day], [condition]).rollup is False, condition

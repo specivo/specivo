@@ -9,6 +9,11 @@ totals before and after.
 under a Redis lock, like the wiki trash purge: it records the budget
 thresholds reached this month and mails the administrators and account
 holders (:mod:`specivo.services.ai_spend_budget_service`).
+
+``compact_ai_usage_rollup`` runs every minute from beat
+(``compact-ai-usage-rollup``): it folds the deltas the entry triggers
+appended into ``ai_usage_daily`` (:func:`specivo.services.ai_usage_rollup.
+compact_rollup`, under a PostgreSQL advisory lock so only one runs).
 """
 
 from __future__ import annotations
@@ -94,3 +99,29 @@ async def check_ai_spend_budgets_async(today: date | None = None) -> int:
             mails,
         )
     return len(outcome.alerts)
+
+
+@celery_app.task(ignore_result=True)
+def compact_ai_usage_rollup() -> None:
+    """Fold the pending AI usage deltas into the daily rollup (reads are exact either way)."""
+    try:
+        run_async(compact_ai_usage_rollup_async())
+    except Exception as exc:  # noqa: BLE001
+        # The next run folds what this one left; only the type, the text can quote the statement.
+        logger.warning("AI usage rollup compaction failed: %s", type(exc).__name__)
+
+
+async def compact_ai_usage_rollup_async() -> int | None:
+    """One compaction, committed: the delta rows moved, or None when another run holds the lock."""
+    from specivo.services.ai_usage_rollup import compact_rollup
+    from specivo.tasks._async import task_session
+
+    async with task_session() as session:
+        done = await compact_rollup(session)
+        await session.commit()
+    if done is None:
+        logger.debug("AI usage rollup compaction skipped: another run holds the lock")
+        return None
+    if done.moved:
+        logger.debug("AI usage rollup: %d deltas into %d keys, %d keys emptied", done.moved, done.keys, done.deleted)
+    return done.moved

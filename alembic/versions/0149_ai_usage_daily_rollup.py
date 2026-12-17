@@ -1,4 +1,4 @@
-"""AI usage per day: a rollup the budget check and the spend reports read, kept in step by triggers.
+"""AI usage per day: a rollup the budget check and the spend reports read, fed by triggers through a delta log.
 
 Create Date: 2026-12-17
 Revision ID: 0149
@@ -13,29 +13,46 @@ unpriced entries, the requests, each token class over both buckets and the
 marginal and API-equivalent amounts.
 
 Three statement-level ``AFTER`` triggers on ``ai_usage_entries`` (insert,
-update, delete; transition tables) add each statement's signed delta per key
-with ``INSERT ... ON CONFLICT DO UPDATE`` in the writing transaction, and
-delete a key whose last entry went; a fourth empties the rollup on
-``TRUNCATE``. Triggers rather than service code because they see every write:
-ORM writes, bulk ``UPDATE`` statements (cost recomputation, billing
-re-resolution) and the foreign keys' ``ON DELETE CASCADE`` (a deleted project)
-and ``SET NULL`` (a deleted subscription or billing account), which no service
-call runs. An update that changes no key or sum (a reporter resending the
-same totals, a comment) adds nothing and takes no lock.
+update, delete; transition tables) append each statement's signed delta per
+key to ``ai_usage_daily_delta`` in the writing transaction. That table has no
+index and no unique key, so a writer never waits for or locks a row another
+writer touched: two transactions writing the same day and model cannot
+deadlock or queue on the rollup. Triggers rather than service code because
+they see every write: ORM writes, bulk ``UPDATE`` statements (cost
+recomputation, billing re-resolution) and the foreign keys' ``ON DELETE
+CASCADE`` (a deleted project) and ``SET NULL`` (a deleted subscription or
+billing account), which no service call runs. An update that changes no key
+or sum (a reporter resending the same totals, a comment) appends nothing.
+
+A compactor (Celery beat, about every minute; ``specivo.services.
+ai_usage_rollup.compact_rollup``) moves the deltas into ``ai_usage_daily``
+with one ``DELETE ... RETURNING`` folded per key, and drops keys that reach
+zero entries. Readers sum the rollup and the pending deltas together, so a
+report is exact the moment a write commits; the compactor only keeps the
+delta log short. A fourth trigger empties both tables on ``TRUNCATE``.
+
+The trigger functions run with ``search_path = pg_catalog, public`` and name
+their tables with the schema, like the other trigger functions (0141, 0142,
+0147).
+
+``ck_ai_usage_entries_long_context_counts`` keeps ``long_context`` an object
+of whole, non-negative numbers (or nulls), what ingest writes: the triggers
+and the readers cast each value to ``bigint``, and a stray ``1.5`` or ``"7"``
+would otherwise fail every later write of that row.
 
 The upgrade fills the rollup from the existing entries in one grouped pass,
 with writes to ``ai_usage_entries`` blocked (``SHARE ROW EXCLUSIVE``; reads go
-on) so no write falls between the backfill and the triggers. It took about
-11 seconds for 3 million entries on a test instance; budget about a minute per
-10 million entries.
+on) so no write falls between the backfill and the triggers. Taking that lock
+waits for transactions that are writing entries to finish. The backfill took
+about 11 seconds for 3 million entries on a test instance; budget about a
+minute per 10 million entries.
 
 No index on ``usage_date`` alone is added for the reads that stay on the
 entries (agent time, issue and branch groupings): on PostgreSQL 18 and later
 the planner skip-scans ``ix_ai_usage_entries_project_date`` for a date range
 over every project, and measured faster with it than with a new index.
 
-Downgrade drops the triggers, their functions and the rollup; nothing else
-changed.
+Downgrade drops the triggers, their functions, the check and both tables.
 """
 
 from __future__ import annotations
@@ -47,9 +64,11 @@ down_revision = "0148"
 branch_labels = None
 depends_on = None
 
-_TABLE = "ai_usage_daily"
+_TABLE = "public.ai_usage_daily"
+_DELTA = "public.ai_usage_daily_delta"
+_ENTRIES = "public.ai_usage_entries"
 
-#: Key columns, as on ``ai_usage_entries``, with their types.
+#: Key columns, as on ``ai_usage_entries``, with their types (``ROLLUP_KEYS`` of the model, same order).
 _KEYS: tuple[tuple[str, str, bool], ...] = (
     ("usage_date", "date", False),
     ("user_id", "integer", False),
@@ -84,6 +103,15 @@ _SUMS: tuple[tuple[str, str, bool, str], ...] = (
 _KEY_LIST = ", ".join(k for k, _t, _n in _KEYS)
 _SUM_LIST = ", ".join(s for s, _t, _n, _e in _SUMS)
 
+#: ``long_context`` values the casts above accept: SQL or JSON null, or an object of whole numbers (up to 13
+#: digits) and nulls. The ORM stores ``None`` as JSON ``null``.
+_LONG_CONTEXT_CHECK = (
+    "long_context IS NULL OR jsonb_typeof(long_context) = 'null' OR (jsonb_typeof(long_context) = 'object' "
+    "AND NOT jsonb_path_exists(long_context, "
+    """'strict $.* ? (@.type() != "null" && (@.type() != "number" """
+    """|| !(@.string() like_regex "^[0-9]{1,13}$")))'))"""
+)
+
 
 def _signed(source: str, sign: str) -> str:
     """The rows of transition table *source* as keys plus signed sums (*sign* ``+`` or ``-``), counted rows only."""
@@ -93,38 +121,24 @@ def _signed(source: str, sign: str) -> str:
 
 
 def _function(function: str, sources: tuple[tuple[str, str], ...]) -> str:
-    """Trigger function *function*, adding the delta of *sources* ``(transition table, sign)`` to the rollup."""
+    """Trigger function *function*, appending the delta of *sources* ``(transition table, sign)`` per key."""
     union = "\n        UNION ALL\n        ".join(_signed(table, sign) for table, sign in sources)
-    totals = ", ".join(f"sum(s.{name}) AS {name}" for name, _t, _n, _e in _SUMS)
+    totals = ", ".join(f"sum(s.{name})" for name, _t, _n, _e in _SUMS)
     changed = " OR ".join(
         f"coalesce(sum(s.{name}), 0) <> 0" if nullable else f"sum(s.{name}) <> 0" for name, _t, nullable, _e in _SUMS
     )
-    added = ", ".join(f"{name} = d.{name} + EXCLUDED.{name}" for name, _t, _n, _e in _SUMS)
     return f"""
-CREATE OR REPLACE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $fn$
-DECLARE
-    emptied bigint[];
+CREATE OR REPLACE FUNCTION public.{function}() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, public AS $fn$
 BEGIN
-    -- One signed delta per key, in key order (two writers lock shared keys in the same order).
-    WITH delta AS (
-        SELECT {_KEY_LIST}, {totals}
-        FROM (
-        {union}
-        ) s
-        GROUP BY {_KEY_LIST}
-        HAVING {changed}
-        ORDER BY {_KEY_LIST}
-    ),
-    upserted AS (
-        INSERT INTO {_TABLE} AS d ({_KEY_LIST}, {_SUM_LIST})
-        SELECT {_KEY_LIST}, {_SUM_LIST} FROM delta
-        ON CONFLICT ({_KEY_LIST}) DO UPDATE SET {added}
-        RETURNING d.id, d.entries
-    )
-    SELECT array_agg(id) INTO emptied FROM upserted WHERE entries = 0;
-    IF emptied IS NOT NULL THEN
-        DELETE FROM {_TABLE} WHERE id = ANY(emptied) AND entries = 0;
-    END IF;
+    -- Append only: no unique key, no row lock, nothing another writer waits for.
+    INSERT INTO {_DELTA} ({_KEY_LIST}, {_SUM_LIST})
+    SELECT {_KEY_LIST}, {totals}
+    FROM (
+    {union}
+    ) s
+    GROUP BY {_KEY_LIST}
+    HAVING {changed};
     RETURN NULL;
 END
 $fn$
@@ -144,22 +158,21 @@ _FUNCTIONS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
 )
 
 _TRUNCATE_FUNCTION = f"""
-CREATE OR REPLACE FUNCTION ai_usage_daily_on_truncate() RETURNS trigger LANGUAGE plpgsql AS $fn$
+CREATE OR REPLACE FUNCTION public.ai_usage_daily_on_truncate() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, public AS $fn$
 BEGIN
-    DELETE FROM {_TABLE};
+    TRUNCATE {_TABLE}, {_DELTA};
     RETURN NULL;
 END
 $fn$
-"""  # noqa: S608
+"""
 
 
 def _backfill() -> str:
     sums = ", ".join(f"sum({expr})" for _name, _t, _n, expr in _SUMS)
     keys = ", ".join(f"e.{k}" for k, _t, _n in _KEYS)
-    return (
-        f"INSERT INTO {_TABLE} ({_KEY_LIST}, {_SUM_LIST}) "
-        f"SELECT {keys}, {sums} FROM ai_usage_entries e WHERE e.excluded_at IS NULL GROUP BY {keys}"
-    )  # noqa: S608
+    select = f"SELECT {keys}, {sums} FROM {_ENTRIES} e WHERE e.excluded_at IS NULL GROUP BY {keys}"  # noqa: S608
+    return f"INSERT INTO {_TABLE} ({_KEY_LIST}, {_SUM_LIST}) {select}"
 
 
 def upgrade() -> None:
@@ -169,27 +182,34 @@ def upgrade() -> None:
         f"CREATE TABLE {_TABLE} (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, {', '.join(columns)}) "
         "WITH (fillfactor = 80)"
     )
+    # Append-only log between the triggers and the compactor: no key, no index.
+    op.execute(f"CREATE TABLE {_DELTA} ({', '.join(columns)})")
     # Writers wait from here to the end of the upgrade; readers do not.
-    op.execute("LOCK TABLE ai_usage_entries IN SHARE ROW EXCLUSIVE MODE")
+    op.execute(f"LOCK TABLE {_ENTRIES} IN SHARE ROW EXCLUSIVE MODE")
+    op.execute(
+        f"ALTER TABLE {_ENTRIES} ADD CONSTRAINT ck_ai_usage_entries_long_context_counts CHECK ({_LONG_CONTEXT_CHECK})"
+    )
     op.execute("SET LOCAL work_mem = '256MB'")
     op.execute(_backfill())
-    op.execute(f"CREATE UNIQUE INDEX uq_{_TABLE}_key ON {_TABLE} ({_KEY_LIST}) NULLS NOT DISTINCT")
+    op.execute(f"CREATE UNIQUE INDEX uq_ai_usage_daily_key ON {_TABLE} ({_KEY_LIST}) NULLS NOT DISTINCT")
     op.execute(f"ANALYZE {_TABLE}")
     for name, event, referencing, sources in _FUNCTIONS:
         op.execute(_function(name, sources))
         op.execute(
-            f"CREATE TRIGGER {name} AFTER {event} ON ai_usage_entries REFERENCING {referencing} "
-            f"FOR EACH STATEMENT EXECUTE FUNCTION {name}()"
+            f"CREATE TRIGGER {name} AFTER {event} ON {_ENTRIES} REFERENCING {referencing} "
+            f"FOR EACH STATEMENT EXECUTE FUNCTION public.{name}()"
         )
     op.execute(_TRUNCATE_FUNCTION)
     op.execute(
-        "CREATE TRIGGER ai_usage_daily_on_truncate AFTER TRUNCATE ON ai_usage_entries "
-        "FOR EACH STATEMENT EXECUTE FUNCTION ai_usage_daily_on_truncate()"
+        f"CREATE TRIGGER ai_usage_daily_on_truncate AFTER TRUNCATE ON {_ENTRIES} "
+        "FOR EACH STATEMENT EXECUTE FUNCTION public.ai_usage_daily_on_truncate()"
     )
 
 
 def downgrade() -> None:
     for name in ("ai_usage_daily_on_truncate", *(f[0] for f in _FUNCTIONS)):
-        op.execute(f"DROP TRIGGER IF EXISTS {name} ON ai_usage_entries")
-        op.execute(f"DROP FUNCTION IF EXISTS {name}()")
+        op.execute(f"DROP TRIGGER IF EXISTS {name} ON {_ENTRIES}")
+        op.execute(f"DROP FUNCTION IF EXISTS public.{name}()")
+    op.execute(f"ALTER TABLE {_ENTRIES} DROP CONSTRAINT IF EXISTS ck_ai_usage_entries_long_context_counts")
+    op.execute(f"DROP TABLE IF EXISTS {_DELTA}")
     op.execute(f"DROP TABLE IF EXISTS {_TABLE}")
