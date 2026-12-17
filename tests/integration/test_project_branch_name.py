@@ -38,8 +38,10 @@ async def issue(admin_client: AsyncClient, db_session: AsyncSession, project: Pr
     from sqlalchemy import select
 
     from specivo.models.user import User
+    from specivo.testing.conftest_base import fixture_login
 
-    admin = (await db_session.execute(select(User).where(User.login == "admin_fixture_user"))).scalar_one()
+    admin_login = fixture_login("admin_fixture_user")
+    admin = (await db_session.execute(select(User).where(User.login == admin_login))).scalar_one()
     created = await IssueService().create(
         db_session,
         project,
