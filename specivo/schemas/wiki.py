@@ -88,7 +88,16 @@ class WikiContentVersionOut(BaseModel):
     author: IdName
     comments: str | None
     created_at: datetime
-    # Always set for one version; in a history list only when asked for (``include_text``).
+    text: str
+
+
+class WikiVersionListItem(BaseModel):
+    """One version in a page's history list: its text only when asked for (``include_text``)."""
+
+    version: int
+    author: IdName
+    comments: str | None
+    created_at: datetime
     text: str | None = None
 
 
@@ -106,7 +115,7 @@ class WikiTrashListResponse(BaseModel):
 
 
 class WikiVersionsResponse(BaseModel):
-    versions: list[WikiContentVersionOut]
+    versions: list[WikiVersionListItem]
 
 
 # ---------------------------------------------------------------------------

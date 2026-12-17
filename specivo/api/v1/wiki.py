@@ -23,6 +23,7 @@ from specivo.schemas.wiki import (
     WikiPageUpdate,
     WikiPageWithContent,
     WikiTrashListResponse,
+    WikiVersionListItem,
     WikiVersionsResponse,
     page_with_content,
 )
@@ -419,7 +420,7 @@ async def get_wiki_page_history(
 
     return WikiVersionsResponse(
         versions=[
-            WikiContentVersionOut(
+            WikiVersionListItem(
                 version=v.version,
                 author=IdName(id=v.author_id, name=v.author.display_name),
                 comments=v.comments,
