@@ -237,11 +237,22 @@ class TestWikiPageEdits:
         await db_session.commit()
         before = await _rows(db_session, "wiki_page", page.id)
 
-        await _edit(db_session, world, page, _page_text([0, 1, 2], {2: " Updated."}))
+        page = await _edit(db_session, world, page, _page_text([0, 1, 2], {2: " Updated."}))
 
         after = await _rows(db_session, "wiki_page", page.id)
-        assert after[:2] == before[:2]
+        assert [(r[0], r[1], r[4]) for r in after[:2]] == [(r[0], r[1], r[4]) for r in before[:2]]
         assert after[2][1] != before[2][1]
+        # The kept chunks got their hash stored once; the next save of the same text writes nothing.
+        hashes = await db_session.execute(
+            text(
+                "SELECT count(*) FROM search_chunks c JOIN search_sources s ON s.id = c.source_id"
+                " WHERE s.source_type = 'wiki_page' AND s.entity_id = :e AND c.content_hash IS NULL"
+            ),
+            {"e": page.id},
+        )
+        assert hashes.scalar_one() == 0
+        await _edit(db_session, world, page, _page_text([0, 1, 2], {2: " Updated."}))
+        assert await _rows(db_session, "wiki_page", page.id) == after
 
 
 class TestSameResultsAsAFullRebuild:

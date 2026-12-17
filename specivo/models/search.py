@@ -114,6 +114,7 @@ class SearchChunk(Base, TimestampMixin):
     __table_args__ = (
         # Deferrable (checked at the end of each statement): re-indexing a source's chunks in one
         # UPDATE can swap or shift indexes (search_index_service._apply_plan). Migration 0153.
+        # Being deferrable, it cannot be an ON CONFLICT arbiter or the target of a foreign key.
         UniqueConstraint("source_id", "chunk_index", name="uq_search_chunk", deferrable=True, initially="IMMEDIATE"),
         Index("ix_search_chunks_fts", "search_vector", postgresql_using="gin"),
         # A project's keyword search walks its chunks of one type, newest first.

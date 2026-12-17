@@ -22,27 +22,40 @@ def chunk_hash(text: str) -> bytes:
 
 @dataclass(frozen=True, slots=True)
 class StoredChunk:
-    """A chunk row of a source as the diff needs it: its id, place and content hash."""
+    """A chunk row of a source as the diff needs it: its id, place and content hash.
+
+    ``hash_stored`` is false for a chunk written before hashes were stored, whose
+    hash was computed from its text: the plan writes it, so it is not hashed again.
+    """
 
     id: int
     chunk_index: int
     content_hash: bytes
+    hash_stored: bool = True
 
 
 @dataclass(slots=True)
 class ChunkPlan:
     """How to turn a source's stored chunks into new ones while writing as little as possible.
 
-    ``kept`` chunks stay as they are (no write at all), ``moved`` ones only get
-    a new ``chunk_index`` (their content, full-text vector and embeddings stay),
-    ``deleted`` ones go with their embeddings, and ``inserted`` ones are new
-    rows to embed.
+    ``kept`` chunks stay as they are (no write at all, unless their hash is
+    to be stored: ``rehashed``), ``moved`` ones get a new ``chunk_index`` (an
+    update of the chunk row only: content, full-text vector and embeddings
+    stay), ``deleted`` ones go with their embeddings, and ``inserted`` ones are
+    new rows to embed. ``moved`` and ``rehashed`` are ``(chunk id, chunk_index,
+    content hash)``.
     """
 
     kept: list[int] = field(default_factory=list)
-    moved: list[tuple[int, int]] = field(default_factory=list)
+    moved: list[tuple[int, int, bytes]] = field(default_factory=list)
+    rehashed: list[tuple[int, int, bytes]] = field(default_factory=list)
     deleted: list[int] = field(default_factory=list)
     inserted: list[tuple[int, str, bytes]] = field(default_factory=list)
+
+    @property
+    def updated(self) -> list[tuple[int, int, bytes]]:
+        """The chunk rows to update in place: moved ones, and kept ones whose hash was not stored."""
+        return self.moved + self.rehashed
 
     @property
     def content_changed(self) -> bool:
@@ -69,7 +82,7 @@ def plan_chunks(stored: Iterable[StoredChunk], chunks: list[str]) -> ChunkPlan:
     for idx in unmatched:
         candidates = free.get(hashes[idx])
         if candidates:
-            plan.moved.append((candidates.pop(0).id, idx))
+            plan.moved.append((candidates.pop(0).id, idx, hashes[idx]))
         else:
             plan.inserted.append((idx, chunks[idx], hashes[idx]))
     plan.deleted = sorted(row.id for rows in free.values() for row in rows)
@@ -86,6 +99,8 @@ def _keep_in_place(
         row = at_index.get(idx)
         if row is not None and row.content_hash == digest:
             plan.kept.append(row.id)
+            if not row.hash_stored:
+                plan.rehashed.append((row.id, idx, digest))
             del at_index[idx]
         else:
             unmatched.append(idx)

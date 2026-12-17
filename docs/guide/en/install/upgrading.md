@@ -490,12 +490,15 @@ text changed, instead of all of them. Unchanged chunks keep their embeddings, so
 longer embeds the whole page again or leaves dead rows in the vector index.
 
 Migration `0153` adds a `content_hash` column to `search_chunks` (no table rewrite, no backfill:
-existing chunks get their hash when their source is next edited) and rebuilds the unique index on
-`(source_id, chunk_index)` as deferrable. The rebuild reads `search_chunks` once, a few seconds per
-million chunks, and holds back chunk writes (saving content) meanwhile. You don't need to run
-anything.
+existing chunks get their hash when their source is next edited) and makes the unique index on
+`(source_id, chunk_index)` deferrable. The new index is built with `CREATE INDEX CONCURRENTLY`
+(a few seconds per million chunks), so search and saving go on during the build; only the short
+swap at the end waits for running searches. If the upgrade is interrupted during the build, run
+`make migrate` again: an invalid index left behind is dropped and built again. You don't need to
+run anything.
 
-To give back the space earlier wiki edits left in the vector index, run once after the upgrade:
+Earlier wiki edits left dead rows in the vector index. A vacuum marks their space reusable for new
+rows (it does not shrink the files); run it once after the upgrade:
 
 ```bash
 docker compose exec db psql -U specivo specivo -c "VACUUM (ANALYZE) search_chunks" -c "VACUUM (ANALYZE) chunk_embeddings"

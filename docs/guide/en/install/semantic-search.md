@@ -314,9 +314,9 @@ Indexing happens in two steps, and only the second needs the model.
    the latest text.
 
 An edit rewrites only the chunks whose text changed. Editing one section of a long wiki page
-replaces that section's chunk and embeds it again; the other chunks and their embeddings are left
-as they are, even when a new section above them moved them down the page. Saving without a change
-writes nothing. Two exceptions rewrite every chunk of a page: renaming it (each chunk starts with
+replaces that section's chunk and embeds it again; the other chunks keep their embeddings, even
+when a new section above them moved them down the page (they only get their new position). Saving
+without a change writes nothing. Two exceptions rewrite every chunk of a page: renaming it (each chunk starts with
 the title), and an edit that changes how small sections are merged into chunks (see the table
 above), which can shift the sections after it into other chunks.
 

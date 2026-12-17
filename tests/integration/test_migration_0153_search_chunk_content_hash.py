@@ -42,6 +42,15 @@ async def _scalar(sql: str):
         await engine.dispose()
 
 
+async def _execute(sql: str) -> None:
+    engine = create_async_engine(os.environ["DATABASE_URL"]).execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text(sql))
+    finally:
+        await engine.dispose()
+
+
 async def _state() -> tuple[bool, bool | None, bool | None]:
     """Whether ``content_hash`` exists, and ``uq_search_chunk``'s (deferrable, unique-index) flags."""
     has_column = await _scalar(
@@ -67,5 +76,23 @@ async def test_upgrade_and_downgrade() -> None:
         )
         _alembic("downgrade", "0152")
         assert await _state() == (False, False, True)
+    finally:
+        _alembic("upgrade", "head")
+
+
+async def test_an_invalid_index_left_by_a_cancelled_build_is_built_again() -> None:
+    _alembic("downgrade", "0152")
+    try:
+        await _execute("CREATE UNIQUE INDEX uq_search_chunk_deferrable ON search_chunks (source_id, chunk_index)")
+        await _execute(
+            "UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'uq_search_chunk_deferrable'::regclass"
+        )
+        _alembic("upgrade", "0153")
+        assert await _state() == (True, True, True)
+        assert await _scalar("SELECT to_regclass('uq_search_chunk_deferrable') IS NULL") is True
+        # Running the upgrade's statements again changes nothing.
+        _alembic("downgrade", "0152")
+        _alembic("upgrade", "0153")
+        assert await _state() == (True, True, True)
     finally:
         _alembic("upgrade", "head")

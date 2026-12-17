@@ -79,3 +79,65 @@ async def test_two_writers_of_one_source_take_turns(existing: bool) -> None:
             )
             await cleanup.execute(delete(Project.__table__).where(Project.__table__.c.key == "CHCC"))
         await engine.dispose()
+
+
+async def _chunk_ids(conn: AsyncConnection) -> dict[str, int]:
+    result = await conn.execute(
+        text(
+            "SELECT c.content, c.id FROM search_chunks c JOIN search_sources s ON s.id = c.source_id"
+            " WHERE s.source_type = 'wiki_page' AND s.entity_id = :e"
+        ),
+        {"e": _ENTITY},
+    )
+    return {content: chunk_id for content, chunk_id in result.all()}
+
+
+async def test_writer_waits_for_an_embedding_in_flight_without_deadlock() -> None:
+    """An embedding writer holds the chunks FOR SHARE in id order; a writer that deletes one and moves others waits.
+
+    The writer below deletes the highest chunk id and moves the lowest. Had it
+    locked them in that order, it would hold the high chunk while waiting for the
+    low one, and the embedder's next lock (the high chunk) would close a cycle.
+    """
+    engine = create_async_engine(os.environ["DATABASE_URL"])
+    project = ProjectFactory.build(key="CHCD", identifier="chunk-deadlock", name="Chunk Deadlock")
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            session.add(project)
+            await session.commit()
+            project_id = project.id
+        async with engine.begin() as setup:
+            await _write(setup, project_id, ["alpha", "beta", "gamma"])
+            ids = await _chunk_ids(setup)
+        low, high = ids["alpha"], ids["gamma"]
+        assert low < ids["beta"] < high
+
+        async with engine.connect() as embedder, engine.connect() as writer:
+            await embedder.begin()
+            await embedder.execute(text("SET LOCAL lock_timeout = '10s'"))
+            await embedder.execute(text("SELECT id FROM search_chunks WHERE id = :i FOR SHARE"), {"i": low})
+
+            await writer.begin()
+            await writer.execute(text("SET LOCAL lock_timeout = '20s'"))
+            # beta, alpha: moves alpha (low id) and beta, deletes gamma (high id).
+            waiting = asyncio.create_task(_write(writer, project_id, ["beta", "alpha"]))
+            await asyncio.sleep(0.5)
+            assert not waiting.done(), "the writer must wait for the embedding writer"
+
+            # The embedder's next chunk, in id order: it must not be held by the waiting writer.
+            await embedder.execute(text("SELECT id FROM search_chunks WHERE id = :i FOR SHARE"), {"i": high})
+            await embedder.commit()
+
+            await asyncio.wait_for(waiting, timeout=20)
+            await writer.commit()
+
+        async with engine.connect() as check:
+            assert await _stored(check) == [(0, "beta"), (1, "alpha")]
+            assert await _chunk_ids(check) == {"beta": ids["beta"], "alpha": low}
+    finally:
+        async with engine.begin() as cleanup:
+            await cleanup.execute(
+                text("DELETE FROM search_sources WHERE source_type = 'wiki_page' AND entity_id = :e"), {"e": _ENTITY}
+            )
+            await cleanup.execute(delete(Project.__table__).where(Project.__table__.c.key == "CHCD"))
+        await engine.dispose()
