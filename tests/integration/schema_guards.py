@@ -8,7 +8,8 @@ options, expressions, ``INCLUDE`` columns and predicate), never by name.
 
 - :func:`redundant_indexes`: two indexes with the same definition, or a plain
   non-unique B-tree index whose key columns lead a longer B-tree index with the
-  same predicate.
+  same predicate. The longer one may go on with expressions (``(project_id,
+  lower(name))`` leads with ``project_id``).
 - :func:`bare_foreign_keys`: a foreign key whose columns do not lead any index
   of the table. On a partitioned table, the partition key columns may be left
   out (partition pruning finds them). The clones PostgreSQL adds for each
@@ -173,12 +174,15 @@ def _is_plain_btree(index: IndexDef) -> bool:
 
 
 def _leads(shorter: IndexDef, longer: IndexDef) -> bool:
-    """Whether *shorter*'s key columns are the first key columns of *longer*, with the same predicate."""
+    """Whether *shorter*'s key columns are the first key columns of *longer*, with the same predicate.
+
+    *shorter* is plain (no expression), so when its columns equal *longer*'s
+    first ones those are plain columns too: an expression shows as column 0.
+    """
     count = shorter.key_count
     return (
         shorter.table == longer.table
         and longer.method == "btree"
-        and longer.expressions is None
         and longer.key_count > count
         and shorter.predicate == longer.predicate
         and shorter.key(count) == longer.key(count)

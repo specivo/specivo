@@ -20,6 +20,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.models.issue import Issue
 from specivo.models.journal import ATTACHMENT_DETAIL, Journal, JournalDetail
 from specivo.models.project import EnabledModule, Project
@@ -275,7 +276,9 @@ async def test_another_transaction_cannot_add_an_entry_while_an_upload_joins_one
     await db_session.commit()
 
     async with db_engine.connect() as other:
-        free = text("SELECT pg_try_advisory_xact_lock(:issue_id)")
+        free = text("SELECT pg_try_advisory_xact_lock(:namespace, :issue_id)").bindparams(
+            namespace=int(LockNamespace.JOURNAL_ISSUE)
+        )
         assert (await other.execute(free, {"issue_id": issue.id})).scalar_one() is True
         await other.rollback()
 

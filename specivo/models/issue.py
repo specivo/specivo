@@ -70,13 +70,14 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
         Index("ix_issues_assigned_to_id", "assigned_to_id"),
         Index("ix_issues_parent_id", "parent_id"),
         Index("ix_issues_fixed_version_id", "fixed_version_id"),
-        # FK indexes — PostgreSQL does NOT auto-index FK columns
-        Index("ix_issues_tracker_id", "tracker_id"),
-        Index("ix_issues_priority_id", "priority_id"),
+        # The "own" visibility (author or assignee) and the dashboard's activity of one person.
         Index("ix_issues_author_id", "author_id"),
-        # Partial: only issues an agent created for a person hold one.
-        Index("ix_issues_on_behalf_of_id", "on_behalf_of_id", postgresql_where=text("on_behalf_of_id IS NOT NULL")),
-        Index("ix_issues_category_id", "category_id"),
+        # Deleting a project deletes its categories, each clearing its issues (SET NULL).
+        # Partial: most issues have no category.
+        Index("ix_issues_category_id", "category_id", postgresql_where=text("category_id IS NOT NULL")),
+        # No index on tracker_id, priority_id or on_behalf_of_id (migration 0154): trackers,
+        # priorities and users are never deleted, and a tracker or priority (a handful of
+        # values) is too unselective for an index to help a read (schema guard allow-list).
         Index("ix_issues_sprint_id", "sprint_id"),
         Index("ix_issues_updated_at", "updated_at"),
         # Autocomplete matches subjects with ILIKE '%q%' (3 characters or more);
@@ -98,12 +99,13 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
         ),
         # GIN index on metadata JSONB for key/value queries
         Index("ix_issues_metadata_gin", "issue_metadata", postgresql_using="gin"),
-        Index("ix_issues_recurring_pattern_id", "recurring_pattern_id"),
         # The nested-set shifts run ``WHERE root_id = :r AND lft >= :x`` (and on
         # rgt) under the tree's lock on every subtask insert and move.
         Index("ix_issues_root_id_lft", "root_id", "lft"),
         # DB-level idempotency guard: at most one issue per (pattern, occurrence).
-        # Partial so non-recurring issues (NULL pattern) are unconstrained.
+        # Partial so non-recurring issues (NULL pattern) are unconstrained. It leads
+        # with recurring_pattern_id, so it also serves the pattern's lookups and
+        # its ON DELETE SET NULL (``col = x`` implies the predicate).
         Index(
             "uq_issue_occurrence",
             "recurring_pattern_id",

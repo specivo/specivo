@@ -508,6 +508,41 @@ Breaking change in `GET /api/v1/projects/{key}/wiki/{slug}/versions/`: the histo
 includes each version's `text` (it is `null`). Pass `include_text=true` to get it, or read one
 version from `.../versions/{version}/`, which still returns its text.
 
+### Fewer indexes on the busiest tables (migration `0154`)
+
+Migration `0154` drops indexes that writes paid for and no read needed, on the tables written most:
+AI usage entries, links, agent work activity, comments and history (`journals`) and issues. Each
+one indexed a column whose parent row is never deleted (a user, a currency, an AI tool, a billing
+account, a tracker, a priority) and that no page or report reads by. Users are deactivated, never
+deleted, so their columns need no index for that. Indexes that deleting an API key, a subscription,
+a price, an attachment, a version or a project needs are kept. Four indexes become partial (only the
+rows that have a value) and five are added: AI usage entries by subscription and day (replacing the
+subscription index), three on `recurring_patterns` for deleted versions, sprints and categories, and
+the work activity's day for the purge below. `ix_tags_project_id` goes (the unique tag name index
+covers it). The migration's docstring lists every index with its reason.
+
+Everything is built and dropped with `CONCURRENTLY`, so Specivo keeps working during the upgrade.
+Each drop waits for the transactions running on its table; each build reads its table twice. If the
+upgrade is interrupted, run `make migrate` again. Its downgrade builds the dropped indexes again.
+You don't need to run anything.
+
+### Work activity is kept for 400 days
+
+The [work activity](../ai-agents/reporting-ai-usage.md#work-activity) the ai-usage reporter sends
+(files, lines, tests and the timeline of each agent thread) is now deleted once it is 400 days old,
+by its UTC day, once a day. The first run after the upgrade deletes everything older, in batches,
+over as many nights as it takes. Usage entries, costs and measured time are kept, and so are agent
+sessions: an older session keeps its rows and subagents, but its page no longer shows that work.
+The ingest already refused activity older than 400 days, so a reporter that sends old records again
+cannot bring them back.
+
+To keep everything, set `AGENT_ACTIVITY_RETENTION_DAYS=0` in `.env` and run `docker compose up -d`
+before the upgrade's first night. A shorter period also works; the ingest then answers records
+older than it with `expired`. See [Configuration](configuration.md).
+
+The outgoing webhook delivery log also keeps up now at any volume: the hourly clean-up deletes old
+deliveries until none is left or a minute has passed, instead of at most 50,000 per run.
+
 ### Requests and background tasks have time limits; the bundled PostgreSQL gets a settings profile
 
 Three new defaults can change how an install behaves:

@@ -10,7 +10,9 @@ duplicates. Both keys are ``int4``.
 
 Single-key locks (one ``bigint``, such as ``pg_advisory_xact_lock(hashtext(...))``)
 live in a key space PostgreSQL keeps apart from the two-key one and are not
-listed here.
+listed here. A lock keyed by an entity id takes the two-key form with a
+namespace of its own: a bare id in the single-key space would wait on any
+other feature that locks the same number (an issue id and a user id, say).
 """
 
 from __future__ import annotations
@@ -54,6 +56,11 @@ class LockNamespace(enum.IntEnum):
     AI_USAGE_ROLLUP = 0x5350_0003
     #: Changes to one issue tree's nested set (``nested_set_service``, the second key is the root issue id).
     ISSUE_TREE = 0x5350_0004
+    #: Adding journals to one issue (``journal_service``, the second key is the issue id).
+    JOURNAL_ISSUE = 0x5350_0005
+    #: The agent sessions read model's tree writes of one account (``agent_work_session_service``,
+    #: the second key is the user id).
+    AGENT_WORK_SESSION_ACCOUNT = 0x5350_0006
 
 
 __all__ = ["LockNamespace"]

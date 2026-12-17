@@ -45,6 +45,13 @@ idempotency_key)``: a resend replaces everything stored (``updated``, the
 revision grows) or changes nothing (``unchanged``). A record of a lower level
 than the stored one clears what only the higher level carried.
 
+Retention
+---------
+A record dated before the activity retention cutoff
+(``AGENT_ACTIVITY_RETENTION_DAYS``, :mod:`specivo.services.agent_activity_retention`)
+is refused with ``expired``: the purge deleted, or is about to delete, its
+group, and a reporter that lost its state must not bring it back as new.
+
 Audit
 -----
 Like the usage ingest: an activity stored or changed for someone else writes
@@ -55,7 +62,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select, tuple_
@@ -83,6 +90,7 @@ from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services import ai_usage_write_guard
+from specivo.services.agent_activity_retention import activity_cutoff, is_expired
 from specivo.services.agent_work_session_rebuilds import queue_rebuild
 from specivo.services.ai_usage_ingest_service import contract_error
 from specivo.services.ai_usage_service import ON_BEHALF_REFUSED, AiUsageService
@@ -107,6 +115,14 @@ def _usage_not_found() -> RecordRejectedError:
         "usage_not_found",
         "No usage entry with this key reported by this account; send the usage record first",
         "usage_key",
+    )
+
+
+def _expired() -> RecordRejectedError:
+    return RecordRejectedError(
+        "expired",
+        "Agent activity of this day is past this server's retention and is no longer stored",
+        "usage_date",
     )
 
 
@@ -147,6 +163,8 @@ class _Batch:
     users: dict[str, User | None] = field(default_factory=dict)
     seen: set[tuple[str, str]] = field(default_factory=set)
     for_others_anywhere: bool | None = None
+    #: The first UTC day whose activity is kept (``None``: kept forever).
+    cutoff: date | None = None
     #: Tokens by class of the usage entries the actor reported, per :data:`_TotalsKey` (read once per batch).
     totals: dict[_TotalsKey, dict[str, int]] = field(default_factory=dict)
 
@@ -164,7 +182,10 @@ class AgentActivityIngestService:
         request: Request | None = None,
     ) -> list[ActivityResult]:
         """One :class:`ActivityResult` per record, in order. Never raises for a bad record."""
-        batch = _Batch(actor=actor, api_key_id=api_key_id, request=request, now=utcnow())
+        now = utcnow()
+        batch = _Batch(
+            actor=actor, api_key_id=api_key_id, request=request, now=now, cutoff=activity_cutoff(today=now.date())
+        )
         parsed = [self._parse(batch, index, raw) for index, raw in enumerate(records)]
         batch.totals = await self._usage_totals(session, actor, [r for _result, r in parsed if r is not None])
         return [
@@ -187,7 +208,10 @@ class AgentActivityIngestService:
             result.error = problem
             return result, None
         try:
-            return result, parse_record(strip_unknown(raw, unknown), batch.now)
+            record = parse_record(strip_unknown(raw, unknown), batch.now)
+            if is_expired(record.usage_date, batch.cutoff):
+                raise _expired()
+            return result, record
         except RecordRejectedError as exc:
             result.error = exc.problem
         except KeyError, IndexError, TypeError, ValueError:

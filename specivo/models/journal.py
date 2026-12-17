@@ -61,19 +61,18 @@ class Journal(Base, TimestampMixin):
         ),
         # Per-entity sequence uniqueness
         UniqueConstraint("issue_id", "sequence", name="uq_journals_issue_sequence"),
-        # BRIN index for time-ordered append-only data
-        Index("idx_journals_created_at_brin", "created_at", postgresql_using="brin"),
         # Composite index for project activity feed (I10 fix)
         Index("idx_journals_project_created", "project_id", "created_at"),
         # The dashboard activity feed: the newest entries of the whole instance in
         # order, so a feed read stops after its page instead of sorting every
         # journal the reader can reach (migration 0145).
         Index("ix_journals_created_at_id", text("created_at DESC"), text("id DESC")),
-        # The user foreign keys without an index of their own: deleting a user
-        # clears them (SET NULL). Partial, as most entries hold neither.
-        Index("ix_journals_edited_by_id", "edited_by_id", postgresql_where=text("edited_by_id IS NOT NULL")),
-        Index("ix_journals_resolved_by_id", "resolved_by_id", postgresql_where=text("resolved_by_id IS NOT NULL")),
-        Index("ix_journals_on_behalf_of_id", "on_behalf_of_id", postgresql_where=text("on_behalf_of_id IS NOT NULL")),
+        # Deleting an API key clears it (SET NULL). Partial: most entries are not written through a key.
+        Index("ix_journals_api_key_id", "api_key_id", postgresql_where=text("api_key_id IS NOT NULL")),
+        # Deleting a comment (or its issue) clears the replies' link (SET NULL). Partial: most are no reply.
+        Index("ix_journals_reply_to_id", "reply_to_id", postgresql_where=text("reply_to_id IS NOT NULL")),
+        # No index on edited_by_id, resolved_by_id or on_behalf_of_id (migration 0154): users
+        # are never deleted and no read starts from them (schema guard allow-list).
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -104,6 +103,7 @@ class Journal(Base, TimestampMixin):
     # Authorship
     # ------------------------------------------------------------------
 
+    # Indexed for the dashboard's activity of one person (``dashboard_activity``).
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
@@ -114,7 +114,6 @@ class Journal(Base, TimestampMixin):
     api_key_id: Mapped[int | None] = mapped_column(
         ForeignKey("api_keys.id", ondelete="SET NULL"),
         nullable=True,
-        index=True,
     )
     # The person an agent acted for, copied from the acting principal when the
     # entry is written (``specivo.services.acting_principal``; set by
@@ -142,7 +141,6 @@ class Journal(Base, TimestampMixin):
     reply_to_id: Mapped[int | None] = mapped_column(
         ForeignKey("journals.id", ondelete="SET NULL"),
         nullable=True,
-        index=True,
     )
 
     # ------------------------------------------------------------------

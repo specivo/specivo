@@ -90,7 +90,8 @@ async def test_head_has_the_table_its_constraints_and_indexes() -> None:
     indexes = {r[0] for r in await _execute("SELECT indexname FROM pg_indexes WHERE tablename = 'ai_usage_entries'")}
     assert {
         "uq_ai_usage_entries_user_key",
-        "ix_ai_usage_entries_project_date",
+        # ix_ai_usage_entries_project_date went in 0154: this one leads with the project too.
+        "ix_ai_usage_entries_project_unattended_date",
         "ix_ai_usage_entries_user_date",
         "ix_ai_usage_entries_issue_id",
         "ix_ai_usage_entries_reporter_date",

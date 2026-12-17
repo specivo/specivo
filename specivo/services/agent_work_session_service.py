@@ -53,6 +53,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import set_committed_value
 
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
 from specivo.models.agent_work_activity import COUNTER_COLUMNS, AgentWorkActivity
@@ -71,6 +72,7 @@ from specivo.models.agent_work_session import (
 )
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
+from specivo.services.agent_activity_retention import is_settled
 from specivo.services.agent_session_steps import read_step_rows, step_windows
 from specivo.services.agent_step_attribution import (
     BASIS_CONNECTION,
@@ -156,10 +158,11 @@ async def lock_account_tree(session: AsyncSession, user_id: int) -> None:
     Rebuilds of one client session also change rows of others in its tree
     (a parent hangs its children under it, re-roots their subtrees, keeps the
     root's counts), and trees never cross accounts: one transaction advisory
-    lock per account keeps those writes consistent and free of row lock
-    cycles. Re-entrant within a transaction.
+    lock per account (``LockNamespace.AGENT_WORK_SESSION_ACCOUNT``, keyed by
+    the user id) keeps those writes consistent and free of row lock cycles.
+    Re-entrant within a transaction.
     """
-    await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(literal(f"agent_work_sessions:{user_id}")))))
+    await session.execute(select(func.pg_advisory_xact_lock(int(LockNamespace.AGENT_WORK_SESSION_ACCOUNT), user_id)))
 
 
 def _gets_connection_row(window: AgentSession) -> bool:
@@ -724,6 +727,11 @@ class AgentWorkSessionService:
         with a transaction advisory lock. Returns the main row, or ``None``
         when the client session has none.
 
+        A *settled* client session (every usage entry before the activity
+        retention cutoff, and no activity row left) is not rebuilt: its rows
+        stay as last built, since its activity was purged
+        (``agent_activity_retention``). Returns ``None`` for it.
+
         Specivo steps: the newest ``STEP_READ_LIMIT`` audit rows of the
         session's windows are assigned to its threads
         (``agent_work_session_builder.apply_steps``) and counted on the rows
@@ -801,6 +809,9 @@ class _ClientSessionRebuild:
         declaring = await self._windows()
         entries = await self._entries()
         activities = await self._activities()
+        if not activities and is_settled([e.usage_date for e in entries]):
+            # Its activity is past retention: keep its rows as built.
+            return None
         candidates, evidence, tree = await self._candidates(
             entries, activities, parent_ref(self.external, entries, declaring), main_tool(entries)
         )
@@ -824,15 +835,7 @@ class _ClientSessionRebuild:
 
         plan = plan_client_session(self.external, entries, activities, windows, marks)
         if plan is None:
-            lost = [
-                c.agent_session_id
-                for c in connections
-                if main is not None and c.work_session_id == main.id and c.match == MATCH_MARKS
-            ]
-            if session_rows or origin_rows:
-                await self._drop(main, session_rows, origin_rows)
-            await self._restore_windows(lost)
-            await self._finish()
+            await self._drop_session(main, session_rows, origin_rows, connections)
             return None
 
         if windows:
@@ -924,6 +927,7 @@ class _ClientSessionRebuild:
                 AiUsageEntry.created_at,
                 AiUsageEntry.parent_session_id,
                 AiUsageEntry.tool_slug,
+                AiUsageEntry.usage_date,
             ).where(AiUsageEntry.user_id == self.user_id, AiUsageEntry.external_session_id == self.external)
         )
         return [EntrySource(*row) for row in result.all()]
@@ -1681,6 +1685,24 @@ class _ClientSessionRebuild:
             if window is not None and window.user_id == self.user_id:
                 await service._rebuild_unmatched(self.db, window)
         self.changed = True
+
+    async def _drop_session(
+        self,
+        main: AgentWorkSession | None,
+        session_rows: list[AgentWorkSession],
+        origin_rows: list[AgentWorkSession],
+        connections: list[AgentWorkSessionConnection],
+    ) -> None:
+        """Nothing names the client session any more: drop its rows and give matched windows their own back."""
+        lost = [
+            c.agent_session_id
+            for c in connections
+            if main is not None and c.work_session_id == main.id and c.match == MATCH_MARKS
+        ]
+        if session_rows or origin_rows:
+            await self._drop(main, session_rows, origin_rows)
+        await self._restore_windows(lost)
+        await self._finish()
 
     async def _drop(
         self,

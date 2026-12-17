@@ -462,6 +462,12 @@ class Settings(BaseSettings):
     # 0 keeps them all.
     notification_retention_days: int = Field(default=90, ge=0)
 
+    # Agent work activity (the reporter's per-thread summaries: counters, timeline,
+    # names): rows whose UTC day is more than this many days ago are deleted daily
+    # (``purge_agent_work_activities``), and the ingest refuses records that old.
+    # Usage entries, costs and the agent session rows stay. 0 keeps everything.
+    agent_activity_retention_days: int = Field(default=400, ge=0)
+
     # MCP Streamable HTTP sessions.
     # How long a session may go unused before it expires: the Redis entry's
     # sliding TTL, refreshed on every request. Until then a client returning

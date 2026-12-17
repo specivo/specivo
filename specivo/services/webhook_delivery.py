@@ -42,6 +42,7 @@ from specivo.core.constants import (
     WEBHOOK_MAX_ATTEMPTS,
     WEBHOOK_PURGE_BATCH,
     WEBHOOK_PURGE_MAX_BATCHES,
+    WEBHOOK_PURGE_TIME_BUDGET_SECONDS,
     WEBHOOK_RESPONSE_MAX_BYTES,
     WEBHOOK_SWEEP_BATCH,
 )
@@ -49,6 +50,7 @@ from specivo.core.net_safety import BlockedAddressError, Resolver, UnresolvableH
 from specivo.core.utils import utcnow
 from specivo.models.webhook import DELIVERY_FAILED, DELIVERY_PENDING, DELIVERY_SUCCEEDED, Webhook, WebhookDelivery
 from specivo.schemas.webhook import WebhookEvent
+from specivo.services.batched_delete import delete_in_batches
 from specivo.services.webhook_events import backoff_seconds, encode_body, signature_header
 
 logger = logging.getLogger(__name__)
@@ -310,23 +312,26 @@ async def purge_old_deliveries(
     session: AsyncSession,
     batch_size: int = WEBHOOK_PURGE_BATCH,
     max_batches: int = WEBHOOK_PURGE_MAX_BATCHES,
+    time_budget: float = WEBHOOK_PURGE_TIME_BUDGET_SECONDS,
 ) -> int:
     """Delete settled deliveries past the retention period; returns how many.
 
     Pending rows are never touched, however old. Rows go *batch_size* at a
     time, each batch committed on its own so one run never holds many row
-    locks for long, and at most *max_batches* batches per run so a large
-    backlog is worked off over several runs. The status values are inlined so
-    the planner can use the partial index ``ix_webhook_deliveries_settled_created_at``.
+    locks for long, until none is left, *time_budget* seconds are spent or
+    *max_batches* batches ran (``batched_delete``): a run keeps up with the
+    write rate, and a larger backlog is worked off over the next runs. The
+    status values are inlined so the planner can use the partial index
+    ``ix_webhook_deliveries_settled_created_at``.
     """
     cutoff = utcnow() - timedelta(days=WEBHOOK_DELIVERY_RETENTION_DAYS)
-    stmt = purge_batch_statement(cutoff, batch_size)
-    total = 0
-    for _ in range(max_batches):
-        result = await session.execute(stmt)
-        await session.commit()
-        count = int(getattr(result, "rowcount", 0) or 0)
-        total += count
-        if count < batch_size:
-            break
-    return total
+    run = await delete_in_batches(
+        session,
+        purge_batch_statement(cutoff, batch_size),
+        batch_size=batch_size,
+        time_budget=time_budget,
+        max_batches=max_batches,
+    )
+    if run.stopped_early:
+        logger.info("Webhook delivery purge: stopped after %d batches; the next run goes on", run.batches)
+    return run.deleted

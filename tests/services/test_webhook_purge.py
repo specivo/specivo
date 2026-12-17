@@ -143,3 +143,25 @@ async def test_one_run_stops_after_max_batches(db_session, webhook):
 
     assert await purge_old_deliveries(db_session, batch_size=3, max_batches=2) == 1
     assert await _events(db_session) == []
+
+
+async def test_one_run_keeps_going_until_done_within_its_time_budget(db_session, webhook):
+    # Far more batches than the old cap of a run: a run goes on until the backlog is gone.
+    old = WEBHOOK_DELIVERY_RETENTION_DAYS + 5
+    db_session.add_all([_row(webhook, f"old.{i:02d}", "succeeded", old) for i in range(9)])
+    await db_session.commit()
+
+    assert await purge_old_deliveries(db_session, batch_size=1) == 9
+    assert await _events(db_session) == []
+
+
+async def test_a_spent_time_budget_stops_the_run_after_its_batch(db_session, webhook):
+    old = WEBHOOK_DELIVERY_RETENTION_DAYS + 5
+    db_session.add_all([_row(webhook, f"old.{i:02d}", "succeeded", old) for i in range(7)])
+    await db_session.commit()
+
+    # Every run deletes at least one batch, so a backlog always shrinks.
+    assert await purge_old_deliveries(db_session, batch_size=3, time_budget=0) == 3
+    assert await purge_old_deliveries(db_session, batch_size=3, time_budget=0) == 3
+    assert await purge_old_deliveries(db_session, batch_size=3, time_budget=0) == 1
+    assert await _events(db_session) == []

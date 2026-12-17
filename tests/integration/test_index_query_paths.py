@@ -325,3 +325,52 @@ async def test_deleting_an_unused_activity_checks_time_entries_through_an_index(
     await _assert_delete_uses_indexes(
         db_session, "DELETE FROM time_entry_activities WHERE id = :id", {"id": activity}, ["time_entries"]
     )
+
+
+# ---------------------------------------------------------------------------
+# Migration 0154: reads and deletes that lost an index of their own
+# ---------------------------------------------------------------------------
+
+
+async def test_issues_of_a_recurring_pattern_use_the_occurrence_key(db_session, issue_world) -> None:
+    # ix_issues_recurring_pattern_id went: the partial unique key leads with the column,
+    # and "= x" implies its "IS NOT NULL" predicate.
+    sql = "SELECT id FROM issues WHERE recurring_pattern_id = 4242"
+    assert "uq_issue_occurrence" in await _indexes_used(db_session, sql, "issues")
+
+
+async def test_a_projects_usage_by_day_uses_the_unattended_index(db_session) -> None:
+    # ix_ai_usage_entries_project_date went: (project, unattended, day) serves a day range
+    # without "unattended" through a skip scan over its two values (PostgreSQL 18+).
+    user = UserFactory.build(login="iqp_usage", status="active")
+    projects = [ProjectFactory.build(key=f"IQPU{n}", name=f"IQP usage {n}") for n in range(20)]
+    db_session.add_all([user, *projects])
+    await db_session.flush()
+    await db_session.execute(
+        text(
+            "INSERT INTO ai_usage_entries (project_id, user_id, reporter_user_id, source, tool_slug, model,"
+            " usage_date, priced_at, unattended) "
+            "SELECT p.id, :user, :user, 'manual', 'claude-code', 'iqp-model', current_date - (g % 365),"
+            " now(), g % 3 = 0 FROM projects p, generate_series(1, 400) g WHERE p.key LIKE 'IQPU%'"
+        ),
+        {"user": user.id},
+    )
+    await _analyze(db_session, "ai_usage_entries")
+    sql = (
+        f"SELECT id FROM ai_usage_entries WHERE project_id = {projects[3].id}"
+        " AND usage_date BETWEEN current_date - 10 AND current_date"
+    )
+    assert "ix_ai_usage_entries_project_unattended_date" in await _indexes_used(db_session, sql, "ai_usage_entries")
+
+
+async def test_deleting_an_api_key_clears_its_journals_through_the_partial_index(db_session, issue_world) -> None:
+    from specivo.services.api_key_service import ApiKeyService
+
+    user_id = await db_session.scalar(text("SELECT id FROM users WHERE login = 'iqp_user'"))
+    key, _raw = await ApiKeyService().create_key(db_session, user_id=user_id, name="iqp-key", check_scope_access=False)
+    await db_session.execute(
+        text("UPDATE journals SET api_key_id = :key WHERE id IN (SELECT id FROM journals ORDER BY id LIMIT 20)"),
+        {"key": key.id},
+    )
+    await _analyze(db_session, "journals")
+    await _assert_delete_uses_indexes(db_session, "DELETE FROM api_keys WHERE id = :id", {"id": key.id}, ["journals"])

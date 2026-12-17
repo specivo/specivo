@@ -106,6 +106,11 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.cleanup.purge_old_notifications",
                 "schedule": 86400,  # daily
             },
+            # Agent work activity past AGENT_ACTIVITY_RETENTION_DAYS (usage entries stay).
+            "purge-agent-work-activities": {
+                "task": "specivo.tasks.cleanup.purge_agent_work_activities",
+                "schedule": crontab(minute=20, hour=2),
+            },
             # Meeting recordings past their project's meeting_media_retention_days (transcripts stay).
             "expire-meeting-media": {
                 "task": "specivo.tasks.meetings.expire_meeting_media",
