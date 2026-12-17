@@ -107,6 +107,10 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.meetings.expire_meeting_media",
                 "schedule": crontab(minute=30, hour=2),
             },
+            "sweep-orphan-attachments": {
+                "task": "specivo.tasks.cleanup.sweep_orphan_attachments",
+                "schedule": crontab(minute=40, hour=2),
+            },
             # Conversations whose project or owner is gone, member rows of deleted users (reported),
             # and meeting conversations whose access drifted from the meeting's (repaired).
             "sweep-conversation-orphans": {

@@ -24,7 +24,7 @@ class Attachment(Base, TimestampMixin):
 
     Storage
     -------
-    Files are saved on the local filesystem (default) or S3-compatible storage.
+    Files are saved on the local filesystem.
     The ``disk_filename`` is UUID-based to prevent collisions and path traversal.
     The ``filename`` column preserves the original name as uploaded.
 

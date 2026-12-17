@@ -44,7 +44,7 @@ from specivo.core.config import get_settings
 from specivo.core.constants import SEARCH_EMBED_DEBOUNCE_SECONDS
 from specivo.core.exceptions import AppError
 from specivo.core.sql_ids import id_in
-from specivo.models.attachment import Attachment
+from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -550,6 +550,8 @@ _TRACKED: dict[type, _Tracked] = {
 
 
 def _tracked(obj: object) -> _Tracked | None:
+    if isinstance(obj, Attachment) and obj.container_type == MEETING_CONTAINER:
+        return None
     for cls in type(obj).__mro__:
         tracked = _TRACKED.get(cls)
         if tracked is not None:

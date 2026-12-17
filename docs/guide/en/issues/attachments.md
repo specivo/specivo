@@ -60,6 +60,12 @@ save as an edit or a comment is shown with that entry; otherwise it gets an entr
 pages do not appear in the issue's history. Files that come in through an import do not add
 entries of their own either: the imported history already holds them.
 
+## Storage cleanup
+
+Deleting a project also removes the files attached to its issues, wiki pages, comments, and
+meetings after the deletion commits. A daily worker job removes attachments whose parent is gone
+and clears unreferenced files older than one day.
+
 ## Add a description
 
 Each attachment has an optional **description** field. It's worth filling in: descriptions are

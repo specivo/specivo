@@ -27,6 +27,7 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services import issue_ownership
 from specivo.services.api_key_scope import acts_as_admin
+from specivo.services.attachment_files import THUMBNAIL_DIR, unlink_stored_file
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -39,7 +40,6 @@ logger = logging.getLogger(__name__)
 # Thumbnails: a small WebP per image, made on first request and cached next to
 # the uploads. The tiles under comments and on the Attachments tab show these
 # instead of the full-size file.
-THUMBNAIL_DIR = "thumbnails"
 THUMBNAIL_CONTENT_TYPES: frozenset[str] = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
 THUMBNAIL_MAX_SIDE = 320
 # Pillow format names matching THUMBNAIL_CONTENT_TYPES; no other decoder is tried.
@@ -435,6 +435,10 @@ class AttachmentService:
         """Where *attachment*'s file is on disk (it may be gone; callers check)."""
         return self._file_path(attachment.disk_filename)
 
+    def stored_paths(self, attachment: Attachment) -> tuple[Path, Path]:
+        """Return the payload and cached thumbnail paths for the attachment."""
+        return self.stored_path(attachment), self._thumbnail_path(attachment.disk_filename)
+
     async def download(self, attachment_id: int, session: AsyncSession) -> tuple[Path, str]:
         """Return ``(file_path, content_type)`` for streaming response.
 
@@ -468,8 +472,7 @@ class AttachmentService:
         name: in *history* when given (several changes saved together), else
         in a new entry. Returns the entry it was recorded in, if any.
         """
-        file_path = self._file_path(attachment.disk_filename)
-        thumb_path = self._thumbnail_path(attachment.disk_filename)
+        file_path, thumb_path = self.stored_paths(attachment)
         att_id = attachment.id
         att_filename = attachment.filename
         att_container_type = attachment.container_type
@@ -1122,11 +1125,11 @@ def unlink_after_commit(session: AsyncSession, paths: Iterable[Path]) -> None:
 
 
 def _unlink_committed(paths: list[Path]) -> None:
+    directory = _get_upload_dir()
+    root = directory.resolve()
     for path in paths:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError as exc:
-            logger.warning("Could not delete attachment file %s: %s", path, exc)
+        if path.is_relative_to(directory):
+            unlink_stored_file(root, path.relative_to(directory))
 
 
 #: Files of attachment rows deleted by the transaction, removed once the outermost
