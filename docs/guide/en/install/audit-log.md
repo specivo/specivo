@@ -131,10 +131,17 @@ do": the audit log shows each call, the activity feed shows the changes it made.
 The same data is at `GET /api/v1/admin/audit-logs/`, with the filters `event_type`, `event_types`
 (repeat it for several), `user_id`, `login`, `project_id`, `ip_address`, `after`, `before`,
 `offset` and `limit`. Each item carries `user_login` and `project_key`. An unknown event type or
-login answers `422`. Without `after` the API reads the 7 days before `before` (or before now); the
-response names the range it read in `after` and `before`, so pass an earlier `after` to read
-further back. `total_count` stops at 1,000 the same way: `total_is_lower_bound: true` means more
-rows match (on a page past 1,000 the count runs to the end of that page and one more).
+login answers `422`.
+
+Without `after` the API reads the 7 days before `before` (or before now), like the page. It reads
+the whole history instead when you ask about a person or an address (`user_id`, `login` or
+`ip_address`), since an investigation needs every event, or when you pass `all_time=true`. The
+response names the range it read in `after` (`null` when there is no lower bound) and `before`.
+
+`total_count` is exact up to 1,000 rows. Past that it is a lower bound and `total_is_lower_bound`
+is `true`: the count stops one row past 1,000, or one row past the end of the page you asked for
+when that lies further. A loop on `offset < total_count` still reaches every page, but the
+clearer test is `has_more`, which is `true` while rows follow the page.
 
 Only instance administrators can read the log. An administrator's API key works for the API; a key
 limited to some projects does not.
@@ -158,7 +165,9 @@ yet; because of it PostgreSQL cannot detach a month without a short exclusive lo
 New audit rows (nearly every request writes one) wait while the job waits for that lock, so the
 job waits at most one second, holds the lock for that one statement only, and otherwise gives up
 and tries again the next day. A long read of the whole log (an unfiltered audit query with no
-dates) is what makes it wait. The log is part of the database, so the [backup](backup-restore.md) includes it.
+dates) is what makes it wait. A month that stays busy is logged as an error by the worker. A
+month left detached but not dropped (a run that stopped half-way) is dropped by the next run. The
+log is part of the database, so the [backup](backup-restore.md) includes it.
 
 ## What the details hold
 
