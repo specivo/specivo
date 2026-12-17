@@ -48,6 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from specivo.core.lock_namespaces import LockNamespace
 from specivo.core.sql_ids import id_in, id_not_in
+from specivo.core.task_limits import raise_if_soft_limit_reached
 from specivo.models.attachment import Attachment
 from specivo.models.entity_link import SOURCE_ISSUE, SOURCE_JOURNAL, SOURCE_TYPES, EntityLink
 from specivo.models.issue import Issue
@@ -197,10 +198,8 @@ async def run_full_rebuild(
     try:
         with acting_principal.autonomous():
             await _rebuild_in_batches(factory, run, project_id, progress, force=force)
-    except Exception as exc:
-        async with factory() as session:
-            await jobs.fail(session, run, exc)
-            await session.commit()
+    except jobs.STOPPED as exc:
+        await jobs.record_failure(factory, run, exc)
         raise
 
     async with factory() as session:
@@ -291,6 +290,7 @@ async def _rebuild_page(
     batches = [todo[i : i + LINK_REBUILD_BATCH] for i in range(0, len(todo), LINK_REBUILD_BATCH)] or [[]]
     counted = 0
     for number, batch in enumerate(batches):
+        raise_if_soft_limit_reached()  # past the task's soft limit: stop between batches, the last one committed
         # The last batch also covers the unchanged sources after it, up to the end of the page.
         last_id = ids[-1] if number == len(batches) - 1 else batch[-1]
         upto = bisect_right(ids, last_id)

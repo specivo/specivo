@@ -11,6 +11,7 @@ worker that consumes it loads the model.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from celery.signals import worker_ready
@@ -238,7 +239,7 @@ async def _backfill_async(
                 await _backfill_locked(model_id, reembed, restart, task_id, lock, token)
             except LockLostError:
                 raise
-            except Exception:
+            except Exception, asyncio.CancelledError:  # cancelled: stopped at the soft time limit
                 keep = keep_lock_on_error
                 raise
             finally:

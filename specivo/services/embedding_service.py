@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.sql_ids import id_in
+from specivo.core.task_limits import raise_if_soft_limit_reached
 from specivo.models.attachment import MEETING_CONTAINER
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.schemas.search import SearchSourceType
@@ -507,10 +508,8 @@ class EmbeddingService:
             while await self._backfill_batch(session, model, run, batch_size, reembed=reembed):
                 if progress is not None:
                     await progress(run)
-        except Exception as exc:
-            await session.rollback()
-            await jobs.fail(session, run, exc)
-            await session.commit()
+        except jobs.STOPPED as exc:
+            await jobs.record_failure(session, run, exc)
             raise
         await jobs.finish(session, run)
         await session.commit()
@@ -544,7 +543,11 @@ class EmbeddingService:
     async def _backfill_batch(
         self, session: AsyncSession, model: EmbeddingModel, run: jobs.JobRun, batch_size: int, *, reembed: bool
     ) -> bool:
-        """Embed the next *batch_size* chunks after the run's cursor and commit them; False when none are left."""
+        """Embed the next *batch_size* chunks after the run's cursor and commit them; False when none are left.
+
+        Past the task's soft time limit it raises before starting the batch: the one before is committed.
+        """
+        raise_if_soft_limit_reached()
         last_id = int(run.cursor.get("last_id", 0))
         stmt = select(SearchChunk.id, SearchChunk.content).where(SearchChunk.id > last_id)
         if not reembed:

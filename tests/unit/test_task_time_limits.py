@@ -77,8 +77,34 @@ def test_limits_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("CELERY_SOFT_TIME_LIMIT_MAINTENANCE", "7200")
     settings = TaskTimeLimitSettings(_env_file=None)
     assert family_limits(TaskFamily.MAINTENANCE, settings) == (7200, 7200 + 720)
-    assert family_limits(TaskFamily.EMAIL, settings) == (300, 330)
-    assert hard_limit_grace(60) == 30
+    assert family_limits(TaskFamily.EMAIL, settings) == (300, 360)
+    assert hard_limit_grace(60) == 60
+
+
+@pytest.mark.parametrize(
+    ("soft", "hard", "grace"),
+    [
+        (21600, 21600 + 2160, 1080),  # half the gap
+        (300, 360, 30),  # the minimum
+        (10, 30, 15),  # a short decorator limit: three quarters of the gap at most
+        (None, None, 30),  # no limits known (outside a task)
+        (100, 100, 30),
+    ],
+)
+def test_the_cancel_comes_halfway_to_the_hard_limit(soft, hard, grace) -> None:
+    from specivo.tasks._async import cancel_grace
+
+    assert cancel_grace(soft, hard) == grace
+
+
+def test_every_family_leaves_time_to_record_a_stop() -> None:
+    from specivo.tasks._async import SOFT_LIMIT_CANCEL_GRACE_SECONDS, cancel_grace
+
+    for family in TaskFamily:
+        soft, hard = family_limits(family)
+        grace = cancel_grace(soft, hard)
+        assert grace >= SOFT_LIMIT_CANCEL_GRACE_SECONDS
+        assert hard - soft - grace >= SOFT_LIMIT_CANCEL_GRACE_SECONDS, family
 
 
 def test_a_too_small_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -96,14 +122,12 @@ def test_a_too_small_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def worker_like_signal():
-    """A Python-level SIGUSR1 handler, as a prefork worker child has (billiard's raises SoftTimeLimitExceeded)."""
+    """billiard's SIGUSR1 handler installed, as in a prefork worker child (it raises SoftTimeLimitExceeded)."""
+    from billiard.pool import soft_timeout_sighandler  # type: ignore[import-untyped]
 
-    def billiard_like(_signum, _frame):
-        raise SoftTimeLimitExceeded()
-
-    previous = signal.signal(signal.SIGUSR1, billiard_like)
+    previous = signal.signal(signal.SIGUSR1, soft_timeout_sighandler)
     try:
-        yield billiard_like
+        yield soft_timeout_sighandler
     finally:
         signal.signal(signal.SIGUSR1, previous)
         task_limits.reset_soft_limit()
@@ -177,17 +201,19 @@ def test_outside_a_worker_the_signal_is_left_alone() -> None:
     assert run_async(seen()) is before
 
 
-async def test_maintenance_jobs_stop_before_the_next_batch() -> None:
-    from specivo.services import maintenance_jobs as jobs
+def test_another_sigusr1_handler_is_left_alone() -> None:
+    """A solo worker's SIGUSR1 is Celery's "cry" handler (it dumps the threads): not a soft limit."""
+    from specivo.tasks._async import run_async
 
-    run = jobs.JobRun("fts_reindex", "instance")
-    task_limits.mark_soft_limit_reached()
+    def cry(_signum, _frame):
+        pass
+
+    previous = signal.signal(signal.SIGUSR1, cry)
     try:
-        # Raised before the session is touched: the batch in flight rolls back with the caller's transaction.
-        with pytest.raises(SoftTimeLimitExceeded):
-            await jobs.advance(None, run, {"last_id": 5}, 1)  # type: ignore[arg-type]
-        with pytest.raises(SoftTimeLimitExceeded):
-            await jobs.heartbeat(None, run)  # type: ignore[arg-type]
+
+        async def seen() -> object:
+            return signal.getsignal(signal.SIGUSR1)
+
+        assert run_async(seen()) is cry
     finally:
-        task_limits.reset_soft_limit()
-    assert run.cursor == {}
+        signal.signal(signal.SIGUSR1, previous)

@@ -132,8 +132,12 @@ unclassified_tasks: set[str] = set()
 
 
 def hard_limit_grace(soft_limit: int) -> int:
-    """Seconds between the soft and the hard limit: a tenth of the soft limit, at least 30."""
-    return max(30, soft_limit // 10)
+    """Seconds between the soft and the hard limit: a tenth of the soft limit, at least 60.
+
+    At least twice the shortest cancel grace (``specivo.tasks._async.cancel_grace``),
+    so a cancelled coroutine has time to record where it stopped before the hard kill.
+    """
+    return max(60, soft_limit // 10)
 
 
 def family_limits(family: TaskFamily, settings: TaskTimeLimitSettings | None = None) -> tuple[int, int]:

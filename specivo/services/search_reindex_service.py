@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.task_limits import raise_if_soft_limit_reached
 from specivo.services import maintenance_jobs as jobs
 
 logger = logging.getLogger(__name__)
@@ -84,10 +85,8 @@ async def reindex_fts(
     try:
         for target in _remaining_targets(run.cursor):
             await _reindex_target(session, run, target, project_id, batch_size, counts, progress_cb)
-    except Exception as exc:
-        await session.rollback()
-        await jobs.fail(session, run, exc)
-        await session.commit()
+    except jobs.STOPPED as exc:
+        await jobs.record_failure(session, run, exc)
         raise
     await jobs.finish(session, run)
     await session.commit()
@@ -130,6 +129,7 @@ async def _reindex_target(
         """  # noqa: S608
     )
     while True:
+        raise_if_soft_limit_reached()  # past the task's soft limit: stop between batches, the last one committed
         params: dict[str, object] = {"last_id": last_id, "batch_size": batch_size}
         if project_id is not None:
             params["project_id"] = project_id

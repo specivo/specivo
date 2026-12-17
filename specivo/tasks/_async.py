@@ -32,8 +32,34 @@ from specivo.core.config import get_settings
 logger = logging.getLogger(__name__)
 
 
-#: Seconds a coroutine has, after the soft time limit, to stop at a clean point of its own before it is cancelled.
-SOFT_LIMIT_CANCEL_GRACE_SECONDS = 5.0
+#: Shortest time, in seconds, a coroutine has after the soft time limit to stop at a clean
+#: point of its own (between two batches) before it is cancelled.
+SOFT_LIMIT_CANCEL_GRACE_SECONDS = 30.0
+
+
+def cancel_grace(soft: float | None, hard: float | None) -> float:
+    """Seconds between the soft time limit and the cancel: half the gap to the hard limit, at least the minimum.
+
+    A batch of a maintenance job may take a while (a page of embeddings on a
+    slow CPU); it should end on its own, and if it does not, the cancel still
+    leaves the rest of the gap for the coroutine to record its failure.
+    Never more than three quarters of the gap.
+    """
+    if not soft or not hard or hard <= soft:
+        return SOFT_LIMIT_CANCEL_GRACE_SECONDS
+    gap = hard - soft
+    return min(max(SOFT_LIMIT_CANCEL_GRACE_SECONDS, gap // 2), gap * 0.75)
+
+
+def _current_limits() -> tuple[float | None, float | None]:
+    """``(soft, hard)`` of the Celery task running now: its call's limits, else the task's own."""
+    from celery import current_task
+
+    task = current_task._get_current_object()  # a proxy: None outside a task
+    if task is None:
+        return None, None
+    hard, soft = getattr(task.request, "timelimit", None) or (None, None)
+    return soft or task.soft_time_limit, hard or task.time_limit
 
 
 def run_async(coro):
@@ -44,8 +70,9 @@ def run_async(coro):
     leave the coroutine suspended with its sessions and locks open. Instead
     :func:`specivo.core.task_limits.soft_limit_reached` turns true, so a long
     loop can stop between batches (the maintenance jobs do), and the coroutine
-    is cancelled :data:`SOFT_LIMIT_CANCEL_GRACE_SECONDS` later if it is still
-    running, so its ``finally`` blocks run. Either way the task then fails with
+    is cancelled :func:`cancel_grace` seconds later if it is still running, so
+    its ``except`` and ``finally`` blocks run (a maintenance job records its
+    failure there, so the retry resumes). Either way the task then fails with
     ``SoftTimeLimitExceeded``, as Celery expects.
     """
     from specivo.core.task_limits import reset_soft_limit
@@ -70,21 +97,25 @@ def _soft_limit_stops(loop: asyncio.AbstractEventLoop, task: asyncio.Task) -> It
     """While the block runs, the soft time limit's signal stops *task* cleanly (see :func:`run_async`).
 
     Yields a list that holds ``True`` once the signal came. Only in the main
-    thread of a process that has a Python handler for ``SIGUSR1`` (a prefork
-    worker child); elsewhere the signal is left alone. The previous handler is
-    put back afterwards.
+    thread of a prefork worker child, where ``SIGUSR1`` is billiard's soft
+    time limit; elsewhere (a solo worker, where it is Celery's "cry" handler,
+    the api, tests) the signal is left alone. The previous handler is put
+    back afterwards.
     """
+    from billiard.pool import soft_timeout_sighandler  # type: ignore[import-untyped]
+
     from specivo.core.task_limits import mark_soft_limit_reached
 
     fired: list[bool] = []
     previous = signal.getsignal(signal.SIGUSR1) if hasattr(signal, "SIGUSR1") else None
-    if not callable(previous) or threading.current_thread() is not threading.main_thread():
+    if previous is not soft_timeout_sighandler or threading.current_thread() is not threading.main_thread():
         yield fired
         return
+    grace = cancel_grace(*_current_limits())
 
     def cancel_later() -> None:
-        logger.warning("Soft time limit reached; stopping the task")
-        loop.call_later(SOFT_LIMIT_CANCEL_GRACE_SECONDS, task.cancel)
+        logger.warning("Soft time limit reached; the task stops at its next batch or in %d seconds", grace)
+        loop.call_later(grace, task.cancel)
 
     def on_soft_limit(_signum: int, _frame: object) -> None:
         # Runs between two bytecodes of the main thread, maybe inside the loop: only
