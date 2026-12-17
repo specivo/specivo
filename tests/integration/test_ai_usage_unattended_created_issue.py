@@ -535,6 +535,34 @@ async def test_backfill_attributes_a_stored_entry_once(client: AsyncClient, db_s
     assert (await entry(db_session, stored["entry_id"])).revision == revision + 1
 
 
+@pytest.mark.parametrize(("person_status", "private"), [("active", True), ("locked", False)])
+async def test_backfill_skips_entries_the_agent_cannot_attribute_for_its_person(
+    client: AsyncClient, db_session: AsyncSession, w: World, person_status: str, private: bool
+) -> None:
+    (stored,) = await post(client, w, "bot", record("k-bf-on-behalf"))
+    assert stored["attribution"] == project_only()
+    issue = w.issues[1]
+    issue.is_private = private
+    await created(db_session, await window(db_session, w), issue)
+
+    person = w.users["teammate"]
+    person.status = person_status
+    w.users["bot"].works_for_id = person.id
+    await db_session.commit()
+    before = await entry(db_session, stored["entry_id"])
+    revision = before.revision
+
+    assert await attribute_entry(db_session, before) is None
+    await db_session.commit()
+    after = await entry(db_session, stored["entry_id"])
+    assert (after.project_id, after.issue_id, after.attribution_method, after.revision) == (
+        w.p.id,
+        None,
+        "explicit",
+        revision,
+    )
+
+
 async def test_backfill_leaves_attended_moved_and_other_project_entries_alone(
     client: AsyncClient, db_session: AsyncSession, w: World
 ) -> None:
