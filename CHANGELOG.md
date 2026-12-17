@@ -8,6 +8,9 @@ Each release also has a blog post with the details.
 ### Changed
 - Changed the README to describe planning, meetings and knowledge from 0.18.0, with the new cover.
 
+### Internal
+- Updated `minimatch`, an ESLint dependency used only at build time, to 11.0.10 (GHSA-3924-r96c-gp9w).
+
 ## [0.18.0] - 2026-12-10
 
 ### Added
