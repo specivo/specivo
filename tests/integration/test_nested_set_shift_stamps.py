@@ -208,3 +208,42 @@ async def test_moving_a_top_level_issue_to_the_top_level_writes_nothing(db_sessi
 
     await _assert_untouched(db_session, project.id, before)
     await _assert_nested_set_valid(db_session, project.id)
+
+
+async def test_moving_leftward_in_the_same_tree_stamps_only_the_moved_issue(db_session, project, admin, forest):
+    before = await _stamps(db_session, project.id)
+    moved = forest["A2a"]
+
+    await _reparent(db_session, moved, forest["A1"].id, admin)
+
+    after = await _stamps(db_session, project.id)
+    assert after[moved.id][0] > _OLD
+    await _assert_untouched(db_session, project.id, before, except_ids={moved.id})
+    await _assert_nested_set_valid(db_session, project.id)
+
+
+async def test_moving_a_root_with_children_under_another_tree_stamps_only_the_root(db_session, project, admin, forest):
+    before = await _stamps(db_session, project.id)
+    moved = forest["B"]
+
+    await _reparent(db_session, moved, forest["A2"].id, admin)
+
+    after = await _stamps(db_session, project.id)
+    assert after[moved.id][0] > _OLD
+    # B1 changed tree with B; that is not an edit of B1.
+    await _assert_untouched(db_session, project.id, before, except_ids={moved.id})
+    await _assert_nested_set_valid(db_session, project.id)
+    b1 = (await db_session.execute(select(Issue.root_id).where(Issue.id == forest["B1"].id))).scalar_one()
+    assert b1 == forest["A"].id
+
+
+async def test_moving_under_the_current_parent_only_reorders(db_session, project, admin, forest):
+    before = await _stamps(db_session, project.id)
+
+    await _reparent(db_session, forest["A1"], forest["A"].id, admin)
+
+    # The parent did not change: no issue counts as updated, A1 is now A's last child.
+    await _assert_untouched(db_session, project.id, before)
+    await _assert_nested_set_valid(db_session, project.id)
+    order = await db_session.execute(select(Issue.id).where(Issue.parent_id == forest["A"].id).order_by(Issue.lft))
+    assert order.scalars().all() == [forest["A2"].id, forest["A1"].id]

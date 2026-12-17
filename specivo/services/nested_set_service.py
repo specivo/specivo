@@ -13,7 +13,7 @@ import logging
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, literal, select, text, update
+from sqlalchemy import case, func, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.selectable import ScalarSelect
@@ -21,6 +21,7 @@ from sqlalchemy.sql.selectable import ScalarSelect
 from specivo.core.constants import MAX_HIERARCHY_DEPTH
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import gettext as _
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.models.issue import Issue
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,9 @@ MAX_DEPTH = MAX_HIERARCHY_DEPTH
 #: ``parent_id``. ``lock_version`` needs no entry: the ORM bumps it only in a
 #: unit-of-work flush, never in a bulk UPDATE.
 _KEEP_ROW_STAMPS: dict[str, Any] = {"updated_at": Issue.updated_at}
+
+#: The columns that place an issue in its tree, re-read once the tree is locked.
+_TREE_ATTRS = ["lft", "rgt", "root_id", "parent_id"]
 
 
 def depth_exceeded_error(new_depth: int) -> ValidationError:
@@ -56,6 +60,21 @@ def depth_exceeded_error(new_depth: int) -> ValidationError:
     )
 
 
+def _placed_root(issue: Issue) -> int:
+    """The tree (root issue id) *issue* sits in; refused when it has none.
+
+    A NULL ``root_id`` must never reach a tree statement: ``root_id = NULL``
+    in a filter would read as "every issue without a tree".
+    """
+    if issue.root_id is None:
+        raise ValidationError(
+            message="An issue here has no place in an issue tree. "
+            "An administrator can repair the trees with the issue-trees command.",
+            field="parent_id",
+        )
+    return issue.root_id
+
+
 class NestedSetService:
     """Nested set tree operations for Issue hierarchy."""
 
@@ -64,17 +83,38 @@ class NestedSetService:
     # ------------------------------------------------------------------
 
     async def _lock_tree(self, session: AsyncSession, root_id: int) -> None:
-        """Acquire a PostgreSQL advisory transaction lock for a tree.
+        """Take the advisory transaction lock of tree *root_id* (released at COMMIT or ROLLBACK).
 
-        The lock is scoped to the current transaction and released automatically
-        on COMMIT or ROLLBACK. This prevents two concurrent requests from
-        modifying the same tree simultaneously.
+        Two-key form in its own namespace, so it never waits on another
+        feature's lock keyed by an issue id (the journal lock, say).
         """
-        await session.execute(
-            text("SELECT pg_advisory_xact_lock(:root_id)"),
-            {"root_id": root_id},
-        )
+        await session.execute(select(func.pg_advisory_xact_lock(int(LockNamespace.ISSUE_TREE), root_id)))
         logger.debug("Acquired advisory lock for tree root_id=%d", root_id)
+
+    async def _reload_tree_attrs(self, session: AsyncSession, nodes: tuple[Issue, ...]) -> None:
+        """Re-read where *nodes* sit: another transaction may have renumbered the tree before the lock."""
+        for node in nodes:
+            await session.refresh(node, attribute_names=_TREE_ATTRS)
+
+    async def _lock_trees(self, session: AsyncSession, nodes: tuple[Issue, ...], extra: tuple[int, ...] = ()) -> None:
+        """Lock the trees of *nodes* (and the trees *extra*), then re-read the nodes' places.
+
+        Bounds loaded before the lock can be stale: a subtask created under
+        another parent of the same tree shifts them. Roots are locked in
+        ascending order, so two moves between the same two trees in opposite
+        directions do not deadlock. A node that moved to another tree
+        meanwhile has its new tree locked too, and is read again.
+        """
+        held: set[int] = set()
+        while True:
+            roots = {_placed_root(node) for node in nodes} | set(extra)
+            pending = sorted(roots - held)
+            if not pending:
+                return
+            for root_id in pending:
+                await self._lock_tree(session, root_id)
+                held.add(root_id)
+            await self._reload_tree_attrs(session, nodes)
 
     # ------------------------------------------------------------------
     # Root insertion
@@ -110,16 +150,15 @@ class NestedSetService:
 
         The parent's rgt is updated in step 5 since parent.rgt >= parent.rgt.
         """
-        root_id = parent.root_id
-        if root_id is None:
+        if parent.root_id is None:
             raise ValidationError(
                 message=f"Parent issue {parent.id} has no root_id set. Run insert_root on the parent first.",
                 field="parent_id",
             )
 
-        await self._lock_tree(session, root_id)
-
-        insertion_point = parent.rgt  # child slots in here
+        await self._lock_trees(session, (parent,))
+        root_id = _placed_root(parent)
+        insertion_point = parent.rgt  # child slots in here (read under the lock)
 
         # Shift existing nodes to make room
         await self._shift_bounds(session, root_id, past=insertion_point, delta=2, inclusive=True)
@@ -157,7 +196,7 @@ class NestedSetService:
         an issue that already is a root is left alone.
 
         Algorithm (gap-based move — no sentinel values):
-        1. Acquire advisory locks on old and new root trees.
+        1. Acquire advisory locks on old and new root trees, then re-read the bounds.
         2. Open gap at target position (shift boundaries in target tree).
         3. Refresh issue from DB (its boundaries may have shifted if same tree).
         4. Move subtree into the gap (single UPDATE: shift lft/rgt + set root_id).
@@ -171,19 +210,14 @@ class NestedSetService:
         (its ``parent_id`` changes); the renumbered issues keep theirs.
         """
         if new_parent is not None:
+            await self._lock_trees(session, (issue, new_parent))
             await self._check_move_target(session, issue, new_parent)
-        elif issue.parent_id is None and issue.root_id == issue.id:
-            return  # already a top-level issue: nothing to renumber
+        else:
+            await self._lock_trees(session, (issue,), extra=(issue.id,))
+            if issue.parent_id is None and issue.root_id == issue.id:
+                return  # already a top-level issue: nothing to renumber
 
         old_root_id = issue.root_id
-        new_root_id = new_parent.root_id if new_parent is not None else issue.id
-
-        # Lock both trees (may be the same tree)
-        if old_root_id is not None:
-            await self._lock_tree(session, old_root_id)
-        if new_root_id is not None and new_root_id != old_root_id:
-            await self._lock_tree(session, new_root_id)
-
         if new_parent is None:
             await self._move_to_root(session, issue)
         else:
@@ -212,23 +246,26 @@ class NestedSetService:
             )
 
     async def _shift_bounds(
-        self, session: AsyncSession, root_id: int | None, *, past: int, delta: int, inclusive: bool
+        self, session: AsyncSession, root_id: int, *, past: int, delta: int, inclusive: bool
     ) -> None:
         """Add *delta* to every ``lft`` and ``rgt`` of tree *root_id* past position *past*.
 
         Renumbering only: the shifted issues keep their ``updated_at``.
         """
-        for column in (Issue.lft, Issue.rgt):
-            beyond = column >= past if inclusive else column > past
-            await session.execute(
-                update(Issue)
-                .where(Issue.root_id == root_id, beyond)
-                .values({column: column + delta, **_KEEP_ROW_STAMPS})
+        lft_beyond = Issue.lft >= past if inclusive else Issue.lft > past
+        rgt_beyond = Issue.rgt >= past if inclusive else Issue.rgt > past
+        # One statement: every row whose lft moves has its rgt move too (lft < rgt).
+        await session.execute(
+            update(Issue)
+            .where(Issue.root_id == root_id, rgt_beyond)
+            .values(
+                lft=case((lft_beyond, Issue.lft + delta), else_=Issue.lft), rgt=Issue.rgt + delta, **_KEEP_ROW_STAMPS
             )
+        )
 
     async def _move_to_root(self, session: AsyncSession, issue: Issue) -> None:
         """Make *issue* (with its subtree) a tree of its own; the caller holds the locks."""
-        old_root_id, old_lft, old_rgt = issue.root_id, issue.lft, issue.rgt
+        old_root_id, old_lft, old_rgt = _placed_root(issue), issue.lft, issue.rgt
         # Renumber the subtree from 1 under its new root_id first: closing the
         # gap first would slide the right siblings into [old_lft, old_rgt], and
         # this UPDATE would carry them off into the new tree too.
@@ -247,8 +284,8 @@ class NestedSetService:
 
     async def _move_under(self, session: AsyncSession, issue: Issue, new_parent: Issue) -> None:
         """Move *issue* (with its subtree) to the rightmost child of *new_parent*; the caller holds the locks."""
-        old_root_id = issue.root_id
-        new_root_id = new_parent.root_id
+        old_root_id = _placed_root(issue)
+        new_root_id = _placed_root(new_parent)
         subtree_width = issue.rgt - issue.lft + 1
 
         # Open a gap at the insertion point (new_parent.rgt)
