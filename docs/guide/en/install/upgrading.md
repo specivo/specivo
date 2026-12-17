@@ -378,6 +378,34 @@ Also in this release:
   lock until the whole job finished). It also drops months a stopped run left detached, and logs a
   month it cannot drop as an error. See [Retention](audit-log.md#retention).
 
+### AI spend reads a daily summary (migration `0149`)
+
+The hourly budget check and the AI spend reports no longer add up every usage entry of the period.
+Migration `0149` adds `ai_usage_daily`, the counted (not excluded) usage summed per day and per
+person, project, tool, provider, model, cost type, plan, payer, billing account, route, run kind,
+profile and currency. Triggers on `ai_usage_entries` keep it exactly in step in the same
+transaction as every write: usage sent by the reporter, the REST API, MCP and imports, edits,
+excluding and including, moving to another person or project, deleting, cost recomputation, and the
+deletion of a project, plan or billing account. Reports grouped or filtered by issue, branch,
+release or sprint, the agent hours and wall clock, and project reports of people who see only part
+of the usage still read the entries (see
+[Large instances](../projects/ai-spend-reports.md#large-instances)).
+
+The migration fills the summary from the existing entries in one pass, and blocks writes to the AI
+usage entries while it runs (reads go on). All pending migrations run in one transaction, so
+requests that write AI usage wait until the whole upgrade commits. On a test instance with 3
+million entries the fill took about 11 seconds (13 seconds for the whole migration); plan for about
+a minute per 10 million entries, more on slow disks. You don't need to run anything: the migration
+runs when the `api` container starts.
+
+To check the summary against the entries at any time (for example after restoring a backup made
+with a data-only dump), and to rebuild it if they differ:
+
+```bash
+make ai-usage-rollup                    # check; lists a few keys that differ
+make ai-usage-rollup ARGS='--rebuild'   # rebuild from the entries (blocks usage writes meanwhile)
+```
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again

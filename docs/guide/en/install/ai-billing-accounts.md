@@ -211,7 +211,9 @@ pay-per-token spend plus seat cost, the share of subscription fees carried by th
 company plan, the fee of seats nobody holds). It is converted into the budget's currency at each
 amount's own day; spend without an exchange rate yet is not counted, and the budget says so.
 
-Specivo checks the budgets every hour. When the month's spend reaches a threshold, the active
+Specivo checks the budgets every hour. The check reads the daily summary of the usage that Specivo
+keeps as usage is written (see [Large instances](../projects/ai-spend-reports.md#large-instances)),
+so it takes moments whatever the number of entries. When the month's spend reaches a threshold, the active
 administrators get an email, and for a personal account its owner too, each in their own language.
 **Each threshold sends one email a month**: later checks, and raising the amount, do not send it
 again; the next month starts over. On the first day of a month the check also looks at the month
