@@ -9,11 +9,14 @@ Tasks:
   ``WIKI_TRASH_RETENTION_DAYS``, with their attachments and files.
 - purge_old_notifications: Delete read or done notifications older than
   ``NOTIFICATION_RETENTION_DAYS`` and unread ones older than twice that.
+- purge_agent_work_activities: Delete agent work activity older than
+  ``AGENT_ACTIVITY_RETENTION_DAYS`` (see ``specivo.services.agent_activity_retention``).
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 
 from celery.signals import worker_ready
@@ -32,6 +35,10 @@ _WIKI_TRASH_LOCK_TIMEOUT = 600  # seconds
 
 _NOTIFICATION_PURGE_LOCK_KEY = "specivo:purge_old_notifications"
 _NOTIFICATION_PURGE_LOCK_TIMEOUT = 600  # seconds
+
+_ACTIVITY_PURGE_LOCK_KEY = "specivo:purge_agent_work_activities"
+# Above the purge's own time budget (``agent_activity_retention.PURGE_TIME_BUDGET_SECONDS``).
+_ACTIVITY_PURGE_LOCK_TIMEOUT = 900  # seconds
 
 _ATTACHMENT_SWEEP_LOCK_KEY = "specivo:sweep-orphan-attachments"
 _ATTACHMENT_SWEEP_LOCK_TIMEOUT = 1800  # seconds
@@ -90,6 +97,8 @@ async def _cleanup_async() -> None:
         if not acquired:
             logger.debug("Token cleanup skipped — another worker holds the lock")
             return
+        # The webhook purge's time budget counts from here, so the whole run stays inside the lock.
+        locked_at = time.monotonic()
         now = utcnow()
         async with task_session() as session:
             # Delete expired password reset tokens
@@ -149,7 +158,7 @@ async def _cleanup_async() -> None:
         from specivo.services.webhook_delivery import purge_old_deliveries as purge_old_webhook_deliveries
 
         async with task_session() as session:
-            webhook_count = await purge_old_webhook_deliveries(session)
+            webhook_count = await purge_old_webhook_deliveries(session, started=locked_at)
 
         if webhook_count:
             logger.info("Webhook delivery cleanup: deleted %d old deliveries", webhook_count)
@@ -272,4 +281,34 @@ async def _purge_old_notifications_async() -> int:
             count = await purge(session, retention_days)
         if count:
             logger.info("Notification purge: deleted %d notifications older than their retention", count)
+        return count
+
+
+@celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
+def purge_agent_work_activities(self) -> None:
+    """Delete agent work activity past ``AGENT_ACTIVITY_RETENTION_DAYS`` (default 400, ``0`` keeps it)."""
+    try:
+        run_async(_purge_agent_work_activities_async())
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Agent activity purge failed: %s", exc)
+        raise self.retry(exc=exc)  # noqa: B904
+
+
+async def _purge_agent_work_activities_async() -> int:
+    from specivo.core.config import get_settings
+    from specivo.services.agent_activity_retention import purge_expired_activities
+    from specivo.tasks._async import task_session
+
+    retention_days = get_settings().agent_activity_retention_days
+    if retention_days == 0:
+        return 0
+
+    async with beat_lock(_ACTIVITY_PURGE_LOCK_KEY, _ACTIVITY_PURGE_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.debug("Agent activity purge skipped — another worker holds the lock")
+            return 0
+        async with task_session() as session:
+            count = await purge_expired_activities(session, retention_days)
+        if count:
+            logger.info("Agent activity purge: deleted %d rows older than %d days", count, retention_days)
         return count

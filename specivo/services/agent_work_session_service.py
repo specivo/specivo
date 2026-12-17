@@ -53,6 +53,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm.attributes import set_committed_value
 
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
 from specivo.models.agent_work_activity import COUNTER_COLUMNS, AgentWorkActivity
@@ -156,10 +157,11 @@ async def lock_account_tree(session: AsyncSession, user_id: int) -> None:
     Rebuilds of one client session also change rows of others in its tree
     (a parent hangs its children under it, re-roots their subtrees, keeps the
     root's counts), and trees never cross accounts: one transaction advisory
-    lock per account keeps those writes consistent and free of row lock
-    cycles. Re-entrant within a transaction.
+    lock per account (``LockNamespace.AGENT_WORK_SESSION_ACCOUNT``, keyed by
+    the user id) keeps those writes consistent and free of row lock cycles.
+    Re-entrant within a transaction.
     """
-    await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(literal(f"agent_work_sessions:{user_id}")))))
+    await session.execute(select(func.pg_advisory_xact_lock(int(LockNamespace.AGENT_WORK_SESSION_ACCOUNT), user_id)))
 
 
 def _gets_connection_row(window: AgentSession) -> bool:
@@ -723,6 +725,11 @@ class AgentWorkSessionService:
         writes nothing. Rebuilds of one account are serialised
         with a transaction advisory lock. Returns the main row, or ``None``
         when the client session has none.
+
+        Activity rows past retention are purged (``agent_activity_retention``):
+        a rebuild after that builds the session from what is left, so the
+        subagent rows and activity links of purged days go and their work
+        counts on the main row's usage links.
 
         Specivo steps: the newest ``STEP_READ_LIMIT`` audit rows of the
         session's windows are assigned to its threads

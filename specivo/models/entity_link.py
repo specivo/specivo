@@ -102,7 +102,12 @@ class EntityLink(Base, ProvenanceMixin):
         # Target, then id: a capped read of the links into one item takes them in order (``entity_link_neighbours``).
         Index("ix_entity_links_target_issue_id_id", "target_issue_id", "id"),
         Index("ix_entity_links_target_wiki_page_id_id", "target_wiki_page_id", "id"),
-        Index("ix_entity_links_target_attachment_id", "target_attachment_id"),
+        # Partial: few links point at a file. Deleting an attachment clears its links (SET NULL).
+        Index(
+            "ix_entity_links_target_attachment_id",
+            "target_attachment_id",
+            postgresql_where=text("target_attachment_id IS NOT NULL"),
+        ),
         Index("ix_entity_links_target_project_id", "target_project_id"),
         Index(
             "ix_entity_links_prefix_project_id",
@@ -118,7 +123,10 @@ class EntityLink(Base, ProvenanceMixin):
                 "target_issue_id IS NULL AND target_wiki_page_id IS NULL AND target_attachment_id IS NULL"
             ),
         ),
-        *provenance_table_args("entity_links"),
+        # No index on the person columns of the provenance (migration 0154): users are never
+        # deleted and no read starts from them. The API key and agent session ones stay: keys
+        # are deleted and merged sessions too, both SET NULL.
+        *provenance_table_args("entity_links", user_indexes=False),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

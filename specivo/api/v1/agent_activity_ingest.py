@@ -76,7 +76,8 @@ async def ingest_info(current_user: User = Depends(get_current_user)) -> AgentAc
         versions=list(SUPPORTED_SCHEMAS),
         max_records=MAX_RECORDS,
         max_bytes=MAX_BYTES,
-        max_age_days=MAX_AGE_DAYS,
+        # Activity older than its retention is refused (``expired``), so the oldest day accepted is the nearer one.
+        max_age_days=min(MAX_AGE_DAYS, settings.agent_activity_retention_days or MAX_AGE_DAYS),
         rate_limit=(
             AiUsageIngestRateLimitOut(requests=settings.ai_usage_ingest_rate_limit_per_minute, window_seconds=60)
             if settings.rate_limit_enabled

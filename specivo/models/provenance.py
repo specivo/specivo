@@ -106,12 +106,21 @@ class ProvenanceMixin:
     )
 
 
-def provenance_table_args(table: str) -> tuple[CheckConstraint | Index, ...]:
-    """The check on ``origin`` and the partial foreign key indexes of a table using :class:`ProvenanceMixin`."""
+#: The mixin's foreign keys to ``users``. Users are deactivated, never deleted, so these
+#: indexes only serve reads that start from a person.
+PROVENANCE_USER_FK_COLUMNS: frozenset[str] = frozenset(
+    {"created_by_id", "created_on_behalf_of_id", "confirmed_by_id", "confirmed_on_behalf_of_id"}
+)
+
+
+def provenance_table_args(table: str, *, user_indexes: bool = True) -> tuple[CheckConstraint | Index, ...]:
+    """The check on ``origin`` and the partial foreign key indexes of a table using :class:`ProvenanceMixin`.
+
+    ``user_indexes=False`` leaves out the indexes of :data:`PROVENANCE_USER_FK_COLUMNS`,
+    for a large, write-heavy table that never reads its links by person (``entity_links``).
+    """
+    columns = [c for c in PROVENANCE_FK_COLUMNS if user_indexes or c not in PROVENANCE_USER_FK_COLUMNS]
     return (
         CheckConstraint(ORIGIN_CHECK_SQL, name=f"ck_{table}_origin"),
-        *(
-            Index(f"ix_{table}_{column}", column, postgresql_where=text(f"{column} IS NOT NULL"))
-            for column in PROVENANCE_FK_COLUMNS
-        ),
+        *(Index(f"ix_{table}_{column}", column, postgresql_where=text(f"{column} IS NOT NULL")) for column in columns),
     )

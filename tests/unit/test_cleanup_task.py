@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -75,7 +75,7 @@ class TestCleanupRun:
             await _cleanup_async()
 
         repository_purge.assert_awaited_once_with(session)
-        webhook_purge.assert_awaited_once_with(session)
+        webhook_purge.assert_awaited_once_with(session, started=ANY)
         assert "Repository delivery cleanup: deleted 2 old deliveries" in caplog.text
         assert "Webhook delivery cleanup: deleted 5 old deliveries" in caplog.text
 

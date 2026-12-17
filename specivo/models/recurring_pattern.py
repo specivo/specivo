@@ -59,6 +59,12 @@ class RecurringPattern(Base, TimestampMixin, LockVersionMixin):
             "last_written_by_id",
             postgresql_where=text("last_written_by_id IS NOT NULL"),
         ),
+        # Versions and sprints are deleted, and categories go with their project: each clears
+        # the templates naming it (SET NULL). Partial, as most templates name none (migration 0154).
+        *(
+            Index(f"ix_recurring_patterns_{column}", column, postgresql_where=text(f"{column} IS NOT NULL"))
+            for column in ("template_category_id", "template_fixed_version_id", "template_sprint_id")
+        ),
         CheckConstraint(
             "freq IN ('daily','weekly','monthly','yearly')",
             name="ck_recurring_patterns_freq",

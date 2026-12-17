@@ -167,9 +167,9 @@ class AiUsageEntry(Base, TimestampMixin):
             " AND (reported_cost_amount IS NULL OR reported_cost_amount >= 0)",
             name="ck_ai_usage_entries_amounts_non_negative",
         ),
-        *money_pair_constraints("ai_usage_entries", "marginal", nullable=True),
-        *money_pair_constraints("ai_usage_entries", "api_equivalent", nullable=True),
-        *money_pair_constraints("ai_usage_entries", "reported_cost", nullable=True),
+        *money_pair_constraints("ai_usage_entries", "marginal", nullable=True, index=False),
+        *money_pair_constraints("ai_usage_entries", "api_equivalent", nullable=True, index=False),
+        *money_pair_constraints("ai_usage_entries", "reported_cost", nullable=True, index=False),
         Index(
             "uq_ai_usage_entries_user_key",
             "user_id",
@@ -177,19 +177,29 @@ class AiUsageEntry(Base, TimestampMixin):
             unique=True,
             postgresql_where=text("idempotency_key IS NOT NULL"),
         ),
-        Index("ix_ai_usage_entries_project_date", "project_id", "usage_date"),
+        # A write-heavy table: every index is paid for on each reporter push. Migration 0154 says
+        # why each of these stays and why the others went (no index on the currencies, the
+        # tool, the billing account or excluded_by: their parents are never deleted and no
+        # read starts from them; schema guard allow-list).
+        # Project and date: also serves (project, date) reads without ``unattended`` (B-tree
+        # skip scan over its two values), and the project's ON DELETE CASCADE.
         Index("ix_ai_usage_entries_project_unattended_date", "project_id", "unattended", "usage_date"),
         Index("ix_ai_usage_entries_user_date", "user_id", "usage_date"),
         Index("ix_ai_usage_entries_issue_id", "issue_id"),
         Index("ix_ai_usage_entries_reporter_date", "reporter_user_id", "usage_date"),
+        # Counting and recomputing the entries of one model in a period (the price pages).
         Index("ix_ai_usage_entries_model_priced_at", "provider", "model", "priced_at"),
-        Index("ix_ai_usage_entries_priced_at", "priced_at"),
+        # API keys are deleted (SET NULL).
         Index("ix_ai_usage_entries_reporter_api_key_id", "reporter_api_key_id"),
-        Index("ix_ai_usage_entries_tool_slug", "tool_slug"),
-        Index("ix_ai_usage_entries_subscription_id", "subscription_id"),
-        Index("ix_ai_usage_entries_billing_account_id", "billing_account_id"),
+        # Subscriptions are deleted (SET NULL); the seat report reads a plan's entries by day.
+        Index(
+            "ix_ai_usage_entries_subscription_date",
+            "subscription_id",
+            "usage_date",
+            postgresql_where=text("subscription_id IS NOT NULL"),
+        ),
+        # A price row cannot be deleted or ended before the entries it priced (``price_usage_of``).
         Index("ix_ai_usage_entries_price_id", "price_id"),
-        Index("ix_ai_usage_entries_excluded_by_id", "excluded_by_id"),
         # The agent sessions read model reads a client session's entries by it (built concurrently).
         Index(
             "ix_ai_usage_entries_user_session",
