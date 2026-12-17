@@ -32,6 +32,11 @@ instant; editing or adding prices never changes an entry by itself. Only an
 administrator's "recompute entries in range" re-prices stored entries, each
 at its own ``priced_at``.
 
+Every write to this table, whatever its path, is summed per day into
+``ai_usage_daily`` by statement-level triggers in the same transaction
+(:mod:`specivo.models.ai_usage_daily`); the budget check and the spend reports
+read those sums where they can.
+
 No prompt, code, file path or tool content is ever stored.
 """
 

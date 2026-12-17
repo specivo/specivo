@@ -3,7 +3,7 @@
        migrate migrate-gen migrate-merge seed \
        lint-js test-db-up test-db-down test-db-reset test-ci \
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
-       install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage reindex-fts import-data \
+       install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage ai-usage-rollup reindex-fts import-data \
        build bundle bundle-check sbom frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
        sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso
 
@@ -394,6 +394,9 @@ rebuild-agent-sessions:  ## Build agent sessions from stored usage and windows (
 
 attribute-unattended-usage:  ## Give stored unattended usage the one issue its session created (dry run; ARGS='--apply [--since DATE]')
 	$(APP_COMPOSE) exec api python -m specivo.cli.attribute_unattended_usage $(ARGS)
+
+ai-usage-rollup:  ## Check the daily AI usage rollup against the entries (ARGS='--rebuild' rebuilds it)
+	$(APP_COMPOSE) exec api python -m specivo.cli.ai_usage_rollup $(ARGS)
 
 reindex-fts:  ## Rebuild FTS vectors (optionally PROJECT=KEY, ARGS=--restart) after a language change
 	$(APP_COMPOSE) exec api python -m specivo.cli.reindex_fts $(if $(PROJECT),--project $(PROJECT),) $(ARGS)

@@ -1,0 +1,129 @@
+"""Migration 0149: the daily AI usage rollup is filled from the entries and kept in step; downgrade removes it.
+
+Seeded at 0148 with entries of two keys, one of them twice, one excluded and
+one with long-context tokens. After the upgrade the rollup holds exactly their
+sums (the excluded entry left out), the triggers follow a new entry. The
+downgrade removes the table, the triggers and their functions; upgrading again fills the rollup again.
+
+Runs Alembic in a subprocess against the test database, so it changes schema
+shared by every test and is marked ``serial``. The upgrade always ends at
+head, even when an assertion fails half-way. The rows it inserts are
+committed for real and deleted at the end.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_LOGIN = "m149-rollup-user"
+
+
+def _alembic(*args: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", *args],
+        cwd=_REPO_ROOT,
+        env=os.environ.copy(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+async def _execute(sql: str, **params: Any) -> list[Any]:
+    engine = create_async_engine(os.environ["DATABASE_URL"])
+    try:
+        async with engine.begin() as conn:
+            result = await conn.execute(text(sql), params)
+            return list(result.all()) if result.returns_rows else []
+    finally:
+        await engine.dispose()
+
+
+async def _user_id() -> int:
+    rows = await _execute("SELECT id FROM users WHERE login = :login", login=_LOGIN)
+    if rows:
+        return int(rows[0][0])
+    rows = await _execute(
+        "INSERT INTO users (login, email, display_name) VALUES (:login, :email, 'Rollup Check') RETURNING id",
+        login=_LOGIN,
+        email=f"{_LOGIN}@example.com",
+    )
+    return int(rows[0][0])
+
+
+async def _entry(user_id: int, model: str, api: str, *, excluded: bool = False, long_input: int | None = None) -> None:
+    await _execute(
+        "INSERT INTO ai_usage_entries (user_id, reporter_user_id, source, tool_slug, provider, model, usage_date,"
+        " input, output, request_count, long_context, cost_type, priced_at, api_equivalent_amount,"
+        " api_equivalent_currency, cost_basis, excluded_at)"
+        " VALUES (:u, :u, 'manual', 'claude-code', 'testlab', :model, DATE '2026-02-03', 1000, 10, 2,"
+        " CAST(:long AS jsonb), 'api', TIMESTAMPTZ '2026-02-03 00:00Z', CAST(:api AS numeric), 'USD',"
+        " 'calculated', CASE WHEN :excluded THEN now() END)",
+        u=user_id,
+        model=model,
+        api=api,
+        excluded=excluded,
+        long=None if long_input is None else f'{{"input": {long_input}}}',
+    )
+
+
+async def _rollup(user_id: int) -> dict[str, tuple[int, int, int, Any]]:
+    rows = await _execute(
+        "SELECT model, entries, input, request_count, api_equivalent_amount FROM ai_usage_daily WHERE user_id = :u",
+        u=user_id,
+    )
+    return {model: (n, tokens, requests, str(api)) for model, n, tokens, requests, api in rows}
+
+
+async def _objects() -> set[str]:
+    rows = await _execute(
+        "SELECT 'table' FROM pg_class WHERE relname = 'ai_usage_daily'"
+        " UNION ALL SELECT tgname FROM pg_trigger WHERE tgname LIKE 'ai_usage_daily_%'"
+        " UNION ALL SELECT proname FROM pg_proc WHERE proname LIKE 'ai_usage_daily_%'"
+    )
+    return {str(name) for (name,) in rows}
+
+
+async def test_upgrade_fills_the_rollup_and_downgrade_removes_it() -> None:
+    user_id: int | None = None
+    _alembic("downgrade", "0148")
+    try:
+        user_id = await _user_id()
+        assert await _objects() == set()
+        await _entry(user_id, "m-a", "1.00000001")
+        await _entry(user_id, "m-a", "2", long_input=500)
+        await _entry(user_id, "m-a", "100", excluded=True)
+        await _entry(user_id, "m-b", "0.5")
+
+        _alembic("upgrade", "0149")
+        assert {"table", "ai_usage_daily_on_insert", "ai_usage_daily_on_update"} <= await _objects()
+        assert await _rollup(user_id) == {
+            "m-a": (2, 2500, 4, "3.00000001"),
+            "m-b": (1, 1000, 2, "0.50000000"),
+        }
+        await _entry(user_id, "m-b", "0.25")
+        assert (await _rollup(user_id))["m-b"] == (2, 2000, 4, "0.75000000")
+
+        _alembic("downgrade", "0148")
+        assert await _objects() == set()
+
+        _alembic("upgrade", "0149")
+        assert (await _rollup(user_id))["m-b"] == (2, 2000, 4, "0.75000000")
+    finally:
+        _alembic("upgrade", "head")
+        if user_id is not None:
+            await _execute("DELETE FROM ai_usage_entries WHERE user_id = :u", u=user_id)
+            await _execute("DELETE FROM users WHERE id = :u", u=user_id)
+    assert await _rollup(user_id) == {}

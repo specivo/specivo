@@ -410,11 +410,19 @@ async def unpriced_models(
     session: AsyncSession, conditions: Sequence[ColumnElement[bool]], limit: int = UNPRICED_MODELS_SHOWN
 ) -> list[tuple[str, int]]:
     """The models of the unpriced entries matching *conditions*, most entries first."""
+    from specivo.services.ai_usage_rollup import usage_source
+
+    source = usage_source(conditions, [AiUsageEntry.model])
+    model, count = source.column(AiUsageEntry.model), source.unpriced()
+    # On the entries, read the unpriced ones only (the rollup has a count per key instead).
+    unpriced = [] if source.rollup else [AiUsageEntry.cost_basis == "unpriced"]
     stmt = (
-        select(AiUsageEntry.model, func.count())
-        .where(*conditions, AiUsageEntry.cost_basis == "unpriced")
-        .group_by(AiUsageEntry.model)
-        .order_by(func.count().desc(), AiUsageEntry.model)
+        select(model, count)
+        .select_from(source.table)
+        .where(*source.conditions, *unpriced)
+        .group_by(model)
+        .having(count > 0)
+        .order_by(count.desc(), model)
         .limit(limit)
     )
     return [(model or "", int(count)) for model, count in (await session.execute(stmt)).all()]

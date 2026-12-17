@@ -82,6 +82,7 @@ from specivo.models.ai_subscription import AiSubscription
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services.ai_usage_rollup import grouped_sums, usage_source
 from specivo.services.ai_usage_service import AiUsageService
 
 if TYPE_CHECKING:
@@ -625,9 +626,11 @@ class AiUsageChartService:
         The range is the days with entries (the page's dates only filter
         them), so an open or absurd date range never widens it.
         """
+        source = usage_source(conditions, [AiUsageEntry.usage_date])
+        day = source.column(AiUsageEntry.usage_date)
         span = (
             await session.execute(
-                select(func.min(AiUsageEntry.usage_date), func.max(AiUsageEntry.usage_date)).where(*conditions)
+                select(func.min(day), func.max(day)).select_from(source.table).where(*source.conditions)
             )
         ).one()
         if span[0] is None:
@@ -773,27 +776,7 @@ class AiUsageChartService:
             "marginal_currency": AiUsageEntry.marginal_currency,
             "api_currency": AiUsageEntry.api_equivalent_currency,
         }
-        columns = [col.label(f"k_{name}") for name, col in keys.items()]
-        aggregates = [
-            func.count().label("entries"),
-            func.count().filter(AiUsageEntry.cost_basis == "unpriced").label("unpriced"),
-            *[func.coalesce(func.sum(AiUsageEntry.class_total(c)), 0).label(f"t_{c}") for c in TOKEN_CLASSES],
-            func.sum(AiUsageEntry.marginal_amount).label("marginal"),
-            func.sum(AiUsageEntry.api_equivalent_amount).label("api"),
-        ]
-        stmt = select(*columns, *aggregates).where(*conditions).group_by(*[c.name for c in columns])
-        out: list[dict[str, Any]] = []
-        for row in (await session.execute(stmt)).mappings():
-            item: dict[str, Any] = {name: row[f"k_{name}"] for name in keys}
-            item.update(
-                entries=int(row["entries"]),
-                unpriced=int(row["unpriced"]),
-                tokens={c: int(row[f"t_{c}"]) for c in TOKEN_CLASSES},
-                marginal=row["marginal"],
-                api=row["api"],
-            )
-            out.append(item)
-        return out
+        return await grouped_sums(session, conditions, keys)
 
     # -- stacks and breakdowns -------------------------------------------------------
 
