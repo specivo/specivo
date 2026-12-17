@@ -16,22 +16,89 @@ import with ``specivo/tasks/__init__.py``.
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+import logging
+import signal
+import threading
+from collections.abc import Iterator
+from contextlib import asynccontextmanager, contextmanager
 from typing import NoReturn
 
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from specivo.core.config import get_settings
 
+logger = logging.getLogger(__name__)
+
+
+#: Seconds a coroutine has, after the soft time limit, to stop at a clean point of its own before it is cancelled.
+SOFT_LIMIT_CANCEL_GRACE_SECONDS = 5.0
+
 
 def run_async(coro):
-    """Run an async coroutine in a new event loop (for Celery sync tasks)."""
+    """Run an async coroutine in a new event loop (for Celery sync tasks).
+
+    Past the task's soft time limit (Celery's ``SIGUSR1`` in a prefork worker)
+    the exception is not raised wherever the loop happens to be, which would
+    leave the coroutine suspended with its sessions and locks open. Instead
+    :func:`specivo.core.task_limits.soft_limit_reached` turns true, so a long
+    loop can stop between batches (the maintenance jobs do), and the coroutine
+    is cancelled :data:`SOFT_LIMIT_CANCEL_GRACE_SECONDS` later if it is still
+    running, so its ``finally`` blocks run. Either way the task then fails with
+    ``SoftTimeLimitExceeded``, as Celery expects.
+    """
+    from specivo.core.task_limits import reset_soft_limit
+
+    reset_soft_limit()
     loop = asyncio.new_event_loop()
+    task = loop.create_task(coro)
     try:
-        return loop.run_until_complete(coro)
+        with _soft_limit_stops(loop, task) as fired:
+            try:
+                return loop.run_until_complete(task)
+            except asyncio.CancelledError:
+                if fired:
+                    raise SoftTimeLimitExceeded() from None
+                raise
     finally:
         loop.close()
+
+
+@contextmanager
+def _soft_limit_stops(loop: asyncio.AbstractEventLoop, task: asyncio.Task) -> Iterator[list[bool]]:
+    """While the block runs, the soft time limit's signal stops *task* cleanly (see :func:`run_async`).
+
+    Yields a list that holds ``True`` once the signal came. Only in the main
+    thread of a process that has a Python handler for ``SIGUSR1`` (a prefork
+    worker child); elsewhere the signal is left alone. The previous handler is
+    put back afterwards.
+    """
+    from specivo.core.task_limits import mark_soft_limit_reached
+
+    fired: list[bool] = []
+    previous = signal.getsignal(signal.SIGUSR1) if hasattr(signal, "SIGUSR1") else None
+    if not callable(previous) or threading.current_thread() is not threading.main_thread():
+        yield fired
+        return
+
+    def cancel_later() -> None:
+        logger.warning("Soft time limit reached; stopping the task")
+        loop.call_later(SOFT_LIMIT_CANCEL_GRACE_SECONDS, task.cancel)
+
+    def on_soft_limit(_signum: int, _frame: object) -> None:
+        # Runs between two bytecodes of the main thread, maybe inside the loop: only
+        # set the flag and hand the rest to the loop.
+        fired.append(True)
+        mark_soft_limit_reached()
+        loop.call_soon_threadsafe(cancel_later)
+
+    # One swap in and one swap back: the signal is never left without a handler in between.
+    signal.signal(signal.SIGUSR1, on_soft_limit)
+    try:
+        yield fired
+    finally:
+        signal.signal(signal.SIGUSR1, previous)
 
 
 @asynccontextmanager

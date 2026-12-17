@@ -29,6 +29,7 @@ from sqlalchemy import and_, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.task_limits import raise_if_soft_limit_reached
 from specivo.models.maintenance_job import JOB_DONE, JOB_FAILED, JOB_RUNNING, MaintenanceJob
 from specivo.models.user import User
 from specivo.services.api_key_scope import is_global_admin
@@ -167,8 +168,13 @@ async def advance(
 
     Raises :class:`JobTakenOverError` when the row names another run now (its
     run lock was lost and another run started): the caller's transaction must
-    then roll back and the run stop.
+    then roll back and the run stop. Raises ``SoftTimeLimitExceeded`` when the
+    task running the job is past its soft time limit
+    (``specivo.core.task_limits``): the batch in flight rolls back, the caller
+    records the run as failed with its cursor at the last committed batch, and
+    the next run resumes there.
     """
+    raise_if_soft_limit_reached()
     cursor = dict(cursor)
     merged = dict(stats) if stats is not None else run.stats
     result = await session.execute(
@@ -189,8 +195,10 @@ async def heartbeat(session: AsyncSession, run: JobRun) -> None:
 
     For a job whose tries are spread out (a task retried with a delay), so a
     reader can tell a waiting run from a lost one. Raises
-    :class:`JobTakenOverError` when the row names another run now.
+    :class:`JobTakenOverError` when the row names another run now, and
+    ``SoftTimeLimitExceeded`` past the task's soft time limit (as :func:`advance`).
     """
+    raise_if_soft_limit_reached()
     result = await session.execute(
         update(MaintenanceJob)
         .where(_owned_by(run))
