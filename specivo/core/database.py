@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
 from specivo.core.config import get_settings
+from specivo.core.db_settings import get_database_settings
 from specivo.core.statement_timeout import apply_to_transaction
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,7 @@ def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         settings = get_settings()
+        db_settings = get_database_settings()
         # WARNING: When debug=True, SQLAlchemy echo=True logs ALL SQL statements
         # including those containing sensitive data (passwords, tokens, user info).
         # This MUST be disabled in production. The warning below alerts operators
@@ -58,9 +60,9 @@ def get_engine() -> AsyncEngine:
             settings.database_url,
             echo=settings.debug,
             pool_pre_ping=True,
-            pool_size=settings.db_pool_size,
-            max_overflow=settings.db_max_overflow,
-            pool_timeout=settings.db_pool_timeout_seconds,
+            pool_size=db_settings.db_pool_size,
+            max_overflow=db_settings.db_max_overflow,
+            pool_timeout=db_settings.db_pool_timeout_seconds,
         )
 
         # Register ltree codec for every new asyncpg connection

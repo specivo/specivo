@@ -16,8 +16,10 @@ How the class is chosen:
 - **MCP**: the HTTP request of the transport is a write (a ``POST``); each
   tool call then narrows it by the tool's ``readOnlyHint``
   (``specivo.mcp.compact_server``).
-- **Anything else** (Celery tasks, commands, migrations, WebSocket
-  connections) has no class and keeps the server's own setting.
+- **WebSocket** connections (live updates): reads, for the handshake's
+  checks and whatever the connection queries later (per statement).
+- **Anything else** (Celery tasks, commands, migrations) has no class and
+  keeps the server's own setting.
 
 How it is applied: :func:`apply_to_transaction` runs on SQLAlchemy's
 ``after_begin`` of the sessions made by ``get_session_factory()``, so a
@@ -45,7 +47,7 @@ from typing import TYPE_CHECKING, Any
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 if TYPE_CHECKING:
-    from specivo.core.config import Settings
+    from specivo.core.db_settings import DatabaseSettings
 
 #: SQLSTATE of a statement cancelled by ``statement_timeout`` (or by a cancel request).
 QUERY_CANCELED = "57014"
@@ -62,19 +64,24 @@ class RequestClass(enum.StrEnum):
 
 #: Paths (without the stealth prefix) whose class is not the one their method gives.
 #: The first match wins; anything unlisted is a read (GET, HEAD, OPTIONS) or a write.
-ROUTE_CLASSES: tuple[tuple[re.Pattern[str], RequestClass], ...] = (
-    (re.compile(r"^/health/"), RequestClass.HEALTH),
+#: Routes that are not plain reads or writes: ``(methods or None for any, path pattern, class)``.
+ROUTE_CLASSES: tuple[tuple[frozenset[str] | None, re.Pattern[str], RequestClass], ...] = (
+    (None, re.compile(r"^/health/"), RequestClass.HEALTH),
     # AI spend reports (pages, REST, their drill-downs).
-    (re.compile(r"^/(api/v1/)?(projects/[^/]+/)?ai-usage/report/"), RequestClass.REPORT),
-    (re.compile(r"^/admin/ai-spend/"), RequestClass.REPORT),
-    (re.compile(r"^/partials/dashboard/spend/"), RequestClass.REPORT),
+    (None, re.compile(r"^/(api/v1/)?(projects/[^/]+/)?ai-usage/report/"), RequestClass.REPORT),
+    (None, re.compile(r"^/admin/ai-spend/"), RequestClass.REPORT),
+    (None, re.compile(r"^/partials/dashboard/spend/"), RequestClass.REPORT),
     # Exports (reimbursement claims) and the audit log, which reads a large partitioned table.
-    (re.compile(r"/export/$"), RequestClass.REPORT),
-    (re.compile(r"^/(api/v1/)?admin/audit-logs?/"), RequestClass.REPORT),
-    (re.compile(r"^/projects/[^/]+/sprints/analytics/"), RequestClass.REPORT),
+    (None, re.compile(r"^/(api/v1/)?(my|admin)/ai-reimbursement-claims/[^/]+/export/$"), RequestClass.REPORT),
+    (None, re.compile(r"^/(api/v1/)?admin/audit-logs?/"), RequestClass.REPORT),
+    (None, re.compile(r"^/projects/[^/]+/sprints/analytics/"), RequestClass.REPORT),
     # Admin recomputations and imports that rewrite many rows in one request.
-    (re.compile(r"^/(api/v1/)?admin/(ai-usage|ai-model-prices)/recompute/"), RequestClass.REPORT),
-    (re.compile(r"^/(api/v1/)?admin/exchange-rates/import/"), RequestClass.REPORT),
+    (None, re.compile(r"^/(api/v1/)?admin/(ai-usage|ai-model-prices)/recompute/"), RequestClass.REPORT),
+    (None, re.compile(r"^/(api/v1/)?admin/exchange-rates/import/"), RequestClass.REPORT),
+    # Deletes that cascade through many rows: a project (every issue, page and file in it; the
+    # settings page calls this route too) and issues in bulk.
+    (frozenset({"DELETE"}), re.compile(r"^/api/v1/projects/[^/]+/$"), RequestClass.REPORT),
+    (frozenset({"POST"}), re.compile(r"^/api/v1/issues/bulk-delete/$"), RequestClass.REPORT),
 )
 
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -87,18 +94,19 @@ _request_class: contextvars.ContextVar[RequestClass | None] = contextvars.Contex
 
 def classify(method: str, path: str) -> RequestClass:
     """The request class of *method* on *path* (the path without the stealth prefix)."""
-    for pattern, request_class in ROUTE_CLASSES:
-        if pattern.search(path):
+    method = method.upper()
+    for methods, pattern, request_class in ROUTE_CLASSES:
+        if (methods is None or method in methods) and pattern.search(path):
             return request_class
-    return RequestClass.READ if method.upper() in _READ_METHODS else RequestClass.WRITE
+    return RequestClass.READ if method in _READ_METHODS else RequestClass.WRITE
 
 
-def timeout_ms(request_class: RequestClass, settings: Settings | None = None) -> int:
+def timeout_ms(request_class: RequestClass, settings: DatabaseSettings | None = None) -> int:
     """The statement timeout of *request_class* in milliseconds; 0 for no limit."""
     if settings is None:
-        from specivo.core.config import get_settings
+        from specivo.core.db_settings import get_database_settings
 
-        settings = get_settings()
+        settings = get_database_settings()
     seconds = {
         RequestClass.READ: settings.db_statement_timeout_read_seconds,
         RequestClass.WRITE: settings.db_statement_timeout_write_seconds,
@@ -108,7 +116,7 @@ def timeout_ms(request_class: RequestClass, settings: Settings | None = None) ->
     return round(seconds * 1000)
 
 
-def anonymous_timeout_ms(settings: Settings | None = None) -> int:
+def anonymous_timeout_ms(settings: DatabaseSettings | None = None) -> int:
     """An anonymous visitor's statement timeout in milliseconds (``DB_STATEMENT_TIMEOUT_ANONYMOUS_SECONDS``).
 
     Every query on the routes open to anonymous reading is an indexed read that
@@ -117,9 +125,9 @@ def anonymous_timeout_ms(settings: Settings | None = None) -> int:
     a savepoint, in place of the request's read limit.
     """
     if settings is None:
-        from specivo.core.config import get_settings
+        from specivo.core.db_settings import get_database_settings
 
-        settings = get_settings()
+        settings = get_database_settings()
     return round(settings.db_statement_timeout_anonymous_seconds * 1000)
 
 
@@ -135,8 +143,11 @@ def current_timeout_ms() -> int | None:
 
 
 @contextmanager
-def request_class(value: RequestClass) -> Iterator[None]:
-    """Run the block as a request of class *value*; the previous class comes back afterwards."""
+def request_class(value: RequestClass | None) -> Iterator[None]:
+    """Run the block as a request of class *value*; the previous class comes back afterwards.
+
+    None runs it as outside any request: the server's own limit applies.
+    """
     token = _request_class.set(value)
     try:
         yield
@@ -153,10 +164,16 @@ def apply_to_transaction(session: Any, transaction: Any, connection: Any) -> Non
     """``after_begin`` listener: give the new transaction the request's statement timeout.
 
     Does nothing outside a request, so Celery tasks, commands and migrations
-    keep the server's own setting.
+    keep the server's own setting; nothing either for a limit of 0, so the
+    role's or database's own ``statement_timeout`` applies. Only the outer
+    transaction gets it: SQLAlchemy fires ``after_begin`` for a savepoint
+    (``begin_nested``) too, and setting it again there would lift a stricter
+    limit set before the savepoint (the anonymous reader's).
     """
+    if getattr(transaction, "nested", False):
+        return
     ms = current_timeout_ms()
-    if ms is not None:
+    if ms:
         connection.exec_driver_sql(set_local_sql(ms))
 
 
@@ -180,17 +197,21 @@ def timeout_seconds_label(ms: int | None) -> str:
 
 
 class StatementTimeoutMiddleware:
-    """Set the request class of each HTTP request for the statement timeout (see the module docstring).
+    """Set the request class of each HTTP request and WebSocket connection (see the module docstring).
 
     Raw ASGI, so the class stays set while a streamed response body is sent
     (a download that reads in its own session keeps the limit per statement).
-    WebSocket connections and the lifespan get no class.
+    The lifespan gets no class.
     """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "websocket":
+            with request_class(RequestClass.READ):
+                await self.app(scope, receive, send)
+            return
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return

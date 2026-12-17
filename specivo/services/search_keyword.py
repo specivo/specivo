@@ -66,6 +66,7 @@ from specivo.core.constants import (
     SEARCH_STATEMENT_TIMEOUT_MS,
 )
 from specivo.core.exceptions import AppError
+from specivo.core.statement_timeout import is_statement_timeout
 from specivo.schemas.search import SearchResultType, SearchSourceType
 from specivo.services import search_decisions
 
@@ -221,7 +222,6 @@ _BOUND_STATEMENT = text(
     " set_config('plan_cache_mode', 'force_custom_plan', true)"
     " FROM pg_settings s WHERE s.name = 'statement_timeout'"
 )
-_QUERY_CANCELED = "57014"
 
 
 async def run_bounded(session: AsyncSession, sql: str, params: dict[str, Any]) -> Sequence[Row[Any]]:
@@ -237,7 +237,7 @@ async def run_bounded(session: AsyncSession, sql: str, params: dict[str, Any]) -
         await session.execute(_BOUND_STATEMENT, {"limit_ms": SEARCH_STATEMENT_TIMEOUT_MS})
         return (await session.execute(text(sql), params)).all()
     except DBAPIError as exc:
-        if getattr(exc.orig, "sqlstate", None) != _QUERY_CANCELED:
+        if not is_statement_timeout(exc):
             raise
         raise SearchTimeoutError from None
     finally:

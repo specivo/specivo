@@ -16,19 +16,21 @@ connection, so the HTTP tests below run a small app on the real ``get_db``
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from httpx import ASGITransport, AsyncClient
 from mcp import Client
-from sqlalchemy import delete, text
+from sqlalchemy import delete, event, text
 from sqlalchemy.exc import DBAPIError
 
-from specivo.core.config import get_settings
-from specivo.core.database import DbSession, get_session_factory
+from specivo.core.database import DbSession, RequestSession, get_engine, get_session_factory
+from specivo.core.db_settings import get_database_settings
 from specivo.core.exceptions import AppError, app_error_handler, database_error_handler
+from specivo.core.security import anonymous_read_scope
 from specivo.core.statement_timeout import RequestClass, StatementTimeoutMiddleware, current_class, request_class
 from specivo.services.search_keyword import run_bounded
 from tests.integration.test_mcp_transport import mcp_key  # noqa: F401
@@ -70,6 +72,18 @@ def _mini_app() -> FastAPI:
         await run_bounded(db, "SELECT pg_sleep(2)", {})
         return {}
 
+    @app.get("/api/v1/anonymous/")
+    async def anonymous(
+        request: Request, response: Response, db: DbSession, sleep: float = 0, direct: bool = False
+    ) -> dict[str, Any]:
+        async with anonymous_read_scope(request, response, db):
+            in_scope = await db.scalar(_SHOW)
+            if direct:  # a page's own query, outside a search
+                await db.execute(text("SELECT pg_sleep(:sleep)"), {"sleep": sleep})
+            sql = "SELECT current_setting('statement_timeout') FROM pg_sleep(:sleep)"
+            rows = await run_bounded(db, sql, {"sleep": sleep})
+        return {"scope": in_scope, "search": rows[0][0], "after": await db.scalar(_SHOW)}
+
     return app
 
 
@@ -82,7 +96,7 @@ async def mini() -> AsyncIterator[AsyncClient]:
 @pytest.fixture
 def short_read(monkeypatch: pytest.MonkeyPatch) -> None:
     """Reads limited to 0.2 s, so a pg_sleep(2) is cut off quickly."""
-    monkeypatch.setattr(get_settings(), "db_statement_timeout_read_seconds", 0.2)
+    monkeypatch.setattr(get_database_settings(), "db_statement_timeout_read_seconds", 0.2)
 
 
 @pytest.mark.parametrize(
@@ -102,10 +116,70 @@ async def test_each_class_gets_its_limit_in_every_transaction(
     assert resp.json() == {"first": expected, "second": expected}
 
 
-async def test_zero_means_no_limit(mini: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(get_settings(), "db_statement_timeout_report_seconds", 0)
-    resp = await mini.get("/api/v1/ai-usage/report/")
-    assert resp.json() == {"first": "0", "second": "0"}
+async def test_zero_sets_nothing(mini: AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A limit of 0 leaves the server's own setting (of the role or database) in force."""
+    async with get_session_factory()() as session:
+        server_default = await session.scalar(_SHOW)
+    monkeypatch.setattr(get_database_settings(), "db_statement_timeout_report_seconds", 0)
+    seen: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *_args: Any) -> None:
+        seen.append(statement)
+
+    engine = get_engine().sync_engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        resp = await mini.get("/api/v1/ai-usage/report/")
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    assert resp.json() == {"first": server_default, "second": server_default}
+    assert not [statement for statement in seen if "statement_timeout =" in statement]
+
+
+async def test_a_savepoint_does_not_set_the_limit_again() -> None:
+    """``after_begin`` fires for ``begin_nested`` as well; the listener leaves the savepoint alone."""
+    fired: list[bool] = []
+
+    def record(_session: Any, transaction: Any, _connection: Any) -> None:
+        fired.append(bool(transaction.nested))
+
+    event.listen(RequestSession, "after_begin", record)
+    try:
+        with request_class(RequestClass.READ):
+            async with get_session_factory()() as session:
+                await session.execute(text("SET LOCAL statement_timeout = 1500"))
+                savepoint = await session.begin_nested()
+                inside = await session.scalar(_SHOW)
+                await savepoint.rollback()
+    finally:
+        event.remove(RequestSession, "after_begin", record)
+    assert fired == [False, True]  # the outer transaction, then the savepoint
+    assert inside == "1500ms"
+
+
+async def test_an_anonymous_search_keeps_the_anonymous_limit(mini: AsyncClient) -> None:
+    resp = await mini.get("/api/v1/anonymous/")
+    assert resp.status_code == 200, resp.text
+    # The search's savepoint keeps the stricter anonymous limit; the request's read limit comes back after.
+    assert resp.json() == {"scope": "2s", "search": "2s", "after": "10s"}
+
+
+async def test_an_anonymous_search_stops_at_the_anonymous_limit(mini: AsyncClient) -> None:
+    started = time.monotonic()
+    resp = await mini.get("/api/v1/anonymous/", params={"sleep": 5})
+    elapsed = time.monotonic() - started
+    assert resp.status_code == 503
+    assert resp.json()["errors"][0]["code"] == "search_timeout"
+    assert 1.5 < elapsed < 4, elapsed
+
+
+async def test_an_anonymous_timeout_reports_the_anonymous_limit(mini: AsyncClient) -> None:
+    resp = await mini.get("/api/v1/anonymous/", params={"sleep": 5, "direct": True})
+    assert resp.status_code == 503
+    error = resp.json()["errors"][0]
+    assert error["code"] == "statement_timeout"
+    assert "longer than 2 seconds" in error["message"]
+    assert error["details"] == {"timeout_seconds": 2}
 
 
 async def test_nothing_is_set_outside_a_request() -> None:

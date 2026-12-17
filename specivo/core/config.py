@@ -319,25 +319,6 @@ class Settings(BaseSettings):
     # 0: only a maxmemory set on the server warns (at 80% of it).
     valkey_memory_warn_mb: int = Field(default=512, ge=0)
 
-    # Connection pool of each process that serves requests (the api: pages, REST and MCP).
-    # Connections it may open: pool size plus overflow; keep the sum over all processes below
-    # the server's max_connections (see "Connection pool" in the configuration guide).
-    db_pool_size: int = Field(default=10, ge=1, le=500)
-    db_max_overflow: int = Field(default=20, ge=0, le=500)
-    # Seconds a request waits for a free pooled connection before it fails.
-    db_pool_timeout_seconds: float = Field(default=30.0, gt=0)
-
-    # Statement timeouts, in seconds, set at the start of each request's transaction by request
-    # class (specivo.core.statement_timeout). 0 means no limit. Reads: GET pages, REST reads and
-    # read-only MCP tools. Writes: every other method and the MCP tools that change data.
-    # Reports: the routes listed in specivo.core.statement_timeout as reports and admin exports.
-    db_statement_timeout_read_seconds: float = Field(default=10.0, ge=0)
-    db_statement_timeout_write_seconds: float = Field(default=30.0, ge=0)
-    db_statement_timeout_report_seconds: float = Field(default=120.0, ge=0)
-    db_statement_timeout_health_seconds: float = Field(default=3.0, ge=0)
-    # A visitor without an account (anonymous reading): stricter than a signed-in read.
-    db_statement_timeout_anonymous_seconds: float = Field(default=2.0, gt=0)
-
     # Auth — no default for secret_key, MUST be set. It signs tokens and derives
     # the key that encrypts stored secrets. Known public keys are refused unless
     # ``allow_insecure_secret_key`` is set, which only the dev overlay and the

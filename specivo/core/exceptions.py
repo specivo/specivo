@@ -360,7 +360,8 @@ def statement_timeout_message(timeout_ms: int | None) -> str:
     limit = timeout_seconds_label(timeout_ms)
     took = f"took longer than {limit} seconds" if limit else "took too long"
     return (
-        f"The database {took} to answer this request, so it was stopped. "
+        f"The database {took} to answer this request, so it was stopped "
+        "(time spent waiting for a row another change holds counts too). "
         "Narrow it (a filter, one project, a smaller page or date range) or try again in a moment."
     )
 
@@ -381,11 +382,19 @@ async def database_error_handler(request: Request, exc: Exception) -> JSONRespon
     database error is re-raised, so it reaches the catch-all handler (and the
     test client) exactly as it did without this handler.
     """
-    from specivo.core.statement_timeout import current_class, current_timeout_ms, is_statement_timeout
+    from specivo.core.middleware import ANONYMOUS_READER_STATE_KEY
+    from specivo.core.statement_timeout import (
+        anonymous_timeout_ms,
+        current_class,
+        current_timeout_ms,
+        is_statement_timeout,
+    )
 
     if not is_statement_timeout(exc):
         raise exc
-    timeout_ms = current_timeout_ms()
+    # The limit that fired: an anonymous visitor's reads run under the stricter anonymous one.
+    anonymous = getattr(request.state, ANONYMOUS_READER_STATE_KEY, False)
+    timeout_ms = anonymous_timeout_ms() if anonymous else current_timeout_ms()
     request_class = current_class()
     logger.warning(
         "Statement timeout: %s %s (request class %s, limit %s ms)",

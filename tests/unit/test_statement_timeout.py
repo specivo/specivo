@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.routing import _IncludedRouter
 
-from specivo.core.config import Settings
+from specivo.core.db_settings import DatabaseSettings
 from specivo.core.statement_timeout import (
     ROUTE_CLASSES,
     RequestClass,
@@ -26,11 +26,9 @@ from specivo.core.statement_timeout import (
 
 pytestmark = pytest.mark.unit
 
-_BASE = {"database_url": "postgresql+asyncpg://u:p@localhost/db", "redis_url": "redis://localhost/0"}
 
-
-def _settings(**values: object) -> Settings:
-    return Settings(_env_file=None, secret_key="k" * 40, **_BASE, **values)  # type: ignore[arg-type]
+def _settings(**values: object) -> DatabaseSettings:
+    return DatabaseSettings(_env_file=None, **values)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -51,6 +49,15 @@ def _settings(**values: object) -> Settings:
         ("GET", "/admin/audit-log/", RequestClass.REPORT),
         ("GET", "/api/v1/admin/audit-logs/", RequestClass.REPORT),
         ("GET", "/admin/ai-reimbursement-claims/7/export/", RequestClass.REPORT),
+        ("GET", "/api/v1/my/ai-reimbursement-claims/7/export/", RequestClass.REPORT),
+        ("DELETE", "/api/v1/projects/ACME/", RequestClass.REPORT),
+        ("POST", "/api/v1/issues/bulk-delete/", RequestClass.REPORT),
+        # Only the delete of a project, not its reading or editing.
+        ("GET", "/api/v1/projects/ACME/", RequestClass.READ),
+        ("PATCH", "/api/v1/projects/ACME/", RequestClass.WRITE),
+        # A page or issue whose own name ends in "export" is no export.
+        ("GET", "/projects/ACME/wiki/export/", RequestClass.READ),
+        ("POST", "/projects/ACME/wiki/export/", RequestClass.WRITE),
         ("GET", "/projects/ACME/sprints/analytics/", RequestClass.REPORT),
         ("POST", "/api/v1/admin/ai-usage/recompute/", RequestClass.REPORT),
         ("POST", "/admin/exchange-rates/import/", RequestClass.REPORT),
@@ -141,8 +148,15 @@ def test_every_route_pattern_matches_a_route() -> None:
     """A pattern that no route matches any more (a renamed path) fails here, not silently in production."""
     from specivo.main import create_app
 
-    paths = [str(getattr(route, "path", "")) for route in _routes(create_app().routes)]
-    stale = [pattern.pattern for pattern, _cls in ROUTE_CLASSES if not any(pattern.search(path) for path in paths)]
+    routes = [
+        (str(getattr(route, "path", "")), set(getattr(route, "methods", None) or ()))
+        for route in _routes(create_app().routes)
+    ]
+    stale = [
+        pattern.pattern
+        for methods, pattern, _cls in ROUTE_CLASSES
+        if not any(pattern.search(path) and (methods is None or methods & verbs) for path, verbs in routes)
+    ]
     assert stale == []
 
 
@@ -156,3 +170,71 @@ def test_the_app_installs_the_middleware_and_handler() -> None:
     app = create_app()
     assert any(m.cls is StatementTimeoutMiddleware for m in app.user_middleware)
     assert app.exception_handlers[DBAPIError] is database_error_handler
+
+
+def test_mcp_report_tools_are_real_tools_and_get_the_report_class() -> None:
+    from types import SimpleNamespace as Tool
+
+    from specivo.mcp.annotations import TOOL_ANNOTATIONS
+    from specivo.mcp.compact_server import TOOL_REQUEST_CLASSES, _tool_request_class
+
+    assert set(TOOL_REQUEST_CLASSES) <= set(TOOL_ANNOTATIONS)
+    for name, hints in TOOL_ANNOTATIONS.items():
+        expected = TOOL_REQUEST_CLASSES.get(name)
+        if expected is None:
+            expected = RequestClass.READ if hints.read_only_hint else RequestClass.WRITE
+        assert _tool_request_class(Tool(name=name, annotations=hints)) is expected, name
+    assert _tool_request_class(None) is RequestClass.WRITE
+
+
+async def test_the_audit_flush_runs_outside_the_request_class(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The batched audit write after the response is not cut off by the request's read limit."""
+    from specivo.core.audit_batch import AuditBatchMiddleware
+
+    seen: list[RequestClass | None] = []
+
+    async def flush(self: object, events: list[dict], app: object = None) -> bool:
+        seen.append(current_class())
+        return True
+
+    monkeypatch.setattr(AuditBatchMiddleware, "_flush_events", flush)
+    middleware = AuditBatchMiddleware(app=None)  # type: ignore[arg-type]
+    with request_class(RequestClass.READ):
+        await middleware._finish({}, [{"event": "x"}], [])
+        assert current_class() is RequestClass.READ
+    assert seen == [None]
+
+
+def test_forget_request_state_drops_the_request_class() -> None:
+    import contextvars
+
+    from specivo.core.request_state import forget_request_state
+
+    def inherited() -> RequestClass | None:
+        forget_request_state()
+        return current_class()
+
+    with request_class(RequestClass.WRITE):
+        assert contextvars.copy_context().run(inherited) is None
+        assert current_class() is RequestClass.WRITE
+
+
+@pytest.mark.parametrize(
+    ("scope", "expected"),
+    [
+        ({"type": "websocket", "path": "/ws/"}, RequestClass.READ),
+        ({"type": "http", "method": "POST", "path": "/api/v1/issues/bulk-delete/"}, RequestClass.REPORT),
+        ({"type": "lifespan"}, None),
+    ],
+)
+async def test_the_middleware_sets_the_class_per_connection(scope: dict, expected: RequestClass | None) -> None:
+    from specivo.core.statement_timeout import StatementTimeoutMiddleware
+
+    seen: list[RequestClass | None] = []
+
+    async def app(_scope: object, _receive: object, _send: object) -> None:
+        seen.append(current_class())
+
+    await StatementTimeoutMiddleware(app)(scope, None, None)  # type: ignore[arg-type]
+    assert seen == [expected]
+    assert current_class() is None

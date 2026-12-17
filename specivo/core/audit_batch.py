@@ -119,12 +119,16 @@ class AuditBatchMiddleware:
 
         Then the throttle drops the claims of the admitted events, or gets their counts back when the write failed.
         """
+        from specivo.core.statement_timeout import request_class
         from specivo.services import audit_throttle
 
-        admitted = await audit_throttle.admit_held(held) if held else []
-        buffer.extend(admission.row for admission in admitted)
-        stored = not buffer or await self._flush_events(buffer, scope.get("app"))
-        await audit_throttle.settle(admitted, stored=stored)
+        # Not under the request's statement timeout: a read's limit would cut off the audit write
+        # it owes (and a timed-out request's events are the ones worth keeping).
+        with request_class(None):
+            admitted = await audit_throttle.admit_held(held) if held else []
+            buffer.extend(admission.row for admission in admitted)
+            stored = not buffer or await self._flush_events(buffer, scope.get("app"))
+            await audit_throttle.settle(admitted, stored=stored)
 
     async def _flush_events(self, events: list[dict], app: object = None) -> bool:
         """Batch INSERT all collected audit events in a session of their own.

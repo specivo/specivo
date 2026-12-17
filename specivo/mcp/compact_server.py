@@ -265,7 +265,7 @@ class SpecivoMCPServer(MCPServer):
         keeps its message.
         """
         try:
-            # The statement timeout of the call: a read for a read-only tool, else a write.
+            # The statement timeout of the call: a report, a read for a read-only tool, else a write.
             with request_class(_tool_request_class(self._tool_manager.get_tool(name))):
                 return await super().call_tool(name, arguments, context)
         except ToolError as exc:
@@ -282,10 +282,23 @@ class SpecivoMCPServer(MCPServer):
             raise ToolError(f"{message}\n\n{docs}") from exc.__cause__
 
 
+#: Tools whose calls get another class than their ``readOnlyHint`` gives: the reports, which
+#: aggregate a lot of rows (the same reports have the report class on the web and in REST).
+TOOL_REQUEST_CLASSES: dict[str, RequestClass] = {
+    "specivo_ai_usage_report": RequestClass.REPORT,
+    "specivo_knowledge_report": RequestClass.REPORT,
+    "specivo_ai_reimbursement_claims": RequestClass.REPORT,
+}
+
+
 def _tool_request_class(tool: Any) -> RequestClass:
-    """The request class of a call to *tool*: a read when it declares ``readOnlyHint``, else a write.
+    """The request class of a call to *tool*: from :data:`TOOL_REQUEST_CLASSES`, else a read when
+    it declares ``readOnlyHint``, else a write.
 
     An unknown tool (the SDK answers it with an error) counts as a write, the larger limit.
     """
+    override = TOOL_REQUEST_CLASSES.get(str(getattr(tool, "name", "")))
+    if override is not None:
+        return override
     annotations = getattr(tool, "annotations", None)
     return RequestClass.READ if getattr(annotations, "read_only_hint", None) else RequestClass.WRITE

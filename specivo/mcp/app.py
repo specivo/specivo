@@ -202,7 +202,8 @@ def _statement_timeout_error() -> ToolError:
     limit = timeout_seconds_label(timeout_ms)
     took = f"took longer than {limit} seconds" if limit else "took too long"
     return ToolError(
-        f"The query {took} and was stopped (statement_timeout). Narrow the call: filter by status, assignee, "
+        f"The query {took} and was stopped (statement_timeout; waiting for a row another change holds counts "
+        "too). Narrow the call: filter by status, assignee, "
         "tag or release, search one project, ask for a smaller limit and page with offset or cursor, "
         "or use a more specific search query."
     )

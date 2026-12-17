@@ -457,8 +457,9 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         try:
             engine = get_engine()
             async with engine.connect() as conn:
-                # A plain connection, not a request session: its short limit is set here.
-                await conn.execute(text(set_local_sql(timeout_ms(RequestClass.HEALTH, settings))))
+                # A plain connection, not a request session: its short limit is set here (0: the server's own).
+                if health_ms := timeout_ms(RequestClass.HEALTH):
+                    await conn.execute(text(set_local_sql(health_ms)))
                 await conn.execute(text("SELECT 1"))
                 with suppress(Exception):  # a failed read leaves it unknown; the database itself answered
                     async with AsyncSession(bind=conn) as session:
