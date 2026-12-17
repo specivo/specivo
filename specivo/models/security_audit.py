@@ -34,11 +34,17 @@ class SecurityAuditLog(Base):
         Index("ix_security_audit_created_at_id", text("created_at DESC"), text("id DESC")),
         # The rows that name a login as an admin action's target (a former login's
         # events); partial, as most rows carry no target login. Same expression as
-        # ``_names_login_clause``, so the planner can use it.
+        # ``_target_login_clause``, which writes the key into the SQL so generic plans match too.
         Index(
             "ix_security_audit_target_login",
             text("lower(details ->> 'target_login')"),
             postgresql_where=text("(details ->> 'target_login') IS NOT NULL"),
+        ),
+        # The failed sign-ins that named a login (the other half of that lookup).
+        Index(
+            "ix_security_audit_login_hint",
+            text("lower(details ->> 'login_hint')"),
+            postgresql_where=text("event_type = 'login_failure'"),
         ),
         Index("ix_security_audit_project_id", "project_id"),
         Index("ix_security_audit_resource", "resource_type", "resource_id"),

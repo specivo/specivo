@@ -1427,8 +1427,8 @@ async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
         )
         items, total = page.items, page.total
         if page.total_is_lower_bound:
-            # One row past the count, so the pagination offers the next page; the label says "N+".
-            total, total_label = page.total + 1, f"{page.total}+"
+            # The count is one row past its limit, so the pagination offers the next page; the label says "N+".
+            total_label = f"{page.total - 1}+"
         logins, keys = await _audit_svc.names_for(db, items)
         rows = [audit_row(item, logins, keys, labels) for item in items]
 

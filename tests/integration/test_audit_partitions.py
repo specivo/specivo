@@ -19,11 +19,10 @@ from datetime import UTC, date, datetime
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from specivo.tasks import partition_management
-from specivo.tasks.partition_management import ensure_partitions, prune_partitions
+from specivo.core.partitioning import ADVISORY_NAMESPACE
+from specivo.tasks.partition_management import AUDIT_LOG, ensure_partitions, prune_partitions
 
 pytestmark = [pytest.mark.integration, pytest.mark.serial]
 
@@ -174,10 +173,10 @@ async def test_prune_zero_months_keeps_everything(committed: AsyncSession, db_en
     assert await _home(session, "kept-default") == "security_audit_logs_default"
 
 
-async def test_prune_gives_up_on_a_busy_partition_without_holding_writes(
+async def test_prune_gives_up_on_a_busy_partition_and_drops_it_next_time(
     committed: AsyncSession, db_engine: AsyncEngine
 ) -> None:
-    """A long read of the audit table makes the detach give up after the short lock wait; writes are not held."""
+    """A long read of the audit table makes the detach give up after its short lock wait; the next run drops it."""
     session = committed
     await ensure_partitions(session, months_ahead=1, today=date(1990, 9, 1))
     await session.commit()
@@ -186,96 +185,53 @@ async def test_prune_gives_up_on_a_busy_partition_without_holding_writes(
         await reader.begin()
         # An open transaction that read the parent holds ACCESS SHARE on it until it ends.
         await reader.execute(text("SELECT count(*) FROM security_audit_logs WHERE created_at < '1990-10-01'"))
-        dropped = await prune_partitions(db_engine, 12, today=date(1991, 12, 4))
-        assert dropped == []
-        # A write in the meantime is not queued behind a waiting detach (the detach gave up).
-        async with db_engine.connect() as writer:
-            await writer.execute(text("SET lock_timeout = '2s'"))
-            await writer.execute(
-                text("INSERT INTO security_audit_logs (event_type, details) VALUES ('sessions_revoked', :d)"),
-                {"d": '{"marker": "while-busy"}'},
-            )
-            await writer.rollback()
+        assert await prune_partitions(db_engine, 12, today=date(1991, 12, 4)) == []
         await reader.rollback()
 
     assert await _is_partition(session, "security_audit_logs_1990_09")
-    # The next run, with nobody reading, drops them.
+    await session.rollback()
     assert set(await prune_partitions(db_engine, 12, today=date(1991, 12, 4))) == {
         "security_audit_logs_1990_09",
         "security_audit_logs_1990_10",
     }
 
 
-@pytest_asyncio.fixture
-async def without_default(committed: AsyncSession, db_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
-    """The audit table without its default partition (detached for the test, attached again after)."""
-    async with db_engine.begin() as conn:
-        await conn.execute(text("ALTER TABLE security_audit_logs DETACH PARTITION security_audit_logs_default"))
-    try:
-        yield committed
-    finally:
-        async with db_engine.begin() as conn:
-            await conn.execute(
-                text("ALTER TABLE security_audit_logs ATTACH PARTITION security_audit_logs_default DEFAULT")
-            )
-
-
-async def _pending(session: AsyncSession, name: str) -> bool:
-    return bool(
-        await session.scalar(
-            text("SELECT inhdetachpending FROM pg_inherits WHERE inhrelid = to_regclass(:n)"), {"n": name}
-        )
-    )
-
-
-async def test_prune_detaches_concurrently_without_a_default_partition(
-    without_default: AsyncSession, db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Without a default partition the detach is concurrent: interrupted by a reader that stays longer than
-    it waits, it leaves the partition pending detach, and the next run finishes it."""
-    monkeypatch.setattr(partition_management, "CONCURRENT_DETACH_LOCK_TIMEOUT", "300ms")
-    session = without_default
-    await ensure_partitions(session, months_ahead=1, today=date(1990, 9, 1))
+async def test_prune_drops_a_monthly_table_left_detached(committed: AsyncSession, db_engine: AsyncEngine) -> None:
+    """A month a past run detached but did not drop is no partition any more; retention drops it all the same."""
+    session = committed
+    await ensure_partitions(session, months_ahead=0, today=date(1990, 9, 1))
+    await session.execute(text("ALTER TABLE security_audit_logs DETACH PARTITION security_audit_logs_1990_09"))
+    # A table whose name only starts like a month's is no month: left alone.
+    await session.execute(text("CREATE TABLE security_audit_logs_1990_09_copy (id int)"))
     await session.commit()
 
-    async with db_engine.connect() as reader:
-        await reader.begin()
-        await reader.execute(text("SELECT count(*) FROM security_audit_logs WHERE created_at < '1990-10-01'"))
-        # The concurrent detach waits for the reader past its lock wait and is cancelled half-way.
-        dropped = await prune_partitions(db_engine, 12, today=date(1991, 12, 4))
-        assert dropped == []
-        assert await _pending(session, "security_audit_logs_1990_09")
-        await reader.rollback()
-    # A concurrent detach waits for every older transaction: end this session's read.
-    await session.rollback()
+    dropped = await prune_partitions(db_engine, 12, today=date(1991, 11, 4))
 
-    # The next run finishes the interrupted detach (FINALIZE) and detaches the other month concurrently.
-    assert set(await prune_partitions(db_engine, 12, today=date(1991, 12, 4))) == {
-        "security_audit_logs_1990_09",
-        "security_audit_logs_1990_10",
-    }
+    assert dropped == ["security_audit_logs_1990_09"]
     assert not await _exists(session, "security_audit_logs_1990_09")
-    assert not await _exists(session, "security_audit_logs_1990_10")
+    # Not a month's name (fullmatch): kept.
+    assert await _exists(session, "security_audit_logs_1990_09_copy")
+    await session.execute(text("DROP TABLE security_audit_logs_1990_09_copy"))
+    await session.commit()
 
 
-async def test_prune_finishes_a_detach_left_pending(without_default: AsyncSession, db_engine: AsyncEngine) -> None:
-    session = without_default
+async def test_prune_does_nothing_while_another_run_holds_the_partition_lock(
+    committed: AsyncSession, db_engine: AsyncEngine
+) -> None:
+    session = committed
     await ensure_partitions(session, months_ahead=0, today=date(1990, 9, 1))
     await session.commit()
-    # Interrupt a concurrent detach after its first transaction: a reader holds the parent, the detach times out.
-    async with db_engine.connect() as reader:
-        await reader.begin()
-        await reader.execute(text("SELECT count(*) FROM security_audit_logs WHERE created_at < '1990-10-01'"))
-        async with db_engine.connect() as raw:
-            conn = await raw.execution_options(isolation_level="AUTOCOMMIT")
-            await conn.execute(text("SET statement_timeout = '300ms'"))
-            with pytest.raises(DBAPIError):
-                await conn.execute(
-                    text("ALTER TABLE security_audit_logs DETACH PARTITION security_audit_logs_1990_09 CONCURRENTLY")
-                )
-        await reader.rollback()
-    assert await _pending(session, "security_audit_logs_1990_09")
-    await session.rollback()
 
+    async with db_engine.connect() as other:
+        await other.begin()
+        # What ensure_partitions holds while it works.
+        await other.execute(
+            text("SELECT pg_advisory_xact_lock(:namespace, hashtext(:key))"),
+            {"namespace": ADVISORY_NAMESPACE, "key": AUDIT_LOG.key},
+        )
+        assert await prune_partitions(db_engine, 12, today=date(1991, 11, 4)) == []
+        await other.rollback()
+
+    assert await _is_partition(session, "security_audit_logs_1990_09")
+    await session.rollback()
     assert await prune_partitions(db_engine, 12, today=date(1991, 11, 4)) == ["security_audit_logs_1990_09"]
-    assert not await _exists(session, "security_audit_logs_1990_09")

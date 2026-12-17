@@ -4,7 +4,7 @@ Create Date: 2026-12-17
 Revision ID: 0148
 Revises: 0147
 
-Two partitioned indexes on ``security_audit_logs``, so every monthly
+Three partitioned indexes on ``security_audit_logs``, so every monthly
 partition, the default one and those created later get them:
 
 - ``ix_security_audit_created_at_id`` on ``(created_at DESC, id DESC)``: the
@@ -16,6 +16,9 @@ partition, the default one and those created later get them:
   partial (``WHERE (details ->> 'target_login') IS NOT NULL``): the audit log
   finds the events of a login no user has any more through it, instead of
   reading the whole table.
+- ``ix_security_audit_login_hint`` on ``lower(details ->> 'login_hint')``,
+  partial (``WHERE event_type = 'login_failure'``): the other half of that
+  lookup, the failed sign-ins that named the login.
 
 The audit table takes a row on nearly every request, so the indexes are built
 without blocking writes: each is created on the parent alone (``ON ONLY``,
@@ -23,16 +26,22 @@ invalid until complete), built on each partition with ``CREATE INDEX
 CONCURRENTLY`` and attached; the parent index turns valid when the last
 partition's is attached. Each concurrent build reads its partition twice and
 waits for the transactions running at its start, so a long transaction holds
-the upgrade up, not the other way round. Both indexes took about 2 seconds
+the upgrade up, not the other way round. The indexes took about 2 seconds
 for 3 million audit rows on a test instance; budget a few seconds per million
-on slow disks. An upgrade interrupted half-way
-can be run again: an invalid index a cancelled build left is dropped and built
-again, and finished ones are kept.
+on slow disks.
 
-A partition the daily partition task attaches while the upgrade runs gets
-its index from the parent (built while it is still standalone) and is skipped.
+An upgrade interrupted half-way can be run again: an invalid index a
+cancelled build left is dropped and built again, an index built but not
+attached is attached, and partitions whose index is attached to the parent's
+already are skipped.
 
-Downgrade drops both indexes (with their partitions' indexes).
+A partition attached while the upgrade runs (the daily partition task) gets
+its index from the parent at once, PostgreSQL builds or matches it during the
+attach, and is skipped. A partition pending detach is skipped too: it is on
+its way out. A month the retention job drops while the upgrade builds its
+index aborts the upgrade; run it again.
+
+Downgrade drops the three indexes (with their partitions' indexes).
 """
 
 from __future__ import annotations
@@ -56,15 +65,25 @@ _INDEXES: tuple[tuple[str, str, str], ...] = (
         "target_login_idx",
         "(lower(details ->> 'target_login')) WHERE (details ->> 'target_login') IS NOT NULL",
     ),
+    (
+        "ix_security_audit_login_hint",
+        "login_hint_idx",
+        "(lower(details ->> 'login_hint')) WHERE event_type = 'login_failure'",
+    ),
 )
 
 
+def _ident(name: str) -> str:
+    """*name* as a quoted SQL identifier."""
+    return '"' + name.replace('"', '""') + '"'
+
+
 def _partitions() -> list[str]:
-    """The partitions of the audit table, the default one included."""
+    """The partitions of the audit table, the default one included, those pending detach left out."""
     rows = op.get_bind().execute(
         text(
             "SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid"
-            " WHERE i.inhparent = to_regclass(:parent) ORDER BY c.relname"
+            " WHERE i.inhparent = to_regclass(:parent) AND NOT i.inhdetachpending ORDER BY c.relname"
         ),
         {"parent": _PARENT},
     )
@@ -74,7 +93,7 @@ def _partitions() -> list[str]:
 def _index_state(name: str) -> str | None:
     """``valid``, ``invalid`` (a cancelled concurrent build) or ``None`` (no such index)."""
     valid = op.get_bind().scalar(
-        text("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(:name)"), {"name": name}
+        text("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(quote_ident(:name))"), {"name": name}
     )
     if valid is None:
         return None
@@ -82,11 +101,11 @@ def _index_state(name: str) -> str | None:
 
 
 def _covered(parent_index: str) -> set[str]:
-    """The partitions whose index is attached to *parent_index* already (a re-run, or a partition attached since)."""
+    """The partitions with an index attached to *parent_index*, whatever its name (a re-run, a partition attached since)."""
     rows = op.get_bind().execute(
         text(
             "SELECT t.relname FROM pg_inherits i JOIN pg_index x ON x.indexrelid = i.inhrelid"
-            " JOIN pg_class t ON t.oid = x.indrelid WHERE i.inhparent = to_regclass(:name)"
+            " JOIN pg_class t ON t.oid = x.indrelid WHERE i.inhparent = to_regclass(quote_ident(:name))"
         ),
         {"name": parent_index},
     )
@@ -97,15 +116,15 @@ def _build_on_partition(parent_index: str, partition: str, suffix: str, body: st
     """Build the index of one partition concurrently and attach it to *parent_index*."""
     child = f"{partition}_{suffix}"[:63]
     if _index_state(child) == "invalid":
-        op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {child}")
-    op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {child} ON {partition} {body}")
-    op.execute(f"ALTER INDEX {parent_index} ATTACH PARTITION {child}")
+        op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {_ident(child)}")
+    op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {_ident(child)} ON {_ident(partition)} {body}")
+    op.execute(f"ALTER INDEX {_ident(parent_index)} ATTACH PARTITION {_ident(child)}")
 
 
 def upgrade() -> None:
     with op.get_context().autocommit_block():
         for parent_index, suffix, body in _INDEXES:
-            op.execute(f"CREATE INDEX IF NOT EXISTS {parent_index} ON ONLY {_PARENT} {body}")
+            op.execute(f"CREATE INDEX IF NOT EXISTS {_ident(parent_index)} ON ONLY {_ident(_PARENT)} {body}")
             covered = _covered(parent_index)
             for partition in [p for p in _partitions() if p not in covered]:
                 _build_on_partition(parent_index, partition, suffix, body)
@@ -113,4 +132,4 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     for parent_index, _suffix, _body in reversed(_INDEXES):
-        op.execute(f"DROP INDEX IF EXISTS {parent_index}")
+        op.execute(f"DROP INDEX IF EXISTS {_ident(parent_index)}")

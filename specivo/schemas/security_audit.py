@@ -43,16 +43,19 @@ class AuditLogListResponse(PaginatedResponse[AuditLogOut]):
     total_is_lower_bound: bool = Field(
         default=False,
         description=(
-            f"True when counting stopped: more rows match than total_count says. The count stops at "
-            f"{AUDIT_LOG_COUNT_CAP} matches (shown as {AUDIT_LOG_COUNT_CAP}+), or at the end of the "
-            "requested page when that lies further."
+            f"True when counting stopped: more rows match than total_count says. The count stops one row "
+            f"past {AUDIT_LOG_COUNT_CAP} matches (total_count {AUDIT_LOG_COUNT_CAP + 1}, shown as "
+            f"{AUDIT_LOG_COUNT_CAP}+), or one row past the end of the requested page when that lies further, "
+            "so `while offset < total_count` keeps paging. Page with has_more to be sure."
         ),
     )
+    has_more: bool = Field(default=False, description="True when rows follow this page.")
     after: datetime | None = Field(
         default=None,
         description=(
-            f"Start of the range read (inclusive). Without an after parameter it is {AUDIT_LOG_DEFAULT_DAYS} days "
-            "before the end of the range (before, or now)."
+            f"Start of the range read (inclusive); null when there is none. Without an after parameter it is "
+            f"{AUDIT_LOG_DEFAULT_DAYS} days before the end of the range (before, or now), unless user_id, login "
+            "or ip_address was given or all_time was true."
         ),
     )
     before: datetime | None = Field(default=None, description="End of the range read (exclusive); none: up to now.")

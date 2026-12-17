@@ -30,12 +30,12 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
-from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import ColumnElement, Text, and_, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.client_ip import get_client_ip
 from specivo.models.security_audit import SecurityAuditLog
-from specivo.services.audit_log_paging import AuditPage, capped_page
+from specivo.services.audit_log_paging import AuditPage, capped_page, page_statement
 
 if TYPE_CHECKING:
     from specivo.models.project import Project
@@ -1131,25 +1131,39 @@ def project_rows_clause(
     return or_(in_project, and_(SecurityAuditLog.project_id.is_(None), or_(*extra)))
 
 
+def _details_text(key: str) -> ColumnElement[str]:
+    """``details ->> 'key'`` with the key written into the SQL, never a bound parameter.
+
+    The expression indexes name the key as a constant. With a parameter
+    (``details ->> $1``) a generic plan, which asyncpg's prepared statements
+    get after a few runs, cannot match them, and the lookup reads every row.
+    """
+    if not key.isidentifier():
+        raise ValueError(f"not a details key: {key!r}")
+    return SecurityAuditLog.details.op("->>", return_type=Text)(literal_column(f"'{key}'"))
+
+
 def _target_login_clause(login: str) -> ColumnElement[bool]:
     """The rows whose details name *login* (case-insensitive) as an admin action's target.
 
-    The expression is that of ``ix_security_audit_target_login``, a partial
-    index on the rows that carry a ``target_login``: keep the two the same, or
-    the lookup reads the whole table.
+    Same expression as ``ix_security_audit_target_login`` (a partial index on
+    the rows that carry a ``target_login``): keep the two the same, or the
+    lookup reads the whole table.
     """
-    return func.lower(SecurityAuditLog.details["target_login"].astext) == login.strip().lower()
+    return func.lower(_details_text("target_login")) == login.strip().lower()
 
 
 def _login_hint_clause(login: str) -> ColumnElement[bool]:
     """The failed sign-ins that named *login* (case-insensitive).
 
-    ``login_hint`` is only written on ``login_failure`` rows; naming the event
-    type lets PostgreSQL use the event type index.
+    ``login_hint`` is only written on ``login_failure`` rows. Same expression
+    and predicate as ``ix_security_audit_login_hint``; the event type is
+    written into the SQL too, so a generic plan can prove the index's
+    ``WHERE event_type = 'login_failure'``.
     """
     return and_(
-        SecurityAuditLog.event_type == AuditEvent.LOGIN_FAILURE.value,
-        func.lower(SecurityAuditLog.details["login_hint"].astext) == login.strip().lower(),
+        SecurityAuditLog.event_type == literal_column(f"'{AuditEvent.LOGIN_FAILURE.value}'"),
+        func.lower(_details_text("login_hint")) == login.strip().lower(),
     )
 
 
@@ -2225,13 +2239,7 @@ class SecurityAuditService:
         if before is not None:
             conditions.append(SecurityAuditLog.created_at < before)
 
-        stmt = (
-            select(SecurityAuditLog)
-            .where(*conditions)
-            .order_by(SecurityAuditLog.created_at.desc(), SecurityAuditLog.id.desc())
-            .offset(offset)
-            .limit(limit)
-        )
+        stmt = page_statement(conditions, offset=offset, limit=limit)
         items = list((await session.execute(stmt)).scalars().all())
         return await capped_page(session, items, conditions, offset=offset, limit=limit)
 

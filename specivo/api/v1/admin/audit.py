@@ -17,7 +17,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import ValidationError
 from specivo.models.user import User
 from specivo.schemas.security_audit import AuditLogListResponse, AuditLogOut
-from specivo.services.audit_log_paging import default_start
+from specivo.services.audit_log_paging import effective_start
 from specivo.services.security_audit_service import SecurityAuditService, is_audit_event
 
 router = APIRouter(tags=["admin"])
@@ -37,10 +37,11 @@ async def list_audit_logs(  # noqa: PLR0913
     after: datetime | None = Query(
         None,
         description=(
-            f"Events at or after this datetime. Default: {AUDIT_LOG_DEFAULT_DAYS} days before `before` (or now); "
-            "pass an earlier datetime to read further back"
+            f"Events at or after this datetime. Default: {AUDIT_LOG_DEFAULT_DAYS} days before `before` (or now), "
+            "unless user_id, login or ip_address is given (then the whole history) or all_time is true"
         ),
     ),
+    all_time: bool = Query(False, description="Read the whole history: no default start (after still applies)"),
     before: datetime | None = Query(None, description="Events before this datetime"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
     limit: int = Query(25, ge=1, le=100, description="Pagination limit"),
@@ -53,9 +54,12 @@ async def list_audit_logs(  # noqa: PLR0913
     with an empty page, so a typo cannot pass for "nothing happened".
 
     Without ``after`` the last ``AUDIT_LOG_DEFAULT_DAYS`` days up to ``before``
-    (or now) are read; the response names the range in ``after`` and
-    ``before``. The count stops past ``AUDIT_LOG_COUNT_CAP`` rows
-    (``total_is_lower_bound``).
+    (or now) are read, unless the query names a person or an address
+    (``user_id``, ``login``, ``ip_address``: an investigation wants the whole
+    history) or asks for ``all_time``. The response names the range it read in
+    ``after`` (null: no lower bound) and ``before``. The count stops past
+    ``AUDIT_LOG_COUNT_CAP`` rows (``total_is_lower_bound``; ``has_more`` says
+    whether rows follow the page).
     """
     for value in [event_type, *(event_types or [])]:
         if value is not None and not is_audit_event(value):
@@ -68,8 +72,7 @@ async def list_audit_logs(  # noqa: PLR0913
             raise ValidationError("login and user_id name different users", field="login")
         user_id = found
 
-    if after is None:
-        after = default_start(before)
+    after = effective_start(after, before, all_time=all_time, identities=(user_id, ip_address))
     page = await _service.list_events(
         session=db,
         event_type=event_type,
@@ -86,6 +89,7 @@ async def list_audit_logs(  # noqa: PLR0913
     return AuditLogListResponse(
         total_count=page.total,
         total_is_lower_bound=page.total_is_lower_bound,
+        has_more=page.has_more(offset),
         after=after,
         before=before,
         offset=offset,
