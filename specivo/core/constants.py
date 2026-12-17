@@ -36,6 +36,21 @@ SEARCH_COUNT_CAP = 1000
 # many, as keyword search does, and reports more as "1000+": an exact count
 # over a large audit table costs seconds.
 AUDIT_LOG_COUNT_CAP = SEARCH_COUNT_CAP
+# The issue list (web, REST, MCP) counts matching issues up to this many and
+# reports more as "1000+", as search and the audit log do.
+ISSUE_LIST_COUNT_CAP = SEARCH_COUNT_CAP
+# Deepest offset the issue list API and MCP accept; further pages use the
+# keyset cursor (next_cursor), which costs the same on every page.
+ISSUE_LIST_MAX_OFFSET = 1000
+# Longest issue list cursor accepted. A cursor carries the last row's sort
+# values (the subject when sorting by subject): a 1024-character subject of
+# control characters (6 JSON bytes each) with every other sort value is about
+# 8.6 KB of base64, so this leaves room.
+ISSUE_LIST_CURSOR_MAX_LENGTH = 16384
+# specivo_list_issues (and the version and sprint listings) sum the hours of
+# every matching issue only up to this many issues; past it the hours line says
+# the listing is too large to sum instead of reading every issue.
+ISSUE_LIST_SUM_CAP = 5000
 # Days the audit log shows when the reader gives no start of the range.
 AUDIT_LOG_DEFAULT_DAYS = 7
 #: Longest a keyword-search statement may run before it is cancelled (a 503 for the caller).

@@ -43,6 +43,15 @@ from specivo.services.api_key_scope import acts_as_admin, project_in_scope, scop
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
 from specivo.services.issue_assignees import assignable_or_none, check_assignee
 from specivo.services.issue_list_filters import NO_VALUE
+from specivo.services.issue_list_paging import (
+    IssuePage,
+    after_cursor,
+    count_limit,
+    decode_cursor,
+    encode_cursor,
+    order_by,
+)
+from specivo.services.issue_metadata_filter import metadata_conditions
 from specivo.services.issue_priorities import require_priority
 from specivo.services.journal_service import _JOURNALIZED_ATTRS, JournalService
 from specivo.services.markdown_budget import check_markdown_length
@@ -60,23 +69,6 @@ _MAX_INT4 = 2**31 - 1
 # the DB lookup so text with a huge number of KEY-N tokens cannot turn one page
 # view into an unbounded query. Refs beyond this cap render as plain text.
 MAX_AUTOLINK_REFS = 500
-
-# Allowed sort columns — prevents SQL injection via user-supplied sort params
-_ALLOWED_SORT_FIELDS = frozenset(
-    {
-        "id",
-        "subject",
-        "status_id",
-        "priority_id",
-        "tracker_id",
-        "assigned_to_id",
-        "created_at",
-        "updated_at",
-        "due_date",
-        "done_ratio",
-    }
-)
-
 
 #: Plain fields an update sets when present (not ``None``), before the category and version ...
 _UPDATE_LEADING_FIELDS: tuple[str, ...] = (
@@ -228,52 +220,6 @@ def _field_conditions(filters: dict) -> list[ColumnElement[bool]]:
         if filters.get(key) is not None:
             conditions.append(column >= filters[key] if lower else column <= filters[key])
     return conditions
-
-
-def _metadata_conditions(pairs: Iterable[tuple[str, Any]] | None) -> list[ColumnElement[bool]]:
-    """One condition per metadata ``key=value`` pair (AND-combined by the caller).
-
-    Each pair matches an issue when either:
-      * issue_metadata->>'key' = value          (scalar equality)
-      * issue_metadata->'key' @> '["value"]'    (array contains the value)
-    so callers don't have to know whether the schema stores the key as a
-    scalar string or as a list of strings.
-    """
-    conditions: list[ColumnElement[bool]] = []
-    for key, value in pairs or ():
-        value_str = str(value)
-        # Build a JSONB array literal `[value]` via a parameterised
-        # jsonb_build_array() so the value is properly escaped even when
-        # it contains quotes, backslashes or unicode.
-        array_literal = func.jsonb_build_array(value_str)
-        conditions.append(
-            or_(
-                Issue.issue_metadata[key].astext == value_str,
-                Issue.issue_metadata[key].op("@>")(array_literal),
-            )
-        )
-    return conditions
-
-
-def _issue_order_by(sort: str) -> list[Any]:
-    """ORDER BY of ``field:direction`` pairs (``created_at:desc`` by default), unknown fields skipped.
-
-    A unique last key: issues equal on the chosen sort (same priority, same
-    status) keep one order, so pages neither skip nor repeat them.
-    """
-    order_clauses = []
-    for raw in (sort or "created_at:desc").split(","):
-        part = raw.strip()
-        field, direction = part.rsplit(":", 1) if ":" in part else (part, "asc")
-        field = field.strip().lower()
-        col = getattr(Issue, field, None) if field in _ALLOWED_SORT_FIELDS else None
-        if col is None:
-            continue
-        order_clauses.append(col.desc() if direction.strip().lower() == "desc" else col.asc())
-    if not order_clauses:
-        order_clauses = [Issue.created_at.desc()]
-    order_clauses.append(Issue.id.asc())
-    return order_clauses
 
 
 @dataclass(slots=True)
@@ -1733,10 +1679,10 @@ class IssueService:
         offset: int,
         limit: int,
         user: User,
-    ) -> tuple[list[Issue], int]:
-        """List issues with filtering, sorting, and pagination.
-
-        Returns a ``(issues, total_count)`` tuple.
+        *,
+        cursor: str | None = None,
+    ) -> IssuePage:
+        """One page of the issue list, with the capped count and the cursor of the next page.
 
         Parameters
         ----------
@@ -1749,12 +1695,21 @@ class IssueService:
             ``"priority_id:desc,updated_at:desc"``.
             Defaults to ``"created_at:desc"``.
         offset, limit:
-            Pagination parameters.
+            Pagination parameters. With *cursor* (``next_cursor`` of an earlier
+            page, same *sort*) the page starts after that page's last issue and
+            *offset* is ignored (see :mod:`specivo.services.issue_list_paging`).
         user:
             Whose roles and ``issues_visibility`` setting filter the results.
             Admins are not filtered.
         """
-        stmt = (await self.filtered_issues_select(session, project_id, filters, user, select(Issue))).options(
+        after = after_cursor(sort, decode_cursor(sort, cursor)) if cursor else None
+        listed = await self.filtered_issues_select(session, project_id, filters, user, select(Issue))
+        # The count stops one row past its limit (a cursor page counts from the start of the list).
+        most = count_limit(0 if cursor else offset, limit)
+        counted = listed.with_only_columns(Issue.id).limit(most + 1).subquery()
+        total = (await session.execute(select(func.count()).select_from(counted))).scalar_one()
+
+        stmt = listed.options(
             selectinload(Issue.tracker),
             selectinload(Issue.status),
             selectinload(Issue.priority),
@@ -1763,13 +1718,16 @@ class IssueService:
             selectinload(Issue.assigned_to),
             selectinload(Issue.fixed_version),
         )
-
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        total_count = (await session.execute(count_stmt)).scalar_one()
-
-        stmt = stmt.order_by(*_issue_order_by(sort)).offset(offset).limit(limit)
-        issues = list((await session.execute(stmt)).scalars().all())
-        return issues, total_count
+        stmt = stmt.where(after) if after is not None else stmt.offset(offset)
+        issues = list((await session.execute(stmt.order_by(*order_by(sort)).limit(limit + 1))).scalars().all())
+        more = len(issues) > limit
+        issues = issues[:limit]
+        return IssuePage(
+            items=issues,
+            total=total,
+            total_is_lower_bound=total > most,
+            next_cursor=encode_cursor(sort, issues[-1]) if more and issues else None,
+        )
 
     async def filtered_issues_select(
         self,
@@ -1833,7 +1791,7 @@ class IssueService:
         if not counts:
             return lanes
 
-        rank = func.row_number().over(partition_by=Issue.status_id, order_by=_issue_order_by(sort)).label("rank")
+        rank = func.row_number().over(partition_by=Issue.status_id, order_by=order_by(sort)).label("rank")
         ranked = stmt.with_only_columns(Issue.id, Issue.status_id, rank).subquery()
         skip = (
             case({sid: (page - 1) * per_lane for sid, page in pages.items()}, value=ranked.c.status_id, else_=0)
@@ -1882,7 +1840,7 @@ class IssueService:
             sid = await self.resolve_status_filter(session, status_filter)
             stmt = stmt.where(Issue.status_id == sid)
         stmt = stmt.where(*_field_conditions(filters))
-        return stmt.where(*_metadata_conditions(filters.get("metadata_filters")))
+        return stmt.where(*metadata_conditions(filters.get("metadata_filters")))
 
     async def list_attachments(
         self,

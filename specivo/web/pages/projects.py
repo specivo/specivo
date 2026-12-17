@@ -679,7 +679,7 @@ async def version_detail(
     progress_percent = roadmap_entry.progress_percent if roadmap_entry else 0
 
     # Load issues assigned to this version (all statuses)
-    issues, _total = await _issue_svc.list_issues(
+    version_page = await _issue_svc.list_issues(
         db,
         project_id=project.id,
         filters={"status": "all", "version_id": version.id},
@@ -688,6 +688,7 @@ async def version_detail(
         limit=500,
         user=user,
     )
+    issues = version_page.items
 
     # Build JSON-serializable issue list for Alpine.js
     issues_json = []

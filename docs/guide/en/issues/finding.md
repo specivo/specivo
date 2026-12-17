@@ -47,13 +47,41 @@ than one page; where a list offers several page sizes, a **Show** choice sits be
 page size), so you can bookmark or share a page; page 1 and the default size are left out. Your filters
 stay on every pager link, and a new page size starts again at page 1. A link to a page past the end of
 the list says so and links to the last page (**Go to the last page (12)**). Addresses that still use `offset` and `limit` open
-page 1. The REST API and the MCP tools keep taking `offset` and `limit`.
+page 1.
+
+The list counts matching issues up to 1,000. Past that it shows **1000+** (for example
+**1–25 of 1000+**), and the pager offers the pages up to there; each later page you open counts a
+little further, so **Next** keeps working. Narrow the filters to get an exact count.
 
 !!! tip "Filter by metadata or tags"
     If your project defines [metadata](../metadata/index.md), you can filter the list by a metadata
-    `key=value` match. For array fields, the filter matches when the array *contains* the value — for
-    example, every issue whose `branches` includes `release/1.2`. You can also filter by
+    `key=value` match. The value is compared as text, so `severity=3` matches the number 3 and
+    `regression=true` the value true. For array fields, the filter matches when the array *contains*
+    the value — for example, every issue whose `branches` includes `release/1.2`. You can also filter by
     [tags](../projects/tags.md) from the search page — clicking any tag chip jumps straight there.
+
+### Paging through the REST API
+
+`GET /api/v1/projects/{key}/issues/` takes the list's filters and `sort`, and pages with a cursor:
+
+1. Ask for the first page: `?status=all&sort=priority_id:desc&limit=100`.
+2. The answer carries `next_cursor`. Ask again with the same filters and sort plus
+   `cursor=<next_cursor>` for the next page.
+3. The last page has `"next_cursor": null`.
+
+Every page costs the same, however deep, and issues created while you page don't push others onto
+the next page or make them appear twice. The cursor belongs to its sort: with another `sort` it is
+refused (`422`, field `cursor`). Treat it as opaque. An issue whose sort value changes while you
+page (sorted by `updated_at` and edited meanwhile) can be skipped or returned twice.
+
+`offset` still works up to 1,000 for short lists; a larger offset, or an offset together with a
+cursor, is refused (`422`, field `offset`). Counting stops one issue past 1,000 matches, or one
+past the end of the requested page when that lies further (`offset` + `limit`): then `total_count`
+is that number and `total_is_lower_bound` is `true`, meaning more issues match. Page until
+`next_cursor` is `null` rather than up to `total_count`.
+
+The cursor carries the sort values of the page's last issue (its subject, when you sort by
+subject), encoded but not encrypted, and is at most 16,384 characters long.
 
 ## The board
 

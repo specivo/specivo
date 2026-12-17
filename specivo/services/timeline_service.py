@@ -312,14 +312,43 @@ def _last_date(today: date) -> ColumnElement[date]:
     )
 
 
-def _overlaps(days: _Days, today: date) -> list[ColumnElement[bool]]:
-    """An issue's dates touch the asked days (an end not asked for does not limit)."""
+def _overlaps(days: _Days, today: date, open_ids: Sequence[int]) -> list[ColumnElement[bool]]:
+    """A scheduled issue's dates touch the asked days (an end not asked for does not limit).
+
+    ``_first_date() <= last`` and ``_last_date(today) >= first``, written out
+    so that each alternative is served by one of the partial date indexes (a
+    ``coalesce`` or a ``CASE`` over both columns reads every issue of the
+    project): a due date from *first* on (``ix_issues_project_due_date``), a
+    start from *first* on without a due date (``ix_issues_project_start_date``),
+    and, when today is in or after the asked days, an open issue with a start
+    and no due date, which runs until today (``ix_issues_project_dated_status``
+    by its status, one of *open_ids*: the statuses not in a closed category).
+    Only for issues with a date: an open issue with neither would run until
+    today under ``_last_date`` but matches no alternative here.
+    """
     parts: list[ColumnElement[bool]] = []
     if days.last is not None:
-        parts.append(_first_date() <= days.last)
+        parts.append(or_(Issue.start_date <= days.last, and_(Issue.start_date.is_(None), Issue.due_date <= days.last)))
     if days.first is not None:
-        parts.append(_last_date(today) >= days.first)
+        ends: list[ColumnElement[bool]] = [
+            Issue.due_date >= days.first,
+            and_(Issue.due_date.is_(None), Issue.start_date >= days.first),
+        ]
+        if today >= days.first:
+            ends.append(and_(Issue.due_date.is_(None), Issue.start_date.is_not(None), id_in(Issue.status_id, open_ids)))
+        parts.append(or_(*ends))
     return parts
+
+
+async def _open_status_ids(session: AsyncSession) -> list[int]:
+    """The statuses an issue is open in (not in a closed category): an open issue's bar runs until today."""
+    stmt = select(IssueStatus.id).where(IssueStatus.category.not_in(CLOSED_CATEGORIES))
+    return list((await session.execute(stmt)).scalars())
+
+
+def _scheduled() -> ColumnElement[bool]:
+    """The issue has a start or a due date (each alternative is one of the partial date indexes' conditions)."""
+    return or_(Issue.start_date.is_not(None), Issue.due_date.is_not(None))
 
 
 def _nearest_today(today: date) -> list[ColumnElement[Any]]:
@@ -393,12 +422,13 @@ class TimelineService:
         clock = _Clock.of(reader, now)
 
         base = await self._base(session, reader, found, filters)
-        scheduled = [*base, or_(Issue.start_date.is_not(None), Issue.due_date.is_not(None))]
+        scheduled = [*base, _scheduled()]
         today = clock.today
-        span = (None, None) if days.first and days.last else await _span(session, scheduled, days, today)
+        open_ids = await _open_status_ids(session)
+        span = (None, None) if days.first and days.last else await _span(session, scheduled, days, today, open_ids)
         first, last = window_of(days, span, today)
         rows, more = await self._read(
-            session, [*scheduled, *_overlaps(_Days(first, last), today)], _nearest_today(today)
+            session, [*scheduled, *_overlaps(_Days(first, last), today, open_ids)], _nearest_today(today)
         )
         rows.sort(key=lambda r: (r.start_date or r.due_date, r.id))
         loose, more_loose = await self._read(
@@ -611,11 +641,15 @@ async def _project(session: AsyncSession, reader: User, key: str) -> Project:
 
 
 async def _span(
-    session: AsyncSession, scheduled: list[ColumnElement[bool]], days: _Days, today: date
+    session: AsyncSession, scheduled: list[ColumnElement[bool]], days: _Days, today: date, open_ids: Sequence[int]
 ) -> tuple[date | None, date | None]:
-    """The earliest first and latest last date of the open issues meeting *scheduled* within *days* (else of all)."""
-    conditions = [*scheduled, *_overlaps(days, today)]
-    open_only = IssueStatus.category.not_in(CLOSED_CATEGORIES)
+    """The earliest first and latest last date of the open issues meeting *scheduled* within *days* (else of all).
+
+    Open by status id (*open_ids*), so ``ix_issues_project_dated_status`` reads
+    only the project's open dated issues.
+    """
+    conditions = [*scheduled, *_overlaps(days, today, open_ids)]
+    open_only = id_in(Issue.status_id, open_ids)
     span: tuple[date | None, date | None] = (None, None)
     for extra in ([open_only], []):
         stmt = (

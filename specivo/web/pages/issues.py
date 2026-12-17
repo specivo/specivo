@@ -310,8 +310,9 @@ async def issues_list(  # noqa: PLR0913
 
     issues: list[Issue] = []
     total = 0
+    total_label = None
     if view != "board":
-        issues, total = await _issue_svc.list_issues(
+        page = await _issue_svc.list_issues(
             db,
             project_id=project.id,
             filters=filters,
@@ -320,6 +321,8 @@ async def issues_list(  # noqa: PLR0913
             limit=paging.limit,
             user=user,
         )
+        # Past the count cap the total is one row past it: the pager offers the next page and the label says "N+".
+        issues, total, total_label = page.items, page.total, page.lower_bound_label
 
     lookups = await _get_lookups(db)
 
@@ -394,6 +397,7 @@ async def issues_list(  # noqa: PLR0913
             "project": project,
             "issues": issues,
             "total": total,
+            "total_label": total_label,
             "saved_filters": saved_filters,
             "filter_chips": chips,
             "has_tags": has_tags,

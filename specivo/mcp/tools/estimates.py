@@ -19,6 +19,7 @@ from sqlalchemy import Select, func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.core.constants import ISSUE_LIST_SUM_CAP
 from specivo.core.exceptions import ValidationError
 from specivo.models.issue import Issue
 from specivo.models.project import Project
@@ -100,16 +101,29 @@ async def spent_by_issue(
 
 @dataclass(frozen=True, slots=True)
 class HoursTotals:
-    """The estimates and spent hours summed over a listing; ``spent`` is None when the reader may not see it."""
+    """The estimates and spent hours summed over a listing; ``spent`` is None when the reader may not see it.
+
+    ``summed`` is false when the listing holds more than ``ISSUE_LIST_SUM_CAP``
+    issues: nothing was summed and the hours are zeros. ``spent_visible`` says
+    whether the reader may see spent hours, summed or not, so the listed issues
+    still show their own.
+    """
 
     issues: int
     estimated: Decimal
     original: Decimal
     remaining: Decimal
     spent: Decimal | None
+    summed: bool = True
+    spent_visible: bool = False
 
     def line(self) -> str:
         """``Hours (12 issues): estimated 40h, original 36h, remaining 12h, spent 30.5h``."""
+        if not self.summed:
+            return (
+                f"Hours: not summed, more than {ISSUE_LIST_SUM_CAP} issues match; narrow the filters "
+                "(status, release, sprint, assignee, tag) for totals."
+            )
         parts = [
             f"estimated {format_hours(self.estimated)}",
             f"original {format_hours(self.original)}",
@@ -121,32 +135,42 @@ class HoursTotals:
         return f"Hours ({self.issues} {noun}): " + ", ".join(parts)
 
 
-async def listing_totals(
-    session: AsyncSession, user: User, project: Project, issue_ids: Select[Any], *, issues: int
-) -> HoursTotals:
-    """The totals over every issue *issue_ids* selects (a ``select(Issue.id)`` of the whole listing, unpaged)."""
-    ids = issue_ids.subquery()
-    estimated, original, remaining = (
+async def listing_totals(session: AsyncSession, user: User, project: Project, issue_ids: Select[Any]) -> HoursTotals:
+    """The totals over every issue *issue_ids* selects (a ``select(Issue.id)`` of the whole listing, unpaged).
+
+    Reads at most ``ISSUE_LIST_SUM_CAP`` + 1 issues: a listing with more is
+    not summed (``summed`` false) rather than read whole.
+    """
+    ids = issue_ids.limit(ISSUE_LIST_SUM_CAP + 1).subquery()
+    count, estimated, original, remaining = (
         await session.execute(
             select(
+                func.count(),
                 func.coalesce(func.sum(Issue.estimated_hours), 0),
                 func.coalesce(func.sum(Issue.original_estimate), 0),
                 func.coalesce(func.sum(Issue.remaining_estimate), 0),
             ).where(Issue.id.in_(select(ids.c.id)))
         )
     ).one()
+    visible = await can_see_spent(session, user, project.id)
+    if count > ISSUE_LIST_SUM_CAP:
+        zero = Decimal(0)
+        return HoursTotals(
+            issues=count, estimated=zero, original=zero, remaining=zero, spent=None, summed=False, spent_visible=visible
+        )
     spent: Decimal | None = None
-    if await can_see_spent(session, user, project.id):
+    if visible:
         stmt = select(func.coalesce(func.sum(TimeEntry.hours), 0)).where(
             TimeEntry.issue_id.in_(select(ids.c.id)), *await _people_hours_where(session, user, project)
         )
         spent = Decimal(str(await session.scalar(stmt)))
     return HoursTotals(
-        issues=issues,
+        issues=count,
         estimated=Decimal(str(estimated)),
         original=Decimal(str(original)),
         remaining=Decimal(str(remaining)),
         spent=spent,
+        spent_visible=visible,
     )
 
 

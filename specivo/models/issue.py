@@ -83,6 +83,19 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
         # pg_trgm's operator class serves it without a table scan (migration 0146).
         Index("ix_issues_subject_trgm", "subject", postgresql_using="gin", postgresql_ops={"subject": "gin_trgm_ops"}),
         Index("ix_issues_project_created", "project_id", "created_at"),
+        # The timeline, the calendar and the agenda read a project's issues by
+        # date range; partial, as most issues have no date (migration 0151).
+        Index(
+            "ix_issues_project_start_date", "project_id", "start_date", postgresql_where=text("start_date IS NOT NULL")
+        ),
+        Index("ix_issues_project_due_date", "project_id", "due_date", postgresql_where=text("due_date IS NOT NULL")),
+        # The timeline's open dated issues by status (its default range, and open bars running until today).
+        Index(
+            "ix_issues_project_dated_status",
+            "project_id",
+            "status_id",
+            postgresql_where=text("start_date IS NOT NULL OR due_date IS NOT NULL"),
+        ),
         # GIN index on metadata JSONB for key/value queries
         Index("ix_issues_metadata_gin", "issue_metadata", postgresql_using="gin"),
         Index("ix_issues_recurring_pattern_id", "recurring_pattern_id"),

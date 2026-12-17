@@ -120,8 +120,8 @@ async def w(db_session: AsyncSession) -> World:
 
 
 async def _subjects(db: AsyncSession, w: World, filters: dict, sort: str = "", offset: int = 0, limit: int = 50):
-    issues, total = await _svc.list_issues(db, w.project.id, filters, sort, offset, limit, w.admin)
-    return [i.subject.split()[0].split("_")[0] for i in issues], total
+    page = await _svc.list_issues(db, w.project.id, filters, sort, offset, limit, w.admin)
+    return [i.subject.split()[0].split("_")[0] for i in page.items], page.total
 
 
 async def test_every_filter_key(db_session: AsyncSession, w: World) -> None:

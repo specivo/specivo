@@ -437,6 +437,31 @@ still open it stops without changing anything and says so (exit status 2). Run i
 Only instance administrators can start sharing a version at **System** scope. Existing versions
 keep their sharing scope. Project version managers can still edit them or narrow their scope.
 
+### Issue lists at scale (migration `0151`, API changes)
+
+Migration `0151` adds three small partial indexes on `issues` for the timeline and the calendar
+(`ix_issues_project_start_date`, `ix_issues_project_due_date`, `ix_issues_project_dated_status`).
+They are built with `CREATE INDEX CONCURRENTLY`, so issues can be created and edited during the
+build; with 600,000 issues the three take about a second. If the upgrade is interrupted during a
+build, run `make migrate` again: an invalid index left behind is dropped and built again.
+
+Breaking changes in `GET /api/v1/projects/{key}/issues/`:
+
+- Counting stops one issue past 1,000 matches, or one past the end of the requested page when
+  that lies further (`offset` + `limit`). A new field `total_is_lower_bound` is `true` when it
+  stopped: more issues match than `total_count` says.
+- `offset` above 1,000 is refused (`422`, field `offset`). Page with the new `cursor` parameter:
+  pass the `next_cursor` of the previous answer, with the same filters and `sort`. The last page
+  has `"next_cursor": null`. See [Paging through the REST API](../issues/finding.md#paging-through-the-rest-api).
+- A script that pages with `offset` until it reaches `total_count` must switch to `next_cursor`.
+
+The MCP tool `specivo_list_issues` changes the same way: the header's total reads `1000+` past
+1,000, `offset` stops at 1,000, and the last line `Next page: cursor=...` gives the cursor for the
+next call. Hour totals are added up only for listings of up to 5,000 issues; a larger listing
+says it was not summed.
+
+Metadata filters (`key=value`) now use the metadata index; what they match is unchanged.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again

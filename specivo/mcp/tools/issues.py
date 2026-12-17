@@ -45,10 +45,15 @@ from specivo.models.user import User
 from specivo.schemas.issue import IssueCreate, IssueUpdate
 from specivo.services.activity_lookups import metadata_value_names
 from specivo.services.computed_metadata_service import load_project_settings, merge_computed
+from specivo.services.issue_list_paging import check_paging
 from specivo.services.issue_source_ref_service import imported_from
 from specivo.services.metadata_fields import field_labels, humanise, issue_schemas
 from specivo.services.permission_service import check_permission
 from specivo.services.security_audit_service import AuditEvent
+
+#: At most this many metadata filters per call, each at most this long (one condition per filter).
+_MAX_METADATA_FILTERS = 20
+_MAX_METADATA_FILTER_LENGTH = 512
 
 
 def _parse_metadata_filters(raw: list[str] | None) -> list[tuple[str, str]]:
@@ -56,14 +61,19 @@ def _parse_metadata_filters(raw: list[str] | None) -> list[tuple[str, str]]:
 
     Returns an empty list when *raw* is None or empty. Raises ``ValueError``
     with a caller-actionable message when any item is malformed (no ``=``,
-    empty key, etc.), which reaches the agent as a tool error.
+    empty key, etc.) or there are too many or too long ones, which reaches the
+    agent as a tool error.
     """
     if not raw:
         return []
+    if len(raw) > _MAX_METADATA_FILTERS:
+        raise ValueError(f"at most {_MAX_METADATA_FILTERS} metadata filters per call")
     pairs: list[tuple[str, str]] = []
     for item in raw:
         if not isinstance(item, str) or "=" not in item:
             raise ValueError(f"metadata filter {item!r} must be a 'key=value' string")
+        if len(item) > _MAX_METADATA_FILTER_LENGTH:
+            raise ValueError(f"a metadata filter is at most {_MAX_METADATA_FILTER_LENGTH} characters")
         key, _, value = item.partition("=")
         key = key.strip()
         if not key:
@@ -167,6 +177,24 @@ async def _resolve_list_filters(
     return filters
 
 
+async def _issue_lines(
+    session: AsyncSession, user: User, project: Project, issues: list[Issue], *, with_spent: bool
+) -> list[str]:
+    """One line per listed issue (status, subject, tags, hours), or ``(none)``."""
+    # One batched query each for every issue on this page — never per-issue lookups.
+    issue_ids = [i.id for i in issues]
+    tags_by_issue = await _tag_svc.tags_for_issues(session, issue_ids)
+    spent = await spent_by_issue(session, user, project, issue_ids) if with_spent else {}
+    lines: list[str] = []
+    for i in issues:
+        line = f"  {i.display_key}  [{one_line(i.status.name)}]  {one_line(i.subject)}"
+        tags = tags_by_issue.get(i.id) or []
+        if tags:
+            line += "  [tags: " + ", ".join(one_line(t.name) for t in tags) + "]"
+        lines.append(line + hours_suffix(i, spent))
+    return lines or ["  (none)"]
+
+
 async def _list_issues(  # noqa: PLR0913
     session: AsyncSession,
     user: User,
@@ -181,7 +209,9 @@ async def _list_issues(  # noqa: PLR0913
     assignee: str | None = None,
     tag: str | None = None,
     release: str | None = None,
+    cursor: str | None = None,
 ) -> str:
+    check_paging(offset, cursor)
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, "view_issues")
     filters: dict = {"status": status}
@@ -195,7 +225,7 @@ async def _list_issues(  # noqa: PLR0913
     parsed_metadata = _parse_metadata_filters(metadata_filters)
     if parsed_metadata:
         filters["metadata_filters"] = parsed_metadata
-    issues, total = await _issue_svc.list_issues(
+    page = await _issue_svc.list_issues(
         session,
         project_id=project.id,
         filters=filters,
@@ -203,7 +233,9 @@ async def _list_issues(  # noqa: PLR0913
         offset=offset,
         limit=limit,
         user=user,
+        cursor=cursor,
     )
+    issues = page.items
     scope = f"filter={status}"
     if sprint_id is not None:
         scope += f", sprint_id={sprint_id}"
@@ -214,22 +246,13 @@ async def _list_issues(  # noqa: PLR0913
     for name, value in (("assignee", assignee), ("tag", tag), ("release", release)):
         if value is not None and value.strip():
             scope += f", {name}={value.strip()}"
-    lines = [f"Issues for {project.key} ({total} total, {scope}):"]
+    lines = [f"Issues for {project.key} ({page.total_label} total, {scope}):"]
     filtered_ids = await _issue_svc.filtered_issues_select(session, project.id, filters, user, select(Issue.id))
-    totals = await listing_totals(session, user, project, filtered_ids, issues=total)
+    totals = await listing_totals(session, user, project, filtered_ids)
     lines.extend([totals.line(), ""])
-    # One batched query each for every issue on this page — never per-issue lookups.
-    issue_ids = [i.id for i in issues]
-    tags_by_issue = await _tag_svc.tags_for_issues(session, issue_ids)
-    spent = await spent_by_issue(session, user, project, issue_ids) if totals.spent is not None else {}
-    for i in issues:
-        line = f"  {i.display_key}  [{one_line(i.status.name)}]  {one_line(i.subject)}"
-        tags = tags_by_issue.get(i.id) or []
-        if tags:
-            line += "  [tags: " + ", ".join(one_line(t.name) for t in tags) + "]"
-        lines.append(line + hours_suffix(i, spent))
-    if not issues:
-        lines.append("  (none)")
+    lines.extend(await _issue_lines(session, user, project, issues, with_spent=totals.spent_visible))
+    if page.next_cursor:
+        lines.extend(["", f"Next page: cursor={page.next_cursor}"])
     await _log_tool(session, user, AuditEvent.ISSUE_LISTED, "list_issues", {"project_key": project_key})
     return "\n".join(lines)
 

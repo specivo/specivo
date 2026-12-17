@@ -207,7 +207,7 @@ async def _list_version_issues(
     lines = [header]
     lines.extend(
         await issue_listing_lines(
-            session, user, project, issues, fields=fields, total=total, all_ids=select(Issue.id).where(*base_where)
+            session, user, project, issues, fields=fields, all_ids=select(Issue.id).where(*base_where)
         )
     )
 
