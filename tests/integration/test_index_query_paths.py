@@ -189,7 +189,8 @@ async def test_the_audit_log_reads_use_their_indexes(db_session, audit_world) ->
     assert "ix_security_audit_event_type_created" in await _indexes_used(db_session, sql, "security_audit_logs")
 
     # The throttle sweep's read: a few minutes of the log, filtered on details only. It reads
-    # through the BRIN, or on PostgreSQL 18+ maybe a skip scan of a composite ending in created_at.
+    # through an index on created_at: the BRIN, the time B-tree (created_at DESC, id DESC), or
+    # on PostgreSQL 18+ maybe a skip scan of a composite ending in created_at.
     sql = (
         "SELECT details ->> 'throttle_claim' FROM security_audit_logs "
         "WHERE created_at BETWEEN now() - interval '10 minutes' AND now() "
@@ -198,6 +199,7 @@ async def test_the_audit_log_reads_use_their_indexes(db_session, audit_world) ->
     used = await _indexes_used(db_session, sql, "security_audit_logs")
     on_created_at = {
         "idx_security_audit_created_at_brin",
+        "ix_security_audit_created_at_id",
         "ix_security_audit_event_type_created",
         "ix_security_audit_user_id_created",
         "ix_security_audit_agent_session_created",
