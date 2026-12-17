@@ -14,6 +14,7 @@ Tasks:
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 
 from celery.signals import worker_ready
 
@@ -31,6 +32,37 @@ _WIKI_TRASH_LOCK_TIMEOUT = 600  # seconds
 
 _NOTIFICATION_PURGE_LOCK_KEY = "specivo:purge_old_notifications"
 _NOTIFICATION_PURGE_LOCK_TIMEOUT = 600  # seconds
+
+_ATTACHMENT_SWEEP_LOCK_KEY = "specivo:sweep-orphan-attachments"
+_ATTACHMENT_SWEEP_LOCK_TIMEOUT = 1800  # seconds
+_ATTACHMENT_FILE_GRACE = timedelta(days=1)
+
+
+@celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
+def sweep_orphan_attachments(self) -> None:
+    """Clean up attachment rows and files left behind by deletes or failed uploads."""
+    try:
+        run_async(_sweep_orphan_attachments_async())
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Attachment orphan sweep failed: %s", exc)
+        raise self.retry(exc=exc)  # noqa: B904
+
+
+async def _sweep_orphan_attachments_async() -> None:
+    from specivo.core.utils import utcnow
+    from specivo.services.attachment_cleanup import remove_orphan_attachment_rows, remove_unreferenced_attachment_files
+    from specivo.tasks._async import task_session
+
+    async with beat_lock(_ATTACHMENT_SWEEP_LOCK_KEY, _ATTACHMENT_SWEEP_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            return
+        async with task_session() as session:
+            rows = await remove_orphan_attachment_rows(session)
+            await session.commit()
+        async with task_session() as session:
+            files = await remove_unreferenced_attachment_files(session, utcnow() - _ATTACHMENT_FILE_GRACE)
+        if rows or files:
+            logger.info("Attachment orphan sweep: removed %d rows and %d unreferenced files", rows, files)
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=60)

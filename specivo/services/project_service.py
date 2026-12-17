@@ -757,17 +757,19 @@ class ProjectService:
                 message=f"Project '{project.key}' has subprojects; delete or move them before deleting it"
             )
         access_changed(session, project_id=project.id)
-        # Meeting recordings are attachments without a foreign key to their meeting: removed
-        # here (files after the commit), or the cascade would leave them on disk for good.
+        from specivo.services.attachment_cleanup import collect_project_attachment_ids, remove_orphan_attachment_rows
         from specivo.services.meeting_media_store import remove_project_media
 
         await remove_project_media(session, project.id)
+        attachment_ids = await collect_project_attachment_ids(session, project.id)
         # Meeting transcripts are in schema ``conv``, which no cascade reaches: deleted here.
         from specivo.services.meeting_conversation import delete_project_transcripts
 
         await delete_project_transcripts(session, project.id)
         await session.delete(project)
         await session.flush()
+        # A concurrent issue move can take an attachment out of the cascade.
+        await remove_orphan_attachment_rows(session, only_ids=attachment_ids)
         clear_role_cache(session)
 
     # -----------------------------------------------------------------------

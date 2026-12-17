@@ -33,7 +33,7 @@ from sqlalchemy import event, inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from specivo.models.attachment import Attachment
+from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.wiki import WikiContent, WikiPage
@@ -71,22 +71,24 @@ def _changed(obj: object, attrs: tuple[str, ...]) -> bool:
     return any(state.attrs[name].history.has_changes() for name in attrs)
 
 
-def collect(session: Session) -> set[SourceKey]:
-    """Return the link sources a flush touched, from the session's pre-flush state."""
-    keys: set[SourceKey] = set()
-
-    for obj in session.new:
+def _new_source_keys(objects: Iterable[object]) -> Iterable[SourceKey]:
+    for obj in objects:
         if isinstance(obj, Issue):
-            keys.add(("issue", obj.id))
+            yield "issue", obj.id
         elif isinstance(obj, Journal):
             if obj.notes:
-                keys.add(("journal", obj.id))
+                yield "journal", obj.id
         elif isinstance(obj, WikiContent):
-            keys.add(("wiki_page", obj.page_id))
+            yield "wiki_page", obj.page_id
         elif isinstance(obj, WikiPage):
-            keys.add(("wiki_page", obj.id))
-        elif isinstance(obj, Attachment):
-            keys.add((ATTACHMENT, obj.id))
+            yield "wiki_page", obj.id
+        elif isinstance(obj, Attachment) and obj.container_type != MEETING_CONTAINER:
+            yield ATTACHMENT, obj.id
+
+
+def collect(session: Session) -> set[SourceKey]:
+    """Return the link sources a flush touched, from the session's pre-flush state."""
+    keys = set(_new_source_keys(session.new))
 
     for obj in session.dirty:
         if isinstance(obj, Issue):
