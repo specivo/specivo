@@ -19,16 +19,19 @@ call :func:`start`, so two runs never advance the same row.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import and_, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.task_limits import soft_limit_reached
 from specivo.models.maintenance_job import JOB_DONE, JOB_FAILED, JOB_RUNNING, MaintenanceJob
 from specivo.models.user import User
 from specivo.services.api_key_scope import is_global_admin
@@ -218,6 +221,40 @@ async def fail(session: AsyncSession, run: JobRun, exc: BaseException) -> None:
     logger.error("Maintenance job %s (%s) failed: %s", run.job, run.scope, reason)
     logger.debug("Maintenance job %s (%s) failure", run.job, run.scope, exc_info=exc)
     await _set_state(session, run, JOB_FAILED, reason[:_ERROR_MAX] or "failed")
+
+
+#: What a runner catches to record its failure: an error, or the cancellation at
+#: its task's soft time limit (``specivo.tasks._async.run_async``).
+STOPPED = (Exception, asyncio.CancelledError)
+
+
+async def record_failure(session_or_factory: AsyncSession | Callable[[], Any], run: JobRun, exc: BaseException) -> None:
+    """Mark *run* failed by *exc* and commit, shielded from a cancellation; for a runner's ``except STOPPED``.
+
+    Given a session, rolls back the batch in flight in it first; given a
+    session factory, writes in a session of its own. A run stopped at its
+    task's soft time limit is recorded as failed like an error, with its
+    cursor at the last committed batch, so the task's retry resumes there
+    instead of finding a 'running' row and giving up. A failure to write is
+    logged, not raised: the caller raises *exc* itself.
+    """
+    if isinstance(exc, asyncio.CancelledError) and soft_limit_reached():
+        exc = SoftTimeLimitExceeded()  # what the row should say: the cancel came from the soft time limit
+
+    async def write() -> None:
+        if isinstance(session_or_factory, AsyncSession):
+            await session_or_factory.rollback()
+            await fail(session_or_factory, run, exc)
+            await session_or_factory.commit()
+            return
+        async with session_or_factory() as session:
+            await fail(session, run, exc)
+            await session.commit()
+
+    try:
+        await asyncio.shield(write())
+    except Exception:
+        logger.warning("Could not record the failure of maintenance job %s (%s)", run.job, run.scope, exc_info=True)
 
 
 def _owned_by(run: JobRun) -> Any:

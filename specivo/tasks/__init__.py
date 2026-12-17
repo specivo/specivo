@@ -11,6 +11,7 @@ from celery.schedules import crontab
 from celery.signals import worker_init
 
 from specivo.core.celery_beat import default_schedule_file
+from specivo.core.task_limits import FamilyTimeLimits
 
 # Use REDIS_URL env var directly for the broker — avoids triggering
 # pydantic-settings validation (which requires SECRET_KEY etc.) at import time.
@@ -70,6 +71,9 @@ celery_app.config_from_object(
         "result_serializer": "json",
         "accept_content": ["json"],
         "timezone": "UTC",
+        # Soft and hard time limits of every task: its decorator's, else its family's
+        # (specivo.core.task_limits, CELERY_SOFT_TIME_LIMIT_<FAMILY>).
+        "task_annotations": [FamilyTimeLimits()],
         "task_routes": {
             "specivo.tasks.embeddings.embed_search_sources": {"queue": EMBEDDING_QUEUE},
             "specivo.tasks.embeddings.backfill_model_embeddings": {"queue": EMBEDDING_QUEUE},

@@ -13,6 +13,11 @@ export function initHtmxBehaviors() {
         if (e.detail.xhr && e.detail.xhr.status === 429) {
             e.detail.shouldSwap = true;
         }
+        // A request the database took too long for: its short note goes where the partial would have.
+        if (e.detail.xhr && e.detail.xhr.status === 503 &&
+            e.detail.xhr.getResponseHeader('X-Specivo-Error') === 'statement_timeout') {
+            e.detail.shouldSwap = true;
+        }
     });
     document.addEventListener('htmx:afterRequest', function (e) {
         if (!e.detail.successful) return;

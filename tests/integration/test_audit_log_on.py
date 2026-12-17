@@ -390,14 +390,14 @@ async def test_nul_characters_do_not_break_the_audit_write(db_session: AsyncSess
 
 async def test_admin_can_list_audit_logs_api(admin_client: AsyncClient, db_session: AsyncSession) -> None:
     resp = await admin_client.get(
-        "/api/v1/admin/audit-logs/", params={"event_type": "login_success", "login": "admin_fixture_user"}
+        "/api/v1/admin/audit-logs/", params={"event_type": "login_success", "login": admin_client.state.user.login}
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["total_count"] >= 1
     item = body["items"][0]
     assert item["event_type"] == "login_success"
-    assert item["user_login"] == "admin_fixture_user"
+    assert item["user_login"] == admin_client.state.user.login
     assert item["project_key"] is None
 
 

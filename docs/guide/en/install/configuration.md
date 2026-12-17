@@ -335,11 +335,19 @@ every later run until the pooler closes that server connection. (asyncpg's prepa
 themselves work through PgBouncer 1.21 and later with `max_prepared_statements` set; the advisory
 locks are what rule transaction mode out.)
 
-In session mode, size the pool for the app: the `api` container keeps up to 30 connections (10 in
-its pool plus 20 overflow), and each Celery worker process uses one or two while it runs a task.
-`celery-worker` runs one process per CPU, and `celery-embeddings` runs
-`EMBEDDING_WORKER_CONCURRENCY` (1 by default). A pool smaller than the total makes requests wait
-for a free connection.
+The session-level advisory locks are taken by the search index rebuild, the link graph rebuild,
+the embedding backfill, the agent session backfill, the creation and removal of vector index
+partitions, and the daily partition and retention jobs. The request
+[time limits](#statement-timeouts) would work in either mode (they are `SET LOCAL`, which ends with
+the transaction), and so would asyncpg with its statement cache turned off
+(`prepared_statement_cache_size=0` in the URL); the advisory locks are what rule transaction mode
+out.
+
+In session mode, size the pool for the app: the `api` container keeps up to
+`DB_POOL_SIZE` + `DB_MAX_OVERFLOW` connections (10 + 20 by default), and each Celery worker
+process uses one or two while it runs a task. `celery-worker` runs one process per CPU, and
+`celery-embeddings` runs `EMBEDDING_WORKER_CONCURRENCY` (1 by default). A pool smaller than the
+total makes requests wait for a free connection; see [Connection pool](#connection-pool).
 
 ### Managed services
 
@@ -434,6 +442,232 @@ existing database to a newer major, run `scripts/pg-upgrade.sh`, as described in
 
 With your [own database](#external-database-and-redis), the same majors apply, and
 `SPECIVO_PG_IMAGE` does not apply: see [Upgrading an external database](#upgrading-an-external-database).
+
+## PostgreSQL settings profiles {#postgresql-profiles}
+
+The bundled PostgreSQL starts with settings sized for the host's memory, chosen with `DB_PROFILE` in
+`.env`:
+
+```bash
+# .env
+DB_PROFILE=medium
+DB_SHM_SIZE=1g
+```
+
+| Profile | For a host with | `shared_buffers` | `effective_cache_size` | `work_mem` | `maintenance_work_mem` | `max_connections` | Parallel workers (all / per query / per index build) | WAL size (min / max) | `DB_SHM_SIZE` |
+|---|---|---|---|---|---|---|---|---|---|
+| `small` (default) | 2 to 4 GB | 256MB | 1GB | 8MB | 128MB | 100 | 2 / 1 / 1 | 256MB / 1GB | `1g` |
+| `medium` | 8 to 16 GB | 2GB | 6GB | 16MB | 512MB | 200 | 4 / 2 / 2 | 1GB / 4GB | `1g` |
+| `large` | 32 GB and more | 8GB | 24GB | 32MB | 2GB | 300 | 8 / 4 / 4 | 2GB / 16GB | `4g` |
+| `none` | | the image's own settings | | | | | | | |
+
+The memory is the whole host's: the profiles leave room for the `api`, the workers, the embedding
+model (several hundred MB per `celery-embeddings` process) and Valkey. Every profile also assumes SSD
+storage (`random_page_cost = 1.1`, `effective_io_concurrency = 200`), compresses the write-ahead
+log, and vacuums and analyzes busy tables sooner than PostgreSQL's defaults do. The full list of
+each profile is below, as `postgresql.conf` lines.
+
+After you change `DB_PROFILE`, recreate the database container: `docker compose up -d db`. The
+database log names the profile it started with (`docker compose logs db | grep profile`). A value
+other than the four above stops the database with a message.
+
+**Shared memory.** Parallel queries and parallel index builds keep their working memory in the
+container's `/dev/shm`, which is `DB_SHM_SIZE` (default `1g`). It is only used while something
+runs. `small` and `medium` fit in the default; with `large`, set `DB_SHM_SIZE=4g`. When `/dev/shm`
+is smaller than the profile wants, the database still starts and logs a warning that says so.
+
+**Your own settings on top.** Do not edit `docker-compose.yml`, which every upgrade replaces. Give
+single settings in `docker-compose.override.yml`; they win over the profile's:
+
+```yaml
+# docker-compose.override.yml
+services:
+  db:
+    command: postgres -c work_mem=24MB -c max_connections=250
+```
+
+Raising `max_connections` costs memory for each connection the processes open, not for the limit
+itself; see [Connection pool](#connection-pool) for how many Specivo opens.
+
+**`ALTER SYSTEM` and a mounted `postgresql.conf`.** A profile passes its settings on the server's
+command line (`-c`), and PostgreSQL ranks those above `postgresql.conf` and above
+`postgresql.auto.conf`, where `ALTER SYSTEM` writes. A setting the profile names therefore ignores
+both: `ALTER SYSTEM SET work_mem = '64MB'` is stored and reported as pending, but the profile's
+value stays in force. To manage the settings in a file or with `ALTER SYSTEM`, set
+`DB_PROFILE=none`; to change only a few, give them in `command:` as above. When
+`postgresql.auto.conf` holds settings and a profile is on, the database logs a warning at start
+(`docker compose logs db | grep auto.conf`).
+
+### With your own database {#postgresql-profiles-external}
+
+`DB_PROFILE` applies to the bundled `db` service only. For your [own database](#external-database-and-redis),
+put the lines of the profile that fits the database host's memory into its `postgresql.conf` (or a
+file in its `conf.d/` directory), then restart PostgreSQL: `shared_buffers`, `max_connections`,
+`max_worker_processes` and `autovacuum_max_workers` take effect only at a restart. On a managed
+service, set the same values as server parameters. The sizes assume the database shares the host
+with Specivo; on a host of its own, `shared_buffers` can go up to a quarter of the memory and
+`effective_cache_size` to three quarters.
+
+Every profile:
+
+```ini
+random_page_cost = 1.1
+effective_io_concurrency = 200
+wal_compression = on
+checkpoint_completion_target = 0.9
+autovacuum_vacuum_scale_factor = 0.05
+autovacuum_analyze_scale_factor = 0.025
+```
+
+`small` (2 to 4 GB):
+
+```ini
+shared_buffers = 256MB
+effective_cache_size = 1GB
+work_mem = 8MB
+maintenance_work_mem = 128MB
+max_connections = 100
+max_worker_processes = 8
+max_parallel_workers = 2
+max_parallel_workers_per_gather = 1
+max_parallel_maintenance_workers = 1
+min_wal_size = 256MB
+max_wal_size = 1GB
+autovacuum_vacuum_cost_limit = 400
+```
+
+`medium` (8 to 16 GB):
+
+```ini
+shared_buffers = 2GB
+effective_cache_size = 6GB
+work_mem = 16MB
+maintenance_work_mem = 512MB
+max_connections = 200
+max_worker_processes = 8
+max_parallel_workers = 4
+max_parallel_workers_per_gather = 2
+max_parallel_maintenance_workers = 2
+min_wal_size = 1GB
+max_wal_size = 4GB
+autovacuum_max_workers = 4
+autovacuum_vacuum_cost_limit = 1000
+```
+
+`large` (32 GB and more):
+
+```ini
+shared_buffers = 8GB
+effective_cache_size = 24GB
+work_mem = 32MB
+maintenance_work_mem = 2GB
+max_connections = 300
+max_worker_processes = 16
+max_parallel_workers = 8
+max_parallel_workers_per_gather = 4
+max_parallel_maintenance_workers = 4
+min_wal_size = 2GB
+max_wal_size = 16GB
+autovacuum_max_workers = 6
+autovacuum_vacuum_cost_limit = 2000
+```
+
+Check what the server runs with: `SHOW shared_buffers;`, `SHOW max_connections;` and so on in
+`psql`. On a server where these parameters were tuned before, keep the larger of the two values.
+
+## Request time limits {#statement-timeouts}
+
+Every database statement a request runs has a time limit (PostgreSQL's `statement_timeout`), so one
+slow query cannot hold a database connection, and with it everyone else's requests, for minutes.
+The limit depends on what the request does:
+
+| Request class | Which requests | Variable | Default |
+|---|---|---|---|
+| Read | Pages and API calls with `GET` or `HEAD`, live updates (the WebSocket), MCP tools that only read (`readOnlyHint`) | `DB_STATEMENT_TIMEOUT_READ_SECONDS` | `10` |
+| Write | Every other method (`POST`, `PATCH`, `PUT`, `DELETE`), MCP tools that change data | `DB_STATEMENT_TIMEOUT_WRITE_SECONDS` | `30` |
+| Report | AI spend reports, the audit log, sprint analytics, reimbursement claim exports, the admin recomputations and imports, deleting a project or issues in bulk, and the MCP tools `specivo_ai_usage_report`, `specivo_knowledge_report` and `specivo_ai_reimbursement_claims` | `DB_STATEMENT_TIMEOUT_REPORT_SECONDS` | `120` |
+| Health | `/health/` | `DB_STATEMENT_TIMEOUT_HEALTH_SECONDS` | `3` |
+| Anonymous | Reads by a visitor without an account | `DB_STATEMENT_TIMEOUT_ANONYMOUS_SECONDS` | `2` |
+
+The values are seconds, fractions allowed (`2.5`). With `0` Specivo sets no limit for that class
+(not possible for anonymous reads), so the database's own `statement_timeout` applies: none by
+default, or one you set with `ALTER ROLE` or `ALTER DATABASE`. The limit applies to each statement,
+not to the whole request: a page that runs fifty fast queries is not affected. Time a statement
+spends waiting for a row that another change has locked counts toward it. A write is all or nothing: when one of its statements is cut
+off, the whole request is rolled back and nothing of it is saved. A search stops at the lower of its own
+limit (15 seconds) and the request's.
+
+When a statement runs past the limit, PostgreSQL stops it and Specivo answers:
+
+- **in the browser**, a page that says the request took too long, with status `503` (a part of a
+  page loaded in place shows the same message where it would have appeared);
+- **over the REST API**, status `503` with the error code `statement_timeout` and
+  `details.timeout_seconds`, and the header `X-Specivo-Error: statement_timeout`;
+- **over MCP**, a tool error that says the query took too long and how to narrow it (a filter,
+  one project, a smaller `limit`, paging).
+
+The limit named in the message is the one that stopped the statement (for an anonymous visitor,
+the anonymous one). Each one is logged by the `api` as a warning with the route, the request class and the limit:
+`docker compose logs api | grep "Statement timeout"`. If people hit it on a normal page, the
+database is usually short of memory or busy with something else: check the
+[settings profile](#postgresql-profiles) first. To raise a limit, set its variable in `.env` and run
+`docker compose up -d`.
+
+Background tasks, migrations and the command-line tools have no statement limit of their own; they
+have [task time limits](#task-time-limits) instead.
+
+## Background task time limits {#task-time-limits}
+
+Every background task has a soft and a hard time limit. Past the soft limit the task is asked to
+stop: the long [maintenance jobs](#maintenance-jobs) finish the batch in hand, record where they
+are and stop, so the next run resumes there; other tasks stop at once and are retried or run again
+on their schedule. Past the hard limit the worker process is ended. The hard limit is the soft
+limit plus a tenth of it (at least a minute).
+
+The soft limits are set per family of tasks, in seconds:
+
+| Variable | Tasks | Default |
+|---|---|---|
+| `CELERY_SOFT_TIME_LIMIT_INDEXING` | Search index and embeddings of changed content, links and glossary matches of one project, concept extraction | `1800` (30 min) |
+| `CELERY_SOFT_TIME_LIMIT_MAINTENANCE` | Embedding backfills, search index and link graph rebuilds, model deletion, agent session rebuilds, AI cost recomputation, the nightly link suggestions and vector statistics | `21600` (6 h) |
+| `CELERY_SOFT_TIME_LIMIT_REPORTS` | AI spend budget checks, the AI usage summary, agent session refresh | `600` |
+| `CELERY_SOFT_TIME_LIMIT_EMAIL` | Notification mail, outgoing webhooks, repository events | `300` |
+| `CELERY_SOFT_TIME_LIMIT_RETENTION` | Partitions of the audit log and conversations, purges of old notifications, the wiki trash and expired recordings | `3600` |
+| `CELERY_SOFT_TIME_LIMIT_CLEANUP` | Expired tokens, orphaned attachments and conversations | `1800` |
+| `CELERY_SOFT_TIME_LIMIT_DEFAULT` | Recurring issues, exchange rates, AI model prices, and tasks added by plugins | `900` |
+
+A few tasks keep shorter limits of their own (recording metadata, the media worker's report, the
+Valkey memory check, the audit throttle). An embedding backfill that reaches its limit on a large
+instance is retried once and resumes; after that, start it again and it goes on from where it
+stopped. Set the variables in `.env`, which every Specivo container reads (the workers apply
+them), and run `docker compose up -d`.
+
+## Connection pool {#connection-pool}
+
+The `api` keeps a pool of database connections shared by its pages, REST calls and MCP tool calls:
+
+| Variable | Description |
+|---|---|
+| `DB_POOL_SIZE` | Connections kept open. Default `10`. |
+| `DB_MAX_OVERFLOW` | Extra connections opened under load and closed again afterwards. Default `20`. |
+| `DB_POOL_TIMEOUT_SECONDS` | How long a request waits for a free connection before it fails. Default `30`. |
+
+The Celery workers keep no pool: a running task opens its own connection, and one more while it
+holds a job's lock, so count two per worker process. Add it up and keep the sum below the server's
+`max_connections`, with room for administration and backups:
+
+```text
+api processes × (DB_POOL_SIZE + DB_MAX_OVERFLOW)
++ 2 × (celery-worker processes + celery-embeddings processes + 1 for celery-beat)
++ about 10 in reserve (superuser connections, psql, pg_dump)
+< max_connections
+```
+
+With the bundled stack on a 4-core host: 1 × 30 + 2 × (4 + 1 + 1) + 10 = 52, well under the
+`small` profile's 100. `celery-worker` runs one process per CPU, `celery-embeddings` runs
+`EMBEDDING_WORKER_CONCURRENCY`. Several `api` containers behind a load balancer each have their own
+pool. A larger pool does not make a busy database faster: when requests wait for connections, look
+for slow statements first (they are logged, see [Request time limits](#statement-timeouts)).
 
 ## Database check {#database-check}
 

@@ -485,7 +485,9 @@ class TestAuthFixtures:
     async def test_auth_client_has_state(self, auth_client: AsyncClient):
         """auth_client.state.user is the logged-in User instance."""
         assert auth_client.state.user is not None
-        assert auth_client.state.user.login == "auth_fixture_user"
+        from specivo.testing.conftest_base import fixture_login
+
+        assert auth_client.state.user.login == fixture_login("auth_fixture_user")
         assert auth_client.state.user.status == "active"
 
     async def test_admin_client_has_admin_user(self, admin_client: AsyncClient):

@@ -347,6 +347,90 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
     )
 
 
+#: The error code of a request whose database statement ran past the request's statement timeout.
+STATEMENT_TIMEOUT_CODE = "statement_timeout"
+#: Response header naming the error, so the browser script can show the note of a cut-off htmx request.
+ERROR_CODE_HEADER = "X-Specivo-Error"
+
+
+def statement_timeout_message(timeout_ms: int | None) -> str:
+    """What the caller is told when a statement ran past the request's limit."""
+    from specivo.core.statement_timeout import timeout_seconds_label
+
+    limit = timeout_seconds_label(timeout_ms)
+    took = f"took longer than {limit} seconds" if limit else "took too long"
+    return (
+        f"The database {took} to answer this request, so it was stopped "
+        "(time spent waiting for a row another change holds counts too). "
+        "Narrow it (a filter, one project, a smaller page or date range) or try again in a moment."
+    )
+
+
+def _route_label(request: Request) -> str:
+    """The matched route's path template (``/api/v1/projects/{key}/``), else the raw path."""
+    route = request.scope.get("route")
+    return str(getattr(route, "path", None) or request.url.path)
+
+
+async def database_error_handler(request: Request, exc: Exception) -> JSONResponse | HTMLResponse:
+    """Answer a statement cut off by the statement timeout; any other database error goes on as before.
+
+    A cancelled statement (SQLSTATE 57014) gets a 503 with the code
+    ``statement_timeout``: a page in the app's layout for a browser, a short
+    note for an htmx request, the JSON error envelope for everyone else. It is
+    logged as a warning with the route and the limit in force. Every other
+    database error is re-raised, so it reaches the catch-all handler (and the
+    test client) exactly as it did without this handler.
+    """
+    from specivo.core.middleware import ANONYMOUS_READER_STATE_KEY
+    from specivo.core.statement_timeout import (
+        anonymous_timeout_ms,
+        current_class,
+        current_timeout_ms,
+        is_statement_timeout,
+    )
+
+    if not is_statement_timeout(exc):
+        raise exc
+    # The limit that fired: an anonymous visitor's reads run under the stricter anonymous one.
+    anonymous = getattr(request.state, ANONYMOUS_READER_STATE_KEY, False)
+    timeout_ms = anonymous_timeout_ms() if anonymous else current_timeout_ms()
+    request_class = current_class()
+    logger.warning(
+        "Statement timeout: %s %s (request class %s, limit %s ms)",
+        request.method,
+        _route_label(request),
+        request_class.value if request_class is not None else "none",
+        timeout_ms if timeout_ms is not None else "server default",
+    )
+    message = statement_timeout_message(timeout_ms)
+    headers = {ERROR_CODE_HEADER: STATEMENT_TIMEOUT_CODE, "Cache-Control": "no-store"}
+    if _is_page_request(request) and not _outside_prefix(request):
+        if request.headers.get("hx-request") == "true":
+            return HTMLResponse(
+                f'<div class="sp-request-timeout-inline" role="alert">{html.escape(message)}</div>',
+                status_code=503,
+                headers=headers,
+            )
+        response = _render_error_html(request, status_code=503, title="The request took too long", message=message)
+        response.headers.update(headers)
+        return response
+    return JSONResponse(
+        status_code=503,
+        content=_error_body(
+            [
+                {
+                    "code": STATEMENT_TIMEOUT_CODE,
+                    "message": message,
+                    "field": None,
+                    "details": {"timeout_seconds": (timeout_ms or 0) / 1000 or None},
+                }
+            ]
+        ),
+        headers=headers,
+    )
+
+
 async def request_validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:  # noqa: ARG001
     """Convert Pydantic V2 RequestValidationError into the standard error envelope."""
     errors = []

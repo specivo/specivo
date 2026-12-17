@@ -14,6 +14,7 @@ from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -28,6 +29,7 @@ from specivo.core.database import DB_SESSION, get_engine
 from specivo.core.exceptions import (
     AppError,
     app_error_handler,
+    database_error_handler,
     http_exception_handler,
     request_validation_error_handler,
     unhandled_exception_handler,
@@ -46,6 +48,7 @@ from specivo.core.middleware import (
 )
 from specivo.core.plugin_manager import PluginManager, bootstrap
 from specivo.core.redis import close_redis, get_redis
+from specivo.core.statement_timeout import RequestClass, StatementTimeoutMiddleware, set_local_sql, timeout_ms
 from specivo.core.valkey_memory import recent_valkey_memory
 from specivo.hooks.router import hooks_router
 from specivo.schemas.common import HealthResponse
@@ -276,6 +279,12 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         allow_headers=["*"],
     )
 
+    # Statement timeout — the request class (read, write, report, health) of each
+    # request, which decides the statement_timeout its transactions get
+    # (specivo.core.statement_timeout). Outside everything below so that sessions
+    # opened after the response (audit rows) and streamed bodies keep it.
+    application.add_middleware(StatementTimeoutMiddleware)
+
     # Request ID and security headers — added LAST so it is the outermost
     # middleware: add_middleware inserts at the front of the stack, so the
     # last one added runs first. Responses made by the middleware inside it
@@ -338,6 +347,8 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     # handler as taking a plain Exception, so the narrower ones need an ignore.
     application.add_exception_handler(RequestValidationError, request_validation_error_handler)  # type: ignore[arg-type]
     application.add_exception_handler(AppError, app_error_handler)  # type: ignore[arg-type]
+    # A statement cut off by the statement timeout; other database errors are re-raised.
+    application.add_exception_handler(DBAPIError, database_error_handler)
     application.add_exception_handler(ScimError, scim_error_handler)
     application.add_exception_handler(StarletteHTTPException, http_exception_handler)  # type: ignore[arg-type]
     application.add_exception_handler(HTTPException, http_exception_handler)  # type: ignore[arg-type]
@@ -446,6 +457,9 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         try:
             engine = get_engine()
             async with engine.connect() as conn:
+                # A plain connection, not a request session: its short limit is set here (0: the server's own).
+                if health_ms := timeout_ms(RequestClass.HEALTH):
+                    await conn.execute(text(set_local_sql(health_ms)))
                 await conn.execute(text("SELECT 1"))
                 with suppress(Exception):  # a failed read leaves it unknown; the database itself answered
                     async with AsyncSession(bind=conn) as session:

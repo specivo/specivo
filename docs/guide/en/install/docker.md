@@ -74,7 +74,7 @@ issue.
 
 ## Before you go to production
 
-The defaults are tuned for a quick local start, not for a public deployment. Two things to look at:
+The defaults are tuned for a quick local start, not for a public deployment. Three things to look at:
 
 !!! warning "Keep your SECRET_KEY safe"
     There is no default key: the stack starts only with the `SECRET_KEY` in your `.env`. Do not
@@ -87,6 +87,12 @@ The defaults are tuned for a quick local start, not for a public deployment. Two
     `latest` is convenient for trying things out, but for a real deployment pin a specific release
     so upgrades are deliberate. Set `SPECIVO_VERSION` in `.env` (for example `SPECIVO_VERSION=0.1.10`)
     and re-run `docker compose up -d`.
+
+!!! tip "Size the database for the host"
+    The bundled PostgreSQL starts with the `small` settings profile, safe on a 2 GB host. On a host
+    with 8 GB or more, set `DB_PROFILE=medium` (or `large` from 32 GB, with `DB_SHM_SIZE=4g`) in
+    `.env` and run `docker compose up -d`. See
+    [PostgreSQL settings profiles](configuration.md#postgresql-profiles).
 
 When you are ready to harden the install, work through [Configuration](configuration.md) — it covers
 secrets, registration mode, CORS, SMTP, and pointing at an external database.

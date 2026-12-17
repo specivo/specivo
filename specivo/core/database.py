@@ -7,8 +7,11 @@ from typing import Annotated, Any
 from fastapi import Depends
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import Session
 
 from specivo.core.config import get_settings
+from specivo.core.db_settings import get_database_settings
+from specivo.core.statement_timeout import apply_to_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +27,18 @@ async def _register_ltree_codec(conn):
     )
 
 
+class RequestSession(Session):
+    """The sync session behind :func:`get_session_factory`'s sessions.
+
+    Each transaction it begins gets the statement timeout of the request or
+    MCP tool call in progress (``specivo.core.statement_timeout``); outside
+    one (tasks, commands) nothing is set.
+    """
+
+
+event.listen(RequestSession, "after_begin", apply_to_transaction)
+
+
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
 
@@ -32,6 +47,7 @@ def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         settings = get_settings()
+        db_settings = get_database_settings()
         # WARNING: When debug=True, SQLAlchemy echo=True logs ALL SQL statements
         # including those containing sensitive data (passwords, tokens, user info).
         # This MUST be disabled in production. The warning below alerts operators
@@ -44,8 +60,9 @@ def get_engine() -> AsyncEngine:
             settings.database_url,
             echo=settings.debug,
             pool_pre_ping=True,
-            pool_size=10,
-            max_overflow=20,
+            pool_size=db_settings.db_pool_size,
+            max_overflow=db_settings.db_max_overflow,
+            pool_timeout=db_settings.db_pool_timeout_seconds,
         )
 
         # Register ltree codec for every new asyncpg connection
@@ -68,6 +85,7 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
         _session_factory = async_sessionmaker(
             bind=get_engine(),
             class_=AsyncSession,
+            sync_session_class=RequestSession,
             expire_on_commit=False,
         )
     return _session_factory
