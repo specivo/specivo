@@ -52,6 +52,8 @@ class LockNamespace(enum.IntEnum):
     VECTOR_PARTITIONS = 0x5350_0002
     #: Folding the AI usage deltas into the daily rollup, and its rebuild (``ai_usage_rollup``).
     AI_USAGE_ROLLUP = 0x5350_0003
+    #: Changes to one issue tree's nested set (``nested_set_service``, the second key is the root issue id).
+    ISSUE_TREE = 0x5350_0004
 
 
 __all__ = ["LockNamespace"]
