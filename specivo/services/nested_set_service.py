@@ -27,6 +27,16 @@ logger = logging.getLogger(__name__)
 
 MAX_DEPTH = MAX_HIERARCHY_DEPTH
 
+#: Added to every bulk UPDATE that only renumbers the tree (``lft``/``rgt``/
+#: ``root_id``). Without it the column's ``onupdate`` would stamp every shifted
+#: row with ``now()``, so adding one subtask would make its siblings, cousins
+#: and ancestors look recently updated. Renumbering is bookkeeping, not a change
+#: to those issues. The issue whose parent really changes still gets a fresh
+#: ``updated_at`` (and ``lock_version``) from the ORM flush that sets its
+#: ``parent_id``. ``lock_version`` needs no entry: the ORM bumps it only in a
+#: unit-of-work flush, never in a bulk UPDATE.
+_KEEP_ROW_STAMPS: dict[str, Any] = {"updated_at": Issue.updated_at}
+
 
 def depth_exceeded_error(new_depth: int) -> ValidationError:
     """The error for a parent under which an issue would sit *new_depth* levels below its root.
@@ -112,12 +122,7 @@ class NestedSetService:
         insertion_point = parent.rgt  # child slots in here
 
         # Shift existing nodes to make room
-        await session.execute(
-            update(Issue).where(Issue.root_id == root_id, Issue.lft >= insertion_point).values(lft=Issue.lft + 2)
-        )
-        await session.execute(
-            update(Issue).where(Issue.root_id == root_id, Issue.rgt >= insertion_point).values(rgt=Issue.rgt + 2)
-        )
+        await self._shift_bounds(session, root_id, past=insertion_point, delta=2, inclusive=True)
 
         # Position the child
         child.lft = insertion_point
@@ -147,7 +152,9 @@ class NestedSetService:
     ) -> None:
         """Move issue (and its subtree) to a new parent.
 
-        If new_parent is None, the issue becomes a new root.
+        If new_parent is None, the issue becomes a new root (its subtree is
+        renumbered under the new root first, then the old tree's gap closes);
+        an issue that already is a root is left alone.
 
         Algorithm (gap-based move — no sentinel values):
         1. Acquire advisory locks on old and new root trees.
@@ -159,20 +166,14 @@ class NestedSetService:
 
         No sentinel root_id is used — the subtree's root_id goes directly from
         old to new in the move UPDATE, avoiding FK constraint violations.
-        """
-        if new_parent is not None and new_parent.id == issue.id:
-            raise ValidationError(
-                message="An issue cannot be its own parent.",
-                field="parent_id",
-            )
 
-        if new_parent is not None:  # noqa: SIM102
-            if await self.is_descendant_of(session, new_parent, issue):
-                raise ValidationError(
-                    message="Cannot move an issue to one of its own descendants. "
-                    "This would create a cycle in the hierarchy.",
-                    field="parent_id",
-                )
+        Only the moved issue gets a new ``updated_at`` and ``lock_version``
+        (its ``parent_id`` changes); the renumbered issues keep theirs.
+        """
+        if new_parent is not None:
+            await self._check_move_target(session, issue, new_parent)
+        elif issue.parent_id is None and issue.root_id == issue.id:
+            return  # already a top-level issue: nothing to renumber
 
         old_root_id = issue.root_id
         new_root_id = new_parent.root_id if new_parent is not None else issue.id
@@ -183,105 +184,10 @@ class NestedSetService:
         if new_root_id is not None and new_root_id != old_root_id:
             await self._lock_tree(session, new_root_id)
 
-        old_lft = issue.lft
-        old_rgt = issue.rgt
-        subtree_width = old_rgt - old_lft + 1
-
         if new_parent is None:
-            # --- Moving to root ---
-            # Step 1: Close gap at old position
-            await session.execute(
-                update(Issue)
-                .where(Issue.root_id == old_root_id, Issue.lft > old_rgt)
-                .values(lft=Issue.lft - subtree_width)
-            )
-            await session.execute(
-                update(Issue)
-                .where(Issue.root_id == old_root_id, Issue.rgt > old_rgt)
-                .values(rgt=Issue.rgt - subtree_width)
-            )
-
-            # Step 2: Normalise subtree so lft starts at 1, and set new root_id
-            lft_shift = 1 - old_lft
-            await session.execute(
-                update(Issue)
-                .where(
-                    Issue.root_id == old_root_id,
-                    Issue.lft >= old_lft,
-                    Issue.rgt <= old_rgt,
-                )
-                .values(
-                    lft=Issue.lft + lft_shift,
-                    rgt=Issue.rgt + lft_shift,
-                    root_id=issue.id,
-                )
-            )
-
-            issue.parent_id = None
-            await session.flush()
-            await session.refresh(issue)
-
+            await self._move_to_root(session, issue)
         else:
-            # --- Moving under new_parent ---
-            same_tree = old_root_id == new_root_id
-
-            # Step 1: Open gap at insertion point (new_parent.rgt)
-            insertion_point = new_parent.rgt
-
-            await session.execute(
-                update(Issue)
-                .where(
-                    Issue.root_id == new_root_id,
-                    Issue.lft >= insertion_point,
-                )
-                .values(lft=Issue.lft + subtree_width)
-            )
-            await session.execute(
-                update(Issue)
-                .where(
-                    Issue.root_id == new_root_id,
-                    Issue.rgt >= insertion_point,
-                )
-                .values(rgt=Issue.rgt + subtree_width)
-            )
-
-            # Step 2: Refresh issue — its lft/rgt may have shifted if same tree
-            await session.refresh(issue)
-            cur_lft = issue.lft
-            cur_rgt = issue.rgt
-
-            # Step 3: Move subtree into the gap
-            lft_jump = insertion_point - cur_lft
-            await session.execute(
-                update(Issue)
-                .where(
-                    Issue.root_id == old_root_id,
-                    Issue.lft >= cur_lft,
-                    Issue.rgt <= cur_rgt,
-                )
-                .values(
-                    lft=Issue.lft + lft_jump,
-                    rgt=Issue.rgt + lft_jump,
-                    root_id=new_root_id,
-                )
-            )
-
-            # Step 4: Close gap at old position
-            # After the move, the old positions may have shifted — use cur_lft/cur_rgt
-            await session.execute(
-                update(Issue)
-                .where(Issue.root_id == (new_root_id if same_tree else old_root_id), Issue.lft > cur_rgt)
-                .values(lft=Issue.lft - subtree_width)
-            )
-            await session.execute(
-                update(Issue)
-                .where(Issue.root_id == (new_root_id if same_tree else old_root_id), Issue.rgt > cur_rgt)
-                .values(rgt=Issue.rgt - subtree_width)
-            )
-
-            issue.parent_id = new_parent.id
-            await session.flush()
-            await session.refresh(issue)
+            await self._move_under(session, issue, new_parent)
 
         logger.info(
             "Moved issue id=%d from root_id=%s to parent_id=%s root_id=%s",
@@ -290,6 +196,84 @@ class NestedSetService:
             new_parent.id if new_parent else None,
             issue.root_id,
         )
+
+    async def _check_move_target(self, session: AsyncSession, issue: Issue, new_parent: Issue) -> None:
+        """Refuse a parent that is *issue* itself or one of its descendants."""
+        if new_parent.id == issue.id:
+            raise ValidationError(
+                message="An issue cannot be its own parent.",
+                field="parent_id",
+            )
+        if await self.is_descendant_of(session, new_parent, issue):
+            raise ValidationError(
+                message="Cannot move an issue to one of its own descendants. "
+                "This would create a cycle in the hierarchy.",
+                field="parent_id",
+            )
+
+    async def _shift_bounds(
+        self, session: AsyncSession, root_id: int | None, *, past: int, delta: int, inclusive: bool
+    ) -> None:
+        """Add *delta* to every ``lft`` and ``rgt`` of tree *root_id* past position *past*.
+
+        Renumbering only: the shifted issues keep their ``updated_at``.
+        """
+        for column in (Issue.lft, Issue.rgt):
+            beyond = column >= past if inclusive else column > past
+            await session.execute(
+                update(Issue)
+                .where(Issue.root_id == root_id, beyond)
+                .values({column: column + delta, **_KEEP_ROW_STAMPS})
+            )
+
+    async def _move_to_root(self, session: AsyncSession, issue: Issue) -> None:
+        """Make *issue* (with its subtree) a tree of its own; the caller holds the locks."""
+        old_root_id, old_lft, old_rgt = issue.root_id, issue.lft, issue.rgt
+        # Renumber the subtree from 1 under its new root_id first: closing the
+        # gap first would slide the right siblings into [old_lft, old_rgt], and
+        # this UPDATE would carry them off into the new tree too.
+        lft_shift = 1 - old_lft
+        await session.execute(
+            update(Issue)
+            .where(Issue.root_id == old_root_id, Issue.lft >= old_lft, Issue.rgt <= old_rgt)
+            .values(lft=Issue.lft + lft_shift, rgt=Issue.rgt + lft_shift, root_id=issue.id, **_KEEP_ROW_STAMPS)
+        )
+        # Then close the gap it left (the subtree no longer has old_root_id).
+        await self._shift_bounds(session, old_root_id, past=old_rgt, delta=old_lft - old_rgt - 1, inclusive=False)
+
+        issue.parent_id = None
+        await session.flush()
+        await session.refresh(issue)
+
+    async def _move_under(self, session: AsyncSession, issue: Issue, new_parent: Issue) -> None:
+        """Move *issue* (with its subtree) to the rightmost child of *new_parent*; the caller holds the locks."""
+        old_root_id = issue.root_id
+        new_root_id = new_parent.root_id
+        subtree_width = issue.rgt - issue.lft + 1
+
+        # Open a gap at the insertion point (new_parent.rgt)
+        insertion_point = new_parent.rgt
+        await self._shift_bounds(session, new_root_id, past=insertion_point, delta=subtree_width, inclusive=True)
+
+        # The issue's lft/rgt may have shifted if it is in the same tree
+        await session.refresh(issue)
+        cur_lft = issue.lft
+        cur_rgt = issue.rgt
+
+        # Move the subtree into the gap
+        lft_jump = insertion_point - cur_lft
+        await session.execute(
+            update(Issue)
+            .where(Issue.root_id == old_root_id, Issue.lft >= cur_lft, Issue.rgt <= cur_rgt)
+            .values(lft=Issue.lft + lft_jump, rgt=Issue.rgt + lft_jump, root_id=new_root_id, **_KEEP_ROW_STAMPS)
+        )
+
+        # Close the gap at the old position (same tree: old_root_id == new_root_id)
+        await self._shift_bounds(session, old_root_id, past=cur_rgt, delta=-subtree_width, inclusive=False)
+
+        issue.parent_id = new_parent.id
+        await session.flush()
+        await session.refresh(issue)
 
     # ------------------------------------------------------------------
     # Subtree queries
