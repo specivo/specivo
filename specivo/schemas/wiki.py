@@ -91,6 +91,16 @@ class WikiContentVersionOut(BaseModel):
     text: str
 
 
+class WikiVersionListItem(BaseModel):
+    """One version in a page's history list: its text only when asked for (``include_text``)."""
+
+    version: int
+    author: IdName
+    comments: str | None
+    created_at: datetime
+    text: str | None = None
+
+
 class WikiDeletedPageOut(WikiPageOut):
     deleted_at: datetime | None = None
     deleted_by_id: int | None = None
@@ -105,7 +115,7 @@ class WikiTrashListResponse(BaseModel):
 
 
 class WikiVersionsResponse(BaseModel):
-    versions: list[WikiContentVersionOut]
+    versions: list[WikiVersionListItem]
 
 
 # ---------------------------------------------------------------------------

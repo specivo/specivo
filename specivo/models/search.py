@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -111,7 +112,10 @@ class SearchChunk(Base, TimestampMixin):
     __tablename__ = "search_chunks"
 
     __table_args__ = (
-        UniqueConstraint("source_id", "chunk_index", name="uq_search_chunk"),
+        # Deferrable (checked at the end of each statement): re-indexing a source's chunks in one
+        # UPDATE can swap or shift indexes (search_index_service._apply_plan). Migration 0153.
+        # Being deferrable, it cannot be an ON CONFLICT arbiter or the target of a foreign key.
+        UniqueConstraint("source_id", "chunk_index", name="uq_search_chunk", deferrable=True, initially="IMMEDIATE"),
         Index("ix_search_chunks_fts", "search_vector", postgresql_using="gin"),
         # A project's keyword search walks its chunks of one type, newest first.
         Index("ix_search_chunks_type_project_id", "source_type", "project_id", "id"),
@@ -122,6 +126,10 @@ class SearchChunk(Base, TimestampMixin):
     source_id: Mapped[int] = mapped_column(ForeignKey("search_sources.id", ondelete="CASCADE"), nullable=False)
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    # SHA-256 of the UTF-8 content (chunk_diff.chunk_hash): a re-index compares hashes
+    # to leave unchanged chunks and their embeddings alone. NULL on chunks written before
+    # migration 0153 and by writers that do not set it; the diff then hashes the content.
+    content_hash: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     # Copies of the source's project and type, so keyword search filters chunks without a
     # join. The trg_search_chunks_search_vector trigger sets both from search_sources on
     # every insert and content update (see migration 0141); whatever is written is replaced.
