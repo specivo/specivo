@@ -91,11 +91,20 @@ wall clock is computed over the whole set, and a row summing other rows
 
 Query count
 -----------
-Bounded whatever the data volume: one grouped query for the rows, one for the
-subscriptions and one for the allocation weights, the label lookups (users,
-projects, issues, tools), and at most three queries per currency conversion
-target (the reporting currency, plus one per subscription currency the weights
-must be converted into).
+Bounded whatever the data volume: one grouped query for the rows (per day,
+cost type, payer and currencies besides the grouping), one for the
+subscription usage seat cost is allocated over (per day, person and plan),
+one for the subscriptions and one for the allocation weights, the label
+lookups (users, projects, issues, tools), and at most three queries per
+currency conversion target (the reporting currency, plus one per subscription
+currency the weights must be converted into).
+
+The grouped queries read the daily rollup ``ai_usage_daily``
+(:mod:`specivo.services.ai_usage_rollup`) whenever the grouping, the filters
+and the viewer's visibility use only its keys, which covers the budget check,
+the instance report by any dimension but issue, branch, release and sprint,
+and project reports of viewers who read every entry; the rest, and the agent
+time, read the entries.
 """
 
 from __future__ import annotations
@@ -174,6 +183,7 @@ from specivo.services.ai_spend_planning import (
     planning_labels,
     planning_visibility,
 )
+from specivo.services.ai_usage_rollup import grouped_sums, usage_source
 from specivo.services.ai_usage_service import AiUsageService, issue_subtree_clause, unpriced_models
 from specivo.services.api_key_scope import is_global_admin
 
@@ -797,21 +807,21 @@ class AiSpendReportService:
             if project_set is not None:
                 conditions.append(await self._set_clause(session, viewer, project_set))
         dim_columns, laterals = await self._dimension_columns(session, viewer, dims)
-        raw = await self._grouped_rows(
-            session, conditions, dims, dim_columns, laterals, with_accounts=reimbursable_shown
+        raw, seat_raw = await self._grouped_rows(
+            session, conditions, dims, dim_columns, laterals, with_accounts=reimbursable_shown, with_seats=seat_shown
         )
         if reimbursable_shown:
             factors = await reimburse_factors(session, ((r["payer"], r["account"], r["project_ref"]) for r in raw))
             for r in raw:
                 r["reimburse"] = factors.get((r["account"], r["project_ref"]))
-        builder = await self._usage_rows(session, viewer, raw, dims, period)
+        builder = await self._usage_rows(session, viewer, raw, dims, period, seat_raw)
 
         seat_items: list[_SeatItem] = []
         if seat_shown:
             seat_items = await self._seat_items(
                 session,
                 builder,
-                raw,
+                seat_raw,
                 date_from=date_from,
                 date_to=date_to,
                 user_id=filters.user_id,
@@ -1017,27 +1027,26 @@ class AiSpendReportService:
         raw: list[dict[str, Any]],
         dims: tuple[str, ...],
         period: str | None,
+        seat_raw: Sequence[dict[str, Any]] = (),
     ) -> _RowBuilder:
         """A row builder holding the usage of *raw*, issues and billing accounts *viewer* cannot see folded
-        into one hidden key each (an issue you cannot see, "Personal account"). Nothing is folded without a
-        viewer (the budget check)."""
+        into one hidden key each (an issue you cannot see, "Personal account"), in *seat_raw* too, so a seat
+        share finds its row. Nothing is folded without a viewer (the budget check)."""
         builder = _RowBuilder(dims, period)
         if viewer is None:
             for r in raw:
                 builder.add_usage(r)
             return builder
-        visible_issues = await self._visible_issues(session, viewer, {r["issue"] for r in raw if r["issue"]})
+        both = [*raw, *seat_raw]
+        visible_issues = await self._visible_issues(session, viewer, {r["issue"] for r in both if r["issue"]})
         names: dict[int, str | None] = {}
         if "billing_account" in dims:
-            names = await account_names(session, viewer, {r["billing_account"] for r in raw})
+            names = await account_names(session, viewer, {r["billing_account"] for r in both})
         builder.visible_issues = visible_issues
         builder.visible_accounts = {a for a, n in names.items() if a is not None and n is not None}
+        # A dict in both lists (one list read for both) is folded twice, to the same key.
+        _fold_hidden(both, dims, visible_issues, names)
         for r in raw:
-            if "issue" in dims and r["issue"] is not None and r["issue"] not in visible_issues:
-                r["issue"] = HIDDEN_ISSUE
-            account = r["billing_account"]
-            if "billing_account" in dims and account is not None and names.get(account) is None:
-                r["billing_account"] = HIDDEN_ACCOUNT
             builder.add_usage(r)
         return builder
 
@@ -1236,21 +1245,23 @@ class AiSpendReportService:
         """
         conditions = await self.conditions(session, viewer, project, date_from, date_to, filters)
         facts = DrillFacts()
+        source = usage_source(conditions, [AiUsageEntry.user_id, AiUsageEntry.usage_date])
+        user, day = source.column(AiUsageEntry.user_id), source.column(AiUsageEntry.usage_date)
         people, days = (
             await session.execute(
-                select(
-                    func.count(func.distinct(AiUsageEntry.user_id)), func.count(func.distinct(AiUsageEntry.usage_date))
-                ).where(*conditions)
+                select(func.count(func.distinct(user)), func.count(func.distinct(day)))
+                .select_from(source.table)
+                .where(*source.conditions)
             )
         ).one()
         facts.people, facts.days = int(people or 0), int(days or 0)
         if dim is not None and dim != "user" and dim in GROUP_BY and (keys is None or keys):
             dim_columns, laterals = await self._dimension_columns(session, viewer, (dim,))
-            column = dim_columns[dim]
-            stmt = _joined(
-                select(column, func.count(func.distinct(AiUsageEntry.user_id))).select_from(AiUsageEntry), laterals
-            )
-            stmt = stmt.where(*conditions).group_by(column)
+            source = usage_source(conditions, [dim_columns[dim], AiUsageEntry.user_id], laterals)
+            column = source.column(dim_columns[dim])
+            user = source.column(AiUsageEntry.user_id)
+            stmt = _joined(select(column, func.count(func.distinct(user))).select_from(source.table), laterals)
+            stmt = stmt.where(*source.conditions).group_by(column)
             if keys is not None:
                 values = [k for k in keys if k is not None and k != HIDDEN_ISSUE]
                 wanted: ColumnElement[bool] | None = column.in_(values) if values else None
@@ -1285,18 +1296,15 @@ class AiSpendReportService:
     async def _person_usage(
         session: AsyncSession, conditions: list[Any], users: Collection[int]
     ) -> dict[int, PersonUsage]:
+        keys = [AiUsageEntry.user_id, AiUsageEntry.tool_slug, AiUsageEntry.cost_type, AiUsageEntry.subscription_id]
+        source = usage_source([*conditions, AiUsageEntry.user_id.in_(list(users))], keys)
+        grouped = [source.column(k) for k in keys]
         stmt = (
-            select(
-                AiUsageEntry.user_id,
-                AiUsageEntry.tool_slug,
-                AiUsageEntry.cost_type,
-                AiUsageEntry.subscription_id,
-            )
-            .where(*conditions, AiUsageEntry.user_id.in_(list(users)))
-            .group_by(
-                AiUsageEntry.user_id, AiUsageEntry.tool_slug, AiUsageEntry.cost_type, AiUsageEntry.subscription_id
-            )
-            .order_by(AiUsageEntry.user_id, AiUsageEntry.tool_slug)
+            select(*grouped)
+            .select_from(source.table)
+            .where(*source.conditions)
+            .group_by(*grouped)
+            .order_by(grouped[0], grouped[1])
         )
         out: dict[int, PersonUsage] = {}
         for user_id, tool, cost_type, sub_id in (await session.execute(stmt)).all():
@@ -1351,59 +1359,58 @@ class AiSpendReportService:
         laterals: list[Any],
         *,
         with_accounts: bool = False,
-    ) -> list[dict[str, Any]]:
-        """One row per group x day x user x subscription x payer x currencies, with the sums.
+        with_seats: bool = True,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """The usage rows and the seat rows: per group x day x currencies with the sums, and the subscription usage
+        per group x day x user x plan that seat cost is allocated over.
 
-        The day, user, subscription, cost type and payer are always in the
-        grouping: conversion goes by day, allocation by user, month and
-        subscription, and the totals split by payer. *with_accounts* adds the
-        billing account (``account``) and project (``project_ref``), which
-        the reimbursable measure needs. *dim_columns* holds the expression of
-        each of *dims* and *laterals* the joins they need (``_dimension_columns``).
+        The usage rows are grouped by the day (conversion goes by day), cost
+        type, payer and the two currencies besides *dims*; the seat rows (only
+        with *with_seats*) by the user and subscription too, which allocation
+        needs, and hold the ``subscription`` entries with an API-equivalent
+        value only. *with_accounts* (the reimbursable measure) adds the
+        billing account (``account``) and project (``project_ref``) and reads
+        one list at the seat rows' grain for both, so each share and
+        reimbursable part is rounded per that group. When the sums come from
+        the entries (a condition or dimension the rollup does not hold, or the
+        rollup off: :func:`~specivo.services.ai_usage_rollup.rollup_reads`),
+        both are that one list too: one scan of the entries, not two. Which of
+        the two it is, is settled here from the seat rows' keys before either
+        list is read. *dim_columns* holds the
+        expression of each of *dims* and *laterals* the joins they need
+        (``_dimension_columns``).
         """
-        keys: dict[str, Any] = {
+        usage_keys: dict[str, Any] = {
             "usage_date": AiUsageEntry.usage_date,
-            "user": AiUsageEntry.user_id,
-            "subscription_id": AiUsageEntry.subscription_id,
             "cost_type": AiUsageEntry.cost_type,
             "payer": AiUsageEntry.payer,
             "marginal_currency": AiUsageEntry.marginal_currency,
             "api_currency": AiUsageEntry.api_equivalent_currency,
         }
+        seat_keys: dict[str, Any] = {
+            "usage_date": AiUsageEntry.usage_date,
+            "user": AiUsageEntry.user_id,
+            "subscription_id": AiUsageEntry.subscription_id,
+            **usage_keys,
+        }
         if with_accounts:
-            keys["account"] = AiUsageEntry.billing_account_id
-            keys["project_ref"] = AiUsageEntry.project_id
+            seat_keys["account"] = AiUsageEntry.billing_account_id
+            seat_keys["project_ref"] = AiUsageEntry.project_id
         for dim in dims:
-            keys.setdefault(dim, dim_columns[dim])
-        names = list(keys)
-        columns = [keys[n].label(f"k_{n}") for n in names]
-        aggregates = [
-            func.count().label("entries"),
-            func.count().filter(AiUsageEntry.cost_basis == "unpriced").label("unpriced"),
-            func.coalesce(func.sum(AiUsageEntry.request_count), 0).label("requests"),
-            *[func.coalesce(func.sum(AiUsageEntry.class_total(c)), 0).label(f"t_{c}") for c in TOKEN_CLASSES],
-            func.sum(AiUsageEntry.marginal_amount).label("marginal"),
-            func.sum(AiUsageEntry.api_equivalent_amount).label("api"),
+            usage_keys.setdefault(dim, dim_columns[dim])
+            seat_keys.setdefault(dim, dim_columns[dim])
+        if with_accounts or not usage_source(conditions, list(seat_keys.values()), laterals).rollup:
+            rows = await _group_sums(session, conditions, seat_keys, laterals)
+            return rows, rows
+        usage = await _group_sums(session, conditions, usage_keys, laterals)
+        if not with_seats:
+            return usage, []
+        subscribed = [
+            AiUsageEntry.cost_type == "subscription",
+            AiUsageEntry.subscription_id.is_not(None),
+            AiUsageEntry.api_equivalent_currency.is_not(None),
         ]
-        stmt = _joined(select(*columns, *aggregates).select_from(AiUsageEntry), laterals)
-        stmt = stmt.where(*conditions).group_by(*[keys[n] for n in names])
-        out: list[dict[str, Any]] = []
-        for row in (await session.execute(stmt)).mappings():
-            item = {n: row[f"k_{n}"] for n in names}
-            item.update(
-                entries=int(row["entries"]),
-                unpriced=int(row["unpriced"]),
-                requests=int(row["requests"]),
-                tokens={c: int(row[f"t_{c}"]) for c in TOKEN_CLASSES},
-                marginal=row["marginal"],
-                api=row["api"],
-            )
-            for dim in GROUP_BY:
-                item.setdefault(dim, None)
-            item.setdefault("account", None)
-            item.setdefault("project_ref", None)
-            out.append(item)
-        return out
+        return usage, await _group_sums(session, [*conditions, *subscribed], seat_keys, laterals)
 
     @staticmethod
     async def _visible_issues(session: AsyncSession, viewer: User, issue_ids: set[int]) -> set[int]:
@@ -1591,33 +1598,7 @@ class AiSpendReportService:
         """
         from specivo.services.exchange_rate_service import ExchangeRateService
 
-        stmt = (
-            select(
-                AiUsageEntry.subscription_id,
-                AiUsageEntry.user_id,
-                AiUsageEntry.usage_date,
-                AiUsageEntry.api_equivalent_currency,
-                func.sum(AiUsageEntry.api_equivalent_amount),
-            )
-            .where(
-                AiUsageEntry.subscription_id.in_(list(subscriptions)),
-                AiUsageEntry.cost_type == "subscription",
-                AiUsageEntry.excluded_at.is_(None),
-                AiUsageEntry.api_equivalent_amount.is_not(None),
-                AiUsageEntry.usage_date.between(first, last),
-            )
-            .group_by(
-                AiUsageEntry.subscription_id,
-                AiUsageEntry.user_id,
-                AiUsageEntry.usage_date,
-                AiUsageEntry.api_equivalent_currency,
-            )
-        )
-        values: list[tuple[int, int, date, str, Decimal]] = [
-            (sid, uid, day, str(code), amount)
-            for sid, uid, day, code, amount in (await session.execute(stmt)).all()
-            if sid is not None and amount is not None
-        ]
+        values = await _subscription_values(session, list(subscriptions), first, last)
         factors: dict[tuple[str, str, date], Decimal] = {}
         # Values in another currency than their plan's, converted once per plan currency at the entry date.
         foreign: dict[str, list[tuple[Money, date]]] = defaultdict(list)
@@ -1866,6 +1847,60 @@ class _RowBuilder:
 
     def rows(self) -> list[ReportRow]:
         return list(self._rows.values())
+
+
+def _fold_hidden(
+    rows: Iterable[dict[str, Any]], dims: tuple[str, ...], visible_issues: set[int], names: dict[int, str | None]
+) -> None:
+    """Fold the issues and billing accounts the viewer cannot see in *rows* into one hidden key each."""
+    for r in rows:
+        if "issue" in dims and r["issue"] is not None and r["issue"] not in visible_issues:
+            r["issue"] = HIDDEN_ISSUE
+        account = r["billing_account"]
+        if "billing_account" in dims and account is not None and names.get(account) is None:
+            r["billing_account"] = HIDDEN_ACCOUNT
+
+
+async def _group_sums(
+    session: AsyncSession, conditions: list[Any], keys: dict[str, Any], laterals: list[Any]
+) -> list[dict[str, Any]]:
+    """:func:`grouped_sums` with every grouping dimension and internal key present (None when not grouped)."""
+    out = await grouped_sums(session, conditions, keys, laterals)
+    for item in out:
+        for name in (*GROUP_BY, "user", "subscription_id", "account", "project_ref"):
+            item.setdefault(name, None)
+    return out
+
+
+async def _subscription_values(
+    session: AsyncSession, subscription_ids: list[int], first: date, last: date
+) -> list[tuple[int, int, date, str, Decimal]]:
+    """The API-equivalent value of the counted entries of *subscription_ids*, per plan, person, day and currency."""
+    keys = [
+        AiUsageEntry.subscription_id,
+        AiUsageEntry.user_id,
+        AiUsageEntry.usage_date,
+        AiUsageEntry.api_equivalent_currency,
+    ]
+    # The amount and its currency are set together: a currency means a value.
+    source = usage_source(
+        [
+            AiUsageEntry.subscription_id.in_(subscription_ids),
+            AiUsageEntry.cost_type == "subscription",
+            AiUsageEntry.excluded_at.is_(None),
+            AiUsageEntry.api_equivalent_currency.is_not(None),
+            AiUsageEntry.usage_date.between(first, last),
+        ],
+        keys,
+    )
+    grouped = [source.column(k) for k in keys]
+    stmt: Any = select(*grouped, source.api()).select_from(source.table)
+    stmt = stmt.where(*source.conditions).group_by(*grouped)
+    return [
+        (sid, uid, day, str(code), amount)
+        for sid, uid, day, code, amount in (await session.execute(stmt)).all()
+        if sid is not None and amount is not None
+    ]
 
 
 def _joined(stmt: Any, laterals: list[Any]) -> Any:

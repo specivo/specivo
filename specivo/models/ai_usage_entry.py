@@ -32,6 +32,12 @@ instant; editing or adding prices never changes an entry by itself. Only an
 administrator's "recompute entries in range" re-prices stored entries, each
 at its own ``priced_at``.
 
+Every write to this table, whatever its path, appends its per-day sums to
+``ai_usage_daily_delta`` through statement-level triggers in the same
+transaction, which a compactor folds into ``ai_usage_daily``
+(:mod:`specivo.models.ai_usage_daily`); the budget check and the spend reports
+read the two together where they can.
+
 No prompt, code, file path or tool content is ever stored.
 """
 
@@ -145,6 +151,15 @@ class AiUsageEntry(Base, TimestampMixin):
             name="ck_ai_usage_entries_subscription_cost_type",
         ),
         CheckConstraint("revision >= 1", name="ck_ai_usage_entries_revision"),
+        # What ingest writes (an object of whole counts): the rollup triggers and ``class_total``
+        # cast each value to bigint, so anything else would fail every later write of the row.
+        CheckConstraint(
+            "long_context IS NULL OR jsonb_typeof(long_context) = 'null' OR (jsonb_typeof(long_context) = 'object' "
+            "AND NOT jsonb_path_exists("
+            """long_context, 'strict $.* ? (@.type() != "null" && (@.type() != "number" """
+            """|| !(@.string() like_regex "^[0-9]{1,13}$")))'))""",
+            name="ck_ai_usage_entries_long_context_counts",
+        ),
         CheckConstraint(ACTIVE_TIME_CHECK, name="ck_ai_usage_entries_active_time"),
         CheckConstraint(
             "(marginal_amount IS NULL OR marginal_amount >= 0)"

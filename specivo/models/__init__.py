@@ -15,6 +15,7 @@ from specivo.models.ai_provider import ProjectAiProvider
 from specivo.models.ai_reimbursement_claim import AiReimbursementClaim, AiReimbursementClaimEntry
 from specivo.models.ai_spend_budget import AiSpendBudget, AiSpendBudgetAlert
 from specivo.models.ai_subscription import AiSubscription, AiSubscriptionMember, AiTool
+from specivo.models.ai_usage_daily import AiUsageDaily
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.attachment import Attachment
 from specivo.models.auth import ApiKey, RefreshToken
@@ -103,6 +104,7 @@ __all__ = [
     "AiSubscription",
     "AiSubscriptionMember",
     "AiTool",
+    "AiUsageDaily",
     "AiUsageEntry",
     "AgentWorkActivity",
     "AgentSessionMark",

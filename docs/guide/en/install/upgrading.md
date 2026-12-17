@@ -378,6 +378,60 @@ Also in this release:
   lock until the whole job finished). It also drops months a stopped run left detached, and logs a
   month it cannot drop as an error. See [Retention](audit-log.md#retention).
 
+### AI spend reads a daily summary (migration `0149`)
+
+The hourly budget check and the AI spend reports no longer add up every usage entry of the period.
+Migration `0149` adds `ai_usage_daily`, the counted (not excluded) usage summed per day and per
+person, project, tool, provider, model, cost type, plan, payer, billing account, route, run kind,
+profile and currency. Triggers on `ai_usage_entries` record every write as a change in a second
+table, `ai_usage_daily_delta`, in the same transaction: usage sent by the reporter, the REST API,
+MCP and imports, edits, excluding and including, moving to another person or project, deleting,
+cost recomputation, and the deletion of a project, plan or billing account. Writers only add rows
+there, so concurrent ingests and a running cost recomputation never wait for each other.
+
+A new Celery beat job, `compact-ai-usage-rollup`, folds those changes into `ai_usage_daily` every
+minute. Reports and the budget check read the summary and the changes not yet folded together, so
+they are exact as soon as a write commits; the job only keeps the change table short. If
+`celery-beat` is stopped for a long time, reports stay correct but slow down as the change table
+grows; `make ai-usage-rollup ARGS='--compact'` folds it by hand. Reports grouped or filtered by
+issue, branch, release or sprint, the agent hours and wall clock, and reports of people who see
+only part of the usage still read the entries (see
+[Large instances](../projects/ai-spend-reports.md#large-instances)).
+
+The migration also adds a check that each usage entry's `long_context` holds whole token counts,
+which is all Specivo has ever written there. Before adding it, the migration looks for entries
+that would fail it; if there are any (an entry changed by hand), it stops with their ids and an
+`UPDATE ... SET long_context = NULL WHERE id IN (...)` you can run, and changes nothing. Fix or
+clear those entries and start the upgrade again.
+
+The migration locks the AI usage entries for its whole run: **reads and writes of AI usage**
+(reports, the budget check, the usage lists, ingest) wait until the upgrade commits. Before it
+starts, it waits for open transactions that use the entries, so a long one (a cost recomputation
+of a large range, a long import) delays the upgrade until it ends. All pending migrations run in
+one transaction, so the wait lasts until the whole upgrade commits. It takes seconds per million
+entries: on a test instance with 3 million entries the whole migration (the check and the fill)
+took about 20 seconds; plan for about a minute per 10 million entries, more on slow disks. You
+don't need to run anything: the migration runs when the `api` container starts, and the beat job
+starts with `celery-beat`.
+
+The admin dashboard shows an **AI usage summary** card with the changes waiting to be folded in,
+and warns when the oldest has waited more than 15 minutes (`celery-beat` or the worker is not
+running, or the compaction fails; its errors are in the worker log). The hourly budget check also
+folds them before it reads.
+
+To check the summary against the entries at any time, and to rebuild it if they differ (always
+after restoring a **data-only** dump; see
+[Backup & restore](backup-restore.md#ai-usage-summary-after-restore)):
+
+```bash
+make ai-usage-rollup                    # check; lists a few keys that differ
+make ai-usage-rollup ARGS='--compact'   # fold the pending changes now (what the beat job does)
+make ai-usage-rollup ARGS='--rebuild'   # rebuild from the entries (blocks usage writes meanwhile)
+```
+
+While a rebuild runs, usage writes and the reports that read the summary wait for it. The rebuild waits up to 30 seconds for transactions that are writing usage to finish; if they are
+still open it stops without changing anything and says so (exit status 2). Run it again later.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again

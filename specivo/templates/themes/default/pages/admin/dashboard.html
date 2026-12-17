@@ -70,6 +70,25 @@
     {% endif %}
   </div>
   {% endif %}
+  {% if usage_rollup is defined %}
+  <div class="stat-card" data-testid="admin-usage-rollup-card">
+    <div class="stat-icon info">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
+    </div>
+    <div class="stat-label">{% trans %}AI usage summary{% endtrans %}</div>
+    {% if usage_rollup %}
+    <div class="stat-value" data-testid="admin-usage-rollup-pending">{% trans count=usage_rollup.pending %}{{ count }} change waiting{% pluralize %}{{ count }} changes waiting{% endtrans %}</div>
+    {% if usage_rollup_age_minutes is not none %}
+    <div class="sp-stat-note" data-testid="admin-usage-rollup-age">{% trans minutes=usage_rollup_age_minutes %}Oldest: {{ minutes }} min{% endtrans %}</div>
+    {% endif %}
+    {% if usage_rollup_stale %}
+    <p class="sp-stat-note sp-stat-note--warning" role="status" data-testid="admin-usage-rollup-stale">{% trans %}AI usage changes are not being folded into the daily summary. Reports stay correct but get slower. Check that celery-beat and the Celery worker run, and the worker log for compaction errors; make ai-usage-rollup ARGS='--compact' folds them by hand.{% endtrans %}</p>
+    {% endif %}
+    {% else %}
+    <p class="sp-stat-note sp-stat-note--warning" data-testid="admin-usage-rollup-unknown">{% trans %}Could not read the AI usage summary status. See the application log.{% endtrans %}</p>
+    {% endif %}
+  </div>
+  {% endif %}
 </div>
 
 {# Conversation partitions: per kind, its months with row estimates and sizes #}

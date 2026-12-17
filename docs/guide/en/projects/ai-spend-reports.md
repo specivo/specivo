@@ -309,3 +309,22 @@ present). AI agents get it through the
 `specivo_ai_usage_report` MCP tool, which takes `release` and `sprint` (a name or an id, `none` for
 none) and `payer`, `billing_account`, `route` and `scope`. Rows with measured time add
 `agent_time=1.20h wall=0.90h`. Its answer ends with the totals per payer. The same rules about what each person may see apply everywhere.
+
+## Large instances
+
+The budget check and most reports read a **daily summary** of the usage. Each time a usage record
+is written, changed, excluded or deleted, Specivo notes the change next to the summary in the same
+step, and a background job folds those notes into the summary about once a minute. Reports read
+the summary and the notes not yet folded together, so their numbers are exactly those of the
+entries the moment a change is saved, whether or not the job has run; the job only keeps the notes
+short. Reports open quickly whatever the number of entries. A few reads still go through every
+entry of the period:
+
+- grouping or filtering by **issue**, **branch**, **release** or **sprint**;
+- the [agent hours and wall clock](#agent-hours-and-wall-clock);
+- a report for someone who may see only part of the usage (their own entries, not every issue, an
+  agent working for a person, or an API key limited to some projects).
+
+On an instance with millions of entries these take longer over a long period. Administrators can
+check the summary against the entries with `make ai-usage-rollup` (see
+[Upgrading to 0.19.0](../install/upgrading.md#ai-spend-reads-a-daily-summary-migration-0149)).
