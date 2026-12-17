@@ -94,7 +94,7 @@ async def issue_table_partial(  # noqa: PLR0913
     if version is not None:
         filters["version_id"] = version
 
-    issues, total = await _issue_svc.list_issues(
+    page = await _issue_svc.list_issues(
         db,
         project_id=project.id,
         filters=filters,
@@ -103,6 +103,7 @@ async def issue_table_partial(  # noqa: PLR0913
         limit=paging.limit,
         user=user,
     )
+    issues, total = page.items, page.total
 
     templates = get_templates()
     return templates.TemplateResponse(

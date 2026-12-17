@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, field_validator
 
+from specivo.core.constants import ISSUE_LIST_COUNT_CAP
 from specivo.schemas.common import MAX_HOURS, IdName, PaginatedResponse
 from specivo.schemas.scheduling import ScheduleConflictOut
 from specivo.schemas.tag import MAX_TAG_NAMES, TagNameItem, normalize_tag_names
@@ -242,7 +243,28 @@ class IssueLiveStateOut(BaseModel):
 
 
 class IssueListResponse(PaginatedResponse[IssueOut]):
-    """Paginated issue list response."""
+    """One page of a project's issues.
+
+    Page with ``cursor=next_cursor`` (any depth, the same cost on every page);
+    ``offset`` is accepted up to ``ISSUE_LIST_MAX_OFFSET``. ``total_count``
+    stops one past ``ISSUE_LIST_COUNT_CAP`` matches (``total_is_lower_bound``).
+    """
+
+    total_is_lower_bound: bool = Field(
+        default=False,
+        description=(
+            f"True when counting stopped: more issues match than total_count says. The count stops one issue "
+            f"past {ISSUE_LIST_COUNT_CAP} matches (total_count {ISSUE_LIST_COUNT_CAP + 1}, shown as "
+            f"{ISSUE_LIST_COUNT_CAP}+), or one past the end of the requested page when that lies further."
+        ),
+    )
+    next_cursor: str | None = Field(
+        default=None,
+        description=(
+            "Pass as `cursor` (with the same sort and filters) for the next page; null on the last page. "
+            "Opaque: do not build or change it."
+        ),
+    )
 
 
 class SimilarIssueOut(BaseModel):

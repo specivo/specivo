@@ -37,6 +37,7 @@ from specivo.mcp.untrusted import UserText
         "assignee": "Login, user id, 'me' or 'none'.",
         "tag": "Tag name or id.",
         "release": "Version name or id, or 'none'.",
+        "cursor": "From 'Next page: cursor=...'; same sort and filters.",
     },
 )
 async def specivo_list_issues(  # noqa: PLR0913
@@ -53,7 +54,9 @@ async def specivo_list_issues(  # noqa: PLR0913
         ),
     ] = "open",
     sort: Annotated[str, Field(description="Sort field:direction, e.g. 'created_at:desc'.")] = "created_at:desc",
-    offset: Annotated[int, Field(description="Number of issues to skip (pagination).", ge=0)] = 0,
+    offset: Annotated[
+        int, Field(description="Issues to skip, at most 1000; page further with cursor.", ge=0, le=1000)
+    ] = 0,
     limit: Annotated[int, Field(description="Max issues to return (1-100).", ge=1, le=100)] = 25,
     sprint_id: Annotated[
         int | None,
@@ -103,6 +106,16 @@ async def specivo_list_issues(  # noqa: PLR0913
             ),
         ),
     ] = None,
+    cursor: Annotated[
+        str | None,
+        Field(
+            description=(
+                "The 'Next page: cursor=...' value of the previous call, with the same sort and filters: "
+                "the page after it. Not with offset."
+            ),
+            max_length=8192,
+        ),
+    ] = None,
 ) -> str:
     """List issues for a project with filtering and sorting.
 
@@ -118,8 +131,12 @@ async def specivo_list_issues(  # noqa: PLR0913
     '[hours: est 4h, orig 4h, rem 2h, spent 1.5h]' (only the values it has).
     A 'Hours (N issues): estimated ..., original ..., remaining ..., spent ...'
     line under the header totals every issue matching the filters, not just
-    this page. Spent is people's logged time (as the issue page's "Time
-    logged"), shown only with the view_time_entries permission.
+    this page, up to 5000 issues (a larger listing is not summed). Spent is
+    people's logged time (as the issue page's "Time logged"), shown only with
+    the view_time_entries permission.
+    The header's total stops at 1000 ('1000+ total'). When more issues
+    follow, the last line is 'Next page: cursor=...': pass that cursor (same
+    sort and filters) for the next page.
     """
     async with _get_session_and_user() as (session, user):
         return await _list_issues(
@@ -136,6 +153,7 @@ async def specivo_list_issues(  # noqa: PLR0913
             assignee=assignee,
             tag=tag,
             release=release,
+            cursor=cursor,
         )
 
 

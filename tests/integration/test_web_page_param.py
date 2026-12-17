@@ -185,3 +185,18 @@ async def test_backlog_takes_the_page(admin_client: AsyncClient, project: Projec
     resp = await admin_client.get(f"/projects/{KEY}/backlog/", params={"page": 2})
     assert resp.status_code == 200
     assert "26–30 of 30" in resp.text
+
+
+async def test_issue_list_total_past_the_count_cap_reads_n_plus(
+    admin_client: AsyncClient, project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.core import constants
+
+    monkeypatch.setattr(constants, "ISSUE_LIST_COUNT_CAP", 20)
+    html = (await admin_client.get(_url("view=list&status=all&per_page=10"))).text
+    # The count stops one past the cap: "20+", and the pager reaches the page after the cap.
+    assert "1–10 of 20+" in html
+    assert "Page 1 of 3" in html
+    # A page past the cap counts on to one past its end, so the next page is still offered.
+    html = (await admin_client.get(_url("view=list&status=all&per_page=10&page=3"))).text
+    assert "21–30 of 30" in html

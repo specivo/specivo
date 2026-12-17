@@ -18,6 +18,7 @@ from specivo.core.constants import (
     DEVELOPMENT_TIMELINE_DEFAULT_LIMIT,
     DEVELOPMENT_TIMELINE_MAX_LIMIT,
     DEVELOPMENT_TIMELINE_MAX_OFFSET,
+    ISSUE_LIST_MAX_OFFSET,
 )
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import (
@@ -76,6 +77,7 @@ from specivo.services.bulk_service import BulkService
 from specivo.services.comment_service import CommentService
 from specivo.services.computed_metadata_service import computed_values, load_project_settings
 from specivo.services.issue_list_filters import parse_assignee, parse_id, parse_version, time_bound
+from specivo.services.issue_list_paging import check_paging
 from specivo.services.issue_service import IssueService
 from specivo.services.issue_source_ref_service import imported_from
 from specivo.services.journal_service import JournalService
@@ -291,13 +293,29 @@ async def list_issues(  # noqa: PLR0913
     updated_after: date | datetime | None = Query(default=None, description="A date (that whole day) or timestamp."),
     updated_before: date | datetime | None = Query(default=None, description="A date (that whole day) or timestamp."),
     sort: str = Query(default="created_at:desc"),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(
+        default=0,
+        ge=0,
+        description=f"Issues to skip, at most {ISSUE_LIST_MAX_OFFSET}; page further with cursor. Not with cursor.",
+    ),
     limit: int = Query(default=25, ge=1, le=200),
+    cursor: str | None = Query(
+        default=None,
+        max_length=8192,
+        description="next_cursor of the previous page (same sort and filters): the page after it.",
+    ),
     saved_filter_id: int | None = Query(default=None),
     current_user: User = Depends(get_reader, scope="function"),
     db: AsyncSession = DB_SESSION,
 ) -> IssueListResponse:
-    """List issues for a project with optional filtering, sorting, and pagination."""
+    """List issues for a project with optional filtering, sorting, and pagination.
+
+    Page with ``cursor`` (the previous page's ``next_cursor``): every page
+    costs the same, and issues added meanwhile neither shift nor repeat rows.
+    ``offset`` works up to ``ISSUE_LIST_MAX_OFFSET``. ``total_count`` stops
+    one past ``ISSUE_LIST_COUNT_CAP`` (``total_is_lower_bound``).
+    """
+    check_paging(offset, cursor)
     project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
 
     if current_user.is_anonymous:
@@ -342,7 +360,7 @@ async def list_issues(  # noqa: PLR0913
     filters = _issue_list_filters(params, current_user)
     sort = params["sort"]
 
-    issues, total_count = await _service.list_issues(
+    page = await _service.list_issues(
         session=db,
         project_id=project.id,
         filters=filters,
@@ -350,16 +368,19 @@ async def list_issues(  # noqa: PLR0913
         offset=offset,
         limit=limit,
         user=current_user,
+        cursor=cursor,
     )
 
     # Computed metadata is derived from the project's configuration, which is
     # not part of what an anonymous visitor may read.
     project_computed = None if current_user.is_anonymous else computed_values(project.settings)
     return IssueListResponse(
-        total_count=total_count,
+        total_count=page.total,
+        total_is_lower_bound=page.total_is_lower_bound,
         offset=offset,
         limit=limit,
-        items=[_issue_out(i, project_computed) for i in issues],
+        next_cursor=page.next_cursor,
+        items=[_issue_out(i, project_computed) for i in page.items],
     )
 
 

@@ -23,21 +23,19 @@ async def issue_listing_lines(
     issues: list[Issue],
     *,
     fields: str,
-    total: int,
     all_ids: Select[Any],
 ) -> list[str]:
     """The lines after a listing's header: the hours totals, then one entry per issue of the page.
 
-    *all_ids* selects the ids of every issue of the listing (unpaged) and
-    *total* is their count; the totals line and the per-issue hours are left
-    out at ``fields="minimal"``. Names and subjects are on one line each; at
-    ``fields="full"`` the entries carry the start of each description, so
+    *all_ids* selects the ids of every issue of the listing (unpaged); the
+    totals line and the per-issue hours are left out at ``fields="minimal"``.
+    Names and subjects are on one line each; at ``fields="full"`` the entries carry the start of each description, so
     they are one content block (:mod:`specivo.mcp.untrusted`), as search hits are.
     """
     lines: list[str] = []
     spent: dict[int, Decimal] = {}
     if fields != "minimal":
-        totals = await listing_totals(session, user, project, all_ids, issues=total)
+        totals = await listing_totals(session, user, project, all_ids)
         lines.append(totals.line())
         if totals.spent is not None:
             spent = await spent_by_issue(session, user, project, [i.id for i in issues])

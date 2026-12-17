@@ -282,13 +282,19 @@ class TimeEntryService:
         *issues* is an issue visibility predicate (None: every issue). The
         author of an entry always reads it: they logged the time, so the issue
         was visible to them then.
+
+        The issue is looked up per entry (``EXISTS`` on the issue's id), not
+        matched against the list of every visible issue: inside the ``OR``,
+        ``issue_id IN (SELECT ...)`` is a subplan PostgreSQL hashes only while
+        the list fits ``work_mem``, and otherwise scans for every entry (with
+        600,000 issues, minutes for a sum over a project's entries).
         """
         if issues is None:
             return None
-        visible: list[ColumnElement[bool]] = [
-            TimeEntry.issue_id.is_(None),
-            TimeEntry.issue_id.in_(select(Issue.id).where(issues)),
-        ]
+        on_visible_issue = (
+            select(Issue.id).where(Issue.id == TimeEntry.issue_id, issues).correlate_except(Issue).exists()
+        )
+        visible: list[ColumnElement[bool]] = [TimeEntry.issue_id.is_(None), on_visible_issue]
         if not user.is_anonymous:
             visible.append(own)
         return or_(*visible)
