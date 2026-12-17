@@ -1498,7 +1498,11 @@ with the request so it survives the 4xx; an unknown receiver is written at most 
 `name`, `target_user_id`, `target_login`; an update adds `changes`, `secret_rotated` and `is_active`) never hold the
 token or the secret.
 
-**External systems (credential broker).** `CredentialBrokerService.deactivate_system` / `reactivate_system` set
+**External systems (credential broker).** Registration and deletion write
+`EXTERNAL_SYSTEM_REGISTERED` and `EXTERNAL_SYSTEM_DELETED` (Administration). They record the actor,
+system ID, name and type, and the API key ID when present. The system configuration and credential
+material stay out of these events. All lifecycle events commit with the system change.
+`CredentialBrokerService.deactivate_system` / `reactivate_system` set
 `external_systems.is_active` and write `EXTERNAL_SYSTEM_DEACTIVATED` / `_REACTIVATED` (Administration; actor = the
 administrator; `resource_type = "external_system"`; `system_id`, `name`, `system_type`, `credentials` = how many
 unexpired, unrevoked credentials the change paused or brought back, and `api_key_id` when an API key made it). A call
@@ -1508,6 +1512,8 @@ reads the system `FOR SHARE`, so it waits for a deactivation under way (`FOR UPD
 revokes nothing: reactivation brings back the credentials that have neither expired nor been revoked. To take them
 away for good, revoke them (`revoke_credential`, or the kill switch's `kill_system`). Deactivating takes access away,
 so an admin API key may do it; reactivating re-enables credentials and needs a session (`require_admin_session_api`).
+The reactivation preview reports how many credentials are restorable at read time. Reactivation returns
+the number restored by the action, which is zero if the system was already active.
 
 **Single sign-on events.** Each one is recorded by one function in `specivo.services.sso.events` (provider
 configuration through `ProviderService._emit`), which also writes a structured `specivo.sso` log line

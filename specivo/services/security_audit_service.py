@@ -411,9 +411,9 @@ class AuditEvent(StrEnum):
     HERMES_RECEIVER_CREATED = "hermes_receiver_created"
     HERMES_RECEIVER_UPDATED = "hermes_receiver_updated"
     HERMES_RECEIVER_DELETED = "hermes_receiver_deleted"
-    # An administrator switched an external system of the credential broker off
-    # or on again (details: ``system_id``, ``name``, ``system_type``). While it is
-    # off, no credential is issued for it and the ones issued earlier do not validate.
+    # External system lifecycle (details: ``system_id``, ``name``, ``system_type``).
+    EXTERNAL_SYSTEM_REGISTERED = "external_system_registered"
+    EXTERNAL_SYSTEM_DELETED = "external_system_deleted"
     EXTERNAL_SYSTEM_DEACTIVATED = "external_system_deactivated"
     EXTERNAL_SYSTEM_REACTIVATED = "external_system_reactivated"
     # An administrator asked to retire (delete) an embedding model, and how the retire task ended
@@ -787,6 +787,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.HERMES_RECEIVER_CREATED,
             AuditEvent.HERMES_RECEIVER_UPDATED,
             AuditEvent.HERMES_RECEIVER_DELETED,
+            AuditEvent.EXTERNAL_SYSTEM_REGISTERED,
+            AuditEvent.EXTERNAL_SYSTEM_DELETED,
             AuditEvent.EXTERNAL_SYSTEM_DEACTIVATED,
             AuditEvent.EXTERNAL_SYSTEM_REACTIVATED,
             AuditEvent.CONVERSATION_ORPHAN_FOUND,

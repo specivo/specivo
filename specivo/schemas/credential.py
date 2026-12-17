@@ -27,6 +27,14 @@ class ExternalSystemOut(BaseModel):
     updated_at: datetime
 
 
+class ExternalSystemReactivationPreview(BaseModel):
+    restorable_credentials: int
+
+
+class ExternalSystemReactivated(ExternalSystemOut):
+    restored_credentials: int
+
+
 # ---------------------------------------------------------------------------
 # Issued Credentials
 # ---------------------------------------------------------------------------
