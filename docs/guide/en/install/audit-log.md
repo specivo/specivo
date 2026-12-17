@@ -336,6 +336,7 @@ events are in the **Administration** category, `ai_spend_budget_alert_sent` in *
 | `ai_usage_deleted` | whoever deleted the entry | the entry, plus its `tokens` and `cost_type` |
 | `ai_usage_logged`, `ai_usage_changed` | the agent account, over MCP (`specivo_log_ai_usage`; `specivo_ai_usage` updating, excluding or including an entry) | `tool: "log_ai_usage"` or `"ai_usage"`, `source: "mcp"`, and the `entry_id`; a logged entry adds `target_login`, `tool`, `model`, `usage_date`, `project_key` and `issue`, a change its `op` and the changed `fields` |
 | `ai_usage_costs_recomputed` | the administrator who started the recompute | `provider`, `models`, `from`, `to`, `entries` (read), `changed`, and `before` / `after` totals per currency of the marginal cost and the API-equivalent value |
+| `agent_activity_purged` | none (the daily work activity clean-up, see `AGENT_ACTIVITY_RETENTION_DAYS` in [Configuration](configuration.md)) | `cutoff` (the first day kept), `retention_days`, `deleted`, `stopped_early` (the next run deletes the rest) |
 
 Usage people log for themselves through the web or the REST API is not recorded here: they can
 always see their own entries. Over MCP, like every agent tool call, it is (`ai_usage_logged`). Comments

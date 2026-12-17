@@ -390,6 +390,10 @@ class AuditEvent(StrEnum):
     # the activity and anchor entry ids, the target, tool, usage date, level,
     # thread kind and revision. Never the summary's content.
     AI_USAGE_ACTIVITY_REPORTED_FOR_OTHER = "agent_activity_reported_for_other"
+    # The daily purge deleted agent work activity past ``AGENT_ACTIVITY_RETENTION_DAYS``: one row
+    # per run that deleted any, no user, and in ``details`` the ``cutoff`` (first day kept),
+    # ``retention_days``, ``deleted`` and whether the run ``stopped_early`` (the next run goes on).
+    AGENT_ACTIVITY_PURGED = "agent_activity_purged"
     # MCP tool calls on AI usage (every MCP call is audited): logging, and editing, excluding or including.
     AI_USAGE_LOGGED = "ai_usage_logged"
     AI_USAGE_CHANGED = "ai_usage_changed"
@@ -849,6 +853,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.AI_USAGE_DELETED,
             AuditEvent.AI_USAGE_COSTS_RECOMPUTED,
             AuditEvent.AI_USAGE_ACTIVITY_REPORTED_FOR_OTHER,
+            AuditEvent.AGENT_ACTIVITY_PURGED,
             AuditEvent.AI_USAGE_LOGGED,
             AuditEvent.AI_USAGE_CHANGED,
             *_AI_REIMBURSEMENT_CLAIM_EVENTS,

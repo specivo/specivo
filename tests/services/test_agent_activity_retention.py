@@ -1,10 +1,10 @@
-"""Agent work activity retention: the cutoff, the batched purge, and the read model rows a purge leaves alone.
+"""Agent work activity retention: the cutoff, the batched purge, its audit row, and the rebuilds after it.
 
 The purge deletes rows dated before the cutoff (today minus
-``AGENT_ACTIVITY_RETENTION_DAYS``), batch by batch, and nothing with ``0``.
-A client session whose usage all lies before the cutoff is settled: once its
-activity is gone a rebuild keeps its agent session rows as they were built,
-where a rebuild with the activity kept forever drops the subagent row.
+``AGENT_ACTIVITY_RETENTION_DAYS``), oldest first and batch by batch, and
+nothing with ``0``. A rebuild after it builds a session from what is left:
+the usage entries keep its rows, links and projection current, and the
+subagent rows of purged activity go.
 """
 
 from __future__ import annotations
@@ -16,22 +16,25 @@ from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select, text
+from pydantic import ValidationError
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.config import get_settings
+from specivo.core.config import Settings, get_settings
 from specivo.core.utils import utcnow
 from specivo.models.agent_work_activity import AgentWorkActivity
-from specivo.models.agent_work_session import AgentWorkSession
+from specivo.models.agent_work_session import AgentWorkSession, AgentWorkSessionIssue
 from specivo.models.ai_usage_entry import AiUsageEntry
+from specivo.models.project import Project
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.agent_activity_retention import (
     activity_cutoff,
-    is_settled,
     purge_batch_statement,
     purge_expired_activities,
 )
-from specivo.services.agent_work_session_service import AgentWorkSessionService
+from specivo.services.agent_work_session_service import PROJECTION_VERSION, AgentWorkSessionService
+from tests.factories.project import ProjectFactory
 from tests.factories.user import ServiceAccountFactory
 
 pytestmark = [pytest.mark.service]
@@ -129,16 +132,6 @@ def test_the_cutoff_is_today_minus_the_retention_and_none_keeps_everything() -> 
     assert type(get_settings()).model_fields["agent_activity_retention_days"].default == 400
 
 
-def test_a_session_is_settled_when_every_entry_is_before_the_cutoff() -> None:
-    cutoff = date(2026, 11, 18)
-    assert is_settled([date(2026, 11, 1), date(2026, 11, 17)], cutoff)
-    assert not is_settled([date(2026, 11, 1), date(2026, 11, 18)], cutoff)
-    assert not is_settled([], cutoff)
-    assert not is_settled([None], cutoff)
-    with patch.object(get_settings(), "agent_activity_retention_days", 0):
-        assert not is_settled([date(2000, 1, 1)])
-
-
 async def test_the_purge_deletes_rows_before_the_cutoff_in_batches(db_session: AsyncSession, agent: User) -> None:
     # Ages in days: 30 is the cutoff day itself, kept.
     await _seed(db_session, agent, [45, 40, 35, 31, 30, 1])
@@ -146,8 +139,8 @@ async def test_the_purge_deletes_rows_before_the_cutoff_in_batches(db_session: A
     with patch.object(db_session, "commit", wraps=db_session.commit) as commit:
         assert await purge_expired_activities(db_session, RETENTION, batch_size=2) == 4
 
-    # 2 + 2 + 0: each batch its own transaction, the short one says nothing is left.
-    assert commit.await_count == 3
+    # 2 + 2 + 0: each batch its own transaction, the short one says nothing is left; then the audit row.
+    assert commit.await_count == 4
     assert await _days_stored(db_session, agent) == [_today() - timedelta(days=30), _today() - timedelta(days=1)]
 
 
@@ -165,22 +158,59 @@ async def test_a_spent_time_budget_leaves_the_rest_to_the_next_run(db_session: A
     assert await _days_stored(db_session, agent) == []
 
 
-async def test_the_batch_is_read_on_the_usage_date_index(db_session: AsyncSession) -> None:
-    # A generic plan (as asyncpg's prepared statements get) with sequential scans priced out:
-    # the batch must have an index to read, the one migration 0154 added.
+def _plan_nodes(node: dict) -> list[dict]:
+    nodes = [node]
+    for child in node.get("Plans", []):
+        nodes.extend(_plan_nodes(child))
+    return nodes
+
+
+async def test_the_batch_is_the_oldest_rows_read_on_the_usage_date_index(db_session: AsyncSession) -> None:
+    # A generic plan (asyncpg's prepared statements) knows neither the cutoff nor the batch size.
+    # The batch is fetched first (an InitPlan) in usage_date order, which the index gives without
+    # a sort; the delete never joins the batch against the table.
     stmt = purge_batch_statement(date(2026, 1, 1), 1000)
     sql = str(stmt.compile(dialect=db_session.get_bind().dialect, compile_kwargs={"render_postcompile": True}))
-    await db_session.execute(text("SET LOCAL enable_seqscan = off"))
     await db_session.execute(
         text(
-            "CREATE FUNCTION pg_temp.generic_plan(q text) RETURNS text LANGUAGE plpgsql AS $fn$"
-            " DECLARE line text; plan text := ''; BEGIN"
-            " FOR line IN EXECUTE 'EXPLAIN (GENERIC_PLAN) ' || q LOOP plan := plan || line || chr(10); END LOOP;"
-            " RETURN plan; END $fn$"
+            "CREATE FUNCTION pg_temp.generic_plan(q text) RETURNS json LANGUAGE plpgsql AS $fn$"
+            " DECLARE plan json; BEGIN"
+            " EXECUTE 'EXPLAIN (GENERIC_PLAN, FORMAT JSON) ' || q INTO plan; RETURN plan;"
+            " END $fn$"
         )
     )
     plan = (await db_session.execute(text("SELECT pg_temp.generic_plan(:q)"), {"q": sql})).scalar_one()
-    assert "ix_agent_work_activities_usage_date" in plan, plan
+    nodes = _plan_nodes(plan[0]["Plan"])
+
+    assert [n["Node Type"] for n in nodes if "Join Type" in n] == []
+    assert any(n.get("Parent Relationship") == "InitPlan" for n in nodes)
+    assert any(n.get("Index Name") == "ix_agent_work_activities_usage_date" for n in nodes), nodes
+    assert not any(n["Node Type"] == "Sort" for n in nodes)
+
+
+async def test_a_run_that_deletes_rows_is_audited_once(db_session: AsyncSession, agent: User) -> None:
+    await _seed(db_session, agent, [45, 40, 1])
+    assert await purge_expired_activities(db_session, RETENTION, batch_size=1) == 2
+    assert await purge_expired_activities(db_session, RETENTION) == 0
+
+    rows = (
+        await db_session.scalars(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "agent_activity_purged"))
+    ).all()
+    assert len(rows) == 1
+    assert rows[0].user_id is None
+    assert rows[0].details == {
+        "cutoff": (_today() - timedelta(days=RETENTION)).isoformat(),
+        "retention_days": RETENTION,
+        "deleted": 2,
+        "stopped_early": False,
+    }
+
+
+def test_a_retention_under_30_days_other_than_0_is_refused() -> None:
+    with pytest.raises(ValidationError, match="AGENT_ACTIVITY_RETENTION_DAYS"):
+        Settings(secret_key="x" * 40, agent_activity_retention_days=29)
+    for days in (0, 30):
+        assert Settings(secret_key="x" * 40, agent_activity_retention_days=days).agent_activity_retention_days == days
 
 
 async def _session_rows(db: AsyncSession, user: User, session_id: str) -> list[str | None]:
@@ -192,40 +222,149 @@ async def _session_rows(db: AsyncSession, user: User, session_id: str) -> list[s
     return sorted(rows, key=lambda thread: thread or "")
 
 
-async def _built_session(db: AsyncSession, user: User, session_id: str, age: int) -> None:
+async def _links(db: AsyncSession, user: User, session_id: str) -> set[tuple[str | None, int, int | None]]:
+    rows = await db.execute(
+        select(AgentWorkSession.thread, AgentWorkSessionIssue.project_id, AgentWorkSessionIssue.issue_id)
+        .join(AgentWorkSession, AgentWorkSession.id == AgentWorkSessionIssue.work_session_id)
+        .where(AgentWorkSession.user_id == user.id, AgentWorkSession.external_session_id == session_id)
+        .execution_options(populate_existing=True)
+    )
+    return {tuple(row) for row in rows.all()}  # type: ignore[misc]
+
+
+async def _project(db: AsyncSession, key: str) -> Project:
+    project: Project = ProjectFactory.build(key=key, name=f"Retention {key}")
+    db.add(project)
+    await db.flush()
+    return project
+
+
+async def _built_session(
+    db: AsyncSession, user: User, session_id: str, age: int, project: Project | None = None
+) -> AiUsageEntry:
     """A client session dated *age* days ago, a main thread and one subagent, with its rows built."""
     entry = await _entry(db, user, _today() - timedelta(days=age), session_id)
+    entry.project_id = project.id if project is not None else None
     db.add_all([_activity(entry, "main-hash"), _activity(entry, "sub-1", kind="subagent")])
     await db.flush()
     await AgentWorkSessionService().rebuild(db, user.id, session_id)
     await db.commit()
     assert await _session_rows(db, user, session_id) == [None, "sub-1"]
+    return entry
 
 
-async def test_a_settled_session_keeps_its_rows_after_its_activity_is_purged(
+async def _purge_and_rebuild(db: AsyncSession, user: User, session_id: str) -> None:
+    with patch.object(get_settings(), "agent_activity_retention_days", RETENTION):
+        await purge_expired_activities(db, RETENTION)
+        await AgentWorkSessionService().rebuild(db, user.id, session_id)
+        await db.commit()
+
+
+async def test_after_the_purge_a_rebuild_keeps_the_session_from_its_entries(
     db_session: AsyncSession, agent: User
 ) -> None:
     await _built_session(db_session, agent, "awret-old", age=45)
-    with patch.object(get_settings(), "agent_activity_retention_days", RETENTION):
-        assert await purge_expired_activities(db_session, RETENTION) == 2
-        await AgentWorkSessionService().rebuild(db_session, agent.id, "awret-old")
-        await db_session.commit()
-    assert await _session_rows(db_session, agent, "awret-old") == [None, "sub-1"]
+    await _purge_and_rebuild(db_session, agent, "awret-old")
+    # The main row stays (the usage entry names it); the subagent row went with its activity.
+    assert await _session_rows(db_session, agent, "awret-old") == [None]
 
 
-async def test_without_retention_a_rebuild_follows_the_activity_that_is_left(
+async def test_an_old_session_without_rows_is_built(db_session: AsyncSession, agent: User) -> None:
+    # Imported or manual usage, or a reporter without activity: never any activity row.
+    await _entry(db_session, agent, _today() - timedelta(days=200), "awret-imported")
+    await db_session.commit()
+    await _purge_and_rebuild(db_session, agent, "awret-imported")
+    assert await _session_rows(db_session, agent, "awret-imported") == [None]
+
+
+async def test_an_old_entry_moved_to_another_project_moves_the_sessions_links(
     db_session: AsyncSession, agent: User
 ) -> None:
-    # The contrast: what the guard prevents. With activity kept forever nothing is settled.
-    await _built_session(db_session, agent, "awret-kept", age=45)
-    with patch.object(get_settings(), "agent_activity_retention_days", 0):
-        await db_session.execute(delete(AgentWorkActivity).where(AgentWorkActivity.external_session_id == "awret-kept"))
-        await AgentWorkSessionService().rebuild(db_session, agent.id, "awret-kept")
-        await db_session.commit()
-    assert "sub-1" not in await _session_rows(db_session, agent, "awret-kept")
+    secret, other = await _project(db_session, "AWRETS"), await _project(db_session, "AWRETO")
+    entry = await _built_session(db_session, agent, "awret-moved", age=45, project=secret)
+    await _purge_and_rebuild(db_session, agent, "awret-moved")
+
+    entry.project_id = other.id
+    await db_session.flush()
+    await AgentWorkSessionService().rebuild(db_session, agent.id, "awret-moved")
+    await db_session.commit()
+
+    links = await _links(db_session, agent, "awret-moved")
+    assert links == {(None, other.id, None)}
+    # The confidential project no longer sees the session at all.
+    assert not any(project_id == secret.id for _thread, project_id, _issue in links)
 
 
-async def test_a_recent_session_is_rebuilt_as_usual(db_session: AsyncSession, agent: User) -> None:
+async def test_an_old_entry_excluded_or_deleted_is_followed(db_session: AsyncSession, agent: User) -> None:
+    project = await _project(db_session, "AWRETX")
+    entry = await _built_session(db_session, agent, "awret-gone", age=45, project=project)
+    await _purge_and_rebuild(db_session, agent, "awret-gone")
+
+    # Excluding from reports changes no source of the session: it is rebuilt and stays.
+    entry.excluded_at = utcnow()
+    await db_session.flush()
+    await AgentWorkSessionService().rebuild(db_session, agent.id, "awret-gone")
+    await db_session.commit()
+    assert await _links(db_session, agent, "awret-gone") == {(None, project.id, None)}
+
+    await db_session.delete(entry)
+    await db_session.flush()
+    assert await AgentWorkSessionService().rebuild(db_session, agent.id, "awret-gone") is None
+    await db_session.commit()
+    assert await _session_rows(db_session, agent, "awret-gone") == []
+
+
+async def test_an_old_session_written_by_an_older_projection_is_brought_up_to_date(
+    db_session: AsyncSession, agent: User
+) -> None:
+    await _built_session(db_session, agent, "awret-stale", age=45)
+    await _purge_and_rebuild(db_session, agent, "awret-stale")
+    await db_session.execute(
+        update(AgentWorkSession)
+        .where(AgentWorkSession.user_id == agent.id, AgentWorkSession.external_session_id == "awret-stale")
+        .values(projection_version=0)
+    )
+    await db_session.commit()
+
+    await AgentWorkSessionService().rebuild(db_session, agent.id, "awret-stale")
+    await db_session.commit()
+    versions = await db_session.scalars(
+        select(AgentWorkSession.projection_version)
+        .where(AgentWorkSession.user_id == agent.id, AgentWorkSession.external_session_id == "awret-stale")
+        .execution_options(populate_existing=True)
+    )
+    assert list(versions) == [PROJECTION_VERSION]
+
+
+async def test_a_session_spanning_the_cutoff_keeps_what_is_still_kept(db_session: AsyncSession, agent: User) -> None:
+    old = await _entry(db_session, agent, _today() - timedelta(days=45), "awret-span")
+    new = await _entry(db_session, agent, _today() - timedelta(days=2), "awret-span")
+    db_session.add_all(
+        [
+            _activity(old, "main-hash"),
+            _activity(old, "sub-old", kind="subagent"),
+            _activity(new, "main-hash"),
+            _activity(new, "sub-new", kind="subagent"),
+        ]
+    )
+    await db_session.flush()
+    await AgentWorkSessionService().rebuild(db_session, agent.id, "awret-span")
+    await db_session.commit()
+    assert await _session_rows(db_session, agent, "awret-span") == [None, "sub-new", "sub-old"]
+
+    await _purge_and_rebuild(db_session, agent, "awret-span")
+
+    assert await _session_rows(db_session, agent, "awret-span") == [None, "sub-new"]
+    main = await db_session.scalar(
+        select(AgentWorkSession)
+        .where(AgentWorkSession.external_session_id == "awret-span", AgentWorkSession.thread.is_(None))
+        .execution_options(populate_existing=True)
+    )
+    # The main row still spans both days: the old entry is kept.
+    assert main is not None and main.started_at == old.started_at
+
+
+async def test_a_recent_session_is_not_touched_by_the_purge(db_session: AsyncSession, agent: User) -> None:
     await _built_session(db_session, agent, "awret-new", age=2)
     with patch.object(get_settings(), "agent_activity_retention_days", RETENTION):
         assert await purge_expired_activities(db_session, RETENTION) == 0

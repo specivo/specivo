@@ -36,14 +36,16 @@ async def delete_in_batches(
     batch_size: int,
     time_budget: float,
     max_batches: int,
+    started: float | None = None,
 ) -> BatchedDelete:
     """Run *statement* (deleting at most *batch_size* rows) and commit, until done or out of budget.
 
     Stops after a short batch (done), or before the next batch once
-    *time_budget* seconds have passed, *max_batches* batches ran, or the task
-    is past its soft time limit.
+    *time_budget* seconds have passed since *started* (a ``time.monotonic()``
+    reading, such as when the caller took its lock; default now), *max_batches*
+    batches ran, or the task is past its soft time limit.
     """
-    deadline = time.monotonic() + time_budget
+    deadline = (time.monotonic() if started is None else started) + time_budget
     deleted = batches = 0
     while True:
         result = await session.execute(statement)

@@ -94,8 +94,6 @@ class EntrySource:
     created_at: datetime
     parent_session_id: str | None
     tool_slug: str
-    #: The entry's UTC day; only the retention check of a rebuild reads it.
-    usage_date: date | None = None
 
     @property
     def first(self) -> datetime:

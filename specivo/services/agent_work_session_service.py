@@ -72,7 +72,6 @@ from specivo.models.agent_work_session import (
 )
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
-from specivo.services.agent_activity_retention import is_settled
 from specivo.services.agent_session_steps import read_step_rows, step_windows
 from specivo.services.agent_step_attribution import (
     BASIS_CONNECTION,
@@ -727,10 +726,10 @@ class AgentWorkSessionService:
         with a transaction advisory lock. Returns the main row, or ``None``
         when the client session has none.
 
-        A *settled* client session (every usage entry before the activity
-        retention cutoff, and no activity row left) is not rebuilt: its rows
-        stay as last built, since its activity was purged
-        (``agent_activity_retention``). Returns ``None`` for it.
+        Activity rows past retention are purged (``agent_activity_retention``):
+        a rebuild after that builds the session from what is left, so the
+        subagent rows and activity links of purged days go and their work
+        counts on the main row's usage links.
 
         Specivo steps: the newest ``STEP_READ_LIMIT`` audit rows of the
         session's windows are assigned to its threads
@@ -809,9 +808,6 @@ class _ClientSessionRebuild:
         declaring = await self._windows()
         entries = await self._entries()
         activities = await self._activities()
-        if not activities and is_settled([e.usage_date for e in entries]):
-            # Its activity is past retention: keep its rows as built.
-            return None
         candidates, evidence, tree = await self._candidates(
             entries, activities, parent_ref(self.external, entries, declaring), main_tool(entries)
         )
@@ -835,7 +831,15 @@ class _ClientSessionRebuild:
 
         plan = plan_client_session(self.external, entries, activities, windows, marks)
         if plan is None:
-            await self._drop_session(main, session_rows, origin_rows, connections)
+            lost = [
+                c.agent_session_id
+                for c in connections
+                if main is not None and c.work_session_id == main.id and c.match == MATCH_MARKS
+            ]
+            if session_rows or origin_rows:
+                await self._drop(main, session_rows, origin_rows)
+            await self._restore_windows(lost)
+            await self._finish()
             return None
 
         if windows:
@@ -927,7 +931,6 @@ class _ClientSessionRebuild:
                 AiUsageEntry.created_at,
                 AiUsageEntry.parent_session_id,
                 AiUsageEntry.tool_slug,
-                AiUsageEntry.usage_date,
             ).where(AiUsageEntry.user_id == self.user_id, AiUsageEntry.external_session_id == self.external)
         )
         return [EntrySource(*row) for row in result.all()]
@@ -1685,24 +1688,6 @@ class _ClientSessionRebuild:
             if window is not None and window.user_id == self.user_id:
                 await service._rebuild_unmatched(self.db, window)
         self.changed = True
-
-    async def _drop_session(
-        self,
-        main: AgentWorkSession | None,
-        session_rows: list[AgentWorkSession],
-        origin_rows: list[AgentWorkSession],
-        connections: list[AgentWorkSessionConnection],
-    ) -> None:
-        """Nothing names the client session any more: drop its rows and give matched windows their own back."""
-        lost = [
-            c.agent_session_id
-            for c in connections
-            if main is not None and c.work_session_id == main.id and c.match == MATCH_MARKS
-        ]
-        if session_rows or origin_rows:
-            await self._drop(main, session_rows, origin_rows)
-        await self._restore_windows(lost)
-        await self._finish()
 
     async def _drop(
         self,

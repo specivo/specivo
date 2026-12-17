@@ -29,9 +29,10 @@ Dropped (the schema guard lists each unindexed foreign key with its reason):
   ``_reported_cost_currency`` (currencies are never deleted; reads filter by
   user, project or day first and only then by currency);
   ``_excluded_by_id`` (users; no read); ``_tool_slug`` (tools are never
-  deleted; the list filter on a tool always comes with a person, project or
-  day); ``_billing_account_id`` (accounts are never deleted; the re-billing
-  of an account reads ``account = x OR <route or owner rule>`` in id order,
+  deleted; the report filters on a tool come with a person or project; an
+  instance-wide "this tool over these days" read now scans the table);
+  ``_billing_account_id`` (accounts are never deleted; the re-billing of an
+  account reads ``account = x OR <route or owner rule>`` in id order,
   which no single index serves); ``_priced_at`` (only the "recompute every
   model in a range" admin action read it, in id-ordered batches; the per
   model count and recompute use ``_model_priced_at``); ``_project_date``
@@ -50,11 +51,8 @@ Dropped (the schema guard lists each unindexed foreign key with its reason):
 - ``journals``: ``_on_behalf_of_id``, ``_edited_by_id``, ``_resolved_by_id``
   (users; no read); ``idx_journals_created_at_brin`` (every read by time uses
   ``ix_journals_created_at_id`` or ``idx_journals_project_created``).
-- ``issues``: ``_on_behalf_of_id`` (users; read only together with the
-  author); ``_tracker_id``, ``_priority_id`` (never deleted; a handful of
-  values, too unselective for an index to help a read);
-  ``_recurring_pattern_id`` (``uq_issue_occurrence`` leads with the same
-  column; ``recurring_pattern_id = x`` implies its ``IS NOT NULL``
+- ``issues``: ``_recurring_pattern_id`` (``uq_issue_occurrence`` leads with
+  the same column; ``recurring_pattern_id = x`` implies its ``IS NOT NULL``
   predicate).
 - ``tags``: ``ix_tags_project_id`` (``uq_tags_project_name_lower`` leads with
   ``project_id``).
@@ -68,8 +66,12 @@ Kept on ``ai_usage_entries``: ``uq_..._user_key`` (reporter upsert),
 ``_reporter_date``, ``_issue_id`` (issues are deleted), ``_reporter_api_key_id``
 (keys are deleted), ``_price_id`` (a price row's use is counted before it may
 be deleted or ended), ``_model_priced_at``. On ``journals``: ``_user_id`` (the
-dashboard's activity of one person). On ``issues``: ``_author_id`` (the "own"
-visibility and the same dashboard filter).
+dashboard's activity of one person). On ``issues``: ``_author_id`` and the
+partial ``_on_behalf_of_id`` (the "own" visibility reads ``author OR
+assignee OR on behalf of``: a bitmap OR needs every branch indexed, or an
+own-issues member's list scans the project), ``_tracker_id`` and
+``_priority_id`` (cross-project REST and MCP lists filter by them alone:
+every urgent issue, every epic).
 
 Added:
 
@@ -153,9 +155,6 @@ _DROPPED: tuple[tuple[str, str, str], ...] = (
         for column in ("on_behalf_of_id", "edited_by_id", "resolved_by_id")
     ),
     ("idx_journals_created_at_brin", "journals", "USING brin (created_at)"),
-    ("ix_issues_on_behalf_of_id", "issues", "(on_behalf_of_id) WHERE on_behalf_of_id IS NOT NULL"),
-    ("ix_issues_tracker_id", "issues", "(tracker_id)"),
-    ("ix_issues_priority_id", "issues", "(priority_id)"),
     ("ix_issues_recurring_pattern_id", "issues", "(recurring_pattern_id)"),
     ("ix_tags_project_id", "tags", "(project_id)"),
 )

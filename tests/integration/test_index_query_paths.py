@@ -341,7 +341,8 @@ async def test_issues_of_a_recurring_pattern_use_the_occurrence_key(db_session, 
 
 async def test_a_projects_usage_by_day_uses_the_unattended_index(db_session) -> None:
     # ix_ai_usage_entries_project_date went: (project, unattended, day) serves a day range
-    # without "unattended" through a skip scan over its two values (PostgreSQL 18+).
+    # without "unattended" through a skip scan over its two values (PostgreSQL 18+), which
+    # EXPLAIN ANALYZE shows as more than one search of the index.
     user = UserFactory.build(login="iqp_usage", status="active")
     projects = [ProjectFactory.build(key=f"IQPU{n}", name=f"IQP usage {n}") for n in range(20)]
     db_session.add_all([user, *projects])
@@ -361,6 +362,37 @@ async def test_a_projects_usage_by_day_uses_the_unattended_index(db_session) -> 
         " AND usage_date BETWEEN current_date - 10 AND current_date"
     )
     assert "ix_ai_usage_entries_project_unattended_date" in await _indexes_used(db_session, sql, "ai_usage_entries")
+    result = await db_session.execute(text(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}"))
+    scans = [
+        node
+        for node in _nodes(result.scalar_one()[0]["Plan"])
+        if node.get("Index Name") == "ix_ai_usage_entries_project_unattended_date"
+    ]
+    assert scans and all(node["Index Searches"] > 1 for node in scans), scans
+
+
+async def test_the_own_issues_of_a_member_are_read_through_a_bitmap_or(db_session, issue_world) -> None:
+    # The "own" visibility reads author OR assignee OR on behalf of: every branch needs an
+    # index (ix_issues_on_behalf_of_id is the partial one), or the list scans the table.
+    member = UserFactory.build(login="iqp_member", status="active")
+    db_session.add(member)
+    await db_session.flush()
+    await db_session.execute(
+        text(
+            "UPDATE issues SET author_id = CASE WHEN sequence_number = 1 THEN :m ELSE author_id END,"
+            " assigned_to_id = CASE WHEN sequence_number = 2 THEN :m END,"
+            " on_behalf_of_id = CASE WHEN sequence_number = 3 THEN :m END"
+            " WHERE project_key LIKE 'IQPX%' AND sequence_number <= 3"
+        ),
+        {"m": member.id},
+    )
+    await _analyze(db_session, "issues")
+    sql = (
+        f"SELECT id FROM issues WHERE assigned_to_id = {member.id} OR on_behalf_of_id = {member.id}"
+        f" OR author_id = {member.id}"
+    )
+    used = await _indexes_used(db_session, sql, "issues")
+    assert {"ix_issues_on_behalf_of_id", "ix_issues_author_id", "ix_issues_assigned_to_id"} <= used, used
 
 
 async def test_deleting_an_api_key_clears_its_journals_through_the_partial_index(db_session, issue_world) -> None:

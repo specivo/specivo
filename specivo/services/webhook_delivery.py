@@ -313,13 +313,16 @@ async def purge_old_deliveries(
     batch_size: int = WEBHOOK_PURGE_BATCH,
     max_batches: int = WEBHOOK_PURGE_MAX_BATCHES,
     time_budget: float = WEBHOOK_PURGE_TIME_BUDGET_SECONDS,
+    started: float | None = None,
 ) -> int:
     """Delete settled deliveries past the retention period; returns how many.
 
     Pending rows are never touched, however old. Rows go *batch_size* at a
     time, each batch committed on its own so one run never holds many row
     locks for long, until none is left, *time_budget* seconds are spent or
-    *max_batches* batches ran (``batched_delete``): a run keeps up with the
+    *max_batches* batches ran (``batched_delete``; the budget counts from
+    *started*, the ``time.monotonic()`` when the caller took its lock, else
+    from now): a run keeps up with the
     write rate, and a larger backlog is worked off over the next runs. The
     status values are inlined so the planner can use the partial index
     ``ix_webhook_deliveries_settled_created_at``.
@@ -331,6 +334,7 @@ async def purge_old_deliveries(
         batch_size=batch_size,
         time_budget=time_budget,
         max_batches=max_batches,
+        started=started,
     )
     if run.stopped_early:
         logger.info("Webhook delivery purge: stopped after %d batches; the next run goes on", run.batches)

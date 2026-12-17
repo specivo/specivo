@@ -16,6 +16,7 @@ Tasks:
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 
 from celery.signals import worker_ready
@@ -96,6 +97,8 @@ async def _cleanup_async() -> None:
         if not acquired:
             logger.debug("Token cleanup skipped — another worker holds the lock")
             return
+        # The webhook purge's time budget counts from here, so the whole run stays inside the lock.
+        locked_at = time.monotonic()
         now = utcnow()
         async with task_session() as session:
             # Delete expired password reset tokens
@@ -155,7 +158,7 @@ async def _cleanup_async() -> None:
         from specivo.services.webhook_delivery import purge_old_deliveries as purge_old_webhook_deliveries
 
         async with task_session() as session:
-            webhook_count = await purge_old_webhook_deliveries(session)
+            webhook_count = await purge_old_webhook_deliveries(session, started=locked_at)
 
         if webhook_count:
             logger.info("Webhook delivery cleanup: deleted %d old deliveries", webhook_count)

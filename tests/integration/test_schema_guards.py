@@ -35,7 +35,6 @@ _REDUNDANT_ALLOWED: dict[str, str] = {}
 _PATTERN = "a few recurring patterns per project; the parent is never deleted"
 #: Users are deactivated, never deleted (several of their foreign keys are RESTRICT).
 _USER = "users are never deleted; no read starts from this column"
-_LOOKUP = "a lookup row (tracker, status, priority) that is never deleted; too unselective to help a read"
 #: Foreign keys that need no index of their own: "schema.table.(columns)" -> why.
 _BARE_FK_ALLOWED: dict[str, str] = {
     "public.trackers.(default_status_id)": "a lookup table of a few rows",
@@ -54,7 +53,10 @@ _BARE_FK_ALLOWED: dict[str, str] = {
     "public.ai_usage_entries.(api_equivalent_currency)": "currencies are never deleted; reads filter by currency last",
     "public.ai_usage_entries.(reported_cost_currency)": "currencies are never deleted; no read by it",
     "public.ai_usage_entries.(excluded_by_id)": _USER,
-    "public.ai_usage_entries.(tool_slug)": "AI tools are never deleted; the tool filter comes with a person or project",
+    "public.ai_usage_entries.(tool_slug)": (
+        "AI tools are never deleted; the report filters on a tool come with a person or project"
+        " (an instance-wide tool and day range read scans the table)"
+    ),
     "public.ai_usage_entries.(billing_account_id)": "billing accounts are never deleted; re-billing reads in id order",
     "public.agent_work_activities.(reporter_user_id)": _USER,
     "public.agent_work_activities.(tool_slug)": "AI tools are never deleted; no read by it",
@@ -65,9 +67,6 @@ _BARE_FK_ALLOWED: dict[str, str] = {
     "public.journals.(edited_by_id)": _USER,
     "public.journals.(resolved_by_id)": _USER,
     "public.journals.(on_behalf_of_id)": _USER,
-    "public.issues.(on_behalf_of_id)": _USER + " (read only together with the author)",
-    "public.issues.(tracker_id)": _LOOKUP,
-    "public.issues.(priority_id)": _LOOKUP,
 }
 
 
