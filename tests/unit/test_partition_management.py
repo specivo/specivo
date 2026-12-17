@@ -45,11 +45,18 @@ def test_daily_task_creates_and_prunes_with_the_retention_setting(monkeypatch: p
         calls.append(("ensure", months_ahead))
         return []
 
-    async def prune(session: Any, months: int, **_: Any) -> list[str]:
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    engine = create_async_engine("postgresql+asyncpg://nobody@localhost/none")  # never connects
+
+    async def prune(bind: Any, months: int, **_: Any) -> list[str]:
+        assert bind is engine
         calls.append(("prune", months))
         return []
 
     class _Session:
+        bind = engine
+
         async def commit(self) -> None:
             calls.append(("commit", None))
 
@@ -69,7 +76,8 @@ def test_daily_task_creates_and_prunes_with_the_retention_setting(monkeypatch: p
 
     cleanup.run_async(cleanup._ensure_audit_partitions_async())
 
-    assert calls == [("ensure", 3), ("prune", 7), ("commit", None)]
+    # Retention runs after the commit, in autocommit on the session's engine.
+    assert calls == [("ensure", 3), ("commit", None), ("prune", 7)]
 
 
 def test_partitions_are_checked_when_a_worker_starts(monkeypatch: pytest.MonkeyPatch) -> None:

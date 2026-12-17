@@ -343,6 +343,41 @@ them did.
 On an existing instance, after the upgrade: `docker compose up -d db` (recreates the database with the
 new shared memory; a short pause of every service).
 
+### The audit log gets three indexes in migration `0148`, and a 7-day default range
+
+Migration `0148` adds three indexes to the security audit log:
+
+- by time (`ix_security_audit_created_at_id`, newest first), so the audit log page and
+  `GET /api/v1/admin/audit-logs/` read one page instead of sorting every row of the range;
+- by the login an admin action names (`ix_security_audit_target_login`) and by the login a failed
+  sign-in named (`ix_security_audit_login_hint`), so filtering by a login no account has any more
+  no longer reads the whole log.
+
+Each index is built partition by partition with `CREATE INDEX CONCURRENTLY`, so audit writes, and
+the requests that make them, go on during the build. The build waits for transactions that are
+already running when it starts. On a test instance with 3 million audit rows the indexes took about
+2 seconds; plan for a few seconds per million rows on slow disks or with a small
+`maintenance_work_mem`. If the upgrade is interrupted, start it again: it drops a half-built index
+and builds the rest. You don't need to run anything: the migration runs when the `api` container
+starts.
+
+Also in this release:
+
+- The audit log page reads the **last 7 days** when no From date is given (it was 30 days); the page
+  fills in the From date.
+- The API (`GET /api/v1/admin/audit-logs/`) reads the last 7 days when no `after` is given; it read
+  everything before. Queries with `user_id`, `login` or `ip_address` still read the whole history,
+  and `all_time=true` does so for any query. The response returns the range it read in `after`
+  (`null` when unbounded) and `before`. Scripts that read the whole log must pass `all_time=true`
+  or an early `after`.
+- Counts stop at 1,000. Past that the page shows `1000+`, and the API returns
+  `total_is_lower_bound: true` with a `total_count` that is a lower bound (one row past what was
+  counted, so `offset < total_count` loops keep paging). Page with the new `has_more` field.
+- The daily retention job detaches old months on its own connection, each statement in its own
+  transaction, and waits at most one second for its lock (it waited up to five seconds and held the
+  lock until the whole job finished). It also drops months a stopped run left detached, and logs a
+  month it cannot drop as an error. See [Retention](audit-log.md#retention).
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again

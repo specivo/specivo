@@ -29,6 +29,23 @@ class SecurityAuditLog(Base):
         # throttle sweep, the admin list filtered by date): PostgreSQL before 18
         # cannot skip-scan the event type composite for them.
         Index("idx_security_audit_created_at_brin", "created_at", postgresql_using="brin"),
+        # The admin list's order (newest first, id breaking ties): a page is read
+        # from the index and the read stops after it, instead of sorting the range.
+        Index("ix_security_audit_created_at_id", text("created_at DESC"), text("id DESC")),
+        # The rows that name a login as an admin action's target (a former login's
+        # events); partial, as most rows carry no target login. Same expression as
+        # ``_target_login_clause``, which writes the key into the SQL so generic plans match too.
+        Index(
+            "ix_security_audit_target_login",
+            text("lower(details ->> 'target_login')"),
+            postgresql_where=text("(details ->> 'target_login') IS NOT NULL"),
+        ),
+        # The failed sign-ins that named a login (the other half of that lookup).
+        Index(
+            "ix_security_audit_login_hint",
+            text("lower(details ->> 'login_hint')"),
+            postgresql_where=text("event_type = 'login_failure'"),
+        ),
         Index("ix_security_audit_project_id", "project_id"),
         Index("ix_security_audit_resource", "resource_type", "resource_id"),
         # Composite indexes for admin listing: WHERE event_type = X ORDER BY created_at DESC

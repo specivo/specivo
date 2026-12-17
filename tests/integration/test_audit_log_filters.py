@@ -180,7 +180,7 @@ async def test_bad_bounds_are_reported(admin_client: AsyncClient) -> None:
     assert "The to time is not a valid time." in with_zone
     bad_day = await _page(admin_client, date_from="2026-13-01")
     assert "The from date is not a valid date." in bad_day
-    # A From time never applies silently to the default 30-day start.
+    # A From time never applies silently to the default start.
     time_only = await _page(admin_client, time_from="10:00:00")
     assert "Enter a from date for the from time." in time_only
     no_to_date = await _page(admin_client, time_to="10:00")
@@ -310,7 +310,7 @@ async def test_filters_render_chips_that_clear_one_value(admin_client: AsyncClie
     assert 'data-filter-chip="login"' in html and "Chip Person" in html
     assert 'data-filter-chip="project"' in html and "Chip project (AFLCHIP)" in html
     assert 'data-filter-chip="event_type"' in html
-    # Clearing the user keeps the project and event type (and the 30-day default bound).
+    # Clearing the user keeps the project and event type (and the default start).
     assert 'href="/admin/audit-log/?event_type=attachment_uploaded&amp;project=aflchip&amp;date_from=' in html
     assert 'href="/admin/audit-log/?event_type=attachment_uploaded&amp;login=aflt_chip_user&amp;date_from=' in html
     assert "No user has this login" not in html

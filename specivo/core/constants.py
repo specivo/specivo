@@ -32,6 +32,12 @@ MAX_SEARCH_OFFSET = 1000
 # reports more as "1000+": counting every match of a common word costs as much
 # as the search itself, and nobody pages that far.
 SEARCH_COUNT_CAP = 1000
+# The audit log (admin page and API) counts the rows of a listing up to this
+# many, as keyword search does, and reports more as "1000+": an exact count
+# over a large audit table costs seconds.
+AUDIT_LOG_COUNT_CAP = SEARCH_COUNT_CAP
+# Days the audit log shows when the reader gives no start of the range.
+AUDIT_LOG_DEFAULT_DAYS = 7
 #: Longest a keyword-search statement may run before it is cancelled (a 503 for the caller).
 SEARCH_STATEMENT_TIMEOUT_MS = 15_000
 # Results the MCP search tool returns at most.

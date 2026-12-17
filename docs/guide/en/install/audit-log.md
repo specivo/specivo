@@ -99,8 +99,13 @@ value shows as a chip with a clear button). Event type suggests only the chosen 
 User searches login and display name across all accounts, and Project searches key and name across
 all projects, archived ones included. **From** and **To** take a date and an optional time with
 seconds, in your timezone: a date alone runs from 00:00:00 (From) to the end of the day (To), and a
-time is exact, with To including that whole second. Without a From date the page shows the last 30
-days; clear the field for no lower bound.
+time is exact, with To including that whole second. Without a From date the page shows the last 7
+days: the From field is filled in with that date, and a line under the filters says so. Pick an
+earlier date to look further back, or clear the field for no lower bound.
+
+The count under the list stops at 1,000: a filter that matches more shows `1000+`, and you can
+still page on (each page past that counts to its own end). Counting every row of a large log took
+seconds; narrow the dates or add a filter for an exact number.
 
 The address keeps readable values (`login=alex`, `project=ACME`, `event_type=login_failure`,
 `date_from=2026-11-27&time_from=14:05:09`, or `date_from=2026-11-27T14:05:09`), so a link can be
@@ -128,6 +133,16 @@ The same data is at `GET /api/v1/admin/audit-logs/`, with the filters `event_typ
 `offset` and `limit`. Each item carries `user_login` and `project_key`. An unknown event type or
 login answers `422`.
 
+Without `after` the API reads the 7 days before `before` (or before now), like the page. It reads
+the whole history instead when you ask about a person or an address (`user_id`, `login` or
+`ip_address`), since an investigation needs every event, or when you pass `all_time=true`. The
+response names the range it read in `after` (`null` when there is no lower bound) and `before`.
+
+`total_count` is exact up to 1,000 rows. Past that it is a lower bound and `total_is_lower_bound`
+is `true`: the count stops one row past 1,000, or one row past the end of the page you asked for
+when that lies further. A loop on `offset < total_count` still reaches every page, but the
+clearer test is `has_more`, which is `true` while rows follow the page.
+
 Only instance administrators can read the log. An administrator's API key works for the API; a key
 limited to some projects does not.
 
@@ -145,8 +160,14 @@ The setting is deliberately not in the admin pages: how long security evidence i
 be changeable from an administrator's session or API key.
 
 The log is stored in monthly partitions of the `security_audit_logs` table, so dropping a month is
-quick. If the job cannot get a lock on the table within five seconds it gives up and tries again
-the next day. The log is part of the database, so the [backup](backup-restore.md) includes it.
+quick. The table also has a default partition, which catches rows of a month that has no partition
+yet; because of it PostgreSQL cannot detach a month without a short exclusive lock on the table.
+New audit rows (nearly every request writes one) wait while the job waits for that lock, so the
+job waits at most one second, holds the lock for that one statement only, and otherwise gives up
+and tries again the next day. A long read of the whole log (an unfiltered audit query with no
+dates) is what makes it wait. A month that stays busy is logged as an error by the worker. A
+month left detached but not dropped (a run that stopped half-way) is dropped by the next run. The
+log is part of the database, so the [backup](backup-restore.md) includes it.
 
 ## What the details hold
 

@@ -521,7 +521,7 @@ async def test_audit_log_filters_by_category_login_project_and_dates(
 
     sso = await page(category="sso")
     assert "m-sso" in sso and "m-scim" not in sso and "m-attach" not in sso
-    # Older than the default 30 days: hidden until the range asks for it.
+    # Older than the default range (7 days): hidden until the range asks for it.
     assert "m-old" not in sso
     older = await page(category="sso", date_from=(now - timedelta(days=60)).date().isoformat())
     assert "m-old" in older
