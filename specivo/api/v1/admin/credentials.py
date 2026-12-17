@@ -17,6 +17,8 @@ from specivo.schemas.credential import (
     CredentialIssueResponse,
     ExternalSystemCreate,
     ExternalSystemOut,
+    ExternalSystemReactivated,
+    ExternalSystemReactivationPreview,
     IssuedCredentialOut,
 )
 from specivo.services.credential_broker_service import CredentialBrokerService
@@ -37,11 +39,14 @@ _service = CredentialBrokerService()
 )
 async def register_system(
     data: ExternalSystemCreate,
+    request: Request,
     current_user: User = Depends(require_admin_api),
     db: AsyncSession = DB_SESSION,
 ) -> ExternalSystemOut:
     """Register a new external system (admin only)."""
-    system = await _service.register_system(db, system_type=data.system_type, name=data.name, config=data.config)
+    system = await _service.register_system(
+        db, system_type=data.system_type, name=data.name, config=data.config, actor=current_user, request=request
+    )
     return ExternalSystemOut.model_validate(system)
 
 
@@ -79,21 +84,37 @@ async def deactivate_system(
 
 @router.post(
     "/admin/external-systems/{system_id}/reactivate/",
-    response_model=ExternalSystemOut,
+    response_model=ExternalSystemReactivated,
 )
 async def reactivate_system(
     system_id: int,
     request: Request,
     current_user: User = Depends(require_admin_session_api),
     db: AsyncSession = DB_SESSION,
-) -> ExternalSystemOut:
+) -> ExternalSystemReactivated:
     """Switch an external system on again (admin signed in with a session).
 
     Its credentials that have neither expired nor been revoked validate again,
     so this re-enables credentials: an API key cannot do it.
     """
-    system = await _service.reactivate_system(db, system_id=system_id, actor=current_user, request=request)
-    return ExternalSystemOut.model_validate(system)
+    system, restored = await _service.reactivate_system(db, system_id=system_id, actor=current_user, request=request)
+    return ExternalSystemReactivated(
+        **ExternalSystemOut.model_validate(system).model_dump(), restored_credentials=restored
+    )
+
+
+@router.get(
+    "/admin/external-systems/{system_id}/reactivation-preview/",
+    response_model=ExternalSystemReactivationPreview,
+)
+async def preview_reactivation(
+    system_id: int,
+    current_user: User = Depends(require_admin_api),
+    db: AsyncSession = DB_SESSION,
+) -> ExternalSystemReactivationPreview:
+    """Preview how many credentials would validate again if the system were reactivated."""
+    count = await _service.preview_reactivation(db, system_id)
+    return ExternalSystemReactivationPreview(restorable_credentials=count)
 
 
 @router.delete(
@@ -102,11 +123,12 @@ async def reactivate_system(
 )
 async def delete_system(
     system_id: int,
+    request: Request,
     current_user: User = Depends(require_admin_api),
     db: AsyncSession = DB_SESSION,
 ) -> None:
     """Delete an external system (admin only)."""
-    await _service.delete_system(db, system_id=system_id)
+    await _service.delete_system(db, system_id=system_id, actor=current_user, request=request)
 
 
 # ---------------------------------------------------------------------------
@@ -165,7 +187,7 @@ async def list_active_credentials(
     current_user: User = Depends(require_admin_api),
     db: AsyncSession = DB_SESSION,
 ) -> list[IssuedCredentialOut]:
-    """List active (non-expired, non-revoked) credentials (admin only)."""
+    """List unexpired, unrevoked credentials of active systems (admin only)."""
     creds = await _service.list_active_credentials(db, system_id=system_id)
     return [IssuedCredentialOut.model_validate(c) for c in creds]
 
