@@ -185,6 +185,11 @@ PostgreSQL 18 新增的 B-tree 索引跳跃扫描，因此迁移 `0156` 删除�
 
 见[搜索查询在哪里嵌入](configuration.md#query-embedding)。
 
+### 凭据代理的历史记录（迁移 `0160`） {#credential-broker-history-migration-0160}
+
+迁移 `0160` 会把凭据审计日志（`credential_audit_logs`）的每一行重写一次，以保留每行的外部系统名称和智能体登录名，
+因此耗时随该表的大小增长。降级时会删除升级后被删除的外部系统和智能体的审计行。
+
 ## 升级到 0.18.0 {#upgrading-to-0180}
 
 ### 关联历史重新按各自一侧显示 {#relation-history-shows-each-side-again}

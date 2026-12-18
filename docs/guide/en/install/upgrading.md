@@ -696,6 +696,12 @@ runs, and `SEARCH_QUERY_EMBEDDER=worker` is the default. After the upgrade:
 
 See [Where search queries are embedded](configuration.md#query-embedding).
 
+### Credential broker history (migration `0160`)
+
+Migration `0160` rewrites every row of the credential audit log once (`credential_audit_logs`, to keep each
+row's system name and agent login), so its time grows with that table. Its downgrade deletes the audit rows of
+external systems and agents deleted after the upgrade.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again
