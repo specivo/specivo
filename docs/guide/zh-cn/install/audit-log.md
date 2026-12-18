@@ -18,14 +18,14 @@ Specivo 会保存一份安全审计日志，记录登录、访问权限变更、
 | 访问 | 被拒绝的权限检查（`access_denied`）、通过 API 查看资源、搜索、项目成员和群组变更、角色的创建、修改或删除（参见[角色和权限](roles.md#audit-log)）、匿名访问设置。 |
 | 智能体 | 只有智能体才会通过 MCP 做的事：读取和列出工作项、维基页面、项目、成员和版本，以及创建或修改工作项、评论、维基页面、版本、关联、重复模式、工时记录和 AI 订阅。 |
 | 工作项和维基 | 附件、维基页面的删除与恢复、冲刺的开始与完成、标签、被丢弃的计时器。由智能体写入的行会标记 **MCP**。 |
-| 管理 | 项目标识重命名、仓库集成迁移到另一个提供方、元数据模式变更、账户停用、货币的启用或停用、报告货币变更、汇率的添加、编辑、删除或导入、汇率设置以及汇率获取的开启或关闭、AI 模型价格的添加、修改或删除、内置价格的加载、管理员对他人 AI 订阅的添加、修改或删除，以及 AI 订阅自助服务的开启或关闭。管理员对用户的操作（创建、锁定、重置密码、API 密钥）归在“访问”类别下，事件类型为 `member_change`。 |
+| 管理 | 项目标识重命名、仓库集成迁移到另一个提供方、元数据模式变更、账户停用、货币的启用或停用、报告货币变更、汇率的添加、编辑、删除或导入、汇率设置以及汇率获取的开启或关闭、AI 模型价格的添加、修改或删除、内置价格的加载、管理员对他人 AI 订阅的添加、修改或删除、AI 订阅自助服务的开启或关闭、嵌入模型的停用，以及后台向量嵌入回填的启动。管理员对用户的操作（创建、锁定、重置密码、API 密钥）归在“访问”类别下，事件类型为 `member_change`。 |
 | 单点登录 | 单点登录的登录及其失败、账户的创建、关联或取消关联、角色同步、提供方配置。 |
 | 预配 | SCIM 用户和群组变更、被拒绝的 SCIM 请求、SCIM 令牌变更。 |
 | 会话 | 被撤销的会话、单点登录登出（包括后端通道登出）、身份提供方拒绝续期的会话。 |
 | AI 使用 | 以他人名义记录的 AI 使用、被所有者以外的人修改的条目、从报告中排除或重新纳入的条目、被删除的条目、价格变更后重新计算的成本，以及智能体通过 MCP 记录或修改的 AI 使用。 |
 | API 请求 | API 密钥或 bearer 令牌通过 REST API 所做的操作：每一次写入（`api_request`）及其读取的汇总（`api_key_used`）。参见 [REST API 请求](#rest-api-requests)。 |
 
-每一次 MCP 工具调用都会被记录，其详情中带有 `source: mcp`，并包含该次调用的客户端地址、请求 id 和 user agent。
+每一次 MCP 工具调用都会被记录，其详情中带有 `source: mcp`，并包含该次调用的客户端地址、请求 id 和 user agent。一次调用的行在调用应答之后不久写入（大约十分之一秒或更久），而不是在应答之前。在高负载下或数据库无法访问时，部分行可能被丢弃；这时 `api` 会记录一条警告，写明被丢弃的事件类型和数量，但绝不包含这些行的内容。
 
 ### REST API 请求 {#rest-api-requests}
 
@@ -57,7 +57,9 @@ Specivo 会保存一份安全审计日志，记录登录、访问权限变更、
 
 ![审计日志的筛选栏，包含类别、事件类型、用户、项目、起始、截止和 IP 地址](../../assets/img/audit-log.webp)
 
-可以按**类别**、**事件类型**、**用户**、**项目**、**起始**、**截止**和 **IP 地址**筛选。事件类型、用户和项目是搜索字段：输入几个字母，然后选择一条建议（选中的值显示为一个带清除按钮的标签）。事件类型只提示所选类别下的类型，用户会在所有账户中搜索登录名和显示名称，项目会在所有项目（包括已归档的项目）中搜索标识和名称。**起始**和**截止**接受一个日期和一个可选的、带秒的时间，均按你的时区计算：只填日期时，范围从 00:00:00（起始）到当天结束（截止）；填了时间则精确到该时间，截止包含那一整秒。未填起始日期时，页面显示最近 30 天；清空该字段则不设下限。
+可以按**类别**、**事件类型**、**用户**、**项目**、**起始**、**截止**和 **IP 地址**筛选。事件类型、用户和项目是搜索字段：输入几个字母，然后选择一条建议（选中的值显示为一个带清除按钮的标签）。事件类型只提示所选类别下的类型，用户会在所有账户中搜索登录名和显示名称，项目会在所有项目（包括已归档的项目）中搜索标识和名称。**起始**和**截止**接受一个日期和一个可选的、带秒的时间，均按你的时区计算：只填日期时，范围从 00:00:00（起始）到当天结束（截止）；填了时间则精确到该时间，截止包含那一整秒。未填起始日期时，页面显示最近 7 天：**起始**字段会自动填入对应的日期，筛选栏下方也有一行提示说明这一点。要查看更早的记录，选择更早的日期；清空该字段则不设下限。
+
+列表下方的计数最多数到 1,000：匹配更多行的筛选显示为 `1000+`，你仍然可以继续翻页（超过这个数之后，每一页都计数到该页末尾）。统计大型日志的全部行需要数秒；要得到准确的数字，请缩小日期范围或增加筛选条件。
 
 地址中保留可读的值（`login=alex`、`project=ACME`、`event_type=login_failure`、`date_from=2026-11-27&time_from=14:05:09`，或 `date_from=2026-11-27T14:05:09`），因此链接可以分享。已不属于任何账户的登录名仍然有效：页面会显示提到它的事件（管理员对该账户的操作、提到它的失败登录），以及曾经使用该登录名的账户所做的操作。已删除或已重命名的项目的标识也是如此：页面会显示曾经使用该标识的项目的事件。如果日志中没有任何内容提到某个登录名或标识，会在对应字段下方给出提示。
 
@@ -68,6 +70,10 @@ Specivo 会保存一份安全审计日志，记录登录、访问权限变更、
 同一页面上的**动态**链接会打开仪表盘的**近期动态**信息流，并且只显示该账户的内容：它的工作项变更、评论、维基编辑、工时记录和关联的提交中你有权查看的部分（对服务账户则是**智能体**信息流）。两者合起来就能回答“这个密钥做了什么”：审计日志显示每一次调用，动态信息流显示它所做的变更。
 
 同样的数据可通过 `GET /api/v1/admin/audit-logs/` 获取，支持的筛选参数有 `event_type`、`event_types`（需要多个时重复该参数）、`user_id`、`login`、`project_id`、`ip_address`、`after`、`before`、`offset` 和 `limit`。每个条目都带有 `user_login` 和 `project_key`。未知的事件类型或登录名会返回 `422`。
+
+不带 `after` 时，API 读取 `before`（或当前时间）之前的 7 天，与页面一致。当你查询某个人或某个地址（`user_id`、`login` 或 `ip_address`）时，它会读取全部历史，因为调查需要每一个事件；传入 `all_time=true` 时也是如此。响应会在 `after`（没有下限时为 `null`）和 `before` 中给出实际读取的范围。
+
+`total_count` 在 1,000 行以内是精确值。超过之后它是一个下限，`total_is_lower_bound` 为 `true`：计数停在 1,000 之后的一行，或者当你请求的那一页的末尾更远时，停在该页末尾之后的一行。以 `offset < total_count` 为条件的循环仍能取到每一页，但更清楚的判断是 `has_more`：只要该页之后还有行，它就为 `true`。
 
 只有实例管理员可以读取日志。管理员的 API 密钥可用于该 API；仅限于部分项目的密钥则不行。
 
@@ -81,7 +87,9 @@ Specivo 会保存一份安全审计日志，记录登录、访问权限变更、
 
 这个设置有意不放在管理页面中：安全证据保留多久，不应当能够从管理员的会话或 API 密钥中更改。
 
-日志存储在 `security_audit_logs` 表的按月分区中，因此删除一个月的数据很快。如果该任务无法在五秒内获得表上的锁，它会放弃，第二天再试。日志是数据库的一部分，因此[备份](backup-restore.md)中包含它。
+凭据代理有自己的一份记录（`credential_audit_logs`：发给智能体用于外部系统的每一个凭据，以及每一次撤销）。默认保留 **24 个月**，计算方式相同，更早的行由每日任务删除：可设置 `CREDENTIAL_AUDIT_RETENTION_MONTHS`（`0` 表示全部保留，参见[配置](configuration.md)）。每次删除了行的运行都会在本日志中写入一行 `credential_audit_purged`，即使该次运行后面的某一批失败也会写入。清理按行的存在时间计算，而不是按凭据的有效期：一个在保留期过后仍然有效的凭据会丢失其签发记录，因此保留期应长于你签发的最长有效期的凭据。
+
+日志存储在 `security_audit_logs` 表的按月分区中，因此删除一个月的数据很快。该表还有一个默认分区，用于接收尚无分区的月份的行；正因为有它，PostgreSQL 分离某个月份时必须在表上持有一个短暂的排他锁。任务等待这个锁时，新的审计行（几乎每个请求都会写一行）也要等待，因此任务最多等待一秒，只在那一条语句期间持有锁，否则就放弃，第二天再试。让它等待的是对整个日志的长时间读取（不带日期、不加筛选的审计查询）。一直处于繁忙状态的月份会被 worker 记录为错误。已分离但未删除的月份（某次运行中途停止）会在下一次运行时删除。日志是数据库的一部分，因此[备份](backup-restore.md)中包含它。
 
 ## 详情中保存的内容 {#what-the-details-hold}
 
@@ -222,6 +230,7 @@ CSV 预览、被拒绝的导入以及保存未改动的值都不会写入任何�
 | `ai_usage_deleted` | 删除该条目的人 | 该条目，另加它的 `tokens` 和 `cost_type` |
 | `ai_usage_logged`、`ai_usage_changed` | 智能体账户，通过 MCP（`specivo_log_ai_usage`；`specivo_ai_usage` 更新、排除或纳入某个条目） | `tool: "log_ai_usage"` 或 `"ai_usage"`、`source: "mcp"`，以及 `entry_id`；记录的条目还会加上 `target_login`、`tool`、`model`、`usage_date`、`project_key` 和 `issue`，变更则加上其 `op` 和发生变化的 `fields` |
 | `ai_usage_costs_recomputed` | 启动重新计算的管理员 | `provider`、`models`、`from`、`to`、`entries`（读取数）、`changed`，以及边际成本和 API 等价价值按货币统计的 `before` / `after` 合计 |
+| `agent_activity_purged` | 无（每日的工作动态清理，参见[配置](configuration.md)中的 `AGENT_ACTIVITY_RETENTION_DAYS`） | `cutoff`（保留的第一天）、`retention_days`、`deleted`、`stopped_early`（剩余部分由下一次运行删除） |
 
 人们通过网页或 REST API 为自己记录的使用不在这里记录：他们随时可以看到自己的条目。通过 MCP 记录的则会记录（`ai_usage_logged`），与智能体的每一次工具调用一样。评论是自由文本，从不复制到日志中；提示词、代码或文件名也绝不会随 AI 使用一起存储。
 
@@ -245,7 +254,7 @@ CSV 预览、被拒绝的导入以及保存未改动的值都不会写入任何�
 
 因调用方无权打开会议，或因会议没有录制文件而被拒绝的请求，两种事件都不写入。如果智能体被拒绝仅仅是因为它为之工作的人无权打开该会议，则改为写入 `on_behalf_of_refused`（权限 `view_meetings`）。
 
-当缓存服务器（Valkey）无法访问时，Specivo 无法跨 worker 区分重复的请求。这时每个 worker 自行维护 `meeting_media_played` 的小时窗口：每个 worker、账户、API 密钥、录制文件、地址和小时最多一行，但绝不会一行都没有。Valkey 不可用期间，每个请求都会写入下载行。
+当缓存服务器（Valkey）无法访问时，Specivo 无法跨 worker 区分重复的请求。这时每个 worker 自行维护 `meeting_media_played` 的小时窗口：每个 worker、账户、API 密钥、录制文件、地址和小时最多一行，但绝不会一行都没有。下载行遵循同样的规则：每个 worker 维护自己的时间窗口（整个文件下载为一分钟，部分下载为一小时），并把它省略的下载次数作为 `suppressed` 计入同一键的下一行。如果 worker 先停止，这个计数就会丢失；这种情况会记录为警告。
 
 ### 会议片段链接 {#meeting-passage-links}
 
@@ -276,8 +285,30 @@ CSV 预览、被拒绝的导入以及保存未改动的值都不会写入任何�
 | 事件 | 操作者 | 详情 |
 |---|---|---|
 | `recurring_author_refused` | 该模式的作者（生成器运行时无人登录） | 该模式、其项目、`reason`（`author_inactive`，或 `author_not_permitted` 并附上所缺的权限 `add_issues` 或 `set_issues_private`）和 `skipped`，即本次运行跳过了多少次生成。每次跳过了内容的生成运行写入一行；参见[重复任务](../projects/recurring-tasks.md#when-the-author-leaves) |
-| `recurring_pattern_taken_over` | 接管该系列（通过 REST 或 MCP）并成为其现任作者的人 | 该模式、其项目、`previous_author_id` 和 `previous_author_person_id`（如果前任作者是智能体，则为当时为它记录的那个人）；调用方本来就是作者时不写入，除非调用方是一个智能体，且它现在为之工作的人已不是当时为它记录的那个人，或者最后的写入者是一个因重新指派而被停止的智能体。作为作者的智能体在被转给另一个人之后对其系列的编辑，也会写成这个事件 |
+| `recurring_pattern_taken_over` | 接管该系列（通过网页、REST 或 MCP）并成为其现任作者的人 | 该模式、其项目、`previous_author_id` 和 `previous_author_person_id`（如果前任作者是智能体，则为当时为它记录的那个人）；调用方本来就是作者时不写入，除非调用方是一个智能体，且它现在为之工作的人已不是当时为它记录的那个人，或者最后的写入者是一个因重新指派而被停止的智能体。作为作者的智能体在被转给另一个人之后对其系列的编辑，也会写成这个事件 |
+| `recurring_pattern_written_by_other` | 保存了非本人创作的模式、跳过了其中某次重复项或删除了该模式的人 | 该模式、其项目、`action`（`update`、`override`、`skip`、`split` 或 `delete`）、`author_id`、`author_person_id`、`on_behalf_of`（写入者为智能体时，它为之工作的人）；更新时有 `fields`，覆盖、跳过和拆分时有 `occurrence_at`，拆分时有 `new_pattern_id` |
+| 针对 `recurring_pattern` 的 `access_denied` | 试图接管该系列的人 | 该模式、其项目、其本人所缺的权限（`add_issues` 或 `set_issues_private`）、`action` `take_over` 和 `author_id`；有节流。因智能体为之工作的人缺少权限而被拒绝时，改为写入 `on_behalf_of_refused` |
+| 针对 `recurring_pattern` 的 `on_behalf_of_refused` | 创建或最后保存该模式的智能体（生成器运行时无人登录） | 该模式、其项目、`reason`（`on_behalf_of_inactive`、`on_behalf_of_not_permitted` 并附上所缺权限，或 `on_behalf_of_reassigned`）、`author_id`，以及 `via`：智能体创建了该模式时为 `author`，它最后保存了别人的模式时为 `last_writer`。按智能体和模式节流 |
 | `reason` 为 `on_behalf_of_reassigned` 的 `on_behalf_of_refused` | 创建或最后保存该模式的智能体（生成器运行时无人登录） | 其项目、`on_behalf_of`（智能体保存该模式时所代表的人）和 `works_for`（它现在为之工作的人，或为空）。当智能体已在为别人工作，而某次生成运行跳过了内容时写入，其节流方式与该智能体的其他 `on_behalf_of_refused` 行相同；参见[重复任务](../projects/recurring-tasks.md#through-an-ai-agent) |
+
+### 嵌入模型 {#embedding-models}
+
+| 事件 | 账户 | 详情 |
+|---|---|---|
+| `embedding_model_retire_requested` | 发送 `DELETE` 的管理员 | `model_id`、`model_name`、`task_id`、`restarted`（重新启动了一次失败或丢失的停用）；通过 API 密钥时还有 `api_key_id`、`agent_session`，以及 `on_behalf_of` 或 `autonomous` |
+| `embedding_model_retired` | 无（worker 任务） | `model_id`、`task_id`、`requested_by`（管理员的 id）、`dropped`（被删除分区的表）、`autonomous` |
+| `embedding_model_retire_failed` | 无（worker 任务） | `model_id`、`task_id`、`requested_by`、`error`（只有错误名称和代码）、`autonomous`；在最后一次尝试失败时写入，以及该模型是或被设为默认模型时写入 |
+| `embedding_backfill_started` | 启动回填的管理员 | `model_id`、`model_name`、`task_id`、`reembed`、`restart`，以及与上面相同的密钥主体信息 |
+
+这些行会注明模型（`embedding_model` 及其 id）。参见[更换模型](semantic-search.md#changing-the-model)和[为已有内容建立索引](semantic-search.md#index-existing-content)。
+
+### 凭据审计记录 {#credential-audit-trail}
+
+| 事件 | 账户 | 详情 |
+|---|---|---|
+| `credential_audit_purged` | 无（每日的凭据审计清理，参见[配置](configuration.md)中的 `CREDENTIAL_AUDIT_RETENTION_MONTHS`） | `cutoff`（保留的第一天）、`retention_months`、`deleted`、`stopped_early`（剩余部分由下一次运行删除） |
+
+该行注明的是这份记录（`credential_audit_log`，没有 id），属于**管理**类别。
 
 ## 个人数据 {#personal-data}
 
@@ -289,12 +320,3 @@ CSV 预览、被拒绝的导入以及保存未改动的值都不会写入任何�
 - 人和智能体输入的**搜索文本**（最多 500 个字符）。
 
 保留期限不要超过你的实际需要，在隐私声明中提及该日志，并在答复有关某人数据的请求时把它包含在内。在反向代理之后，请设置 [`TRUSTED_PROXIES`](configuration.md#client-addresses-behind-a-proxy)，让日志记录的是客户端的地址，而不是代理的地址。
-
-TRANSLATOR NOTES
-- The `<format name="guide-markdown">` definition was not included in the request, so I followed the usual guide conventions: front matter keys, code, event names, link targets, anchors and image paths are unchanged; prose, headings, table cells and image alt text are translated.
-- Anchors: in-page links keep their English fragments (`#what-the-details-hold`, `#rest-api-requests`). I added an explicit `{#what-the-details-hold}` to that one translated heading, because a Chinese heading would not generate that slug. "REST API 请求" should still slugify to `rest-api-requests` in most builders. If the docs build does not support `{#id}` attribute syntax, remove it and handle the anchor the kit's usual way.
-- "Admin → Audit log" / "Admin → Users": no label for the short "Admin" menu item was supplied, so I used 管理 (the label given for "Administration"). Please check against the real navigation label.
-- Labels not in the supplied list, translated by me and to be verified against the zh-CN UI: filter **To** → 截止; categories Sign-in → 登录, Access → 访问, Provisioning → 预配, Sessions → 会话; the "Resource" column → 资源.
-- The supplied labels use 代理会话 for "Agent sessions" but 智能体 for "Agents". I used 代理会话 only for that UI term (heading, link text, "the agent session") and 智能体 everywhere else.
-- "user agent", "bearer", "slug", "worker", "webhook" and "token" (as a pricing unit) are left in English as technical terms; "bearer token" is rendered "bearer 令牌".
-- Link texts to other guide pages (角色和权限, 你的个人资料, 仓库集成, 货币与报告货币, 概念提取, Hermes 事件, 重复任务, 备份) are my translations and may need aligning with the actual titles of the translated pages.

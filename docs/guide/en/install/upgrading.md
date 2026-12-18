@@ -321,7 +321,7 @@ files from the issue history (upload entries and comments written on behalf of a
 history does not cover count as nobody's own. Older time entries are not filled in.
 
 Time logged by a commit command (`ACME-12 @2h`) is now stored with the source `commit` instead of
-`manual`, and a person's shows a **Commit** badge (see
+`manual`, and a person's entry shows a **Commit** badge (see
 [Log time from a commit](../projects/time-tracking.md#log-time-from-a-commit)). Entries logged
 before the upgrade stay `manual`. You don't need to run anything. Migration `0150` adds a small
 index for credential validation and needs nothing either.

@@ -55,13 +55,16 @@ docker compose exec api python -m specivo.cli.admin create \
 
 ## 上生产环境之前 {#before-you-go-to-production}
 
-默认配置是为快速本地体验调优的，不适合对外部署。有两处需要留意：
+默认配置是为快速本地体验调优的，不适合对外部署。有三处需要留意：
 
 !!! warning "保管好你的 SECRET_KEY"
     没有默认密钥：部署栈只会用你的 `.env` 中的 `SECRET_KEY` 启动。不要与他人分享它，要和数据库一起备份，也不要在运行中的安装上更换它。`POSTGRES_PASSWORD` 也一样：PostgreSQL 只在首次创建数据库时应用它，之后不要只改 `.env` 而不在数据库中同时修改。参见 [配置](configuration.md#secrets-secret_key)。
 
 !!! tip "锁定版本"
     `latest` 方便试用，但正式部署应锁定到具体版本，让每次升级都是有意为之。在 `.env` 中设置 `SPECIVO_VERSION`（例如 `SPECIVO_VERSION=0.1.10`），然后重新运行 `docker compose up -d`。
+
+!!! tip "按主机规格配置数据库"
+    自带的 PostgreSQL 默认使用 `small` 设置档位，在 2 GB 内存的主机上也能安全运行。主机内存达到 8 GB 或以上时，在 `.env` 中设置 `DB_PROFILE=medium`（32 GB 起可设为 `large`，同时设置 `DB_SHM_SIZE=4g`），然后运行 `docker compose up -d`。参见 [PostgreSQL 设置档位](configuration.md#postgresql-profiles)。
 
 准备加固安装时，请通读 [配置](configuration.md)，其中涵盖密钥、注册模式、CORS、SMTP，以及如何接入外部数据库。
 
