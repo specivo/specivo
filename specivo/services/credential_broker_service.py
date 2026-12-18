@@ -155,9 +155,12 @@ def _usable_credentials(now: datetime) -> Select[IssuedCredential]:
     )
 
 
-def _refuse_secret(value: object, root: str, hint: str) -> None:
-    """Raise 422 ``secret_in_config`` naming the path of a secret in *value*; the value is never shown."""
-    path = find_secret(value, root)
+def _refuse_secret(value: object, root: str, hint: str, *, names: bool = True) -> None:
+    """Raise 422 ``secret_in_config`` naming the path of a secret in *value*; the value is never shown.
+
+    *names*: refuse secret-looking key names too (settings); a scope is checked by value only.
+    """
+    path = find_secret(value, root, names=names)
     if path is not None:
         raise AppError(
             code="secret_in_config",
@@ -362,7 +365,8 @@ class CredentialBrokerService:
 
         Returns (IssuedCredential, raw_token). The raw token is shown once
         and never stored — only the SHA-256 hash is persisted. A *scope*
-        holding a secret is refused (422 ``secret_in_config``). Audited as
+        holding a secret value is refused (422 ``secret_in_config``); its key
+        names are not checked, as permission maps name ``secrets`` and the like. Audited as
         ``credential_issued`` with *actor*.
         """
         if not CREDENTIAL_TTL_MIN_MINUTES <= ttl_minutes <= CREDENTIAL_TTL_MAX_MINUTES:
@@ -370,7 +374,7 @@ class CredentialBrokerService:
                 f"ttl_minutes must be between {CREDENTIAL_TTL_MIN_MINUTES} and {CREDENTIAL_TTL_MAX_MINUTES}",
                 field="ttl_minutes",
             )
-        _refuse_secret(scope, "scope", "a scope names what the credential reaches and holds no secret")
+        _refuse_secret(scope, "scope", "a scope names what the credential reaches and holds no secret", names=False)
         system = await self._share_lock_active_system(session, system_id)
         agent = await self._check_agent(session, agent_user_id)
 

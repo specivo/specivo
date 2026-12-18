@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -104,7 +104,7 @@ async def test_settings_without_secrets_need_no_sealing(db_session: AsyncSession
         ({"db": "Server=h;Database=d;User Id=u;Password=p;"}, "config.db"),
         ({"cert_pem": "x"}, "config.cert_pem"),
         ({"ca": "-----BEGIN PRIVATE KEY-----\nabc"}, "config.ca"),
-        ({"headers": ["Authorization: x", "Bearer abc"]}, "config.headers[1]"),
+        ({"headers": ["Accept: json", "Authorization: x"]}, "config.headers[1]"),
     ],
 )
 async def test_a_secret_in_config_is_refused_with_its_path_and_never_echoed(
@@ -132,18 +132,55 @@ async def test_masked_empty_or_misnamed_secrets_are_refused(admin_http: AsyncCli
     assert response.json()["errors"][0]["field"] == "secrets"
 
 
-async def test_a_secret_in_a_scope_is_refused(admin: User, admin_http: AsyncClient, db_session: AsyncSession) -> None:
+async def test_a_secret_value_in_a_scope_is_refused(
+    admin: User, admin_http: AsyncClient, db_session: AsyncSession
+) -> None:
     agent = await _user(db_session, ServiceAccountFactory, "extsys_agent_scope")
     system = await _system(db_session, "extsys-scope")
-    body = {"system_id": system.id, "agent_user_id": agent.id, "scope": {"repo": "acme/web", "token": "abc"}}
+    scope = {"repo": "acme/web", "headers": ["Accept: json", "Authorization: Bearer sample-bearer-value"]}
+    body = {"system_id": system.id, "agent_user_id": agent.id, "scope": scope}
     response = await admin_http.post(_ISSUE, json=body)
     assert response.status_code == 422, response.text
     assert (response.json()["errors"][0]["code"], response.json()["errors"][0]["field"]) == (
         "secret_in_config",
-        "scope.token",
+        "scope.headers[1]",
     )
+    assert "sample-bearer-value" not in response.text
     with pytest.raises(AppError):
         await _broker.issue_credential(db_session, system.id, agent.id, scope={"u": "https://a:b@h"}, actor=admin)
+
+
+async def test_a_github_permission_map_is_a_valid_scope(admin_http: AsyncClient, db_session: AsyncSession) -> None:
+    # Scopes are checked by value only: these keys name what the credential may reach.
+    agent = await _user(db_session, ServiceAccountFactory, "extsys_agent_gh_scope")
+    system = await _system(db_session, "extsys-gh-scope")
+    scope = {
+        "repositories": ["acme/web"],
+        "include_private": True,
+        "permissions": {
+            "contents": "read",
+            "secrets": "read",
+            "secret_scanning_alerts": "read",
+            "gpg_keys": "read",
+            "actions": "write",
+        },
+    }
+    body = {"system_id": system.id, "agent_user_id": agent.id, "scope": scope}
+    response = await admin_http.post(_ISSUE, json=body)
+    assert response.status_code == 201, response.text
+    assert response.json()["credential"]["scope"] == scope
+
+
+async def test_secrets_over_the_caps_are_refused(admin_http: AsyncClient) -> None:
+    base = {"system_type": "gitlab", "name": "extsys-caps", "config": {"url": "https://git.example"}}
+    too_many = {f"s{n}": "v" for n in range(51)}
+    too_long = {"token": "x" * (8 * 1024 + 1)}
+    for secrets in (too_many, too_long):
+        response = await admin_http.post(_SYSTEMS, json={**base, "secrets": secrets})
+        assert response.status_code == 422, response.text
+        assert response.json()["errors"][0]["field"] == "secrets"
+    response = await admin_http.post(_SYSTEMS, json={**base, "secrets": {"token": "x" * (8 * 1024)}})
+    assert response.status_code == 201, response.text
 
 
 # ---------------------------------------------------------------------------
@@ -450,13 +487,18 @@ async def test_kill_switch_revocations_write_the_credential_history(
     await _broker.revoke_credential(db_session, creds[0].id, actor=admin)
     await db_session.flush()
 
+    ids = [cred.id for cred in creds]
     kill = KillSwitchService()
     if level == "agent":
-        await kill.kill_agent(db_session, agent.id, triggered_by="extsys-test", reason="drill")
+        await kill.kill_agent(db_session, agent.id, triggered_by="extsys-test", reason="drill", actor=admin)
     elif level == "system":
-        await kill.kill_system(db_session, system.id, triggered_by="extsys-test", reason="drill")
+        await kill.kill_system(db_session, system.id, triggered_by="extsys-test", reason="drill", actor=admin)
     else:
-        await kill.kill_all(db_session, triggered_by="extsys-test", reason="drill")
+        await kill.kill_all(db_session, triggered_by="extsys-test", reason="drill", actor=admin)
+    # The credentials loaded before the kill are expired, so their next read loads the revoke.
+    assert all(inspect(cred).expired for cred in creds)
+    await db_session.refresh(creds[1])
+    assert creds[1].revoked_at is not None
 
     rows = (
         await db_session.scalars(
@@ -467,11 +509,12 @@ async def test_kill_switch_revocations_write_the_credential_history(
     ).all()
     # The credential revoked before keeps its one row; the other gets one from the kill switch.
     assert [(r.credential_id, r.details.get("kill_switch")) for r in rows] == [
-        (creds[0].id, None),
-        (creds[1].id, level),
+        (ids[0], None),
+        (ids[1], level),
     ]
     assert rows[1].system_name == "extsys-killed" and rows[1].agent_login == "extsys_agent_killed"
     assert rows[1].details["triggered_by"] == "extsys-test"
+    assert rows[1].details["actor_id"] == admin.id
 
 
 async def test_deleting_an_agent_keeps_its_credential_history(admin: User, db_session: AsyncSession) -> None:
