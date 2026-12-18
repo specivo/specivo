@@ -16,9 +16,9 @@ The writes stay in the database: generate again for a clean dataset.
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import random
+import socket
 import subprocess
 import sys
 import time
@@ -34,9 +34,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from bench import env
-from bench.fixtures import SMALL_PROJECT_SQL
+from bench.fixtures import SMALL_PROJECT_SQL, main_project
 from bench.generate import BENCH_PASSWORD
-from bench.runner import p50, p95
+from bench.stats import percentile, write_result
 from bench.vocabulary import COMMON
 
 _WORKERS = int(os.environ.get("BENCH_APP_WORKERS", "2"))
@@ -49,7 +49,7 @@ _ADMINS_SQL = "SELECT login FROM users WHERE is_admin AND NOT is_service_account
 _MEMBERS_SQL = """
     SELECT u.login FROM users u JOIN members m ON m.user_id = u.id
     JOIN member_roles mr ON mr.member_id = m.id JOIN roles r ON r.id = mr.role_id
-    WHERE m.project_id = 1 AND r.name IN ('Developer', 'Manager') AND u.login LIKE 'user%' AND NOT u.is_admin
+    WHERE m.project_id = :project AND r.name IN ('Developer', 'Manager') AND u.login LIKE 'user%' AND NOT u.is_admin
     ORDER BY u.id LIMIT 200"""
 
 
@@ -80,34 +80,48 @@ class Stats:
 
 
 async def _targets() -> Targets:
+    from bench.generate import read_meta
+
     engine = create_async_engine(env.DATABASE_URL, pool_size=1)
     try:
+        meta = await read_meta(engine)
+        p = {"project": main_project(meta)["id"]}
         async with engine.connect() as conn:
-            project = await conn.scalar(text("SELECT key FROM projects WHERE id = 1"))
+            project = await conn.scalar(text("SELECT key FROM projects WHERE id = :project"), p)
             small = await conn.scalar(text(SMALL_PROJECT_SQL))
-            parent = await conn.scalar(text("SELECT id FROM issues WHERE project_id = 1 AND sequence_number = 1"))
+            parent = await conn.scalar(
+                text("SELECT id FROM issues WHERE project_id = :project AND sequence_number = 1"), p
+            )
             refs = list(
                 await conn.scalars(
                     text(
-                        "SELECT project_key || '-' || sequence_number FROM issues WHERE project_id = 1"
+                        "SELECT project_key || '-' || sequence_number FROM issues WHERE project_id = :project"
                         " AND NOT is_private ORDER BY id LIMIT 500"
-                    )
+                    ),
+                    p,
                 )
             )
             hub = await conn.scalar(
                 text(
                     "SELECT l.target_ref FROM entity_links l JOIN issues i ON i.id = l.target_issue_id"
-                    " WHERE i.project_id = 1 AND NOT i.is_private GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
-                )
+                    " WHERE i.project_id = :project AND NOT i.is_private GROUP BY 1 ORDER BY count(*) DESC LIMIT 1"
+                ),
+                p,
             )
-            slug = await conn.scalar(text("SELECT slug FROM wiki_pages WHERE wiki_id = 1 ORDER BY id LIMIT 1"))
-            anchor = await conn.scalar(text("SELECT value #>> '{}' FROM bench_gen.meta WHERE key = 'anchor'"))
+            slug = await conn.scalar(
+                text(
+                    "SELECT p.slug FROM wiki_pages p JOIN wikis w ON w.id = p.wiki_id"
+                    " WHERE w.project_id = :project ORDER BY p.id LIMIT 1"
+                ),
+                p,
+            )
             admins = list(await conn.scalars(text(_ADMINS_SQL)))
-            members = list(await conn.scalars(text(_MEMBERS_SQL)))
+            members = list(await conn.scalars(text(_MEMBERS_SQL), p))
     finally:
         await engine.dispose()
     logins = [str(login) for login in admins + members]
-    return Targets(str(project), str(small), refs, str(hub), str(slug), str(anchor), logins, int(parent), len(admins))
+    anchor = str(meta["anchor"])
+    return Targets(str(project), str(small), refs, str(hub), str(slug), anchor, logins, int(parent), len(admins))
 
 
 def _mix(t: Targets) -> list[tuple[str, float, Callable[[random.Random, dict[str, Any]], tuple[str, str, Any]]]]:
@@ -231,28 +245,46 @@ async def _user(
         await asyncio.sleep(rng.uniform(*think))
 
 
+def _port_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
 def _start_app() -> subprocess.Popen[bytes]:
-    app_env = {**os.environ, **env.app_environment(), "RATE_LIMIT_ENABLED": "false"}
+    """``bench.app:app`` (the app with the fixed query vector) under uvicorn, in the scratch directory."""
+    if not _port_free(env.APP_PORT):
+        raise SystemExit(f"port {env.APP_PORT} is taken: stop what listens there or set BENCH_APP_PORT")
+    app_env = env.child_environment(RATE_LIMIT_ENABLED="false")
     command = [
-        sys.executable, "-m", "uvicorn", "specivo.main:app", "--host", "127.0.0.1", "--port", str(env.APP_PORT),
+        sys.executable, "-m", "uvicorn", "bench.app:app", "--host", "127.0.0.1", "--port", str(env.APP_PORT),
         "--workers", str(_WORKERS), "--log-level", "warning", "--no-access-log",
     ]  # fmt: skip
     _APP_LOG.parent.mkdir(parents=True, exist_ok=True)
     with _APP_LOG.open("wb") as log:
-        return subprocess.Popen(command, env=app_env, stdout=log, stderr=subprocess.STDOUT)  # noqa: S603
+        return subprocess.Popen(command, env=app_env, cwd=env.work_dir(), stdout=log, stderr=subprocess.STDOUT)  # noqa: S603
 
 
 async def _wait_ready(client: httpx.AsyncClient, process: subprocess.Popen[bytes]) -> None:
     for _ in range(240):
         if process.poll() is not None:
-            raise SystemExit(f"the app exited with status {process.returncode}")
+            raise SystemExit(f"the app exited with status {process.returncode} (see {_APP_LOG})")
         try:
             if (await client.get("/health/")).status_code == 200:
-                return
+                break
         except httpx.HTTPError:
             pass
         await asyncio.sleep(0.5)
-    raise SystemExit("the app did not answer /health/ within two minutes")
+    else:
+        raise SystemExit("the app did not answer /health/ within two minutes")
+    # Something else answering on the port would pass the health check: our process must still be the one running.
+    await asyncio.sleep(1)
+    if process.poll() is not None:
+        raise SystemExit(f"the app exited with status {process.returncode} after it answered (see {_APP_LOG})")
 
 
 def _report(stats: Stats, seconds: float, users: int) -> dict[str, Any]:
@@ -264,9 +296,9 @@ def _report(stats: Stats, seconds: float, users: int) -> dict[str, Any]:
         totals.update(stats.errors[name])
         endpoints[name] = {
             "requests": len(samples),
-            "p50_ms": round(p50(samples), 1),
-            "p95_ms": round(p95(samples), 1),
-            "p99_ms": round(_p99(samples), 1),
+            "p50_ms": round(percentile(samples, 50), 1),
+            "p95_ms": round(percentile(samples, 95), 1),
+            "p99_ms": round(percentile(samples, 99), 1),
             "errors": sum(stats.errors[name].values()),
             "error_kinds": dict(stats.errors[name]),
         }
@@ -276,19 +308,14 @@ def _report(stats: Stats, seconds: float, users: int) -> dict[str, Any]:
         "app_workers": _WORKERS,
         "requests": len(every),
         "throughput_rps": round(len(every) / seconds, 2) if seconds else 0,
-        "p50_ms": round(p50(every), 1) if every else None,
-        "p95_ms": round(p95(every), 1) if every else None,
-        "p99_ms": round(_p99(every), 1) if every else None,
+        "p50_ms": round(percentile(every, 50), 1) if every else None,
+        "p95_ms": round(percentile(every, 95), 1) if every else None,
+        "p99_ms": round(percentile(every, 99), 1) if every else None,
         "errors": sum(totals.values()),
         "statement_timeouts": totals.get("503 statement_timeout", 0),
         "error_kinds": dict(totals),
         "endpoints": endpoints,
     }
-
-
-def _p99(samples: list[float]) -> float:
-    ordered = sorted(samples)
-    return ordered[max(0, -(-99 * len(ordered) // 100) - 1)]
 
 
 async def _run(users: int, duration: float, think: tuple[float, float]) -> dict[str, Any]:
@@ -320,10 +347,7 @@ def run(*, users: int, duration: float, think: tuple[float, float]) -> dict[str,
 
 def write(result: dict[str, Any], path: Path) -> None:
     """Add the run under ``concurrency`` to the result file at *path* (created when missing)."""
-    data = json.loads(path.read_text()) if path.exists() else {"kind": "specivo-scale-bench", "version": 1}
-    data["concurrency"] = result
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=1, default=str))
+    write_result(path, result, under="concurrency")
 
 
 def summary(result: dict[str, Any]) -> str:

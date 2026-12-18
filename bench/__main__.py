@@ -18,6 +18,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from bench import compare as compare_mod
+from bench.env import REPO_ROOT
 from bench.scale import NAMED_SCALES, estimate_bytes, human_bytes, parse_scale, sizes_for
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
@@ -70,10 +71,16 @@ def _default_output(prefix: str) -> Path:
 def _run(args: argparse.Namespace) -> int:
     from bench import runner
 
-    out = Path(args.out) if args.out else _default_output("run")
-    result = runner.run(
-        repeat=args.repeat, cold=args.cold, only=args.only, readers=args.readers, explain=not args.no_explain
+    out = Path(args.out).resolve() if args.out else _default_output("run")
+    options = runner.Options(
+        repeat=args.repeat,
+        cold=args.cold,
+        only=args.only or [],
+        readers=args.readers or [],
+        explain=not args.no_explain,
+        explain_writes=args.explain_writes,
     )
+    result = runner.run(options)
     runner.write(result, out)
     print(runner.summary(result))
     print(f"result: {out}")
@@ -83,7 +90,7 @@ def _run(args: argparse.Namespace) -> int:
 def _concurrency(args: argparse.Namespace) -> int:
     from bench import concurrency
 
-    out = Path(args.into) if args.into else _default_output("concurrency")
+    out = Path(args.into).resolve() if args.into else _default_output("concurrency")
     result = concurrency.run(users=args.users, duration=args.duration, think=(args.think_min, args.think_max))
     concurrency.write(result, out)
     print(concurrency.summary(result))
@@ -93,7 +100,7 @@ def _concurrency(args: argparse.Namespace) -> int:
 
 def _compare(args: argparse.Namespace) -> int:
     result = compare_mod.compare_files(
-        Path(args.before), Path(args.after), threshold=args.threshold, min_delta_ms=args.min_delta_ms
+        Path(args.before), Path(args.after), threshold=args.threshold, min_delta_ms=args.min_delta_ms, force=args.force
     )
     print(compare_mod.render(result))
     return 0 if result.ok else 1
@@ -114,11 +121,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="time the service calls and write a result file")
     run.add_argument("--out", help="result file (default bench/results/run-<time>.json)")
-    run.add_argument("--repeat", type=int, default=5, help="warm runs per scenario and reader (default 5)")
+    run.add_argument("--repeat", type=int, default=10, help="warm runs per scenario and reader (default 10)")
     run.add_argument("--cold", choices=("restart", "discard", "none"), default="restart")
     run.add_argument("--only", nargs="*", help="scenario names or groups to run")
     run.add_argument("--readers", nargs="*", help="readers to run as (default: all four)")
     run.add_argument("--no-explain", action="store_true", help="skip EXPLAIN (ANALYZE, BUFFERS)")
+    run.add_argument(
+        "--explain-writes", action="store_true", help="also EXPLAIN ANALYZE a write's slowest statement (rolled back)"
+    )
     run.add_argument("--no-fail", action="store_true", help="exit 0 even when a target is missed")
     run.set_defaults(func=_run)
 
@@ -135,11 +145,15 @@ def build_parser() -> argparse.ArgumentParser:
     cmp_.add_argument("after")
     cmp_.add_argument("--threshold", type=float, default=compare_mod.DEFAULT_THRESHOLD)
     cmp_.add_argument("--min-delta-ms", type=float, default=compare_mod.DEFAULT_MIN_DELTA_MS)
+    cmp_.add_argument("--force", action="store_true", help="compare runs of different datasets or settings")
     cmp_.set_defaults(func=_compare)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    # The commands run in a scratch directory (no .env there): keep the repository importable.
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     args = build_parser().parse_args(argv)

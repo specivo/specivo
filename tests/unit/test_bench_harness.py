@@ -7,15 +7,31 @@ from fractions import Fraction
 
 import pytest
 
-from bench import compare, generate_sql, runner, scale
+from bench import compare, env, generate_sql, runner, scale, scenarios, stats
 from bench.generate import plan_for
 
 pytestmark = pytest.mark.unit
 
 
-def _result(rows: list[tuple[str, str, float | None, str | None]], http: dict | None = None) -> dict:
-    scenarios = [{"name": n, "reader": r, "p95_ms": p95, "error": err} for n, r, p95, err in rows]
-    data: dict = {"scenarios": scenarios}
+_DATASET = {"scale": "1/100", "seed": 42, "anchor": "2026-12-18"}
+_SETTINGS = {"shared_buffers": "16384 8kB", "work_mem": "4096kB"}
+
+
+def _result(
+    rows: list[tuple[str, str, float | None, str | None]],
+    http: dict | None = None,
+    *,
+    dataset: dict | None = None,
+    settings: dict | None = None,
+    options: dict | None = None,
+) -> dict:
+    """A result file with *rows* ``(name, reader, warm median, error)``."""
+    data: dict = {
+        "scenarios": [{"name": n, "reader": r, "p50_ms": median, "error": err} for n, r, median, err in rows],
+        "dataset": dataset or dict(_DATASET),
+        "database": {"settings": settings or dict(_SETTINGS)},
+        "options": options or {"only": [], "readers": []},
+    }
     if http is not None:
         data["concurrency"] = {"endpoints": http}
     return data
@@ -90,9 +106,53 @@ class TestFill:
 class TestPercentiles:
     def test_nearest_rank(self) -> None:
         samples = [float(n) for n in range(1, 21)]
-        assert runner.p95(samples) == 19.0
-        assert runner.p50(samples) == 10.0
-        assert runner.p95([5.0]) == 5.0
+        assert stats.percentile(samples, 95) == 19.0
+        assert stats.percentile(samples, 50) == 10.0
+        assert stats.percentile(samples, 99) == 20.0
+        assert stats.percentile([5.0], 95) == 5.0
+
+    def test_no_samples_is_an_error(self) -> None:
+        with pytest.raises(ValueError, match="no samples"):
+            stats.percentile([], 50)
+
+
+class TestTargets:
+    def test_every_scenario_has_a_target_and_every_target_a_scenario(self) -> None:
+        targets = runner.load_targets()
+        names = {s.name for s in scenarios.SCENARIOS}
+        assert names - set(targets) == set()
+        assert set(targets) - names == set()
+
+    def test_scenario_names_are_unique(self) -> None:
+        names = [s.name for s in scenarios.SCENARIOS]
+        assert len(names) == len(set(names))
+
+
+class TestDatabaseGuard:
+    def test_the_local_bench_database_is_accepted(self) -> None:
+        env.check_database_url("postgresql+asyncpg://specivo:specivo@localhost:5495/specivo_bench")
+        env.check_database_url("postgresql+asyncpg://specivo:specivo@127.0.0.1:5495/specivo_bench_pg18")
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "postgresql+asyncpg://specivo:specivo@localhost:5432/specivo",
+            "postgresql+asyncpg://specivo:specivo@localhost:5432/specivo_bench_old-copy",
+            "postgresql+asyncpg://specivo:specivo@localhost:5432/my_bench",
+            "postgresql+asyncpg://specivo:specivo@db.example.test:5432/specivo_bench",
+        ],
+    )
+    def test_anything_else_is_refused(self, url: str) -> None:
+        with pytest.raises(SystemExit, match="refusing"):
+            env.check_database_url(url)
+
+    def test_a_remote_bench_server_needs_the_switch(self) -> None:
+        env.check_database_url("postgresql+asyncpg://u:p@db.example.test/anything", allow_remote=True)
+
+    def test_the_shells_own_database_is_refused_even_with_the_switch(self) -> None:
+        url = "postgresql+asyncpg://specivo:specivo@localhost:5495/specivo_bench"
+        with pytest.raises(SystemExit, match="DATABASE_URL"):
+            env.check_database_url(url, inherited=url, allow_remote=True)
 
 
 class TestCompare:
@@ -122,22 +182,47 @@ class TestCompare:
         assert not result.ok
         assert "fails now" in result.regressions[0].note
 
-    def test_scenarios_in_one_file_only_are_listed_not_failed(self) -> None:
+    def test_a_scenario_missing_from_the_second_run_fails(self) -> None:
         before = _result([("a", "admin", 1.0, None), ("b", "admin", 1.0, None)])
         after = _result([("a", "admin", 1.0, None), ("c", "admin", 1.0, None)])
         result = compare.compare(before, after)
-        assert result.ok
-        assert (result.only_before, result.only_after) == (["b [admin]"], ["c [admin]"])
+        assert not result.ok
+        assert (result.missing, result.only_after) == (["b [admin]"], ["c [admin]"])
 
-    def test_more_http_errors_is_a_regression(self) -> None:
-        before = _result([], {"issue_list": {"p95_ms": 50.0, "errors": 0}})
-        after = _result([], {"issue_list": {"p95_ms": 50.0, "errors": 3}})
+    def test_a_declared_subset_may_leave_scenarios_out(self) -> None:
+        before = _result([("a", "admin", 1.0, None), ("b", "admin", 1.0, None)])
+        after = _result([("a", "admin", 1.0, None)], options={"only": ["a"], "readers": []})
+        result = compare.compare(before, after)
+        assert result.ok
+        assert result.only_before == ["b [admin]"]
+
+    def test_runs_of_different_datasets_are_not_compared(self) -> None:
+        before = _result([("a", "admin", 1.0, None)])
+        after = _result([("a", "admin", 1.0, None)], dataset={**_DATASET, "scale": "1/10"})
+        result = compare.compare(before, after)
+        assert not result.ok
+        assert result.mismatches == ["dataset scale: 1/100 vs 1/10"]
+        assert compare.compare(before, after, force=True).ok
+
+    def test_runs_with_different_settings_are_not_compared(self) -> None:
+        before = _result([("a", "admin", 1.0, None)])
+        after = _result([("a", "admin", 1.0, None)], settings={**_SETTINGS, "work_mem": "32MB"})
+        assert compare.compare(before, after).mismatches == ["setting work_mem: 4096kB vs 32MB"]
+
+    def test_a_higher_http_error_rate_is_a_regression(self) -> None:
+        before = _result([], {"issue_list": {"p95_ms": 50.0, "requests": 100, "errors": 0}})
+        after = _result([], {"issue_list": {"p95_ms": 50.0, "requests": 100, "errors": 3}})
         result = compare.compare(before, after)
         assert [c.key for c in result.regressions] == ["http issue_list"]
+
+    def test_the_same_error_rate_over_more_requests_is_not(self) -> None:
+        before = _result([], {"issue_list": {"p95_ms": 50.0, "requests": 100, "errors": 1}})
+        after = _result([], {"issue_list": {"p95_ms": 50.0, "requests": 400, "errors": 4}})
+        assert compare.compare(before, after).ok
 
     def test_render_says_failed(self) -> None:
         before = _result([("x", "admin", 100.0, None)])
         after = _result([("x", "admin", 1000.0, None)])
         text = compare.render(compare.compare(before, after))
-        assert "FAILED: 1 regression" in text
+        assert "FAILED: 1 regression(s)" in text
         assert "x [admin]: 100.0 -> 1,000.0 ms (x10.00)" in text

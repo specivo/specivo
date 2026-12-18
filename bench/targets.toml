@@ -1,13 +1,16 @@
 # Pass targets of the scale benchmark: the warm p95 of each scenario, in milliseconds.
 #
-# The classes and their limits are the "Pass thresholds" of the Benchmark Plan (wiki page
-# "Database Scalability Review 2026-12 - Benchmark Plan", SPECIVO project), which states them for
-# the baseline size, the tuned profile, warm. A run at a smaller scale should pass them with room
-# to spare; a miss there is a regression of the query's shape, not of the hardware.
+# The `plan` classes are the project's pass thresholds for the database work at the baseline size
+# (5M issues, `full`), on the tuned server profile, warm:
+#   page 300 ms, autocomplete 100 ms, search 1 s, dashboard and link graph depth 1 1 s,
+#   link graph depth 2 3 s, admin report first page 2 s.
+# A run at a smaller scale should pass them with room to spare; a miss there is a regression of the
+# query's shape, not of the hardware.
 #
-# Classes marked `source = "bench"` are not in the plan: they are this harness's own limits, for
-# scenarios the plan's table does not cover (agent session pages, wiki tree and history). Writes
-# have no target (`ms = 0`): they are timed and compared between runs only.
+# Classes marked `source = "bench"` are this harness's own limits, for scenarios the thresholds
+# above do not cover (agent session pages, wiki tree and history). Writes have no target
+# (`ms = 0`): they are timed and compared between runs only. Every scenario in bench/scenarios.py
+# has a line below (a unit test checks both ways).
 
 [classes.page]
 ms = 300
@@ -82,6 +85,7 @@ about = "For comparison only (e.g. the AI report without the rollup)"
 "tree.descendants.epic" = "page"
 "tree.children.visible" = "page"
 "tree.insert_subtask" = "write"
+"tree.insert_subtask.leftmost" = "write"
 "wiki.tree" = "wiki_nav"
 "wiki.page" = "page"
 "wiki.history" = "wiki_nav"

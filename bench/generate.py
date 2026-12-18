@@ -23,13 +23,13 @@ import asyncio
 import json
 import logging
 import math
-import os
 import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from fractions import Fraction
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import text
@@ -41,6 +41,9 @@ from bench.vocabulary import WORDS
 
 logger = logging.getLogger("bench.generate")
 
+#: The project the generator makes largest: the first one (``P1``, id 1 in ``generate_sql``), with the big trees,
+#: the hubs and the epic. ``verify`` checks it is the largest; the runner reads it from the metadata.
+MAIN_PROJECT = 1
 #: Fixed people the runner reads as (numbers among the generated people, 1-based).
 ADMIN_PERSON = 1
 BROAD_FIRST = 6
@@ -157,7 +160,9 @@ async def _step(engine: AsyncEngine, name: str, statements: list[str], params: d
 def _app_command(*args: str) -> None:
     """Run a ``specivo`` command (``python -m ...``) against the bench database; fail when it fails."""
     logger.info("running %s", " ".join(args))
-    result = subprocess.run([sys.executable, *args], env={**os.environ, **env.app_environment()}, check=False)  # noqa: S603
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, *args], env=env.child_environment(), cwd=env.work_dir(), check=False
+    )
     if result.returncode != 0:
         raise SystemExit(f"{' '.join(args)} failed with exit status {result.returncode}")
 
@@ -176,15 +181,26 @@ def free_disk_bytes() -> int | None:
     return int(lines[-1].split()[3]) * 1024
 
 
+def _alembic_ini() -> Path:
+    """The repository's ``alembic.ini`` with an absolute script location, for a run outside the repository."""
+    source = (env.REPO_ROOT / "alembic.ini").read_text()
+    copied = env.work_dir() / "alembic.ini"
+    copied.write_text(source.replace("script_location = alembic", f"script_location = {env.REPO_ROOT / 'alembic'}", 1))
+    return copied
+
+
 def migrate_and_seed() -> None:
     """``alembic upgrade head`` and the seed command, as an install runs them."""
-    _app_command("-m", "alembic", "upgrade", "head")
+    _app_command("-m", "alembic", "-c", str(_alembic_ini()), "upgrade", "head")
     _app_command("-m", "specivo.cli.seed")
 
 
 async def _check_fresh(conn: AsyncConnection) -> None:
+    """Refuse a database that already has data: the bench only migrates and fills an empty one."""
+    if await conn.scalar(text("SELECT to_regclass('public.projects')")) is None:
+        return
     if await conn.scalar(text("SELECT EXISTS (SELECT 1 FROM projects)")):
-        raise SystemExit("the bench database already holds projects: run `make bench-down` (drops the volume) first")
+        raise SystemExit("the bench database already holds projects: run `make bench-reset` or `make bench-down` first")
 
 
 async def _bases(conn: AsyncConnection) -> tuple[int, int, int]:
@@ -200,9 +216,9 @@ async def _hnsw_indexes(conn: AsyncConnection, model_id: int) -> list[tuple[str,
     """``(name, definition)`` of the HNSW indexes of the model's vector partitions."""
     rows = await conn.execute(
         text(
-            "SELECT i.indexrelid::regclass::text, pg_get_indexdef(i.indexrelid) FROM pg_index i"
-            " JOIN pg_class t ON t.oid = i.indrelid JOIN pg_class x ON x.oid = i.indexrelid"
-            " JOIN pg_am a ON a.oid = x.relam"
+            "SELECT quote_ident(n.nspname) || '.' || quote_ident(x.relname), pg_get_indexdef(i.indexrelid)"
+            " FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_class x ON x.oid = i.indexrelid"
+            " JOIN pg_namespace n ON n.oid = x.relnamespace JOIN pg_am a ON a.oid = x.relam"
             " WHERE a.amname = 'hnsw' AND t.relname IN (:chunks, :entities)"
         ),
         {"chunks": f"chunk_embeddings_m{model_id}", "entities": f"entity_vectors_m{model_id}"},
@@ -217,6 +233,7 @@ async def _load_vectors(engine: AsyncEngine, plan: Plan) -> float:
     async with engine.begin() as conn:
         indexes = await _hnsw_indexes(conn, model_id)
         for name, _definition in indexes:
+            # *name* comes from quote_ident() in _hnsw_indexes.
             await conn.exec_driver_sql(f"DROP INDEX {name}")
         await _run(conn, generate_sql.VECTOR_TABLES, plan.params)
         await _run(conn, generate_sql.VECTORS, plan.params)
@@ -274,6 +291,8 @@ async def verify(engine: AsyncEngine) -> dict[str, int]:
         "chunks without an embedding": "SELECT count(*) FROM search_chunks c"
         " WHERE NOT EXISTS (SELECT 1 FROM chunk_embeddings e WHERE e.chunk_id = c.id)",
         "pending rollup deltas": "SELECT count(*) FROM ai_usage_daily_delta",
+        "main project not the largest": "SELECT count(*) FROM (SELECT project_id FROM issues GROUP BY 1"
+        " ORDER BY count(*) DESC LIMIT 1) t WHERE project_id <> (SELECT min(id) FROM projects)",
     }
     found: dict[str, int] = {}
     async with engine.connect() as conn:
@@ -316,12 +335,13 @@ async def read_meta(engine: AsyncEngine) -> dict[str, Any]:
 async def generate(fraction: Fraction, seed: int, anchor: date) -> dict[str, Any]:
     """Generate the dataset at *fraction* into the bench database (migrated and seeded first)."""
     env.apply()
-    migrate_and_seed()
     engine = create_async_engine(env.DATABASE_URL, pool_size=2)
+    async with engine.connect() as conn:
+        await _check_fresh(conn)
+    migrate_and_seed()
     timings: dict[str, float] = {}
     try:
         async with engine.begin() as conn:
-            await _check_fresh(conn)
             user_base, role_base, model_id = await _bases(conn)
             await _run(conn, ["CREATE SCHEMA IF NOT EXISTS bench_gen"], {})
         plan = plan_for(fraction, seed, anchor, user_base=user_base, role_base=role_base, model_id=model_id)
@@ -372,6 +392,12 @@ async def generate(fraction: Fraction, seed: int, anchor: date) -> dict[str, Any
             "checks": checks,
             "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "renamed": {"former_login": f"user{RENAMED_PERSON}"},
+            # Where the planned structures are, so the runner looks them up exactly.
+            "main_project": {
+                "id": MAIN_PROJECT,
+                "epic_sequence": 1,
+                "tree_root_sequence": int(plan.params["tree_root"]),
+            },
         }
         await _store_meta(engine, meta)
         return meta

@@ -5,9 +5,27 @@ synthetic dataset, times the hot service calls as different readers, runs simula
 over HTTP against the real app, and compares two runs. Run it before a release that touches
 queries on large tables, and compare with the previous release's result.
 
-It is a developer tool. It is not part of the test suite (`pytest` collects only `tests/`) or
-of CI, and it never touches the dev or test databases: it has its own compose stack and refuses
-a database whose name does not contain `bench`.
+It is a developer tool and it does not run in CI: `pytest` collects only `tests/`, and only
+the small unit test of the pure parts (`tests/unit/test_bench_harness.py`: the scale math, the
+compare logic, the targets file, the database guard) runs with the suite. It never touches the
+dev or test databases:
+
+- it has its own compose stack, and the Makefile pins the compose project (`-p spv-bench`,
+  with `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE` and `COMPOSE_PROFILES` unset), so the
+  `COMPOSE_PROJECT_NAME` of `.env` cannot point `bench-down -v` at the app's own stack;
+- it refuses a database that is not local or not named `specivo_bench[_suffix]`
+  (`BENCH_ALLOW_REMOTE=1` lifts that for a dedicated benchmark server), and the
+  `DATABASE_URL` the shell already has;
+- every process that runs application code (the runner, the uvicorn workers, the migrations,
+  the CLI commands) gets an environment built from an allowlist (`PATH`, `HOME`,
+  `VIRTUAL_ENV`, `PYTHONPATH`, `LANG`, `LC_*`, `TMPDIR`, ...) plus the bench settings, and runs
+  in a scratch directory with no `.env`: mail goes to a closed loopback port, Celery tasks to the
+  bench Valkey (no worker runs), uploads to the scratch directory, and the signing key is new
+  each run (`BENCH_SECRET_KEY` to fix it).
+
+The data is synthetic, the stack's password is fixed and the generated people share one
+password: never restore a bench dump anywhere, and never expose the stack's ports beyond
+loopback.
 
 ## What is in here
 
@@ -17,15 +35,15 @@ a database whose name does not contain `bench`.
 | `scale.py` | Row counts per scale and the disk they need. |
 | `generate.py`, `generate_sql.py`, `vocabulary.py` | The dataset generator: SQL (`INSERT ... SELECT` over `generate_series`), driven from Python. |
 | `scenarios.py`, `fixtures.py`, `runner.py`, `capture.py` | The timed service calls, the rows they read, the run and the statement capture. |
-| `concurrency.py` | Simulated users over HTTP against the app started with uvicorn. |
+| `concurrency.py`, `app.py`, `patches.py` | Simulated users over HTTP against the app started with uvicorn, and the one change the bench makes to it (a fixed query vector). |
+| `env.py`, `stats.py` | The database guard and the child environment; percentiles and the result file. |
 | `targets.toml` | The pass target (warm p95) of each scenario. |
 | `compare.py` | The diff of two result files. |
 | `results/` | Result files and the app log of the concurrency runs (ignored by git). |
 
 ## Scales and disk
 
-`full` is the baseline of the Benchmark Plan (wiki page "Database Scalability Review 2026-12 -
-Benchmark Plan", SPECIVO project). The population (500 projects, 5,000 people, 200 agents,
+`full` is the baseline size the targets are set for (5M issues). The population (500 projects, 5,000 people, 200 agents,
 20 roles, groups) is the same at every scale; everything else scales.
 
 | Scale | Issues | Journals (comments) | Wiki pages / versions | Search chunks and vectors | Links | Audit rows | AI usage | Disk (est.) |
@@ -102,11 +120,11 @@ Then `VACUUM (ANALYZE)`. What was made (counts, timings, checks, the reader ids)
 
 ## How to run
 
-Heavy runs go through `test-lock` (one per project at a time, admitted by memory), with stack
-up, generation, runs and stack down in one command:
+Run it on an otherwise idle machine (other load shows up in the timings); `1/100` needs about
+4 GB of memory and of free disk. The whole run in one command:
 
 ```bash
-test-lock run --label "specivo: scale bench" --mem 4 -- sh -c '
+sh -c 'make bench-up &&
   make bench-generate BENCH_SCALE=1/100 &&
   make bench-run ARGS="--out bench/results/run.json" &&
   make bench-concurrency ARGS="--users 30 --duration 90 --into bench/results/run.json";
@@ -117,9 +135,9 @@ Step by step:
 
 ```bash
 make bench-up                         # the stack (PROFILE=tuned for the tuned profile)
-make bench-generate                   # BENCH_SCALE=1/100 by default; ARGS='--seed 7 --anchor 2026-12-01'
+make bench-generate                   # into the running stack; BENCH_SCALE=1/100; ARGS='--seed 7 --anchor 2026-12-01'
 make bench-run                        # all scenarios, all readers -> bench/results/run-<time>.json
-make bench-run ARGS='--only search issues --readers admin member --cold discard --repeat 10'
+make bench-run ARGS='--only search issues --readers admin member --cold discard --repeat 20'
 make bench-concurrency ARGS='--users 50 --duration 120 --into bench/results/run-<time>.json'
 make bench-compare A=bench/results/old.json B=bench/results/new.json   # exit 1 on a regression
 make bench-reset                      # empty the database, keep the stack (generate again after it)
@@ -129,17 +147,21 @@ make bench-down                       # stop the stack and delete its volume
 Profiles: `make bench-up` starts the **shipped** profile (stock `postgresql.conf`, what a default
 install runs). `make bench-up PROFILE=tuned` starts the **tuned** one (`BENCH_TUNED` in the
 Makefile: `shared_buffers` 1 GB, `work_mem` 32 MB, `random_page_cost` 1.1, parallel workers,
-`auto_explain` from 500 ms); size it to the machine. Bring the stack down first to switch.
+`auto_explain` from 500 ms); size it to the machine. Bring the stack down first to switch;
+`bench-generate` does not start the stack, so it never restarts it with the other profile.
 `pg_stat_statements` is on in both.
 
-Ports and names move with `BENCH_DB_PORT`, `BENCH_VALKEY_PORT`, `BENCH_APP_PORT` (8495) and
-`BENCH_COMPOSE_PROJECT`.
+Ports move with `BENCH_DB_PORT`, `BENCH_VALKEY_PORT` and `BENCH_APP_PORT` (8495); the compose
+project (`spv-bench`) and its database container (`spv-bench-bench-db-1`) are fixed.
+`BENCH_DATABASE_URL` points the bench at another database (then `--cold restart` is refused:
+it restarts the stack's container; use `--cold discard`).
 
 ## What the runner measures
 
 Each scenario calls the real service functions (`SearchService.search`,
 `IssueService.list_issues`, `SecurityAuditService.list_events`, ...), as the route does, with an
-untimed preparation for what the route's dependencies load. Readers:
+untimed preparation for what the route's dependencies load. A scenario in a project first makes
+the route's reach check (`ProjectService.require_project_access`) for its reader. Readers:
 
 | Reader | Who |
 |---|---|
@@ -148,7 +170,8 @@ untimed preparation for what the route's dependencies load. Readers:
 | `broad` | A person in about 125 projects. |
 | `agent` | A service account acting for `member`: reads are the intersection of both. |
 
-Admin reports and writes run as `admin` only.
+Admin reports and writes run as `admin` only, and so do the reads that take no reader at all
+(the wiki tree, page and history, the nested-set subtree): one reader is enough there.
 
 - Every call runs on its own connection in a transaction that is **rolled back** (services'
   commits become savepoints), so writes leave the dataset as it was. The transaction gets the
@@ -156,11 +179,19 @@ Admin reports and writes run as `admin` only.
 - **Cold:** the first call after the database container restarted (`--cold restart`, the
   default: shared buffers empty; the Docker VM's page cache may stay warm), or after the pool
   was dropped (`--cold discard`: new backends, no cached plans). `--cold none` skips it.
-- **Warm:** `--repeat` calls (default 5) after it: p50 and p95 (nearest rank). The targets apply
-  to the warm p95.
+- **Warm:** `--repeat` calls (default 10) after it: p50 and p95 (nearest rank). The targets
+  apply to the warm p95; `compare` uses the warm median, which is steadier over a few calls.
+- `issues.list.deep_cursor` has no cold timing: its untimed cursor walk warms the caches.
 - Every statement is captured with SQLAlchemy cursor events: the count of queries, and the
-  slowest one of the last warm call with its `EXPLAIN (ANALYZE, BUFFERS)` (rolled back).
+  slowest one of the last warm call with its `EXPLAIN (ANALYZE, BUFFERS)`: rolled back, under
+  the class's statement timeout (2 minutes for a class without one), after replaying the
+  `set_config` calls the call made before it (`hnsw.ef_search`, iterative scans), so a vector
+  plan is the one the call got. The slowest statement of a write is not explained unless
+  `--explain-writes` is passed (it would run the write once more, then roll it back).
 - The query embedding of semantic and hybrid search is a fixed 384-d vector: no model loads.
+  `bench/patches.py` swaps `search_service._query_vector_literal` for it in the runner and in
+  the uvicorn workers (`bench.app:app`); the bench stops with an error if that function is
+  renamed.
 - The result file also holds the server settings, the database size, the top 20 statements of
   `pg_stat_statements` (reset at the start), and the `statement_timeout` a session gets per
   request class, as the server reports it.
@@ -176,11 +207,12 @@ Admin reports and writes run as `admin` only.
 | `issues.list.deep_cursor` | all | the page after walking about 10,000 rows of `P1` with keyset cursors | 300 ms |
 | `issues.list.all_projects` | all | every visible project's open issues | 300 ms |
 | `issues.autocomplete.match` / `no_match` | all | autocomplete on a frequent word, on a word in no row | 100 ms |
-| `tree.descendants.epic` | all | the nested-set subtree of the 1,000-node tree | 300 ms |
+| `tree.descendants.epic` | admin | the nested-set subtree of the 1,000-node tree | 300 ms |
 | `tree.children.visible` | all | the visible children of the big epic | 300 ms |
-| `tree.insert_subtask` | admin | `IssueService.create` under a leaf of the 1,000-node tree (nested-set shift) | none (write) |
-| `wiki.tree` / `wiki.history` | all | `P1`'s page tree; a page's history | 300 ms (bench) |
-| `wiki.page` | all | a page view | 300 ms |
+| `tree.insert_subtask` | admin | `IssueService.create` under the rightmost leaf of the 1,000-node tree (a small nested-set shift) | none (write) |
+| `tree.insert_subtask.leftmost` | admin | the same under the leftmost leaf: the worst case, the shift moves nearly the whole tree | none (write) |
+| `wiki.tree` / `wiki.history` | admin | `P1`'s page tree; a page's history | 300 ms (bench) |
+| `wiki.page` | admin | a page view | 300 ms |
 | `wiki.edit_chunk_diff` | admin | `WikiService.update_page` changing one section of three: the chunk diff re-index | none (write) |
 | `links.hub.depth1` / `depth2` | all | the link graph of the hub issue | 1 s / 3 s |
 | `links.suggested` | all | an issue's suggested links (the `similar` kind) | 1 s |
@@ -193,15 +225,21 @@ Admin reports and writes run as `admin` only.
 | `agents.sessions.steps` | admin | the steps of `P1`'s busiest session (reads `security_audit_logs.issue_ids`) | 1 s (bench) |
 | `agents.issue_tab` | all | the Agents tab of the issue with the most agent steps | 1 s (bench) |
 
-Targets come from the plan's "Pass thresholds" (`targets.toml`; the plan states them for the
-baseline size, the tuned profile, warm). The ones marked "bench" are this harness's own, for
-scenarios the plan does not list. Writes have no target and are compared between runs only.
+Targets are in `targets.toml`: the project's pass thresholds for the baseline size (`full`), the
+tuned profile, warm (page 300 ms, autocomplete 100 ms, search 1 s, dashboard and link graph
+depth 1 1 s, link graph depth 2 3 s, admin report first page 2 s). The ones marked "bench" are
+this harness's own, for scenarios those thresholds do not cover. Writes have no target and are
+compared between runs only.
+
+`agents.sessions.steps` builds its conditions with
+`agent_work_session_reads.project_step_conditions`, the helper the API route and the web page
+use too, so the three stay the same query.
 
 ## The concurrency run
 
-`make bench-concurrency` starts the app (`uvicorn specivo.main:app`, `BENCH_APP_WORKERS`
-workers, default 2, its own pool and statement timeouts, rate limits off) on the bench
-database, signs in `--users` simulated users (the administrators, then Developers and Managers
+`make bench-concurrency` starts the app (`uvicorn bench.app:app`: `specivo.main:app` with the
+fixed query vector; `BENCH_APP_WORKERS` workers, default 2, its own pool and statement timeouts,
+rate limits off) on the bench database, after checking that its port is free, signs in `--users` simulated users (the administrators, then Developers and Managers
 of `P1`), and lets each loop over a request mix with a think time of `--think-min` to
 `--think-max` seconds (0.5-2): issue lists and a cursor walk, autocomplete, issue detail,
 keyword search, hybrid search in a project, the hub's links, a wiki page, the audit log
@@ -222,10 +260,19 @@ own. The writes stay: generate again for a clean dataset.
   `commit`, `options`.
 
 `make bench-run` exits 1 when a target is missed or a scenario fails (`--no-fail` to always
-exit 0). `make bench-compare` lists regressions (a warm p95 more than `--threshold`, default
-25%, *and* more than `--min-delta-ms`, default 10 ms, slower; a scenario that fails now; more
-HTTP errors), improvements, and scenarios in one file only; it exits 1 on a regression. Compare
-runs of the same scale, profile and machine.
+exit 0). `make bench-compare` exits 1 when:
+
+- the runs are not comparable: another scale, seed or anchor day, or other server settings
+  (`ARGS=--force` compares them anyway);
+- a scenario regressed: its warm median more than `--threshold` (default 25%) *and* more than
+  `--min-delta-ms` (default 10 ms) slower, or it fails now;
+- a scenario of the first run is missing from the second, unless the second was a declared
+  subset (`--only` / `--readers`, recorded in its `options`);
+- an HTTP endpoint's error rate grew by more than half a percent of its requests, or its p95
+  regressed as above.
+
+It also lists improvements and scenarios found in one file only. Compare runs of the same
+machine, too: the settings check cannot see the hardware.
 
 A slow scenario: read its `top_statement.plan` first (a sequential scan of a large table, a
 sort spilling to disk, a nested loop over thousands of rows), then the `pg_stat_statements` top

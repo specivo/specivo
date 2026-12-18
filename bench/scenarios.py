@@ -40,16 +40,23 @@ class Scenario:
     readers: tuple[str, ...] = ALL_READERS
     request_class: RequestClass = RequestClass.READ
     write: bool = False
+    #: False when the untimed prepare warms the caches the cold call would measure (the deep cursor walk).
+    cold: bool = True
 
 
 async def _nothing(_s: AsyncSession, _f: Fixtures, _u: User) -> dict[str, Any]:
     return {}
 
 
-async def _project(session: AsyncSession, project_id: int) -> Project:
+async def _project(session: AsyncSession, project_id: int, user: User | None = None) -> Project:
+    """The project, after the reach check the project routes make for *user* (when given)."""
+    from specivo.services.project_service import ProjectService
+
     project = await session.get(Project, project_id)
     if project is None:
         raise LookupError(f"project {project_id} is missing")
+    if user is not None:
+        await ProjectService().require_project_access(session, project, user)
     return project
 
 
@@ -78,7 +85,7 @@ def _hybrid(project: str | None) -> Call:
     async def call(session: AsyncSession, fx: Fixtures, user: User, _a: dict[str, Any]) -> Any:
         from specivo.services.search_service import SearchService
 
-        project_id = fx[project] if project else None
+        project_id = (await _project(session, fx[project], user)).id if project else None
         return await SearchService().hybrid_page(session, " ".join(COMMON), user, project_id=project_id)
 
     return call
@@ -110,7 +117,7 @@ def _list(filters: dict[str, Any], sort: str = "created_at:desc", *, all_project
     async def call(session: AsyncSession, fx: Fixtures, user: User, args: dict[str, Any]) -> Any:
         from specivo.services.issue_service import IssueService
 
-        project_id = None if all_projects else fx["largest_project"]
+        project_id = None if all_projects else (await _project(session, fx["largest_project"], user)).id
         return await IssueService().list_issues(
             session, project_id, dict(filters), sort, 0, 25, user, cursor=args.get("cursor")
         )
@@ -128,6 +135,7 @@ async def _deep_cursor(session: AsyncSession, fx: Fixtures, user: User) -> dict[
     from specivo.services.issue_service import IssueService
 
     service = IssueService()
+    await _project(session, fx["largest_project"], user)
     cursor: str | None = None
     seen = 0
     while seen < DEEP_ROWS:
@@ -158,22 +166,33 @@ async def _descendants(session: AsyncSession, fx: Fixtures, _u: User, _a: dict[s
 async def _children(session: AsyncSession, fx: Fixtures, user: User, _a: dict[str, Any]) -> Any:
     from specivo.services.issue_service import IssueService
 
-    return await IssueService().list_visible_children(session, await _issue(session, fx["epic"]), user)
+    epic = await _issue(session, fx["epic"])
+    await _project(session, epic.project_id, user)
+    return await IssueService().list_visible_children(session, epic, user)
 
 
-async def _subtask_prepare(session: AsyncSession, fx: Fixtures, _u: User) -> dict[str, Any]:
-    return {"project": await _project(session, fx["largest_project"])}
+async def _subtask_prepare(session: AsyncSession, fx: Fixtures, user: User) -> dict[str, Any]:
+    return {"project": await _project(session, fx["largest_project"], user)}
 
 
-async def _insert_subtask(session: AsyncSession, fx: Fixtures, user: User, args: dict[str, Any]) -> Any:
-    from specivo.schemas.issue import IssueCreate
-    from specivo.services.issue_service import IssueService
+def _insert_subtask(leaf: str) -> Call:
+    """``IssueService.create`` under a leaf of the big tree: the nested-set shift moves every node to its right.
 
-    project: Project = args["project"]
-    data = IssueCreate(project_key=project.key, tracker_id=1, subject=f"Bench subtask {MEDIUM}", parent_id=fx.tree_leaf)
-    issue = await IssueService().create(session, project, data, user)
-    await session.flush()
-    return issue
+    *leaf* ``last`` (the rightmost leaf) shifts little; ``first`` (the leftmost) shifts nearly the whole tree.
+    """
+
+    async def call(session: AsyncSession, fx: Fixtures, user: User, args: dict[str, Any]) -> Any:
+        from specivo.schemas.issue import IssueCreate
+        from specivo.services.issue_service import IssueService
+
+        project: Project = args["project"]
+        parent = fx.tree_leaf_first if leaf == "first" else fx.tree_leaf
+        data = IssueCreate(project_key=project.key, tracker_id=1, subject=f"Bench subtask {MEDIUM}", parent_id=parent)
+        issue = await IssueService().create(session, project, data, user)
+        await session.flush()
+        return issue
+
+    return call
 
 
 # ---------------------------------------------------------------------------
@@ -293,7 +312,7 @@ def _ai_report(*, project: bool, rollup: bool = True) -> Call:
         from specivo.services.ai_spend_report_service import AiSpendReportService
         from specivo.services.ai_usage_rollup import rollup_reads
 
-        scope = await _project(session, fx["largest_project"]) if project else None
+        scope = await _project(session, fx["largest_project"], user) if project else None
         with rollup_reads(rollup):
             return await AiSpendReportService().report(
                 session,
@@ -322,22 +341,17 @@ async def _budget_month(session: AsyncSession, fx: Fixtures, _u: User, _a: dict[
 async def _sessions_list(session: AsyncSession, fx: Fixtures, user: User, _a: dict[str, Any]) -> Any:
     from specivo.services import agent_work_session_reads as reads
 
-    return await reads.list_for_project(session, await _project(session, fx["largest_project"]), user)
+    return await reads.list_for_project(session, await _project(session, fx["largest_project"], user), user)
 
 
 async def _session_steps(session: AsyncSession, fx: Fixtures, user: User, _a: dict[str, Any]) -> Any:
     from specivo.services import agent_work_session_reads as reads
-    from specivo.services.agent_session_service import PROJECT_FREE_TOOLS
-    from specivo.services.agent_session_steps import session_step_source, steps_page
-    from specivo.services.security_audit_service import project_rows_clause
+    from specivo.services.agent_session_steps import project_step_conditions, session_step_source, steps_page
 
-    project = await _project(session, fx["largest_project"])
+    project = await _project(session, fx["largest_project"], user)
     row = await reads.get_for_project(session, project, fx["agent_session_row"], user)
     source = await session_step_source(session, project, user, row)
-    conditions = [project_rows_clause(project.id, PROJECT_FREE_TOOLS, None)]
-    hidden = await reads.hidden_steps_clause(session, user)
-    if hidden is not None:
-        conditions.append(hidden)
+    conditions = await project_step_conditions(session, project.id, user)
     return await steps_page(session, source.windows, source.client, conditions, visible=set(source.threads))
 
 
@@ -345,7 +359,7 @@ async def _issue_tab(session: AsyncSession, fx: Fixtures, user: User, _a: dict[s
     from specivo.services.agent_timeline_service import AgentTimelineService
 
     issue = await _issue(session, fx["agent_issue"])
-    project = await _project(session, issue.project_id)
+    project = await _project(session, issue.project_id, user)
     return await AgentTimelineService().page(session, user, project, issue)
 
 
@@ -366,22 +380,35 @@ _LISTS = [
     Scenario("issues.list.updated", "issues", _list({}, "updated_at:desc")),
     Scenario("issues.list.metadata", "issues", _list({"metadata_filters": [("component", "c3")]})),
     Scenario("issues.list.tag", "issues", _list({"tag_id": 1, "status": "all"})),
-    Scenario("issues.list.deep_cursor", "issues", _list({"status": "all"}, "updated_at:desc"), _deep_cursor),
+    Scenario(
+        "issues.list.deep_cursor", "issues", _list({"status": "all"}, "updated_at:desc"), _deep_cursor, cold=False
+    ),
     Scenario("issues.list.all_projects", "issues", _list({}, all_projects=True)),
     Scenario("issues.autocomplete.match", "issues", _autocomplete(COMMON[0])),
     Scenario("issues.autocomplete.no_match", "issues", _autocomplete(ABSENT)),
 ]
 _TREES = [
-    Scenario("tree.descendants.epic", "tree", _descendants),
+    # The nested-set read does not depend on the reader.
+    Scenario("tree.descendants.epic", "tree", _descendants, None, ADMIN_ONLY),
     Scenario("tree.children.visible", "tree", _children),
     Scenario(
-        "tree.insert_subtask", "tree", _insert_subtask, _subtask_prepare, ADMIN_ONLY, RequestClass.WRITE, write=True
+        "tree.insert_subtask", "tree", _insert_subtask("last"), _subtask_prepare, ADMIN_ONLY, RequestClass.WRITE, True
+    ),
+    Scenario(
+        "tree.insert_subtask.leftmost",
+        "tree",
+        _insert_subtask("first"),
+        _subtask_prepare,
+        ADMIN_ONLY,
+        RequestClass.WRITE,
+        write=True,
     ),
 ]
 _WIKI = [
-    Scenario("wiki.tree", "wiki", _wiki_tree),
-    Scenario("wiki.page", "wiki", _wiki_page),
-    Scenario("wiki.history", "wiki", _wiki_history),
+    # The wiki reads take no reader (the route checks the project before them): one reader is enough.
+    Scenario("wiki.tree", "wiki", _wiki_tree, None, ADMIN_ONLY),
+    Scenario("wiki.page", "wiki", _wiki_page, None, ADMIN_ONLY),
+    Scenario("wiki.history", "wiki", _wiki_history, None, ADMIN_ONLY),
     Scenario("wiki.edit_chunk_diff", "wiki", _wiki_edit, _wiki_edit_prepare, ADMIN_ONLY, RequestClass.WRITE, True),
 ]
 _GRAPH = [

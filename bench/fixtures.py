@@ -24,29 +24,37 @@ SMALL_PROJECT_SQL = """
     ORDER BY issue_sequence, id OFFSET (SELECT count(*) / 2 FROM projects WHERE is_public AND issue_sequence > 0)
     LIMIT 1"""
 
+#: Looked up with ``:project`` (the main project from the dataset's metadata) bound.
 _LOOKUPS: dict[str, str] = {
-    "largest_project": "SELECT project_id FROM issues GROUP BY project_id ORDER BY count(*) DESC LIMIT 1",
     "small_project": SMALL_PROJECT_SQL.replace("SELECT key", "SELECT id", 1),
     "hub_issue": "SELECT target_issue_id FROM entity_links WHERE target_issue_id IS NOT NULL"
     " GROUP BY 1 ORDER BY count(*) DESC LIMIT 1",
-    "epic": "SELECT parent_id FROM issues WHERE parent_id IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT 1",
-    # The root of the deepest tree, and a leaf at its bottom.
-    "tree_root": """
-        SELECT root_id FROM issues WHERE parent_id IS NOT NULL GROUP BY root_id
-        ORDER BY max(rgt) DESC, root_id LIMIT 1 OFFSET 1""",
+    "epic": "SELECT id FROM issues WHERE project_id = :project AND sequence_number = :epic_sequence",
+    "tree_root": "SELECT id FROM issues WHERE project_id = :project AND sequence_number = :tree_root_sequence",
     "suggested_issue": """
         SELECT source_issue_id FROM entity_suggestions s JOIN issues i ON i.id = s.source_issue_id
-        WHERE i.project_id = 1 AND NOT i.is_private GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1""",
+        WHERE i.project_id = :project AND NOT i.is_private GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1""",
     "wiki_page": """
-        SELECT p.id FROM wiki_pages p WHERE p.wiki_id = 1 AND p.parent_id IS NOT NULL
+        SELECT p.id FROM wiki_pages p JOIN wikis w ON w.id = p.wiki_id
+        WHERE w.project_id = :project AND p.parent_id IS NOT NULL
         ORDER BY (SELECT count(*) FROM wiki_contents c WHERE c.page_id = p.id) DESC, p.id LIMIT 1""",
     "agent_issue": """
-        SELECT a.issue_id FROM agent_work_session_issues a WHERE a.project_id = 1 AND a.issue_id IS NOT NULL
+        SELECT a.issue_id FROM agent_work_session_issues a WHERE a.project_id = :project AND a.issue_id IS NOT NULL
         GROUP BY 1 ORDER BY sum(a.step_count) DESC, 1 LIMIT 1""",
     "agent_session_row": """
         SELECT s.id FROM agent_work_sessions s JOIN agent_work_session_issues a ON a.work_session_id = s.id
-        WHERE a.project_id = 1 AND s.id = s.root_id GROUP BY s.id ORDER BY max(s.step_count) DESC, s.id LIMIT 1""",
+        WHERE a.project_id = :project AND s.id = s.root_id GROUP BY s.id ORDER BY max(s.step_count) DESC, s.id
+        LIMIT 1""",
 }
+_LEAF = "SELECT id FROM issues WHERE root_id = :root AND rgt = lft + 1 ORDER BY lft {order} LIMIT 1"
+
+
+def main_project(meta: dict[str, Any]) -> dict[str, int]:
+    """The main (largest) project of the dataset: ``id``, ``epic_sequence``, ``tree_root_sequence``."""
+    found = meta.get("main_project")
+    if not found:
+        raise SystemExit("the bench dataset predates the main project metadata: generate it again")
+    return {str(k): int(v) for k, v in found.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +63,9 @@ class Fixtures:
     readers: dict[str, int]
     ids: dict[str, int]
     former_login: str
+    #: The rightmost and the leftmost leaf of the big tree (an insert under the first shifts nearly all of it).
     tree_leaf: int
+    tree_leaf_first: int
     wiki_slug: str
 
     def __getitem__(self, name: str) -> int:
@@ -66,16 +76,16 @@ async def load(conn: AsyncConnection, meta: dict[str, Any]) -> Fixtures:
     """Look up every fixture row; fails when the dataset lacks one."""
     if not meta.get("anchor"):
         raise SystemExit("the bench database holds no generated dataset: run `make bench-generate` first")
-    ids: dict[str, int] = {}
+    main = main_project(meta)
+    binds = {"project": main["id"], **main}
+    ids: dict[str, int] = {"largest_project": main["id"]}
     for name, sql in _LOOKUPS.items():
-        value = await conn.scalar(text(sql))
+        value = await conn.scalar(text(sql), binds)
         if value is None:
             raise SystemExit(f"the dataset has no row for fixture {name!r}: generate it again")
         ids[name] = int(value)
-    leaf = await conn.scalar(
-        text("SELECT id FROM issues WHERE root_id = :root AND rgt = lft + 1 ORDER BY lft DESC LIMIT 1"),
-        {"root": ids["tree_root"]},
-    )
+    last = await conn.scalar(text(_LEAF.format(order="DESC")), {"root": ids["tree_root"]})
+    first = await conn.scalar(text(_LEAF.format(order="ASC")), {"root": ids["tree_root"]})
     slug = await conn.scalar(text("SELECT slug FROM wiki_pages WHERE id = :id"), {"id": ids["wiki_page"]})
     former = await conn.scalar(text("SELECT value ->> 'former_login' FROM bench_gen.meta WHERE key = 'renamed'"))
     return Fixtures(
@@ -83,6 +93,7 @@ async def load(conn: AsyncConnection, meta: dict[str, Any]) -> Fixtures:
         readers={str(k): int(v) for k, v in meta["readers"].items()},
         ids=ids,
         former_login=str(former or "user4000"),
-        tree_leaf=int(leaf or ids["tree_root"]),
+        tree_leaf=int(last or ids["tree_root"]),
+        tree_leaf_first=int(first or ids["tree_root"]),
         wiki_slug=str(slug),
     )

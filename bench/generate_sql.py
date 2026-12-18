@@ -516,9 +516,9 @@ AI_USAGE = [
              -- many entries a day share a rollup key, as with real reporters.
              CROSS JOIN LATERAL (SELECT bench_gen.pick(g, 124, {ai_people}) AS person) u
              LEFT JOIN LATERAL (
-                 SELECT w.user_id AS agent, w.api_key_id AS key_id, u.works_for_id AS person, w.started_at,
+                 SELECT w.user_id AS agent, w.api_key_id AS key_id, wu.works_for_id AS person, w.started_at,
                         w.external_session_id, i.project_id AS issue_project
-                 FROM agent_sessions w JOIN users u ON u.id = w.user_id JOIN issues i ON i.id = w.issue_id
+                 FROM agent_sessions w JOIN users wu ON wu.id = w.user_id JOIN issues i ON i.id = w.issue_id
                  WHERE a.is_agent AND w.id = bench_gen.pick(g, 129, {agent_windows})) s ON true) e""",
 ]
 
