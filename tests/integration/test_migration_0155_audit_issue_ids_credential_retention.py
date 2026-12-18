@@ -6,8 +6,10 @@ of the upgrade without the column (left to the backfill job, which is not
 marked done); a row written after it gets the column from the trigger. The
 partial index of the rows without it is valid on the parent and on every partition,
 and the check of the migration and the backfill's probe read it; the downgrade takes
-everything away and a second upgrade puts it back. The upgrade always ends at
-head, and the rows the test wrote are deleted, even when an assertion fails.
+everything away and a second upgrade puts it back. Audit rows other tests left
+are set aside first, so the table holds only the test's own rows. The upgrade
+always ends at head, the rows the test wrote are deleted and the others are put
+back, even when an assertion fails.
 """
 
 from __future__ import annotations
@@ -25,6 +27,8 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _MARKER = "migration-0155"
+#: Where the audit rows of other tests wait while this one runs.
+_STASH = "migration_0155_other_audit_rows"
 
 
 def _alembic(*args: str) -> None:
@@ -100,7 +104,33 @@ async def _job_done() -> bool:
     return await _exists("EXISTS (SELECT 1 FROM maintenance_jobs WHERE job = 'audit_issue_ids' AND state = 'done')")
 
 
+async def _set_aside_other_rows() -> None:
+    """Move every audit row the test did not write into :data:`_STASH`, so the table holds only the test's.
+
+    The migration marks the backfill done only when no row lacks the column, and the plan check
+    reads the default partition: rows other tests left (the serial run follows the parallel one on
+    the same database, and a row written outside a test's tracking stays) would decide both.
+    """
+    await _execute(f"DROP TABLE IF EXISTS {_STASH}")
+    await _execute(f"CREATE TABLE {_STASH} AS SELECT * FROM security_audit_logs")
+    await _execute("DELETE FROM security_audit_logs")
+
+
+async def _put_back_other_rows() -> None:
+    """Put the rows :func:`_set_aside_other_rows` moved back, ids included, at head."""
+    columns = ", ".join(
+        f'"{name}"'
+        for (name,) in await _execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = :t ORDER BY ordinal_position",
+            {"t": _STASH},
+        )
+    )
+    await _execute(f"INSERT INTO security_audit_logs ({columns}) SELECT {columns} FROM {_STASH}")
+    await _execute(f"DROP TABLE {_STASH}")
+
+
 async def test_the_upgrade_adds_the_column_trigger_and_indexes_and_the_downgrade_takes_them_away() -> None:
+    await _set_aside_other_rows()
     _alembic("downgrade", "0154")
     try:
         assert set((await _schema()).values()) == {False}
@@ -140,5 +170,8 @@ async def test_the_upgrade_adds_the_column_trigger_and_indexes_and_the_downgrade
         valid, partitions, covered = await _missing_state()
         assert valid is True and covered == partitions
     finally:
-        _alembic("upgrade", "head")
-        await _execute("DELETE FROM security_audit_logs WHERE details->>'marker' = :m", {"m": _MARKER})
+        try:
+            _alembic("upgrade", "head")
+            await _execute("DELETE FROM security_audit_logs WHERE details->>'marker' = :m", {"m": _MARKER})
+        finally:
+            await _put_back_other_rows()

@@ -5,7 +5,7 @@ Dates are explicit: the purge is given the day it runs on, never the clock.
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -127,10 +127,18 @@ def _plan_nodes(node: dict) -> list[dict]:
     return nodes
 
 
-async def test_the_batch_is_the_oldest_rows_read_on_the_created_at_index(db_session: AsyncSession) -> None:
+#: Rows the plan test gives the table: enough that the index beats a scan and a sort, as on a real instance.
+PLAN_ROWS = 5000
+
+
+async def test_the_batch_is_the_oldest_rows_read_on_the_created_at_index(db_session: AsyncSession, owner) -> None:
     # A generic plan (asyncpg's prepared statements) knows neither the cutoff nor the batch size, and no
     # planner setting is changed: the batch is fetched first (an InitPlan) in created_at order, which
     # the index gives without a sort, and the delete never joins the batch against the table.
+    # The table gets rows and fresh statistics first (ANALYZE counts the transaction's own rows): on
+    # the shared test database it may be recorded as empty, and an empty table is rightly scanned.
+    await _seed(db_session, owner, *(datetime(2020, 1, 1, tzinfo=UTC) + timedelta(hours=n) for n in range(PLAN_ROWS)))
+    await db_session.execute(text("ANALYZE credential_audit_logs"))
     stmt = purge_batch_statement(CUTOFF, 1000)
     sql = str(stmt.compile(dialect=db_session.get_bind().dialect, compile_kwargs={"render_postcompile": True}))
     await db_session.execute(

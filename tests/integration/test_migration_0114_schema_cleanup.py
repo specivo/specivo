@@ -7,7 +7,8 @@ widens the columns and sequences and swaps the indexes, the downgrade puts back
 again, with every row and id kept throughout. The checks compare definitions:
 every index definition and column type after the round trip equals the one
 before it, and at 0113 the schema guard's redundancy check finds exactly the
-indexes the migration drops (each with the cover the migration names present).
+indexes the migration drops (each with the cover the migration names present),
+besides the ones a later migration drops.
 
 The downgrade refuses, naming the column or the sequence, when an id has gone
 past the INTEGER range, and changes nothing.
@@ -68,6 +69,11 @@ _WIDENED = {
     ("import_id_map", "target_id"),
 }
 _SEQUENCES = ("journals_id_seq", "journal_details_id_seq", "search_chunks_id_seq")
+#: Indexes 0114 kept that the schema guard has called redundant since a later change taught it that
+#: an index led by expressions can cover one too: ``ix_tags_project_id`` (from 0024) leads
+#: ``uq_tags_project_name_lower (project_id, lower(name))``. Migration 0154 drops it and its
+#: downgrade builds it again, so the schema at 0114 and 0113 still has it.
+_REDUNDANT_UNTIL_0154 = frozenset({"ix_tags_project_id"})
 
 
 def _alembic(*args: str) -> subprocess.CompletedProcess[str]:
@@ -213,7 +219,7 @@ async def _assert_at_0114() -> None:
     # Each dropped index names the index that covers it, and that one is there.
     covers = {cover for _definition, cover in _MIGRATION._DROPPED.values()}
     assert await _index_names(covers) == covers
-    assert await _redundant_index_names() == set()
+    assert await _redundant_index_names() == _REDUNDANT_UNTIL_0154
     # The partitions follow the parent: none keeps an index on event_type or user_id alone.
     leftovers = await _execute(
         "SELECT indexname FROM pg_indexes WHERE tablename LIKE 'security_audit_logs%' "
@@ -227,7 +233,7 @@ async def _assert_at_0113() -> None:
     assert await _sequence_types() == dict.fromkeys(_SEQUENCES, "integer")
     assert await _index_names(_MIGRATION._ADDED) == set()
     # The dropped indexes are back, and they are exactly the ones the guard calls redundant.
-    assert await _redundant_index_names() == set(_MIGRATION._DROPPED)
+    assert await _redundant_index_names() == set(_MIGRATION._DROPPED) | _REDUNDANT_UNTIL_0154
 
 
 async def test_upgrade_downgrade_upgrade_keeps_the_data() -> None:
