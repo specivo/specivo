@@ -31,7 +31,10 @@ The viewer groups event types into categories:
 | API requests | What an API key or bearer token does through the REST API: every write (`api_request`) and a summary of its reads (`api_key_used`). See [REST API requests](#rest-api-requests). |
 
 Every MCP tool call is recorded with `source: mcp` in its details, including the client address,
-request id and user agent of the call.
+request id and user agent of the call. The rows of a call are written shortly after it has answered
+(about a tenth of a second or more), not before. Under heavy load or while the database is
+unreachable, some rows can be dropped; the `api` then logs a warning with the event types and how
+many were dropped, never the rows' contents.
 
 ### REST API requests
 
@@ -391,8 +394,10 @@ meeting writes `on_behalf_of_refused` (permission `view_meetings`) instead.
 
 While the cache server (Valkey) is unreachable, Specivo cannot tell repeated requests apart across
 its workers. Each worker then keeps the hour of `meeting_media_played` itself: at most one row per
-worker, account, API key, recording, address and hour, and never none. Download rows are written
-for every request while Valkey is down.
+worker, account, API key, recording, address and hour, and never none. Download rows follow the
+same rule: each worker keeps its own window (a minute for whole downloads, an hour for partial
+ones) and counts the downloads it left out into its next row of the same key as `suppressed`. A
+count is lost if its worker stops first; that is logged as a warning.
 
 ### Meeting passage links
 

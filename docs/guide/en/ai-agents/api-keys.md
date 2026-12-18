@@ -226,6 +226,26 @@ forbid it, the request is refused with 403 `on_behalf_of_not_permitted` and audi
 listing the person's allowed statuses. In a bulk edit such an issue is listed under failed with that
 code, and a date cascade marks it as blocked. The administrator bypass of workflow rules applies only
 when the person is an administrator.
+The statuses offered to the agent (the status picker, `GET /api/v1/issues/{key}/allowed-statuses/`
+and the MCP issue tools) are only those both workflows allow.
+
+### What the agent can read
+
+An agent that works for a person reads only what both of them may see. This covers issues, wiki
+pages, search hits (decisions included), time and AI usage entries, excerpts, and the names of
+users: in autocomplete, on boards and issue pages, in notifications, activity, watchers, the
+calendar and meeting participants. The agent always sees its own name.
+
+Something the person may not see answers as if it did not exist: `404` over the REST API, *not
+found* over MCP, and nothing in lists and search. If the person is deactivated, the agent reads
+nothing, and lists no user but itself. An agent that works for nobody reads what its own roles show
+it.
+
+A file the agent uploads, and time it logs, record the person it worked for. They count as that
+person's own only: after the agent is moved to another person, the new person needs their general
+rights (for example *Edit any time entry*) to change them. Time an agent logs with a commit command
+is stored with the source `commit` (see
+[Log time from a commit](../projects/time-tracking.md#log-time-from-a-commit)).
 
 ### Issues an agent creates for a person
 
@@ -247,8 +267,10 @@ created for:
   them, and whatever its role it no longer sees the private ones. Its new person gets no authorship
   rights on them (resolving threads, adding files) through it. It still sees and works on them in
   every other way its roles allow, for example when they are assigned to it or, for issues that are
-  not private, when its role shows all issues. So when you move an agent, unassign it from the
-  previous person's private issues, or its new person can read them through it;
+  not private, when its role shows all issues. An issue its new person may not see is hidden from
+  the agent too (see [What the agent can read](#what-the-agent-can-read)). The agent's page under
+  **Administration → Users** warns when the agent is assigned to such issues, lists them, and
+  offers **Unassign the agent from them**, which records each change in the issue's history;
 - an agent that works for nobody keeps the issues it created while it worked for nobody;
 - an issue that records no person (created by an agent that worked for nobody, or older than this
   record and not filled in by the upgrade) is nobody's own through the agent: an agent that works
@@ -278,6 +300,9 @@ away from the agent at once. An administrator agent that works for nobody keeps 
 Notifications follow the same rule: such an agent gets none about issues or private notes its
 roles do not show it, and its notification list and unread counts leave out any it got earlier.
 The account's page in **Admin > Users** says so under **Works for** while its rights are held back.
+
+An administrator agent can never approve, reject or mark paid the AI reimbursement claim of the
+person it works for, even when that person is an administrator: another administrator decides it.
 
 To keep the two in step, Specivo refuses to set an administrator agent to work for a person who is
 not an administrator (`422 works_for_admin_agent` from `PUT /api/v1/admin/users/{id}/works-for/`,

@@ -91,7 +91,8 @@ Every time entry records how it was written, and that never changes when the ent
 
 | How | Marked as |
 |---|---|
-| In the web UI: the log-time form, a timer stopped there, a commit command | Logged by a person |
+| In the web UI: the log-time form, a timer stopped there | Logged by a person |
+| By a [commit command](#log-time-from-a-commit) | Logged by a person, marked **Commit** |
 | By an [importer](../install/importing.md) | Logged by a person (imported) |
 | Through the REST API with an API key | **API** |
 | Through an MCP tool (`specivo_log_time`, `specivo_timer`) | **Agent** |
@@ -103,7 +104,9 @@ author is unknown. Such entries carry a
 badge in the time lists and on the issue's **Time** tab: **Agent**, or **API** for a person's own
 API key, followed by the client that sent it when Specivo knows it (for example *Agent ·
 claude-code*). A timer belongs to whoever stops it: started by an agent and stopped by you in the web
-UI, it is yours. Deleting an API key keeps the mark; only the client name goes.
+UI, it is yours. Deleting an API key keeps the mark; only the client name goes. A person's time logged
+by a commit command carries a **Commit** badge. A commit by an agent's account logs agent time,
+with the **Agent** badge.
 
 **Spent hours are people's hours.** The issue sidebar's *Time Logged*, the **Time** tab total and the
 totals of a version and a sprint leave out the hours agents logged and show them separately as
@@ -119,8 +122,12 @@ with `specivo_log_time` or a timer under a person's account. Administrators can 
 [Upgrading to 0.16.0](../install/upgrading.md#time-entries-logged-by-agents-before-0160). Hours, dates,
 comments and authors are never changed.
 
-Over the REST API every time entry has `source` (`manual`, `api`, `mcp` or `import`), `agent_logged`
-and `client_name`, and a project's list takes the filters `source` and `agent_logged=true|false`.
+Time logged by commit commands before 0.19.0 is `manual` too: the history does not say which
+entries came from a commit.
+
+Over the REST API every time entry has `source` (`manual`, `api`, `mcp`, `import` or `commit`),
+`agent_logged` and `client_name`, and a project's list takes the filters `source` and
+`agent_logged=true|false`.
 
 ### Which number is which
 

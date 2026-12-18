@@ -110,6 +110,23 @@ retry a read tool after a dropped session and ask for approval only on writes. C
 `specivo_add_comment`, `specivo_log_time`, `specivo_log_ai_usage` and `specivo_timer` are not
 idempotent: a client should check before it repeats them after a timeout.
 
+### Limits on running tool calls
+
+Specivo runs at most 16 tool calls at once for one API key, 24 for one person over all their keys,
+and 64 in each `api` process. A call past one of these limits fails at once, before it does
+anything, with **The server is busy with too many tool calls; retry in a moment**. The message is
+the same whichever limit was hit. Agents that run many tools in parallel should wait a moment and
+retry the call.
+
+Searches have their own budget: `specivo_search` and `specivo_who_knows` with a `query` share
+`SEARCH_RATE_LIMIT_PER_MINUTE` searches a minute per user, 60 by default (see
+[Search rate limits](../install/configuration.md#search-rate-limits)). A tool past it answers
+`rate_limit_exceeded` with the seconds to wait.
+
+A tool that reads too much at once can hit the
+[request time limit](../install/configuration.md#statement-timeouts). It then returns an error that
+says how to narrow the call: a filter, one project, a smaller `limit`, or paging.
+
 ## Verify the connection
 
 Once the client reloads, it should discover the `specivo_…` tools. Ask the agent to run
