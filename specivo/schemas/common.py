@@ -64,7 +64,7 @@ class HealthResponse(BaseModel):
     redis: str
     #: Valkey's memory against VALKEY_MEMORY_WARN_MB: ok, high or unknown (specivo.core.valkey_memory).
     redis_memory: str = "unknown"
-    #: Conversation partitions: ok, missing (next month), blocked (a month pointed into from another) or unknown
-    #: (specivo.services.conversation_partitions).
+    #: Conversation partitions: ok, missing (next month), blocked (a month pointed into from another, as the daily
+    #: task last read it) or unknown (specivo.services.conversation_partitions).
     partitions: str = "unknown"
     version: str

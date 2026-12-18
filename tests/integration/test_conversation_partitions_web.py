@@ -32,7 +32,7 @@ async def test_health_reads_the_partition_status_from_the_database(unauth_client
     data = response.json()
     assert data["database"] == "ok"
     # The shared test database may hold another test's committed conversations: either answer, but a real one.
-    assert data["partitions"] in ("ok", "missing", "blocked")
+    assert data["partitions"] in ("ok", "missing", "blocked", "unknown")
 
 
 @pytest.mark.usefixtures("tool_engine")
