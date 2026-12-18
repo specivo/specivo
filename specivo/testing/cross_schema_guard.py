@@ -14,7 +14,9 @@ Opting out: the marker ``allow_cross_schema_sql`` on a test that builds such
 a statement on purpose (the boundary test's own negative case), the comment
 :data:`TEST_READ` in a test helper's statement (it reads a meeting's
 conversation in one statement), or
-``SPECIVO_CROSS_SCHEMA_GUARD=0`` for a whole run (to measure its cost).
+``SPECIVO_CROSS_SCHEMA_GUARD=0`` for a whole local run (to measure its
+cost; refused when ``CI`` is set). The comment is for ``specivo/testing``
+only: a unit test fails when it appears anywhere else under ``specivo/``.
 Statements sent on engines the test makes itself are not seen.
 """
 
@@ -37,7 +39,12 @@ _SHOWN = 400
 
 
 def enabled() -> bool:
-    return os.environ.get(ENV_SWITCH, "1") != "0"
+    """Whether the guard runs; switching it off is refused on CI (``CI`` set), where it must always run."""
+    if os.environ.get(ENV_SWITCH, "1") != "0":
+        return True
+    if os.environ.get("CI", "").lower() not in ("", "0", "false"):
+        raise RuntimeError(f"{ENV_SWITCH}=0 is for a local measurement only; CI runs with the guard")
+    return False
 
 
 @cache

@@ -4,9 +4,10 @@ A passage's ``occurred_at`` is the meeting's start plus its offset, so moving
 the meeting moves every passage's time (one ``UPDATE``), while the ids, and
 so the month partitions the rows were stored in, stay: a row's partition
 month is the month it was stored in. A redaction writes its own rows in the
-month of the oldest row it hides and moves a hidden row of another month
-into it, so no history row points across a month boundary (which would keep
-a month in the default partition and refuse its drop).
+month of its passage and moves a hidden row of another month into it, so no
+history row points across a month boundary (which would keep a month in the
+default partition and refuse its drop), and dropping an older month under
+retention never takes the redaction of a passage it leaves.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 START = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
 #: Two minutes before the end of May (UTC): the first cue is in May, the others in June.
 MONTH_END = datetime(2026, 5, 31, 23, 59, 58, tzinfo=UTC)
+#: Six hundred milliseconds before the end of May: a split of the first cue at 800 ms lands in June.
+SPLIT_START = datetime(2026, 5, 31, 23, 59, 59, 400000, tzinfo=UTC)
 VTT = (
     b"WEBVTT\n\n"
     b"00:00:00.000 --> 00:00:01.000\n<v Alex Kim>The vault code is 4417.</v>\n\n"
@@ -172,3 +175,96 @@ async def test_a_redaction_across_the_end_of_a_month_keeps_every_row_in_one_mont
     history = (await call(client, world, "author", "GET", f"{world.base}{number}/revisions/")).json()["items"]
     assert history
     assert await db_session.scalar(select(Passage.id).where(Passage.conversation_id == conversation_id).limit(1))
+
+
+def _month_floor(at: datetime) -> uuid.UUID:
+    """The smallest UUID v7 of *at*'s millisecond: every id below it is older."""
+    return uuid.UUID(int=int(at.timestamp() * 1000) << 80)
+
+
+async def test_a_redaction_of_a_split_passage_survives_the_drop_of_the_older_month(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world, SPLIT_START)
+    conversation_id = (await meeting_row(db_session, world, number)).conversation_id
+    base = f"{world.base}{number}/passages"
+    one = next(p for p in (await call(client, world, "author", "GET", f"{base}/")).json()["items"] if p["number"] == 1)
+    edit = {"lock_version": one["lock_version"], "text": "The vault code is 4417, rotate it."}
+    assert (await call(client, world, "author", "PATCH", f"{base}/1/", json=edit)).is_success  # a May row
+    split = await call(client, world, "author", "POST", f"{base}/1/split/", json={"at": 9, "at_ms": 800})
+    assert split.is_success, split.text
+    passages = await _passages(db_session, conversation_id)
+    second_id = passages[1][0]
+    assert (month_of(passages[0][0]).month, month_of(second_id).month) == (5, 6)
+    second = await db_session.scalar(select(Passage.number).where(Passage.id == second_id))
+
+    login = await client.post(
+        "/api/v1/auth/login/", json={"login": world.user("author").login, "password": TEST_PASSWORD}
+    )
+    signed_in = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    resp = await client.post(f"{base}/{second}/redact/", json={}, headers=signed_in)
+    assert resp.status_code == 200, resp.text
+    june = month_of(second_id)
+    assert {month for _kind, month in await _history_months(db_session, conversation_id)} == {june}
+
+    # Retention drops May: every row of the conversation stored before June goes.
+    floor = _month_floor(datetime(2026, 6, 1, tzinfo=UTC))
+    for table in ("passage_revisions", "passage_redactions", "passages"):
+        await db_session.execute(
+            text(f"DELETE FROM conv.{table} WHERE conversation_id = :c AND id < :floor"),
+            {"c": conversation_id, "floor": floor},
+        )
+    redaction = await db_session.scalar(
+        select(PassageRedaction).where(
+            PassageRedaction.conversation_id == conversation_id, PassageRedaction.passage_number == second
+        )
+    )
+    assert redaction is not None  # the June passage is still recorded as hidden
+    kept = await db_session.scalars(
+        select(PassageRevisionOriginal.old_text).where(PassageRevisionOriginal.redaction_id == redaction.id)
+    )
+    assert any("4417" in (t or "") for t in kept)  # and the May edit it hid went along into June
+
+
+def _backfill_module():
+    import importlib.util
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0159_meeting_passage_times_follow_reschedule.py"
+    )
+    spec = importlib.util.spec_from_file_location("migration_0159", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def test_the_backfill_sets_times_of_a_meeting_rescheduled_before_the_upgrade(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world, START)
+    conversation_id = (await meeting_row(db_session, world, number)).conversation_id
+    kept = await _meeting(client, world, START)
+    kept_id = (await meeting_row(db_session, world, kept)).conversation_id
+    kept_before = await _passages(db_session, kept_id)
+    # As an older version left it: the meeting moved, its passages kept the old times.
+    moved_to = datetime(2027, 1, 20, 14, 0, tzinfo=UTC)
+    await db_session.execute(
+        text("UPDATE meetings SET starts_at = :at, ends_at = NULL WHERE conversation_id = :c"),
+        {"at": moved_to, "c": conversation_id},
+    )
+    before = await _passages(db_session, conversation_id)
+
+    changed = await db_session.run_sync(lambda session: _backfill_module().backfill(session.connection()))
+
+    after = await _passages(db_session, conversation_id)
+    assert changed >= 3
+    assert [at for _id, at, _home in after] == [
+        moved_to,
+        moved_to + timedelta(seconds=4),
+        moved_to + timedelta(seconds=8),
+    ]
+    assert [(pid, home) for pid, _at, home in after] == [(pid, home) for pid, _at, home in before]
+    assert await _passages(db_session, kept_id) == kept_before  # a meeting never moved: nothing written
+    assert await db_session.run_sync(lambda session: _backfill_module().backfill(session.connection())) == 0

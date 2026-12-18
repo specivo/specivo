@@ -638,18 +638,29 @@ lock on the audit log and waits at most 10 seconds for it; if it gives up, run t
 The bundled `db` service already runs PostgreSQL 19. With an external database below 18,
 [upgrade the server](configuration.md#upgrading-an-external-database) before you upgrade Specivo.
 
-### Transcript history stays in one month (migration `0157`)
+### Transcript history stays in one month (migrations `0157` to `0159`)
 
 Transcripts are stored in month partitions. A redaction now keeps its own rows and the history rows
-it hides in one month, so a month can always be split out of the default partition and dropped
-whole. Migration `0157` moves the few hidden rows an older version stored in another month than
-their redaction (a meeting that ran over the end of a month, split, then redacted). The upgrade
-needs nothing from you. If a month still points into another, `/health/` reports
-`"partitions": "blocked"` and the dashboard's Conversation storage section names the month. Such a
-month stays in the default partition and is never dropped.
+it hides in the month of its passage (for a passage that is gone, the newest month among the rows
+it hides), so a month can always be split out of the default partition and dropped whole, and
+dropping an older month never takes the redaction of a passage that stays. Migration `0157` moves
+the rows an older version stored in another month (a meeting that ran over the end of a month,
+split, then redacted). A moved history row gets a new id: the `id` of a revision in the API can
+change when a redaction hides it. Audit events written before keep the old ids. If a month still
+points into another, `/health/` reports `"partitions": "blocked"` and the dashboard's Conversation
+storage section names the month. Such a month stays in the default partition and is never dropped.
+The health status reads what the daily partition task found (it shows `unknown` until the worker
+has run once after the upgrade).
 
-Rescheduling a meeting now moves the times of its transcript's passages too. Each passage stays in
-the partition of the month it was stored in.
+Rescheduling a meeting now moves the times of its transcript's passages too. Migration `0159` sets
+the times of meetings rescheduled before the upgrade. Each passage stays in the partition of the
+month it was stored in: when a month is dropped, a rescheduled meeting's rows go with the month
+they were stored in, not with the meeting's new date.
+
+Migration `0158` adds indexes on the columns that name users, API keys, agent sessions and
+external participants in transcripts, so deleting one of them no longer scans the transcript
+history. It builds them while Specivo keeps writing (`CREATE INDEX CONCURRENTLY`, one partition at a
+time); on a large instance it takes a few minutes. The upgrade needs nothing from you.
 
 ## Upgrading to 0.18.0
 

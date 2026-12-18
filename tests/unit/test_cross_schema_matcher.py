@@ -130,3 +130,52 @@ def test_the_allow_list_is_short_and_every_entry_says_why_and_its_later_form() -
         assert entry.reason.strip() and entry.later.strip(), name
     with pytest.raises(KeyError):
         comment("not_listed")
+
+
+def test_the_test_read_comment_is_used_only_by_test_helpers() -> None:
+    """Product code that put the helper's opt-out comment in a statement would pass the guard unseen."""
+    from pathlib import Path
+
+    import specivo
+    from specivo.testing import cross_schema_guard
+
+    package = Path(specivo.__file__).parent
+    marker = cross_schema_guard.TEST_READ.strip("/* ")
+    users = [
+        path.relative_to(package).as_posix()
+        for path in package.rglob("*")
+        if path.is_file()
+        and path.suffix in (".py", ".sql", ".html", ".txt", ".md")
+        and "testing" not in path.relative_to(package).parts[:1]
+        and (
+            marker in path.read_text(encoding="utf-8", errors="ignore")
+            or "TEST_READ" in path.read_text(encoding="utf-8", errors="ignore")
+        )
+    ]
+    assert users == []
+
+
+def test_the_guard_cannot_be_switched_off_on_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    from specivo.testing import cross_schema_guard
+
+    monkeypatch.setenv(cross_schema_guard.ENV_SWITCH, "0")
+    monkeypatch.delenv("CI", raising=False)
+    assert cross_schema_guard.enabled() is False
+    monkeypatch.setenv("CI", "true")
+    with pytest.raises(RuntimeError, match="CI runs with the guard"):
+        cross_schema_guard.enabled()
+    monkeypatch.setenv(cross_schema_guard.ENV_SWITCH, "1")
+    assert cross_schema_guard.enabled() is True
+
+
+def test_every_soft_reference_column_has_an_index() -> None:
+    """A core delete clears these columns by value (``forget_statements``): without an index it scans the table."""
+    from specivo.conversations.services import soft_references
+
+    unindexed = [
+        f"{column.class_.__tablename__}.{column.key}"
+        for kind in soft_references.KINDS
+        for column in soft_references.every_column(kind)
+        if not any(next(iter(index.columns)).name == column.key for index in column.class_.__table__.indexes)
+    ]
+    assert unindexed == []

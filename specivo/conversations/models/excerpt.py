@@ -101,6 +101,23 @@ class Excerpt(Base, TimestampMixin):
         Index("ix_excerpts_conversation_id", "conversation_id", "id"),
         CheckConstraint(in_list("origin", EXCERPT_ORIGINS), name="ck_excerpts_origin"),
         CheckConstraint(TITLE_CHECK_SQL, name="ck_excerpts_title"),
+        # Soft references (no foreign key): a core delete clears them by these (soft_references).
+        Index("ix_excerpts_created_by_id", "created_by_id", postgresql_where=text("created_by_id IS NOT NULL")),
+        Index(
+            "ix_excerpts_created_on_behalf_of_id",
+            "created_on_behalf_of_id",
+            postgresql_where=text("created_on_behalf_of_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_excerpts_created_via_api_key_id",
+            "created_via_api_key_id",
+            postgresql_where=text("created_via_api_key_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_excerpts_created_agent_session_id",
+            "created_agent_session_id",
+            postgresql_where=text("created_agent_session_id IS NOT NULL"),
+        ),
         {"schema": SCHEMA},
     )
 
