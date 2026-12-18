@@ -127,14 +127,16 @@ def test_every_new_audit_event_has_a_category() -> None:
     # from a name prefix: other features also name events AGENT_* (e.g. the agent
     # activity retention purge, which belongs to AI usage).
     ingested = {audit_event for _kind, audit_event, _details in EVENT_MAP.values()}
-    receiver = {e for e in AuditEvent if e.name.startswith("HERMES_")}
     assert len(ingested) == 7
-    assert len(receiver) == 4
     assert all(EVENT_CATEGORIES[e] == AuditCategory.AGENTS for e in ingested)
-    assert EVENT_CATEGORIES[AuditEvent.HERMES_EVENT_REJECTED] == AuditCategory.AGENTS
-    assert EVENT_CATEGORIES[AuditEvent.HERMES_RECEIVER_CREATED] == AuditCategory.ADMINISTRATION
-    assert EVENT_CATEGORIES[AuditEvent.HERMES_RECEIVER_UPDATED] == AuditCategory.ADMINISTRATION
-    assert EVENT_CATEGORIES[AuditEvent.HERMES_RECEIVER_DELETED] == AuditCategory.ADMINISTRATION
+    # The receiver's own events, each with its category: a new HERMES_* event must be added here.
+    receiver = {e: EVENT_CATEGORIES.get(e) for e in AuditEvent if e.name.startswith("HERMES_")}
+    assert receiver == {
+        AuditEvent.HERMES_EVENT_REJECTED: AuditCategory.AGENTS,
+        AuditEvent.HERMES_RECEIVER_CREATED: AuditCategory.ADMINISTRATION,
+        AuditEvent.HERMES_RECEIVER_UPDATED: AuditCategory.ADMINISTRATION,
+        AuditEvent.HERMES_RECEIVER_DELETED: AuditCategory.ADMINISTRATION,
+    }
 
 
 def test_signatures() -> None:
