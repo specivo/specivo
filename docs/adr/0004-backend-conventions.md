@@ -275,7 +275,7 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
 - Table names: plural snake_case (`projects`, `issues`, `enabled_modules`).
 - Index names: `ix_{table}_{column}` or `idx_{table}_{purpose}`.
 - Unique constraint names: `uq_{table}_{columns}`.
-- Check constraint names: `ck_{table}_{purpose}`.
+- Check constraint names: `ck_{table}_{purpose}`. The prefix `ck_attach_` is reserved: the partition engine (`specivo/core/partitioning.py`) adds `ck_attach_YYYY_MM` to default partitions while it attaches a month and drops every constraint with that prefix it finds left over.
 - Column types are always explicit (`mapped_column(Integer, ...)`, not inferred from the Python type alone).
 
 **PostgreSQL-specific features used:**

@@ -6,6 +6,10 @@ Tasks:
   and Hermes delivery ids older than seven days.
 - ensure_audit_partitions: Keep the audit log's monthly partitions and drop those past retention,
   and queue the ``issue_ids`` backfill while it has not finished (``specivo.tasks.audit_issue_ids``).
+- drop_partition_exclusions: every 15 minutes, drop the ``ck_attach_*``
+  constraints a failed or stopped partition run left on a default partition
+  (they refuse writes of their month until they go;
+  ``specivo.core.partitioning.drop_leftover_exclusions``).
 - purge_wiki_trash: Delete wiki pages that have been in the trash longer than
   ``WIKI_TRASH_RETENTION_DAYS``, with their attachments and files.
 - purge_old_notifications: Delete read or done notifications older than
@@ -203,6 +207,31 @@ async def _ensure_audit_partitions_async() -> None:
     from specivo.tasks.audit_issue_ids import queue_if_unfinished
 
     await queue_if_unfinished()
+
+
+@celery_app.task(bind=True, max_retries=0)
+def drop_partition_exclusions(self) -> None:  # noqa: ARG001
+    """Drop the attach constraints a failed partition run left; see the module docstring."""
+    try:
+        dropped = run_async(_drop_partition_exclusions_async())
+    except Exception as exc:  # the next run tries again  # noqa: BLE001
+        logger.warning("Partition constraint clean-up failed: %s", type(exc).__name__)
+        return
+    if dropped:
+        logger.warning("Dropped partition attach constraints left by a failed run: %s", dropped)
+
+
+async def _drop_partition_exclusions_async() -> list[tuple[str, str]]:
+    from specivo.core.partitioning import drop_leftover_exclusions
+    from specivo.tasks._async import task_session
+    from specivo.tasks.partition_management import registry
+
+    dropped: list[tuple[str, str]] = []
+    async with task_session() as session:
+        for group in registry():
+            dropped += await drop_leftover_exclusions(session, group)
+            await session.commit()  # each group's lock and drops end here
+    return dropped
 
 
 @worker_ready.connect

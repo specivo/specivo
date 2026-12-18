@@ -13,7 +13,7 @@ Safe on a live database:
 - **One run at a time per group.** Every unit of work first takes a
   transaction-level advisory lock for the group
   (``pg_try_advisory_xact_lock(namespace, key)``). A run that finds it held
-  stops: another run is doing the work. :func:`drop_month` raises
+  stops: another run is doing the work. :func:`~specivo.core.partition_retention.drop_month` raises
   :class:`PartitionsBusyError` instead.
 - **Short units.** Each step (a list level, a month of the group) runs in its
   own savepoint with ``SET LOCAL lock_timeout`` (the group's
@@ -29,33 +29,40 @@ Safe on a live database:
   application writes before the partitioned tables) and then the
   partitioned tables in a fixed order up front, so it waits once, and never
   holds a lock a writer needs while waiting for one that writer holds.
-- **Create, then attach, without scanning the default.** A month is created
-  standalone (``CREATE TABLE ... (LIKE parent INCLUDING DEFAULTS INCLUDING
-  CONSTRAINTS)``) and attached with ``ATTACH PARTITION``, which takes ``SHARE
-  UPDATE EXCLUSIVE`` on the parent (not ``ACCESS EXCLUSIVE`` as ``CREATE
-  TABLE ... PARTITION OF`` does) but ``ACCESS EXCLUSIVE`` on the default
-  partition, which it would scan to prove that no row of the month is there.
-  So first, in a step of its own, the default gets ``CHECK (NOT (key in the
-  month)) NOT VALID`` (an instant ``ACCESS EXCLUSIVE``, no scan); the attach
-  step runs ``VALIDATE CONSTRAINT`` (a scan under ``SHARE UPDATE EXCLUSIVE``:
-  reads and writes go on), attaches (PostgreSQL skips the scan: the valid
-  constraint proves it) and drops the constraint. The default's ``ACCESS
-  EXCLUSIVE`` lasts from the attach to the step's commit. A step that fails
-  drops the constraint again; a run drops any a stopped run left first.
-  Between the two steps a row of the month cannot enter the default: no
-  partition of that month is written then, except for the rare month whose
-  rows wait there (below).
-- **Rows waiting in the default partition** for a month leave it through a
-  holding table, in the attach step: the defaults are locked against writes
-  (``EXCLUSIVE``, so writers wait) and the tables pointing into the group
-  against writes; a check makes sure no row *outside* the moved set points
-  at a moved row (``ON DELETE CASCADE`` would delete it), otherwise the
-  month stays in the default with a warning (:class:`PartitionBlockedError`,
-  and :func:`blocked_months` reports it). The rows move into temporary
-  tables (the tables that point at others first), the empty month is
-  attached, and the rows are inserted again through the parent (referenced
-  tables first) under row locks. One transaction: readers see them in the
-  default until it commits, then in their month.
+- **Create, then attach, without scanning the default under its exclusive
+  lock.** A month is created standalone (``CREATE TABLE ... (LIKE parent
+  INCLUDING DEFAULTS INCLUDING CONSTRAINTS)``) and attached with ``ATTACH
+  PARTITION``, which takes ``SHARE UPDATE EXCLUSIVE`` on the parent but
+  ``ACCESS EXCLUSIVE`` on the default partition, which it would scan to prove
+  that no row of the month is there. A valid ``CHECK (NOT (key in the
+  month))`` on the default (named ``ck_attach_YYYY_MM``, a prefix reserved
+  for this) proves it instead, so the attach skips its scan; the constraint
+  is dropped right after. Two ways to get it:
+
+  - **A month that has not begun and has no rows waiting** (the usual case:
+    the daily task creates months ahead): step 1, in a transaction of its
+    own, adds the ``CHECK ... NOT VALID`` (an instant ``ACCESS EXCLUSIVE``,
+    no scan); step 2 runs ``VALIDATE CONSTRAINT`` (a scan under ``SHARE
+    UPDATE EXCLUSIVE``: reads and writes go on), attaches and drops it.
+    Between the steps a write of that future month into the default would
+    fail; none is expected. A run that fails drops the constraint (a few
+    tries), the next run drops what a stopped run left, and a periodic task
+    (:func:`drop_leftover_exclusions`) drops any left in between.
+  - **A month that has begun, or has rows waiting in a default** (a stalled
+    task, a message from years ago): one step with its tables' writers
+    waiting (``EXCLUSIVE`` on the parents and defaults: reads go on). Rows
+    waiting leave through a holding table: a check makes sure no row
+    *outside* the moved set points at a moved row (``ON DELETE CASCADE``
+    would delete it), otherwise the month stays in the default with a
+    warning (:class:`PartitionBlockedError`; ``partition_retention.blocked_months``
+    reports it). The rows move into temporary tables (the tables that point
+    at others first), the ``CHECK`` is added and validated under the lock,
+    the empty month is attached, and the rows are inserted again through the
+    parent (referenced tables first). Writers wait, none fails; readers see
+    the rows in the default until the step commits.
+
+  Errors are logged by class and SQLSTATE only: a violation's DETAIL can
+  repeat a row's text.
 - **Idempotent.** A month or a level that exists is skipped; a second run
   changes nothing.
 
@@ -71,7 +78,7 @@ import re
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -91,6 +98,8 @@ _TIMEOUT = re.compile(r"^\d+(ms|s)$")
 _PARTITION_BOUNDS = re.compile(r"FROM \('([^']*)'\) TO \('([^']*)'\)")
 #: The name of the ``CHECK`` a month's attach puts on a default partition (:func:`exclusion_name`).
 _EXCLUSION_PREFIX = "ck_attach_"
+#: How often a failed drop of the exclusions is tried again at once (the periodic clean-up does the rest).
+_DROP_ATTEMPTS = 3
 
 
 class PartitionsBusyError(RuntimeError):
@@ -328,11 +337,12 @@ async def _waiting_months(session: AsyncSession, group: SiblingGroup) -> set[dat
 
 @dataclass(frozen=True, slots=True)
 class _Plan:
-    """The tables of one month to create, and the bounds each of them gets (SQL literals)."""
+    """The tables of one month to create, the bounds each gets (SQL literals), and those with rows waiting."""
 
     month: date
     tables: tuple[MonthTable, ...]
     bounds: tuple[tuple[str, str], ...]
+    waiting: tuple[MonthTable, ...] = ()
 
     def of(self, table: MonthTable) -> tuple[str, str]:
         """The bounds of *table*'s month: the planned ones, or the registry's for a table not created now."""
@@ -342,6 +352,20 @@ class _Plan:
         """``(default partition, constraint)`` of each planned table."""
         return [(table.default, exclusion_name(self.month)) for table in self.tables]
 
+    @property
+    def under_lock(self) -> bool:
+        """Whether the month is attached in one step with its tables' writers waiting (see :func:`_attach_locked`).
+
+        A month with rows waiting in a default, and a month that has begun
+        (rows of it may be written any time), never get the two-step
+        exclusion: between the steps a write of the month would fail.
+        """
+        return bool(self.waiting) or self.month <= _current_month()
+
+
+def _current_month() -> date:
+    return datetime.now(UTC).date().replace(day=1)
+
 
 def exclusion_name(month: date) -> str:
     """The ``CHECK`` that keeps *month* out of a default partition while the month is attached."""
@@ -349,7 +373,7 @@ def exclusion_name(month: date) -> str:
 
 
 async def _ensure_month(session: AsyncSession, group: SiblingGroup, month: date, *, commit: bool) -> list[str]:
-    """Create the group's missing partitions of *month* (see :func:`_attach_month`); the names created."""
+    """Create the group's missing partitions of *month* (see :func:`_attach_locked`, :func:`_attach_checked`)."""
     absent = [table for table in group.tables if not await exists(session, table.name(month))]
     if not absent:
         return []
@@ -357,16 +381,23 @@ async def _ensure_month(session: AsyncSession, group: SiblingGroup, month: date,
     plans: list[_Plan] = []
     moved: dict[str, int] | None = None
     try:
-        moved = await _two_steps(session, group, absent, month, plans, commit=commit)
+        moved = await _attach(session, group, absent, month, plans, commit=commit)
     except PartitionBlockedError as blocked:
         logger.warning("Left %s in the default partition: %s", ", ".join(names), blocked)
     except Exception as exc:  # one month must not stop the others  # noqa: BLE001
-        logger.warning("Could not create partition %s: %s", ", ".join(names), exc)
+        logger.warning("Could not create partition %s: %s", ", ".join(names), _db_error(exc))
     if moved is None:
         await _drop_exclusions(session, group, plans[0].exclusions() if plans else [])
         return []
     _log_created(names, moved)
     return names
+
+
+def _db_error(exc: BaseException) -> str:
+    """What to log of a failed step: the error class and SQLSTATE, never a DETAIL (it can repeat a row's text)."""
+    orig = getattr(exc, "orig", None)
+    state = getattr(orig, "sqlstate", None) or getattr(exc, "sqlstate", None) or getattr(exc, "code", None)
+    return f"{type(orig or exc).__name__}" + (f" (SQLSTATE {state})" if state else "")
 
 
 def _log_created(names: list[str], moved: dict[str, int]) -> None:
@@ -377,7 +408,7 @@ def _log_created(names: list[str], moved: dict[str, int]) -> None:
             logger.info("Created partition %s", name)
 
 
-async def _two_steps(
+async def _attach(
     session: AsyncSession,
     group: SiblingGroup,
     absent: list[MonthTable],
@@ -386,25 +417,27 @@ async def _two_steps(
     *,
     commit: bool,
 ) -> dict[str, int] | None:
-    """Step 1 adds the exclusions (its plan goes into *plans*), step 2 attaches; None when the run lost its lock."""
+    """Plan the month, then attach it in one locked step or in two; None when the run lost its lock."""
     async with _step(session, group):
         plan = await _plan(session, group, absent, month)
+        if plan.under_lock:
+            return await _attach_locked(session, group, plan)
         plans.append(plan)
         await _add_exclusions(session, plan)
     if not await _next_unit(session, group, commit=commit):
-        plans.clear()  # the run that took over reuses the constraints
+        plans.clear()  # left to the run that took over, or to the periodic clean-up (drop_leftover_exclusions)
         return None
     async with _step(session, group):
-        return await _attach_month(session, group, plan)
+        return await _attach_checked(session, group, plan)
 
 
 async def _plan(session: AsyncSession, group: SiblingGroup, absent: list[MonthTable], month: date) -> _Plan:
-    """The bounds of *absent*; :class:`PartitionBlockedError` already here when a row of another month points in."""
+    """The bounds of *absent* and the tables with rows waiting; :class:`PartitionBlockedError` for a blocked month."""
     plan = _Plan(month, tuple(absent), tuple([await _bounds(session, table, month) for table in absent]))
-    waiting = [table for table in absent if await _has_waiting_rows(session, table, plan.of(table))]
+    waiting = tuple([table for table in absent if await _has_waiting_rows(session, table, plan.of(table))])
     if waiting:
-        await _check_split_references(session, group, waiting, plan)  # read only: no constraint for a blocked month
-    return plan
+        await _check_split_references(session, group, list(waiting), plan)  # read only: nothing changed yet
+    return _Plan(plan.month, plan.tables, plan.bounds, waiting)
 
 
 async def _bounds(session: AsyncSession, table: MonthTable, month: date) -> tuple[str, str]:
@@ -419,11 +452,22 @@ async def _bounds(session: AsyncSession, table: MonthTable, month: date) -> tupl
 
 
 async def _partition_bounds(session: AsyncSession, name: str) -> tuple[str, str] | None:
-    """``(FROM, TO)`` of the range partition *name* as PostgreSQL prints them; None when it is not one."""
-    expr = await session.scalar(
-        text("SELECT pg_get_expr(relpartbound, oid) FROM pg_class WHERE oid = to_regclass(:name) AND relispartition"),
-        {"name": name},
-    )
+    """``(FROM, TO)`` of the range partition *name* as PostgreSQL prints them; None when it is not one.
+
+    The bounds print in the session's ``DateStyle``; ISO while they are read
+    (and the caller's style put back), so they are valid literals again.
+    """
+    style = await session.scalar(text("SELECT current_setting('DateStyle')"))
+    await session.execute(text("SELECT set_config('DateStyle', 'ISO, MDY', true)"))
+    try:
+        expr = await session.scalar(
+            text(
+                "SELECT pg_get_expr(relpartbound, oid) FROM pg_class WHERE oid = to_regclass(:name) AND relispartition"
+            ),
+            {"name": name},
+        )
+    finally:
+        await session.execute(text("SELECT set_config('DateStyle', :style, true)"), {"style": style})
     match = _PARTITION_BOUNDS.search(expr or "")
     return (match[1], match[2]) if match else None
 
@@ -431,7 +475,10 @@ async def _partition_bounds(session: AsyncSession, name: str) -> tuple[str, str]
 async def _add_exclusions(session: AsyncSession, plan: _Plan) -> None:
     """``CHECK (NOT (key in the month)) NOT VALID`` on each default: an instant ``ACCESS EXCLUSIVE``, no scan.
 
-    From its commit on, no row of the month can enter (or be updated in) the default partition.
+    From then on a row of the month cannot enter (nor be updated in) the
+    default: a write of the month fails until the month is attached. Only
+    used alone (step 1) for a month that has not begun and has no rows
+    waiting; else under the lock of :func:`_attach_locked`.
     """
     present = set(await _present_exclusions(session, plan.exclusions()))
     for table in plan.tables:
@@ -446,31 +493,56 @@ async def _add_exclusions(session: AsyncSession, plan: _Plan) -> None:
         )
 
 
-async def _attach_month(session: AsyncSession, group: SiblingGroup, plan: _Plan) -> dict[str, int]:
-    """Prove the defaults hold none of the month, attach its partitions, re-insert its waiting rows; moved per name.
+async def _attach_locked(session: AsyncSession, group: SiblingGroup, plan: _Plan) -> dict[str, int]:
+    """Attach *plan*'s month in one step, its tables' writers waiting (never failing) until it commits.
 
-    ``VALIDATE CONSTRAINT`` scans a default under ``SHARE UPDATE EXCLUSIVE``
-    (reads and writes go on); with that valid ``CHECK`` the ``ATTACH``
-    skips its scan of the default, so its ``ACCESS EXCLUSIVE`` lasts an
-    instant, and the constraint is dropped again. Rows of the month waiting
-    in a default are first moved into a holding table (the tables pointing
-    at others first), the empty month is attached, and the rows go back
-    through the parent (referenced tables first) under row locks: the
-    default is not scanned under ``ACCESS EXCLUSIVE``, and readers see the
-    rows in the default until the step commits.
+    For a month with rows waiting in a default, or one that has begun. The
+    tables' parents (and defaults) are locked ``EXCLUSIVE`` first, before
+    any writer routes a row: readers go on, writers of these tables (of every
+    month) wait for the step. A row routed to the default before the attach
+    would fail its new partition constraint after it, so the lock is on the
+    parent, not only the default. The tables pointing into the waiting ones
+    are locked against writes too; the month's waiting rows move into holding
+    tables (the tables that point at others first). Then the exclusion
+    ``CHECK`` is added and validated under that lock (a scan of the default
+    that only the waiting writers notice), the month is attached without a
+    second scan, the constraint dropped, and the held rows inserted again
+    through the parents (referenced tables first). Readers see the rows in
+    the default until the step commits.
     """
-    waiting = [table for table in plan.tables if await _has_waiting_rows(session, table, plan.of(table))]
+    await _lock(session, group.locks_first, "SHARE ROW EXCLUSIVE")
+    await _lock(session, dict.fromkeys(table.parent for table in plan.tables), "EXCLUSIVE")
+    await _lock(session, [table.default for table in plan.tables], "EXCLUSIVE")
     held: list[_Held] = []
-    if waiting:
-        await _lock(session, group.locks_first, "SHARE ROW EXCLUSIVE")
-        await _lock(session, [table.default for table in plan.tables], "EXCLUSIVE")  # writers wait, not fail
-        await _lock(session, _children_of(group, waiting), "SHARE ROW EXCLUSIVE")  # nothing new points in
-        await _check_split_references(session, group, waiting, plan)
-        held = await _hold(session, waiting, plan)
-        await _validate(session, plan)
-    else:
-        await _validate(session, plan)  # before the locks below: their holders would wait for the scan
-        await _lock(session, group.locks_first, "SHARE ROW EXCLUSIVE")
+    if plan.waiting:
+        await _lock(session, _children_of(group, list(plan.waiting)), "SHARE ROW EXCLUSIVE")
+        await _check_split_references(session, group, list(plan.waiting), plan)  # again, under the locks
+        held = await _hold(session, list(plan.waiting), plan)
+    await _add_exclusions(session, plan)
+    await _validate(session, plan)
+    await _create_and_attach(session, plan)
+    return await _reinsert(session, held, plan.month)
+
+
+async def _attach_checked(session: AsyncSession, group: SiblingGroup, plan: _Plan) -> dict[str, int]:
+    """Step 2 of a month that has not begun: validate the exclusion step 1 added, then attach.
+
+    ``VALIDATE CONSTRAINT`` scans the default under ``SHARE UPDATE
+    EXCLUSIVE`` (reads and writes go on) *before* the group's locks are taken:
+    a writer that holds one of those tables would otherwise wait for the
+    whole scan. With the valid ``CHECK`` the ``ATTACH`` skips its own scan, so
+    the default's ``ACCESS EXCLUSIVE`` lasts an instant; the constraint is
+    dropped again. No row of the month is in the default (the plan saw none,
+    and the exclusion has kept them out since), so nothing moves.
+    """
+    await _validate(session, plan)
+    await _lock(session, group.locks_first, "SHARE ROW EXCLUSIVE")
+    await _create_and_attach(session, plan)
+    return {}
+
+
+async def _create_and_attach(session: AsyncSession, plan: _Plan) -> None:
+    """Create *plan*'s tables, attach them (referenced tables first) and drop the exclusions."""
     for table in plan.tables:
         await session.execute(
             text(
@@ -487,7 +559,6 @@ async def _attach_month(session: AsyncSession, group: SiblingGroup, plan: _Plan)
             )
         )
     await _drop_constraints(session, await _present_exclusions(session, plan.exclusions()))
-    return await _reinsert(session, held, plan.month)
 
 
 async def _validate(session: AsyncSession, plan: _Plan) -> None:
@@ -566,15 +637,33 @@ async def _leftover_exclusions(session: AsyncSession, group: SiblingGroup) -> li
     return [(str(d), str(name)) for d, name in rows.all()]
 
 
+async def drop_leftover_exclusions(session: AsyncSession, group: SiblingGroup) -> list[tuple[str, str]]:
+    """Drop the ``ck_attach_*`` constraints a stopped or failed run left on *group*'s defaults; those dropped.
+
+    For the periodic clean-up: such a constraint refuses writes of its month
+    into the default until it goes. Nothing is done while a run holds the
+    group's lock (it drops its own). The caller commits.
+    """
+    if not await _locked(session, group):
+        return []
+    leftover = await _leftover_exclusions(session, group)
+    await _drop_exclusions(session, group, leftover)
+    return leftover
+
+
 async def _drop_exclusions(session: AsyncSession, group: SiblingGroup, exclusions: list[tuple[str, str]]) -> None:
     """Drop *exclusions* that still exist, in a step of their own; a failure is logged (the next run drops them)."""
     if not exclusions:
         return
-    try:
-        async with _step(session, group):
-            await _drop_constraints(session, await _present_exclusions(session, exclusions))
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not drop the partition constraints %s: %s", exclusions, exc)
+    for attempt in range(1, _DROP_ATTEMPTS + 1):
+        try:
+            async with _step(session, group):
+                await _drop_constraints(session, await _present_exclusions(session, exclusions))
+            return
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Could not drop the partition constraints %s (attempt %d): %s", exclusions, attempt, _db_error(exc)
+            )
 
 
 async def _drop_constraints(session: AsyncSession, constraints: list[tuple[str, str]]) -> None:
@@ -636,107 +725,3 @@ async def _check_split_references(
         )
         if found:
             raise PartitionBlockedError(f"rows of {child.parent} outside the month point at rows of {parent.default}")
-
-
-async def blocked_months(session: AsyncSession, group: SiblingGroup) -> list[date]:
-    """The months a row of another month points into, oldest first (only with ``month_of_key``).
-
-    Such a month cannot be split out of a default partition, nor dropped
-    (:class:`PartitionBlockedError`). The referencing tables of a group are
-    the small history tables, each read once and joined to the rows they
-    point at by key.
-    """
-    if group.month_of_key is None:
-        return []
-    months: set[date] = set()
-    for ref in group.references:
-        parent, child = group.tables[ref.parent], group.tables[ref.child]
-        if not (await exists(session, parent.parent) and await exists(session, child.parent)):
-            continue
-        target = group.month_of_key.format(key=f"p.{_checked(parent.key)}")
-        source = group.month_of_key.format(key=f"c.{_checked(child.key)}")
-        rows = await session.scalars(
-            text(
-                f"SELECT DISTINCT {target} FROM {_checked(child.parent)} c"  # noqa: S608
-                f" JOIN {_checked(parent.parent)} p ON {_join_on(ref)} WHERE {target} <> {source}"
-            )
-        )
-        months.update(rows.all())
-    return sorted(months)
-
-
-# ---------------------------------------------------------------------------
-# Drop
-# ---------------------------------------------------------------------------
-
-
-async def drop_month(session: AsyncSession, group: SiblingGroup, month: date, *, today: date) -> list[str]:
-    """Drop *month* of every table of *group* together; the partitions dropped.
-
-    Refuses (``ValueError``) a month that is not wholly before *today*'s
-    month. Raises :class:`PartitionsBusyError` while another run holds the
-    group's lock, and :class:`PartitionBlockedError` when a row of another
-    month points at a row of this one (dropping would cascade into it). In
-    one step: the ``locks_first`` tables, then the group's tables are locked
-    up front (``ACCESS EXCLUSIVE``; for a table with foreign keys inside the
-    group the whole tree from its root, which its detach and drop need, so
-    every kind's rows of those tables wait until the caller commits: commit
-    at once, and run it off-peak). Then, the tables that point at others first, each month
-    partition is detached and dropped, and rows of the month still in a
-    default partition are deleted. On any error nothing of the month is
-    dropped and the error is raised. The caller commits.
-
-    A blocked month (:func:`blocked_months`) is the retention rule's case:
-    the caller (retention) refuses it, drops nothing of it, and reports it;
-    it never drops the neighbouring month together with it, nor deletes row
-    by row. The month a row belongs to is the month its id was built from
-    when it was stored, whatever its times say later.
-    """
-    first = month.replace(day=1)
-    if first >= today.replace(day=1):
-        raise ValueError(f"{first:%Y-%m} is not wholly in the past")
-    if not await _locked(session, group):
-        raise PartitionsBusyError(group.key)
-    dropped: list[str] = []
-    async with _step(session, group):
-        await _lock(session, group.locks_first, "SHARE ROW EXCLUSIVE")
-        await _lock(session, _drop_locks(group), "ACCESS EXCLUSIVE")
-        await _check_drop_references(session, group, first)
-        for table in reversed(group.tables):
-            name = _checked(table.name(first))
-            if await exists(session, name):
-                await session.execute(text(f"ALTER TABLE {_checked(table.parent)} DETACH PARTITION {name}"))
-                await session.execute(text(f"DROP TABLE {name}"))
-                dropped.append(name)
-            elif await exists(session, table.default):
-                await session.execute(
-                    text(f"DELETE FROM {_checked(table.default)} WHERE {_range(table, first)}")  # noqa: S608
-                )
-    for name in dropped:
-        logger.info("Dropped partition %s", name)
-    return dropped
-
-
-def _drop_locks(group: SiblingGroup) -> list[str]:
-    """What a drop locks: the root of a table with keys in the group (its detach locks the tree), else its parent."""
-    keyed = {i for ref in group.references for i in (ref.child, ref.parent)}
-    return list(dict.fromkeys(t.root if i in keyed else t.parent for i, t in enumerate(group.tables)))
-
-
-async def _check_drop_references(session: AsyncSession, group: SiblingGroup, month: date) -> None:
-    """Raise :class:`PartitionBlockedError` when a row of another month points at a row of *month*."""
-    for ref in group.references:
-        parent, child = group.tables[ref.parent], group.tables[ref.child]
-        if not (await exists(session, parent.parent) and await exists(session, child.parent)):
-            continue
-        found = await session.scalar(
-            text(
-                f"SELECT EXISTS (SELECT 1 FROM {_checked(child.parent)} c"  # noqa: S608
-                f" JOIN {_checked(parent.parent)} p ON {_join_on(ref)} WHERE {_range(parent, month, 'p')}"
-                f" AND NOT ({_range(child, month, 'c')}))"
-            )
-        )
-        if found:
-            raise PartitionBlockedError(
-                f"rows of {child.parent} of another month point at rows of {parent.parent} in {month:%Y-%m}"
-            )

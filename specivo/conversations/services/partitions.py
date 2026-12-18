@@ -52,7 +52,7 @@ from specivo.conversations.ids import (
     partition_name,
 )
 from specivo.conversations.models.conversation import KINDS, SCHEMA, Conversation
-from specivo.core import partitioning
+from specivo.core import partition_retention, partitioning
 from specivo.core.partitioning import ListLevel, MonthTable, Reference, SiblingGroup
 
 #: The passage tables partitioned by kind and month, with their range column; referenced tables first.
@@ -165,7 +165,7 @@ async def drop_month(session: AsyncSession, kind: str, month: date, *, today: da
     while partitions of the kind are being created. Any other error rolls the
     whole month back and is raised. The caller commits.
     """
-    return await partitioning.drop_month(session, group(kind), month, today=_this_month(today))
+    return await partition_retention.drop_month(session, group(kind), month, today=_this_month(today))
 
 
 async def missing_next_month(
@@ -185,7 +185,7 @@ async def blocked_months(session: AsyncSession, *, used: list[str] | None = None
     they hid) are read, each joined to its target by key.
     """
     kinds = await kinds_in_use(session) if used is None else used
-    found = {kind: await partitioning.blocked_months(session, group(kind)) for kind in kinds}
+    found = {kind: await partition_retention.blocked_months(session, group(kind)) for kind in kinds}
     return {kind: months for kind, months in found.items() if months}
 
 
@@ -232,7 +232,7 @@ async def overview(session: AsyncSession, *, today: date | None = None) -> list[
         if children or kind in used:
             entry = _usage(kind, kind in used, children)
             entry.missing_next_month = [t.name(following) for t in tables if t.name(following) in missing]
-            entry.blocked_months = await partitioning.blocked_months(session, group(kind))
+            entry.blocked_months = await partition_retention.blocked_months(session, group(kind))
             result.append(entry)
     return result
 

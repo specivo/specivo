@@ -1,12 +1,14 @@
 """How a month partition of the passage tables is attached next to a default partition, against PostgreSQL.
 
-``specivo.core.partitioning`` first adds ``CHECK (NOT (the month)) NOT VALID``
-to each default (an instant lock), validates it (a scan that blocks no
-reader or writer), and attaches the month, which then skips its own scan of
-the default. Rows of the month waiting in a default go through a holding
-table. These tests read PostgreSQL's own word for the skipped scan (its
-DEBUG1 notice), and look at the locks from a second connection while the
-scan runs.
+``specivo.core.partitioning`` proves the month absent from each default with a
+valid ``CHECK (NOT (the month))``, so the attach skips its own scan of the
+default. A month that has not begun gets the constraint ``NOT VALID`` in a
+step of its own and validates it in the next (a scan that blocks no reader
+or writer). A month that has begun, or has rows waiting in a default, is
+attached in one step with its writers waiting: the rows go through a
+holding table, a write of the month meanwhile waits and then succeeds.
+These tests read PostgreSQL's own word for the skipped scan (its DEBUG1
+notice), and look at the locks from a second connection.
 
 Serial: the DDL locks the shared passage tables. Most tests run in a
 transaction that is rolled back; the lock tests need each step committed
@@ -16,8 +18,9 @@ made afterwards (a fresh database has none).
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -25,6 +28,7 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from specivo.conversations.ids import uuid7_at
 from specivo.core import partitioning
 from tests.integration.test_conversation_partitions import (
     OLD,
@@ -174,7 +178,7 @@ async def test_a_failed_attach_drops_its_constraints_and_writes_go_on(
     async def broken(*_args: Any) -> dict[str, int]:
         raise RuntimeError("attach failed")
 
-    monkeypatch.setattr(partitioning, "_attach_month", broken)
+    monkeypatch.setattr(partitioning, "_attach_checked", broken)
     created = await ensure_conversation_partitions(session, months_ahead=4, today=TODAY)
 
     assert created == {}
@@ -233,10 +237,10 @@ async def test_while_waiting_rows_are_held_readers_go_on_and_nothing_takes_the_e
     passage = await _passage(committed, chat, OLD)
     await committed.commit()
     seen: list[dict[str, Any]] = []
-    validate = partitioning._validate
+    hold = partitioning._hold
 
-    async def watched(session: AsyncSession, plan: Any) -> None:
-        await validate(session, plan)
+    async def watched(session: AsyncSession, *args: Any) -> Any:
+        held = await hold(session, *args)
         pid = int(await session.scalar(text("SELECT pg_backend_pid()")) or 0)
         async with db_engine.connect() as conn:
             other = AsyncSession(bind=conn)
@@ -244,22 +248,98 @@ async def test_while_waiting_rows_are_held_readers_go_on_and_nothing_takes_the_e
             seen.append(
                 {
                     "modes": await _locks_of(other, pid, "conv.passages_chat_default"),
+                    "parent": await _locks_of(other, pid, "conv.passages_chat"),
                     # The rows sit in the holding table until the step commits: readers see them in the default.
                     "read": await other.scalar(
                         text("SELECT count(*) FROM conv.passages_chat_default WHERE id = :id"), {"id": passage}
                     ),
                 }
             )
+        return held
 
-    monkeypatch.setattr(partitioning, "_validate", watched)
+    monkeypatch.setattr(partitioning, "_hold", watched)
     created = await _ensure_chat(committed, MAY_TO_AUGUST)
 
     assert created == [f"conv.{table}_chat_2026_05" for table in TABLES]
     assert seen
     assert "AccessExclusiveLock" not in seen[0]["modes"]
     assert "ExclusiveLock" in seen[0]["modes"]  # writers of the default wait for the step, readers do not
+    assert "ExclusiveLock" in seen[0]["parent"]  # and writers of the kind wait before they route a row
     assert seen[0]["read"] == 1
     assert await _home(committed, "passages", "id", passage) == "conv.passages_chat_2026_05"
+    assert await _constraints(committed) == []
+
+
+async def test_a_write_of_a_waiting_month_during_the_attach_waits_and_succeeds(
+    committed: AsyncSession, db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chat = await _conversation(committed)
+    await committed.commit()
+    await _ensure_chat(committed, MAY_TO_AUGUST)
+    waiting = await _passage(committed, chat, OLD)
+    await committed.commit()
+    late = uuid7_at(OLD + timedelta(hours=1))
+    writer: list[asyncio.Task[None]] = []
+
+    async def write() -> None:
+        async with db_engine.connect() as conn:
+            await conn.execute(text("SET lock_timeout = '20s'"))
+            await conn.execute(
+                text(
+                    "INSERT INTO conv.passages (kind, id, conversation_id, project_id, number, position, occurred_at,"
+                    " text_origin, text, lock_version)"
+                    " VALUES ('chat', :id, :c, 987654, 2, 2, :at, 'typed', 'Written meanwhile', 1)"
+                ),
+                {"id": late, "c": chat, "at": OLD + timedelta(hours=1)},
+            )
+            await conn.commit()
+
+    hold = partitioning._hold
+
+    async def held_then_written(session: AsyncSession, *args: Any) -> Any:
+        held = await hold(session, *args)
+        writer.append(asyncio.create_task(write()))
+        async with db_engine.connect() as conn:  # wait until the write waits for this step's lock
+            for _ in range(200):
+                if await conn.scalar(
+                    text(
+                        "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid)"
+                        " WHERE NOT l.granted AND a.query LIKE 'INSERT INTO conv.passages%'"
+                    )
+                ):
+                    break
+                await asyncio.sleep(0.02)
+            else:
+                pytest.fail("the write did not wait for the attach")
+        assert not writer[0].done()
+        return held
+
+    monkeypatch.setattr(partitioning, "_hold", held_then_written)
+    created = await _ensure_chat(committed, MAY_TO_AUGUST)
+    await asyncio.wait_for(writer[0], timeout=30)  # raises if the write failed
+
+    assert created == [f"conv.{table}_chat_2026_05" for table in TABLES]
+    assert await _home(committed, "passages", "id", waiting) == "conv.passages_chat_2026_05"
+    assert await _home(committed, "passages", "id", late) == "conv.passages_chat_2026_05"
+    assert await _constraints(committed) == []
+
+
+async def test_a_month_that_has_begun_is_never_left_with_a_constraint_between_steps(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The current month is attached in one step: a stop after it leaves no constraint that refuses its writes."""
+    await _conversation(session)
+    added: list[Any] = []
+    add = partitioning._add_exclusions
+
+    async def recorded(s: AsyncSession, plan: Any) -> None:
+        added.append(plan.under_lock)
+        await add(s, plan)
+
+    monkeypatch.setattr(partitioning, "_add_exclusions", recorded)
+    current = datetime.now(UTC).date().replace(day=1)
+    await partitioning.ensure(session, _chat_group(), [current])
+    assert added and all(added)
 
 
 async def test_the_months_of_today_are_utc_whatever_the_session_time_zone(session: AsyncSession) -> None:

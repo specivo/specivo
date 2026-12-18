@@ -93,6 +93,11 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.cleanup.ensure_audit_partitions",
                 "schedule": 86400,  # daily
             },
+            # Attach constraints a failed partition run left on a default: they refuse writes of their month.
+            "drop-partition-exclusions": {
+                "task": "specivo.tasks.cleanup.drop_partition_exclusions",
+                "schedule": 900,  # every 15 minutes
+            },
             # Month partitions of the conversation kinds in use (also run once at worker start).
             "ensure-conversation-partitions": {
                 "task": "specivo.tasks.conversations.ensure_conversation_partitions",

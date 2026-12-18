@@ -13,7 +13,7 @@ import pytest
 
 from specivo.conversations import api as conversations
 from specivo.conversations.ids import uuid7_at
-from specivo.core import partitioning
+from specivo.core import partition_retention, partitioning
 from specivo.search import vectors
 from specivo.services import conversation_partitions
 from specivo.tasks import conversations as conversation_tasks
@@ -103,7 +103,7 @@ def test_names_that_are_not_plain_never_reach_sql(bad: str) -> None:
 @pytest.mark.parametrize("month", [date(2031, 5, 1), date(2031, 5, 31), date(2031, 6, 1), date(2040, 1, 1)])
 async def test_drop_month_refuses_before_touching_the_database(month: date) -> None:
     with pytest.raises(ValueError, match="not wholly in the past"):
-        await partitioning.drop_month(None, _chat(), month, today=date(2031, 5, 10))  # type: ignore[arg-type]
+        await partition_retention.drop_month(None, _chat(), month, today=date(2031, 5, 10))  # type: ignore[arg-type]
 
 
 def test_beat_runs_the_conversation_partitions_daily_and_the_audit_log_still_has_its_entry() -> None:
@@ -206,7 +206,7 @@ def test_a_months_rows_are_unknown_until_every_sibling_was_analysed() -> None:
 
 
 def test_a_drop_locks_the_trees_of_the_keyed_tables_and_only_the_kinds_passages() -> None:
-    assert partitioning._drop_locks(_chat()) == [
+    assert partition_retention._drop_locks(_chat()) == [
         "conv.passages_chat",
         "conv.passage_revisions",
         "conv.passage_redactions",
@@ -219,3 +219,23 @@ def test_the_conversation_groups_wait_briefly_and_lock_their_containers_first() 
     assert chat.locks_first == ("conv.conversations", "conv.speakers")
     assert chat.lock_timeout == "1s"
     assert "AT TIME ZONE 'UTC'" in (chat.month_of_key or "")
+
+
+async def test_concurrent_health_requests_share_one_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    calls = 0
+
+    async def status(_session: Any, **_: Any) -> str:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.05)
+        return "ok"
+
+    monkeypatch.setattr(conversation_partitions, "status", status)
+    conversation_partitions.forget_status()
+    try:
+        results = await asyncio.gather(*(conversation_partitions.recent_status(None) for _ in range(5)))  # type: ignore[arg-type]
+        assert (results, calls) == (["ok"] * 5, 1)
+    finally:
+        conversation_partitions.forget_status()

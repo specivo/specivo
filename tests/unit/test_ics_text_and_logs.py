@@ -188,3 +188,32 @@ def test_a_logged_exception_naming_the_url_is_redacted(formatter: str) -> None:
     assert "RuntimeError" in written
     assert TOKEN not in written
     assert "/calendar/feeds/AbCdEfGh..." in written
+
+
+def test_a_failing_row_detail_never_reaches_a_log() -> None:
+    """PostgreSQL repeats a violating row (a passage's text, say) in its DETAIL: only the fact is logged."""
+    import logging
+
+    from specivo.core.logging import FeedTokenFilter, redact_failing_rows
+
+    error = (
+        'new row for relation "passages_meeting_default" violates check constraint "ck_attach_2031_09"\n'
+        "DETAIL:  Failing row contains (meeting, 0190, 7, The vault code is 4417.\nSecond line).\n"
+        "[SQL: UPDATE conv.passages SET text = $1]"
+    )
+    redacted = redact_failing_rows(error)
+    assert "4417" not in redacted and "Second line" not in redacted
+    assert "Failing row contains (redacted)" in redacted
+    assert redacted.endswith("[SQL: UPDATE conv.passages SET text = $1]")
+
+    record = logging.LogRecord("x", logging.WARNING, __file__, 1, "Could not write: %s", (error,), None)
+    FeedTokenFilter().filter(record)
+    assert "4417" not in record.getMessage()
+    try:
+        raise RuntimeError(error)
+    except RuntimeError:
+        import sys
+
+        record = logging.LogRecord("x", logging.ERROR, __file__, 1, "failed", None, sys.exc_info())
+    FeedTokenFilter().filter(record)
+    assert record.exc_text is not None and "4417" not in record.exc_text
