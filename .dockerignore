@@ -9,6 +9,8 @@ specivo-data/
 specivo-dev-data/
 data/
 tests/
+# The scale benchmark (developer tool) and its results.
+bench/
 *.pyc
 __pycache__
 .mypy_cache

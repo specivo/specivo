@@ -206,7 +206,7 @@ lint:
 	$(RUN) ruff format --check .
 	$(RUN) lint-imports
 	$(RUN) python scripts/check_static_rules.py
-	$(RUN) mypy specivo/
+	$(RUN) mypy specivo/ bench/
 	sh scripts/check-action-pins.sh
 
 # ESLint on the frontend sources (frontend/js and the build script). Uses host
@@ -439,9 +439,12 @@ test-e2e-sso: frontend-build sso-authentik-up  ## Start the test IdPs, run the S
 # --- Scale benchmark (developer tool, bench/README.md) ------------------------
 # Its own stack (compose project spv-bench, PostgreSQL on 127.0.0.1:5495, Valkey on
 # :6412, a disk-backed volume). Not part of the test suite or CI. Run the heavy
-# targets under test-lock (see bench/README.md). BENCH_SCALE: 1/100 (default),
-# 1/10, full or a fraction; PROFILE=tuned starts the server with BENCH_TUNED.
-BENCH_COMPOSE := docker compose -f bench/docker-compose.yml
+# targets on an otherwise idle machine; 1/100 needs about 4 GB of memory and disk.
+# BENCH_SCALE: 1/100 (default), 1/10, full or a fraction; PROFILE=tuned starts the
+# server with BENCH_TUNED. The compose project is pinned: the COMPOSE_* variables this
+# Makefile exports from .env must not point these commands at the app's own stack.
+BENCH_COMPOSE := env -u COMPOSE_PROJECT_NAME -u COMPOSE_FILE -u COMPOSE_PROFILES \
+	docker compose -p spv-bench -f bench/docker-compose.yml
 BENCH_SCALE ?= 1/100
 BENCH_TUNED ?= -c shared_buffers=1GB -c effective_cache_size=3GB -c work_mem=32MB \
 	-c maintenance_work_mem=1GB -c random_page_cost=1.1 -c max_parallel_workers_per_gather=4 \
@@ -451,7 +454,9 @@ BENCH_TUNED ?= -c shared_buffers=1GB -c effective_cache_size=3GB -c work_mem=32M
 bench-up:  ## Start the scale benchmark stack (PROFILE=tuned for tuned server settings)
 	BENCH_PG_TUNING="$(if $(filter tuned,$(PROFILE)),$(BENCH_TUNED))" $(BENCH_COMPOSE) up -d --wait
 
-bench-generate: bench-up  ## Migrate, seed and load the benchmark dataset (BENCH_SCALE=1/100; ARGS='--seed 7')
+# Not dependent on bench-up: an `up` without the PROFILE the stack was started with would recreate the
+# server with the other settings.
+bench-generate:  ## Migrate, seed and load the benchmark dataset into the running stack (BENCH_SCALE=1/100; ARGS='--seed 7')
 	$(RUN) python -m bench generate --scale $(BENCH_SCALE) $(ARGS)
 
 bench-run:  ## Time the service calls per reader, warm and cold, into bench/results/ (ARGS='--only search')
@@ -465,7 +470,7 @@ bench-compare:  ## Diff two result files, exit 1 on a regression (A=old.json B=n
 	$(RUN) python -m bench compare $(A) $(B) $(ARGS)
 
 bench-reset:  ## Empty the benchmark database (drop and recreate it), keeping the stack
-	$(BENCH_COMPOSE) exec -T db sh -c 'dropdb -U specivo --force specivo_bench && createdb -U specivo specivo_bench && psql -q -U specivo -d specivo_bench -f /docker-entrypoint-initdb.d/01-extensions.sql'
+	$(BENCH_COMPOSE) exec -T bench-db sh -c 'dropdb -U specivo --force specivo_bench && createdb -U specivo specivo_bench && psql -q -U specivo -d specivo_bench -f /docker-entrypoint-initdb.d/01-extensions.sql'
 
 bench-down:  ## Stop the benchmark stack and delete its volume (all its data)
 	$(BENCH_COMPOSE) down -v
