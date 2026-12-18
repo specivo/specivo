@@ -98,6 +98,26 @@ def test_a_tag_does_not_allow_a_core_table_joined_in_its_own_select() -> None:
     assert violation(f"SELECT count(*) FROM ({allowed}) AS anon_1", CORE) is None
 
 
+def test_the_select_around_a_tagged_one_joins_only_the_core_tables_it_declares() -> None:
+    tag = comment("passage_link_order")
+    links = "(SELECT passage_links.id, passage_links.excerpt_id FROM passage_links) AS links"
+    tagged = f"SELECT {tag} links.id FROM {links} JOIN conv.passages ON conv.passages.id = links.excerpt_id"
+    # The gap: the tagged select is clean, but the select around it carries its conv rows to issues.
+    assert violation(f"SELECT * FROM ({tagged}) AS q JOIN issues ON issues.id = q.id", CORE) is not None
+    assert violation(f"SELECT * FROM issues, ({tagged}) AS q WHERE issues.id = q.id", CORE) is not None
+    # The declared partner around it is fine, and so are grouping parentheses on the way.
+    assert violation(f"SELECT * FROM ({tagged}) AS q JOIN passage_links ON passage_links.id = q.id", CORE) is None
+    participant = comment("external_participant_use")
+    exists = f"EXISTS (SELECT {participant} conv.speakers.id FROM conv.speakers WHERE conv.speakers.id = 1)"
+    where = f"SELECT 1 FROM external_participants WHERE (true OR ({exists}))"
+    assert violation(where, CORE) is None
+    # Other core tables in sibling subqueries of the same WHERE stay allowed; beside it in FROM they are not.
+    other = "EXISTS (SELECT 1 FROM meetings JOIN users ON true)"
+    sibling = f"SELECT 1 FROM external_participants WHERE {other} OR {exists}"
+    assert violation(sibling, CORE) is None
+    assert violation(f"SELECT 1 FROM external_participants JOIN users ON true WHERE {exists}", CORE) is not None
+
+
 def test_one_schema_alone_is_fine() -> None:
     assert violation("SELECT 1 FROM conv.passages JOIN conv.speakers ON true", CORE) is None
     assert violation("SELECT 1 FROM issues JOIN meetings ON true", CORE) is None

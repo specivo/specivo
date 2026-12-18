@@ -22,8 +22,10 @@ What a tag allows (:func:`violation`): the tag marks the select it stands in
 (and the selects inside it). A ``conv`` table in a table position outside
 every tagged select fails; inside one, it must be a table its entry lists;
 the tagged select itself may join no core table directly (core rows reach it
-only through the subquery core built, such as the visible links), and the
-statement must name a core table the entry declares.
+only through the subquery core built, such as the visible links); the select
+around it (the nearest enclosing select) may join only core tables the entry
+declares, so its ``conv`` rows are not carried to another core table one
+level up; and the statement must name a core table the entry declares.
 
 Quoted names keep their case; bare names are lower-cased, as PostgreSQL does.
 """
@@ -31,7 +33,7 @@ Quoted names keep their case; bare names are lower-cased, as PostgreSQL does.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from specivo.conversations.cross_schema_allowlist import ALLOWED, TAG_PREFIX
 
@@ -130,6 +132,11 @@ class _Frame:
     tag: str | None
     own_tag: bool = False
     clause: str | None = None
+    parent: _Frame | None = None
+    #: Whether a ``SELECT`` (or another statement with a ``FROM``) stands at this level.
+    selects: bool = False
+    #: The core tables in this level's table positions.
+    core: set[str] = field(default_factory=set)
 
 
 @dataclass(slots=True)
@@ -145,6 +152,8 @@ class Analysis:
     tagged_conv: dict[str, set[str]]
     #: By tag: the core tables its own select joins directly (core reaches it only through subqueries).
     tagged_core: dict[str, set[str]]
+    #: By tag: the core tables the select around it joins (filled at the end of the walk).
+    around_core: dict[str, set[str]] = field(default_factory=dict)
 
 
 class _Walk:
@@ -153,6 +162,7 @@ class _Walk:
         self.frames = [_Frame(tag=None)]
         self.result = Analysis(set(), set(), set(), set(), {}, {})
         self.expect_table = False
+        self.around: list[tuple[str, _Frame]] = []
 
     def run(self) -> Analysis:
         toks = self.toks
@@ -162,6 +172,8 @@ class _Walk:
         i = 0
         while i < len(toks):
             i = self._step(i)
+        for tag, frame in self.around:
+            self.result.around_core.setdefault(tag, set()).update(frame.core)
         return self.result
 
     def _step(self, i: int) -> int:
@@ -174,12 +186,9 @@ class _Walk:
         elif tok.text == ",":
             self.expect_table = frame.clause == "from"
             return i + 1
-        elif tok.keyword(*_TABLE_KEYWORDS):
-            frame.clause = "from" if tok.ident == "from" else frame.clause
-            self.expect_table = True
+        elif tok.keyword(*_TABLE_KEYWORDS, *_CLAUSE_END):
+            self.expect_table = _clause(tok, frame)
             return i + 1
-        elif tok.keyword(*_CLAUSE_END):
-            frame.clause = None
         elif tok.ident is not None and self.expect_table:
             self.expect_table = False
             return self._table(i, frame)
@@ -188,9 +197,11 @@ class _Walk:
 
     def _paren(self, text: str, frame: _Frame) -> None:
         if text == "(":
-            self.frames.append(_Frame(tag=frame.tag))
+            self.frames.append(_Frame(tag=frame.tag, parent=frame))
         elif len(self.frames) > 1:
-            self.frames.pop()
+            closed = self.frames.pop()
+            if closed.own_tag and closed.tag is not None:
+                self.around.append((closed.tag, _enclosing_select(closed)))
 
     def _table(self, i: int, frame: _Frame) -> int:
         schema, name, after = _qualified(self.toks, i)
@@ -211,8 +222,28 @@ class _Walk:
 
     def _core(self, name: str, frame: _Frame) -> None:
         self.result.core.add(name)
+        frame.core.add(name)
         if frame.own_tag and frame.tag is not None:
             self.result.tagged_core.setdefault(frame.tag, set()).add(name)
+
+
+def _clause(tok: _Tok, frame: _Frame) -> bool:
+    """Note the clause *tok* opens or ends at *frame*'s level; whether a table name follows."""
+    if tok.ident in _TABLE_KEYWORDS:
+        frame.clause = "from" if tok.ident == "from" else frame.clause
+        frame.selects = True
+        return True
+    frame.clause = None
+    frame.selects = frame.selects or tok.ident == "select"
+    return False
+
+
+def _enclosing_select(frame: _Frame) -> _Frame:
+    """The nearest level above *frame* with a select of its own (grouping parentheses have none)."""
+    above = frame.parent
+    while above is not None and not above.selects and above.parent is not None:
+        above = above.parent
+    return above if above is not None else frame
 
 
 def analyse(sql: str, core_tables: frozenset[str]) -> Analysis:
@@ -249,6 +280,9 @@ def _tag_problem(found: Analysis, tag: str) -> str | None:
         return f"names conv {sorted(extra)} in the select tagged {tag!r}, which does not allow it"
     if found.tagged_core.get(tag):
         return f"joins core {sorted(found.tagged_core[tag])} directly in the select tagged {tag!r}"
+    around = found.around_core.get(tag, set()) - entry.core_tables
+    if around:
+        return f"joins core {sorted(around)} with the select tagged {tag!r}, which does not declare it"
     if not found.core & entry.core_tables:
         return f"names none of the core tables {sorted(entry.core_tables)} that {tag!r} declares"
     return None

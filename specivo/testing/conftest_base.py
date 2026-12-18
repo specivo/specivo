@@ -169,9 +169,14 @@ class _AuditRowTracker:
 
 
 @pytest_asyncio.fixture
-async def db_engine() -> AsyncGenerator[AsyncEngine]:
-    """Per-test async engine on pytest's event loop."""
+async def db_engine(request: pytest.FixtureRequest) -> AsyncGenerator[AsyncEngine]:
+    """Per-test async engine on pytest's event loop.
+
+    It fails the test at teardown when a statement it sent joined schema
+    ``conv`` with core outside the allow-list (:mod:`specivo.testing.cross_schema_guard`).
+    """
     from specivo.core.database import _register_ltree_codec
+    from specivo.testing import cross_schema_guard
 
     engine = create_async_engine(TEST_DB_URL, poolclass=NullPool)
 
@@ -179,12 +184,17 @@ async def db_engine() -> AsyncGenerator[AsyncEngine]:
     def _on_connect(dbapi_connection, connection_record):  # noqa: ARG001
         dbapi_connection.run_async(_register_ltree_codec)
 
+    opted_out = request.node.get_closest_marker(cross_schema_guard.OPT_OUT_MARKER) is not None
+    guarded = cross_schema_guard.enabled() and not opted_out
+    crossed = cross_schema_guard.install(engine) if guarded else []
     audit_rows = _AuditRowTracker()
     try:
         yield engine
     finally:
         await audit_rows.delete(engine)
     await engine.dispose()
+    if crossed:
+        pytest.fail(cross_schema_guard.report(crossed), pytrace=False)
 
 
 @contextmanager
