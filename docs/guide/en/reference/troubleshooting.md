@@ -32,7 +32,7 @@ If semantic results are empty, the model files are probably missing from the ser
 the existing content hasn't been indexed yet. Keyword search still works in the meantime. The operator
 downloads the model (`docker compose exec api python -m specivo.cli.download_model`, or
 `make download-model`) and runs the indexing command
-(`docker compose exec api python -m specivo.cli.backfill_embeddings`). After that, new and edited
+(`docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings`). After that, new and edited
 content is indexed as it is saved: keyword search sees it at once, and semantic search a few seconds
 later, provided the `celery-embeddings` container is running. The steps, a way to check each one, and
 fixes are in

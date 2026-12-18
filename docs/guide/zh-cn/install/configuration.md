@@ -804,7 +804,7 @@ docker compose exec api python -m specivo.cli.download_model   # or: make downlo
 | `EMBEDDING_WORKER_CONCURRENCY` | `celery-embeddings` 容器中的进程数。默认 `1`；每个进程都会加载一份自己的模型副本。 |
 | `EMBEDDING_QUEUE` | 嵌入任务的 Celery 队列。默认 `embeddings`，由 `celery-embeddings` 读取；设为 `celery` 则改在 `celery-worker` 中运行。 |
 | `SEARCH_QUERY_EMBEDDER` | 搜索查询在哪里嵌入：`worker`（默认），由读取 `EMBEDDING_QUEUE` 的 worker 嵌入，`api` 从不加载模型；`local`，在每个 `api` 进程中嵌入，适用于没有 Celery worker 的部署。见[搜索查询在哪里嵌入](#query-embedding)。 |
-| `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` | 搜索等待 worker 返回查询向量的秒数，超时后退回关键词匹配。默认 `3`（最多 `30`）。 |
+| `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` | 搜索等待 worker 返回查询向量的秒数，超时后退回关键词匹配。默认 `3`（最多 `10`）。 |
 | `SEARCH_INDEX_COMMENTS` | 为评论建立搜索索引。默认 `true`。 |
 | `SEARCH_MIN_COMMENT_LENGTH` | 短于这个字符数的评论不建立索引。默认 `20`。 |
 | `SEARCH_EXCLUDE_BOT_COMMENTS` | 跳过通过 API 密钥或由服务账户发表的评论。默认 `true`。 |
@@ -814,10 +814,14 @@ docker compose exec api python -m specivo.cli.download_model   # or: make downlo
 
 ### 搜索查询在哪里嵌入 {#query-embedding}
 
-混合搜索或语义搜索要用同一个模型把查询转换为向量。`api` 不会为此加载模型：`celery-embeddings` worker 本来就为建立索引持有模型，它同时嵌入查询，并通过 Valkey 把向量返回。不会新增任何网络监听端口，`api` 容器保持不含模型时的大小（约 300 MB）。在最近 `SEARCH_QUERY_EMBEDDING_CACHE_SECONDS` 秒内出现过的查询直接由缓存回答，不会发到 worker。
+混合搜索或语义搜索要用同一个模型把查询转换为向量。`api` 不会为此加载模型，也不需要模型文件：`celery-embeddings` worker 本来就为建立索引持有模型，它同时嵌入查询，并通过 Valkey 把向量返回。不会新增任何网络监听端口，`api` 容器保持不含模型时的大小（约 300 MB）。在最近 `SEARCH_QUERY_EMBEDDING_CACHE_SECONDS` 秒内出现过的查询直接由缓存回答，不会发到 worker。查询只有前 1,000 个字符会被嵌入。
 
-worker 使用与被比较的向量相同的模型和前缀（`multilingual-e5-small` 为 `query: `）嵌入查询，`api` 只接受来自该模型的向量。如果 worker 在 `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` 秒内没有回答（已停止、繁忙，或启动后仍在加载模型），这次搜索退回关键词匹配，`api` 日志会记录一次：`No embeddings worker answers search query embeddings ...` 或 `The embeddings worker did not answer a search query embedding within ...`。
+worker 在自己的数据库中查找模型，并使用与被比较的向量相同的模型和前缀（`multilingual-e5-small` 为 `query: `）嵌入查询；`api` 只接受来自该模型的向量。如果 worker 在 `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` 秒内没有回答（已停止、繁忙、启动后仍在加载模型，或那里缺少模型文件），这次搜索退回关键词匹配，`api` 日志会记录一次：`No embeddings worker answers search query embeddings ...`、`The embeddings worker did not answer a search query embedding within ...` 或 `The embeddings worker gave no vector for a search query (...)`。读取类请求在等待 worker 时会把数据库连接还给连接池。
 
-完全不使用 Celery 时（例如开发环境的单进程），设置 `SEARCH_QUERY_EMBEDDER=local`：此时每个 `api` 进程在首次语义搜索时加载自己的一份模型，与 0.19.0 之前相同。设置 `EMBEDDING_QUEUE=celery` 时，由通用的 `celery-worker` 读取嵌入任务并回答查询，其他不变。
+**搜索文本会经过 Valkey。** 每个请求和回复都用由 `SECRET_KEY` 派生的密钥加密并认证，因此查询文本不会以明文保存在 Valkey 或其追加日志（AOF）中；没有 `SECRET_KEY` 的 Valkey 客户端既不能读取查询，也不能伪造回答。所以 `api` 和 `celery-embeddings` 必须使用同一个 `SECRET_KEY`（内置的 Compose 文件把 `.env` 中的值同时提供给两者）。Valkey 只应能从 Compose 网络内部访问，内置部署就是这样：它不对外发布 Valkey 端口。使用外部服务器（`REDIS_URL`）时，请使用 `rediss://`（TLS），并使用一个不与其他应用或其他 Specivo 实例共用的数据库编号。`api` 和 worker 用各自的时钟比较请求的截止时间，因此部署在多台主机上时要保持时钟同步。
+
+只读取嵌入队列的 worker（`celery-embeddings`）在启动时加载模型，加载完成后才开始回答。设置 `EMBEDDING_QUEUE=celery` 时，由通用的 `celery-worker` 读取嵌入任务并回答查询；它的每个进程在第一次查询或嵌入任务时加载模型，所以要按 `celery-worker` 的进程数为每个进程预留一份模型内存。只有 `prefork`（默认）和 `solo` 两种 Celery 进程池会回答查询；使用其他进程池启动的 worker 会记录一条警告，搜索退回关键词匹配。
+
+完全不使用 Celery 时（例如开发环境的单进程），设置 `SEARCH_QUERY_EMBEDDER=local`：此时每个 `api` 进程在首次语义搜索时加载自己的一份模型，与 0.19.0 之前相同。
 
 它的用途、现有内容如何建立索引、如何确认它在工作以及故障排查，见[语义搜索与向量嵌入](semantic-search.md)。离线主机见[离线部署](air-gapped.md#semantic-search-offline)。

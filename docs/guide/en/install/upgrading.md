@@ -680,13 +680,18 @@ runs, and `SEARCH_QUERY_EMBEDDER=worker` is the default. After the upgrade:
   hybrid search returns keyword matches, and the `api` log says that the embeddings worker did not
   answer. Searches wait at most `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` (default 3) for it.
 - **A compose file of your own without `celery-embeddings`:** with `EMBEDDING_QUEUE=celery`, the
-  general worker answers the queries and nothing changes. With no Celery worker at all, set
+  general `celery-worker` answers the queries, and each of its processes loads the model on its
+  first query (budget a copy of the model per process). With no Celery worker at all, set
   `SEARCH_QUERY_EMBEDDER=local` in `.env` to embed in the `api` as before.
-- The backfill command (`specivo.cli.backfill_embeddings`, `make backfill-embeddings`) still loads
-  the model in the container it runs in. If you lower the `api` limit, run it in
-  `celery-embeddings` instead:
-  `docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings`. A backfill
-  started from the admin API runs there already.
+- Requests and replies are encrypted with a key derived from `SECRET_KEY`, so the `api` and
+  `celery-embeddings` need the same `SECRET_KEY`; the bundled compose file already gives both the
+  one in `.env`. With your own Valkey, see [Where search queries are embedded](configuration.md#query-embedding).
+- `make backfill-embeddings` now runs in `celery-embeddings`, where the model is, not in `api`
+  (with `EMBEDDING_QUEUE=celery`: `make backfill-embeddings EMBED_SERVICE=celery-worker`). The
+  command for it is `docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings`.
+- The MCP search tool now has a budget per user: `SEARCH_RATE_LIMIT_PER_MINUTE` searches a minute
+  (default 60), like signed-in searches on the page and the REST API. Past it the tool answers
+  `rate_limit_exceeded` with the seconds to wait.
 
 See [Where search queries are embedded](configuration.md#query-embedding).
 

@@ -363,11 +363,12 @@ setting. Day to day there is no need to run it, because new and edited content i
 saved.
 
 ```bash
-docker compose exec api python -m specivo.cli.backfill_embeddings
+docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings
 ```
 
 `make backfill-embeddings` runs the same command (`make backfill-embeddings ARGS=--reembed` passes
-options). It runs in the foreground, prints progress, and ends with what it did:
+options). It runs in `celery-embeddings`, the container that holds the model; with
+`EMBEDDING_QUEUE=celery`, add `EMBED_SERVICE=celery-worker`. It runs in the foreground, prints progress, and ends with what it did:
 
 ```
 Chunked 1840 sources into 2312 chunks; removed 3 stale sources.
@@ -563,9 +564,8 @@ expected: the model file alone is about 470 MB. `celery-embeddings` runs one pro
 you raised `EMBEDDING_WORKER_CONCURRENCY`, lower it. If memory is still tight, give the container
 more, or leave the model files out and use keyword search. The general `celery-worker` does not load
 the model; if it does, check that `EMBEDDING_QUEUE` is not set to `celery`. The `api` does not load
-it either unless `SEARCH_QUERY_EMBEDDER=local` is set; a command you run in the `api` container,
-such as `specivo.cli.backfill_embeddings`, does, and counts against that container's memory limit:
-run it in `celery-embeddings` instead (`docker compose exec celery-embeddings python -m ...`).
+it either unless `SEARCH_QUERY_EMBEDDER=local` is set. The backfill command runs in
+`celery-embeddings` for the same reason; run it there, not in `api`.
 
 **Hybrid search finds only keyword matches, and the `api` log says the embeddings worker did not answer.**
 The `api` asks `celery-embeddings` for each new query's vector. `No embeddings worker answers ...`
@@ -573,4 +573,7 @@ means none is running: check `docker compose ps celery-embeddings` and its log. 
 a search query embedding within ...` means it is running but was too slow: right after a start it
 is still loading the model (the log says `Answering search query embeddings for the API` when it is
 ready), or it is busy on a host with few cores. Raise `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` if it
-happens often. See [Where search queries are embedded](configuration.md#query-embedding).
+happens often. `... gave no vector for a search query (...)` names the reason: `unavailable` (the
+model's files are missing in that container), `other_model` (the `api` and the worker see different
+models; restart both after changing the model), `unreadable` (they have different `SECRET_KEY`s).
+The worker logs `Not answering search query embeddings yet: ...` while it cannot embed. See [Where search queries are embedded](configuration.md#query-embedding).

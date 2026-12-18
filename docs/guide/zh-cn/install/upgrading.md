@@ -178,8 +178,10 @@ PostgreSQL 18 新增的 B-tree 索引跳跃扫描，因此迁移 `0156` 删除�
 
 - `api` 容器约需 300 MB。如果你曾为模型调高它的内存上限，可以调回去（1 GB 绰绰有余）。`celery-embeddings` 仍需约 1 GB。
 - `celery-embeddings` 停止期间，或启动后加载模型的几秒内，混合搜索返回关键词匹配，`api` 日志会说明嵌入 worker 没有回答。搜索最多等待 `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` 秒（默认 3）。
-- **自己的 Compose 文件中没有 `celery-embeddings`：** 设置了 `EMBEDDING_QUEUE=celery` 时，由通用 worker 回答查询，无需改动。完全没有 Celery worker 时，在 `.env` 中设置 `SEARCH_QUERY_EMBEDDER=local`，像以前一样在 `api` 中嵌入。
-- 回填命令（`specivo.cli.backfill_embeddings`、`make backfill-embeddings`）仍会在其运行的容器中加载模型。如果你调低了 `api` 的上限，请改在 `celery-embeddings` 中运行：`docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings`。通过管理 API 启动的回填本来就在那里运行。
+- **自己的 Compose 文件中没有 `celery-embeddings`：** 设置了 `EMBEDDING_QUEUE=celery` 时，由通用的 `celery-worker` 回答查询，它的每个进程在第一次查询时加载模型（每个进程要预留一份模型内存）。完全没有 Celery worker 时，在 `.env` 中设置 `SEARCH_QUERY_EMBEDDER=local`，像以前一样在 `api` 中嵌入。
+- 请求和回复使用由 `SECRET_KEY` 派生的密钥加密，所以 `api` 和 `celery-embeddings` 需要相同的 `SECRET_KEY`；内置的 Compose 文件已经把 `.env` 中的值提供给两者。使用自己的 Valkey 时，见[搜索查询在哪里嵌入](configuration.md#query-embedding)。
+- `make backfill-embeddings` 现在在模型所在的 `celery-embeddings` 中运行，而不是在 `api` 中（设置了 `EMBEDDING_QUEUE=celery` 时：`make backfill-embeddings EMBED_SERVICE=celery-worker`）。对应的命令是 `docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings`。
+- MCP 搜索工具现在按用户限速：每分钟 `SEARCH_RATE_LIMIT_PER_MINUTE` 次（默认 60），与页面和 REST API 上登录用户的搜索相同。超过后，工具返回 `rate_limit_exceeded` 以及需要等待的秒数。
 
 见[搜索查询在哪里嵌入](configuration.md#query-embedding)。
 
