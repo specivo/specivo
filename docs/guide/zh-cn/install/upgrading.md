@@ -218,10 +218,10 @@ Specivo 0.19.0 面向大型实例。它会运行 22 个迁移（`0138` 到 `0159
     见[工作活动保留 400 天](#work-activity-is-kept-for-400-days)和
     [凭据审计记录保留 24 个月](#the-credential-audit-trail-is-kept-for-24-months-migration-0155)。
 
-6. **在每台发送使用数据的机器上更新 ai-usage 上报程序。** 服务器现在会以错误 `expired` 拒绝超过保留期限的工作活动；较新的上报程序会把这类记录处理掉，而不是把它们算作错误并再次发送。安装它最新的发布标签：
+6. **在每台发送使用数据的机器上更新 ai-usage 上报程序。** 服务器现在会以错误 `expired` 拒绝超过保留期限的工作活动；较新的上报程序会把这类记录处理掉，而不是把它们算作错误并再次发送。安装 0.10.2 或更高版本：
 
     ```bash
-    uv tool install --force git+https://github.com/specivo/ai-usage-reporter@vX.Y.Z
+    uv tool install --force git+https://github.com/specivo/ai-usage-reporter@v0.10.2
     ```
 
 7. **修正分页或批量读取的脚本。** 以下 REST 和 MCP 返回结果有变化：

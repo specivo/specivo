@@ -278,10 +278,10 @@ service already runs PostgreSQL 19.
 
 6. **Update the ai-usage reporter** on every machine that sends usage. The server now refuses work
    activity older than its retention with the error `expired`; newer reporters settle such records
-   instead of counting them as errors and sending them again. Install its newest release tag:
+   instead of counting them as errors and sending them again. Install version 0.10.2 or later:
 
     ```bash
-    uv tool install --force git+https://github.com/specivo/ai-usage-reporter@vX.Y.Z
+    uv tool install --force git+https://github.com/specivo/ai-usage-reporter@v0.10.2
     ```
 
 7. **Fix scripts that page or read in bulk.** These REST and MCP answers change:
