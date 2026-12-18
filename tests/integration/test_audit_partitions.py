@@ -138,6 +138,69 @@ async def test_ensure_partitions_one_failed_month_does_not_stop_the_rest(session
     assert not await _exists(session, "security_audit_logs_2031_06")
 
 
+async def test_month_bounds_are_utc_midnight_whatever_the_session_time_zone(session: AsyncSession) -> None:
+    await session.execute(text("SET LOCAL TimeZone = 'America/Los_Angeles'"))  # eight hours west of UTC
+    # Before and after midnight UTC of March 1st; both are still February 28th in Los Angeles.
+    await _insert(session, datetime(2034, 2, 28, 23, 30, tzinfo=UTC), "late-february")
+    await _insert(session, datetime(2034, 3, 1, 0, 30, tzinfo=UTC), "early-march")
+
+    created = await ensure_partitions(session, months_ahead=0, today=date(2034, 3, 1))
+
+    assert created == ["security_audit_logs_2034_03"]
+    assert await _home(session, "early-march") == "security_audit_logs_2034_03"
+    assert await _home(session, "late-february") == "security_audit_logs_default"
+    await session.execute(text("SET LOCAL TimeZone = 'UTC'"))
+    bounds = await session.scalar(
+        text("SELECT pg_get_expr(relpartbound, oid) FROM pg_class WHERE relname = 'security_audit_logs_2034_03'")
+    )
+    assert bounds == "FOR VALUES FROM ('2034-03-01 00:00:00+00') TO ('2034-04-01 00:00:00+00')"
+
+
+async def test_a_new_month_meets_a_neighbour_created_with_local_time_bounds(session: AsyncSession) -> None:
+    """Partitions made before the bounds were UTC keep theirs; the month next to one shares its edge."""
+    await session.execute(
+        text(
+            "CREATE TABLE security_audit_logs_2034_06 PARTITION OF security_audit_logs"
+            " FOR VALUES FROM ('2034-06-01 00:00+07') TO ('2034-07-01 00:00+07')"  # Asia/Bangkok midnight
+        )
+    )
+    await _insert(session, datetime(2034, 5, 31, 17, 30, tzinfo=UTC), "bangkok-june")  # June 1st in Bangkok
+
+    created = await ensure_partitions(session, months_ahead=2, today=date(2034, 5, 1))
+
+    assert created == ["security_audit_logs_2034_05", "security_audit_logs_2034_07"]
+    await session.execute(text("SET LOCAL TimeZone = 'UTC'"))
+    bounds = {
+        name: expr
+        for name, expr in (
+            await session.execute(
+                text(
+                    "SELECT relname, pg_get_expr(relpartbound, oid) FROM pg_class"
+                    " WHERE relname IN ('security_audit_logs_2034_05', 'security_audit_logs_2034_07')"
+                )
+            )
+        ).all()
+    }
+    assert bounds == {
+        "security_audit_logs_2034_05": "FOR VALUES FROM ('2034-05-01 00:00:00+00') TO ('2034-05-31 17:00:00+00')",
+        "security_audit_logs_2034_07": "FOR VALUES FROM ('2034-06-30 17:00:00+00') TO ('2034-08-01 00:00:00+00')",
+    }
+    assert await _home(session, "bangkok-june") == "security_audit_logs_2034_06"
+
+
+def test_the_current_month_is_the_utc_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    from specivo.tasks import partition_management
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            # 23:30 on April 30th in Los Angeles is already May in UTC.
+            return datetime(2034, 5, 1, 6, 30, tzinfo=UTC).astimezone(tz) if tz else datetime(2034, 4, 30, 23, 30)
+
+    monkeypatch.setattr(partition_management, "datetime", _Clock)
+    assert partition_management._this_month() == date(2034, 5, 1)
+
+
 # Retention runs in autocommit on connections of its own, so its tests commit and clean up after themselves.
 
 

@@ -7432,6 +7432,12 @@ msgstr ""
 msgid "Other months (default)"
 msgstr ""
 
+#: specivo/templates/themes/default/pages/admin/dashboard.html:106
+msgid ""
+"History rows of another month point into these months, so they stay in "
+"the default partition and retention keeps them:"
+msgstr ""
+
 #: specivo/templates/themes/default/pages/admin/dashboard.html:125
 #: specivo/templates/themes/default/pages/admin/user_detail.html:5
 #: specivo/templates/themes/default/pages/admin/user_detail.html:13

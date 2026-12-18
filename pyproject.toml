@@ -84,6 +84,7 @@ markers = [
     "e2e: End-to-end browser tests (requires running server)",
     "sso_idp: Tests against the disposable IdP (make sso-idp-up)",
     "vector_storage: Tests that create embedding model partitions (queued behind each other, see tests/conftest.py)",
+    "allow_cross_schema_sql: The test sends SQL joining schema conv with core on purpose (specivo.testing.cross_schema_guard)",
 ]
 # loadfile, not worksteal: test modules define fixtures that insert rows with
 # fixed unique keys (logins, project keys). Spreading one module's tests across

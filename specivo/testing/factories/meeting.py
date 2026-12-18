@@ -117,4 +117,7 @@ def conversation_id_of(meeting_id: Any) -> Any:
     """SQL for the conversation id of meeting *meeting_id*, for tests that read the passage tables directly."""
     from sqlalchemy import select
 
-    return select(Meeting.conversation_id).where(Meeting.id == meeting_id).scalar_subquery()
+    from specivo.testing.cross_schema_guard import TEST_READ
+
+    # A test's read across the boundary, on purpose: the harness guard lets statements with this mark pass.
+    return select(Meeting.conversation_id).prefix_with(TEST_READ).where(Meeting.id == meeting_id).scalar_subquery()

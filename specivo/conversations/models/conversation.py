@@ -91,6 +91,8 @@ class Conversation(Base, TimestampMixin, LockVersionMixin):
         CheckConstraint(in_list("status", STATUSES), name="ck_conversations_status"),
         CheckConstraint("number > 0", name="ck_conversations_number"),
         CheckConstraint("passage_sequence >= 0", name="ck_conversations_passage_sequence"),
+        # Soft references (no foreign key): a core delete clears them by these (soft_references).
+        Index("ix_conversations_author_id", "author_id", postgresql_where=text("author_id IS NOT NULL")),
         {"schema": SCHEMA},
     )
 
@@ -121,6 +123,8 @@ class ConversationMember(Base):
         Index("ix_conversation_members_user_id", "user_id"),
         CheckConstraint(in_list("role", MEMBER_ROLES), name="ck_conversation_members_role"),
         CheckConstraint(in_list("origin", MEMBER_ORIGINS), name="ck_conversation_members_origin"),
+        # Soft references (no foreign key): a core delete clears them by these (soft_references).
+        Index("ix_conversation_members_added_by_id", "added_by_id", postgresql_where=text("added_by_id IS NOT NULL")),
         {"schema": SCHEMA},
     )
 

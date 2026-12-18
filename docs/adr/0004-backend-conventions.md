@@ -114,15 +114,21 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   swap them with `ports.override(...)`.
 - **Soft references.** No foreign key crosses the schema in either direction: core ids in `conv` and
   conversation ids in core are plain columns. What a cascade would do is an explicit call in the same
-  transaction (`purge_project` with the project's delete, the member mirror with every roster change). The
-  nightly `sweep_conversation_orphans` task reports what slipped past (project or owner gone, member rows
-  of deleted users) and repairs drifted meeting access, as audit events.
+  transaction (`purge_project` with the project's delete, the member mirror with every roster change, and
+  `forget_statements` from the delete listeners of users, API keys, agent sessions and external
+  participants in `specivo/services/conversation_references.py`). Readers treat an id that names no row as
+  deleted. The nightly `sweep_conversation_orphans` task reports what slipped past (project or owner gone)
+  and clears the ids of deleted rows a raw SQL delete left, and repairs drifted meeting access, as audit
+  events.
 - **No cross-schema SQL** except the entries of `specivo/conversations/cross_schema_allowlist.py`, each
   tagged in its SQL (`/* conv-join:<name> */`) and each naming what it becomes with two databases. Prefer
   two queries (core ids first, then `conv` by those ids) to a new entry.
 - **Tests** that fail the build: `tests/unit/test_conversations_import_contracts.py` (the contracts on
   deliberately bad modules), `tests/integration/test_conversations_boundary.py` (`pg_constraint`, and the
-  statements of a run over every conversations service checked against the allow-list).
+  statements of a run over every conversations service checked against the allow-list). Every test's SQL
+  is checked too: the shared `db_engine` fixture fails a test at teardown when it sent a statement joining
+  `conv` with core outside the allow-list (`specivo/testing/cross_schema_guard.py`; a deliberate case
+  takes `@pytest.mark.allow_cross_schema_sql`).
 
 ### 2. API Endpoint Conventions
 
@@ -269,7 +275,7 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
 - Table names: plural snake_case (`projects`, `issues`, `enabled_modules`).
 - Index names: `ix_{table}_{column}` or `idx_{table}_{purpose}`.
 - Unique constraint names: `uq_{table}_{columns}`.
-- Check constraint names: `ck_{table}_{purpose}`.
+- Check constraint names: `ck_{table}_{purpose}`. The prefix `ck_attach_` is reserved: the partition engine (`specivo/core/partitioning.py`) adds `ck_attach_YYYY_MM` to default partitions while it attaches a month and drops every constraint with that prefix it finds left over.
 - Column types are always explicit (`mapped_column(Integer, ...)`, not inferred from the Python type alone).
 
 **PostgreSQL-specific features used:**

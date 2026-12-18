@@ -48,7 +48,7 @@ def _codes(facts: DatabaseFacts) -> list[tuple[Severity, FindingCode]]:
 
 
 def test_range_constants_are_consistent():
-    assert MIN_SUPPORTED_PG_MAJOR == 15
+    assert MIN_SUPPORTED_PG_MAJOR == 18
     assert MIN_SUPPORTED_PG_MAJOR <= MIN_TESTED_PG_MAJOR <= MAX_TESTED_PG_MAJOR
     assert set(REQUIRED_EXTENSIONS) == {"vector", "pg_trgm", "btree_gist", "ltree"}
 
@@ -81,7 +81,7 @@ def test_tested_major_passes_without_findings(major: int):
     assert report.pgvector_version == "0.8.1"
 
 
-@pytest.mark.parametrize("major", [13, 14])
+@pytest.mark.parametrize("major", [14, 15, 16, 17])
 def test_major_below_minimum_is_refused(major: int):
     report = evaluate(_facts(major))
     assert not report.ok
@@ -92,13 +92,16 @@ def test_major_below_minimum_is_refused(major: int):
     assert "#postgresql-version" in message
 
 
-@pytest.mark.parametrize("major", [15, 16, 17])
-def test_untested_older_major_warns_and_passes(major: int):
+def test_untested_older_major_warns_and_passes(monkeypatch: pytest.MonkeyPatch):
+    # Supported and tested start at the same major today; the warning is for when the tested range moves on.
+    from specivo.services import db_preflight
+
+    monkeypatch.setattr(db_preflight, "MIN_TESTED_PG_MAJOR", MAX_TESTED_PG_MAJOR)
+    major = MAX_TESTED_PG_MAJOR - 1
     report = evaluate(_facts(major))
     assert report.ok
     assert _codes(_facts(major)) == [(Severity.WARNING, FindingCode.PG_OLDER_THAN_TESTED)]
     assert "may work" in report.warnings[0].message
-    assert "18 and 19" in report.warnings[0].message
 
 
 def test_newer_major_warns_and_passes():

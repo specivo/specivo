@@ -91,7 +91,8 @@ async def test_listable_users_and_existence(db_session: AsyncSession, setup: _Se
     assert listable == {setup.users[n].id for n in ("reader_north", "colleague_north")}
     both = await people.listable_user_ids(db_session, [setup.users["reader_north"], setup.users["reader_south"]], ids)
     assert both == set()
-    assert await people.existing_user_ids(db_session, [*ids, 2_000_000_000]) == ids
+    assert await people.existing_ids(db_session, "user", [*ids, 2_000_000_000]) == ids
+    assert await people.existing_ids(db_session, "api_key", [2_000_000_000]) == set()
 
 
 async def test_granted_projects_on_behalf_of(db_session: AsyncSession, setup: _Setup) -> None:

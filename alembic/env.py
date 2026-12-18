@@ -13,6 +13,10 @@ from specivo.models.base import Base
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
+    # A failed migration's error can repeat a row (a passage's text): redact it like the app does.
+    from specivo.core.logging import install_feed_token_redaction
+
+    install_feed_token_redaction()
 
 target_metadata = Base.metadata
 

@@ -53,6 +53,7 @@ from specivo.core.valkey_memory import recent_valkey_memory
 from specivo.hooks.router import hooks_router
 from specivo.schemas.common import HealthResponse
 from specivo.scim.router import scim_error_handler, scim_router
+from specivo.services.conversation_partitions import DEGRADED as PARTITIONS_DEGRADED
 from specivo.services.conversation_partitions import recent_status as recent_partition_status
 from specivo.services.scim.errors import ScimError
 from specivo.web.assets import load_asset_manifests, warn_if_bundles_missing
@@ -443,9 +444,14 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         this route only to internal networks.
         ``partitions``: ``missing`` when a conversation kind in use lacks next
         month's partition (the daily task or a worker start creates it),
-        ``ok``, or ``unknown`` when the database could not be asked.
+        ``blocked`` when a month is pointed into by history rows of another
+        month (kept in the default partition, never dropped: see the admin
+        dashboard; read by the daily partition task and kept in Valkey, so
+        this request does not scan), ``ok``, or ``unknown`` when the database
+        could not be asked or there is no recent reading of the blocked months
+        (deliberately not ``degraded``: a fresh install has no reading yet).
         Overall ``degraded`` when a part fails, the memory is high or a
-        partition is missing; the answer is 200 either way, so the container
+        partition is missing or blocked; the answer is 200 either way, so the container
         health check does not restart anything for it.
         """
         db_status = "ok"
@@ -479,7 +485,10 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
                 memory_status = (await recent_valkey_memory(r, settings.valkey_memory_warn_mb)).status
 
         healthy = (
-            db_status == "ok" and redis_status == "ok" and memory_status != "high" and partitions_status != "missing"
+            db_status == "ok"
+            and redis_status == "ok"
+            and memory_status != "high"
+            and partitions_status not in PARTITIONS_DEGRADED
         )
         overall = "ok" if healthy else "degraded"
 

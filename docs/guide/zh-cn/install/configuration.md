@@ -166,7 +166,7 @@ services:
 
 ### 版本与扩展 {#versions-and-extensions}
 
-对 PostgreSQL 主版本的要求与内置数据库相同：**18** 和 **19** 经过测试并受支持，**15 到 17** 可能可用（Specivo 启动时会警告），低于 15 时 Specivo 拒绝启动。见 [PostgreSQL 版本](#postgresql-version)。
+对 PostgreSQL 主版本的要求与内置数据库相同：**18** 和 **19** 经过测试并受支持，低于 18 时 Specivo 拒绝启动。见 [PostgreSQL 版本](#postgresql-version)。
 
 数据库需要四个扩展：
 
@@ -296,7 +296,7 @@ Specivo 的设置无需任何改动，`SPECIVO_PG_IMAGE` 也不适用于你自�
 
 ## PostgreSQL 版本 {#postgresql-version}
 
-Specivo 在 PostgreSQL **18** 和 **19** 上经过测试并受支持：完整的测试套件在两个版本上都会运行。PostgreSQL 15 到 17 可能可用，但未经测试，Specivo 启动时会给出警告。低于 15 的版本无法使用，Specivo 也不会启动（见[数据库检查](#database-check)）。
+Specivo 在 PostgreSQL **18** 和 **19** 上经过测试并受支持：完整的测试套件在两个版本上都会运行。低于 18 的版本无法使用，Specivo 也不会启动（见[数据库检查](#database-check)）：从 0.19.0 起，审计日志的读取依赖 PostgreSQL 18 新增的索引跳跃扫描（skip scan）。内置数据库一直是 18 或更新的版本；如果[自己的数据库](#external-database-and-redis)版本更旧，请先用服务商的主版本升级方式把它升级到 18 或 19（见[升级外部数据库](#upgrading-an-external-database)）。
 
 内置数据库是 PostgreSQL 19，除非你用 `SPECIVO_PG_IMAGE` 另行选择：
 
@@ -321,11 +321,11 @@ Database check passed.
 
 Specivo 无法使用该数据库时，检查会 **阻止启动**：容器退出，日志说明原因和修复方法，Docker 会不断重启容器，直到数据库修好。以下情况会触发：
 
-- 服务器版本低于 PostgreSQL 15；
+- 服务器版本低于 PostgreSQL 18；
 - Specivo 需要的扩展 `vector`（pgvector **0.8** 或更高版本）、`pg_trgm`、`btree_gist` 和 `ltree` 中有一个未安装，且数据库角色无法创建它：服务器不提供该扩展、提供的 pgvector 低于 0.8，或拒绝了该角色。检查会在一个随后回滚的事务中尝试创建每个缺失的扩展，所以得到的是服务器自己的答复。pgvector 不是受信任的扩展：在自有数据库上，除非已经安装，否则需要由超级用户（或云服务的管理角色）执行一次 `CREATE EXTENSION vector;` 来创建；
 - pgvector 已安装但低于 0.8。在服务器上安装更新的 pgvector，然后以超级用户或扩展所有者身份执行 `ALTER EXTENSION vector UPDATE;`。
 
-在 PostgreSQL 15 到 17 以及高于 19 的主版本上，检查会 **发出警告并继续启动**：这些版本未经测试。
+在高于 19 的主版本上，检查会 **发出警告并继续启动**：这些版本未经测试。
 
 **管理 → 管理控制台** 的 **数据库** 卡片显示 PostgreSQL 和 pgvector 的版本，并附带同样的警告。卡片只显示已安装的 pgvector。
 

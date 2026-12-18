@@ -27,6 +27,8 @@ _ALLOWED = {
     "conversations/services/transcript_redaction.py",
     # Names them to create, move and drop month partitions; moves whole rows in SQL, returns no text.
     "conversations/services/partitions.py",
+    # Names PassageRedaction.purged_by_id only, to clear the id of a deleted user; reads no text.
+    "conversations/services/soft_references.py",
 }
 
 

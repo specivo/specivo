@@ -77,8 +77,7 @@ to the newer major; you can stay on the previous one with one line in `.env` unt
 | PostgreSQL | Status |
 |---|---|
 | 18, 19 | Tested and supported. The bundled default is 19 (since 0.17.0). |
-| 15 to 17 | May work, not tested. Specivo warns at start. |
-| below 15 | Not supported. Specivo refuses to start. |
+| below 18 | Not supported since 0.19.0. Specivo refuses to start. |
 
 This section is about the **bundled** database (the `db` service). With your
 [own database](configuration.md#external-database-and-redis), upgrade it with your provider's
@@ -629,6 +628,39 @@ pair, so a full rebuild of a large project takes a fraction of the time. Such a 
 ranked 2,000 items at a time, each batch committed and limited to 10 minutes, and a rebuild
 that reaches the background task's time limit goes on in a new task where it stopped. The
 results are the same apart from ties. Smaller projects keep the exact comparison. Nothing to do.
+
+### PostgreSQL 18 is the minimum (migration `0156`)
+
+Specivo 0.19.0 needs PostgreSQL 18 or newer and refuses to start on an older server. Reads of a
+stretch of the audit log use skip scans of its B-tree indexes, which PostgreSQL 18 added, so
+migration `0156` drops the audit log's BRIN index on `created_at`. The drop takes a short exclusive
+lock on the audit log and waits at most 10 seconds for it; if it gives up, run the upgrade again.
+The bundled `db` service already runs PostgreSQL 19. With an external database below 18,
+[upgrade the server](configuration.md#upgrading-an-external-database) before you upgrade Specivo.
+
+### Transcript history stays in one month (migrations `0157` to `0159`)
+
+Transcripts are stored in month partitions. A redaction now keeps its own rows and the history rows
+it hides in the month of its passage (for a passage that is gone, the newest month among the rows
+it hides), so a month can always be split out of the default partition and dropped whole, and
+dropping an older month never takes the redaction of a passage that stays. Migration `0157` moves
+the rows an older version stored in another month (a meeting that ran over the end of a month,
+split, then redacted). A moved history row gets a new id: the `id` of a revision in the API can
+change when a redaction hides it. Audit events written before keep the old ids. If a month still
+points into another, `/health/` reports `"partitions": "blocked"` and the dashboard's Conversation
+storage section names the month. Such a month stays in the default partition and is never dropped.
+The health status reads what the daily partition task found (it shows `unknown` until the worker
+has run once after the upgrade).
+
+Rescheduling a meeting now moves the times of its transcript's passages too. Migration `0159` sets
+the times of meetings rescheduled before the upgrade (passages with a time offset; others keep theirs). Each passage stays in the partition of the
+month it was stored in: when a month is dropped, a rescheduled meeting's rows go with the month
+they were stored in, not with the meeting's new date.
+
+Migration `0158` adds indexes on the columns that name users, API keys, agent sessions and
+external participants in transcripts, so deleting one of them no longer scans the transcript
+history. It builds them while Specivo keeps writing (`CREATE INDEX CONCURRENTLY`, one partition at a
+time); on a large instance it takes a few minutes. The upgrade needs nothing from you.
 
 ## Upgrading to 0.18.0
 

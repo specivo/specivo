@@ -23,6 +23,11 @@ here (:func:`register_ports`).
   replace import, the series memory of speakers (read before matching,
   written on every hand mapping).
 - **Policies** of the kinds register here.
+- **Soft references**: what a core delete of a user, an API key, an agent
+  session or an external participant does in ``conv``
+  (:func:`forget_statements`, run by core's delete listeners).
+- **Reschedules**: :func:`shift_passage_times` keeps the passages' times on
+  the owner's new start.
 - **The orphan sweep** (:func:`sweep_orphans`).
 - **Partitions** of the passage tables per kind
   (:mod:`~specivo.conversations.services.partitions`): the sibling groups
@@ -74,7 +79,6 @@ from specivo.conversations.ports import register as register_ports
 from specivo.conversations.services.conversation_service import (
     create,
     delete_conversation,
-    forget_user_statements,
     get,
     ids_of_project,
     lock,
@@ -82,6 +86,7 @@ from specivo.conversations.services.conversation_service import (
     members,
     purge_project,
     replace_members,
+    shift_passage_times,
 )
 from specivo.conversations.services.excerpt_hooks import TRIGGER_DELETE as EXCERPTS_GONE_BY_DELETE
 from specivo.conversations.services.excerpt_hooks import TRIGGER_REPLACE as EXCERPTS_GONE_BY_REPLACE
@@ -110,9 +115,11 @@ from specivo.conversations.services.orphan_sweep import sweep as sweep_orphans
 from specivo.conversations.services.orphan_sweep import sweep_batch as sweep_orphans_batch
 from specivo.conversations.services.partitions import FIXED_PARTITIONED_TABLES, KindPartitions
 from specivo.conversations.services.partitions import MONTHS_AHEAD as PARTITION_MONTHS_AHEAD
+from specivo.conversations.services.partitions import blocked_months as blocked_partition_months
 from specivo.conversations.services.partitions import drop_month as drop_partition_month
 from specivo.conversations.services.partitions import ensure as ensure_partitions
 from specivo.conversations.services.partitions import groups as partition_groups
+from specivo.conversations.services.partitions import kinds_in_use as partition_kinds_in_use
 from specivo.conversations.services.partitions import missing_next_month as missing_partitions_next_month
 from specivo.conversations.services.partitions import overview as partition_overview
 from specivo.conversations.services.passage_hooks import (
@@ -136,6 +143,11 @@ from specivo.conversations.services.passage_reads import (
     user_speaker_counts,
 )
 from specivo.conversations.services.passage_revisions import RevisionReader, transcript_changed_at
+from specivo.conversations.services.soft_references import AGENT_SESSION as REF_AGENT_SESSION
+from specivo.conversations.services.soft_references import API_KEY as REF_API_KEY
+from specivo.conversations.services.soft_references import EXTERNAL_PARTICIPANT as REF_EXTERNAL_PARTICIPANT
+from specivo.conversations.services.soft_references import USER as REF_USER
+from specivo.conversations.services.soft_references import forget_statements
 from specivo.conversations.services.speaker_service import (
     MappingListener,
     OnMapped,
@@ -218,9 +230,14 @@ __all__ = [
     "conversations_spoken_in",
     "create",
     "delete_conversation",
+    "blocked_partition_months",
     "drop_partition_month",
     "ensure_partitions",
-    "forget_user_statements",
+    "forget_statements",
+    "REF_AGENT_SESSION",
+    "REF_API_KEY",
+    "REF_EXTERNAL_PARTICIPANT",
+    "REF_USER",
     "get",
     "has_redactions",
     "ids_of_project",
@@ -233,6 +250,7 @@ __all__ = [
     "missing_partitions_next_month",
     "names_of_speakers",
     "partition_groups",
+    "partition_kinds_in_use",
     "partition_overview",
     "passage_by_number",
     "passage_homes",
@@ -254,6 +272,7 @@ __all__ = [
     "remap_spans",
     "release_connection",
     "replace_members",
+    "shift_passage_times",
     "safe_split_point",
     "scan_texts",
     "speakers_naming",

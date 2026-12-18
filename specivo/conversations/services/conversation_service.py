@@ -13,24 +13,30 @@ already decided that, in the same transaction.
   in ``conv`` that belongs to them goes by cascade inside the schema.
 - :func:`replace_members` makes the members with one origin exactly the
   given set (an idempotent full replace) and sets ``access``.
+- :func:`shift_passage_times` moves the passages' ``occurred_at`` when the
+  owner's time moves (a meeting rescheduled).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import timedelta
+from typing import cast
 
-from sqlalchemy import Executable, delete, func, select, update
+from sqlalchemy import CursorResult, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
+from specivo.conversations import ports
 from specivo.conversations.models.conversation import (
     ACCESS_PROJECT,
+    SCHEMA,
     Conversation,
     ConversationMember,
     ProjectCounter,
 )
-from specivo.conversations.models.passage import PassageRevision, Speaker
+from specivo.conversations.models.passage import Passage
 from specivo.core.exceptions import NotFoundError
 
 
@@ -77,7 +83,15 @@ async def get(session: AsyncSession, conversation_id: int) -> Conversation:
 
 
 async def lock(session: AsyncSession, conversation: Conversation) -> Conversation:
-    """Take the conversation's row lock and reload it (its passage sequence is then current); 404 when gone."""
+    """Take the conversation's row lock and reload it (its passage sequence is then current); 404 when gone.
+
+    First ``ROW EXCLUSIVE`` on ``conv.conversations`` (a table lock no other
+    writer waits for): it conflicts with the ``SHARE ROW EXCLUSIVE`` a
+    partition step takes before the passage tables, so a writer and a step
+    always meet on this table first and never deadlock on the passages
+    (``specivo.core.partitioning``, "Locks first").
+    """
+    await announce_write(session)
     locked = await session.scalar(
         select(Conversation)
         .where(Conversation.id == conversation.id)
@@ -87,6 +101,11 @@ async def lock(session: AsyncSession, conversation: Conversation) -> Conversatio
     if locked is None:
         raise NotFoundError("Conversation not found")
     return locked
+
+
+async def announce_write(session: AsyncSession) -> None:
+    """``ROW EXCLUSIVE`` on ``conv.conversations``: what a writer of passages takes before anything else."""
+    await session.execute(text(f"LOCK TABLE {SCHEMA}.conversations IN ROW EXCLUSIVE MODE"))
 
 
 async def take_numbers(session: AsyncSession, conversation: Conversation, count: int) -> int:
@@ -147,8 +166,14 @@ async def replace_members(
 ) -> None:
     """Make the members of *origin* exactly *roles* (user id to role) and set ``access``; idempotent.
 
-    Members of other origins are kept; a user who is one already keeps that row.
+    Members of other origins are kept; a user who is one already keeps that row. The users' rows are
+    locked first (``People.lock_users``): one deleted meanwhile gets no row, and a delete that comes
+    after waits and then removes it.
     """
+    # Users first, then conv rows: the order a user's delete takes too (its row, then its after_delete in conv).
+    if roles:
+        alive = await ports.people().lock_users(session, roles)
+        roles = {uid: role for uid, role in roles.items() if uid in alive}
     await session.execute(
         update(Conversation)
         .where(Conversation.id == conversation_id, Conversation.access != access)
@@ -177,19 +202,36 @@ async def replace_members(
     )
 
 
-def forget_user_statements(user_id: int) -> list[Executable]:
-    """What a deleted user leaves in ``conv``: their member rows go, speakers mapped to them become unmapped.
+async def shift_passage_times(session: AsyncSession, conversation_id: int, delta: timedelta) -> int:
+    """Move the ``occurred_at`` of every passage of the conversation by *delta*; how many moved.
 
-    The core foreign keys cannot reach ``conv``; these statements do what ``CASCADE`` and ``SET NULL`` did.
+    For an owner whose time moved (a meeting rescheduled): a passage's time is
+    the owner's start plus its offset, so one ``UPDATE`` keeps it so. The
+    ids stay as they are, and so does the month partition each row was
+    stored in: the partition month of a row is the month its id was built
+    from when it was stored, not the month its time says now. Retention
+    decides per partition by that stored month. History rows carry no time
+    of their own (only offsets in ms), so nothing else changes. The caller
+    holds the owner's row lock, which every writer of the passages takes
+    first; then ``ROW EXCLUSIVE`` on ``conv.conversations`` and the
+    conversation's row lock, as for every other writer (owner, conversation,
+    passages; see :func:`lock`), so the order never inverts, also against a
+    partition step. Passages loaded in the session get their new time
+    (``fetch``).
     """
-    return [
-        delete(ConversationMember).where(ConversationMember.user_id == user_id),
-        update(Speaker).where(Speaker.user_id == user_id).values(user_id=None),
-        update(Speaker).where(Speaker.mapped_by_id == user_id).values(mapped_by_id=None),
-        update(Speaker).where(Speaker.mapped_on_behalf_of_id == user_id).values(mapped_on_behalf_of_id=None),
-        update(PassageRevision).where(PassageRevision.user_id == user_id).values(user_id=None),
-        update(PassageRevision).where(PassageRevision.on_behalf_of_id == user_id).values(on_behalf_of_id=None),
-    ]
+    if not delta:
+        return 0
+    await announce_write(session)
+    kind = await session.scalar(select(Conversation.kind).where(Conversation.id == conversation_id).with_for_update())
+    if kind is None:
+        return 0
+    result = await session.execute(
+        update(Passage)
+        .where(Passage.kind == kind, Passage.conversation_id == conversation_id)
+        .values(occurred_at=Passage.occurred_at + delta)
+        .execution_options(synchronize_session="fetch")
+    )
+    return int(cast("CursorResult[object]", result).rowcount or 0)
 
 
 async def members(session: AsyncSession, conversation_id: int) -> dict[int, str]:

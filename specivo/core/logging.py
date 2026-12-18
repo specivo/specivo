@@ -54,8 +54,37 @@ def redact_feed_tokens(text: str) -> str:
     return _FEED_TOKEN_PATTERN.sub(r"\1\2...", text)
 
 
+# PostgreSQL's DETAIL of a check or partition violation repeats the whole row ("Failing row contains (...)"),
+# which can hold a transcript's text: only the fact may reach a log. The row can contain anything (a line that
+# looks like "HINT:" or an exception name), so everything from the marker on is cut, up to the last
+# "\n[SQL:" SQLAlchemy appends (written after the driver's message), or to the end.
+_FAILING_ROW_MARKER = "Failing row contains"
+_SQL_TAIL = "\n[SQL:"
+
+
+def redact_failing_rows(text: str) -> str:
+    """*text* with everything from "Failing row contains" to the last ``\n[SQL:`` (or the end) cut out."""
+    start = text.find(_FAILING_ROW_MARKER)
+    if start < 0:
+        return text
+    cut = start + len(_FAILING_ROW_MARKER)
+    tail = text.rfind(_SQL_TAIL, cut)
+    return text[:cut] + " (redacted)" + (text[tail:] if tail >= 0 else "")
+
+
+def _redact(text: str) -> str:
+    return redact_failing_rows(redact_feed_tokens(text))
+
+
+def _needs_redaction(text: str) -> bool:
+    return FEED_PATH_MARKER in text or _FAILING_ROW_MARKER in text
+
+
 class FeedTokenFilter(logging.Filter):
-    """Redact calendar feed tokens in a record's message (and its arguments, merged into it).
+    """Redact calendar feed tokens and database row details in a record's message (and its arguments).
+
+    A row detail is the "Failing row contains (...)" PostgreSQL adds to a
+    check or partition violation: it can carry a passage's text.
 
     Installed on the root handlers and on uvicorn's own loggers by
     :func:`install_feed_token_redaction`, so an access log line, a debug SQL
@@ -67,12 +96,12 @@ class FeedTokenFilter(logging.Filter):
             message = record.getMessage()
         except Exception:  # noqa: BLE001  (a broken record is the formatter's problem, not ours)
             return True
-        if FEED_PATH_MARKER in message:
-            record.msg = redact_feed_tokens(message)
+        if _needs_redaction(message):
+            record.msg = _redact(message)
             record.args = None
         _redact_traceback(record)
-        if record.stack_info and FEED_PATH_MARKER in record.stack_info:
-            record.stack_info = redact_feed_tokens(record.stack_info)
+        if record.stack_info and _needs_redaction(record.stack_info):
+            record.stack_info = _redact(record.stack_info)
         return True
 
 
@@ -86,8 +115,8 @@ def _redact_traceback(record: logging.LogRecord) -> None:
     """
     if record.exc_info and not record.exc_text:
         record.exc_text = logging.Formatter().formatException(record.exc_info)
-    if record.exc_text and FEED_PATH_MARKER in record.exc_text:
-        record.exc_text = redact_feed_tokens(record.exc_text)
+    if record.exc_text and _needs_redaction(record.exc_text):
+        record.exc_text = _redact(record.exc_text)
         record.exc_info = None
 
 

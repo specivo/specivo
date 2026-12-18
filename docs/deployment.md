@@ -4,7 +4,7 @@
 
 - Docker 24+ with Docker Compose V2
 - 2 GB RAM minimum (4 GB recommended)
-- PostgreSQL with pgvector 0.8+, `pg_trgm`, `btree_gist` and `ltree` (bundled or external). Tested and supported on 18 and 19 (CI tests both; the bundled default is 18, and `SPECIVO_PG_IMAGE` picks 19). 15 to 17 may work but are not tested; below 15 does not work. The container checks the database before it migrates (`python -m specivo.cli.db_check`)
+- PostgreSQL with pgvector 0.8+, `pg_trgm`, `btree_gist` and `ltree` (bundled or external). Tested and supported on 18 and 19 (CI tests both; the bundled default is 18, and `SPECIVO_PG_IMAGE` picks 19). Below 18 does not work (since 0.19.0). The container checks the database before it migrates (`python -m specivo.cli.db_check`)
 - Redis 7+ or Valkey 9 (bundled or external; the bundled image is Valkey 9)
 
 ## Quick Start (Online)
@@ -429,7 +429,7 @@ the app user's home (`/home/specivo/.local/state/specivo/`, mode 0700).
 
 ### Using External Database
 
-To use your own PostgreSQL (18 or 19; 15 to 17 may work) instead of the bundled one:
+To use your own PostgreSQL (18 or 19) instead of the bundled one:
 
 1. As a superuser, create the role and the database it owns, and pgvector, which is not a trusted
    extension: `CREATE ROLE specivo LOGIN PASSWORD '...'; CREATE DATABASE specivo OWNER specivo; \c specivo; CREATE EXTENSION vector;`. The

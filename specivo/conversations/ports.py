@@ -17,8 +17,9 @@ become remote; nothing else crosses.
 :class:`People`
     Users and external participants as a reader may see them: display names
     ("Someone" for a user the reader may not list), active state, which ids
-    still exist, the candidates speaker matching may name, and the external
-    participant directory (find, create, names).
+    still exist (users, API keys, agent sessions, external participants),
+    the candidates speaker matching may name, and the external participant
+    directory (find, create, names).
 :class:`Targets`
     Whether an issue or a wiki page is visible to, and editable by, an actor.
 :class:`ProjectFacts`
@@ -128,8 +129,18 @@ class People(Protocol):
         """How *reader* sees each user: named when they may list them, else "Someone" without an id."""
         ...
 
-    async def existing_user_ids(self, session: AsyncSession, user_ids: Iterable[int]) -> set[int]:
-        """Those of *user_ids* that still exist (deleted users are absent)."""
+    async def lock_users(self, session: AsyncSession, user_ids: Iterable[int]) -> set[int]:
+        """Those of *user_ids* that exist, their rows locked ``FOR KEY SHARE`` until the transaction ends.
+
+        A writer that stores a user id in ``conv`` takes it first: a concurrent
+        delete of the user then waits for the writer, and its own clean-up
+        sees the row the writer stored (or the writer sees the user gone).
+        """
+        ...
+
+    async def existing_ids(self, session: AsyncSession, kind: str, ids: Iterable[int]) -> set[int]:
+        """Those of *ids* that still exist; *kind* is ``user``, ``api_key``, ``agent_session`` or
+        ``external_participant`` (the soft references conversations keep; deleted rows are absent)."""
         ...
 
     async def listable_user_ids(self, session: AsyncSession, viewers: Sequence[User], user_ids: set[int]) -> set[int]:
