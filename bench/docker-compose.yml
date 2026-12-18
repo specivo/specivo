@@ -1,0 +1,50 @@
+# The scale benchmark's own stack (compose project `spv-bench`, pinned with `-p` by the Makefile so a
+# COMPOSE_PROJECT_NAME from .env cannot point these commands at another stack): PostgreSQL with pgvector on a
+# disk-backed volume, and a Valkey for the application's caches and rate limits. Both ports are
+# published on 127.0.0.1 only. The password is fixed and the data synthetic: never point real
+# data at this stack. `make bench-down` removes it with its volume.
+#
+# BENCH_PG_TUNING picks the server settings: empty is the shipped profile (stock postgresql.conf,
+# what the default install runs); `make bench-up PROFILE=tuned` passes the tuned profile from the
+# Makefile. pg_stat_statements is loaded in both, and the WAL is kept small so the volume stays
+# close to the data size.
+name: spv-bench
+
+services:
+  bench-db:
+    image: ${SPECIVO_PG_IMAGE:-pgvector/pgvector:pg19}
+    ports: ["127.0.0.1:${BENCH_DB_PORT:-5495}:5432"]
+    environment:
+      POSTGRES_DB: specivo_bench
+      POSTGRES_USER: specivo
+      POSTGRES_PASSWORD: specivo
+    command: >-
+      postgres
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=top
+      -c max_wal_size=${BENCH_MAX_WAL_SIZE:-1GB}
+      -c checkpoint_timeout=15min
+      ${BENCH_PG_TUNING:-}
+    shm_size: ${BENCH_SHM_SIZE:-1g}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ../scripts/init-test-db.sql:/docker-entrypoint-initdb.d/01-extensions.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U specivo -d specivo_bench"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 5s
+
+  bench-valkey:
+    image: valkey/valkey:9-alpine
+    ports: ["127.0.0.1:${BENCH_VALKEY_PORT:-6412}:6379"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      timeout: 1s
+      retries: 10
+      start_period: 2s
+
+volumes:
+  pgdata:

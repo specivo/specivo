@@ -28,6 +28,7 @@ from specivo.models.agent_work_activity import AgentWorkActivity
 from specivo.models.agent_work_session import THREAD_SUBAGENT, AgentWorkSession, AgentWorkSessionIssue
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.models.user import User
 from specivo.services.agent_step_attribution import (
     STEP_READ_LIMIT,
     STEP_SLACK,
@@ -404,3 +405,22 @@ __all__ = [
     "step_windows",
     "steps_page",
 ]
+
+
+async def project_step_conditions(session: AsyncSession, project_id: int, viewer: User) -> list[ColumnElement[bool]]:
+    """The conditions on ``security_audit_logs`` of a session's steps shown in *project_id* to *viewer*.
+
+    The project's rows and the project-less rows of ``PROJECT_FREE_TOOLS``
+    (the others can name other projects' issues), without the rows that name
+    an issue *viewer* cannot see (:func:`hidden_steps_clause`).
+    """
+    # Imported here: both modules import this one (through agent_work_session_service / its reads).
+    from specivo.services.agent_session_service import PROJECT_FREE_TOOLS
+    from specivo.services.agent_work_session_reads import hidden_steps_clause
+    from specivo.services.security_audit_service import project_rows_clause
+
+    conditions = [project_rows_clause(project_id, PROJECT_FREE_TOOLS, None)]
+    hidden = await hidden_steps_clause(session, viewer)
+    if hidden is not None:
+        conditions.append(hidden)
+    return conditions

@@ -48,8 +48,8 @@ from specivo.schemas.common import PaginatedResponse
 from specivo.services import agent_read_guard
 from specivo.services import agent_work_session_reads as reads
 from specivo.services.agent_session_figures import figures_for, session_days
-from specivo.services.agent_session_service import PROJECT_FREE_TOOLS, AgentSessionService
-from specivo.services.agent_session_steps import session_step_source, steps_page
+from specivo.services.agent_session_service import AgentSessionService
+from specivo.services.agent_session_steps import project_step_conditions, session_step_source, steps_page
 from specivo.services.agent_session_usage import session_entries
 from specivo.services.agent_step_attribution import BASIS_CONNECTION, BASIS_THREAD_TIME
 from specivo.services.agent_time_service import AgentTimeService
@@ -57,7 +57,7 @@ from specivo.services.agent_timeline_service import AgentTimelineService
 from specivo.services.agent_work_summary import VisibleActivity
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
-from specivo.services.security_audit_service import SecurityAuditService, project_rows_clause
+from specivo.services.security_audit_service import SecurityAuditService
 
 router = APIRouter(prefix="/projects/{project_key}/agent-sessions", tags=["agent-sessions"])
 _project_service = ProjectService()
@@ -393,10 +393,7 @@ async def list_agent_session_events(
     project, row = await _managed_session(db, project_key, session_id, current_user, request)
     # A stub's own steps (and those of a subagent's stub main row) are not shown: its windows are empty.
     source = await session_step_source(db, project, current_user, row)
-    hidden = await reads.hidden_steps_clause(db, current_user)
-    conditions = [project_rows_clause(project.id, PROJECT_FREE_TOOLS, None)]
-    if hidden is not None:
-        conditions.append(hidden)
+    conditions = await project_step_conditions(db, project.id, current_user)
     page = await steps_page(
         db,
         source.windows,

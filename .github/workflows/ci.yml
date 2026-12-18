@@ -62,7 +62,7 @@ jobs:
       - name: Static source rules
         run: uv run python scripts/check_static_rules.py
       - name: Type check (mypy)
-        run: uv run mypy specivo/
+        run: uv run mypy specivo/ bench/
       # Every remote action in every workflow must be pinned by commit SHA.
       - name: Pinned actions
         run: sh scripts/check-action-pins.sh

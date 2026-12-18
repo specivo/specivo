@@ -64,3 +64,6 @@ specivo/static/dist/
 coverage.xml
 complexity-report.md
 diff-cover.md
+
+# Scale benchmark: generated results and the app log of its runs
+bench/results/

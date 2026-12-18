@@ -1,0 +1,108 @@
+# Pass targets of the scale benchmark: the warm p95 of each scenario, in milliseconds.
+#
+# The `plan` classes are the project's pass thresholds for the database work at the baseline size
+# (5M issues, `full`), on the tuned server profile, warm:
+#   page 300 ms, autocomplete 100 ms, search 1 s, dashboard and link graph depth 1 1 s,
+#   link graph depth 2 3 s, admin report first page 2 s.
+# A run at a smaller scale should pass them with room to spare; a miss there is a regression of the
+# query's shape, not of the hardware.
+#
+# Classes marked `source = "bench"` are this harness's own limits, for scenarios the thresholds
+# above do not cover (agent session pages, wiki tree and history). Writes have no target
+# (`ms = 0`): they are timed and compared between runs only. Every scenario in bench/scenarios.py
+# has a line below (a unit test checks both ways).
+
+[classes.page]
+ms = 300
+source = "plan"
+about = "Issue list, board, issue detail, wiki page"
+
+[classes.autocomplete]
+ms = 100
+source = "plan"
+about = "Issue autocomplete"
+
+[classes.search]
+ms = 1000
+source = "plan"
+about = "Keyword and hybrid search, global and per project"
+
+[classes.dashboard]
+ms = 1000
+source = "plan"
+about = "Dashboard, link graph depth 1, context pack"
+
+[classes.graph]
+ms = 3000
+source = "plan"
+about = "find_path, link graph depth 2, project graph"
+
+[classes.report]
+ms = 2000
+source = "plan"
+about = "Admin reports (audit log, AI usage), first page"
+
+[classes.session]
+ms = 1000
+source = "bench"
+about = "Agent session list, steps and an issue's Agents tab"
+
+[classes.wiki_nav]
+ms = 300
+source = "bench"
+about = "Wiki page tree and page history (read like a wiki page)"
+
+[classes.write]
+ms = 0
+source = "bench"
+about = "Writes: compared between runs, no absolute target"
+
+[classes.info]
+ms = 0
+source = "bench"
+about = "For comparison only (e.g. the AI report without the rollup)"
+
+# Scenario -> class. A scenario not listed here has no target.
+[scenarios]
+"search.keyword.common" = "search"
+"search.keyword.absent" = "search"
+"search.keyword.phrase" = "search"
+"search.keyword.identifier" = "search"
+"search.keyword.wiki" = "search"
+"search.keyword.comments" = "search"
+"search.hybrid.global" = "search"
+"search.hybrid.small_project" = "search"
+"search.hybrid.largest_project" = "search"
+"search.semantic.with_count" = "search"
+"issues.list.default" = "page"
+"issues.list.updated" = "page"
+"issues.list.metadata" = "page"
+"issues.list.tag" = "page"
+"issues.list.deep_cursor" = "page"
+"issues.list.all_projects" = "page"
+"issues.autocomplete.match" = "autocomplete"
+"issues.autocomplete.no_match" = "autocomplete"
+"tree.descendants.epic" = "page"
+"tree.children.visible" = "page"
+"tree.insert_subtask" = "write"
+"tree.insert_subtask.leftmost" = "write"
+"wiki.tree" = "wiki_nav"
+"wiki.page" = "page"
+"wiki.history" = "wiki_nav"
+"wiki.edit_chunk_diff" = "write"
+"links.hub.depth1" = "dashboard"
+"links.hub.depth2" = "graph"
+"links.suggested" = "dashboard"
+"dashboard.activity" = "dashboard"
+"audit.first_page" = "report"
+"audit.all_time" = "report"
+"audit.project" = "report"
+"audit.ip" = "report"
+"audit.former_login" = "report"
+"ai.report.instance" = "report"
+"ai.report.project" = "report"
+"ai.budget.month" = "report"
+"ai.report.instance.raw_entries" = "info"
+"agents.sessions.list" = "session"
+"agents.sessions.steps" = "session"
+"agents.issue_tab" = "session"
