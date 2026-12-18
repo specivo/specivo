@@ -292,6 +292,14 @@ SIMILAR_LINKS_CANDIDATE_MARGIN = 20
 SIMILAR_LINKS_INLINE_LIMIT = 5
 SIMILAR_LINKS_WEB_LIMIT_PER_TYPE = 10
 SIMILAR_LINKS_PREVIEW_CHARS = 220
+# Above this many vectors of one kind (issues, or pages) in a project, the neighbours of that kind
+# are found through the model's HNSW index (approximate, about n log n for the project) instead of
+# ranking every vector of the kind for every item (exact, n squared). At 20,000 the exact ranking of
+# one kind already compares 400 million pairs per sweep. The index scan of a neighbour search may
+# visit this many candidates (``hnsw.ef_search``), at least: more than the default of semantic
+# search, since an item's neighbours are what is stored, not one page of hits.
+SIMILAR_LINKS_INDEX_ABOVE = 20_000
+SIMILAR_LINKS_INDEX_EF_SEARCH = 200
 # Concept extraction (``concept`` nodes, ``mentions`` edges) with the project's own AI provider:
 # the confidence a mention needs to be shown by default (below it, it is a suggestion; per project:
 # settings["concept_confidence_threshold"] within the bounds below), how many changed sources one run

@@ -22,9 +22,14 @@ stays the raw cosine. A project with fewer than ``SIMILAR_LINKS_MIN_ITEMS``
 vectors gets none: its mean is mostly its own items. Pairs already linked by any stored
 or structured edge (a text link, a typed link, a relation, parent and child)
 and pairs someone accepted or dismissed are skipped, so a dismissed pair never
-comes back for that model. The neighbour search is exact (no vector index):
-one project's items at a time. All SQL on the vectors is in
-:mod:`specivo.search.vectors`.
+comes back for that model. The neighbour search is exact (every vector of
+the project and kind, for every item) while a project holds at most
+``SIMILAR_LINKS_INDEX_ABOVE`` (20,000) vectors of a kind; above that, the
+neighbours of that kind come from the model's HNSW index, one approximate
+search per item filtered to the project and kind, so a sweep of a large
+project grows with n log n instead of n squared. The suggestions are computed
+for no reader either way: who sees one is decided when it is read (below).
+All SQL on the vectors is in :mod:`specivo.search.vectors`.
 
 Reading
 -------
@@ -55,6 +60,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.constants import (
     SIMILAR_LINKS_CANDIDATE_MARGIN,
     SIMILAR_LINKS_DEFAULT_THRESHOLD,
+    SIMILAR_LINKS_INDEX_ABOVE,
+    SIMILAR_LINKS_INDEX_EF_SEARCH,
     SIMILAR_LINKS_MAX_THRESHOLD,
     SIMILAR_LINKS_MIN_ITEMS,
     SIMILAR_LINKS_MIN_THRESHOLD,
@@ -335,6 +342,8 @@ async def _neighbours(
         project_id=project_id,
         issue_ids=issue_ids,
         page_ids=page_ids,
+        index_above=SIMILAR_LINKS_INDEX_ABOVE,
+        ef_search=SIMILAR_LINKS_INDEX_EF_SEARCH,
     )
     return [
         _Neighbour((r.item_type, r.item_id), r.project_id, (r.other_type, r.other_id), float(r.score), float(r.centred))

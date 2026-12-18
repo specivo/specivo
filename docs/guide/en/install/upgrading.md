@@ -588,6 +588,13 @@ yourself if they suit it ([With your own database](configuration.md#postgresql-p
 The pool of the `api` is now set with `DB_POOL_SIZE` and `DB_MAX_OVERFLOW` (the defaults, 10 and
 20, are the old fixed values); see [Connection pool](configuration.md#connection-pool).
 
+### Suggested links stay fast in large projects
+
+Suggested links compare each item with the others of its kind in its project. Above 20,000 issues
+(or wiki pages) in a project, they now search the semantic index (HNSW) instead of comparing every
+pair, so a full rebuild of a large project takes a fraction of the time. The results
+are the same apart from ties. Smaller projects keep the exact comparison. Nothing to do.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again
