@@ -34,6 +34,8 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import api as conversations
 from specivo.core.exceptions import NotFoundError
+from specivo.models.agent_session import AgentSession
+from specivo.models.auth import ApiKey
 from specivo.models.meeting import MODULE_MEETINGS, ExternalParticipant
 from specivo.models.member import Member
 from specivo.models.project import EnabledModule, Project
@@ -59,6 +61,13 @@ from specivo.services.user_listing import visible_users_clause
 _MODULES: dict[str, str] = {conversations.KIND_MEETING: MODULE_MEETINGS}
 
 _externals = ExternalParticipantService()
+#: The core rows conversations name by id (``conversations.api.REF_*``), by their key column.
+_REFERENCED: dict[str, Any] = {
+    conversations.REF_USER: User.id,
+    conversations.REF_API_KEY: ApiKey.id,
+    conversations.REF_AGENT_SESSION: AgentSession.id,
+    conversations.REF_EXTERNAL_PARTICIPANT: ExternalParticipant.id,
+}
 
 
 def _module_of(kind: str) -> str:
@@ -140,11 +149,12 @@ class CorePeople:
     ) -> dict[int, ParticipantUserOut]:
         return await meeting_participants.people_out(session, reader, user_ids)
 
-    async def existing_user_ids(self, session: AsyncSession, user_ids: Iterable[int]) -> set[int]:
-        ids = sorted(set(user_ids))
-        if not ids:
+    async def existing_ids(self, session: AsyncSession, kind: str, ids: Iterable[int]) -> set[int]:
+        wanted = sorted(set(ids))
+        if not wanted:
             return set()
-        return set(await session.scalars(select(User.id).where(User.id.in_(ids))))
+        key = _REFERENCED[kind]
+        return set(await session.scalars(select(key).where(key.in_(wanted))))
 
     async def listable_user_ids(self, session: AsyncSession, viewers: Sequence[User], user_ids: set[int]) -> set[int]:
         if not user_ids:

@@ -47,8 +47,8 @@ class FakePeople:
             for uid in user_ids
         }
 
-    async def existing_user_ids(self, session: AsyncSession, user_ids: Iterable[int]) -> set[int]:
-        return set(user_ids) & {NOBODY_IN_CORE}
+    async def existing_ids(self, session: AsyncSession, kind: str, ids: Iterable[int]) -> set[int]:
+        return set(ids) & {NOBODY_IN_CORE} if kind == "user" else set()
 
     async def listable_user_ids(self, session: AsyncSession, viewers: Sequence[User], user_ids: set[int]) -> set[int]:
         return user_ids & {NOBODY_IN_CORE}

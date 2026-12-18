@@ -8,9 +8,12 @@ The partitions themselves are the conversations package's
 - :func:`ensure_and_audit`: the daily task and the worker start. One audit
   event ``conversation_partitions_created`` per kind that got partitions
   (autonomous: no person started it); nothing when nothing changed.
-- :func:`recent_status`: ``ok`` or ``missing`` (a kind in use lacks next
-  month's partition), reused for :data:`HEALTH_CACHE_SECONDS` per process,
-  so a flood of health requests costs one query at a time.
+- :func:`recent_status`: ``ok``, ``missing`` (a kind in use lacks next
+  month's partition) or ``blocked`` (a history row of another month points
+  into a month, which keeps it in the default partition and refuses its
+  drop; ``conversations.api.blocked_partition_months``), reused for
+  :data:`HEALTH_CACHE_SECONDS` per process, so a flood of health requests
+  costs one reading at a time.
 - :func:`overview`: per kind, the months with row estimates and sizes.
 """
 
@@ -32,6 +35,9 @@ OVERVIEW_LOCK_TIMEOUT = "500ms"
 HEALTH_CACHE_SECONDS = 60.0
 STATUS_OK = "ok"
 STATUS_MISSING = "missing"
+STATUS_BLOCKED = "blocked"
+#: The statuses that make ``/health/`` answer ``degraded``.
+DEGRADED = frozenset({STATUS_MISSING, STATUS_BLOCKED})
 
 _audit = SecurityAuditService()
 logger = logging.getLogger(__name__)
@@ -60,8 +66,20 @@ async def ensure_and_audit(
 
 
 async def status(session: AsyncSession, *, today: date | None = None) -> str:
-    """``missing`` when a kind in use lacks next month's partition of any sibling table, else ``ok``."""
-    return STATUS_MISSING if await conversations.missing_partitions_next_month(session, today=today) else STATUS_OK
+    """The partitions' state for ``/health/``.
+
+    ``missing`` when a kind in use lacks next month's partition of any
+    sibling table; else ``blocked`` when a month is pointed into from another
+    month (logged with the months); else ``ok``.
+    """
+    used = await conversations.partition_kinds_in_use(session)
+    if await conversations.missing_partitions_next_month(session, today=today, used=used):
+        return STATUS_MISSING
+    blocked = await conversations.blocked_partition_months(session, used=used)
+    if blocked:
+        logger.warning("Conversation months pointed into from another month (kept, not dropped): %s", blocked)
+        return STATUS_BLOCKED
+    return STATUS_OK
 
 
 async def recent_status(session: AsyncSession) -> str:

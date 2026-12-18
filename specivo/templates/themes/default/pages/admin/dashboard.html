@@ -102,6 +102,9 @@
     {% if entry.missing_next_month %}
     <p class="sp-stat-note sp-stat-note--warning" role="status" data-testid="admin-partitions-missing">{% trans %}Next month's partitions are missing. The daily partition task, or a restart of the Celery worker, creates them.{% endtrans %}</p>
     {% endif %}
+    {% if entry.blocked_months %}
+    <p class="sp-stat-note sp-stat-note--warning" role="status" data-testid="admin-partitions-blocked">{% trans %}History rows of another month point into these months, so they stay in the default partition and retention keeps them:{% endtrans %} {% for month in entry.blocked_months %}{{ month.strftime("%Y-%m") }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% endif %}
     <div class="sp-table-scroll">
       <table class="issue-table">
         <thead>

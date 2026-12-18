@@ -13,13 +13,17 @@ already decided that, in the same transaction.
   in ``conv`` that belongs to them goes by cascade inside the schema.
 - :func:`replace_members` makes the members with one origin exactly the
   given set (an idempotent full replace) and sets ``access``.
+- :func:`shift_passage_times` moves the passages' ``occurred_at`` when the
+  owner's time moves (a meeting rescheduled).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import timedelta
+from typing import cast
 
-from sqlalchemy import Executable, delete, func, select, update
+from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
@@ -30,7 +34,7 @@ from specivo.conversations.models.conversation import (
     ConversationMember,
     ProjectCounter,
 )
-from specivo.conversations.models.passage import PassageRevision, Speaker
+from specivo.conversations.models.passage import Passage
 from specivo.core.exceptions import NotFoundError
 
 
@@ -177,19 +181,31 @@ async def replace_members(
     )
 
 
-def forget_user_statements(user_id: int) -> list[Executable]:
-    """What a deleted user leaves in ``conv``: their member rows go, speakers mapped to them become unmapped.
+async def shift_passage_times(session: AsyncSession, conversation_id: int, delta: timedelta) -> int:
+    """Move the ``occurred_at`` of every passage of the conversation by *delta*; how many moved.
 
-    The core foreign keys cannot reach ``conv``; these statements do what ``CASCADE`` and ``SET NULL`` did.
+    For an owner whose time moved (a meeting rescheduled): a passage's time is
+    the owner's start plus its offset, so one ``UPDATE`` keeps it so. The
+    ids stay as they are, and so does the month partition each row was
+    stored in: the partition month of a row is the month its id was built
+    from when it was stored, not the month its time says now. Retention
+    decides per partition by that stored month. History rows carry no time
+    of their own (only offsets in ms), so nothing else changes. The caller
+    holds the owner's row lock, which every writer of the passages takes
+    first.
     """
-    return [
-        delete(ConversationMember).where(ConversationMember.user_id == user_id),
-        update(Speaker).where(Speaker.user_id == user_id).values(user_id=None),
-        update(Speaker).where(Speaker.mapped_by_id == user_id).values(mapped_by_id=None),
-        update(Speaker).where(Speaker.mapped_on_behalf_of_id == user_id).values(mapped_on_behalf_of_id=None),
-        update(PassageRevision).where(PassageRevision.user_id == user_id).values(user_id=None),
-        update(PassageRevision).where(PassageRevision.on_behalf_of_id == user_id).values(on_behalf_of_id=None),
-    ]
+    if not delta:
+        return 0
+    kind = await session.scalar(select(Conversation.kind).where(Conversation.id == conversation_id))
+    if kind is None:
+        return 0
+    result = await session.execute(
+        update(Passage)
+        .where(Passage.kind == kind, Passage.conversation_id == conversation_id)
+        .values(occurred_at=Passage.occurred_at + delta)
+        .execution_options(synchronize_session=False)
+    )
+    return int(cast("CursorResult[object]", result).rowcount or 0)
 
 
 async def members(session: AsyncSession, conversation_id: int) -> dict[int, str]:

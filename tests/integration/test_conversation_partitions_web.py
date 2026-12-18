@@ -6,6 +6,8 @@ The DDL and the status itself against real partitions are in
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import text
@@ -30,7 +32,7 @@ async def test_health_reads_the_partition_status_from_the_database(unauth_client
     data = response.json()
     assert data["database"] == "ok"
     # The shared test database may hold another test's committed conversations: either answer, but a real one.
-    assert data["partitions"] in ("ok", "missing")
+    assert data["partitions"] in ("ok", "missing", "blocked")
 
 
 @pytest.mark.usefixtures("tool_engine")
@@ -50,6 +52,13 @@ async def test_health_is_degraded_but_200_while_next_months_partition_is_missing
     assert response.status_code == 200  # nothing restarts for it
     data = response.json()
     assert (data["status"], data["database"], data["partitions"]) == ("degraded", "ok", "missing")
+
+    async def blocked(_session) -> str:
+        return "blocked"
+
+    monkeypatch.setattr(main, "recent_partition_status", blocked)
+    data = (await unauth_client.get("/health/")).json()
+    assert (data["status"], data["partitions"]) == ("degraded", "blocked")
 
     monkeypatch.setattr(main, "recent_partition_status", ok)
     data = (await unauth_client.get("/health/")).json()
@@ -79,8 +88,6 @@ async def _chat(db_session: AsyncSession) -> None:
 
 
 async def test_status_is_missing_for_a_kind_in_use_without_partitions(db_session: AsyncSession) -> None:
-    from datetime import date
-
     from specivo.conversations import api as conversations
 
     await _chat(db_session)
@@ -124,3 +131,19 @@ async def test_the_dashboard_still_renders_when_the_partitions_cannot_be_read(
     response = await admin_client.get("/admin/", cookies={"access_token": admin_client.state.token})
     assert response.status_code == 200
     assert 'data-testid="admin-partitions"' not in response.text
+
+
+async def test_the_dashboard_names_the_blocked_months(
+    admin_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.conversations import api as conversations
+
+    async def blocked(_session, **_kwargs):
+        return [conversations.KindPartitions(kind="meeting", in_use=True, blocked_months=[date(2026, 5, 1)])]
+
+    monkeypatch.setattr(conversations, "partition_overview", blocked)
+    response = await admin_client.get("/admin/", cookies={"access_token": admin_client.state.token})
+    assert response.status_code == 200
+    meeting = response.text.split('data-testid="admin-partitions-meeting"', 1)[1]
+    warning = meeting.split('data-testid="admin-partitions-blocked"', 1)[1].split("</p>", 1)[0]
+    assert "2026-05" in warning

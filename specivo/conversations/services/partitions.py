@@ -21,6 +21,11 @@ its foreign keys inside the group.
   refused for a month that is not wholly in the past. Retention uses it.
 - :func:`missing_next_month`: the next month's partitions a kind in use
   lacks (the health warning).
+- :func:`blocked_months`: per kind, the months a history row of another
+  month points into. The code writes no such row (a redaction takes the
+  month of the rows it hides, ``transcript_redaction``); one left by an
+  older version keeps its month in the default partition and refuses its
+  drop, and the health check and the dashboard report it.
 - :func:`overview`: per kind and month, the row estimates and sizes.
 
 ``message_keys`` is hash partitioned into a fixed number of parts
@@ -173,6 +178,17 @@ async def missing_next_month(
     return await partitioning.missing(session, wanted)
 
 
+async def blocked_months(session: AsyncSession, *, used: list[str] | None = None) -> dict[str, list[date]]:
+    """Per kind in use (*used*, else asked), the months a row of another month points into; kinds without any left out.
+
+    Cheap: only the referencing history tables (redactions and the originals
+    they hid) are read, each joined to its target by key.
+    """
+    kinds = await kinds_in_use(session) if used is None else used
+    found = {kind: await partitioning.blocked_months(session, group(kind)) for kind in kinds}
+    return {kind: months for kind, months in found.items() if months}
+
+
 @dataclass(slots=True)
 class MonthUsage:
     """The partitions of one month (or the default partitions, ``month`` None) of a kind, all siblings together."""
@@ -200,6 +216,8 @@ class KindPartitions:
     default: MonthUsage = field(default_factory=lambda: MonthUsage(month=None))
     #: The next month's partitions it lacks (only reported for a kind in use).
     missing_next_month: list[str] = field(default_factory=list)
+    #: Months a row of another month points into: they cannot leave the default partition nor be dropped.
+    blocked_months: list[date] = field(default_factory=list)
 
 
 async def overview(session: AsyncSession, *, today: date | None = None) -> list[KindPartitions]:
@@ -214,6 +232,7 @@ async def overview(session: AsyncSession, *, today: date | None = None) -> list[
         if children or kind in used:
             entry = _usage(kind, kind in used, children)
             entry.missing_next_month = [t.name(following) for t in tables if t.name(following) in missing]
+            entry.blocked_months = await partitioning.blocked_months(session, group(kind))
             result.append(entry)
     return result
 

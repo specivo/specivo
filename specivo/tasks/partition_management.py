@@ -16,7 +16,8 @@ is a table nobody manages (the integration test of the registry fails on it).
 
 The audit log:
 
-Each partition covers one calendar month and is named
+Each partition covers one calendar month in UTC (from ``'YYYY-MM-01 00:00+00'``,
+whatever the session's time zone), counted from the current UTC month, and is named
 ``security_audit_logs_YYYY_MM``. A default partition catches rows no monthly
 partition covers (for example on a fresh install, before the first run).
 
@@ -75,10 +76,26 @@ def _partition_name(month: date) -> str:
     return f"{PARENT_TABLE}_{month.year}_{month.month:02d}"
 
 
+def _utc_midnight(day: date) -> str:
+    """*day*'s first instant in UTC as a ``timestamptz`` literal, read the same in any session time zone."""
+    return f"{day.isoformat()} 00:00+00"
+
+
 def _bounds(month: date) -> tuple[str, str]:
-    # Literals: read in the database's timezone, like the partition bounds. A bound
-    # parameter would be read in this process's, and could miss a row near the month's edge.
-    return month.isoformat(), _add_months(month, 1).isoformat()
+    """A month of the audit log: from its first instant in UTC to the next month's.
+
+    Months created before 0.19.0 were bounded by date literals, read in the
+    session's time zone. They keep their bounds; a new month next to one of
+    them starts (or ends) where it ends (``adjoins``), so no range overlaps
+    and none is left out. On a database in UTC (the bundled one) the two
+    are the same.
+    """
+    return _utc_midnight(month), _utc_midnight(_add_months(month, 1))
+
+
+def _this_month() -> date:
+    """The first day of the current UTC month."""
+    return datetime.now(UTC).date().replace(day=1)
 
 
 #: The audit log in the partition registry: one table by month of ``created_at``; only the months asked for.
@@ -86,7 +103,12 @@ AUDIT_LOG = SiblingGroup(
     key=PARENT_TABLE,
     tables=(
         MonthTable(
-            parent=PARENT_TABLE, key="created_at", default=DEFAULT_PARTITION, name=_partition_name, bounds=_bounds
+            parent=PARENT_TABLE,
+            key="created_at",
+            default=DEFAULT_PARTITION,
+            name=_partition_name,
+            bounds=_bounds,
+            adjoins=True,
         ),
     ),
 )
@@ -125,7 +147,7 @@ async def ensure_partitions(
     it cannot get, an overlapping table) is logged and skipped; the next run
     tries it again. The caller commits.
     """
-    first = _add_months(today or date.today(), 0)
+    first = _add_months(today or _this_month(), 0)
     return await partitioning.ensure(session, AUDIT_LOG, [_add_months(first, n) for n in range(months_ahead + 1)])
 
 
@@ -154,7 +176,7 @@ async def prune_partitions(
     """
     if months <= 0:
         return []
-    cutoff = _add_months(today or date.today(), -months)
+    cutoff = _add_months(today or _this_month(), -months)
     dropped: list[str] = []
     lock = {"namespace": ADVISORY_NAMESPACE, "key": AUDIT_LOG.key}
     async with engine.connect() as connection:

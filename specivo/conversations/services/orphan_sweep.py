@@ -14,7 +14,13 @@ writes as audit events:
 - ``owner_gone``: a conversation whose owner (a meeting) no longer exists.
   Reported.
 - ``member_user_gone``: a member row of a user who no longer exists (the
-  ``People`` port). Reported; for a meeting the repair below removes it.
+  ``People`` port). Removed and reported, for every kind, before anything
+  reads the members for access.
+- ``reference_gone``: another soft reference to a core row that no longer
+  exists (a user, an API key, an agent session, an external participant;
+  :mod:`~specivo.conversations.services.soft_references`), left by a raw SQL
+  delete or a race the delete path could not see. Cleared (set to NULL, as
+  the delete path does) and reported with the kind and the ids.
 - ``access_repaired``: the conversation's ``access`` or its members of the
   owner's origin differ from what the owner says
   (:meth:`~specivo.conversations.policy.ConversationPolicy.expected_access`).
@@ -38,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations import ports
 from specivo.conversations.models.conversation import Conversation, ConversationMember
 from specivo.conversations.policy import ExpectedAccess, policy_for
+from specivo.conversations.services import soft_references
 from specivo.conversations.services.conversation_service import lock, replace_members
 from specivo.core.exceptions import NotFoundError
 
@@ -45,6 +52,7 @@ from specivo.core.exceptions import NotFoundError
 PROJECT_GONE = "project_gone"
 OWNER_GONE = "owner_gone"
 MEMBER_USER_GONE = "member_user_gone"
+REFERENCE_GONE = "reference_gone"
 ACCESS_REPAIRED = "access_repaired"
 
 _BATCH = 500
@@ -91,36 +99,63 @@ async def sweep_batch(session: AsyncSession, *, after: int, limit: int = _BATCH)
 
 async def _check_batch(session: AsyncSession, conversations: Sequence[Conversation]) -> list[Finding]:
     known = await ports.facts().facts(session, {c.project_id for c in conversations})
-    gone_users = await _gone_member_users(session, [c.id for c in conversations])
+    gone = await _gone_references(session, [c.id for c in conversations])
+    for kind, ids in _gone_ids(gone).items():
+        for statement in soft_references.forget_statements(kind, ids):
+            await session.execute(statement)
     findings: list[Finding] = []
     for conversation in conversations:
         if conversation.project_id not in known:
             findings.append(_finding(PROJECT_GONE, conversation))
             continue
-        findings.extend(
-            _finding(MEMBER_USER_GONE, conversation, user_id=user_id) for user_id in gone_users.get(conversation.id, [])
-        )
+        findings.extend(_reference_findings(conversation, gone.get(conversation.id, {})))
         found = await _check_access(session, conversation)
         if found is not None:
             findings.append(found)
     return findings
 
 
-async def _gone_member_users(session: AsyncSession, conversation_ids: list[int]) -> dict[int, list[int]]:
-    """By conversation: the member user ids the ``People`` port no longer knows."""
-    rows = (
-        await session.execute(
-            select(ConversationMember.conversation_id, ConversationMember.user_id)
-            .where(ConversationMember.conversation_id.in_(conversation_ids))
-            .order_by(ConversationMember.conversation_id, ConversationMember.user_id)
-        )
-    ).all()
-    existing = await ports.people().existing_user_ids(session, {uid for _cid, uid in rows})
-    gone: dict[int, list[int]] = {}
-    for conversation_id, user_id in rows:
-        if user_id not in existing:
-            gone.setdefault(conversation_id, []).append(user_id)
+#: By conversation, by reference (a kind of core row, or ``member`` for member rows): the ids that are gone.
+_Gone = dict[int, dict[str, set[int]]]
+_MEMBER = "member"
+
+
+async def _gone_references(session: AsyncSession, conversation_ids: list[int]) -> _Gone:
+    """The soft references of *conversation_ids* whose core rows the ``People`` port no longer knows."""
+    gone: _Gone = {}
+    for kind in soft_references.KINDS:
+        named: list[tuple[str, int, int]] = []
+        for column in soft_references.every_column(kind):
+            owner = soft_references.conversation_column(column)
+            rows = await session.execute(
+                select(owner, column).where(owner.in_(conversation_ids), column.is_not(None)).distinct()
+            )
+            label = _MEMBER if column is ConversationMember.user_id else kind
+            named += [(label, int(cid), int(ref)) for cid, ref in rows.all()]
+        existing = await ports.people().existing_ids(session, kind, {ref for _label, _cid, ref in named})
+        for label, cid, ref in named:
+            if ref not in existing:
+                gone.setdefault(cid, {}).setdefault(label, set()).add(ref)
     return gone
+
+
+def _gone_ids(gone: _Gone) -> dict[str, set[int]]:
+    """Every gone id, by the kind of core row it named."""
+    out: dict[str, set[int]] = {}
+    for by_label in gone.values():
+        for label, ids in by_label.items():
+            out.setdefault(soft_references.USER if label == _MEMBER else label, set()).update(ids)
+    return out
+
+
+def _reference_findings(conversation: Conversation, gone: dict[str, set[int]]) -> list[Finding]:
+    findings = [_finding(MEMBER_USER_GONE, conversation, user_id=uid) for uid in sorted(gone.get(_MEMBER, ()))]
+    findings += [
+        _finding(REFERENCE_GONE, conversation, reference=label, ids=sorted(ids))
+        for label, ids in sorted(gone.items())
+        if label != _MEMBER
+    ]
+    return findings
 
 
 async def _check_access(session: AsyncSession, conversation: Conversation) -> Finding | None:

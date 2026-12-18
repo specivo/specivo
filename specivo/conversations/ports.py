@@ -17,8 +17,9 @@ become remote; nothing else crosses.
 :class:`People`
     Users and external participants as a reader may see them: display names
     ("Someone" for a user the reader may not list), active state, which ids
-    still exist, the candidates speaker matching may name, and the external
-    participant directory (find, create, names).
+    still exist (users, API keys, agent sessions, external participants),
+    the candidates speaker matching may name, and the external participant
+    directory (find, create, names).
 :class:`Targets`
     Whether an issue or a wiki page is visible to, and editable by, an actor.
 :class:`ProjectFacts`
@@ -128,8 +129,9 @@ class People(Protocol):
         """How *reader* sees each user: named when they may list them, else "Someone" without an id."""
         ...
 
-    async def existing_user_ids(self, session: AsyncSession, user_ids: Iterable[int]) -> set[int]:
-        """Those of *user_ids* that still exist (deleted users are absent)."""
+    async def existing_ids(self, session: AsyncSession, kind: str, ids: Iterable[int]) -> set[int]:
+        """Those of *ids* that still exist; *kind* is ``user``, ``api_key``, ``agent_session`` or
+        ``external_participant`` (the soft references conversations keep; deleted rows are absent)."""
         ...
 
     async def listable_user_ids(self, session: AsyncSession, viewers: Sequence[User], user_ids: set[int]) -> set[int]:

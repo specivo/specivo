@@ -75,7 +75,8 @@ def test_the_audit_log_keeps_its_names_and_bounds() -> None:
         "created_at",
     )
     assert table.name(date(2027, 1, 1)) == "security_audit_logs_2027_01"
-    assert table.bounds(date(2026, 12, 1)) == ("2026-12-01", "2027-01-01")
+    # UTC midnight, whatever the session's time zone (older partitions keep the bounds they were made with).
+    assert table.bounds(date(2026, 12, 1)) == ("2026-12-01 00:00+00", "2027-01-01 00:00+00")
     assert AUDIT_LOG.month_of_key is None  # only the months asked for, as before
     assert registry()[0] is AUDIT_LOG
 

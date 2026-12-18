@@ -6,7 +6,7 @@
 - An ``access`` changed by hand is set back to the meeting's.
 - A conversation whose project is gone, one whose meeting is gone, and a
   member row of a user who no longer exists are reported
-  (``conversation_orphan_found``).
+  (``conversation_orphan_found``); the member row is removed.
 """
 
 from __future__ import annotations
@@ -139,9 +139,9 @@ async def test_orphans_are_reported(client: AsyncClient, world: World, db_sessio
     gone_user = await _audit(db_session, "conversation_orphan_found", live)
     assert [(r.details or {}).get("finding") for r in gone_user] == ["member_user_gone"]
     assert (gone_user[0].details or {})["user_id"] == GONE_ID
-    # The meeting's roster does not hold that user: the repair removed the row.
+    # The sweep removed the row as a reference to a gone user, before the access check: nothing left to repair.
     assert GONE_ID not in await _members(db_session, live)
-    assert len(await _audit(db_session, "conversation_access_repaired", live)) == 1
+    assert await _audit(db_session, "conversation_access_repaired", live) == []
 
 
 async def test_the_sweep_runs_nightly() -> None:
