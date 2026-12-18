@@ -288,6 +288,11 @@ async def _write_rows(app: object, rows: list[dict[str, Any]], *, count_session:
         # session row while it runs, and the audit row must not wait for it (or be lost with it).
         try:
             async with asynccontextmanager(_session_provider(app))() as session:
+                # The short wait is for this update alone. ``SET LOCAL`` lasts until the transaction
+                # ends, and a provided session may go on in the same one (a test's shared connection,
+                # where a commit only releases a savepoint): the caller's value is put back. A failed
+                # update rolls back, which undoes the setting by itself.
+                previous = await session.scalar(text("SELECT current_setting('lock_timeout')"))
                 await session.execute(text("SET LOCAL lock_timeout = '200ms'"))
                 await session.execute(
                     update(AgentSession)
@@ -295,6 +300,7 @@ async def _write_rows(app: object, rows: list[dict[str, Any]], *, count_session:
                     .values(tool_call_count=AgentSession.tool_call_count + 1)
                     .execution_options(synchronize_session=False)
                 )
+                await session.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": previous})
         except Exception:
             logger.debug("API request audit: session call count skipped", exc_info=True)
 
