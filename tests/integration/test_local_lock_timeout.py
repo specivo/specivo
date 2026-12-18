@@ -11,7 +11,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from specivo.core.lock_timeout import local_lock_timeout
 from specivo.services import conversation_partitions
@@ -42,10 +42,21 @@ async def test_the_old_limit_comes_back_when_the_block_raises(db_session: AsyncS
 
 async def test_a_failed_statement_in_a_savepoint_leaves_a_usable_transaction(db_session: AsyncSession) -> None:
     before = await _lock_timeout(db_session)
-    with pytest.raises(DBAPIError):
+    with pytest.raises(DBAPIError, match="division by zero"):
         async with db_session.begin_nested(), local_lock_timeout(db_session, "200ms"):
             await db_session.execute(text("SELECT 1 / 0"))
     assert await _lock_timeout(db_session) == before
+
+
+async def test_a_failed_statement_without_a_savepoint_is_undone_by_the_rollback(db_engine: AsyncEngine) -> None:
+    # Its own connection: the test session's transaction must not be the one that fails.
+    async with AsyncSession(db_engine) as session:
+        before = await _lock_timeout(session)
+        with pytest.raises(DBAPIError, match="division by zero"):
+            async with local_lock_timeout(session, "200ms"):
+                await session.execute(text("SELECT 1 / 0"))
+        await session.rollback()
+        assert await _lock_timeout(session) == before
 
 
 async def test_the_dashboard_reads_leave_the_limit_alone(db_session: AsyncSession) -> None:

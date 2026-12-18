@@ -43,11 +43,12 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from specivo.core.config import get_settings
+from specivo.core.lock_timeout import local_lock_timeout
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.metadata_preset import MetadataPreset
 from specivo.models.role import NON_MEMBER_ROLE_NAME, Role, RoleBuiltin
@@ -504,20 +505,14 @@ async def _analyze_new_vector_tables(session: AsyncSession) -> None:
     :data:`ANALYZE_LOCK_TIMEOUT` for it, in a savepoint: a busy table is left
     to the daily task and the seed goes on.
     """
-    previous = await session.scalar(text("SELECT current_setting('lock_timeout')"))
     try:
-        async with session.begin_nested():
-            await session.execute(
-                text("SELECT set_config('lock_timeout', :value, true)"), {"value": ANALYZE_LOCK_TIMEOUT}
-            )
+        async with session.begin_nested(), local_lock_timeout(session, ANALYZE_LOCK_TIMEOUT):
             analyzed = await vectors.analyze(session, unless_analyzed=True)
     except DBAPIError as exc:
         if "lock timeout" not in str(exc):
             raise
         logger.warning("The vector tables are busy; their statistics are left to the daily task")
         analyzed = []
-    finally:
-        await session.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": previous})
     for parent in analyzed:
         logger.info("Analyzed %s (no statistics yet)", parent)
 
