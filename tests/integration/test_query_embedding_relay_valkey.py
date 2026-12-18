@@ -113,7 +113,7 @@ async def test_the_cache_sits_in_front_of_the_worker(monkeypatch: pytest.MonkeyP
     model.provider = "local"  # only a local model goes to the worker
     asked: list[str] = []
 
-    async def counting(text: str, m: EmbeddingModel) -> list[float] | None:
+    async def counting(text: str, m: EmbeddingModel, *, wait_seconds: float | None = None) -> list[float] | None:
         asked.append(text)
         return EmbeddingService().embed_sync(text, _model(), intent="query")
 
@@ -286,4 +286,6 @@ def test_stop_shares_one_deadline(sync_valkey: redis.Redis) -> None:
 
 def test_a_sealed_message_round_trips_through_valkey(sync_valkey: redis.Redis) -> None:
     sync_valkey.set("qembed:test", seal({"a": 1}), ex=5)
-    assert query_embedding_relay.unseal(sync_valkey.get("qembed:test")) == {"a": 1}
+    stored = sync_valkey.get("qembed:test")
+    assert stored is not None
+    assert query_embedding_relay.unseal(stored) == {"a": 1}

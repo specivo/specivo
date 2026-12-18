@@ -71,6 +71,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import secret_box
+from specivo.core.after_commit import has_uncommitted_work
 from specivo.core.config import get_settings
 from specivo.core.constants import MAX_QUERY_CHARS
 from specivo.core.statement_timeout import RequestClass, current_class
@@ -95,8 +96,12 @@ MAX_WAITING_REQUESTS = 16
 SLOT_WAIT_SECONDS = 0.05
 #: Seconds between two warnings about the same state.
 WARN_INTERVAL_SECONDS = 60.0
+#: Seconds at most a search waits for the worker while it holds its database
+#: connection (an anonymous reader inside its savepoint, a write request).
+HELD_CONNECTION_WAIT_SECONDS = 1.0
 
-BeforeWait = Callable[[], Awaitable[None]]
+#: Runs just before the worker is asked; whether the database connection was given back.
+BeforeWait = Callable[[], Awaitable[bool]]
 
 
 # ---------------------------------------------------------------------------
@@ -194,36 +199,49 @@ async def embed_query_text(
     ``local``; the mock provider (tests) and the unsupported ones stay with
     :meth:`EmbeddingService.generate_embedding`. *before_wait* runs just
     before the worker is asked (the search hands its database connection
-    back there). Only the first ``MAX_QUERY_CHARS`` characters count. None
-    when no vector came.
+    back there); when it could not, the wait is cut to
+    :data:`HELD_CONNECTION_WAIT_SECONDS`. Only the first ``MAX_QUERY_CHARS``
+    characters count. None when no vector came.
     """
     text = text[:MAX_QUERY_CHARS]
     if model.provider == "local" and get_settings().search_query_embedder == "worker":
-        if before_wait is not None:
-            await before_wait()
-        return await embed_via_worker(text, model)
+        wait_seconds: float | None = None
+        if before_wait is not None and not await before_wait():
+            wait_seconds = HELD_CONNECTION_WAIT_SECONDS
+        return await embed_via_worker(text, model, wait_seconds=wait_seconds)
     return await service.generate_embedding(text, model, intent="query")
 
 
-async def release_read_connection(session: AsyncSession) -> None:
+def _holds_writes(session: AsyncSession) -> bool:
+    """Whether committing now would write something or start after-commit work early."""
+    return bool(session.new or session.dirty or session.deleted) or has_uncommitted_work(session)
+
+
+async def release_read_connection(session: AsyncSession) -> bool:
     """Hand a read request's database connection back to the pool while the embeddings worker works.
 
-    Commits the read's transaction (nothing to write; ``expire_on_commit`` is
-    off, so loaded rows stay usable), so a search waiting up to
+    Commits the read's transaction (``expire_on_commit`` is off, so loaded
+    rows stay usable), so a search waiting up to
     ``SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS`` for its vector holds no
     connection; the next statement begins a new transaction with the
     request's statement timeout. Only for a read request (``GET``, a read-only
-    MCP tool) outside any savepoint, so no write and no scoped setting is cut.
+    MCP tool) outside any savepoint, and only when the transaction has nothing
+    to write: no pending or flushed changes and no after-commit work queued.
+    Whether the connection was given back.
     """
-    if current_class() is RequestClass.READ and session.in_transaction() and not session.in_nested_transaction():
-        await session.commit()
+    if current_class() is not RequestClass.READ or not session.in_transaction():
+        return False
+    if session.in_nested_transaction() or _holds_writes(session):
+        return False
+    await session.commit()
+    return True
 
 
 def connection_release(session: AsyncSession) -> BeforeWait:
     """:func:`release_read_connection` for *session*, as a ``before_wait`` hook."""
 
-    async def release() -> None:
-        await release_read_connection(session)
+    async def release() -> bool:
+        return await release_read_connection(session)
 
     return release
 
@@ -332,9 +350,16 @@ async def _exchange(client: redis.Redis, payload: str, reply_key: str, wait_seco
     return await client.blpop([reply_key], timeout=wait_seconds)
 
 
-async def embed_via_worker(text: str, model: EmbeddingModel) -> list[float] | None:
-    """Ask the embeddings worker for the query embedding of *text* by *model*; None when none came in time."""
+async def embed_via_worker(
+    text: str, model: EmbeddingModel, *, wait_seconds: float | None = None
+) -> list[float] | None:
+    """Ask the embeddings worker for the query embedding of *text* by *model*; None when none came in time.
+
+    Waits ``SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS``, or *wait_seconds* when that is shorter.
+    """
     timeout = get_settings().search_query_embedding_timeout_seconds
+    if wait_seconds is not None:
+        timeout = min(timeout, wait_seconds)
     request_id = uuid.uuid4().hex
     payload = build_request(request_id, text, model, time.time() + timeout)
     try:

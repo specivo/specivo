@@ -689,9 +689,10 @@ runs, and `SEARCH_QUERY_EMBEDDER=worker` is the default. After the upgrade:
 - `make backfill-embeddings` now runs in `celery-embeddings`, where the model is, not in `api`
   (with `EMBEDDING_QUEUE=celery`: `make backfill-embeddings EMBED_SERVICE=celery-worker`). The
   command for it is `docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings`.
-- The MCP search tool now has a budget per user: `SEARCH_RATE_LIMIT_PER_MINUTE` searches a minute
-  (default 60), like signed-in searches on the page and the REST API. Past it the tool answers
-  `rate_limit_exceeded` with the seconds to wait.
+- The MCP search tools now have a budget per user: `SEARCH_RATE_LIMIT_PER_MINUTE` searches a minute
+  (default 60), like signed-in searches on the page and the REST API. `specivo_search` and
+  `specivo_who_knows` with a `query` share it. Past it the tool answers `rate_limit_exceeded` with
+  the seconds to wait.
 
 See [Where search queries are embedded](configuration.md#query-embedding).
 

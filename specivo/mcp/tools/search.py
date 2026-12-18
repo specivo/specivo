@@ -38,7 +38,7 @@ async def _search(
 ) -> str:
     if mode not in SEARCH_MODES:
         raise ValidationError(f"Invalid mode '{mode}'. Must be one of: {', '.join(SEARCH_MODES)}")
-    query = await _admit(user, query)
+    query = await admit_search(user, query)
     # The tool has no offset; its limit is the only depth a caller controls.
     limit = max(1, min(limit, MCP_SEARCH_MAX_LIMIT))
 
@@ -94,8 +94,11 @@ async def _search(
     return "\n".join(lines)
 
 
-async def _admit(user: User, query: str) -> str:
-    """429 when *user* has spent this minute's searches; else the query, cut to ``MAX_QUERY_CHARS``."""
+async def admit_search(user: User, query: str) -> str:
+    """429 when *user* has spent this minute's MCP searches; else the query, cut to ``MAX_QUERY_CHARS``.
+
+    Every MCP tool that searches free text spends this per-user budget (``mcp_search``).
+    """
     allowed, retry_after = await mcp_search_allowed(user.id)
     if not allowed:
         raise AppError(

@@ -575,5 +575,6 @@ is still loading the model (the log says `Answering search query embeddings for 
 ready), or it is busy on a host with few cores. Raise `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` if it
 happens often. `... gave no vector for a search query (...)` names the reason: `unavailable` (the
 model's files are missing in that container), `other_model` (the `api` and the worker see different
-models; restart both after changing the model), `unreadable` (they have different `SECRET_KEY`s).
-The worker logs `Not answering search query embeddings yet: ...` while it cannot embed. See [Where search queries are embedded](configuration.md#query-embedding).
+models; restart both after changing the model). When the `api` and the worker have different
+`SECRET_KEY`s, the `api` log shows the timeout message above and the worker log shows `Dropped a
+query embedding request this worker cannot read`: give both the same `SECRET_KEY`. The worker logs `Not answering search query embeddings yet: ...` while it cannot embed. See [Where search queries are embedded](configuration.md#query-embedding).

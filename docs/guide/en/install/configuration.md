@@ -1628,8 +1628,11 @@ only when it comes from that model. When the worker does not answer within
 start, or the model's files are missing there), that search falls back to keyword matching, and the
 `api` log says so once: `No embeddings worker answers search query embeddings ...`,
 `The embeddings worker did not answer a search query embedding within ...` or
-`The embeddings worker gave no vector for a search query (...)`. While a signed-in or API search
-waits for the worker, it gives its database connection back to the pool.
+`The embeddings worker gave no vector for a search query (...)`. While a search waits for the
+worker, it gives its database connection back to the pool when it can: a read request (a page or
+API `GET`, a read-only MCP tool) whose transaction has nothing to write. An anonymous visitor's
+search runs inside a savepoint and keeps its connection, so it waits at most one second (or the
+timeout, if that is shorter); so does any other request that cannot give its connection back.
 
 **Search text passes through Valkey.** Each request and reply is encrypted and authenticated with a
 key derived from `SECRET_KEY`, so the query text is not stored in the clear in Valkey or in its

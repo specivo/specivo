@@ -65,6 +65,10 @@ RETRY_SECONDS = 2.0
 WARM_UP_RETRY_SECONDS = 60.0
 #: Seconds a looked-up model row is used before it is read again.
 MODEL_CACHE_SECONDS = 60.0
+#: Seconds between two warnings about requests this worker cannot read.
+DROP_WARN_SECONDS = 60.0
+#: Seconds the worker's own database lookups may take to connect, and per statement.
+LOOKUP_TIMEOUT_SECONDS = 5
 #: Providers served in production: the bundled local model.
 SERVED_PROVIDERS = frozenset({"local"})
 _MODEL_NAME = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
@@ -167,7 +171,9 @@ def run_with_session(work: Callable[[Any], Any]) -> Any:
     """Run ``await work(session)`` on a session of its own, from a thread with no event loop.
 
     A plain ``NullPool`` engine made and disposed for the call: nothing is
-    shared with the Celery task of the process or its loop.
+    shared with the Celery task of the process or its loop. Connecting and
+    each statement are bounded by :data:`LOOKUP_TIMEOUT_SECONDS`, so a stuck
+    database holds a serving thread for seconds, not for good.
     """
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
@@ -175,7 +181,12 @@ def run_with_session(work: Callable[[Any], Any]) -> Any:
     from specivo.core.config import get_settings
 
     async def main() -> Any:
-        engine = create_async_engine(get_settings().database_url, poolclass=NullPool, hide_parameters=True)
+        engine = create_async_engine(
+            get_settings().database_url,
+            poolclass=NullPool,
+            hide_parameters=True,
+            connect_args={"timeout": LOOKUP_TIMEOUT_SECONDS, "command_timeout": LOOKUP_TIMEOUT_SECONDS},
+        )
         try:
             async with async_sessionmaker(engine, expire_on_commit=False)() as session:
                 return await work(session)
@@ -259,6 +270,7 @@ class QueryEmbeddingServer:
         self._stopping = threading.Event()
         self._ready = threading.Event()
         self._threads: list[threading.Thread] = []
+        self._drop_warned_at: float | None = None
 
     def start(self) -> None:
         """Warm up in the background, then serve; returns at once."""
@@ -326,6 +338,14 @@ class QueryEmbeddingServer:
         if client is not None:
             client.close()
 
+    def _warn_unreadable(self) -> None:
+        """Warn about an unreadable request, at most once per :data:`DROP_WARN_SECONDS` (threads may race; harmless)."""
+        now = time.monotonic()
+        if self._drop_warned_at is not None and now - self._drop_warned_at < DROP_WARN_SECONDS:
+            return
+        self._drop_warned_at = now
+        logger.warning("Dropped a query embedding request this worker cannot read (another SECRET_KEY?)")
+
     def serve_once(self, client: redis.Redis) -> bool:
         """Refresh the alive key, wait up to a poll for one request and answer it; whether one came."""
         client.set(ALIVE_KEY, "1", ex=ALIVE_TTL_SECONDS)
@@ -334,7 +354,7 @@ class QueryEmbeddingServer:
             return False
         request = parse_request(popped[1])
         if request is None:
-            logger.warning("Dropped a query embedding request this worker cannot read (another SECRET_KEY?)")
+            self._warn_unreadable()
             return True
         now = time.time()
         if request.deadline < now:

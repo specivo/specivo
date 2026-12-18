@@ -816,7 +816,7 @@ docker compose exec api python -m specivo.cli.download_model   # or: make downlo
 
 混合搜索或语义搜索要用同一个模型把查询转换为向量。`api` 不会为此加载模型，也不需要模型文件：`celery-embeddings` worker 本来就为建立索引持有模型，它同时嵌入查询，并通过 Valkey 把向量返回。不会新增任何网络监听端口，`api` 容器保持不含模型时的大小（约 300 MB）。在最近 `SEARCH_QUERY_EMBEDDING_CACHE_SECONDS` 秒内出现过的查询直接由缓存回答，不会发到 worker。查询只有前 1,000 个字符会被嵌入。
 
-worker 在自己的数据库中查找模型，并使用与被比较的向量相同的模型和前缀（`multilingual-e5-small` 为 `query: `）嵌入查询；`api` 只接受来自该模型的向量。如果 worker 在 `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` 秒内没有回答（已停止、繁忙、启动后仍在加载模型，或那里缺少模型文件），这次搜索退回关键词匹配，`api` 日志会记录一次：`No embeddings worker answers search query embeddings ...`、`The embeddings worker did not answer a search query embedding within ...` 或 `The embeddings worker gave no vector for a search query (...)`。读取类请求在等待 worker 时会把数据库连接还给连接池。
+worker 在自己的数据库中查找模型，并使用与被比较的向量相同的模型和前缀（`multilingual-e5-small` 为 `query: `）嵌入查询；`api` 只接受来自该模型的向量。如果 worker 在 `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` 秒内没有回答（已停止、繁忙、启动后仍在加载模型，或那里缺少模型文件），这次搜索退回关键词匹配，`api` 日志会记录一次：`No embeddings worker answers search query embeddings ...`、`The embeddings worker did not answer a search query embedding within ...` 或 `The embeddings worker gave no vector for a search query (...)`。搜索在等待 worker 时，只要可以，就会把数据库连接还给连接池：仅限读取类请求（页面或 API 的 `GET`、只读的 MCP 工具），且其事务中没有要写入的内容。匿名访客的搜索在保存点（savepoint）内运行，会一直占用连接，因此最多只等待一秒（如果超时设置更短，则以超时为准）；其他无法归还连接的请求也是如此。
 
 **搜索文本会经过 Valkey。** 每个请求和回复都用由 `SECRET_KEY` 派生的密钥加密并认证，因此查询文本不会以明文保存在 Valkey 或其追加日志（AOF）中；没有 `SECRET_KEY` 的 Valkey 客户端既不能读取查询，也不能伪造回答。所以 `api` 和 `celery-embeddings` 必须使用同一个 `SECRET_KEY`（内置的 Compose 文件把 `.env` 中的值同时提供给两者）。Valkey 只应能从 Compose 网络内部访问，内置部署就是这样：它不对外发布 Valkey 端口。使用外部服务器（`REDIS_URL`）时，请使用 `rediss://`（TLS），并使用一个不与其他应用或其他 Specivo 实例共用的数据库编号。`api` 和 worker 用各自的时钟比较请求的截止时间，因此部署在多台主机上时要保持时钟同步。
 

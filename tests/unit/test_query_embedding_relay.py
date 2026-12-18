@@ -16,9 +16,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from specivo.core import secret_box
+from specivo.core import after_commit, secret_box
 from specivo.core.config import Settings, get_settings
 from specivo.core.constants import MAX_QUERY_CHARS
+from specivo.core.statement_timeout import RequestClass, request_class
 from specivo.models.search import EmbeddingModel
 from specivo.services import embedding_service, query_embedding_relay
 from specivo.services.embedding_service import EmbeddingService
@@ -317,12 +318,64 @@ async def test_a_local_model_is_asked_of_the_worker(paths: SimpleNamespace, monk
     monkeypatch.setattr(get_settings(), "search_query_embedder", "worker")
     released: list[bool] = []
 
-    async def release() -> None:
+    async def release() -> bool:
         released.append(True)
+        return True
 
     assert await embed_query_text(EmbeddingService(), "q", _model(), before_wait=release) == [1.0, 0.0, 0.0]
     paths.local.assert_not_called()
     assert released == [True]
+    assert paths.worker.await_args.kwargs["wait_seconds"] is None
+
+
+async def test_a_search_holding_its_connection_waits_less(
+    paths: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An anonymous reader (inside its savepoint) cannot give its connection back, so it waits at most a second."""
+    monkeypatch.setattr(get_settings(), "search_query_embedder", "worker")
+
+    async def held() -> bool:
+        return False
+
+    await embed_query_text(EmbeddingService(), "q", _model(), before_wait=held)
+    assert paths.worker.await_args.kwargs["wait_seconds"] == query_embedding_relay.HELD_CONNECTION_WAIT_SECONDS
+
+
+def _read_session(**state: object) -> SimpleNamespace:
+    fields: dict[str, object] = {
+        "new": (),
+        "dirty": (),
+        "deleted": (),
+        "info": {},
+        "in_transaction": lambda: True,
+        "in_nested_transaction": lambda: False,
+        "commit": AsyncMock(return_value=None),
+        **state,
+    }
+    return SimpleNamespace(**fields)
+
+
+@pytest.mark.parametrize(
+    ("state", "released"),
+    [
+        ({}, True),
+        ({"new": ("row",)}, False),
+        ({"dirty": ("row",)}, False),
+        ({"deleted": ("row",)}, False),
+        ({"info": {"specivo.after_commit.flushed_writes": True}}, False),
+        ({"info": {"queued-work": ["item"]}}, False),
+    ],
+    ids=["clean read", "pending insert", "pending update", "pending delete", "flushed writes", "after-commit work"],
+)
+async def test_a_read_with_writes_keeps_its_connection(
+    state: dict[str, object], released: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Committing early must never write, nor start after-commit work before the request is done."""
+    monkeypatch.setattr(after_commit, "_queue_keys", ["queued-work"])
+    session = _read_session(**state)
+    with request_class(RequestClass.READ):
+        assert await query_embedding_relay.release_read_connection(session) is released  # type: ignore[arg-type]
+    assert session.commit.await_count == (1 if released else 0)
 
 
 async def test_the_query_is_capped_before_it_leaves(paths: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -405,3 +458,13 @@ def test_the_warm_up_loads_only_in_the_dedicated_worker(
     monkeypatch.setattr(EmbeddingService, "embed_sync", lambda self, text, m, intent: calls.append(text))
     assert embedding_tasks._warm_up_default_model(load=load) is usable
     assert len(calls) == loaded
+
+
+def test_unreadable_requests_are_warned_about_once_a_minute(caplog: pytest.LogCaptureFixture) -> None:
+    from specivo.services.query_embedding_server import QueryEmbeddingServer
+
+    server = QueryEmbeddingServer("redis://unused", EmbeddingService().embed_sync, lambda _id: None)
+    with caplog.at_level(logging.WARNING, logger="specivo.services.query_embedding_server"):
+        for _ in range(5):
+            server._warn_unreadable()
+    assert sum("cannot read" in r.getMessage() for r in caplog.records) == 1

@@ -9,6 +9,8 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
 
+# Registers the session listeners that track flushed writes before any session flushes.
+import specivo.core.after_commit  # noqa: F401
 from specivo.core.config import get_settings
 from specivo.core.db_settings import get_database_settings
 from specivo.core.statement_timeout import apply_to_transaction
