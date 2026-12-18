@@ -66,7 +66,7 @@ endif
 help:  ## List the documented targets
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "  %-24s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 	@echo ""
-	@echo "Targets that run in the api container use: $(APP_COMPOSE)"
+	@echo "Targets that run in the app containers use: $(APP_COMPOSE)"
 	@echo "(the dev stack in a checkout; pass PROD=1 for the production stack)."
 
 # -----------------------------------------------------------------------------
@@ -378,14 +378,18 @@ sbom:  ## CycloneDX SBOM of the local image (IMAGE=... overrides specivo/specivo
 # Embedding model
 # ---------------------------------------------------------------------------
 
-# These run inside the running api container (see APP_COMPOSE above), so they
-# work from a release bundle as well as from a checkout.
+# These run inside the running containers (see APP_COMPOSE above), so they
+# work from a release bundle as well as from a checkout. The backfill loads the
+# embedding model, so it runs in the container that holds it anyway
+# (EMBED_SERVICE; set EMBED_SERVICE=celery-worker with EMBEDDING_QUEUE=celery),
+# never in api, whose memory is sized without a model.
+EMBED_SERVICE ?= celery-embeddings
 
 download-model:  ## Download the embedding model (~487 MB, checksum-verified) into the data dir (ARGS=--force)
 	$(APP_COMPOSE) exec api python -m specivo.cli.download_model $(ARGS)
 
 backfill-embeddings:  ## Rebuild search chunks and embed them (ARGS='--reembed --require-model')
-	$(APP_COMPOSE) exec api python -m specivo.cli.backfill_embeddings $(ARGS)
+	$(APP_COMPOSE) exec $(EMBED_SERVICE) python -m specivo.cli.backfill_embeddings $(ARGS)
 
 rebuild-links:  ## Rebuild the stored links of issues, comments and wiki pages (optionally PROJECT=KEY, ARGS='--restart --force')
 	$(APP_COMPOSE) exec api python -m specivo.cli.rebuild_links $(if $(PROJECT),--project $(PROJECT),) $(ARGS)
