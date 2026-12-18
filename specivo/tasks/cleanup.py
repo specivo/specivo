@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import time
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
 from celery.signals import worker_ready
 
@@ -35,6 +36,9 @@ from specivo.core.error_text import describe_error
 from specivo.core.locks import beat_lock
 from specivo.tasks import MEDIA_WORKER, celery_app
 from specivo.tasks._async import run_async
+
+if TYPE_CHECKING:
+    from specivo.services.attachment_file_sweep import FileSweepResult
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +76,8 @@ def sweep_orphan_attachments(self) -> None:
 
 async def _sweep_orphan_attachments_async() -> None:
     from specivo.core.utils import utcnow
-    from specivo.services.attachment_cleanup import remove_orphan_attachment_rows, remove_unreferenced_attachment_files
+    from specivo.services.attachment_cleanup import remove_orphan_attachment_rows
+    from specivo.services.attachment_file_sweep import sweep_unreferenced_attachment_files
     from specivo.tasks._async import task_session
 
     async with beat_lock(_ATTACHMENT_SWEEP_LOCK_KEY, _ATTACHMENT_SWEEP_LOCK_TIMEOUT) as acquired:
@@ -82,9 +87,25 @@ async def _sweep_orphan_attachments_async() -> None:
             rows = await remove_orphan_attachment_rows(session)
             await session.commit()
         async with task_session() as session:
-            files = await remove_unreferenced_attachment_files(session, utcnow() - _ATTACHMENT_FILE_GRACE)
-        if rows or files:
-            logger.info("Attachment orphan sweep: removed %d rows and %d unreferenced files", rows, files)
+            files = await sweep_unreferenced_attachment_files(session, utcnow() - _ATTACHMENT_FILE_GRACE)
+        _log_attachment_sweep(rows, files)
+
+
+def _log_attachment_sweep(rows: int, files: FileSweepResult) -> None:
+    """One summary line; each file and any brake were logged by the sweep itself."""
+    if files.mode == "dry_run" and files.candidates:
+        logger.info(
+            "Attachment orphan sweep: removed %d rows; dry run, %d unreferenced files would move to the trash",
+            rows,
+            files.candidate_count,
+        )
+    elif rows or files.removed or files.purged:
+        logger.info(
+            "Attachment orphan sweep: removed %d rows, moved %d unreferenced files to the trash, purged %d older ones",
+            rows,
+            files.removed,
+            files.purged,
+        )
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=60)

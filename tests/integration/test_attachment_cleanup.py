@@ -2,29 +2,36 @@
 
 from __future__ import annotations
 
+import logging
 import os
-from datetime import timedelta
+import subprocess
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.config import get_settings
 from specivo.core.constants import MEETING_MEDIA_SUBDIR
 from specivo.core.utils import utcnow
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.journal import Journal
 from specivo.models.wiki import Wiki, WikiPage
-from specivo.services import attachment_cleanup, attachment_service
-from specivo.services.attachment_cleanup import remove_orphan_attachment_rows, remove_unreferenced_attachment_files
-from specivo.services.attachment_files import unlink_stored_file
+from specivo.services import attachment_cleanup, attachment_file_sweep, attachment_service
+from specivo.services.attachment_cleanup import remove_orphan_attachment_rows
+from specivo.services.attachment_file_sweep import FileSweepPolicy, sweep_unreferenced_attachment_files
+from specivo.services.attachment_files import SWEEP_TRASH_DIR, unlink_stored_file
 from specivo.services.attachment_service import THUMBNAIL_DIR, AttachmentService
 from specivo.services.project_service import ProjectService
 from tests.factories.meeting import add_meeting
 from tests.integration.meeting_world import World, add_issue, build_world
 
 pytestmark = pytest.mark.integration
+
+_DELETE = FileSweepPolicy(mode="delete")
+_TODAY = date(2026, 12, 18)
 
 
 @pytest.fixture
@@ -124,8 +131,25 @@ async def test_project_deletion_cleans_all_attachment_types_after_commit(
     assert all(path.is_file() for path in kept_files)
 
 
+def _trashed(upload_dir: Path, path: Path, day: date = _TODAY) -> Path:
+    return upload_dir / SWEEP_TRASH_DIR / day.isoformat() / path.relative_to(upload_dir)
+
+
+def _payloads(upload_dir: Path) -> list[Path]:
+    return [path for path in upload_dir.iterdir() if path.is_file()]
+
+
+def _restore_from_trash(day: Path, upload_dir: Path) -> None:
+    """The restore the guide gives: copy a day folder back over the attachments directory."""
+    subprocess.run(["cp", "-al", "-n", f"{day}/.", str(upload_dir)], check=True)
+
+
+def _cutoff() -> datetime:
+    return utcnow() - timedelta(days=1)
+
+
 @pytest.mark.asyncio(loop_scope="function")
-async def test_sweep_removes_orphan_rows_and_old_unreferenced_managed_files(
+async def test_nightly_row_sweep_leaves_files_to_the_file_sweep_which_moves_them_to_the_trash(
     db_session: AsyncSession, world: World, upload_dir: Path
 ) -> None:
     issue = await add_issue(db_session, world, "Plan")
@@ -138,10 +162,9 @@ async def test_sweep_removes_orphan_rows_and_old_unreferenced_managed_files(
     await db_session.commit()
 
     assert await remove_orphan_attachment_rows(db_session) == 1
-    assert await db_session.get(Attachment, orphan_id) is None
-    assert all(path.is_file() for path in orphan_paths)
     await db_session.commit()
-    assert not any(path.exists() for path in orphan_paths)
+    assert await db_session.get(Attachment, orphan_id) is None
+    assert all(path.is_file() for path in orphan_paths)  # the row sweep never removes files
 
     stale = (
         _file(upload_dir / f"{uuid4()}.pdf", old=True),
@@ -153,13 +176,17 @@ async def test_sweep_removes_orphan_rows_and_old_unreferenced_managed_files(
     external = _file(upload_dir.parent / f"{uuid4()}.pdf", old=True)
     symlink = upload_dir / f"{uuid4()}.pdf"
     symlink.symlink_to(external)
-    cutoff = utcnow() - timedelta(days=1)
 
-    assert await remove_unreferenced_attachment_files(db_session, cutoff) == len(stale)
-    assert not any(path.exists() for path in stale)
+    result = await sweep_unreferenced_attachment_files(db_session, _cutoff(), _DELETE, today=_TODAY)
+
+    assert (result.removed, result.managed, result.referenced, result.unreferenced) == (5, 5, 1, 3)
+    moved = (*orphan_paths, *stale)
+    assert not any(path.exists() for path in moved)
+    assert all(_trashed(upload_dir, path).is_file() for path in moved)
     assert all(path.is_file() for path in (*kept_paths, fresh, unmanaged, symlink, external))
     assert await remove_orphan_attachment_rows(db_session) == 0
-    assert await remove_unreferenced_attachment_files(db_session, cutoff) == 0
+    again = await sweep_unreferenced_attachment_files(db_session, _cutoff(), _DELETE, today=_TODAY)
+    assert (again.candidate_count, again.managed) == (0, 2)  # the trash is never swept
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -208,3 +235,303 @@ def test_unlink_refuses_a_managed_subdirectory_replaced_with_a_symlink(upload_di
     assert not unlink_stored_file(upload_dir, original.relative_to(upload_dir), older_than=utcnow().timestamp())
     assert (saved / name).is_file()
     assert outside.is_file()
+
+
+async def _one_kept_and_stale(db: AsyncSession, world: World, upload_dir: Path, stale: int) -> list[Path]:
+    """One attachment with a row (and its thumbnail), and *stale* old files without one."""
+    issue = await add_issue(db, world, "Plan")
+    await _attachment(db, "Issue", issue.id, world.user("author").id)
+    await db.commit()
+    return [_file(upload_dir / f"{uuid4()}.pdf", old=True) for _ in range(stale)]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_file_sweep_off_leaves_every_file(
+    db_session: AsyncSession, world: World, upload_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stale = await _one_kept_and_stale(db_session, world, upload_dir, 1)
+    monkeypatch.setattr(get_settings(), "attachment_file_sweep", "off")
+
+    result = await sweep_unreferenced_attachment_files(db_session, _cutoff())
+
+    assert result.mode == "off"
+    assert (result.removed, result.candidate_count, result.aborted) == (0, 0, None)
+    assert all(path.is_file() for path in stale)
+    assert not (upload_dir / SWEEP_TRASH_DIR).exists()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_file_sweep_dry_run_moves_nothing_and_logs_each_file(
+    db_session: AsyncSession, world: World, upload_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stale = await _one_kept_and_stale(db_session, world, upload_dir, 1)
+    caplog.set_level(logging.INFO, logger=attachment_file_sweep.__name__)
+
+    result = await sweep_unreferenced_attachment_files(db_session, _cutoff(), FileSweepPolicy(mode="dry_run"))
+
+    assert (result.removed, result.aborted) == (0, None)
+    assert [stored.relative for stored in result.candidates] == [Path(stale[0].name)]
+    assert stale[0].is_file()
+    assert not (upload_dir / SWEEP_TRASH_DIR).exists()
+    assert f"would move to the trash {stale[0].name} (18 bytes, modified " in caplog.text
+    assert "attachment fixture" not in caplog.text
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_file_sweep_dry_run_lists_files_then_the_brake_and_caps_the_list(
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _one_kept_and_stale(db_session, world, upload_dir, 3)
+    monkeypatch.setattr(attachment_file_sweep, "DRY_RUN_LINES", 2)
+    caplog.set_level(logging.INFO, logger=attachment_file_sweep.__name__)
+
+    result = await sweep_unreferenced_attachment_files(
+        db_session, _cutoff(), FileSweepPolicy(mode="dry_run", min_files=1)
+    )
+
+    assert result.aborted is not None
+    messages = [(record.levelno, record.getMessage()) for record in caplog.records]
+    assert [level for level, _ in messages] == [logging.INFO] * 3 + [logging.ERROR]
+    assert all("would move to the trash" in text for _, text in messages[:2])
+    assert messages[2][1] == "Attachment file sweep: ... and 1 more"
+    assert "dry run: in delete mode this run would stop and move nothing: 3 of 4" in messages[3][1]
+    assert len(_payloads(upload_dir)) == 4
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_file_sweep_logs_path_size_and_mtime_of_each_moved_file(
+    db_session: AsyncSession, world: World, upload_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stale = await _one_kept_and_stale(db_session, world, upload_dir, 1)
+    media = _file(upload_dir / MEETING_MEDIA_SUBDIR / f"{uuid4()}.mp3", old=True)
+    modified = datetime.fromtimestamp(media.stat().st_mtime, UTC).isoformat(timespec="seconds")
+    caplog.set_level(logging.INFO, logger=attachment_file_sweep.__name__)
+
+    result = await sweep_unreferenced_attachment_files(db_session, _cutoff(), _DELETE, today=_TODAY)
+
+    assert result.removed == 2
+    assert _trashed(upload_dir, media).is_file()
+    assert f"moved to the trash {MEETING_MEDIA_SUBDIR}/{media.name} (18 bytes, modified {modified})" in caplog.text
+    assert f"moved to the trash {stale[0].name} (18 bytes" in caplog.text
+    assert str(upload_dir) not in caplog.text
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_trash_folders_are_purged_by_age(db_session: AsyncSession, world: World, upload_dir: Path) -> None:
+    stale = await _one_kept_and_stale(db_session, world, upload_dir, 1)
+    policy = FileSweepPolicy(trash_days=14)
+    await sweep_unreferenced_attachment_files(db_session, _cutoff(), policy, today=_TODAY)
+    trashed = _trashed(upload_dir, stale[0])
+
+    kept = await sweep_unreferenced_attachment_files(db_session, _cutoff(), policy, today=_TODAY + timedelta(days=13))
+    assert (kept.purged, trashed.is_file()) == (0, True)
+    purged = await sweep_unreferenced_attachment_files(db_session, _cutoff(), policy, today=_TODAY + timedelta(days=14))
+    assert (purged.purged, trashed.exists()) == (1, False)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_zero_trash_days_deletes_in_the_same_run(
+    db_session: AsyncSession, world: World, upload_dir: Path
+) -> None:
+    stale = await _one_kept_and_stale(db_session, world, upload_dir, 1)
+
+    result = await sweep_unreferenced_attachment_files(db_session, _cutoff(), FileSweepPolicy(trash_days=0))
+
+    assert (result.removed, result.purged) == (1, 1)
+    assert not stale[0].exists()
+    assert list((upload_dir / SWEEP_TRASH_DIR).iterdir()) == []
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_files_moved_back_from_the_trash_are_served_again(
+    db_session: AsyncSession, world: World, upload_dir: Path
+) -> None:
+    """A sweep against a database that missed a row can be undone with the documented copy."""
+    issue = await add_issue(db_session, world, "Plan")
+    author_id = world.user("author").id
+    await _attachment(db_session, "Issue", issue.id, author_id)
+    lost = _file(upload_dir / f"{uuid4()}.pdf", old=True)
+    await db_session.commit()
+    await sweep_unreferenced_attachment_files(db_session, _cutoff(), _DELETE, today=_TODAY)
+    assert not lost.exists()
+
+    # The right database is back, then the files: cp -al -n .sweep-trash/<day>/. .
+    restored = Attachment(
+        container_type="Issue", container_id=issue.id, author_id=author_id, filename="r.pdf", disk_filename=lost.name
+    )
+    db_session.add(restored)
+    await db_session.commit()
+    day = upload_dir / SWEEP_TRASH_DIR / _TODAY.isoformat()
+    _restore_from_trash(day, upload_dir)
+
+    result = await sweep_unreferenced_attachment_files(db_session, _cutoff(), _DELETE, today=_TODAY)
+
+    assert result.removed == 0
+    assert AttachmentService().stored_path(restored).is_file()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize(
+    ("policy", "reason"),
+    [
+        (FileSweepPolicy(min_files=1), "ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT (10%)"),
+        (FileSweepPolicy(max_files=1), "ATTACHMENT_FILE_SWEEP_MAX_FILES (1)"),
+    ],
+)
+async def test_file_sweep_stops_when_too_many_files_have_no_row(
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+    policy: FileSweepPolicy,
+    reason: str,
+) -> None:
+    stale = await _one_kept_and_stale(db_session, world, upload_dir, 2)
+
+    result = await sweep_unreferenced_attachment_files(db_session, _cutoff(), policy)
+
+    assert result.aborted is not None
+    assert result.removed == 0
+    assert all(path.is_file() for path in stale)
+    assert not (upload_dir / SWEEP_TRASH_DIR).exists()
+    errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+    assert len(errors) == 1
+    # Payload files only: the kept one and the two stale ones; its thumbnail is not counted.
+    assert "stopped, nothing moved to the trash: 2 of 3 attachment files have no row, 1 have one" in errors[0]
+    assert reason in errors[0]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_old_trash_is_not_purged_when_the_brake_fires(
+    db_session: AsyncSession, world: World, upload_dir: Path
+) -> None:
+    await _one_kept_and_stale(db_session, world, upload_dir, 2)
+    old_day = upload_dir / SWEEP_TRASH_DIR / (_TODAY - timedelta(days=30)).isoformat()
+    _file(old_day / f"{uuid4()}.pdf", old=True)
+
+    result = await sweep_unreferenced_attachment_files(
+        db_session, _cutoff(), FileSweepPolicy(min_files=1), today=_TODAY
+    )
+
+    assert result.aborted is not None
+    assert result.purged == 0
+    assert old_day.is_dir()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_file_sweep_stops_at_the_first_trash_failure_with_one_error(
+    db_session: AsyncSession, world: World, upload_dir: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stale = await _one_kept_and_stale(db_session, world, upload_dir, 3)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (upload_dir / SWEEP_TRASH_DIR).symlink_to(elsewhere, target_is_directory=True)
+
+    result = await sweep_unreferenced_attachment_files(db_session, _cutoff(), _DELETE, today=_TODAY)
+
+    assert (result.removed, result.purged) == (0, 0)
+    assert all(path.is_file() for path in stale)
+    errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+    assert len(errors) == 1
+    assert errors[0].startswith("Attachment file sweep stopped after moving 0 files: the trash cannot take files")
+    assert _payloads(elsewhere) == []
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_file_sweep_below_the_floor_still_cleans_a_small_instance(
+    db_session: AsyncSession, world: World, upload_dir: Path
+) -> None:
+    stale = await _one_kept_and_stale(db_session, world, upload_dir, 2)
+
+    result = await sweep_unreferenced_attachment_files(db_session, _cutoff(), _DELETE)
+
+    assert (result.aborted, result.removed) == (None, 2)
+    assert not any(path.exists() for path in stale)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_file_sweep_stops_when_the_database_has_no_attachment_rows(
+    db_session: AsyncSession, upload_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    await db_session.execute(delete(Attachment))  # rolled back with the test
+    stale = _file(upload_dir / f"{uuid4()}.pdf", old=True)
+
+    result = await sweep_unreferenced_attachment_files(db_session, _cutoff(), FileSweepPolicy())
+
+    assert result.aborted == "the database holds no attachment rows"
+    assert stale.is_file()
+    assert "the database holds no attachment rows" in caplog.text
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_file_sweep_stops_when_no_file_matches_any_row(
+    db_session: AsyncSession, world: World, upload_dir: Path
+) -> None:
+    issue = await add_issue(db_session, world, "Plan")
+    db_session.add(
+        Attachment(
+            container_type="Issue",
+            container_id=issue.id,
+            author_id=world.user("author").id,
+            filename="elsewhere.pdf",
+            disk_filename=f"{uuid4()}.pdf",  # its file is not on this disk
+        )
+    )
+    await db_session.commit()
+    stale = _file(upload_dir / f"{uuid4()}.pdf", old=True)
+
+    result = await sweep_unreferenced_attachment_files(db_session, _cutoff(), FileSweepPolicy())
+
+    assert result.aborted == "no file on disk matches any attachment row"
+    assert stale.is_file()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_a_row_added_after_the_scan_keeps_its_file(
+    db_session: AsyncSession, world: World, upload_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issue = await add_issue(db_session, world, "Plan")
+    author_id = world.user("author").id
+    await _attachment(db_session, "Issue", issue.id, author_id)
+    late = _file(upload_dir / f"{uuid4()}.pdf", old=True)
+    await db_session.commit()
+    scan = attachment_file_sweep._scan
+
+    async def scan_then_add_row(*args, **kwargs):
+        result = await scan(*args, **kwargs)
+        db_session.add(
+            Attachment(
+                container_type="Issue",
+                container_id=issue.id,
+                author_id=author_id,
+                filename="l.pdf",
+                disk_filename=late.name,
+            )
+        )
+        await db_session.flush()
+        return result
+
+    monkeypatch.setattr(attachment_file_sweep, "_scan", scan_then_add_row)
+    result = await sweep_unreferenced_attachment_files(db_session, _cutoff(), _DELETE)
+
+    assert (result.candidate_count, result.removed) == (1, 0)
+    assert late.is_file()
+
+
+def test_committed_unlink_warns_and_keeps_a_path_outside_the_upload_dir(
+    upload_dir: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    outside = _file(tmp_path / "elsewhere" / f"{uuid4()}.pdf", old=True)
+    inside = _file(upload_dir / f"{uuid4()}.pdf", old=True)
+
+    attachment_service._unlink_committed([outside, inside])
+
+    assert outside.is_file()
+    assert not inside.exists()
+    warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert warnings == [f"Kept attachment file {outside.name}: its path is outside the upload directory"]
+    assert "elsewhere" not in caplog.text

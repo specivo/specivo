@@ -537,6 +537,27 @@ PostgreSQL 18 新增的 B-tree 索引跳跃扫描，因此迁移 `0156` 删除�
 
 见[搜索查询在哪里嵌入](configuration.md#query-embedding)。
 
+### 附件清理 {#attachment-clean-up}
+
+新增的每晚任务（UTC 02:40）会删除所属问题、页面、评论或会议已不存在的附件记录，然后清理附件目录中超过一天、
+没有任何记录指向的文件。升级后的第一次运行还会带走旧版本遗留的内容，例如已删除项目的文件。请在此之前备份
+附件目录。
+
+清理不会立即删除文件：它把文件移到附件目录内的 `.sweep-trash/<YYYY-MM-DD>/`，并在 14 天后删除这个日期文件夹
+（`ATTACHMENT_SWEEP_TRASH_DAYS`）；在 `dry_run` 或 `off` 模式下，回收站永远不会被清除。要撤销某一晚的清理，
+先修好数据库（或设置 `ATTACHMENT_FILE_SWEEP=off`），再把文件以硬链接的方式放回去，例如
+`docker compose exec celery-worker sh -c 'cd data/attachments && cp -al -n .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'`
+（如果你修改过 `ATTACHMENT_UPLOAD_DIR`，请 `cd` 到该目录）。见[附件清理回收站](configuration.md#attachment-sweep-trash)。
+
+如果想先看看它会带走什么，在 `.env` 中设置 `ATTACHMENT_FILE_SWEEP=dry_run` 并重启 `celery-worker`。worker 日志会
+逐个列出文件及其大小和修改时间，不会移动任何文件；孤立的附件记录仍会被删除，但它们的文件会保留。确认列表无误
+后改回 `delete`（默认值），或设为 `off` 保留所有文件。
+
+当将要移走的文件超过 1000 个，或超过 25 个且超过文件总数的 10% 时，清理会自行停止，不移动任何文件，并记录一条
+`ERROR` 日志。如果升级后的第一次清理就这么大，而列表确实无误，请在 `.env` 中把
+`ATTACHMENT_FILE_SWEEP_MAX_FILES`（必要时还有 `ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT`）临时调高一晚，重启
+`celery-worker`，第二天再删掉这一行。附件目录只能属于一个实例。这些设置见[配置](configuration.md#key-variables)。
+
 ## 升级到 0.18.0 {#upgrading-to-0180}
 
 ### 关联历史重新按各自一侧显示 {#relation-history-shows-each-side-again}
