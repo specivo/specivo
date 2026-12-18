@@ -16,12 +16,19 @@ Such a pair keeps the redaction's month in the default partition and refuses
 the drop of either month (``specivo.core.partitioning.blocked_months``).
 
 The code now writes every row of a redaction in one month
-(``specivo.conversations.services.transcript_redaction``). This migration
-repairs the rows an older version wrote: for each original whose revision is
-in another month than its redaction, the original is set aside, the revision
-gets a new id in the redaction's month (same ``seq``, so the history reads in
-the same order) and the original comes back keyed by it. Nothing else points
-at a hidden revision (a redaction points at its own ``redact`` row).
+(``specivo.conversations.services.transcript_redaction``): the month of its
+passage, or, for a redaction of the history alone (the passage is gone), the
+newest month among the rows it hid. Never an older month than the passage's,
+so retention cannot drop the redaction while its passage stays. This
+migration applies the same rule to the rows an older version wrote. For each
+redaction with a row outside its target month, every such row (a hidden
+revision, the ``redact`` row, the redaction itself) gets a new id of that
+month: a copy under the new id is inserted from the old row, the rows that
+point at it are moved to the copy, and the old row is deleted. The text
+never leaves the database; only ids pass through the statements. A moved
+revision keeps its ``seq`` (the history reads in the same order); a moved
+redaction's ``redact`` row gets the new ``redaction_id`` in its details.
+Audit events written before keep the old ids.
 
 Real instances rarely hold any such row (a meeting crossing the end of a
 month, split, then redacted); the statements touch only those. Each waits at
@@ -30,10 +37,6 @@ are: the older version reads them by key either way.
 """
 
 from __future__ import annotations
-
-import json
-import os
-import uuid
 
 from sqlalchemy import text
 
@@ -47,56 +50,117 @@ depends_on = None
 _LOCK_TIMEOUT = "10s"
 
 
-def _month(col: str) -> str:
-    """The UTC month of the UUID v7 in *col* (its first 48 bits are Unix milliseconds)."""
-    millis = f"('x' || substr(replace({col}::text, '-', ''), 1, 12))::bit(48)::bigint"
-    return f"date_trunc('month', to_timestamp({millis} / 1000.0) AT TIME ZONE 'UTC')"
+def _millis(col: str) -> str:
+    """The Unix milliseconds of the UUID v7 in *col* (its first 48 bits)."""
+    return f"('x' || substr(replace({col}::text, '-', ''), 1, 12))::bit(48)::bigint"
 
 
-def _uuid7_like(model: uuid.UUID) -> uuid.UUID:
-    """A new UUID v7 with the millisecond time of *model* (so the same month partition)."""
-    ms = int.from_bytes(model.bytes[:6], "big")
-    rand = bytearray(os.urandom(10))
-    rand[0] = 0x70 | (rand[0] & 0x0F)  # version 7
-    rand[2] = 0x80 | (rand[2] & 0x3F)  # RFC 4122 variant
-    return uuid.UUID(bytes=ms.to_bytes(6, "big") + bytes(rand))
+def _month(millis: str) -> str:
+    """The UTC month of *millis*."""
+    return f"date_trunc('month', to_timestamp(({millis}) / 1000.0) AT TIME ZONE 'UTC')"
+
+
+#: A new UUID v7 carrying the milliseconds ``t.at`` (random bits from ``gen_random_uuid``, version 7).
+_NEW_ID = "(lpad(to_hex(t.at), 12, '0') || '7' || substr(replace(gen_random_uuid()::text, '-', ''), 14, 19))::uuid"
+
+#: Per redaction: the milliseconds of its target month (the passage's id, else its newest hidden row, else itself).
+_TARGETS = f"""
+CREATE TEMP TABLE conv_history_targets ON COMMIT DROP AS
+SELECT r.kind, r.id AS redaction_id, r.revision_id AS redact_id,
+       COALESCE(
+           (SELECT max({_millis("p.id")}) FROM conv.passages p
+             WHERE p.kind = r.kind AND p.conversation_id = r.conversation_id AND p.number = r.passage_number),
+           (SELECT max({_millis("o.revision_id")}) FROM conv.passage_revision_originals o
+             WHERE o.kind = r.kind AND o.redaction_id = r.id),
+           {_millis("r.id")}
+       ) AS at
+  FROM conv.passage_redactions r
+"""  # noqa: S608
+
+#: The revisions to move (hidden rows and ``redact`` rows outside their target month), with new ids.
+_REVISION_MOVES = f"""
+CREATE TEMP TABLE conv_history_revision_moves ON COMMIT DROP AS
+SELECT DISTINCT ON (kind, old_id) kind, old_id, new_id FROM (
+    SELECT t.kind, o.revision_id AS old_id, {_NEW_ID} AS new_id
+      FROM conv_history_targets t
+      JOIN conv.passage_revision_originals o ON o.kind = t.kind AND o.redaction_id = t.redaction_id
+     WHERE {_month(_millis("o.revision_id"))} <> {_month("t.at")}
+    UNION ALL
+    SELECT t.kind, t.redact_id, {_NEW_ID}
+      FROM conv_history_targets t
+     WHERE {_month(_millis("t.redact_id"))} <> {_month("t.at")}
+) m
+"""  # noqa: S608
+
+_REDACTION_MOVES = f"""
+CREATE TEMP TABLE conv_history_redaction_moves ON COMMIT DROP AS
+SELECT t.kind, t.redaction_id AS old_id, {_NEW_ID} AS new_id
+  FROM conv_history_targets t
+ WHERE {_month(_millis("t.redaction_id"))} <> {_month("t.at")}
+"""  # noqa: S608
+
+
+def _columns(bind, table: str, key: str) -> tuple[str, str]:
+    """*table*'s stored columns, and the same list with *key* read from ``m.new_id`` (for ``INSERT ... SELECT``)."""
+    names = bind.execute(
+        text(
+            "SELECT attname FROM pg_attribute WHERE attrelid = to_regclass(:t) AND attnum > 0"
+            " AND NOT attisdropped AND attgenerated = '' ORDER BY attnum"
+        ),
+        {"t": table},
+    ).scalars()
+    names = list(names)
+    quoted = ", ".join(f'"{n}"' for n in names)
+    selected = ", ".join("m.new_id" if n == key else f'x."{n}"' for n in names)
+    return quoted, selected
+
+
+def _move(bind, table: str, moves: str, repoint: list[tuple[str, str]]) -> None:
+    """Copy the rows of *table* listed in *moves* under their new ids, point *repoint* at the copies, drop the old."""
+    columns, selected = _columns(bind, table, "id")
+    bind.execute(
+        text(
+            f"INSERT INTO {table} ({columns}) SELECT {selected} FROM {table} x"  # noqa: S608
+            f" JOIN {moves} m ON m.kind = x.kind AND m.old_id = x.id"
+        )
+    )
+    for referencing, column in repoint:
+        bind.execute(
+            text(
+                f"UPDATE {referencing} y SET {column} = m.new_id FROM {moves} m"  # noqa: S608
+                f" WHERE y.kind = m.kind AND y.{column} = m.old_id"
+            )
+        )
+    bind.execute(text(f"DELETE FROM {table} x USING {moves} m WHERE x.kind = m.kind AND x.id = m.old_id"))  # noqa: S608
 
 
 def upgrade() -> None:
     bind = op.get_bind()
     bind.execute(text(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'"))
-    rows = bind.execute(
+    bind.execute(text(_TARGETS))
+    bind.execute(text(_REVISION_MOVES))
+    bind.execute(text(_REDACTION_MOVES))
+    _move(
+        bind,
+        "conv.passage_revisions",
+        "conv_history_revision_moves",
+        [("conv.passage_revision_originals", "revision_id"), ("conv.passage_redactions", "revision_id")],
+    )
+    _move(
+        bind,
+        "conv.passage_redactions",
+        "conv_history_redaction_moves",
+        [("conv.passage_revision_originals", "redaction_id")],
+    )
+    # The ``redact`` row names its redaction in its details.
+    bind.execute(
         text(
-            "SELECT o.kind, o.revision_id, o.redaction_id FROM conv.passage_revision_originals o "  # noqa: S608
-            f"WHERE {_month('o.revision_id')} <> {_month('o.redaction_id')}"
+            "UPDATE conv.passage_revisions x"
+            " SET details = jsonb_set(x.details, '{redaction_id}', to_jsonb(m.new_id::text))"
+            " FROM conv_history_redaction_moves m"
+            " WHERE x.kind = m.kind AND x.action = 'redact' AND x.details->>'redaction_id' = m.old_id::text"
         )
-    ).all()
-    for kind, revision_id, redaction_id in rows:
-        new_id = _uuid7_like(redaction_id)
-        params = {"kind": kind, "old": revision_id, "new": new_id}
-        original = bind.execute(
-            text(
-                "DELETE FROM conv.passage_revision_originals WHERE kind = :kind AND revision_id = :old "
-                "RETURNING conversation_id, redaction_id, old_text, new_text, details"
-            ),
-            params,
-        ).one()
-        bind.execute(
-            text("UPDATE conv.passage_revisions SET id = :new WHERE kind = :kind AND id = :old"),
-            params,
-        )
-        bind.execute(
-            text(
-                "INSERT INTO conv.passage_revision_originals "
-                "(kind, revision_id, conversation_id, redaction_id, old_text, new_text, details) "
-                "VALUES (:kind, :new, :conversation_id, :redaction_id, :old_text, :new_text, CAST(:details AS jsonb))"
-            ),
-            {**params, **original._mapping, "details": _json(original.details)},
-        )
-
-
-def _json(value: object) -> str | None:
-    return None if value is None else json.dumps(value)
+    )
 
 
 def downgrade() -> None:

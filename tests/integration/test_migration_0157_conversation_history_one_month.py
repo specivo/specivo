@@ -1,10 +1,12 @@
-"""Migration 0157 moves a hidden revision into the month of the redaction that hid it.
+"""Migration 0157 moves a redaction's rows into one month: its passage's, else the newest hidden row's.
 
-Seeded at 0156 as an older version wrote it: a revision of one month, hidden
-by a redaction of the next, its original pointing across the month boundary.
-After the upgrade the revision has a new id in the redaction's month (same
-``seq``, same text), the original is keyed by it, and no month is blocked;
-a pair already in one month is left alone. The downgrade changes nothing.
+Seeded at 0156 as an older version wrote it. A revision of May hidden by a
+redaction of June (the month of its passage) gets a new id in June (same
+``seq``, same text), the original is keyed by it, and no month is blocked; a
+group already in one month is left alone. A redaction of the history alone
+(its passage gone), written in May, that hid rows of May and June moves
+with its ``redact`` row and the May row into June. The downgrade changes
+nothing.
 
 Runs Alembic in a subprocess against the test database (``serial``). The
 upgrade always ends at head, even when an assertion fails half-way. Rows it
@@ -17,7 +19,6 @@ import os
 import re
 import subprocess
 import sys
-import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -72,18 +73,34 @@ async def _cleanup() -> None:
     await _execute("DELETE FROM conv.conversations WHERE project_id = :p", p=_PROJECT)
 
 
-async def _hidden(conversation: int, number: int, at: datetime, redaction_at: datetime) -> dict[str, uuid.UUID]:
-    """An ``edit_text`` row of *at*, hidden by a redaction (and its ``redact`` row) of *redaction_at*."""
-    ids = {"revision": uuid7_at(at), "redact": uuid7_at(redaction_at), "redaction": uuid7_at(redaction_at)}
-    for key, action in (("revision", "edit_text"), ("redact", "redact")):
+async def _passage(conversation: int, number: int, at: datetime) -> None:
+    await _execute(
+        "INSERT INTO conv.passages (kind, id, conversation_id, project_id, number, position, occurred_at,"
+        " text_origin, text, lock_version)"
+        " VALUES ('meeting', :id, :c, :p, :n, :n, :at, 'transcription', '[redacted]', 1)",
+        id=uuid7_at(at),
+        c=conversation,
+        p=_PROJECT,
+        n=number,
+        at=at,
+    )
+
+
+async def _hidden(conversation: int, number: int, ats: list[datetime], redaction_at: datetime) -> dict:
+    """``edit_text`` rows of *ats*, hidden by a redaction (and its ``redact`` row) of *redaction_at*."""
+    ids: dict = {"revisions": [uuid7_at(at) for at in ats], "redact": uuid7_at(redaction_at)}
+    ids["redaction"] = uuid7_at(redaction_at)
+    rows = [(rid, "edit_text", '{"numbers": [1]}') for rid in ids["revisions"]]
+    rows.append((ids["redact"], "redact", f'{{"numbers": [1], "redaction_id": "{ids["redaction"]}"}}'))
+    for rid, action, details in rows:
         await _execute(
             "INSERT INTO conv.passage_revisions (kind, id, conversation_id, passage_number, action, old_text, details)"
             " VALUES ('meeting', :id, :c, :n, :a, '[redacted]', CAST(:d AS jsonb))",
-            id=ids[key],
+            id=rid,
             c=conversation,
             n=number,
             a=action,
-            d='{"numbers": [1]}',
+            d=details,
         )
     await _execute(
         "INSERT INTO conv.passage_redactions (kind, id, conversation_id, passage_number, revision_id)"
@@ -93,15 +110,17 @@ async def _hidden(conversation: int, number: int, at: datetime, redaction_at: da
         n=number,
         r=ids["redact"],
     )
-    await _execute(
-        "INSERT INTO conv.passage_revision_originals"
-        " (kind, revision_id, conversation_id, redaction_id, old_text, details)"
-        " VALUES ('meeting', :r, :c, :red, 'Vault combination 4417', CAST(:d AS jsonb))",
-        r=ids["revision"],
-        c=conversation,
-        red=ids["redaction"],
-        d='{"numbers": [1]}',
-    )
+    for rid in ids["revisions"]:
+        await _execute(
+            "INSERT INTO conv.passage_revision_originals"
+            " (kind, revision_id, conversation_id, redaction_id, old_text, details)"
+            " VALUES ('meeting', :r, :c, :red, 'Vault combination 4417', CAST(:d AS jsonb))",
+            r=rid,
+            c=conversation,
+            red=ids["redaction"],
+            d='{"numbers": [1]}',
+        )
+    ids["revision"] = ids["revisions"][0]
     return ids
 
 
@@ -126,10 +145,14 @@ async def test_a_hidden_revision_of_another_month_moves_into_its_redactions_mont
                 p=_PROJECT,
             )
         )[0][0]
-        crossed = await _hidden(conversation, 1, _MAY, _JUNE)
-        same = await _hidden(conversation, 2, _JUNE, _JUNE)
+        await _passage(conversation, 1, _JUNE)
+        await _passage(conversation, 2, _JUNE)
+        crossed = await _hidden(conversation, 1, [_MAY], _JUNE)
+        same = await _hidden(conversation, 2, [_JUNE], _JUNE)
+        history_only = await _hidden(conversation, 3, [_MAY, _JUNE], _MAY)
         seq = (await _execute("SELECT seq FROM conv.passage_revisions WHERE id = :id", id=crossed["revision"]))[0][0]
-        assert await _blocked() == [month_of(crossed["redaction"])]  # June: May's original points into it
+        # June: May's original points into it; May: the history-only redaction's June original points into it.
+        assert await _blocked() == [month_of(history_only["redaction"]), month_of(crossed["redaction"])]
 
         _alembic("upgrade", head)
 
@@ -150,6 +173,25 @@ async def test_a_hidden_revision_of_another_month_moves_into_its_redactions_mont
             "SELECT 1 FROM conv.passage_revision_originals WHERE revision_id = :id", id=same["revision"]
         ) == [(1,)]
         assert await _blocked() == []
+        # The history-only redaction (passage 3 is gone) moved whole into June, its newest hidden row's month.
+        moved_redaction = await _execute(
+            "SELECT r.id, r.revision_id, x.details->>'redaction_id' FROM conv.passage_redactions r"
+            " JOIN conv.passage_revisions x ON x.kind = r.kind AND x.id = r.revision_id"
+            " WHERE r.conversation_id = :c AND r.passage_number = 3",
+            c=conversation,
+        )
+        assert len(moved_redaction) == 1
+        new_redaction, new_redact, named = moved_redaction[0]
+        assert new_redaction != history_only["redaction"] and month_of(new_redaction) == month_of(uuid7_at(_JUNE))
+        assert month_of(new_redact) == month_of(uuid7_at(_JUNE)) and named == str(new_redaction)
+        originals = await _execute(
+            "SELECT revision_id, old_text FROM conv.passage_revision_originals WHERE redaction_id = :r",
+            r=new_redaction,
+        )
+        assert len(originals) == 2
+        assert {month_of(rid) for rid, _t in originals} == {month_of(uuid7_at(_JUNE))}
+        assert {t for _rid, t in originals} == {"Vault combination 4417"}
+        assert history_only["revisions"][1] in {rid for rid, _t in originals}  # already in June: kept its id
 
         _alembic("downgrade", previous)
         assert await _execute("SELECT 1 FROM conv.passage_revisions WHERE id = :id", id=moved) == [(1,)]

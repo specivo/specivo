@@ -167,7 +167,12 @@ class PassageRevisionOut(BaseModel):
     redacted text (a signed-in global or project administrator).
     """
 
-    id: uuid.UUID = Field(description="A UUID v7; the list is in the order of the changes, not of the ids")
+    id: uuid.UUID = Field(
+        description=(
+            "A UUID v7; the list is in the order of the changes, not of the ids. The id can change when a "
+            "redaction hides the row (it moves into the redaction's month); its place in the list stays."
+        )
+    )
     action: RevisionAction
     passage_number: int | None
     old_text: str | None

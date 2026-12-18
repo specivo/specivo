@@ -109,10 +109,11 @@ Deleting the meeting deletes its conversation, and this text with it
 Keys: a redaction, its ``redact`` revision row, the rows it hides and their
 originals all sit in one month partition, so no row points across months
 (which would keep a month in the default partition and refuse its drop). The
-redaction and its ``redact`` row take the time of the oldest row it hides
-(else of the passage's id); the originals are keyed by the id of the revision
-they belong to; a hidden row of another month (a lineage that spans a month
-boundary, or history written before a reschedule across months) is moved
+redaction and its ``redact`` row take the time of the passage's id (for a
+redaction of the history alone, of the newest row it hides), never an older
+month than the passage's, so retention cannot drop the redaction and keep the
+passage; the originals are keyed by the id of the revision they belong to; a
+hidden row of another month (a lineage that spans a month boundary) is moved
 into the redaction's month first, with a new id and the same ``seq``. Nothing
 points at such a row yet: only a redaction's originals do, and it has none.
 """
@@ -294,10 +295,19 @@ async def _to_hide(session: AsyncSession, conversation: Conversation, number: in
 
 
 def _history_time(passage: Passage | None, rows: list[PassageRevision], base: datetime) -> datetime:
-    """The time of a redaction and its ``redact`` row: the oldest row it hides, else the passage's id, else *base*."""
+    """The time of a redaction and its ``redact`` row: the passage's id, else the newest row it hides, else *base*.
+
+    The rows it hides move into that month too (:func:`_into_month`), so the
+    redaction, its originals and the hidden rows go together. Never an older
+    month than the passage's: dropping that month under retention would take
+    the redaction with it and leave the passage (in a later month) with a
+    history that no longer says it was hidden.
+    """
+    if passage is not None:
+        return timestamp_of(passage.id)
     if rows:
-        return timestamp_of(rows[0].id)
-    return timestamp_of(passage.id) if passage is not None else base
+        return max(timestamp_of(row.id) for row in rows)
+    return base
 
 
 async def _into_month(session: AsyncSession, rows: list[PassageRevision], at: datetime) -> None:
