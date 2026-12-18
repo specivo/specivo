@@ -344,6 +344,38 @@ class TestBlockingPool:
         with pytest.raises(MaxConnectionsError):
             await pool.get_connection()
 
+    async def test_an_os_level_timeout_while_connecting_is_an_outage(self, monkeypatch):
+        import errno
+
+        import redis.asyncio as redis_asyncio
+        from redis.exceptions import ConnectionError as RedisConnError
+        from redis.exceptions import MaxConnectionsError
+
+        from specivo.core.redis import _BlockingPool
+
+        async def connect_timed_out(self, *args, **kwargs):
+            raise RedisConnError("Error connecting") from TimeoutError(errno.ETIMEDOUT, "Operation timed out")
+
+        monkeypatch.setattr(redis_asyncio.BlockingConnectionPool, "get_connection", connect_timed_out)
+        with pytest.raises(RedisConnError) as caught:
+            await _BlockingPool(max_connections=1, timeout=0.05).get_connection()
+        assert not isinstance(caught.value, MaxConnectionsError)
+
+    async def test_the_shared_pool_has_socket_timeouts(self, monkeypatch):
+        from specivo.core import redis as redis_core
+
+        monkeypatch.setattr(redis_core, "_redis", None)
+        client = await redis_core.get_redis()
+        try:
+            pool = client.connection_pool
+            assert isinstance(pool, redis_core._BlockingPool)
+            assert pool.timeout == redis_core.POOL_WAIT_SECONDS <= 1.0
+            assert pool.connection_kwargs["socket_connect_timeout"] == redis_core.SOCKET_CONNECT_TIMEOUT_SECONDS
+            assert pool.connection_kwargs["socket_timeout"] == redis_core.SOCKET_TIMEOUT_SECONDS
+        finally:
+            await pool.disconnect()
+            monkeypatch.setattr(redis_core, "_redis", None)
+
     async def test_an_outage_stays_a_connection_error(self):
         from redis.exceptions import ConnectionError as RedisConnError
         from redis.exceptions import MaxConnectionsError

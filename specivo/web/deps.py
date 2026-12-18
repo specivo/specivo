@@ -650,6 +650,7 @@ async def get_current_user_optional(
     ``TokenRefreshMiddleware`` can set the cookies on the response.
     """
     from specivo.core.exceptions import AppError
+    from specivo.core.redis import SERVICE_BUSY
     from specivo.core.security import authenticate_request, presents_api_key
 
     if presents_api_key(request):
@@ -661,13 +662,11 @@ async def get_current_user_optional(
         # has nothing to do. The web layer needs the resolved user so it can
         # send it to the change-password page instead; see ``require_user``.
         user_obj = await authenticate_request(request, db, enforce_password_change=False)
-    except AppError:
-        # get_current_user now performs silent refresh internally for the
-        # cookie-based paths ("auth_token_expired" + missing access_token).
-        # Any other AppError (invalid/revoked token, locked/deactivated
-        # account) falls through to rendering the page as anonymous.
-        # Any other error (the database, a bug) propagates: the page fails
-        # rather than hiding it behind an anonymous view.
+    except AppError as exc:
+        if exc.code == SERVICE_BUSY:
+            raise  # a busy server (503) is not an anonymous visitor
+        # A refusal (invalid/revoked token, locked account; silent refresh already
+        # tried) renders the page as anonymous. Any other error propagates.
         return None
 
     # Per-user locale override: the LocaleMiddleware runs before auth, so the

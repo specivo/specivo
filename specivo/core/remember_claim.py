@@ -5,6 +5,7 @@ from __future__ import annotations
 import jwt
 
 from specivo.core.config import get_settings
+from specivo.core.constants import JWT_ALGORITHM
 
 
 def remember_claim(access_token: str | None) -> bool:
@@ -14,8 +15,6 @@ def remember_claim(access_token: str | None) -> bool:
     not checked. A missing, foreign or unreadable token, or one that predates
     the claim, reads as ``True`` (a persistent session, the old behaviour).
     """
-    from specivo.core.security import JWT_ALGORITHM
-
     if not access_token:
         return True
     try:

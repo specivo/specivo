@@ -2,11 +2,11 @@
 
 **Date:** 2026-04-04
 **Revised:** 2026-09-08 — corrected the xdist distribution mode (`loadfile`, not `worksteal`),
-recorded the `slow` and `redmine` markers, and noted that tests import factories through the
+recorded the `slow` marker and the marker of the direct import's database fixture, and noted that tests import factories through the
 `tests/factories/` shims. The operational detail now lives in the "Testing Conventions" wiki page
 in the SPECIVO project; this ADR keeps the decisions and their rationale.
-**Revised:** 2026-10-28 — removed the `redmine` marker with the direct Redmine import (the Redmine
-fixture now lives with the Redmine migration tool), and recorded the `sso_idp` marker.
+**Revised:** 2026-10-28 — removed the direct-import fixture marker with the direct import itself (the
+fixture now lives with the standalone migration tool), and recorded the `sso_idp` marker.
 **Status:** Accepted
 **Deciders:** Maintainers
 

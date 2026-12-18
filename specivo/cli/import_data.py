@@ -359,7 +359,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         bootstrap()
     except Exception as exc:  # noqa: BLE001 - a misconfigured plugin is reported, not traced
-        logger.error("Could not load plugins: %s: %s", type(exc).__name__, exc)
+        logger.error("Could not load plugins: %s", describe_error(exc))
         sys.exit(1)
 
     args, adapter_cls = parse_args(argv, get_source_registry())

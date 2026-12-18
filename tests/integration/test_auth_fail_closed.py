@@ -21,6 +21,7 @@ import pytest
 from httpx import AsyncClient, Response
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 
 from specivo.core.config import get_settings
 from specivo.models.user import User
@@ -242,6 +243,66 @@ class TestRateLimiter:
 # ---------------------------------------------------------------------------
 
 _PROBE = "/api/v1/auth/sessions/"
+
+
+class TestServiceBusy:
+    """A full Redis pool (``service_busy``, 503) is neither a bad token nor an anonymous visitor."""
+
+    @pytest.fixture
+    def busy(self, monkeypatch):
+        from specivo.core import security
+        from specivo.core.redis import pool_exhausted
+
+        async def full_pool(*_args, **_kwargs):
+            raise pool_exhausted()
+
+        audit = AsyncMock()
+        monkeypatch.setattr(security, "is_access_token_revoked", full_pool)
+        monkeypatch.setattr(security, "_log_auth_failure", audit)
+        return audit
+
+    async def _token(self, client: AsyncClient, db: AsyncSession, login: str) -> str:
+        await _user(db, login=login)
+        resp = await client.post("/api/v1/auth/login/", json={"login": login, "password": TEST_PASSWORD})
+        assert resp.status_code == 200, resp.text
+        return resp.json()["access_token"]
+
+    async def test_the_api_answers_503_and_audits_no_bad_token(
+        self, client: AsyncClient, db_session: AsyncSession, busy
+    ):
+        token = await self._token(client, db_session, "fc_busy_api")
+        resp = await client.get(_PROBE, headers={"Authorization": f"Bearer {token}"})
+        assert resp.status_code == 503
+        assert resp.headers["Retry-After"] == "1"
+        busy.assert_not_awaited()
+
+    async def test_a_web_page_is_not_rendered_as_anonymous(self, client: AsyncClient, db_session: AsyncSession, busy):
+        token = await self._token(client, db_session, "fc_busy_web")
+        resp = await client.get("/my/password/", cookies={"access_token": token})
+        assert resp.status_code == 503
+        busy.assert_not_awaited()
+
+    async def test_get_current_user_optional_reraises(self, db_session: AsyncSession, monkeypatch):
+        from specivo.core import security
+        from specivo.core.exceptions import AppError
+        from specivo.core.redis import pool_exhausted
+        from specivo.web import deps
+
+        monkeypatch.setattr(security, "authenticate_request", AsyncMock(side_effect=pool_exhausted()))
+        request = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
+        with pytest.raises(AppError) as caught:
+            await deps.get_current_user_optional(request, db_session)
+        assert caught.value.code == "service_busy"
+
+    async def test_get_current_user_optional_reads_a_refusal_as_anonymous(self, db_session: AsyncSession, monkeypatch):
+        from specivo.core import security
+        from specivo.core.exceptions import AppError
+        from specivo.web import deps
+
+        refused = AppError(code="auth_token_invalid", message="Invalid access token", status_code=401)
+        monkeypatch.setattr(security, "authenticate_request", AsyncMock(side_effect=refused))
+        request = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
+        assert await deps.get_current_user_optional(request, db_session) is None
 
 
 class TestAccessToken:

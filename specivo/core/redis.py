@@ -20,9 +20,14 @@ REDIS_ERRORS: tuple[type[Exception], ...] = (RedisError, OSError, TimeoutError)
 CACHE_READ_ERRORS: tuple[type[Exception], ...] = (*REDIS_ERRORS, ValueError, TypeError, KeyError)
 
 #: The shared pool: at most this many connections per process, and a caller
-#: waits this many seconds for a free one before :class:`MaxConnectionsError`.
+#: waits this many seconds for a free one before :class:`MaxConnectionsError`
+#: (short: a waiting request may already hold a database connection).
 POOL_MAX_CONNECTIONS = 50
-POOL_WAIT_SECONDS = 2.0
+POOL_WAIT_SECONDS = 1.0
+#: A host that stops answering is an outage, not a full pool: connecting and
+#: each command give up after these many seconds and free their connection.
+SOCKET_CONNECT_TIMEOUT_SECONDS = 2.0
+SOCKET_TIMEOUT_SECONDS = 5.0
 
 
 class _BlockingPool(redis.BlockingConnectionPool):
@@ -39,15 +44,31 @@ class _BlockingPool(redis.BlockingConnectionPool):
         try:
             return await super().get_connection(*args, **kwargs)
         except RedisConnectionError as exc:
-            if isinstance(exc.__cause__, TimeoutError):
+            if _is_pool_wait_timeout(exc):
                 raise MaxConnectionsError("No Redis connection free in time") from exc
             raise
+
+
+def _is_pool_wait_timeout(exc: RedisConnectionError) -> bool:
+    """The pool's own wait for a free connection timed out (not a connect or socket timeout).
+
+    redis-py raises a plain ``ConnectionError`` from the ``asyncio`` timeout of
+    that wait. An OS-level ``ETIMEDOUT`` while connecting is a ``TimeoutError``
+    too, but carries an ``errno``: that is an outage.
+    """
+    cause = exc.__cause__
+    return type(exc) is RedisConnectionError and isinstance(cause, TimeoutError) and cause.errno is None
+
+
+#: The ``AppError`` code of :func:`pool_exhausted`. Auth code re-raises it: a busy
+#: server is neither an anonymous visitor nor a bad token.
+SERVICE_BUSY = "service_busy"
 
 
 def pool_exhausted() -> AppError:
     """The error a request gets when every Redis connection is busy: 503, try again shortly."""
     return AppError(
-        code="service_busy",
+        code=SERVICE_BUSY,
         message="The service is busy. Try again in a moment.",
         status_code=503,
         headers={"Retry-After": "1"},
@@ -82,6 +103,8 @@ async def get_redis() -> Redis:
             decode_responses=True,
             max_connections=POOL_MAX_CONNECTIONS,
             timeout=POOL_WAIT_SECONDS,
+            socket_connect_timeout=SOCKET_CONNECT_TIMEOUT_SECONDS,
+            socket_timeout=SOCKET_TIMEOUT_SECONDS,
         )
         _redis = Redis.from_pool(pool)
         _redis_loop = loop

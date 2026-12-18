@@ -6,8 +6,8 @@ debug), the `Permission` enum, and project membership becoming principal-shaped;
 xdist distribution mode in §16.
 **Revised:** 2026-10-26 — recorded role visibility settings and the time tracking permissions,
 the password hasher and import source plugin hooks, and that the plugin contract lists them.
-**Revised:** 2026-10-28 — removed the import source plugin hook and the `redmine` test marker with
-the direct Redmine import (imports now go through bundles, see `docs/import-bundle/v1.md`); recorded the `sso_idp`
+**Revised:** 2026-10-28 — removed the import source plugin hook and the direct-import test marker with
+the direct import (imports now go through bundles, see `docs/import-bundle/v1.md`); recorded the `sso_idp`
 marker.
 **Revised:** 2026-10-29 — recorded how an API key's project limit is enforced (§7).
 **Revised:** 2026-10-31 — recorded the SSO session check at the IdP and its session columns (§7).

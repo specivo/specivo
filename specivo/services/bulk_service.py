@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
+from specivo.core.error_text import describe_error
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
@@ -19,6 +24,37 @@ from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import check_permission
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _issue_savepoint(session: AsyncSession, issue: Issue) -> AsyncIterator[None]:
+    """Write one issue of a batch in a savepoint; a concurrent edit or a broken constraint becomes a refusal.
+
+    The savepoint undoes what the write flushed, and expiring the issue drops
+    what it had not, so a refused issue keeps nothing and the next issue's
+    flush cannot write it without a journal entry. A refusal is an
+    :class:`AppError` the batch records; any other error propagates.
+    """
+    try:
+        async with session.begin_nested():
+            yield
+    except StaleDataError:
+        session.expire(issue)
+        raise AppError(
+            code="conflict_lock_version",
+            message="The issue was changed meanwhile; reload it and try again.",
+            status_code=409,
+        ) from None
+    except IntegrityError as exc:
+        session.expire(issue)
+        # The class and SQLSTATE only: the error's text quotes the row's values.
+        raise AppError(
+            code="integrity_error", message=f"The issue could not be saved ({describe_error(exc)}).", status_code=409
+        ) from None
+    except Exception:
+        session.expire(issue)
+        raise
+
 
 # Fields from the updates dict that map directly to IssueUpdate fields.
 _UPDATABLE_FIELDS = frozenset(
@@ -116,16 +152,9 @@ class BulkService:
 
                 # Apply update via IssueService (handles workflow, journals, etc.).
                 # It sets fields one by one and may refuse one late (a version
-                # or category of another project): the savepoint undoes what it
-                # flushed, and expiring the issue drops what it had not, so a
-                # refused issue keeps nothing and the next issue's flush cannot
-                # write it without a journal entry.
-                try:
-                    async with session.begin_nested():
-                        issue = await self._issue_service.update(session, issue, data, user)
-                except Exception:
-                    session.expire(issue)
-                    raise
+                # or category of another project): see _issue_savepoint.
+                async with _issue_savepoint(session, issue):
+                    issue = await self._issue_service.update(session, issue, data, user)
 
                 succeeded.append(
                     BulkResultItem(
@@ -197,7 +226,8 @@ class BulkService:
                     )
                     continue
 
-                await self._issue_service.delete(session, issue, actor=user)
+                async with _issue_savepoint(session, issue):
+                    await self._issue_service.delete(session, issue, actor=user)
 
                 succeeded.append(
                     BulkResultItem(

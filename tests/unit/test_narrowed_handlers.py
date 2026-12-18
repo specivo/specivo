@@ -168,11 +168,14 @@ class TestRecurringTimezone:
 
 class TestInstanceOrigin:
     def test_unconfigured_settings_mean_no_origin(self) -> None:
+        from pydantic_settings import SettingsError
+
         from specivo.services.entity_link_digest import instance_origin
 
         invalid = PydanticValidationError.from_exception_data("Settings", [])
-        with patch("specivo.core.config.get_settings", _raise(invalid)):
-            assert instance_origin() is None
+        for error in (invalid, SettingsError("error parsing value for field APP_URL")):
+            with patch("specivo.core.config.get_settings", _raise(error)):
+                assert instance_origin() is None
 
     def test_unexpected_error_propagates(self) -> None:
         from specivo.services.entity_link_digest import instance_origin

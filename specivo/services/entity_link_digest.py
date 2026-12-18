@@ -21,7 +21,6 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import and_, delete, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -68,7 +67,7 @@ def instance_origin() -> str | None:
 
     try:
         return get_settings().app_url
-    except PydanticValidationError:  # outside a configured environment no URL is this instance's
+    except ValueError:  # unconfigured (ValidationError, SettingsError): no URL is this instance's
         return None
 
 

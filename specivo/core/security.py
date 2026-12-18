@@ -60,6 +60,8 @@ from specivo.core.error_text import describe_error
 from specivo.core.exceptions import AnonymousAccessDeniedError, AppError
 from specivo.core.middleware import ANONYMOUS_READER_STATE_KEY
 from specivo.core.rate_limit import enforce_rate_limit
+from specivo.core.redis import SERVICE_BUSY
+from specivo.core.silent_refresh import try_silent_refresh
 from specivo.core.statement_timeout import anonymous_timeout_ms, set_local_sql
 from specivo.core.utils import utcnow
 from specivo.models.user import User
@@ -394,56 +396,6 @@ async def _authenticate_jwt(token: str, db: AsyncSession) -> User:
 # ---------------------------------------------------------------------------
 
 
-async def try_silent_refresh(request: Request, db: AsyncSession) -> User | None:
-    """Attempt a silent JWT refresh using the ``refresh_token`` cookie.
-
-    Returns the refreshed ``User`` and stores the new tokens on
-    ``request.state.refreshed_tokens`` so ``TokenRefreshMiddleware`` can
-    attach ``Set-Cookie`` headers to the outgoing response.
-
-    Returns ``None`` when:
-    - no ``refresh_token`` cookie is present
-    - the refresh token is expired/invalid/revoked, or the session cannot be
-      renewed (``AuthService.refresh`` refuses with an ``AppError``)
-
-    Any other error (the database, a bug) propagates: the request fails, never reads as signed out.
-
-    This helper is only meaningful for cookie-based sessions.  Callers on
-    the ``Authorization: Bearer`` path (JWT or API key) should not invoke
-    it — those clients manage their own tokens.
-    """
-    refresh_token_raw = request.cookies.get("refresh_token")
-    if not refresh_token_raw:
-        return None
-
-    from specivo.core.remember_claim import remember_claim
-    from specivo.services.auth_service import AuthService
-
-    # Carry forward the "remember me" preference from the (expired) access token.
-    remember = remember_claim(request.cookies.get("access_token"))
-
-    try:
-        access_token, new_refresh_token, refreshed_user = await AuthService().refresh(
-            session=db,
-            refresh_token_raw=refresh_token_raw,
-            remember=remember,
-        )
-    except AppError as exc:
-        # Undo the claim of the old row: a refusal for a passing reason (Redis
-        # down) must not end the session when the request commits. Revocations
-        # that must stand were committed by the refresh itself.
-        await db.rollback()
-        logger.debug("Silent token refresh refused: %s", exc.code)
-        return None
-
-    request.state.refreshed_tokens = {
-        "access_token": access_token,
-        "refresh_token": new_refresh_token,
-        "remember": remember,
-    }
-    return refreshed_user
-
-
 # ---------------------------------------------------------------------------
 # Main dependency
 # ---------------------------------------------------------------------------
@@ -522,6 +474,26 @@ async def get_account_user(current_user: User = Depends(get_current_user)) -> Us
 
     require_unlimited_key()
     return current_user
+
+
+async def _refused_jwt(request: Request, db: AsyncSession, exc: AppError, *, from_cookie: bool, enforce: bool) -> User:
+    """A refused access JWT: the user of a silent refresh, else the refusal, audited unless routine.
+
+    Silent refresh is for cookie-based sessions whose JWT expired, never for
+    the ``Authorization: Bearer`` path: those callers manage their own tokens.
+    """
+    if from_cookie and exc.code == "auth_token_expired":
+        from specivo.services import acting_principal
+
+        refreshed = await try_silent_refresh(request, db)
+        if refreshed is not None:
+            if enforce:
+                _enforce_password_change(refreshed, request)
+            return acting_principal.sign_in(refreshed)
+        raise exc  # not audited: a browser session that ran out is routine
+    if exc.code != SERVICE_BUSY:  # a busy server is not a bad token
+        await _log_auth_failure(db, "invalid_jwt", request)
+    raise exc
 
 
 async def authenticate_request(
@@ -632,19 +604,7 @@ async def authenticate_request(
     try:
         user = await _authenticate_jwt(token, db)
     except AppError as exc:
-        # Silent refresh for cookie-based sessions when the JWT is
-        # present but expired.  Never invoked on the Authorization:
-        # Bearer path — those callers manage their own tokens.
-        if from_cookie and exc.code == "auth_token_expired":
-            refreshed = await try_silent_refresh(request, db)
-            if refreshed is not None:
-                if enforce_password_change:
-                    _enforce_password_change(refreshed, request)
-                return acting_principal.sign_in(refreshed)
-            # Not audited: a browser session that ran out is routine.
-            raise
-        await _log_auth_failure(db, "invalid_jwt", request)
-        raise
+        return await _refused_jwt(request, db, exc, from_cookie=from_cookie, enforce=enforce_password_change)
 
     if not from_cookie:
         # A bearer token (not a browser session): audited like an API key.
