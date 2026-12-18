@@ -7,7 +7,9 @@ form that ruff still reads as a suppression::
 
     except Exception as exc:  # noqa: BLE001 - the audit trail must never break the action it records
 
-A suppression without a reason fails this test. Files not yet audited are
+A suppression without a reason fails this test, and so does a file-level
+ruff suppression that would hide these codes (a blanket ``# noqa`` without
+codes is refused by ruff itself, ``PGH004``). Files not yet audited are
 listed in ``PENDING`` with the number of bare suppressions they still hold:
 the count may only go down, and a file leaves the list once it reaches zero.
 """
@@ -28,6 +30,10 @@ pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[2]
 WATCHED = frozenset({"BLE001", "S110"})
 NOQA = re.compile(r"#\s*noqa:\s*(?P<codes>[A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*)(?P<rest>.*)$")
+#: A file-level suppression, ruff's or flake8's, of every code or of the codes it lists.
+FILE_NOQA = re.compile(
+    r"#\s*(?:ruff|flake8)\s*:\s*noqa(?:\s*:\s*(?P<codes>[A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*))?", re.I
+)
 #: `` - `` and a reason of at least a few words' length.
 REASON = re.compile(r"^\s+-\s+\S.{4,}")
 
@@ -40,15 +46,12 @@ PENDING: dict[str, int] = {
     "specivo/cli/eval_suggestions.py": 1,
     "specivo/cli/extract_concepts.py": 1,
     "specivo/cli/import_data.py": 2,
-    "specivo/cli/rebuild_links.py": 1,
-    "specivo/cli/reindex_fts.py": 1,
     "specivo/cli/similar_links.py": 2,
     "specivo/core/exceptions.py": 1,
     "specivo/core/i18n.py": 5,
     "specivo/core/logging.py": 1,
     "specivo/core/money.py": 3,
     "specivo/core/partitioning.py": 3,
-    "specivo/importers/load/search_index.py": 1,
     "specivo/main.py": 3,
     "specivo/mcp/client_context.py": 1,
     "specivo/mcp/docs.py": 1,
@@ -56,7 +59,6 @@ PENDING: dict[str, int] = {
     "specivo/mcp/session_store.py": 1,
     "specivo/mcp/tools/recurring.py": 1,
     "specivo/realtime/broker.py": 1,
-    "specivo/realtime/hub.py": 1,
     "specivo/realtime/publisher.py": 1,
     "specivo/services/attachment_service.py": 3,
     "specivo/services/bulk_service.py": 3,
@@ -71,7 +73,6 @@ PENDING: dict[str, int] = {
     "specivo/services/notification_render.py": 1,
     "specivo/services/profile_service.py": 1,
     "specivo/services/query_embedding_cache.py": 2,
-    "specivo/services/query_embedding_server.py": 3,
     "specivo/services/recurrence/macros.py": 1,
     "specivo/services/recurring_generation.py": 1,
     "specivo/services/repository_hooks.py": 1,
@@ -84,7 +85,6 @@ PENDING: dict[str, int] = {
     "specivo/tasks/ai_usage.py": 3,
     "specivo/tasks/cleanup.py": 9,
     "specivo/tasks/conversations.py": 3,
-    "specivo/tasks/embeddings.py": 3,
     "specivo/tasks/entity_links.py": 1,
     "specivo/tasks/glossary.py": 1,
     "specivo/tasks/media.py": 4,
@@ -92,7 +92,6 @@ PENDING: dict[str, int] = {
     "specivo/tasks/recurring.py": 1,
     "specivo/tasks/vector_storage.py": 1,
     "specivo/tasks/webhooks.py": 1,
-    "specivo/web/deps.py": 1,
     "specivo/web/meeting_series_view.py": 1,
     "specivo/web/pages/ai_usage/charts.py": 2,
     "specivo/web/pages/search.py": 1,
@@ -114,13 +113,34 @@ def bare_suppressions(source: str) -> list[int]:
     return lines
 
 
-def _scan() -> dict[str, list[int]]:
-    found: dict[str, list[int]] = {}
+def file_level_suppressions(source: str) -> list[int]:
+    """Line numbers of ``# ruff: noqa`` comments in *source* that cover BLE001 or S110."""
+    lines = []
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type != tokenize.COMMENT:
+            continue
+        match = FILE_NOQA.search(token.string)
+        if match is None:
+            continue
+        codes = set(re.split(r"[\s,]+", (match["codes"] or "").strip())) - {""}
+        if not codes or codes & WATCHED:
+            lines.append(token.start[0])
+    return lines
+
+
+def _sources() -> list[tuple[str, str]]:
+    sources = []
     for path in sorted((ROOT / "specivo").rglob("*.py")):
         rel = path.relative_to(ROOT).as_posix()
-        if rel.startswith("specivo/testing/"):
-            continue
-        bare = bare_suppressions(path.read_text(encoding="utf-8"))
+        if not rel.startswith("specivo/testing/"):
+            sources.append((rel, path.read_text(encoding="utf-8")))
+    return sources
+
+
+def _scan() -> dict[str, list[int]]:
+    found: dict[str, list[int]] = {}
+    for rel, source in _sources():
+        bare = bare_suppressions(source)
         if bare:
             found[rel] = bare
     return found
@@ -144,6 +164,26 @@ def _scan() -> dict[str, list[int]]:
 def test_the_check_reads_the_suppression_form(comment, bare):
     source = f"try:\n    pass\nexcept Exception:  {comment}\n    pass\n"
     assert bool(bare_suppressions(source)) is bare
+
+
+@pytest.mark.parametrize(
+    ("comment", "hides"),
+    [
+        ("# ruff: noqa", True),
+        ("# ruff: noqa: BLE001", True),
+        ("# ruff: noqa: E501, S110", True),
+        ("# flake8: noqa", True),
+        ("# ruff: noqa: E501", False),
+        ("# noqa: BLE001 - a reason", False),
+    ],
+)
+def test_the_check_reads_file_level_suppressions(comment, hides):
+    assert bool(file_level_suppressions(f"{comment}\nx = 1\n")) is hides
+
+
+def test_no_file_level_broad_except_suppressions():
+    found = {rel: lines for rel, source in _sources() if (lines := file_level_suppressions(source))}
+    assert not found, f"A file-level `# ruff: noqa` must not hide BLE001/S110 (file: lines): {found}"
 
 
 def test_no_bare_broad_except_suppressions():

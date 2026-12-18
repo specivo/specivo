@@ -21,7 +21,6 @@ import pytest
 from httpx import AsyncClient, Response
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.requests import Request
 
 from specivo.core.config import get_settings
 from specivo.models.user import User
@@ -51,7 +50,11 @@ async def _refused(call: Awaitable[Response]) -> None:
 
 
 def _audit_failures(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
-    return [r for r in caplog.records if r.name == AUDIT_LOGGER and "security_audit.write_failed" in r.getMessage()]
+    return [
+        r
+        for r in caplog.records
+        if r.name == AUDIT_LOGGER and r.levelno >= logging.WARNING and "security_audit.write_failed" in r.getMessage()
+    ]
 
 
 def _assert_absent(caplog: pytest.LogCaptureFixture, *secrets: str) -> None:
@@ -147,6 +150,68 @@ class TestLogin:
 # ---------------------------------------------------------------------------
 
 
+class TestAuditWriteFailsInTheDatabase:
+    """The audit insert fails in PostgreSQL itself, not in a mock: the savepoint keeps the request's transaction."""
+
+    @pytest.fixture
+    def failing_insert(self, monkeypatch):
+        from sqlalchemy import text
+
+        from specivo.services.security_audit_service import SecurityAuditService
+
+        async def divide_by_zero(session: AsyncSession, *, savepoint: bool = False, **_fields):
+            await session.execute(text("SELECT 1/0"))
+
+        monkeypatch.setattr(SecurityAuditService, "_persist", staticmethod(divide_by_zero))
+
+    async def test_sign_in_succeeds_and_its_refresh_row_is_committed(
+        self, client: AsyncClient, db_session: AsyncSession, failing_insert, caplog
+    ):
+        from sqlalchemy import select
+
+        from specivo.models.auth import RefreshToken
+
+        user = await _user(db_session, login="fc_db_audit_login")
+        with caplog.at_level(logging.WARNING, logger=AUDIT_LOGGER):
+            resp = await client.post(
+                "/api/v1/auth/login/", json={"login": "fc_db_audit_login", "password": TEST_PASSWORD}
+            )
+        assert resp.status_code == 200, resp.text
+        assert len(_audit_failures(caplog)) == 1
+        rows = (await db_session.scalars(select(RefreshToken).where(RefreshToken.user_id == user.id))).all()
+        assert len(rows) == 1
+        renewed = await client.post("/api/v1/auth/refresh/", json={"refresh_token": resp.json()["refresh_token"]})
+        assert renewed.status_code == 200, renewed.text
+
+    async def test_a_password_change_is_saved(self, client: AsyncClient, db_session: AsyncSession, monkeypatch, caplog):
+        from sqlalchemy import text
+
+        from specivo.services.security_audit_service import SecurityAuditService
+
+        await _user(db_session, login="fc_db_audit_pwd")
+        signed_in = await client.post(
+            "/api/v1/auth/login/", json={"login": "fc_db_audit_pwd", "password": TEST_PASSWORD}
+        )
+        assert signed_in.status_code == 200, signed_in.text
+
+        async def divide_by_zero(session: AsyncSession, *, savepoint: bool = False, **_fields):
+            await session.execute(text("SELECT 1/0"))
+
+        monkeypatch.setattr(SecurityAuditService, "_persist", staticmethod(divide_by_zero))
+        new_password = "An0ther-Long-Passphrase-71"
+        with caplog.at_level(logging.WARNING, logger=AUDIT_LOGGER):
+            resp = await client.post(
+                "/api/v1/auth/change-password/",
+                json={"current_password": TEST_PASSWORD, "new_password": new_password},
+                headers={"Authorization": f"Bearer {signed_in.json()['access_token']}"},
+            )
+        assert resp.status_code == 200, resp.text
+        assert _audit_failures(caplog)
+        monkeypatch.undo()
+        again = await client.post("/api/v1/auth/login/", json={"login": "fc_db_audit_pwd", "password": new_password})
+        assert again.status_code == 200, again.text
+
+
 class TestRateLimiter:
     async def test_an_unexpected_limiter_error_does_not_let_the_login_through(
         self, client: AsyncClient, db_session: AsyncSession, monkeypatch
@@ -201,6 +266,27 @@ class TestAccessToken:
     async def test_a_refused_refresh_reads_as_not_signed_in(self, client: AsyncClient):
         resp = await client.get(_PROBE, cookies={"refresh_token": "not-a-real-refresh-token"})
         assert resp.status_code == 401
+
+    async def test_redis_down_during_a_silent_refresh_keeps_the_session(
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
+    ):
+        """Refused because Redis is down (fail closed), but the refresh row is not claimed for good."""
+        import specivo.core.redis as redis_module
+
+        await _user(db_session, login="fc_silent_redis")
+        signed_in = await client.post(
+            "/api/v1/auth/login/", json={"login": "fc_silent_redis", "password": TEST_PASSWORD}
+        )
+        refresh = signed_in.json()["refresh_token"]
+
+        monkeypatch.setattr(get_settings(), "rate_limit_enabled", False)
+        monkeypatch.setattr(redis_module, "get_redis", AsyncMock(side_effect=RedisConnectionError("down")))
+        resp = await client.get(_PROBE, cookies={"refresh_token": refresh})
+        assert resp.status_code == 401
+        monkeypatch.undo()
+
+        renewed = await client.post("/api/v1/auth/refresh/", json={"refresh_token": refresh})
+        assert renewed.status_code == 200, renewed.text
 
     async def test_an_unexpected_refresh_error_is_not_read_as_signed_out(self, client: AsyncClient, monkeypatch):
         from specivo.services.auth_service import AuthService
@@ -257,38 +343,6 @@ class TestApiKey:
 
         resp = await client.get(_PROBE, headers={"Authorization": "Bearer spv_" + "x" * 40})
         assert resp.status_code == 401
-
-
-# ---------------------------------------------------------------------------
-# Kill switch
-# ---------------------------------------------------------------------------
-
-
-class TestKillSwitch:
-    """The actor check of the kill endpoints (``_resolve_kill_actor``), called as FastAPI calls it."""
-
-    @staticmethod
-    def _request() -> Request:
-        return Request({"type": "http", "method": "POST", "path": "/", "headers": [(b"authorization", b"Bearer x")]})
-
-    async def test_a_refused_credential_answers_unauthorized(self, db_session: AsyncSession, monkeypatch):
-        from specivo.api.v1.admin import kill_switch
-        from specivo.core.exceptions import AppError
-
-        refused = AppError(code="auth_token_invalid", message="Invalid access token", status_code=401)
-        monkeypatch.setattr(kill_switch, "get_current_user", AsyncMock(side_effect=refused))
-
-        with pytest.raises(AppError) as caught:
-            await kill_switch._resolve_kill_actor(self._request(), db_session)
-        assert (caught.value.code, caught.value.status_code) == ("unauthorized", 401)
-
-    async def test_an_unexpected_auth_error_propagates_and_names_no_actor(self, db_session: AsyncSession, monkeypatch):
-        from specivo.api.v1.admin import kill_switch
-
-        monkeypatch.setattr(kill_switch, "get_current_user", AsyncMock(side_effect=RuntimeError("bug")))
-
-        with pytest.raises(RuntimeError):
-            await kill_switch._resolve_kill_actor(self._request(), db_session)
 
 
 # ---------------------------------------------------------------------------

@@ -54,7 +54,7 @@ Local password sign-in never depends on the IdP.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Literal
@@ -348,10 +348,9 @@ async def recheck_guard(refresh_row_id: int, *, settings: Settings | None = None
     try:
         yield True
     except BaseException:
-        try:  # noqa: SIM105
+        # Error path: a failed delete must not mask the original error; the key expires.
+        with suppress(Exception):
             await redis.delete(key)
-        except Exception:  # noqa: BLE001, S110 - error path, must not mask the original error; the key expires
-            pass
         raise
 
 

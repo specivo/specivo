@@ -16,24 +16,39 @@ person typed into a login form.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
-from contextlib import contextmanager
+import traceback
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
 from specivo.core.error_text import describe_error
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
 
-@contextmanager
-def best_effort_audit(action: str, **context: int | str | None) -> Iterator[None]:
-    """Run the audit write in the block; on failure log one WARNING and go on.
+@asynccontextmanager
+async def best_effort_audit(session: AsyncSession, action: str, **context: int | str | None) -> AsyncIterator[None]:
+    """Run the audit write in the block, in a savepoint; on failure log one WARNING and go on.
+
+    The request's own pending writes (a refresh row, a counter reset, a hash
+    upgrade) are flushed first, outside the handler: their failure is the
+    request's, not the audit's, and propagates. The block then runs in a
+    savepoint, so a failed audit insert is rolled back alone and leaves the
+    request's transaction usable. Keep any ``commit`` out of the block.
 
     *context* holds ids and fixed names that help find the failure (``user_id``,
     ``provider``). Never pass a password, token, key, session id or typed text.
-    Works around ``await`` calls too: the block's exception reaches the handler.
     """
+    await session.flush()
     try:
-        yield
+        async with session.begin_nested():
+            yield
     except Exception as exc:  # noqa: BLE001 - an audit write never breaks the action it records; logged below
         details = " ".join(f"{key}={value}" for key, value in context.items())
         logger.warning("security_audit.write_failed action=%s %s error=%s", action, details, describe_error(exc))
+        # Where it failed, for debugging: the frames only, never the message (it can quote typed text).
+        frames = "".join(traceback.format_tb(exc.__traceback__))
+        logger.debug("security_audit.write_failed action=%s %s at:\n%s", action, type(exc).__name__, frames)

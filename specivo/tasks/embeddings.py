@@ -104,7 +104,7 @@ async def _refresh_document_vectors(session, model_id: int, sources: list[tuple[
     try:
         changed = await refresh_vectors(session, model_id, items=items)
         await session.commit()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - vectors are refreshed again later; the indexing itself stands
         await session.rollback()
         logger.warning("Could not update the document vectors of %d item(s): %s", len(items), describe_error(exc))
         return
@@ -117,7 +117,7 @@ def _consumes_embedding_queue(consumer: object) -> bool:
     try:
         queues = consumer.task_consumer.queues  # type: ignore[attr-defined]
         return any(queue.name == EMBEDDING_QUEUE for queue in queues)
-    except Exception:  # only decides whether to log a status line  # noqa: BLE001
+    except AttributeError, TypeError:  # not a consumer we know: only decides whether to log a status line
         return True
 
 
@@ -128,7 +128,7 @@ def _log_embedding_model_status(sender: object = None, **_kwargs) -> None:
         return
     try:
         run_async(_log_model_status_async())
-    except Exception as exc:  # a status line must not stop the worker  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - a status line must not stop the worker
         from specivo.core.error_text import describe_error
 
         logger.info("Could not check the embedding model at worker start: %s", describe_error(exc))

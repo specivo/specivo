@@ -43,7 +43,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Iterable
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 import jwt
@@ -91,7 +91,7 @@ async def blocklist_token(jti: str, ttl_seconds: int) -> None:
         redis = await get_redis()
         await redis.setex(f"{_BLOCKLIST_PREFIX}{jti}", ttl_seconds, "1")
     except REDIS_ERRORS as exc:
-        logger.warning("Redis blocklist write failed: %s", describe_error(exc))
+        logger.error("Redis blocklist write failed: %s", describe_error(exc))
 
 
 async def blocklist_access_token(token: str) -> None:
@@ -157,7 +157,7 @@ async def mark_sessions_revoked(session_ids: Iterable[uuid.UUID | str]) -> None:
                 pipe.setex(key, ttl, "1")
             await pipe.execute()
     except REDIS_ERRORS as exc:
-        logger.warning("Redis revoked-session write failed (%d sessions): %s", len(keys), describe_error(exc))
+        logger.error("Redis revoked-session write failed (%d sessions): %s", len(keys), describe_error(exc))
 
     # Close the WebSockets of these sessions on every API process now.
     from specivo.realtime.control import sessions_revoked
@@ -169,7 +169,8 @@ async def is_access_token_revoked(jti: str | None, sid: str | None) -> bool:
     """Return True if the token's ``jti`` is blocklisted or its session revoked.
 
     Both keys are checked with a single ``EXISTS``. Fails closed: an
-    unreachable Redis denies the token, like :func:`is_token_blocked`; any other error propagates.
+    unreachable Redis denies the token, like :func:`is_token_blocked`; a full
+    connection pool refuses the request with 503 instead; any other error propagates.
     """
     keys = []
     if jti:
@@ -178,11 +179,15 @@ async def is_access_token_revoked(jti: str | None, sid: str | None) -> bool:
         keys.append(f"{REVOKED_SESSION_PREFIX}{sid}")
     if not keys:
         return False
-    from specivo.core.redis import REDIS_ERRORS, get_redis
+    from redis.exceptions import MaxConnectionsError
+
+    from specivo.core.redis import REDIS_ERRORS, get_redis, pool_exhausted
 
     try:
         redis = await get_redis()
         return bool(await redis.exists(*keys) > 0)
+    except MaxConnectionsError:
+        raise pool_exhausted() from None  # busy, not revoked: a 503 keeps the user signed in
     except REDIS_ERRORS as exc:
         logger.warning("Redis blocklist unavailable — denying JWT auth (fail-closed): %s", describe_error(exc))
         return True
@@ -411,21 +416,11 @@ async def try_silent_refresh(request: Request, db: AsyncSession) -> User | None:
     if not refresh_token_raw:
         return None
 
+    from specivo.core.remember_claim import remember_claim
     from specivo.services.auth_service import AuthService
 
-    # Carry forward the "remember me" preference from the (expired)
-    # access token if we can still decode it without verifying exp.
-    remember = True
-    old_access = request.cookies.get("access_token")
-    if old_access:
-        with suppress(jwt.InvalidTokenError):  # not ours or unreadable: keep the default
-            payload = jwt.decode(
-                old_access,
-                get_settings().secret_key,
-                algorithms=[JWT_ALGORITHM],
-                options={"verify_exp": False},
-            )
-            remember = payload.get("rem", True)
+    # Carry forward the "remember me" preference from the (expired) access token.
+    remember = remember_claim(request.cookies.get("access_token"))
 
     try:
         access_token, new_refresh_token, refreshed_user = await AuthService().refresh(
@@ -434,6 +429,10 @@ async def try_silent_refresh(request: Request, db: AsyncSession) -> User | None:
             remember=remember,
         )
     except AppError as exc:
+        # Undo the claim of the old row: a refusal for a passing reason (Redis
+        # down) must not end the session when the request commits. Revocations
+        # that must stand were committed by the refresh itself.
+        await db.rollback()
         logger.debug("Silent token refresh refused: %s", exc.code)
         return None
 
@@ -468,14 +467,16 @@ async def _track_agent_session(request: Request, db: AsyncSession, api_key_id: i
 
     if _is_background(request) or is_ingest_call(request.scope):
         return
+    await db.flush()  # the request's own pending writes fail as the request's, not as tracking
     try:
-        agent_session = await _agent_session_service.get_or_create_session(
-            session=db,
-            api_key_id=api_key_id,
-            user_id=user_id,
-            user_agent=request.headers.get("User-Agent"),
-            external_id=_client_session_header(request),
-        )
+        async with db.begin_nested():  # a failed write is rolled back alone; the request goes on
+            agent_session = await _agent_session_service.get_or_create_session(
+                session=db,
+                api_key_id=api_key_id,
+                user_id=user_id,
+                user_agent=request.headers.get("User-Agent"),
+                external_id=_client_session_header(request),
+            )
         # Writers that record where a row came from (time entries) read it here.
         request.state.agent_session_id = agent_session.id
     except Exception as exc:  # noqa: BLE001 - the key is already checked; session tracking is bookkeeping, logged

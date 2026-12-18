@@ -13,8 +13,8 @@ from typing import Any
 
 import httpx
 from redis.asyncio import Redis
-from redis.exceptions import RedisError
 
+from specivo.core.redis import REDIS_ERRORS
 from specivo.services.sso.errors import SsoIdpUnreachableError
 from specivo.services.sso.http import (
     SSOBlockedAddressError,
@@ -23,9 +23,6 @@ from specivo.services.sso.http import (
     SSOResponseTooLargeError,
 )
 from specivo.services.sso.log import logger
-
-#: Errors a Redis call can raise when the server is unreachable or misbehaves.
-REDIS_ERRORS: tuple[type[BaseException], ...] = (RedisError, OSError)
 
 
 def unreachable_from(exc: httpx.HTTPError, *, what: str) -> SsoIdpUnreachableError:

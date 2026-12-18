@@ -47,7 +47,7 @@ async def _audit_member_change(
     db: AsyncSession, request: Request, admin: User, action: str, target: User, **extra: int | str
 ) -> None:
     """Audit an administrator's change to an account; a failed write is logged and never undoes the change."""
-    with best_effort_audit(action, user_id=admin.id, target_user_id=target.id):
+    async with best_effort_audit(db, action, user_id=admin.id, target_user_id=target.id):
         await _audit.log_event(
             session=db,
             event_type=AuditEvent.MEMBER_CHANGE,

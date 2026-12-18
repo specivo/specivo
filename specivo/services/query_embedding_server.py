@@ -145,7 +145,7 @@ def answer(
         return error("unsupported_provider")
     try:
         vector = embed(request.text, model, intent="query")
-    except Exception as exc:  # a broken model answers an error, never stops the thread  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - a broken model answers an error, never stops the thread
         logger.warning("Embedding a search query with model %s failed: %s", model.name, describe_error(exc))
         return error("failed")
     if vector is None:
@@ -300,7 +300,7 @@ class QueryEmbeddingServer:
                 if self._warm_up():
                     break
                 reason = "the default embedding model cannot run here (no model, or its files are missing)"
-            except Exception as exc:  # retried: the database may still be starting  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - retried: the database may still be starting
                 reason = describe_error(exc)
             if not warned:
                 logger.info("Not answering search query embeddings yet: %s; checking again every minute", reason)
@@ -329,7 +329,7 @@ class QueryEmbeddingServer:
                 continue
             except (RedisError, OSError) as exc:
                 logger.warning("Query embedding server lost Valkey (%s); retrying", type(exc).__name__)
-            except Exception as exc:  # a thread that dies stops answering for good  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - a thread that dies stops answering for good
                 logger.warning("Query embedding server failed (%s); retrying", describe_error(exc))
             if client is not None:
                 client.close()

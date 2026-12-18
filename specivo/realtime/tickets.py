@@ -63,7 +63,7 @@ async def issue_ticket(user_id: int, session_id: str) -> str:
         redis = await get_redis()
         await redis.set(ticket_key(raw), value, ex=TICKET_TTL_SECONDS)
     except Exception as exc:
-        logger.warning("Realtime ticket could not be stored (%s: %s)", type(exc).__name__, exc)
+        logger.warning("Realtime ticket could not be stored (%s)", describe_error(exc))
         raise TicketUnavailable from exc
     return raw
 

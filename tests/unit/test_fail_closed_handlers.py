@@ -44,13 +44,34 @@ def _assert_secret_absent(caplog: pytest.LogCaptureFixture, secret: str = SECRET
 # ---------------------------------------------------------------------------
 
 
+class _Savepoint:
+    def __init__(self) -> None:
+        self.rolled_back = False
+
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, exc_type, exc, tb) -> bool:
+        self.rolled_back = exc_type is not None
+        return False
+
+
+def _session() -> MagicMock:
+    session = MagicMock()
+    session.flush = AsyncMock()
+    session.savepoint = _Savepoint()
+    session.begin_nested = MagicMock(return_value=session.savepoint)
+    return session
+
+
 class TestBestEffortAudit:
     async def test_failure_is_logged_once_without_the_error_text(self, caplog):
         async def failing_write() -> None:
             raise RuntimeError(f"INSERT failed for login {SECRET}")
 
-        with caplog.at_level(logging.DEBUG):
-            with best_effort_audit("login_failure", user_id=7, reason="auth_invalid_credentials"):
+        session = _session()
+        with caplog.at_level(logging.INFO):
+            async with best_effort_audit(session, "login_failure", user_id=7, reason="auth_invalid_credentials"):
                 await failing_write()
 
         records = _records_with(caplog, "security_audit.write_failed")
@@ -61,10 +82,30 @@ class TestBestEffortAudit:
         assert "user_id=7" in message
         assert "RuntimeError" in message
         _assert_secret_absent(caplog)
+        assert session.savepoint.rolled_back
+
+    async def test_the_frames_are_logged_at_debug_without_the_message(self, caplog):
+        with caplog.at_level(logging.DEBUG):
+            async with best_effort_audit(_session(), "login_success"):
+                raise RuntimeError(f"row rejected for {SECRET}")
+        debug = [r for r in caplog.records if r.levelno == logging.DEBUG and "write_failed" in r.getMessage()]
+        assert len(debug) == 1
+        assert "test_fail_closed_handlers.py" in debug[0].getMessage()
+        _assert_secret_absent(caplog)
+
+    async def test_the_requests_own_writes_fail_outside_the_handler(self, caplog):
+        session = _session()
+        session.flush.side_effect = RuntimeError("the login's own write failed")
+        with pytest.raises(RuntimeError, match="own write"):
+            async with best_effort_audit(session, "login_success"):
+                pass
+        assert not _records_with(caplog, "security_audit.write_failed")
+        session.begin_nested.assert_not_called()
 
     async def test_cancellation_is_not_swallowed(self):
-        with pytest.raises(asyncio.CancelledError), best_effort_audit("login_success"):
-            raise asyncio.CancelledError
+        with pytest.raises(asyncio.CancelledError):
+            async with best_effort_audit(_session(), "login_success"):
+                raise asyncio.CancelledError
 
 
 # ---------------------------------------------------------------------------
@@ -79,8 +120,19 @@ def _request_with_cookie(value: str) -> Request:
 class TestRememberCookie:
     def test_an_unreadable_cookie_keeps_the_default(self):
         from specivo.api.v1.auth import _read_remember_from_access_cookie
+        from specivo.core.remember_claim import remember_claim
 
-        assert _read_remember_from_access_cookie(_request_with_cookie("not-a-jwt"), get_settings()) is True
+        assert _read_remember_from_access_cookie(_request_with_cookie("not-a-jwt")) is True
+        assert remember_claim(None) is True
+
+    def test_the_claim_is_read(self):
+        import jwt
+
+        from specivo.core.remember_claim import remember_claim
+        from specivo.core.security import JWT_ALGORITHM
+
+        token = jwt.encode({"rem": False}, get_settings().secret_key, algorithm=JWT_ALGORITHM)
+        assert remember_claim(token) is False
 
     def test_an_unexpected_error_propagates(self, monkeypatch):
         import jwt
@@ -89,7 +141,7 @@ class TestRememberCookie:
 
         monkeypatch.setattr(jwt, "decode", MagicMock(side_effect=RuntimeError("decoder bug")))
         with pytest.raises(RuntimeError, match="decoder bug"):
-            _read_remember_from_access_cookie(_request_with_cookie("a.b.c"), get_settings())
+            _read_remember_from_access_cookie(_request_with_cookie("a.b.c"))
 
 
 # ---------------------------------------------------------------------------
@@ -121,7 +173,9 @@ class TestRevocationChecks:
             caplog.at_level(logging.WARNING, logger="specivo.core.security"),
         ):
             await blocklist_token(SECRET, 60)
-        assert len(_records_with(caplog, "blocklist write failed")) == 1
+        records = _records_with(caplog, "blocklist write failed")
+        assert len(records) == 1
+        assert records[0].levelno == logging.ERROR
         _assert_secret_absent(caplog)
 
     async def test_a_blocklist_write_bug_propagates(self):
@@ -143,6 +197,32 @@ class TestRevocationChecks:
         ):
             await mark_sessions_revoked(["sid-1"])
         notify.assert_awaited_once()
+
+    async def test_a_revoked_session_write_without_redis_logs_an_error(self, caplog):
+        from specivo.core.security import mark_sessions_revoked
+
+        with (
+            patch("specivo.core.redis.get_redis", AsyncMock(side_effect=RedisConnectionError("down"))),
+            patch("specivo.realtime.control.sessions_revoked", AsyncMock()),
+            caplog.at_level(logging.WARNING, logger="specivo.core.security"),
+        ):
+            await mark_sessions_revoked([SECRET])
+        records = _records_with(caplog, "revoked-session write failed")
+        assert len(records) == 1
+        assert records[0].levelno == logging.ERROR
+        _assert_secret_absent(caplog)
+
+    async def test_a_full_pool_is_busy_not_revoked(self):
+        from redis.exceptions import MaxConnectionsError
+
+        from specivo.core.exceptions import AppError
+        from specivo.core.security import is_access_token_revoked
+
+        redis = MagicMock(exists=AsyncMock(side_effect=MaxConnectionsError("full")))
+        with patch("specivo.core.redis.get_redis", AsyncMock(return_value=redis)), pytest.raises(AppError) as caught:
+            await is_access_token_revoked("jti-1", "sid-1")
+        assert caught.value.status_code == 503
+        assert caught.value.code == "service_busy"
 
     async def test_a_revoked_session_write_bug_propagates(self):
         from specivo.core.security import mark_sessions_revoked
@@ -246,3 +326,32 @@ class TestTicketRedeem:
         assert len(records) == 1
         assert records[0].levelno == logging.WARNING
         _assert_secret_absent(caplog)
+
+
+# ---------------------------------------------------------------------------
+# The shared Redis pool: a full pool is MaxConnectionsError, an outage is not
+# ---------------------------------------------------------------------------
+
+
+class TestBlockingPool:
+    async def test_a_wait_that_times_out_is_max_connections(self):
+        from redis.exceptions import MaxConnectionsError
+
+        from specivo.core.redis import _BlockingPool
+
+        pool = _BlockingPool(max_connections=1, timeout=0.05)
+        pool._in_use_connections.add(MagicMock())  # the one connection is taken
+        with pytest.raises(MaxConnectionsError):
+            await pool.get_connection()
+
+    async def test_an_outage_stays_a_connection_error(self):
+        from redis.exceptions import ConnectionError as RedisConnError
+        from redis.exceptions import MaxConnectionsError
+
+        from specivo.core.redis import _BlockingPool
+
+        pool = _BlockingPool.from_url("redis://127.0.0.1:1/0", max_connections=2, timeout=0.5)
+        with pytest.raises(RedisConnError) as caught:
+            await pool.get_connection()
+        assert not isinstance(caught.value, MaxConnectionsError)
+        await pool.disconnect()

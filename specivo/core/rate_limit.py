@@ -8,8 +8,11 @@ Uses Redis sorted sets (ZSET) to implement a sliding window algorithm:
 Fail-open on a Redis outage, on purpose: if Redis cannot answer (a
 connection, timeout or protocol error, see ``REDIS_ERRORS``) the limiter lets
 the request through and logs a warning, so an outage of the cache does not
-take the whole service down with it. Anything else raised while checking a
-limit is a bug and propagates: the request fails, it is never waved through.
+take the whole service down with it. A full connection pool is load, not an
+outage: ``MaxConnectionsError`` refuses the request with 503 (see
+:func:`specivo.core.redis.pool_exhausted`). Anything else raised while
+checking a limit is a bug and propagates: the request fails, it is never
+waved through.
 
 Over a limit, the JSON API answers with its JSON error; a web page answers
 with a page in the app's layout, still ``429`` with ``Retry-After`` (see
@@ -36,11 +39,12 @@ import time
 from contextlib import suppress
 
 from fastapi import Request, Response
+from redis.exceptions import MaxConnectionsError
 
 from specivo.core.client_ip import get_client_ip
 from specivo.core.error_text import describe_error
 from specivo.core.exceptions import AppError
-from specivo.core.redis import REDIS_ERRORS
+from specivo.core.redis import REDIS_ERRORS, pool_exhausted
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +84,8 @@ class RateLimiter:
 
         try:
             redis = await get_redis()
+        except MaxConnectionsError:
+            raise pool_exhausted() from None
         except REDIS_ERRORS as exc:
             logger.warning("Rate limiter: Redis unavailable (%s) — allowing request", describe_error(exc))
             return True, self.max_requests - 1, 0
@@ -99,6 +105,9 @@ class RateLimiter:
             # Reset TTL so idle keys expire from Redis automatically
             pipe.expire(key, self.window_seconds + 1)
             results = await pipe.execute()
+        except MaxConnectionsError:
+            # Every connection busy is load, not an outage: refuse, never lift the limit.
+            raise pool_exhausted() from None
         except REDIS_ERRORS as exc:
             logger.warning("Rate limiter: Redis pipeline error (%s) — allowing request", describe_error(exc))
             return True, self.max_requests - 1, 0

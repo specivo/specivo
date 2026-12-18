@@ -413,7 +413,7 @@ class Hub:
                 await conn.socket.send_json(item.envelope.to_dict())
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # a dead socket: stop writing, let the route end it  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - a dead socket: stop writing, let the route end it
                 logger.info("Realtime send failed connection=%s (%s)", conn.id, type(exc).__name__)
                 self._drop(conn, CLOSE_GOING_AWAY, "send failed")
                 return

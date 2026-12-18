@@ -89,7 +89,8 @@ against a run of the release branch. See [bench/README.md](bench/README.md); the
   exception text, a password, token, key or session id. A handler in an
   authentication, authorisation, token, signature or rate-limit check fails
   closed: an unexpected error refuses or fails the request, never lets it in.
-  Every `# noqa: BLE001` and `# noqa: S110` gives its reason after the codes;
+  Every `# noqa: BLE001` and `# noqa: S110` gives its reason after the codes,
+  separated by ` - ` (a plain hyphen: `# noqa: BLE001 - <why>`);
   `tests/unit/test_broad_except_reasons.py` fails on a bare one.
 - **Types.** `mypy specivo/` must pass. The same rule applies to
   `# type: ignore[<code>]`: always name the error code, prefer fixing the type,

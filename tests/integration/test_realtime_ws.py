@@ -673,6 +673,33 @@ class TestSessionBinding:
             assert await runtime.recheck_sessions() == 0
             await ws.expect_nothing()
 
+    async def test_recheck_closes_redis_revoked_sessions_while_the_database_is_down(
+        self, client: AsyncClient, world, runtime, monkeypatch
+    ):
+        """Redis's revoked-session answer needs no database: those sockets close, the others stay."""
+        from sqlalchemy.exc import OperationalError
+
+        from specivo.realtime import router as realtime_router
+
+        async with (
+            connected(client, world["reader"]) as (revoked, _),
+            connected(client, world["reader2"]) as (alive, _),
+        ):
+            snapshot = runtime.hub.connection_sessions()
+            reader_sids = {sid for _cid, uid, sid in snapshot if uid == world["reader"].id}
+
+            async def marked(session_ids: list[str]) -> set[str]:
+                return {sid for sid in session_ids if sid in reader_sids}
+
+            async def down(*_args: Any) -> Any:
+                raise OperationalError("SELECT 1", {}, ConnectionError("database is down"))
+
+            monkeypatch.setattr(realtime_router, "_revoked_sessions", marked)
+            monkeypatch.setattr(runtime, "live_state", down)
+            assert await runtime.recheck_sessions() == 1
+            assert await revoked.wait_closed() == 4401
+            await alive.expect_nothing()
+
     async def test_recheck_lets_an_unexpected_database_error_propagate(
         self, client: AsyncClient, world, runtime, monkeypatch
     ):

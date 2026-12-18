@@ -103,7 +103,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         sys.exit(asyncio.run(_reindex(args.project, args.restart)))
-    except Exception as exc:  # pragma: no cover - CLI surface  # noqa: BLE001
+    except Exception as exc:  # pragma: no cover  # noqa: BLE001 - CLI boundary: report and exit non-zero
         from specivo.core.error_text import describe_error
 
         logger.error("Reindex failed: %s", describe_error(exc))

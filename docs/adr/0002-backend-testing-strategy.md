@@ -8,7 +8,7 @@ in the SPECIVO project; this ADR keeps the decisions and their rationale.
 **Revised:** 2026-10-28 — removed the `redmine` marker with the direct Redmine import (the Redmine
 fixture now lives with the Redmine migration tool), and recorded the `sso_idp` marker.
 **Status:** Accepted
-**Deciders:** Boris
+**Deciders:** Maintainers
 
 ## Context
 

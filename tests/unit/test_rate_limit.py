@@ -192,6 +192,24 @@ class TestRateLimiterGracefulDegradation:
         assert allowed is True
 
     @pytest.mark.asyncio
+    async def test_a_full_pool_refuses_with_503_instead_of_lifting_the_limit(self):
+        from redis.exceptions import MaxConnectionsError
+
+        from specivo.core.exceptions import AppError
+
+        redis_mock, pipeline_mock = _make_redis_mock(count_before=0)
+        pipeline_mock.execute = AsyncMock(side_effect=MaxConnectionsError("No Redis connection free in time"))
+        limiter = RateLimiter("test", max_requests=5, window_seconds=30)
+
+        with (
+            patch("specivo.core.redis.get_redis", AsyncMock(return_value=redis_mock)),
+            pytest.raises(AppError) as caught,
+        ):
+            await limiter.check("user:99")
+        assert caught.value.status_code == 503
+        assert caught.value.headers == {"Retry-After": "1"}
+
+    @pytest.mark.asyncio
     async def test_an_unexpected_error_is_not_waved_through(self):
         limiter = RateLimiter("test", max_requests=10, window_seconds=60)
 

@@ -45,9 +45,8 @@ from redis.asyncio import Redis
 
 from specivo.core.app_url import absolute_url, base_path
 from specivo.core.config import Settings, get_settings
-from specivo.core.redis import get_redis
+from specivo.core.redis import REDIS_ERRORS, get_redis
 from specivo.models.sso import SsoProvider
-from specivo.services.sso._support import REDIS_ERRORS
 from specivo.services.sso.discovery import ProviderMetadata
 from specivo.services.sso.errors import SsoStateInvalidError, SsoUnavailableError
 from specivo.services.sso.log import logger

@@ -188,9 +188,9 @@ class RealtimeRuntime:
         The database is authoritative (a revocation deletes the session's
         refresh rows); the Redis revoked-session marker only shortens the
         window, so a Redis failure skips the marker and the database check still
-        runs. A database failure closes nothing: the control messages are the
-        primary signal, and closing every socket on a blip would only bring
-        every client back at once.
+        runs. A database failure closes only the sessions Redis reported
+        revoked: the control messages are the primary signal, and closing every
+        socket on a blip would only bring every client back at once.
         """
         snapshot = self.hub.connection_sessions()
         if not snapshot:
@@ -204,13 +204,23 @@ class RealtimeRuntime:
         except (SQLAlchemyError, OSError, TimeoutError) as exc:
             # Fail-open on purpose for sockets already open: a database blip
             # closes nothing (see the docstring). A bug propagates to the loop.
+            # Sessions Redis reported revoked are still closed: that answer needs no database.
             logger.warning("Realtime session re-check skipped: database unavailable (%s)", describe_error(exc))
-            return 0
+            return self._close_where(snapshot, lambda _uid, sid: sid is not None and sid in revoked)
+        return self._close_where(
+            snapshot,
+            lambda uid, sid: not (uid in active_users and sid is not None and sid in live_sessions),
+        )
+
+    def _close_where(
+        self, snapshot: list[tuple[str, int, str | None]], ended: Callable[[int, str | None], bool]
+    ) -> int:
+        """Close (4401) the connections of *snapshot* whose (user, session) *ended*; returns how many."""
         closed = 0
         for connection_id, user_id, session_id in snapshot:
-            if user_id in active_users and session_id is not None and session_id in live_sessions:
-                continue
-            if self.hub.close_connection(connection_id, CLOSE_UNAUTHENTICATED, "session ended"):
+            if ended(user_id, session_id) and self.hub.close_connection(
+                connection_id, CLOSE_UNAUTHENTICATED, "session ended"
+            ):
                 closed += 1
                 self.hub.counters["session_recheck_closed"] += 1
         return closed

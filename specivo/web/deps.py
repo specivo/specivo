@@ -61,7 +61,7 @@ def _resolve_git_commit() -> str:
             commit = result.stdout.strip()
             if commit:
                 return commit
-        except Exception:  # noqa: BLE001, S112
+        except OSError, subprocess.SubprocessError:
             continue
     return os.environ.get("GIT_COMMIT", "")
 

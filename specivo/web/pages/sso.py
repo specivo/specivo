@@ -193,7 +193,7 @@ async def _provider_or_404(db: AsyncSession, slug: str) -> SsoProvider:
 
 async def _audit_failure(db: AsyncSession, request: Request, provider: SsoProvider, exc: SsoError) -> None:
     logger.warning("sso.login.failed provider=%s code=%s reason=%s", provider.slug, exc.code, exc.reason)
-    with best_effort_audit("sso_login_failure", provider=provider.slug, reason=exc.code):
+    async with best_effort_audit(db, "sso_login_failure", provider=provider.slug, reason=exc.code):
         await SecurityAuditService().log_sso_login_failure(
             db, provider_slug=provider.slug, issuer=provider.issuer, reason=exc.code, request=request
         )
@@ -371,7 +371,7 @@ async def sso_callback(
         response.headers["Cache-Control"] = "no-store"
         return response
 
-    with best_effort_audit("sso_login_success", provider=provider.slug, user_id=result.user_id):
+    async with best_effort_audit(db, "sso_login_success", provider=provider.slug, user_id=result.user_id):
         await SecurityAuditService().log_sso_login_success(
             db,
             user_id=result.user_id,
