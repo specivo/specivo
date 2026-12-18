@@ -66,6 +66,10 @@ make complexity-diff        # the same, for your change only: run it before the 
 make test-cov && make coverage-diff   # coverage of the lines you changed
 ```
 
+A change to queries on large tables (search, issue lists, links, audit, AI usage) should also hold
+on the scale benchmark: `make bench-generate`, `make bench-run`, then `make bench-compare` against a
+run of the release branch. See [bench/README.md](bench/README.md); it is not part of the test suite or CI.
+
 - **Ruff rules.** Besides style, ruff checks complexity (`C901`, functions above 15),
   long functions and signatures (`PLR0911`/`PLR0912`/`PLR0913`/`PLR0915`), likely
   bugs (`B`), security (`S`), blocking calls in async code (`ASYNC`), blind

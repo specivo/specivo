@@ -5,7 +5,8 @@
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
        install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage ai-usage-rollup issue-trees reindex-fts import-data \
        build bundle bundle-check sbom frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
-       sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso
+       sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso \
+       bench-up bench-generate bench-run bench-concurrency bench-compare bench-reset bench-down
 
 # Load environment from .env (if it exists). The shell environment overrides it.
 # .env is the only settings file: docker compose reads it for substitution and
@@ -434,3 +435,37 @@ SSO_E2E_BIND := $(if $(filter Linux,$(shell uname -s)),0.0.0.0,127.0.0.1)
 
 test-e2e-sso: frontend-build sso-authentik-up  ## Start the test IdPs, run the SSO browser tests (checkout only)
 	E2E_SERVER_BIND=$${E2E_SERVER_BIND:-$(SSO_E2E_BIND)} $(RUN) pytest tests/e2e/test_sso_login.py -m 'e2e and sso_idp' -n 0
+
+# --- Scale benchmark (developer tool, bench/README.md) ------------------------
+# Its own stack (compose project spv-bench, PostgreSQL on 127.0.0.1:5495, Valkey on
+# :6412, a disk-backed volume). Not part of the test suite or CI. Run the heavy
+# targets under test-lock (see bench/README.md). BENCH_SCALE: 1/100 (default),
+# 1/10, full or a fraction; PROFILE=tuned starts the server with BENCH_TUNED.
+BENCH_COMPOSE := docker compose -f bench/docker-compose.yml
+BENCH_SCALE ?= 1/100
+BENCH_TUNED ?= -c shared_buffers=1GB -c effective_cache_size=3GB -c work_mem=32MB \
+	-c maintenance_work_mem=1GB -c random_page_cost=1.1 -c max_parallel_workers_per_gather=4 \
+	-c shared_preload_libraries=pg_stat_statements,auto_explain -c auto_explain.log_min_duration=500ms \
+	-c auto_explain.log_analyze=on -c auto_explain.log_buffers=on -c auto_explain.log_nested_statements=on
+
+bench-up:  ## Start the scale benchmark stack (PROFILE=tuned for tuned server settings)
+	BENCH_PG_TUNING="$(if $(filter tuned,$(PROFILE)),$(BENCH_TUNED))" $(BENCH_COMPOSE) up -d --wait
+
+bench-generate: bench-up  ## Migrate, seed and load the benchmark dataset (BENCH_SCALE=1/100; ARGS='--seed 7')
+	$(RUN) python -m bench generate --scale $(BENCH_SCALE) $(ARGS)
+
+bench-run:  ## Time the service calls per reader, warm and cold, into bench/results/ (ARGS='--only search')
+	$(RUN) python -m bench run $(ARGS)
+
+bench-concurrency:  ## Simulated users over HTTP against the app (ARGS='--users 30 --duration 60 --into FILE')
+	$(RUN) python -m bench concurrency $(ARGS)
+
+bench-compare:  ## Diff two result files, exit 1 on a regression (A=old.json B=new.json ARGS='--threshold 0.25')
+	@test -n "$(A)" -a -n "$(B)" || (echo "Usage: make bench-compare A=old.json B=new.json" && exit 1)
+	$(RUN) python -m bench compare $(A) $(B) $(ARGS)
+
+bench-reset:  ## Empty the benchmark database (drop and recreate it), keeping the stack
+	$(BENCH_COMPOSE) exec -T db sh -c 'dropdb -U specivo --force specivo_bench && createdb -U specivo specivo_bench && psql -q -U specivo -d specivo_bench -f /docker-entrypoint-initdb.d/01-extensions.sql'
+
+bench-down:  ## Stop the benchmark stack and delete its volume (all its data)
+	$(BENCH_COMPOSE) down -v
