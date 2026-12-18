@@ -57,6 +57,7 @@ from specivo.core.rate_limit import enforce_rate_limit, rate_limit
 from specivo.core.utils import utcnow
 from specivo.models.sso import SsoProvider
 from specivo.models.user import User
+from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.security_audit_service import SecurityAuditService
 from specivo.services.sso.errors import SsoError, SsoTokenInvalidError
 from specivo.services.sso.flow import TX_COOKIE_NAME, TX_TTL_SECONDS, tx_cookie_path
@@ -192,12 +193,10 @@ async def _provider_or_404(db: AsyncSession, slug: str) -> SsoProvider:
 
 async def _audit_failure(db: AsyncSession, request: Request, provider: SsoProvider, exc: SsoError) -> None:
     logger.warning("sso.login.failed provider=%s code=%s reason=%s", provider.slug, exc.code, exc.reason)
-    try:
+    with best_effort_audit("sso_login_failure", provider=provider.slug, reason=exc.code):
         await SecurityAuditService().log_sso_login_failure(
             db, provider_slug=provider.slug, issuer=provider.issuer, reason=exc.code, request=request
         )
-    except Exception:  # noqa: BLE001
-        logger.exception("sso.audit.failed provider=%s", provider.slug)
 
 
 @router.get("/{slug}/login/", response_model=None)
@@ -372,7 +371,7 @@ async def sso_callback(
         response.headers["Cache-Control"] = "no-store"
         return response
 
-    try:
+    with best_effort_audit("sso_login_success", provider=provider.slug, user_id=result.user_id):
         await SecurityAuditService().log_sso_login_success(
             db,
             user_id=result.user_id,
@@ -381,8 +380,6 @@ async def sso_callback(
             sub_hash=result.sub_hash,
             request=request,
         )
-    except Exception:  # noqa: BLE001
-        logger.exception("sso.audit.failed provider=%s", provider.slug)
 
     # Commit before the browser follows the redirect, so the new session
     # exists on the very next request.

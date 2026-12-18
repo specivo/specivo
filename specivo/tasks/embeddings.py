@@ -40,7 +40,7 @@ def embed_search_sources(self, sources: list[list]) -> None:
             :class:`~specivo.schemas.search.SearchSourceType` values. Lists
             rather than tuples because Celery serializes task args to JSON.
     """
-    from specivo.services.search_index_service import describe_error
+    from specivo.core.error_text import describe_error
 
     try:
         run_async(_embed_sources_async([(str(t), int(i)) for t, i in sources]))
@@ -60,8 +60,8 @@ async def _embed_sources_async(sources: list[tuple[str, int]]) -> None:
     brought in line with their chunks, and the suggested links of those whose
     vector changed are recomputed (``compute_similar_links``).
     """
+    from specivo.core.error_text import describe_error
     from specivo.services.embedding_service import EmbeddingService
-    from specivo.services.search_index_service import describe_error
 
     service = EmbeddingService()
 
@@ -94,9 +94,9 @@ async def _refresh_document_vectors(session, model_id: int, sources: list[tuple[
     Suggestions are hints: a failure here is logged and left to the nightly sweep,
     never retried with the embedding task.
     """
+    from specivo.core.error_text import describe_error
     from specivo.models.link_suggestion import ITEM_TYPES
     from specivo.services.link_suggestion_service import dispatch_compute, refresh_vectors
-    from specivo.services.search_index_service import describe_error
 
     items = [(t, i) for t, i in sources if t in ITEM_TYPES]
     if not items:
@@ -129,7 +129,7 @@ def _log_embedding_model_status(sender: object = None, **_kwargs) -> None:
     try:
         run_async(_log_model_status_async())
     except Exception as exc:  # a status line must not stop the worker  # noqa: BLE001
-        from specivo.services.search_index_service import describe_error
+        from specivo.core.error_text import describe_error
 
         logger.info("Could not check the embedding model at worker start: %s", describe_error(exc))
 
@@ -176,7 +176,7 @@ def backfill_model_embeddings(self, model_id: int, reembed: bool = False, restar
         reembed: Recompute embeddings that already exist too.
         restart: Start from the first chunk instead of resuming.
     """
-    from specivo.services.search_index_service import describe_error
+    from specivo.core.error_text import describe_error
 
     retries = int(self.request.retries or 0)
     try:

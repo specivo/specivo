@@ -148,6 +148,7 @@ async def _full_rebuild_async(
     from sqlalchemy.pool import NullPool
 
     from specivo.core.config import get_settings
+    from specivo.core.error_text import describe_error
     from specivo.core.locks import LockLostError, LockUnavailableError, TokenLock, try_advisory_lock
     from specivo.core.redis import get_redis
     from specivo.core.utils import utcnow
@@ -159,7 +160,6 @@ async def _full_rebuild_async(
         run_full_rebuild,
         store_last_result,
     )
-    from specivo.services.search_index_service import describe_error
 
     lock = TokenLock(await get_redis(), rebuild_lock_key(project_id))
     token = task_id or ""

@@ -10,6 +10,8 @@ import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import RedisError
 
 from specivo.core.rate_limit import RateLimiter, _get_client_ip, rate_limit
 
@@ -161,33 +163,73 @@ class TestRateLimiterDenied:
 
 
 class TestRateLimiterGracefulDegradation:
+    """Fail-open on a Redis outage is the intended choice (module docstring, ADR 0004 §9).
+
+    Only errors that say Redis cannot answer let the request through; anything
+    else propagates, so a bug never turns into "no limit".
+    """
+
     @pytest.mark.asyncio
-    async def test_allows_all_when_redis_unavailable(self):
+    @pytest.mark.parametrize("error", [RedisConnectionError("Redis down"), ConnectionError("refused"), TimeoutError()])
+    async def test_allows_when_redis_is_unreachable(self, error):
         limiter = RateLimiter("test", max_requests=10, window_seconds=60)
 
-        with patch("specivo.core.redis.get_redis", AsyncMock(side_effect=ConnectionError("Redis down"))):
+        with patch("specivo.core.redis.get_redis", AsyncMock(side_effect=error)):
             allowed, remaining, retry_after = await limiter.check("user:1")
 
         assert allowed is True
         assert retry_after == 0
 
     @pytest.mark.asyncio
-    async def test_allows_when_pipeline_raises(self):
-        redis_mock = AsyncMock()
-        pipeline_mock = MagicMock()
-        pipeline_mock.zremrangebyscore = MagicMock()
-        pipeline_mock.zcard = MagicMock()
-        pipeline_mock.zadd = MagicMock()
-        pipeline_mock.expire = MagicMock()
-        pipeline_mock.execute = AsyncMock(side_effect=Exception("Pipeline exploded"))
-        redis_mock.pipeline = MagicMock(return_value=pipeline_mock)
-
+    async def test_allows_when_the_pipeline_fails_in_redis(self):
+        redis_mock, pipeline_mock = _make_redis_mock(count_before=0)
+        pipeline_mock.execute = AsyncMock(side_effect=RedisError("Pipeline exploded"))
         limiter = RateLimiter("test", max_requests=5, window_seconds=30)
 
         with patch("specivo.core.redis.get_redis", AsyncMock(return_value=redis_mock)):
             allowed, _, _ = await limiter.check("user:99")
 
         assert allowed is True
+
+    @pytest.mark.asyncio
+    async def test_an_unexpected_error_is_not_waved_through(self):
+        limiter = RateLimiter("test", max_requests=10, window_seconds=60)
+
+        with (
+            patch("specivo.core.redis.get_redis", AsyncMock(side_effect=RuntimeError("bug"))),
+            pytest.raises(RuntimeError),
+        ):
+            await limiter.check("user:1")
+
+    @pytest.mark.asyncio
+    async def test_an_unexpected_pipeline_error_is_not_waved_through(self):
+        redis_mock, pipeline_mock = _make_redis_mock(count_before=0)
+        pipeline_mock.execute = AsyncMock(side_effect=RuntimeError("bug"))
+        limiter = RateLimiter("test", max_requests=5, window_seconds=30)
+
+        with patch("specivo.core.redis.get_redis", AsyncMock(return_value=redis_mock)), pytest.raises(RuntimeError):
+            await limiter.check("user:99")
+
+    @pytest.mark.asyncio
+    async def test_over_the_limit_stays_refused_when_the_cleanup_fails_in_redis(self):
+        redis_mock, _ = _make_redis_mock(count_before=10)
+        redis_mock.zrange = AsyncMock(side_effect=RedisError("gone"))
+        redis_mock.zrem = AsyncMock(side_effect=RedisConnectionError("gone"))
+        limiter = RateLimiter("test", max_requests=10, window_seconds=60)
+
+        with patch("specivo.core.redis.get_redis", AsyncMock(return_value=redis_mock)):
+            allowed, remaining, retry_after = await limiter.check("user:1")
+
+        assert (allowed, remaining, retry_after) == (False, 0, 60)
+
+    @pytest.mark.asyncio
+    async def test_over_the_limit_an_unexpected_cleanup_error_propagates(self):
+        redis_mock, _ = _make_redis_mock(count_before=10)
+        redis_mock.zrem = AsyncMock(side_effect=RuntimeError("bug"))
+        limiter = RateLimiter("test", max_requests=10, window_seconds=60)
+
+        with patch("specivo.core.redis.get_redis", AsyncMock(return_value=redis_mock)), pytest.raises(RuntimeError):
+            await limiter.check("user:1")
 
 
 # ---------------------------------------------------------------------------

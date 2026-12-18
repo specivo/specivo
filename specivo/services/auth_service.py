@@ -312,12 +312,12 @@ class AuthService:
 
             from specivo.services.settings_service import SettingsService
 
-            try:
-                palette = await SettingsService().get_avatar_palette(session)
-                color = random.choice(palette)  # noqa: S311
-                user.preferences = {**user.preferences, "avatar_color": color}
-            except Exception:  # noqa: BLE001, S110
-                pass  # Non-critical — don't block login
+            # The palette read falls back to the default palette itself, so
+            # only a database error or a bug can raise here: let it fail the
+            # sign-in rather than leave a broken transaction behind.
+            palette = await SettingsService().get_avatar_palette(session)
+            color = random.choice(palette)  # noqa: S311
+            user.preferences = {**user.preferences, "avatar_color": color}
 
         # 7 & 8. Generate tokens
         refresh_raw = _make_refresh_token()

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from specivo.core.config import get_settings
+from specivo.core.error_text import describe_error
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
@@ -151,8 +152,14 @@ def verify_password(plain_password: str, hashed_password: str | None, *, user_id
     start_cost_tracking()
     try:
         matched = bool(hasher.verify(plain_password, hashed_password))
-    except Exception:  # a third-party hasher must never turn a sign-in into a 500
-        logger.exception("Password hasher %r raised while verifying user %s; treated as no match", algorithm, user_id)
+    except Exception as exc:  # noqa: BLE001 - fails closed (no match): a plugin hasher must not turn a sign-in into a 500
+        # The class only: a hasher's message can quote its input, the password.
+        logger.error(
+            "Password hasher %r raised while verifying user %s; treated as no match: %s",
+            algorithm,
+            user_id,
+            describe_error(exc),
+        )
         matched = False
     # The timing floor, enforced here so no hasher can opt out: a check that
     # did not spend one bcrypt at the configured cost (PBKDF2, a cheaper

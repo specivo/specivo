@@ -4,8 +4,15 @@ import asyncio
 
 import redis.asyncio as redis
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
 from specivo.core.config import get_settings
+
+#: What a Redis call raises when Redis cannot answer: the client's own errors
+#: (``ConnectionError``, ``TimeoutError``, ``ResponseError`` all derive from
+#: ``RedisError``), a socket error and a timeout. A handler that degrades
+#: without Redis catches these and lets anything else (a bug) propagate.
+REDIS_ERRORS: tuple[type[Exception], ...] = (RedisError, OSError, TimeoutError)
 
 _redis: Redis | None = None
 _redis_loop: asyncio.AbstractEventLoop | None = None

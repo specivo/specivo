@@ -58,12 +58,14 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 from starlette.websockets import WebSocketState
 
 from specivo.core.client_ip import get_client_ip, rate_limit_subject
 from specivo.core.config import get_settings
+from specivo.core.error_text import describe_error
 from specivo.core.sql_ids import id_in, values_in
 from specivo.core.utils import utcnow
 from specivo.realtime.broker import Broker
@@ -199,8 +201,10 @@ class RealtimeRuntime:
             active_users, live_sessions = await self.live_state(
                 {uid for _cid, uid, _sid in snapshot}, [sid for sid in session_ids if sid not in revoked]
             )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Realtime session re-check skipped: database unavailable (%s)", type(exc).__name__)
+        except (SQLAlchemyError, OSError, TimeoutError) as exc:
+            # Fail-open on purpose for sockets already open: a database blip
+            # closes nothing (see the docstring). A bug propagates to the loop.
+            logger.warning("Realtime session re-check skipped: database unavailable (%s)", describe_error(exc))
             return 0
         closed = 0
         for connection_id, user_id, session_id in snapshot:
@@ -490,8 +494,8 @@ async def _session_usable(runtime: RealtimeRuntime, owner: TicketOwner) -> bool:
                 return False
         _active, live = await runtime.live_state({owner.user_id}, [owner.session_id])
         return owner.session_id in live
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Realtime authentication refused: database unavailable (%s)", type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - fails closed: a session that cannot be checked is refused
+        logger.warning("Realtime authentication refused: session check failed (%s)", describe_error(exc))
         return False
 
 
@@ -572,7 +576,7 @@ async def _revoked_sessions(session_ids: list[str]) -> set[str] | None:
     """Which of *session_ids* carry the revoked-session marker; None when Redis cannot be asked."""
     if not session_ids:
         return set()
-    from specivo.core.redis import get_redis
+    from specivo.core.redis import REDIS_ERRORS, get_redis
     from specivo.core.security import REVOKED_SESSION_PREFIX
 
     try:
@@ -581,7 +585,7 @@ async def _revoked_sessions(session_ids: list[str]) -> set[str] | None:
             for sid in session_ids:
                 pipe.exists(f"{REVOKED_SESSION_PREFIX}{sid}")
             found = await pipe.execute()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Realtime session re-check skipped: Redis unavailable (%s)", type(exc).__name__)
+    except REDIS_ERRORS as exc:
+        logger.warning("Realtime session re-check skipped: Redis unavailable (%s)", describe_error(exc))
         return None
     return {sid for sid, hit in zip(session_ids, found, strict=True) if hit}

@@ -666,8 +666,8 @@ async def get_current_user_optional(
         # cookie-based paths ("auth_token_expired" + missing access_token).
         # Any other AppError (invalid/revoked token, locked/deactivated
         # account) falls through to rendering the page as anonymous.
-        return None
-    except Exception:  # noqa: BLE001
+        # Any other error (the database, a bug) propagates: the page fails
+        # rather than hiding it behind an anonymous view.
         return None
 
     # Per-user locale override: the LocaleMiddleware runs before auth, so the

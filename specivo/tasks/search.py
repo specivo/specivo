@@ -121,9 +121,9 @@ async def _locked_reindex(
     from sqlalchemy.pool import NullPool
 
     from specivo.core.config import get_settings
+    from specivo.core.error_text import describe_error
     from specivo.core.locks import LockLostError, TokenLock, try_advisory_locks
     from specivo.core.redis import get_redis
-    from specivo.services.search_index_service import describe_error
 
     redis = await get_redis()
     lock = TokenLock(redis, fts_lock_key(project_id))

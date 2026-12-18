@@ -131,7 +131,7 @@ def answer(
     providers: frozenset[str] = SERVED_PROVIDERS,
 ) -> dict[str, Any]:
     """The reply to *request*: the vector and the model it came from, or an error code."""
-    from specivo.services.search_index_service import describe_error
+    from specivo.core.error_text import describe_error
 
     def error(code: str) -> dict[str, Any]:
         return {"v": PROTOCOL_VERSION, "id": request.request_id, "error": code}
@@ -292,7 +292,7 @@ class QueryEmbeddingServer:
             thread.join(remaining)
 
     def _prepare(self) -> None:
-        from specivo.services.search_index_service import describe_error
+        from specivo.core.error_text import describe_error
 
         warned = False
         while self._warm_up is not None and not self._stopping.is_set():
@@ -312,7 +312,7 @@ class QueryEmbeddingServer:
         logger.info("Answering search query embeddings for the API")
 
     def _run(self) -> None:
-        from specivo.services.search_index_service import describe_error
+        from specivo.core.error_text import describe_error
 
         self._ready.wait()
         client: redis.Redis | None = None

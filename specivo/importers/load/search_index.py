@@ -95,7 +95,7 @@ async def backfill_search_index(ctx: PhaseContext) -> None:
 
 async def _index(ctx: PhaseContext, embedder, entity_type: EntityType, source_type) -> None:
     """Chunk and embed the entities of one type this source has imported."""
-    from specivo.services.search_index_service import describe_error
+    from specivo.core.error_text import describe_error
 
     entity_ids = sorted((await ctx.id_map.preload(ctx.session, entity_type)).values())
     for start in range(0, len(entity_ids), _INDEX_BATCH):

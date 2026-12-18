@@ -42,10 +42,10 @@ def retire_embedding_model(self, model_id: int) -> None:
     and the model's backfills refused. Running it twice is harmless: every
     step checks what is left to do.
     """
+    from specivo.core.error_text import describe_error
     from specivo.core.vector_partitions import VectorStorageError
     from specivo.services import embedding_model_retire
     from specivo.services.maintenance_jobs import JobTakenOverError
-    from specivo.services.search_index_service import describe_error
 
     retries = int(self.request.retries or 0)
     try:

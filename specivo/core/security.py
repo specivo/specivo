@@ -43,7 +43,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Iterable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 
 import jwt
@@ -56,6 +56,7 @@ from specivo.core.client_ip import get_client_ip
 from specivo.core.config import get_settings
 from specivo.core.constants import API_KEY_PREFIX, JWT_ALGORITHM
 from specivo.core.database import DB_SESSION
+from specivo.core.error_text import describe_error
 from specivo.core.exceptions import AnonymousAccessDeniedError, AppError
 from specivo.core.middleware import ANONYMOUS_READER_STATE_KEY
 from specivo.core.rate_limit import enforce_rate_limit
@@ -80,17 +81,17 @@ _BLOCKLIST_PREFIX = "jwt_blocklist:"
 async def blocklist_token(jti: str, ttl_seconds: int) -> None:
     """Add a JWT ID to the Redis blocklist with the given TTL.
 
-    Silent no-op if Redis is unavailable (logs a warning).
+    A logged no-op when Redis is unavailable; any other error propagates.
     """
     if ttl_seconds <= 0:
         return
-    try:
-        from specivo.core.redis import get_redis
+    from specivo.core.redis import REDIS_ERRORS, get_redis
 
+    try:
         redis = await get_redis()
         await redis.setex(f"{_BLOCKLIST_PREFIX}{jti}", ttl_seconds, "1")
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Redis blocklist write failed (jti=%s): %s", jti, exc)
+    except REDIS_ERRORS as exc:
+        logger.warning("Redis blocklist write failed: %s", describe_error(exc))
 
 
 async def blocklist_access_token(token: str) -> None:
@@ -147,16 +148,16 @@ async def mark_sessions_revoked(session_ids: Iterable[uuid.UUID | str]) -> None:
     if not keys:
         return
     ttl = get_settings().access_token_expire_minutes * 60 + 1
-    try:
-        from specivo.core.redis import get_redis
+    from specivo.core.redis import REDIS_ERRORS, get_redis
 
+    try:
         redis = await get_redis()
         async with redis.pipeline(transaction=False) as pipe:
             for key in keys:
                 pipe.setex(key, ttl, "1")
             await pipe.execute()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Redis revoked-session write failed (%d sessions): %s", len(keys), exc)
+    except REDIS_ERRORS as exc:
+        logger.warning("Redis revoked-session write failed (%d sessions): %s", len(keys), describe_error(exc))
 
     # Close the WebSockets of these sessions on every API process now.
     from specivo.realtime.control import sessions_revoked
@@ -168,7 +169,7 @@ async def is_access_token_revoked(jti: str | None, sid: str | None) -> bool:
     """Return True if the token's ``jti`` is blocklisted or its session revoked.
 
     Both keys are checked with a single ``EXISTS``. Fails closed: an
-    unreachable Redis denies the token, like :func:`is_token_blocked`.
+    unreachable Redis denies the token, like :func:`is_token_blocked`; any other error propagates.
     """
     keys = []
     if jti:
@@ -177,13 +178,13 @@ async def is_access_token_revoked(jti: str | None, sid: str | None) -> bool:
         keys.append(f"{REVOKED_SESSION_PREFIX}{sid}")
     if not keys:
         return False
-    try:
-        from specivo.core.redis import get_redis
+    from specivo.core.redis import REDIS_ERRORS, get_redis
 
+    try:
         redis = await get_redis()
         return bool(await redis.exists(*keys) > 0)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Redis blocklist unavailable — denying JWT auth (fail-closed): %s", exc)
+    except REDIS_ERRORS as exc:
+        logger.warning("Redis blocklist unavailable — denying JWT auth (fail-closed): %s", describe_error(exc))
         return True
 
 
@@ -329,17 +330,17 @@ async def _authenticate_jwt(token: str, db: AsyncSession) -> User:
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=[JWT_ALGORITHM])
     except jwt.ExpiredSignatureError:
-        raise AppError(  # noqa: B904
+        raise AppError(
             code="auth_token_expired",
             message="Access token has expired",
             status_code=401,
-        )
+        ) from None
     except jwt.InvalidTokenError:
-        raise AppError(  # noqa: B904
+        raise AppError(
             code="auth_token_invalid",
             message="Invalid access token",
             status_code=401,
-        )
+        ) from None
 
     # Check the jti blocklist and the session's revocation marker (fail closed).
     # A token minted before the sid claim existed is checked by jti only.
@@ -363,7 +364,7 @@ async def _authenticate_jwt(token: str, db: AsyncSession) -> User:
     try:
         user_id = int(sub)
     except ValueError, TypeError:
-        raise AppError(code="auth_token_invalid", message="Invalid subject claim", status_code=401)  # noqa: B904
+        raise AppError(code="auth_token_invalid", message="Invalid subject claim", status_code=401) from None
 
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
@@ -397,8 +398,10 @@ async def try_silent_refresh(request: Request, db: AsyncSession) -> User | None:
 
     Returns ``None`` when:
     - no ``refresh_token`` cookie is present
-    - the refresh token is expired/invalid/revoked
-    - the underlying ``AuthService.refresh`` call fails for any reason
+    - the refresh token is expired/invalid/revoked, or the session cannot be
+      renewed (``AuthService.refresh`` refuses with an ``AppError``)
+
+    Any other error (the database, a bug) propagates: the request fails, never reads as signed out.
 
     This helper is only meaningful for cookie-based sessions.  Callers on
     the ``Authorization: Bearer`` path (JWT or API key) should not invoke
@@ -408,44 +411,38 @@ async def try_silent_refresh(request: Request, db: AsyncSession) -> User | None:
     if not refresh_token_raw:
         return None
 
+    from specivo.services.auth_service import AuthService
+
+    # Carry forward the "remember me" preference from the (expired)
+    # access token if we can still decode it without verifying exp.
+    remember = True
+    old_access = request.cookies.get("access_token")
+    if old_access:
+        with suppress(jwt.InvalidTokenError):  # not ours or unreadable: keep the default
+            payload = jwt.decode(
+                old_access,
+                get_settings().secret_key,
+                algorithms=[JWT_ALGORITHM],
+                options={"verify_exp": False},
+            )
+            remember = payload.get("rem", True)
+
     try:
-        from specivo.core.config import get_settings
-        from specivo.services.auth_service import AuthService
-
-        settings = get_settings()
-
-        # Carry forward the "remember me" preference from the (expired)
-        # access token if we can still decode it without verifying exp.
-        remember = True
-        old_access = request.cookies.get("access_token")
-        if old_access:
-            try:
-                payload = jwt.decode(
-                    old_access,
-                    settings.secret_key,
-                    algorithms=[JWT_ALGORITHM],
-                    options={"verify_exp": False},
-                )
-                remember = payload.get("rem", True)
-            except Exception:  # noqa: BLE001, S110
-                pass
-
-        svc = AuthService()
-        access_token, new_refresh_token, refreshed_user = await svc.refresh(
+        access_token, new_refresh_token, refreshed_user = await AuthService().refresh(
             session=db,
             refresh_token_raw=refresh_token_raw,
             remember=remember,
         )
-
-        request.state.refreshed_tokens = {
-            "access_token": access_token,
-            "refresh_token": new_refresh_token,
-            "remember": remember,
-        }
-        return refreshed_user
-    except Exception:
-        logger.debug("Silent token refresh failed", exc_info=True)
+    except AppError as exc:
+        logger.debug("Silent token refresh refused: %s", exc.code)
         return None
+
+    request.state.refreshed_tokens = {
+        "access_token": access_token,
+        "refresh_token": new_refresh_token,
+        "remember": remember,
+    }
+    return refreshed_user
 
 
 # ---------------------------------------------------------------------------
@@ -481,9 +478,10 @@ async def _track_agent_session(request: Request, db: AsyncSession, api_key_id: i
         )
         # Writers that record where a row came from (time entries) read it here.
         request.state.agent_session_id = agent_session.id
-    except Exception as exc:  # noqa: BLE001
-        # Agent session tracking is non-critical — never block auth
-        logger.warning("Agent session tracking failed: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - the key is already checked; session tracking is bookkeeping, logged
+        logger.warning(
+            "Agent session tracking failed api_key_id=%s user_id=%s: %s", api_key_id, user_id, describe_error(exc)
+        )
 
 
 def _is_background(request: Request) -> bool:

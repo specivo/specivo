@@ -24,6 +24,7 @@ import logging
 import secrets
 from dataclasses import dataclass
 
+from specivo.core.error_text import describe_error
 from specivo.core.redis import get_redis
 
 logger = logging.getLogger(__name__)
@@ -74,8 +75,8 @@ async def redeem_ticket(raw: object) -> TicketOwner | None:
     try:
         redis = await get_redis()
         value = await redis.getdel(ticket_key(raw))
-    except Exception as exc:  # fail closed  # noqa: BLE001
-        logger.warning("Realtime ticket could not be redeemed (%s: %s)", type(exc).__name__, exc)
+    except Exception as exc:  # noqa: BLE001 - fails closed: a ticket that cannot be redeemed signs nobody in
+        logger.warning("Realtime ticket could not be redeemed (%s)", describe_error(exc))
         return None
     if value is None:
         return None

@@ -383,6 +383,34 @@ class TestAuthentication:
             await ws.send_json(auth_message(ticket))
             assert await ws.wait_closed() == 4401
 
+    async def test_a_ticket_that_cannot_be_redeemed_closes_4401(self, client: AsyncClient, world, runtime, monkeypatch):
+        from specivo.realtime import tickets
+
+        access = await sign_in(client, world["reader"])
+        ticket = await get_ticket(client, access)
+
+        async def broken() -> Any:
+            raise RuntimeError("unexpected")
+
+        monkeypatch.setattr(tickets, "get_redis", broken)
+        async with ws_connect(_test_app) as ws:
+            await ws.send_json(auth_message(ticket))
+            assert await ws.wait_closed() == 4401
+        assert runtime.hub.connection_count == 0
+
+    async def test_a_session_that_cannot_be_checked_closes_4401(self, client: AsyncClient, world, runtime, monkeypatch):
+        access = await sign_in(client, world["reader"])
+        ticket = await get_ticket(client, access)
+
+        async def broken(*_args: Any) -> Any:
+            raise RuntimeError("unexpected")
+
+        monkeypatch.setattr(runtime, "live_state", broken)
+        async with ws_connect(_test_app) as ws:
+            await ws.send_json(auth_message(ticket))
+            assert await ws.wait_closed() == 4401
+        assert runtime.hub.connection_count == 0
+
     async def test_ticket_of_a_signed_out_session_closes_4401(self, client: AsyncClient, world, runtime):
         access = await sign_in(client, world["reader"])
         ticket = await get_ticket(client, access)
@@ -629,6 +657,51 @@ class TestSessionBinding:
             assert await runtime.recheck_sessions() == 1
             assert await ended.wait_closed() == 4401
             await alive.expect_nothing()
+
+    async def test_recheck_keeps_sockets_open_while_the_database_is_down(
+        self, client: AsyncClient, world, runtime, monkeypatch
+    ):
+        """Fail-open on purpose: a database blip closes nothing (the control messages are the primary signal)."""
+        from sqlalchemy.exc import OperationalError
+
+        async with connected(client, world["reader"]) as (ws, _):
+
+            async def down(*_args: Any) -> Any:
+                raise OperationalError("SELECT 1", {}, ConnectionError("database is down"))
+
+            monkeypatch.setattr(runtime, "live_state", down)
+            assert await runtime.recheck_sessions() == 0
+            await ws.expect_nothing()
+
+    async def test_recheck_lets_an_unexpected_database_error_propagate(
+        self, client: AsyncClient, world, runtime, monkeypatch
+    ):
+        async with connected(client, world["reader"]):
+
+            async def broken(*_args: Any) -> Any:
+                raise RuntimeError("unexpected")
+
+            monkeypatch.setattr(runtime, "live_state", broken)
+            with pytest.raises(RuntimeError):
+                await runtime.recheck_sessions()
+
+    async def test_recheck_lets_an_unexpected_redis_error_propagate(
+        self, client: AsyncClient, world, runtime, monkeypatch
+    ):
+        import specivo.core.redis as redis_module
+
+        async with connected(client, world["reader"]):
+            real = redis_module.get_redis
+
+            async def broken() -> Any:
+                raise RuntimeError("unexpected")
+
+            monkeypatch.setattr(redis_module, "get_redis", broken)
+            try:
+                with pytest.raises(RuntimeError):
+                    await runtime.recheck_sessions()
+            finally:
+                monkeypatch.setattr(redis_module, "get_redis", real)
 
     async def test_recheck_closes_a_user_who_is_no_longer_active(
         self, client: AsyncClient, db_session: AsyncSession, world, runtime

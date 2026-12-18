@@ -339,7 +339,7 @@ async def recheck_guard(refresh_row_id: int, *, settings: Settings | None = None
 
         redis = await get_redis()
         acquired = bool(await redis.set(key, "1", nx=True, px=ttl_ms))
-    except Exception as exc:  # any Redis failure means no guard  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - fails closed: any failure means no guard, so the renewal is refused
         logger.warning("sso.session.recheck_guard_unavailable error=%s", type(exc).__name__)
         acquired = False
     if not acquired:
@@ -350,7 +350,7 @@ async def recheck_guard(refresh_row_id: int, *, settings: Settings | None = None
     except BaseException:
         try:  # noqa: SIM105
             await redis.delete(key)
-        except Exception:  # the key expires on its own  # noqa: BLE001, S110
+        except Exception:  # noqa: BLE001, S110 - error path, must not mask the original error; the key expires
             pass
         raise
 

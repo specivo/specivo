@@ -230,7 +230,7 @@ def _warn_embedding_failure(model: EmbeddingModel, exc: BaseException) -> None:
 
     Only the error's class is logged (see ``describe_error``), never its message.
     """
-    from specivo.services.search_index_service import describe_error
+    from specivo.core.error_text import describe_error
 
     if model.id in _failed_embedding_models:
         logger.debug("Query embedding failed again for model %s", model.name, exc_info=True)
