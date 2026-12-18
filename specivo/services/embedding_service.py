@@ -10,6 +10,7 @@ Chunks themselves are written by :mod:`specivo.services.search_index_service`.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import math
@@ -182,6 +183,23 @@ class EmbeddingService:
         Returns:
             The embedding vector, or None when the model cannot run here (its
             files are missing or its provider is not supported).
+
+        The local model runs in a worker thread: ONNX Runtime and the tokenizer
+        release the GIL while they compute, so the event loop (every other
+        request of an API process) keeps going meanwhile, the first call's
+        model load included. The mock provider is cheap and stays inline.
+        """
+        if model.provider == "local":
+            return await asyncio.to_thread(self.embed_sync, text, model, intent=intent)
+        return self.embed_sync(text, model, intent=intent)
+
+    def embed_sync(self, text: str, model: EmbeddingModel, *, intent: str = "passage") -> list[float] | None:
+        """:meth:`generate_embedding` on the calling thread.
+
+        The one place a single text is prefixed and encoded, so the API (in
+        local mode) and the embeddings worker's query server (see
+        :mod:`specivo.services.query_embedding_server`) embed a query exactly
+        the way the indexing path embeds the passages of the same model.
         """
         prefixed_text = self._apply_prefix(text, model, intent)
 
