@@ -148,3 +148,36 @@ async def test_the_batch_is_the_oldest_rows_read_on_the_created_at_index(db_sess
     assert any(n.get("Parent Relationship") == "InitPlan" for n in nodes)
     assert any(n.get("Index Name") == "ix_credential_audit_logs_created_at" for n in nodes), nodes
     assert not any(n["Node Type"] == "Sort" for n in nodes)
+
+
+async def test_a_run_failing_after_deleting_rows_is_still_audited(
+    db_session: AsyncSession, owner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first batch is committed, the second fails: the audit row records the committed one, then it raises."""
+    from sqlalchemy.sql import Delete
+
+    await _seed(db_session, owner, datetime(2023, 1, 1, tzinfo=UTC), datetime(2023, 2, 1, tzinfo=UTC))
+    real_execute = db_session.execute
+    deletes = 0
+
+    async def execute(statement, *args, **kwargs):
+        nonlocal deletes
+        if isinstance(statement, Delete):
+            deletes += 1
+            if deletes == 2:
+                raise RuntimeError("connection lost")
+        return await real_execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(db_session, "execute", execute)
+    with pytest.raises(RuntimeError, match="connection lost"):
+        await purge_expired_credential_audit(db_session, 24, today=TODAY, batch_size=1)
+    monkeypatch.undo()
+
+    assert await _kept(db_session, owner) == [datetime(2023, 2, 1, tzinfo=UTC)]
+    rows = (
+        await db_session.scalars(
+            select(SecurityAuditLog).where(SecurityAuditLog.event_type == "credential_audit_purged")
+        )
+    ).all()
+    assert [r.details["deleted"] for r in rows] == [1]
+    assert rows[0].details["stopped_early"] is True

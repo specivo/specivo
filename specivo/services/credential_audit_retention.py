@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.config import get_settings
 from specivo.core.utils import utcnow
 from specivo.models.credential import CredentialAuditLog
-from specivo.services.batched_delete import BatchedDelete, delete_in_batches
+from specivo.services.batched_delete import BatchedDelete, delete_and_record
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 logger = logging.getLogger(__name__)
@@ -90,17 +90,20 @@ async def purge_expired_credential_audit(
     cutoff = credential_audit_cutoff(retention_months, today=today)
     if cutoff is None:
         return 0
-    run = await delete_in_batches(
+
+    async def record(run: BatchedDelete) -> None:
+        await _audit(session, cutoff, retention_months, run)
+
+    run = await delete_and_record(
         session,
         purge_batch_statement(cutoff, batch_size),
+        record,
         batch_size=batch_size,
         time_budget=time_budget,
         max_batches=max_batches,
     )
     if run.stopped_early:
         logger.info("Credential audit purge: stopped after %d batches; the next run goes on", run.batches)
-    if run.deleted:
-        await _audit(session, cutoff, retention_months, run)
     return run.deleted
 
 
