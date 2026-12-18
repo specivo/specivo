@@ -217,3 +217,51 @@ def test_a_failing_row_detail_never_reaches_a_log() -> None:
         record = logging.LogRecord("x", logging.ERROR, __file__, 1, "failed", None, sys.exc_info())
     FeedTokenFilter().filter(record)
     assert record.exc_text is not None and "4417" not in record.exc_text
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "Notes\nHINT:  the vault code is 4417",
+        "see [SQL: the vault code is 4417]",
+        "ValueError: the vault code is 4417",
+        "first\n[SQL: fake]\nthe vault code is 4417",
+    ],
+)
+def test_a_row_that_looks_like_the_end_of_the_detail_is_still_cut(row: str) -> None:
+    from specivo.core.logging import redact_failing_rows
+
+    error = (
+        'new row for relation "passages_meeting_default" violates check constraint "ck_attach_2031_09"\n'
+        f"DETAIL:  Failing row contains (meeting, 7, {row}).\n"
+        "[SQL: INSERT INTO conv.passages (text) VALUES ($1)]\n(Background on this error at: https://sqlalche.me/e/20/gkpj)"
+    )
+    redacted = redact_failing_rows(error)
+    assert "4417" not in redacted
+    assert redacted.endswith(
+        "[SQL: INSERT INTO conv.passages (text) VALUES ($1)]\n(Background on this error at: https://sqlalche.me/e/20/gkpj)"
+    )
+
+
+def test_without_a_sql_tail_everything_after_the_marker_goes() -> None:
+    from specivo.core.logging import redact_failing_rows
+
+    assert redact_failing_rows("DETAIL:  Failing row contains (1, secret 4417).") == (
+        "DETAIL:  Failing row contains (redacted)"
+    )
+
+
+def test_celery_logging_gets_the_redaction(monkeypatch: pytest.MonkeyPatch) -> None:
+    import logging
+
+    from specivo.core.logging import FeedTokenFilter
+    from specivo.tasks import _redact_worker_logs
+
+    handler = logging.StreamHandler()
+    root = logging.getLogger()
+    root.addHandler(handler)
+    try:
+        _redact_worker_logs()
+        assert any(isinstance(f, FeedTokenFilter) for f in handler.filters)
+    finally:
+        root.removeHandler(handler)

@@ -59,6 +59,8 @@ def get_engine() -> AsyncEngine:
         _engine = create_async_engine(
             settings.database_url,
             echo=settings.debug,
+            # A statement's parameters never reach an error message or the echo log (they can be passage text).
+            hide_parameters=True,
             pool_pre_ping=True,
             pool_size=db_settings.db_pool_size,
             max_overflow=db_settings.db_max_overflow,

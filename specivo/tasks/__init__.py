@@ -8,7 +8,7 @@ import os
 
 from celery import Celery
 from celery.schedules import crontab
-from celery.signals import worker_init
+from celery.signals import after_setup_logger, after_setup_task_logger, worker_init
 
 from specivo.core.celery_beat import default_schedule_file
 from specivo.core.task_limits import FamilyTimeLimits
@@ -257,6 +257,19 @@ if MEDIA_WORKER:
         worker_enable_remote_control=False,
         worker_send_task_events=False,
     )
+
+
+@after_setup_logger.connect
+@after_setup_task_logger.connect
+def _redact_worker_logs(**_kwargs) -> None:
+    """Put the log redaction (feed tokens, database row details) on the handlers Celery just set up.
+
+    Covers the worker, the beat and the media worker, and ``celery.app.trace``
+    (a failed task's traceback).
+    """
+    from specivo.core.logging import install_feed_token_redaction
+
+    install_feed_token_redaction()
 
 
 @worker_init.connect

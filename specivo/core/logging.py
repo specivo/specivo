@@ -54,19 +54,22 @@ def redact_feed_tokens(text: str) -> str:
     return _FEED_TOKEN_PATTERN.sub(r"\1\2...", text)
 
 
-# PostgreSQL's DETAIL of a check or partition violation repeats the whole row ("Failing row
-# contains (...)"), which can hold a transcript's text: only the fact may reach a log.
+# PostgreSQL's DETAIL of a check or partition violation repeats the whole row ("Failing row contains (...)"),
+# which can hold a transcript's text: only the fact may reach a log. The row can contain anything (a line that
+# looks like "HINT:" or an exception name), so everything from the marker on is cut, up to the last
+# "\n[SQL:" SQLAlchemy appends (written after the driver's message), or to the end.
 _FAILING_ROW_MARKER = "Failing row contains"
-_FAILING_ROW_PATTERN = re.compile(
-    r"(Failing row contains ).*?(?=\n(?:HINT:|\[SQL:|\(Background|[\w.]+(?:Error|Exception)\b)|\Z)", re.DOTALL
-)
+_SQL_TAIL = "\n[SQL:"
 
 
 def redact_failing_rows(text: str) -> str:
-    """*text* with the row of every "Failing row contains (...)" detail replaced by ``(redacted)``."""
-    if _FAILING_ROW_MARKER not in text:
+    """*text* with everything from "Failing row contains" to the last ``\n[SQL:`` (or the end) cut out."""
+    start = text.find(_FAILING_ROW_MARKER)
+    if start < 0:
         return text
-    return _FAILING_ROW_PATTERN.sub(r"\1(redacted)", text)
+    cut = start + len(_FAILING_ROW_MARKER)
+    tail = text.rfind(_SQL_TAIL, cut)
+    return text[:cut] + " (redacted)" + (text[tail:] if tail >= 0 else "")
 
 
 def _redact(text: str) -> str:
