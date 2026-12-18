@@ -69,8 +69,7 @@ docker compose up -d
 | PostgreSQL | 状态 |
 |---|---|
 | 18、19 | 已测试并受支持。内置默认版本为 19（自 0.17.0 起）。 |
-| 15 至 17 | 可能可用，未经测试。Specivo 启动时会给出警告。 |
-| 低于 15 | 不支持。Specivo 拒绝启动。 |
+| 低于 18 | 自 0.19.0 起不支持。Specivo 拒绝启动。 |
 
 本节讲的是**内置**数据库（`db` 服务）。如果使用[自有数据库](configuration.md#external-database-and-redis)，请用数据库服务商提供的工具升级，然后按[升级外部数据库](configuration.md#upgrading-an-external-database)中的说明检查数据库，并重建一次搜索索引。
 

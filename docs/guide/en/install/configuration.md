@@ -229,7 +229,7 @@ bundled database only. For backups of your own database, see
 ### Versions and extensions
 
 The same PostgreSQL majors apply as for the bundled database: **18** and **19** are tested and
-supported, **15 to 17** may work (Specivo warns at start), and below 15 Specivo refuses to start. See
+supported, and below 18 Specivo refuses to start. See
 [PostgreSQL version](#postgresql-version).
 
 The database needs four extensions:
@@ -425,8 +425,10 @@ Back this directory up alongside a database dump. See [Backup & restore](backup-
 
 Specivo supports PostgreSQL **18** and **19**. The full test suite runs on 19.
 PostgreSQL 18 is covered by the external database smoke test and the upgrade smoke test from 18 to 19.
-PostgreSQL 15 to 17 may work but are not tested, and Specivo warns about them at start. Below 15 it
-does not work and does not start (see [Database check](#database-check)).
+Below 18 Specivo does not start (see [Database check](#database-check)): since 0.19.0 its reads of
+the audit log rely on index skip scans, which PostgreSQL 18 added. The bundled database has always
+been 18 or newer; move an older [own database](#external-database-and-redis) to 18 or 19 with your
+provider's major version upgrade first (see [Upgrading an external database](#upgrading-an-external-database)).
 
 The bundled database is PostgreSQL 19 unless you choose otherwise with `SPECIVO_PG_IMAGE`:
 
@@ -685,7 +687,7 @@ Database check passed.
 It **stops the start** when Specivo cannot use the database: the container exits, the log says why
 and how to fix it, and Docker restarts the container until the database is fixed. That happens when:
 
-- the server is older than PostgreSQL 15;
+- the server is older than PostgreSQL 18;
 - one of the extensions Specivo needs, `vector` (pgvector **0.8** or later), `pg_trgm`,
   `btree_gist` and `ltree`, is not installed and the database role cannot create it: the server
   does not provide it, provides a pgvector older than 0.8, or refuses the role. The check tries
@@ -695,7 +697,7 @@ and how to fix it, and Docker restarts the container until the database is fixed
 - pgvector is installed but older than 0.8. Install a newer pgvector on the server and run
   `ALTER EXTENSION vector UPDATE;` as a superuser or the extension's owner.
 
-It **warns and starts** on PostgreSQL 15 to 17 and on a major newer than 19: those are not tested.
+It **warns and starts** on a major newer than 19: it is not tested.
 
 **Administration → Admin Dashboard** shows the PostgreSQL and pgvector versions in its
 **Database** card, with the same warnings. The card shows the installed pgvector only.
