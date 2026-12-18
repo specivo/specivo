@@ -44,7 +44,13 @@ from specivo.core.utils import utcnow
 from specivo.models.credential import CredentialAuditLog, ExternalSystem, IssuedCredential
 from specivo.models.user import User
 from specivo.services.audit_principal import principal_details
-from specivo.services.external_system_config import find_secret, seal_secrets, secrets_problem, unseal_secrets
+from specivo.services.external_system_config import (
+    find_secret,
+    scope_for_check,
+    seal_secrets,
+    secrets_problem,
+    unseal_secrets,
+)
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -158,7 +164,7 @@ def _usable_credentials(now: datetime) -> Select[IssuedCredential]:
 def _refuse_secret(value: object, root: str, hint: str, *, names: bool = True) -> None:
     """Raise 422 ``secret_in_config`` naming the path of a secret in *value*; the value is never shown.
 
-    *names*: refuse secret-looking key names too (settings); a scope is checked by value only.
+    *names*: refuse secret-looking key names too (False checks values only).
     """
     path = find_secret(value, root, names=names)
     if path is not None:
@@ -374,7 +380,7 @@ class CredentialBrokerService:
                 f"ttl_minutes must be between {CREDENTIAL_TTL_MIN_MINUTES} and {CREDENTIAL_TTL_MAX_MINUTES}",
                 field="ttl_minutes",
             )
-        _refuse_secret(scope, "scope", "a scope names what the credential reaches and holds no secret", names=False)
+        _refuse_secret(scope_for_check(scope), "scope", "a scope names what the credential reaches and holds no secret")
         system = await self._share_lock_active_system(session, system_id)
         agent = await self._check_agent(session, agent_user_id)
 

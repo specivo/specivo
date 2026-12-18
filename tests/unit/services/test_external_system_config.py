@@ -11,6 +11,7 @@ from specivo.services.external_system_config import (
     find_secret,
     is_secret_name,
     is_secret_value,
+    scope_for_check,
     seal_secrets,
     secrets_problem,
     unseal,
@@ -60,6 +61,11 @@ pytestmark = pytest.mark.unit
         # Compatibility forms are folded before matching (fullwidth letters).
         "ＴＯＫＥＮ",
         "API_KEY",
+        # An ``*_id`` whose id is itself a secret is not on the allow-list.
+        "secret_id",
+        "vault_secret_id",
+        "session_id",
+        "SessionId",
     ],
 )
 def test_secret_names(name: str) -> None:
@@ -181,6 +187,32 @@ def test_find_secret_by_value_only_lets_permission_names_pass() -> None:
     assert find_secret(scope, "scope", names=False) is None
     assert find_secret(scope, "scope") == "scope.permissions.secrets"
     assert find_secret({"note": "token: abc"}, "scope", names=False) == "scope.note"
+
+
+def test_a_scope_keeps_its_name_check_outside_permission_levels() -> None:
+    allowed = {"permissions": {"secrets": "read", "gpg_keys": "WRITE", "actions": "none"}, "include_private": True}
+    assert find_secret(scope_for_check(allowed), "scope") is None
+    # A short secret under a secret name is caught by its name, which a value check alone misses.
+    assert find_secret(scope_for_check({"token": "abc123"}), "scope") == "scope.token"
+    # A permission entry whose value is not an access level is still checked.
+    assert (
+        find_secret(scope_for_check({"permissions": {"secrets": "s3cr3t-value"}}), "scope")
+        == "scope.permissions.secrets"
+    )
+    assert scope_for_check(["not", "a", "map"]) == ["not", "a", "map"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["Bearer abcd", "Authorization: Basic dXNlcjpwYXNz", "basic YWxhZGRpbjpvcGVuc2VzYW1l"],
+)
+def test_short_bearer_and_basic_credentials_are_secret(value: str) -> None:
+    assert is_secret_value(value)
+
+
+@pytest.mark.parametrize("value", ["Basic setup", "basic authentication", "bearer of"])
+def test_words_after_basic_or_bearer_are_not_secret(value: str) -> None:
+    assert not is_secret_value(value)
 
 
 def test_find_secret_lets_plain_settings_pass() -> None:

@@ -151,7 +151,7 @@ async def test_a_secret_value_in_a_scope_is_refused(
 
 
 async def test_a_github_permission_map_is_a_valid_scope(admin_http: AsyncClient, db_session: AsyncSession) -> None:
-    # Scopes are checked by value only: these keys name what the credential may reach.
+    # The entries of a permission map name what the credential may reach, not secrets.
     agent = await _user(db_session, ServiceAccountFactory, "extsys_agent_gh_scope")
     system = await _system(db_session, "extsys-gh-scope")
     scope = {

@@ -11,7 +11,8 @@ secret, and what is unsure is refused rather than stored in clear:
   (:func:`is_secret_name`: NFKC and casefolded whole words or camelCase parts
   such as ``token``, ``apiKey``, ``client_secret``, ``dsn``, ``webhook``, or a
   run-together word that starts with ``secret``/``token``/``password`` or ends
-  in ``key``), unless it is on the allow-list (``*_id``, ``project_key``,
+  in ``key``), unless it is on the allow-list (``*_id`` identifiers other than
+  ``secret_id``/``session_id``, ``project_key``,
   ``public_key``, ``include_private``). A string is refused when it looks
   like a secret (:func:`is_secret_value`): user info in a URL or in
   ``user:pass@host``, a secret-named parameter in a URL's query or fragment,
@@ -19,8 +20,10 @@ secret, and what is unsure is refused rather than stored in clear:
   ``<secret name>=value`` or ``<secret name>: value``, a PEM block, or a
   well-known token prefix (``ghp_``, ``github_pat_``, ``glpat-``, ``xoxb-``,
   ``sk-``, ``AKIA…``).
-- A credential's ``scope`` is checked by value only: permission maps name
-  things like ``secrets`` or ``include_private`` as what may be reached.
+- A credential's ``scope`` is checked by name and by value, except the
+  entries of a ``permissions`` map whose value is a plain access level
+  (:func:`scope_for_check`): GitHub App style maps name things like
+  ``secrets`` or ``gpg_keys`` as what may be reached.
 - ``secrets``: a flat object of name to string, write-only, at most
   :data:`MAX_SECRETS` names of :data:`MAX_SECRET_BYTES` each. It is sealed
   whole with ``secret_box`` (purpose :data:`CONFIG_SECRET_PURPOSE`) into
@@ -120,6 +123,9 @@ SECRET_PREFIXES = ("secret", "token", "password")
 SECRET_SUFFIXES = ("token", "secret", "password", "passwd", "key")
 #: Names that look secret by the words above but are not.
 ALLOWED_NAMES = frozenset({"project_key", "public_key", "include_private"})
+# ``*_id`` names are identifiers, except these, whose "id" is itself a secret
+# (Vault AppRole ``secret_id``, a session cookie ``session_id``).
+_SECRET_ID_STEMS = frozenset({"secret", "password", "passwd", "pwd", "pass", "credential", "credentials", "session"})
 
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 _URL = re.compile(r"[a-z][a-z0-9+.-]*://", re.IGNORECASE)
@@ -127,7 +133,10 @@ _NAME_BEFORE_VALUE = r"(?:token|secret|password|passwd|pass|pwd|api[_-]?key|priv
 _SECRET_VALUE = re.compile(
     "|".join(
         [
-            r"\b(?:bearer|token)\s+\S{8,}",
+            r"\bbearer\s+\S{4,}",
+            r"\btoken\s+\S{8,}",
+            # ``Basic`` followed by base64 (it holds a digit, ``+``, ``/`` or ``=``), not by a word.
+            r"\bbasic\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{8,}={0,2}",
             rf"(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*{_NAME_BEFORE_VALUE}\s*[=:]\s*\S",
             r"-----BEGIN",
             r"(?:^|[\s,;(\"'])[^\s:/@\"']+:[^\s/@\"']+@[A-Za-z0-9][A-Za-z0-9.-]*",
@@ -152,9 +161,13 @@ def _words(name: str) -> list[str]:
 def is_secret_name(name: str) -> bool:
     """Whether a key or parameter called *name* holds a secret."""
     folded = unicodedata.normalize("NFKC", name).casefold()
-    if folded in ALLOWED_NAMES or folded.endswith("_id"):
+    if folded in ALLOWED_NAMES:
         return False
-    return any(w in SECRET_WORDS or w.startswith(SECRET_PREFIXES) or w.endswith(SECRET_SUFFIXES) for w in _words(name))
+    words = _words(name)
+    if len(words) > 1 and words[-1] == "id":
+        # An identifier such as ``client_id`` or ``keyId``, but not ``secret_id`` or ``sessionId``.
+        return bool(set(words[:-1]) & _SECRET_ID_STEMS)
+    return any(w in SECRET_WORDS or w.startswith(SECRET_PREFIXES) or w.endswith(SECRET_SUFFIXES) for w in words)
 
 
 def _url_has_secret(value: str) -> bool:
@@ -215,11 +228,28 @@ def _string_secret(value: str, path: str, names: bool) -> str | None:
     return path if is_secret_value(value) else None
 
 
+PERMISSION_LEVELS = frozenset({"read", "write", "admin", "none"})
+
+
+def scope_for_check(scope: Any) -> Any:
+    """*scope* without the entries of a ``permissions`` map whose value is a plain access level.
+
+    A permission map (GitHub App style) names what a credential reaches with
+    keys such as ``secrets`` or ``gpg_keys``; those entries are not secrets.
+    Every other key of a scope is still checked by name as well as by value.
+    """
+    if not isinstance(scope, dict) or not isinstance(scope.get("permissions"), dict):
+        return scope
+    kept = {
+        k: v for k, v in scope["permissions"].items() if not (isinstance(v, str) and v.casefold() in PERMISSION_LEVELS)
+    }
+    return {**scope, "permissions": kept}
+
+
 def find_secret(value: Any, path: str = "", *, names: bool = True) -> str | None:
     """The path of the first secret in *value*, at any depth; None when there is none.
 
-    *names*: also refuse keys whose name says secret (settings); a scope is
-    checked by value only.
+    *names*: also refuse keys whose name says secret (False checks values only).
     """
     if isinstance(value, str):
         return _string_secret(value, path, names)
