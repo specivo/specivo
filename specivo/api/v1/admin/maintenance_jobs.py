@@ -1,4 +1,4 @@
-"""Admin API: progress of the corpus-wide maintenance jobs (embedding backfill, FTS reindex, link rebuild).
+"""Admin API: progress of the corpus-wide maintenance jobs (backfills, FTS reindex, link rebuild).
 
 Each job pages through its tables and commits batch by batch, recording where
 it stands in ``maintenance_jobs`` (``specivo.services.maintenance_jobs``). This
@@ -25,7 +25,9 @@ router = APIRouter(tags=["admin"])
 
 @router.get("/admin/maintenance-jobs/")
 async def list_maintenance_jobs(
-    job: str | None = Query(None, description="Only this job: embedding_backfill, fts_reindex or link_rebuild."),
+    job: str | None = Query(
+        None, description="Only this job: embedding_backfill, fts_reindex, link_rebuild or audit_issue_ids."
+    ),
     current_user: User = Depends(require_admin_api),
     db: AsyncSession = DB_SESSION,
 ) -> list[dict[str, Any]]:

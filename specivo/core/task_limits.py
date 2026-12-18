@@ -88,6 +88,7 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     # Maintenance: corpus-wide, resumable or idempotent.
     f"{_T}embeddings.backfill_model_embeddings": TaskFamily.MAINTENANCE,
     f"{_T}search.reindex_fts_task": TaskFamily.MAINTENANCE,
+    f"{_T}audit_issue_ids.backfill_audit_issue_ids": TaskFamily.MAINTENANCE,
     f"{_T}entity_links.rebuild_link_graph_task": TaskFamily.MAINTENANCE,
     f"{_T}entity_links.queue_link_graph_backfill": TaskFamily.MAINTENANCE,
     f"{_T}glossary.queue_glossary_backfill": TaskFamily.MAINTENANCE,
@@ -116,6 +117,7 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}cleanup.purge_wiki_trash": TaskFamily.RETENTION,
     f"{_T}cleanup.purge_old_notifications": TaskFamily.RETENTION,
     f"{_T}cleanup.purge_agent_work_activities": TaskFamily.RETENTION,
+    f"{_T}cleanup.purge_credential_audit_logs": TaskFamily.RETENTION,
     f"{_T}meetings.expire_meeting_media": TaskFamily.RETENTION,
     # Cleanup.
     f"{_T}cleanup.cleanup_expired_tokens": TaskFamily.CLEANUP,

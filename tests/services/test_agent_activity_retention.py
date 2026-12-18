@@ -206,6 +206,35 @@ async def test_a_run_that_deletes_rows_is_audited_once(db_session: AsyncSession,
     }
 
 
+async def test_a_run_failing_after_deleting_rows_is_still_audited(
+    db_session: AsyncSession, agent: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first batch is committed, the second fails: the audit row records the committed one, then it raises."""
+    from sqlalchemy.sql import Delete
+
+    await _seed(db_session, agent, [45, 40, 1])
+    real_execute = db_session.execute
+    deletes = 0
+
+    async def execute(statement, *args, **kwargs):
+        nonlocal deletes
+        if isinstance(statement, Delete):
+            deletes += 1
+            if deletes == 2:
+                raise RuntimeError("connection lost")
+        return await real_execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(db_session, "execute", execute)
+    with pytest.raises(RuntimeError, match="connection lost"):
+        await purge_expired_activities(db_session, RETENTION, batch_size=1)
+    monkeypatch.undo()
+
+    rows = (
+        await db_session.scalars(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "agent_activity_purged"))
+    ).all()
+    assert [(r.details["deleted"], r.details["stopped_early"]) for r in rows] == [(1, True)]
+
+
 def test_a_retention_under_30_days_other_than_0_is_refused() -> None:
     with pytest.raises(ValidationError, match="AGENT_ACTIVITY_RETENTION_DAYS"):
         Settings(secret_key="x" * 40, agent_activity_retention_days=29)

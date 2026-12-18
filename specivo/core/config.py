@@ -456,6 +456,12 @@ class Settings(BaseSettings):
     # kept must not be changeable from an admin session or key.
     audit_log_retention_months: int = Field(default=12, ge=0)
 
+    # Credential audit trail (``credential_audit_logs``: credentials the broker issued to agents
+    # for external systems, and revocations): whole months kept, like the audit log; older rows are
+    # deleted daily (``purge_credential_audit_logs``). 0 keeps everything; the shortest other value,
+    # 1, still keeps the current month and the whole month before it.
+    credential_audit_retention_months: int = Field(default=24, ge=0)
+
     # Wiki trash: days a deleted page stays restorable before the daily purge
     # deletes it for good, with its history, comments and attachments. 0 keeps
     # the trash forever.

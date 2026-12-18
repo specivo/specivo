@@ -1,4 +1,4 @@
-"""Only ``specivo.search.vectors`` touches the vector tables (wiki "Database Design", "Vectors").
+"""Only ``specivo.search.vectors`` (the package) touches the vector tables (wiki "Database Design", "Vectors").
 
 Two guards, each also run on a deliberate violation so a broken guard cannot
 pass quietly:
@@ -23,7 +23,11 @@ pytestmark = pytest.mark.unit
 
 _CONTRACT = "Only the vector module uses the vector tables"
 #: The modules allowed to hold SQL on the vector tables: the store itself and the table definitions.
-_ALLOWED = {Path("specivo/search/vectors.py"), Path("specivo/models/vectors.py")}
+_ALLOWED = {
+    Path("specivo/search/vectors/__init__.py"),
+    Path("specivo/search/vectors/documents.py"),
+    Path("specivo/models/vectors.py"),
+}
 _VECTOR_SQL = re.compile(
     r"\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+(?:public\.)?(?:chunk_embeddings|entity_vectors)\b", re.IGNORECASE
 )
@@ -47,7 +51,8 @@ def test_no_module_but_the_vector_module_has_sql_on_the_vector_tables() -> None:
 
 
 def test_the_vector_module_is_where_the_sql_is() -> None:
-    assert vector_sql(ROOT / "specivo/search/vectors.py")
+    assert vector_sql(ROOT / "specivo/search/vectors/__init__.py")
+    assert vector_sql(ROOT / "specivo/search/vectors/documents.py")
 
 
 def test_the_scan_finds_sql_on_a_vector_table(tmp_path: Path) -> None:

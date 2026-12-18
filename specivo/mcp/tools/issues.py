@@ -567,7 +567,7 @@ async def _create_issue(  # noqa: PLR0913
         user,
         AuditEvent.ISSUE_CREATED,
         "create_issue",
-        {"project_key": project_key, "subject": subject, "issue_ref": issue.display_key},
+        {"project_key": project_key, "subject": subject, "issue_ref": issue.display_key, "issue_id": issue.id},
         project_id=project.id,
     )
     if await _works_on(session, user, issue):
@@ -731,7 +731,7 @@ async def _move_issue(
         user,
         AuditEvent.ISSUE_UPDATED,
         "move_issue",
-        {"issue_ref": old_ref, "target_project_key": target.key, "new_ref": issue.display_key},
+        {"issue_ref": old_ref, "target_project_key": target.key, "new_ref": issue.display_key, "issue_id": issue.id},
         project_id=target.id,
     )
     return (

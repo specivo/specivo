@@ -53,6 +53,8 @@ class CredentialAuditLog(Base):
         ),
         Index("ix_credential_audit_logs_system_id", "system_id"),
         Index("ix_credential_audit_logs_agent_user_id", "agent_user_id"),
+        # The retention purge takes the oldest rows, batch after batch (migration 0155).
+        Index("ix_credential_audit_logs_created_at", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

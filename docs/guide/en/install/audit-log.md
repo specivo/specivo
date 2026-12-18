@@ -159,6 +159,15 @@ months. Change it with an environment variable, then restart the stack:
 The setting is deliberately not in the admin pages: how long security evidence is kept should not
 be changeable from an administrator's session or API key.
 
+The credential broker keeps a trail of its own (`credential_audit_logs`: every credential issued
+to an agent for an external system, and every revocation). It is kept for **24 months** by
+default, counted the same way, and older rows are deleted by a daily job: set
+`CREDENTIAL_AUDIT_RETENTION_MONTHS` (`0` keeps everything, see
+[Configuration](configuration.md)). Each run that deletes rows writes one
+`credential_audit_purged` row here, also when a later batch of the run fails. The purge goes by
+the row's age, not by the credential's: a credential still valid after the retention period loses
+the record of its issuance, so keep the retention longer than the longest credential you issue.
+
 The log is stored in monthly partitions of the `security_audit_logs` table, so dropping a month is
 quick. The table also has a default partition, which catches rows of a month that has no partition
 yet; because of it PostgreSQL cannot detach a month without a short exclusive lock on the table.
@@ -440,6 +449,14 @@ See [Hermes events](../ai-agents/hermes-events.md) and [Agent sessions](../ai-ag
 The rows name the model (`embedding_model` and its id). See
 [Changing the model](semantic-search.md#changing-the-model) and
 [Index existing content](semantic-search.md#index-existing-content).
+
+### Credential audit trail
+
+| Event | Account | Details |
+|---|---|---|
+| `credential_audit_purged` | none (the daily credential audit clean-up, see `CREDENTIAL_AUDIT_RETENTION_MONTHS` in [Configuration](configuration.md)) | `cutoff` (the first day kept), `retention_months`, `deleted`, `stopped_early` (the next run deletes the rest) |
+
+The row names the trail (`credential_audit_log`, no id) and is in the **Administration** category.
 
 ## Personal data
 

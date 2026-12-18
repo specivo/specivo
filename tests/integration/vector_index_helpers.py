@@ -21,6 +21,7 @@ from contextlib import asynccontextmanager
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.vector_partitions import ModelVectorTable
 from specivo.models.search import EmbeddingModel
 from specivo.search import vectors
 
@@ -29,23 +30,25 @@ from specivo.search import vectors
 _OFF = ("enable_seqscan", "enable_bitmapscan", "enable_sort")
 
 
-def index_name(model: EmbeddingModel) -> str:
-    """The name of *model*'s HNSW index on its partition of ``chunk_embeddings``."""
-    return vectors.CHUNKS.index(model.id)
+def index_name(model: EmbeddingModel, table: ModelVectorTable = vectors.CHUNKS) -> str:
+    """The name of *model*'s HNSW index on its partition of *table* (``chunk_embeddings`` by default)."""
+    return table.index(model.id)
 
 
-async def rebuild_hnsw_index(db: AsyncSession, model: EmbeddingModel) -> None:
-    """Recreate *model*'s HNSW index over the rows this transaction sees (and that only)."""
-    name = index_name(model)
+async def rebuild_hnsw_index(db: AsyncSession, model: EmbeddingModel, table: ModelVectorTable = vectors.CHUNKS) -> None:
+    """Recreate *model*'s HNSW index on *table* over the rows this transaction sees (and that only)."""
+    name = index_name(model, table)
     await db.execute(text(f"DROP INDEX {name}"))
-    await db.execute(text(vectors.CHUNKS.index_sql(model.id, model.dimensions)))
-    await db.execute(text(f"ANALYZE {vectors.CHUNKS.partition(model.id)}"))
+    await db.execute(text(table.index_sql(model.id, model.dimensions)))
+    await db.execute(text(f"ANALYZE {table.partition(model.id)}"))
 
 
 @asynccontextmanager
-async def private_index_scans(db: AsyncSession, model: EmbeddingModel) -> AsyncIterator[None]:
-    """A clean index of *model*, which the planner takes even for the few rows a test holds."""
-    await rebuild_hnsw_index(db, model)
+async def private_index_scans(
+    db: AsyncSession, model: EmbeddingModel, table: ModelVectorTable = vectors.CHUNKS
+) -> AsyncIterator[None]:
+    """A clean index of *model* on *table*, which the planner takes even for the few rows a test holds."""
+    await rebuild_hnsw_index(db, model, table)
     for setting in _OFF:
         await db.execute(text(f"SET LOCAL {setting} = off"))
     try:

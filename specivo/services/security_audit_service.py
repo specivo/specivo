@@ -394,6 +394,10 @@ class AuditEvent(StrEnum):
     # per run that deleted any, no user, and in ``details`` the ``cutoff`` (first day kept),
     # ``retention_days``, ``deleted`` and whether the run ``stopped_early`` (the next run goes on).
     AGENT_ACTIVITY_PURGED = "agent_activity_purged"
+    # The daily purge deleted credential audit rows past ``CREDENTIAL_AUDIT_RETENTION_MONTHS``: one row
+    # per run that deleted any, no user, and in ``details`` the ``cutoff`` (first day kept),
+    # ``retention_months``, ``deleted`` and whether the run ``stopped_early`` (the next run goes on).
+    CREDENTIAL_AUDIT_PURGED = "credential_audit_purged"
     # MCP tool calls on AI usage (every MCP call is audited): logging, and editing, excluding or including.
     AI_USAGE_LOGGED = "ai_usage_logged"
     AI_USAGE_CHANGED = "ai_usage_changed"
@@ -795,6 +799,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.EXTERNAL_SYSTEM_DELETED,
             AuditEvent.EXTERNAL_SYSTEM_DEACTIVATED,
             AuditEvent.EXTERNAL_SYSTEM_REACTIVATED,
+            AuditEvent.CREDENTIAL_AUDIT_PURGED,
             AuditEvent.CONVERSATION_ORPHAN_FOUND,
             AuditEvent.CONVERSATION_ACCESS_REPAIRED,
             AuditEvent.CONVERSATION_PARTITIONS_CREATED,
@@ -1196,9 +1201,12 @@ class SecurityAuditService:
         fields.setdefault("details", {})
         log = bounded_log(fields)
         if savepoint:
-            async with session.begin_nested():
+            async with session.begin_nested():  # flushes the work pending in the session first
                 session.add(log)
         else:
+            # The work this event records goes in first: the insert trigger resolves the issue keys the
+            # details name (``issue_ids``), so an issue created in the same session must exist by then.
+            await session.flush()
             session.add(log)
             await session.flush()
         return log
@@ -1261,7 +1269,8 @@ class SecurityAuditService:
 
     @classmethod
     async def flush_events(cls, session: AsyncSession, events: list[dict[str, Any]]) -> list[SecurityAuditLog]:
-        """Batch INSERT a list of event dicts into the database."""
+        """Batch INSERT a list of event dicts into the database, after the work pending in *session*."""
+        await session.flush()  # the issues the events name exist before the trigger resolves their keys
         logs = []
         for event_data in events:
             log = bounded_log(event_data)

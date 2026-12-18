@@ -81,6 +81,7 @@ docker compose up -d
 | `WIKI_TRASH_RETENTION_DAYS` | Days a deleted wiki page stays in the [wiki trash](../wiki/history-linking.md#delete-and-restore) before the worker deletes it for good, once a day, with its history, comments and attachments. Default `90`. `0` keeps the trash forever. |
 | `NOTIFICATION_RETENTION_DAYS` | Days after their last event that read or done [notifications](../notifications/index.md#how-long-notifications-are-kept) are deleted, once a day. Unread ones are kept twice as long. Default `90`. `0` keeps everything. |
 | `AGENT_ACTIVITY_RETENTION_DAYS` | Days the [work activity](../ai-agents/reporting-ai-usage.md#work-activity) that the ai-usage reporter sends is kept, counted by its UTC day; older records are deleted once a day, and the ingest refuses records that old (`expired`). Usage entries, costs, measured time and agent sessions are kept: an older session no longer shows files, lines, tests or the timeline of its work, and loses its subagent rows when it is next rebuilt. Each run that deletes rows is audited as `agent_activity_purged`. Default `400`, the oldest day the ingest accepts anyway. `0` keeps everything; otherwise at least `30` (Specivo does not start with 1 to 29). |
+| `CREDENTIAL_AUDIT_RETENTION_MONTHS` | Whole months of the credential audit trail to keep before the current one: the record of every short-lived credential the credential broker issued to an agent for an external system (GitHub, GitLab) and of every revocation. Older rows are deleted once a day; the credentials themselves are not touched. Counted like `AUDIT_LOG_RETENTION_MONTHS` (in UTC): with `24`, on 18 December 2026 the oldest kept day is 1 December 2024. Each run that deletes rows is audited as `credential_audit_purged`. Default `24`. `0` keeps everything; the shortest other value, `1`, still keeps the current month and the whole month before it. |
 | `TRUSTED_PROXIES` | Address of the reverse proxy allowed to name the client in `X-Forwarded-For`, as a JSON list of addresses or networks. Default `[]` (the connection's address is the client); the bundled stack sets the bundled nginx, `["10.213.47.2/32"]`. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
 | `TRUSTED_PROXY_HOPS` | How many proxies in a row stand in front of Specivo. Default `1`. |
 | `REALTIME_ENABLED` | Live updates in the browser over a WebSocket at `/ws/`. Default `true`. A reverse proxy of your own must let it through. See [Live updates (WebSockets)](#live-updates-websockets). |
@@ -721,6 +722,10 @@ Three jobs go through a whole table, or a project's share of it:
 - the **link graph rebuild** (**Rebuild link graph** on the project or instance settings,
   `make rebuild-links`, and the hourly backfill of projects never indexed);
 - the **embedding backfill of a model** (`POST /api/v1/admin/embedding-models/{id}/backfill/`).
+
+A fourth, `audit_issue_ids`, runs once after the upgrade to 0.19.0 and starts by itself: it fills
+the issues each older security audit row names, newest month first, 1,000 rows a batch, and resumes
+after a restart until every row has them.
 
 Each works in small batches in id order and commits every batch on its own: about 1,000 rows of the
 search index, 100 changed link sources, or 256 chunks to embed. No batch keeps a transaction open

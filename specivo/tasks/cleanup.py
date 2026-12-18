@@ -4,13 +4,16 @@ Tasks:
 - cleanup_expired_tokens: Delete expired password reset tokens and refresh tokens,
   and incoming repository and outgoing webhook deliveries past their retention period,
   and Hermes delivery ids older than seven days.
-- ensure_audit_partitions: Keep the audit log's monthly partitions and drop those past retention.
+- ensure_audit_partitions: Keep the audit log's monthly partitions and drop those past retention,
+  and queue the ``issue_ids`` backfill while it has not finished (``specivo.tasks.audit_issue_ids``).
 - purge_wiki_trash: Delete wiki pages that have been in the trash longer than
   ``WIKI_TRASH_RETENTION_DAYS``, with their attachments and files.
 - purge_old_notifications: Delete read or done notifications older than
   ``NOTIFICATION_RETENTION_DAYS`` and unread ones older than twice that.
 - purge_agent_work_activities: Delete agent work activity older than
   ``AGENT_ACTIVITY_RETENTION_DAYS`` (see ``specivo.services.agent_activity_retention``).
+- purge_credential_audit_logs: Delete credential audit rows older than
+  ``CREDENTIAL_AUDIT_RETENTION_MONTHS`` (see ``specivo.services.credential_audit_retention``).
 """
 
 from __future__ import annotations
@@ -39,6 +42,10 @@ _NOTIFICATION_PURGE_LOCK_TIMEOUT = 600  # seconds
 _ACTIVITY_PURGE_LOCK_KEY = "specivo:purge_agent_work_activities"
 # Above the purge's own time budget (``agent_activity_retention.PURGE_TIME_BUDGET_SECONDS``).
 _ACTIVITY_PURGE_LOCK_TIMEOUT = 900  # seconds
+
+_CREDENTIAL_AUDIT_PURGE_LOCK_KEY = "specivo:purge_credential_audit_logs"
+# Above the purge's own time budget (``credential_audit_retention.PURGE_TIME_BUDGET_SECONDS``).
+_CREDENTIAL_AUDIT_PURGE_LOCK_TIMEOUT = 900  # seconds
 
 _ATTACHMENT_SWEEP_LOCK_KEY = "specivo:sweep-orphan-attachments"
 _ATTACHMENT_SWEEP_LOCK_TIMEOUT = 1800  # seconds
@@ -192,6 +199,10 @@ async def _ensure_audit_partitions_async() -> None:
         if not isinstance(engine, AsyncEngine):
             raise TypeError("task_session is bound to an engine")
         await prune_partitions(engine, get_settings().audit_log_retention_months)
+    # Rows written before ``issue_ids`` existed: their backfill runs until it has finished.
+    from specivo.tasks.audit_issue_ids import queue_if_unfinished
+
+    await queue_if_unfinished()
 
 
 @worker_ready.connect
@@ -311,4 +322,34 @@ async def _purge_agent_work_activities_async() -> int:
             count = await purge_expired_activities(session, retention_days)
         if count:
             logger.info("Agent activity purge: deleted %d rows older than %d days", count, retention_days)
+        return count
+
+
+@celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
+def purge_credential_audit_logs(self) -> None:
+    """Delete credential audit rows past ``CREDENTIAL_AUDIT_RETENTION_MONTHS`` (default 24, ``0`` keeps them)."""
+    try:
+        run_async(_purge_credential_audit_logs_async())
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Credential audit purge failed: %s", exc)
+        raise self.retry(exc=exc)  # noqa: B904
+
+
+async def _purge_credential_audit_logs_async() -> int:
+    from specivo.core.config import get_settings
+    from specivo.services.credential_audit_retention import purge_expired_credential_audit
+    from specivo.tasks._async import task_session
+
+    months = get_settings().credential_audit_retention_months
+    if months == 0:
+        return 0
+
+    async with beat_lock(_CREDENTIAL_AUDIT_PURGE_LOCK_KEY, _CREDENTIAL_AUDIT_PURGE_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.debug("Credential audit purge skipped — another worker holds the lock")
+            return 0
+        async with task_session() as session:
+            count = await purge_expired_credential_audit(session, months)
+        if count:
+            logger.info("Credential audit purge: deleted %d rows older than %d months", count, months)
         return count

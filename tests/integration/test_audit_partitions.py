@@ -75,6 +75,30 @@ async def test_ensure_partitions_creates_the_current_month_and_the_next_three(se
     assert await ensure_partitions(session, today=date(2031, 11, 15)) == []
 
 
+async def test_a_new_month_gets_the_missing_issue_ids_index_and_trigger(session: AsyncSession) -> None:
+    await ensure_partitions(session, today=date(2031, 11, 15))
+    attached = await session.scalar(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM pg_inherits i JOIN pg_index x ON x.indexrelid = i.inhrelid"
+            " WHERE i.inhparent = 'ix_security_audit_issue_ids_missing'::regclass"
+            " AND x.indrelid = 'security_audit_logs_2031_12'::regclass AND x.indisvalid)"
+        )
+    )
+    assert attached
+    await session.execute(
+        text(
+            "INSERT INTO security_audit_logs (event_type, details, created_at)"
+            ' VALUES (\'sessions_revoked\', \'{"marker": "trigger-row", "issue_id": 1700000002}\', :at)'
+        ),
+        {"at": datetime(2031, 12, 3, tzinfo=UTC)},
+    )
+    assert await _home(session, "trigger-row") == "security_audit_logs_2031_12"
+    stored = await session.scalar(
+        text("SELECT issue_ids FROM security_audit_logs WHERE details->>'marker' = 'trigger-row'")
+    )
+    assert stored == [1700000002]
+
+
 async def test_ensure_partitions_moves_rows_out_of_the_default_partition(session: AsyncSession) -> None:
     await _insert(session, datetime(2031, 5, 15, 12, tzinfo=UTC), "early-row")
     await _insert(session, datetime(2031, 9, 2, tzinfo=UTC), "later-row")

@@ -3,6 +3,9 @@
 Tasks:
 - compute_similar_links: recompute the open suggestions of a project, or of
   the issues and wiki pages just embedded again (queued by the embedding task).
+  A large project ranked through the index is done in committed chunks; at
+  the soft time limit the task queues itself again to go on after the last
+  chunk done, instead of failing and starting over.
 - sweep_similar_links (beat, daily): queue a full computation for every
   project whose issues or pages carry embeddings of the default model.
 
@@ -26,8 +29,12 @@ _SWEEP_LOCK_TIMEOUT = 300  # seconds; a tick only lists projects and queues task
 
 
 @celery_app.task(bind=True, max_retries=CELERY_MAX_RETRIES, default_retry_delay=CELERY_RETRY_DELAY_LINK_GRAPH)
-def compute_similar_links(self, project_id: int | None = None, items: list[list] | None = None) -> int:
+def compute_similar_links(
+    self, project_id: int | None = None, items: list[list] | None = None, after: list | None = None
+) -> int:
     """Recompute suggested links: the whole of *project_id*, or only *items* (``[type, id]`` pairs).
+
+    *after* (``[type, id]``) goes on with a project's chunks after that item (a continuation).
 
     Idempotent: open suggestions are replaced, decided ones are kept, so a
     retry or a duplicate message redoes the same work. Returns how many
@@ -35,22 +42,31 @@ def compute_similar_links(self, project_id: int | None = None, items: list[list]
     """
     keys = [(str(t), int(i)) for t, i in items or []]
     try:
-        stored: int = run_async(_compute_async(project_id, keys))
+        resume_from = (str(after[0]), int(after[1])) if after else None
+        stored: int = run_async(_compute_async(project_id, keys, resume_from))
         return stored
     except Exception as exc:
         logger.warning("Suggested links computation failed (project_id=%s, %d item(s)): %s", project_id, len(keys), exc)
         raise self.retry(exc=exc) from exc
 
 
-async def _compute_async(project_id: int | None, items: list[tuple[str, int]]) -> int:
-    from specivo.services.link_suggestion_service import compute_for_items, compute_for_project
+async def _compute_async(
+    project_id: int | None, items: list[tuple[str, int]], after: tuple[str, int] | None = None
+) -> int:
+    from specivo.core.task_limits import soft_limit_reached
+    from specivo.services.link_suggestion_service import compute_for_items, compute_project_chunks
 
+    resume = None
     async with task_session() as session:
         if project_id is not None:
-            stored = await compute_for_project(session, project_id)
+            stored, resume = await compute_project_chunks(
+                session, project_id, after=after, should_stop=soft_limit_reached
+            )
         else:
             stored = await compute_for_items(session, items)
         await session.commit()
+    if project_id is not None and resume is not None:
+        compute_similar_links.apply_async(kwargs={"project_id": project_id, "after": list(resume)}, retry=False)
     return stored
 
 
