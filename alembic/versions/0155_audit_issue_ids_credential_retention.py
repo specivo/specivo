@@ -19,13 +19,21 @@ and a regular expression on every read. The rows now carry the answer:
 - the ``trg_security_audit_issue_ids`` trigger (``BEFORE INSERT``, on the
   partitioned table, so every partition and every month attached later has
   it), which sets the column on every insert whatever the writer gave;
-- ``ix_security_audit_issue_ids``, a GIN index, built like 0148: on the
-  parent alone (``ON ONLY``, invalid until complete), ``CREATE INDEX
-  CONCURRENTLY`` on each partition, attached. A month created later gets it
-  from the parent when it is attached.
+- ``ix_security_audit_issue_ids_missing``, a partial index of the rows
+  still without the column (``(id) WHERE issue_ids IS NULL``), built like
+  0148: on the parent alone (``ON ONLY``, invalid until complete), ``CREATE
+  INDEX CONCURRENTLY`` on each partition, attached. A month created later
+  gets it from the parent when it is attached. The backfill finds its rows
+  through it, and this migration checks through it whether any row is left;
+  once every row is filled it is empty. No GIN index on the column: every
+  read narrows by agent session or project first and tests the column per
+  row, which a GIN index cannot serve, while every audit insert would pay
+  for one.
 
 The column, the functions and the trigger are added in one short
-transaction, so no row is written without the column in between. Rows
+transaction, so no row is written without the column in between; it waits
+at most ``lock_timeout`` (10 s) for the table's lock, and fails with a clear
+message instead of queueing every audit write behind it. Rows
 written before it are filled by the ``audit_issue_ids`` maintenance job, which
 the workers start by themselves (newest month first, resumable; done only
 after a whole walk finds no row left). Whatever the job's state, the reads
@@ -44,7 +52,7 @@ cancelled build left is dropped and built again, an index built but not
 attached is attached, partitions already covered are skipped, and the
 column, functions and trigger are replaced.
 
-Downgrade drops the trigger, the functions, the GIN index (with its
+Downgrade drops the trigger, the functions, the partial index (with its
 partitions' indexes), the column, the job's row and the credential index.
 """
 
@@ -60,16 +68,19 @@ branch_labels = None
 depends_on = None
 
 _PARENT = "security_audit_logs"
-_GIN = "ix_security_audit_issue_ids"
-_GIN_SUFFIX = "issue_ids_idx"
-_GIN_BODY = "USING gin (issue_ids)"
+_MISSING = "ix_security_audit_issue_ids_missing"
+_MISSING_SUFFIX = "issue_ids_missing_idx"
+_MISSING_BODY = "(id) WHERE issue_ids IS NULL"
+#: How long the column's DDL waits for the audit table's lock before it gives up.
+_LOCK_TIMEOUT = "10s"
 _TRIGGER = "trg_security_audit_issue_ids"
 _JOB = "audit_issue_ids"
 _CREDENTIAL_INDEX = "ix_credential_audit_logs_created_at"
 
 # The rule of ``specivo.services.audit_issue_refs``. Never fails on a row's content: keys are at most
-# nine digits, numbers outside the id range or not whole are skipped, and details that are not an
-# object name nothing by key of the id keys.
+# nine digits, numbers outside the id range or not whole are
+# skipped, and details that are not an object name nothing by the id keys. A string longer than 160
+# characters (a project key is at most 128, the number nine digits) is not matched against the pattern.
 _DERIVE_FUNCTION = r"""
     CREATE OR REPLACE FUNCTION security_audit_issue_ids(details jsonb, resource_type text, resource_id integer)
     RETURNS integer[] AS $$
@@ -77,7 +88,8 @@ _DERIVE_FUNCTION = r"""
             SELECT m[1] AS project_key, CAST(m[2] AS integer) AS number
             FROM jsonb_path_query(details, '$.** ? (@.type() == "string")') AS s(value)
             CROSS JOIN LATERAL regexp_match(
-                upper(s.value #>> '{}'), '^(?:ISSUE:)?([A-Z][A-Z0-9_]*)-([0-9]{1,9})$'
+                upper(CASE WHEN length(s.value #>> '{}') <= 160 THEN s.value #>> '{}' END),
+                '^(?:ISSUE:)?([A-Z][A-Z0-9_]*)-([0-9]{1,9})$'
             ) AS m
             WHERE m IS NOT NULL
         ),
@@ -90,26 +102,26 @@ _DERIVE_FUNCTION = r"""
         )
         SELECT COALESCE(array_agg(DISTINCT ids.id ORDER BY ids.id), '{}')
         FROM (
-            SELECT i.id FROM keys JOIN issues i ON i.project_key = keys.project_key
+            SELECT i.id FROM keys JOIN public.issues i ON i.project_key = keys.project_key
                 AND i.sequence_number = keys.number
             UNION ALL
-            SELECT a.issue_id FROM keys JOIN issue_ref_aliases a ON a.old_project_key = keys.project_key
+            SELECT a.issue_id FROM keys JOIN public.issue_ref_aliases a ON a.old_project_key = keys.project_key
                 AND a.old_sequence_number = keys.number
             UNION ALL
             SELECT CAST(n AS integer) FROM numbers WHERE n = trunc(n) AND n BETWEEN 1 AND 2147483647
             UNION ALL
             SELECT resource_id WHERE resource_type = 'issue' AND resource_id IS NOT NULL
         ) AS ids(id)
-    $$ LANGUAGE sql STABLE SET search_path = pg_catalog, public
+    $$ LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp
 """
 
 _FILL_FUNCTION = """
     CREATE OR REPLACE FUNCTION security_audit_issue_ids_fill() RETURNS trigger AS $$
     BEGIN
-        NEW.issue_ids := security_audit_issue_ids(NEW.details, NEW.resource_type, NEW.resource_id);
+        NEW.issue_ids := public.security_audit_issue_ids(NEW.details, NEW.resource_type, NEW.resource_id);
         RETURN NEW;
     END;
-    $$ LANGUAGE plpgsql SET search_path = pg_catalog, public
+    $$ LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp
 """
 
 
@@ -151,7 +163,16 @@ def _covered(parent_index: str) -> set[str]:
 
 
 def _add_issue_ids() -> None:
-    op.execute(f"ALTER TABLE {_PARENT} ADD COLUMN IF NOT EXISTS issue_ids integer[]")
+    op.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
+    try:
+        op.execute(f"ALTER TABLE {_PARENT} ADD COLUMN IF NOT EXISTS issue_ids integer[]")
+    except Exception as exc:
+        if "lock timeout" not in str(exc):
+            raise
+        raise RuntimeError(
+            f"{_PARENT} stayed locked for {_LOCK_TIMEOUT} (a long transaction or a running audit export holds it). "
+            "Stop the api and worker containers, or wait for it to end, then run the migration again."
+        ) from exc
     op.execute(_DERIVE_FUNCTION)
     op.execute(_FILL_FUNCTION)
     op.execute(f"DROP TRIGGER IF EXISTS {_TRIGGER} ON {_PARENT}")
@@ -161,15 +182,15 @@ def _add_issue_ids() -> None:
     )
 
 
-def _build_gin_index() -> None:
-    op.execute(f"CREATE INDEX IF NOT EXISTS {_GIN} ON ONLY {_PARENT} {_GIN_BODY}")
-    covered = _covered(_GIN)
+def _build_missing_index() -> None:
+    op.execute(f"CREATE INDEX IF NOT EXISTS {_MISSING} ON ONLY {_PARENT} {_MISSING_BODY}")
+    covered = _covered(_MISSING)
     for partition in [p for p in _partitions() if p not in covered]:
-        child = f"{partition}_{_GIN_SUFFIX}"[:63]
+        child = f"{partition}_{_MISSING_SUFFIX}"[:63]
         if _index_valid(child) is False:
             op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {_ident(child)}")
-        op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {_ident(child)} ON {_ident(partition)} {_GIN_BODY}")
-        op.execute(f"ALTER INDEX {_GIN} ATTACH PARTITION {_ident(child)}")
+        op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {_ident(child)} ON {_ident(partition)} {_MISSING_BODY}")
+        op.execute(f"ALTER INDEX {_MISSING} ATTACH PARTITION {_ident(child)}")
 
 
 def _create_credential_index() -> None:
@@ -179,7 +200,10 @@ def _create_credential_index() -> None:
 
 
 def _mark_backfill() -> None:
-    """Mark the backfill done when no row lacks the column (a new instance); otherwise leave it to the workers."""
+    """Mark the backfill done when no row lacks the column (a new instance); otherwise leave it to the workers.
+
+    The check reads the partial index of the rows without the column, so it costs nothing on a large table.
+    """
     bind = op.get_bind()
     missing = bind.scalar(text(f"SELECT EXISTS (SELECT 1 FROM {_PARENT} WHERE issue_ids IS NULL)"))  # noqa: S608
     if missing:
@@ -199,7 +223,7 @@ def _mark_backfill() -> None:
 def upgrade() -> None:
     _add_issue_ids()
     with op.get_context().autocommit_block():
-        _build_gin_index()
+        _build_missing_index()
         _create_credential_index()
     _mark_backfill()
 
@@ -208,7 +232,7 @@ def downgrade() -> None:
     op.execute(f"DROP TRIGGER IF EXISTS {_TRIGGER} ON {_PARENT}")
     op.execute("DROP FUNCTION IF EXISTS security_audit_issue_ids_fill()")
     op.execute("DROP FUNCTION IF EXISTS security_audit_issue_ids(jsonb, text, integer)")
-    op.execute(f"DROP INDEX IF EXISTS {_GIN}")
+    op.execute(f"DROP INDEX IF EXISTS {_MISSING}")
     op.execute(f"ALTER TABLE {_PARENT} DROP COLUMN IF EXISTS issue_ids")
     op.execute(text("DELETE FROM maintenance_jobs WHERE job = :job").bindparams(job=_JOB))
     with op.get_context().autocommit_block():

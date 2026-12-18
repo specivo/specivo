@@ -1,10 +1,11 @@
-"""Migration 0155: ``issue_ids`` with its function, trigger and GIN index; the credential audit time index.
+"""Migration 0155: ``issue_ids`` with its function, trigger and missing-rows index; the credential time index.
 
 Runs Alembic in a subprocess against the test database, so it changes schema
 shared by every test and is marked ``serial``. Rows written at 0154 come out
 of the upgrade without the column (left to the backfill job, which is not
 marked done); a row written after it gets the column from the trigger. The
-GIN index is valid on the parent and on every partition; the downgrade takes
+partial index of the rows without it is valid on the parent and on every partition,
+and the check of the migration and the backfill's probe read it; the downgrade takes
 everything away and a second upgrade puts it back. The upgrade always ends at
 head, and the rows the test wrote are deleted, even when an assertion fails.
 """
@@ -62,15 +63,15 @@ async def _column_of(note: str) -> list:
     )
 
 
-async def _gin_state() -> tuple[bool | None, int, int]:
+async def _missing_state() -> tuple[bool | None, int, int]:
     """(parent index valid, partitions, partitions with a valid attached index)."""
     parent = await _execute(
-        "SELECT x.indisvalid FROM pg_index x WHERE x.indexrelid = to_regclass('ix_security_audit_issue_ids')"
+        "SELECT x.indisvalid FROM pg_index x WHERE x.indexrelid = to_regclass('ix_security_audit_issue_ids_missing')"
     )
     partitions = await _execute("SELECT count(*) FROM pg_inherits WHERE inhparent = 'security_audit_logs'::regclass")
     covered = await _execute(
         "SELECT count(*) FROM pg_inherits i JOIN pg_index x ON x.indexrelid = i.inhrelid"
-        " WHERE i.inhparent = to_regclass('ix_security_audit_issue_ids') AND x.indisvalid"
+        " WHERE i.inhparent = to_regclass('ix_security_audit_issue_ids_missing') AND x.indisvalid"
     )
     return (parent[0][0] if parent else None), partitions[0][0], covered[0][0] if parent else 0
 
@@ -90,7 +91,7 @@ async def _schema() -> dict[str, bool]:
             "EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_security_audit_issue_ids'"
             " AND tgrelid = 'security_audit_logs'::regclass)"
         ),
-        "gin": await _exists("to_regclass('ix_security_audit_issue_ids') IS NOT NULL"),
+        "missing index": await _exists("to_regclass('ix_security_audit_issue_ids_missing') IS NOT NULL"),
         "credential index": await _exists("to_regclass('ix_credential_audit_logs_created_at') IS NOT NULL"),
     }
 
@@ -111,8 +112,24 @@ async def test_the_upgrade_adds_the_column_trigger_and_indexes_and_the_downgrade
         assert not await _job_done()
         await _insert("after")
         assert await _column_of("after") == [([1700000001],)]
-        valid, partitions, covered = await _gin_state()
+        valid, partitions, covered = await _missing_state()
         assert valid is True and partitions > 0 and covered == partitions
+        # The migration's check and the backfill's probe read the partial index, not the table: on a
+        # partition of 5,000 filled rows (1985, the default partition) with real statistics.
+        await _execute(
+            "INSERT INTO security_audit_logs (event_type, details, created_at)"
+            " SELECT 'resource_access', jsonb_build_object('marker', CAST(:m AS text)),"
+            " timestamptz '1985-01-01 00:00+00' + g * interval '1 minute' FROM generate_series(1, 5000) AS g",
+            {"m": _MARKER},
+        )
+        await _execute("ANALYZE security_audit_logs_default")
+        for sql in (
+            "SELECT EXISTS (SELECT 1 FROM security_audit_logs_default WHERE issue_ids IS NULL)",
+            "SELECT id FROM security_audit_logs_default WHERE id < 9223372036854775807 AND issue_ids IS NULL"
+            " ORDER BY id DESC LIMIT 1000",
+        ):
+            plan = "\n".join(str(row[0]) for row in await _execute(f"EXPLAIN {sql}"))
+            assert "issue_ids_missing" in plan and "Seq Scan" not in plan, plan
 
         # An upgrade with no row lacking the column marks the backfill done.
         _alembic("downgrade", "0154")
@@ -120,7 +137,7 @@ async def test_the_upgrade_adds_the_column_trigger_and_indexes_and_the_downgrade
         await _execute("DELETE FROM security_audit_logs WHERE details->>'marker' = :m", {"m": _MARKER})
         _alembic("upgrade", "0155")
         assert await _job_done()  # nothing to fill: marked done
-        valid, partitions, covered = await _gin_state()
+        valid, partitions, covered = await _missing_state()
         assert valid is True and covered == partitions
     finally:
         _alembic("upgrade", "head")

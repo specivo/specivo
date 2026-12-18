@@ -82,6 +82,8 @@ DETAIL_STRINGS = '$.** ? (@.type() == "string")'
 DETAIL_ISSUE_IDS = '$.keyvalue() ? (@.key like_regex "^issue(_id|_ids|s)?$").value.** ? (@.type() == "number")'
 #: An issue key (``ACME-12``, also ``issue:ACME-12``), upper-cased: the project key and the number.
 ISSUE_KEY_RE = "^(?:ISSUE:)?([A-Z][A-Z0-9_]*)-([0-9]{1,9})$"
+#: Longer strings are not matched against it (a project key is at most 128 characters, the number nine digits).
+KEY_MAX_LENGTH = 160
 
 # ---------------------------------------------------------------------------
 # Predicates and columns on security_audit_logs
@@ -149,20 +151,25 @@ def _detail_keys(name: str) -> Any:
         .render_derived()
         .alias(f"{name}_strings")
     )
-    parts = func.regexp_match(
-        func.upper(strings.c.value.op("#>>")(literal_column("'{}'::text[]"))), ISSUE_KEY_RE, type_=ARRAY(Text)
-    )
+    value = strings.c.value.op("#>>")(literal_column("'{}'::text[]"))
+    parts = func.regexp_match(func.upper(value), ISSUE_KEY_RE, type_=ARRAY(Text))
     return (
         select(parts[1].label("project_key"), cast(parts[2], Integer).label("number"))
         .select_from(strings)
+        .where(func.length(value) <= KEY_MAX_LENGTH)
         .subquery(f"{name}_keys")
     )
 
 
 def _detail_numbers(name: str) -> Any:
     """The numbers under the issue id keys of the details, as ``numeric``."""
+    # ``keyvalue()`` needs an object: details of any other shape name no id (as in the SQL function).
+    details = case(
+        (func.jsonb_typeof(SecurityAuditLog.details) == "object", SecurityAuditLog.details),
+        else_=literal_column("'{}'::jsonb"),
+    )
     numbers = (
-        func.jsonb_path_query(SecurityAuditLog.details, cast(literal(DETAIL_ISSUE_IDS), JSONPATH))
+        func.jsonb_path_query(details, cast(literal(DETAIL_ISSUE_IDS), JSONPATH))
         .table_valued("value")
         .render_derived()
         .alias(f"{name}_numbers")

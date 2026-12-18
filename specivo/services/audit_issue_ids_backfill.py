@@ -20,9 +20,14 @@ again: one attached or created meanwhile is walked too. The job is marked
 done only after a whole walk filled no row; a walk that filled rows is
 followed by another from the top, which also finds rows written in a gap (by
 a process that ran without the trigger, or below a cursor already passed).
-The second walk costs one backward index scan per partition. The reads do
-not depend on it: they read a row without the column with the regular
-expression whatever the job's state (``specivo.services.audit_issue_refs``).
+Every probe for such rows reads the partial index of the rows without the
+column (``ix_security_audit_issue_ids_missing``), so a confirming walk over
+filled partitions costs an index lookup each, not a scan. At most
+:data:`MAX_WALKS` walks: rows still appearing after that (something keeps
+writing them without the trigger) are left, with a warning giving their
+count, and the job is marked done anyway. The reads do not depend on the job:
+they read a row without the column with the regular expression whatever its
+state (``specivo.services.audit_issue_refs``).
 """
 
 from __future__ import annotations
@@ -46,6 +51,8 @@ logger = logging.getLogger(__name__)
 BATCH = 1000
 #: A run works this long, then leaves the rest to the next one.
 SLICE_SECONDS = 120.0
+#: Walks over the partitions before the job finishes even if rows keep appearing without the column.
+MAX_WALKS = 3
 
 PARENT = "security_audit_logs"
 _MONTHLY = re.compile(rf"^{PARENT}_(\d{{4}})_(\d{{2}})$")
@@ -145,21 +152,38 @@ class _Walk:
 
 async def _fill(session: AsyncSession, run: jobs.JobRun, deadline: float, batch_size: int) -> str:
     cursor = dict(run.cursor)
-    walk = _Walk(list(cursor.get("done", [])), int(cursor.get("walk", 0)), int(cursor.get("walk_filled", 0)))
-    while True:
+    walk: _Walk | None = _Walk(
+        list(cursor.get("done", [])), int(cursor.get("walk", 0)), int(cursor.get("walk_filled", 0))
+    )
+    while walk is not None:
         todo = [p for p in await partitions(session) if p not in walk.done]
         if not todo:
-            if walk.filled == 0:
-                return FINISHED
-            # This walk filled rows: walk again from the top until one finds none left.
-            walk = _Walk([], walk.number + 1, 0)
-            await jobs.advance(session, run, walk.cursor(), 0)
-            await session.commit()
+            walk = await _next_walk(session, run, walk)
             continue
         before = int(cursor.get("before") or _TOP) if cursor.get("partition") == todo[0] else _TOP
         if not await _fill_partition(session, run, walk, todo[0], before, deadline, batch_size):
             return CONTINUE
         cursor = {}
+    return FINISHED
+
+
+async def _next_walk(session: AsyncSession, run: jobs.JobRun, walk: _Walk) -> _Walk | None:
+    """After a whole walk: the next one from the top when it filled rows, or None when the job is done."""
+    if walk.filled == 0:
+        return None
+    if walk.number + 1 >= MAX_WALKS:
+        left = await session.scalar(text(f"SELECT count(*) FROM {PARENT} WHERE issue_ids IS NULL"))  # noqa: S608
+        logger.warning(
+            "Audit issue ids: %d walks done and %d row(s) still without issue_ids; finishing anyway "
+            "(they are read with the regular expression)",
+            MAX_WALKS,
+            int(left or 0),
+        )
+        return None
+    walk = _Walk([], walk.number + 1, 0)
+    await jobs.advance(session, run, walk.cursor(), 0)
+    await session.commit()
+    return walk
 
 
 async def _fill_partition(

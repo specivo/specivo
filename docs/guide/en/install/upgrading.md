@@ -592,8 +592,10 @@ The pool of the `api` is now set with `DB_POOL_SIZE` and `DB_MAX_OVERFLOW` (the 
 
 Migration `0155` adds `issue_ids` to the security audit log: the issues each row names (issue keys
 in its details, old keys of moved issues, issue ids, and the issue the row is about). A trigger
-fills it on every new row, and a GIN index on it is built `CONCURRENTLY` on each monthly partition,
-so Specivo keeps working during the upgrade. The agent session pages, their REST events and an
+fills it on every new row. A small index of the rows still without it is built `CONCURRENTLY` on
+each monthly partition, so Specivo keeps working during the upgrade. Adding the column waits at most
+10 seconds for the audit table's lock; if a long transaction holds it, the migration stops with a
+message saying so: run `make migrate` again once it has ended. The agent session pages, their REST events and an
 issue's **Agents** tab now read it, instead of searching every row's details on each request.
 
 Rows written before the upgrade are filled by a background job, `audit_issue_ids`. Nobody starts
@@ -623,8 +625,10 @@ To keep everything, set `CREDENTIAL_AUDIT_RETENTION_MONTHS=0` in `.env` and run
 
 Suggested links compare each item with the others of its kind in its project. Above 20,000 issues
 (or wiki pages) in a project, they now search the semantic index (HNSW) instead of comparing every
-pair, so a full rebuild of a large project takes a fraction of the time. The results
-are the same apart from ties. Smaller projects keep the exact comparison. Nothing to do.
+pair, so a full rebuild of a large project takes a fraction of the time. Such a project is
+ranked 2,000 items at a time, each batch committed and limited to 10 minutes, and a rebuild
+that reaches the background task's time limit goes on in a new task where it stopped. The
+results are the same apart from ties. Smaller projects keep the exact comparison. Nothing to do.
 
 ## Upgrading to 0.18.0
 

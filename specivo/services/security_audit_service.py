@@ -1201,9 +1201,12 @@ class SecurityAuditService:
         fields.setdefault("details", {})
         log = bounded_log(fields)
         if savepoint:
-            async with session.begin_nested():
+            async with session.begin_nested():  # flushes the work pending in the session first
                 session.add(log)
         else:
+            # The work this event records goes in first: the insert trigger resolves the issue keys the
+            # details name (``issue_ids``), so an issue created in the same session must exist by then.
+            await session.flush()
             session.add(log)
             await session.flush()
         return log
@@ -1266,7 +1269,8 @@ class SecurityAuditService:
 
     @classmethod
     async def flush_events(cls, session: AsyncSession, events: list[dict[str, Any]]) -> list[SecurityAuditLog]:
-        """Batch INSERT a list of event dicts into the database."""
+        """Batch INSERT a list of event dicts into the database, after the work pending in *session*."""
+        await session.flush()  # the issues the events name exist before the trigger resolves their keys
         logs = []
         for event_data in events:
             log = bounded_log(event_data)

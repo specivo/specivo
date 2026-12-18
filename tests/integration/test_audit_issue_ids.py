@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, text, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp import audit_hold
@@ -259,3 +259,98 @@ async def test_every_write_path_fills_the_column(
         )
     )
     assert unfilled is None
+
+
+async def test_an_issue_created_in_the_same_unflushed_session_is_resolved(
+    db_session: AsyncSession, sw: StepsWorld
+) -> None:
+    """Outside a request (jobs, CLI, importers) the event is written at once: the issue goes in first."""
+    from tests.factories.issue import IssueFactory
+
+    tracker, status, priority = sw.tw.lookups
+    seq = int(sw.tw.p.issue_sequence or 0) + 100
+    issue = IssueFactory.build(
+        project_id=sw.tw.p.id,
+        project_key=sw.tw.p.key,
+        sequence_number=seq,
+        tracker_id=tracker.id,
+        status_id=status.id,
+        priority_id=priority.id,
+        author_id=sw.tw.manager.id,
+        subject="Created with its event",
+    )
+    db_session.add(issue)  # not flushed: the event below is the first write
+    log = await SecurityAuditService().log_event(
+        db_session, AuditEvent.RESOURCE_ACCESS, details={"path": "same-flush", "issue_ref": f"{sw.tw.p.key}-{seq}"}
+    )
+    assert issue.id is not None
+    assert await _stored(db_session, int(log.id)) == [issue.id]
+
+    pending = IssueFactory.build(
+        project_id=sw.tw.p.id,
+        project_key=sw.tw.p.key,
+        sequence_number=seq + 1,
+        tracker_id=tracker.id,
+        status_id=status.id,
+        priority_id=priority.id,
+        author_id=sw.tw.manager.id,
+        subject="Created with a batched event",
+    )
+    db_session.add(pending)
+    (batched,) = await SecurityAuditService.flush_events(
+        db_session, [{"event_type": "resource_access", "details": {"issue_ref": f"{sw.tw.p.key}-{seq + 1}"}}]
+    )
+    assert await _stored(db_session, int(batched.id)) == [pending.id]
+
+
+#: Details in every shape, with what the rule names in them (``first``/``second``: issues, ``alias``: the
+#: old key of the second, numbers as they are).
+_SHAPES: dict[str, tuple[str, str]] = {
+    "key": ('{"issue_ref": "@first"}', "first"),
+    "issue: prefix": ('{"target_ref": "issue:@first"}', "first"),
+    "lower case": ('{"note": "@first_lower"}', "first"),
+    "old key": ('{"note": "ASTOLD-7"}', "second"),
+    "nested list": ('{"a": {"b": [["x", "@second"]]}}', "second"),
+    "whole float id": ('{"issue_id": @second_id.0}', "second"),
+    "fractional id": ('{"issue_id": 7.5}', ""),
+    "out of range id": ('{"issues": [99999999999, -4, 0]}', ""),
+    "id under another key": ('{"page_id": @first_id}', ""),
+    "list details": ('["@first", 3]', "first"),
+    "string details": ('"@first"', "first"),
+    "long string": ('{"note": "@long"}', ""),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(_SHAPES))
+async def test_the_column_equals_the_regular_expression_rule(
+    db_session: AsyncSession, sw: StepsWorld, shape: str
+) -> None:
+    from specivo.services.audit_issue_refs import _regex_issue_ids
+
+    first, second = sw.tw.issues[0], sw.tw.issues[1]
+    db_session.add(IssueRefAlias(old_project_key="ASTOLD", old_sequence_number=7, issue_id=second.id))
+    await db_session.flush()
+    raw, names = _SHAPES[shape]
+    details = (
+        raw.replace("@first_lower", first.display_key.lower())
+        .replace("@first_id", str(first.id))
+        .replace("@second_id", str(second.id))
+        .replace("@first", first.display_key)
+        .replace("@second", second.display_key)
+        .replace("@long", "A" * 200 + "-1")
+    )
+    row_id = await db_session.scalar(
+        text(
+            "INSERT INTO security_audit_logs (event_type, details) VALUES ('resource_access', CAST(:d AS jsonb))"
+            " RETURNING id"
+        ),
+        {"d": details},
+    )
+    regex = _regex_issue_ids().subquery("regex_ids")
+    by_regex = select(func.coalesce(func.array_agg(regex.c.id), text("'{}'::integer[]"))).scalar_subquery()
+    column, rule = (
+        await db_session.execute(select(SecurityAuditLog.issue_ids, by_regex).where(SecurityAuditLog.id == row_id))
+    ).one()
+    expected = {"first": [first.id], "second": [second.id], "": []}[names]
+    assert column == expected
+    assert sorted(rule) == column

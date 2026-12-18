@@ -60,8 +60,8 @@ class SecurityAuditLog(Base):
             text("(details ->> 'throttle_claim')"),
             postgresql_where=text("details ? 'throttle_claim'"),
         ),
-        # The rows that name an issue (``issue_ids``, migration 0155).
-        Index("ix_security_audit_issue_ids", "issue_ids", postgresql_using="gin"),
+        # The rows still without ``issue_ids``, for its backfill (migration 0155): empty once it is done.
+        Index("ix_security_audit_issue_ids_missing", "id", postgresql_where=text("issue_ids IS NULL")),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 

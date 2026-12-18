@@ -112,6 +112,26 @@ async def test_a_row_left_without_the_column_behind_the_walk_keeps_the_job_from_
     assert await _filled(db_session, ids) == {i: [n] for i, n in zip(ids, numbers, strict=True)}
 
 
+async def test_rows_that_keep_appearing_without_the_column_stop_after_the_walk_cap(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Something writing rows without the column after every walk: the job finishes after MAX_WALKS, saying so."""
+    ids, _numbers = await _seed(db_session, 2)
+    real_advance = backfill.jobs.advance
+
+    async def advance(session: AsyncSession, run: Any, cursor: dict[str, Any], processed: int) -> None:
+        await real_advance(session, run, cursor, processed)
+        if len(cursor["done"]) == len(await backfill.partitions(session)):
+            await session.execute(update(SecurityAuditLog).where(SecurityAuditLog.id == ids[0]).values(issue_ids=None))
+
+    monkeypatch.setattr(backfill.jobs, "advance", advance)
+    with caplog.at_level("WARNING", logger=backfill.__name__):
+        assert await backfill.run_slice(db_session, batch_size=2) == backfill.FINISHED
+    job = await _job(db_session)
+    assert job is not None and job.state == JOB_DONE and job.cursor["walk"] == backfill.MAX_WALKS - 1
+    assert "1 row(s) still without issue_ids" in caplog.text
+
+
 async def test_the_partitions_come_newest_month_first_and_the_default_last(db_session: AsyncSession) -> None:
     names = await backfill.partitions(db_session)
     monthly = [n for n in names if n != "security_audit_logs_default"]
