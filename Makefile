@@ -294,12 +294,18 @@ test-db-down:
 	$(TEST_COMPOSE) down
 	$(remove-old-test-redis)
 
-# Reset test DB: destroy and recreate (clears all leftover data)
+# Reset test DB: destroy and recreate (clears all leftover data). The migration needs a
+# SECRET_KEY to build its settings, and SECRET_KEY is not exported (above): it gets the public
+# CI test key, which a fresh test database never uses (no sealed secrets to rewrite). The
+# migration is pinned to the test database (TEST_DATABASE_URL, else the test stack's port), so
+# a DATABASE_URL from .env or the shell is never migrated with that key.
+TEST_MIGRATE = DATABASE_URL="$${TEST_DATABASE_URL:-postgresql+asyncpg://specivo:specivo@localhost:$${SPECIVO_TEST_DB_PORT:-5433}/specivo_test}" \
+	SECRET_KEY=ci-test-secret-key-minimum-32-bytes-for-hs256 ALLOW_INSECURE_SECRET_KEY=true
 test-db-reset:
 	$(TEST_COMPOSE) down -v
 	$(remove-old-test-redis)
 	$(TEST_COMPOSE) up -d --wait
-	$(RUN) alembic upgrade head
+	$(TEST_MIGRATE) $(RUN) alembic upgrade head
 
 # Compose smoke test of scripts/pg-upgrade.sh: builds the image, installs the stack in a
 # scratch directory on PostgreSQL 18, upgrades it to 19 and rolls back. Needs Docker and

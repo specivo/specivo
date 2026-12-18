@@ -165,10 +165,41 @@ def _plan_nodes(node: dict) -> list[dict]:
     return nodes
 
 
-async def test_the_batch_is_the_oldest_rows_read_on_the_usage_date_index(db_session: AsyncSession) -> None:
+#: Rows the plan test gives the table: enough that the index beats a scan and a sort, as on a real instance.
+PLAN_ROWS = 5000
+
+
+async def _planner_sees_a_full_table(db: AsyncSession, user: User) -> None:
+    """Store :data:`PLAN_ROWS` activities over many days and ANALYZE the table, in the test's transaction.
+
+    Without this the plan follows whatever statistics the shared test database has: on a table
+    other tests filled and emptied, an autovacuum's ANALYZE records it as (nearly) empty, and the
+    planner then rightly prefers a scan and a sort. ANALYZE counts the transaction's own rows.
+    """
+    entry = await _entry(db, user, date(2024, 1, 1), "awret-plan")
+    db.add_all(
+        AgentWorkActivity(
+            user_id=user.id,
+            reporter_user_id=user.id,
+            idempotency_key=f"awret-plan-{n}",
+            usage_entry_id=entry.id,
+            tool_slug=entry.tool_slug,
+            external_session_id=entry.external_session_id,
+            usage_date=date(2024, 1, 1) + timedelta(days=n // 10),
+            level="counts",
+            activity_version=1,
+        )
+        for n in range(PLAN_ROWS)
+    )
+    await db.flush()
+    await db.execute(text("ANALYZE agent_work_activities"))
+
+
+async def test_the_batch_is_the_oldest_rows_read_on_the_usage_date_index(db_session: AsyncSession, agent: User) -> None:
     # A generic plan (asyncpg's prepared statements) knows neither the cutoff nor the batch size.
     # The batch is fetched first (an InitPlan) in usage_date order, which the index gives without
     # a sort; the delete never joins the batch against the table.
+    await _planner_sees_a_full_table(db_session, agent)
     stmt = purge_batch_statement(date(2026, 1, 1), 1000)
     sql = str(stmt.compile(dialect=db_session.get_bind().dialect, compile_kwargs={"render_postcompile": True}))
     await db_session.execute(
