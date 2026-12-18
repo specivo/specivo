@@ -881,6 +881,12 @@ upgrade is that large and the list is right, set `ATTACHMENT_FILE_SWEEP_MAX_FILE
 `celery-worker`, and remove the line again the next day. The attachments directory must belong to
 one instance only. See [Configuration](configuration.md#key-variables) for these settings.
 
+### Credential broker history (migration `0160`)
+
+Migration `0160` rewrites every row of the credential audit log once (`credential_audit_logs`, to keep each
+row's system name and agent login), so its time grows with that table. Its downgrade deletes the audit rows of
+external systems and agents deleted after the upgrade.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again

@@ -9,105 +9,40 @@
   validate again after reactivation unless they expired or were revoked;
 - the system list shows whether each system is active.
 
+Secrets, history, issue and revoke audit and validation are in
+``test_credential_broker_hardening.py``.
+
 The credential broker router is not mounted in the product app, so this module
 mounts it on an app of its own.
 """
 
 from __future__ import annotations
 
-import contextlib
-import functools
-from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import timedelta
-from typing import Any
 
 import pytest
-import pytest_asyncio
 from fastapi import FastAPI, Request
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.api.v1.admin.credentials import router as credentials_router
-from specivo.core.database import get_db
 from specivo.core.utils import utcnow
 from specivo.models.credential import ExternalSystem, IssuedCredential
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
-from specivo.services.api_key_service import ApiKeyService
-from specivo.services.credential_broker_service import CredentialBrokerService, ExternalSystemInactiveError
+from specivo.services.credential_broker_service import ExternalSystemInactiveError
 from specivo.services.security_audit_service import AuditEvent
-from specivo.testing.conftest_base import _create_test_app, _make_test_get_db, only_own_audit_rows
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
-from tests.factories.user import TEST_PASSWORD, AdminUserFactory, ServiceAccountFactory, UserFactory
+from tests.factories.user import ServiceAccountFactory, UserFactory
+from tests.integration.credential_broker.conftest import broker, client_for, make_system, make_user
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
-_broker = CredentialBrokerService()
-
-
-@functools.cache
-def _broker_app() -> FastAPI:
-    """The test app with the (otherwise unmounted) credential broker router."""
-    app = _create_test_app()
-    app.include_router(credentials_router, prefix="/api/v1")
-    return app
-
-
-async def _user(db: AsyncSession, factory: Any, login: str) -> User:
-    user = factory.build(login=login, status="active")
-    db.add(user)
-    await db.flush()
-    return user
-
-
-async def _system(db: AsyncSession, name: str = "extsys-gitlab") -> ExternalSystem:
-    system = ExternalSystem(system_type="gitlab", name=name, config={"url": "https://git.example"})
-    db.add(system)
-    await db.flush()
-    return system
-
-
-@pytest_asyncio.fixture
-async def broker_app(
-    db_engine: AsyncEngine, _test_connection: AsyncConnection, db_session: AsyncSession
-) -> AsyncGenerator[FastAPI]:
-    from specivo.core.database import set_engine
-
-    app = _broker_app()
-    set_engine(db_engine)
-    app.dependency_overrides[get_db] = _make_test_get_db(_test_connection)
-    yield app
-    app.dependency_overrides.clear()
-
-
-@contextlib.asynccontextmanager
-async def _client_for(
-    app: FastAPI, db: AsyncSession, user: User | None, *, api_key: bool = False, project_key: str | None = None
-) -> AsyncIterator[AsyncClient]:
-    """A client for *user*: signed in with a session (JWT), or with an API key, or anonymous."""
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        if user is not None and api_key:
-            scopes = {"projects": [project_key]} if project_key is not None else None
-            _, raw = await ApiKeyService().create_key(db, user_id=user.id, name="extsys-automation", scopes=scopes)
-            await db.flush()
-            client.headers["Authorization"] = f"Bearer {raw}"
-        elif user is not None:
-            resp = await client.post("/api/v1/auth/login/", json={"login": user.login, "password": TEST_PASSWORD})
-            assert resp.status_code == 200, resp.text
-            client.headers["Authorization"] = f"Bearer {resp.json()['access_token']}"
-        yield client
-
-
-@pytest_asyncio.fixture
-async def admin(db_session: AsyncSession) -> User:
-    return await _user(db_session, AdminUserFactory, "extsys_admin")
-
-
-@pytest_asyncio.fixture
-async def admin_http(broker_app: FastAPI, db_session: AsyncSession, admin: User) -> AsyncGenerator[AsyncClient]:
-    async with _client_for(broker_app, db_session, admin) as client:
-        yield client
+_broker = broker
+_user = make_user
+_system = make_system
+_client_for = client_for
 
 
 def _url(system: ExternalSystem, action: str) -> str:
@@ -139,11 +74,11 @@ async def test_admin_deactivates_and_reactivates_a_system_and_both_are_audited(
     system = await _system(db_session)
 
     agent = await _user(db_session, ServiceAccountFactory, "extsys_agent_audit")
-    await _broker.issue_credential(db_session, system.id, agent.id, scope={})
-    expired, _ = await _broker.issue_credential(db_session, system.id, agent.id, scope={})
+    await _broker.issue_credential(db_session, system.id, agent.id, scope={}, actor=admin)
+    expired, _ = await _broker.issue_credential(db_session, system.id, agent.id, scope={}, actor=admin)
     expired.expires_at = utcnow() - timedelta(minutes=1)
-    revoked, _ = await _broker.issue_credential(db_session, system.id, agent.id, scope={})
-    await _broker.revoke_credential(db_session, revoked.id, actor_user_id=admin.id)
+    revoked, _ = await _broker.issue_credential(db_session, system.id, agent.id, scope={}, actor=admin)
+    await _broker.revoke_credential(db_session, revoked.id, actor=admin)
     await db_session.flush()
 
     resp = await admin_http.post(_url(system, "deactivate"))
@@ -208,7 +143,12 @@ async def test_register_and_delete_audit_the_system_without_config(
     admin_http: AsyncClient, admin: User, db_session: AsyncSession
 ) -> None:
     url = "/api/v1/admin/external-systems/"
-    data = {"system_type": "gitlab", "name": "extsys-managed", "config": {"token": "sample-secret"}}
+    data = {
+        "system_type": "gitlab",
+        "name": "extsys-managed",
+        "config": {"url": "https://git.example"},
+        "secrets": {"token": "sample-secret"},
+    }
     response = await admin_http.post(url, json=data)
     assert response.status_code == 201, response.text
     system_id = response.json()["id"]
@@ -247,13 +187,13 @@ async def test_external_system_change_and_audit_roll_back_together(db_session: A
 
 
 async def test_active_credential_list_excludes_paused_credentials(
-    admin_http: AsyncClient, db_session: AsyncSession
+    admin_http: AsyncClient, admin: User, db_session: AsyncSession
 ) -> None:
     agent = await _user(db_session, ServiceAccountFactory, "extsys_agent_list")
     on = await _system(db_session, "extsys-on")
     off = await _system(db_session, "extsys-off")
-    visible, _ = await _broker.issue_credential(db_session, on.id, agent.id, scope={})
-    await _broker.issue_credential(db_session, off.id, agent.id, scope={})
+    visible, _ = await _broker.issue_credential(db_session, on.id, agent.id, scope={}, actor=admin)
+    await _broker.issue_credential(db_session, off.id, agent.id, scope={}, actor=admin)
     assert (await admin_http.post(_url(off, "deactivate"))).status_code == 200
 
     url = "/api/v1/admin/credentials/"
@@ -356,7 +296,7 @@ async def test_issuing_for_an_inactive_system_is_refused(
     assert resp.json()["errors"][0]["code"] == "external_system_inactive"
 
     with pytest.raises(ExternalSystemInactiveError):
-        await _broker.issue_credential(db_session, system.id, agent.id, scope={})
+        await _broker.issue_credential(db_session, system.id, agent.id, scope={}, actor=admin)
     issued = await db_session.execute(select(IssuedCredential).where(IssuedCredential.system_id == system.id))
     assert issued.scalars().all() == []
 
@@ -367,8 +307,10 @@ async def test_issued_credential_stops_validating_and_comes_back_on_reactivation
     agent = await _user(db_session, ServiceAccountFactory, "extsys_agent_validate")
     system = await _system(db_session)
     other = await _system(db_session, "extsys-other")
-    cred, token = await _broker.issue_credential(db_session, system.id, agent.id, scope={"repo": "acme/web"})
-    _, other_token = await _broker.issue_credential(db_session, other.id, agent.id, scope={})
+    cred, token = await _broker.issue_credential(
+        db_session, system.id, agent.id, scope={"repo": "acme/web"}, actor=admin
+    )
+    _, other_token = await _broker.issue_credential(db_session, other.id, agent.id, scope={}, actor=admin)
     assert (await _broker.validate_credential(db_session, token)) == cred
 
     await _broker.deactivate_system(db_session, system.id, actor=admin)
@@ -387,10 +329,10 @@ async def test_issued_credential_stops_validating_and_comes_back_on_reactivation
 async def test_reactivation_does_not_restore_a_revoked_credential(db_session: AsyncSession, admin: User) -> None:
     agent = await _user(db_session, ServiceAccountFactory, "extsys_agent_revoked")
     system = await _system(db_session)
-    cred, token = await _broker.issue_credential(db_session, system.id, agent.id, scope={})
+    cred, token = await _broker.issue_credential(db_session, system.id, agent.id, scope={}, actor=admin)
 
     await _broker.deactivate_system(db_session, system.id, actor=admin)
-    await _broker.revoke_credential(db_session, cred.id, actor_user_id=admin.id)
+    await _broker.revoke_credential(db_session, cred.id, actor=admin)
     await _broker.reactivate_system(db_session, system.id, actor=admin)
     await db_session.flush()
 
@@ -403,14 +345,14 @@ async def test_reactivated_system_issues_credentials_again(db_session: AsyncSess
     await _broker.deactivate_system(db_session, system.id, actor=admin)
     await _broker.reactivate_system(db_session, system.id, actor=admin)
 
-    cred, token = await _broker.issue_credential(db_session, system.id, agent.id, scope={})
+    cred, token = await _broker.issue_credential(db_session, system.id, agent.id, scope={}, actor=admin)
     assert (await _broker.validate_credential(db_session, token)) == cred
 
 
 async def test_reactivation_does_not_restore_an_expired_credential(db_session: AsyncSession, admin: User) -> None:
     agent = await _user(db_session, ServiceAccountFactory, "extsys_agent_expired")
     system = await _system(db_session)
-    cred, token = await _broker.issue_credential(db_session, system.id, agent.id, scope={})
+    cred, token = await _broker.issue_credential(db_session, system.id, agent.id, scope={}, actor=admin)
 
     await _broker.deactivate_system(db_session, system.id, actor=admin)
     cred.expires_at = utcnow() - timedelta(minutes=1)

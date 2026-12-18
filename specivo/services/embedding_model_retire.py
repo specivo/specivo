@@ -45,8 +45,8 @@ from specivo.models.maintenance_job import JOB_DONE, JOB_RUNNING
 from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
 from specivo.search import vectors
-from specivo.services import acting_principal
 from specivo.services import maintenance_jobs as jobs
+from specivo.services.audit_principal import principal_details
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 logger = logging.getLogger(__name__)
@@ -120,21 +120,6 @@ async def retiring_ids(session: AsyncSession) -> set[int]:
         for job in await jobs.list_jobs(session, JOB)
         if job["state"] != JOB_DONE and job["scope"].startswith("model:")
     }
-
-
-def principal_details(actor: User) -> dict[str, Any]:
-    """What an audit row says about a request made through an API key: the key, its agent session, for whom."""
-    principal = acting_principal.principal_for(actor.id)
-    if principal is None or principal.api_key_id is None:
-        return {}
-    out: dict[str, Any] = {"api_key_id": principal.api_key_id}
-    if principal.agent_session_id is not None:
-        out["agent_session"] = principal.agent_session_id
-    if principal.acts_for_someone_else:
-        out["on_behalf_of"] = principal.on_behalf_of_id
-    elif principal.autonomous:
-        out["autonomous"] = True
-    return out
 
 
 async def start(session: AsyncSession, model: EmbeddingModel, task_id: str, *, requested_by: int | None = None) -> None:

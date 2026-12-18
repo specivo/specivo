@@ -6,19 +6,66 @@ Its API is not mounted; not yet tested for release.
 from __future__ import annotations
 
 import logging
-from typing import cast
+from datetime import datetime
+from typing import Any, cast
 
-from sqlalchemy import CursorResult, select, update
+from sqlalchemy import ColumnElement, CursorResult, insert, literal, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.utils import utcnow
 from specivo.models.auth import ApiKey
-from specivo.models.credential import IssuedCredential
+from specivo.models.credential import CredentialAuditLog, ExternalSystem, IssuedCredential
 from specivo.models.hermes_receiver import HermesReceiver
 from specivo.models.kill_switch import KillEvent
 from specivo.models.user import User
+from specivo.services.audit_principal import principal_details
 
 logger = logging.getLogger(__name__)
+
+
+async def _revoke_credentials(
+    session: AsyncSession,
+    now: datetime,
+    details: dict[str, Any],
+    *where: ColumnElement[bool],
+    actor: User | None = None,
+) -> None:
+    """Revoke the unrevoked credentials matching *where*, with one ``revoked`` audit row each.
+
+    One statement: the UPDATE ... RETURNING feeds an INSERT ... SELECT into
+    ``credential_audit_logs`` (system name and agent login copied), so no row
+    is loaded into the session however many credentials go. The rows name the
+    key's principal when *actor* is known. Credentials already loaded in the
+    session are expired afterwards, so they read the new ``revoked_at``.
+    """
+    if actor is not None:
+        details = {**details, "actor_id": actor.id, **principal_details(actor)}
+    revoked = (
+        update(IssuedCredential)
+        .where(IssuedCredential.revoked_at.is_(None), *where)
+        .values(revoked_at=now)
+        .returning(IssuedCredential.id, IssuedCredential.system_id, IssuedCredential.agent_user_id)
+        .cte("revoked")
+    )
+    rows = (
+        select(
+            revoked.c.id,
+            revoked.c.system_id,
+            ExternalSystem.name,
+            revoked.c.agent_user_id,
+            User.login,
+            literal("revoked"),
+            literal(details, JSONB),
+        )
+        .join(ExternalSystem, ExternalSystem.id == revoked.c.system_id)
+        .join(User, User.id == revoked.c.agent_user_id)
+    )
+    columns = ["credential_id", "system_id", "system_name", "agent_user_id", "agent_login", "action", "details"]
+    await session.execute(insert(CredentialAuditLog).from_select(columns, rows))
+    for obj in list(session.identity_map.values()):
+        if isinstance(obj, IssuedCredential):
+            session.expire(obj)
 
 
 class KillSwitchService:
@@ -116,8 +163,13 @@ class KillSwitchService:
         agent_user_id: int,
         triggered_by: str,
         reason: str,
+        *,
+        actor: User | None = None,
     ) -> KillEvent:
-        """Deactivate all API keys for an agent, stop its Hermes receivers and revoke credentials."""
+        """Deactivate all API keys for an agent, stop its Hermes receivers and revoke credentials.
+
+        *actor*, when known, is named on the credential history rows with its key's principal.
+        """
         snapshot = await self._snapshot_agent(session, agent_user_id)
 
         # Deactivate all API keys for this agent
@@ -132,13 +184,12 @@ class KillSwitchService:
         )
 
         # Revoke all active credentials for this agent
-        await session.execute(
-            update(IssuedCredential)
-            .where(
-                IssuedCredential.agent_user_id == agent_user_id,
-                IssuedCredential.revoked_at.is_(None),
-            )
-            .values(revoked_at=now)
+        await _revoke_credentials(
+            session,
+            now,
+            {"kill_switch": "agent", "triggered_by": triggered_by},
+            IssuedCredential.agent_user_id == agent_user_id,
+            actor=actor,
         )
 
         event = KillEvent(
@@ -166,18 +217,18 @@ class KillSwitchService:
         system_id: int,
         triggered_by: str,
         reason: str,
+        *,
+        actor: User | None = None,
     ) -> KillEvent:
         """Revoke all credentials for an external system."""
         snapshot = await self._snapshot_system(session, system_id)
 
-        now = utcnow()
-        await session.execute(
-            update(IssuedCredential)
-            .where(
-                IssuedCredential.system_id == system_id,
-                IssuedCredential.revoked_at.is_(None),
-            )
-            .values(revoked_at=now)
+        await _revoke_credentials(
+            session,
+            utcnow(),
+            {"kill_switch": "system", "triggered_by": triggered_by},
+            IssuedCredential.system_id == system_id,
+            actor=actor,
         )
 
         event = KillEvent(
@@ -204,6 +255,8 @@ class KillSwitchService:
         session: AsyncSession,
         triggered_by: str,
         reason: str,
+        *,
+        actor: User | None = None,
     ) -> KillEvent:
         """Deactivate ALL service account API keys, stop their Hermes receivers and revoke ALL credentials."""
         snapshot = await self._snapshot_all(session)
@@ -221,9 +274,7 @@ class KillSwitchService:
         )
 
         # Revoke all active credentials
-        await session.execute(
-            update(IssuedCredential).where(IssuedCredential.revoked_at.is_(None)).values(revoked_at=now)
-        )
+        await _revoke_credentials(session, now, {"kill_switch": "all", "triggered_by": triggered_by}, actor=actor)
 
         event = KillEvent(
             level="all",
