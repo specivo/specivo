@@ -109,15 +109,25 @@ async def _set_aside_other_rows() -> None:
 
     The migration marks the backfill done only when no row lacks the column, and the plan check
     reads the default partition: rows other tests left (the serial run follows the parallel one on
-    the same database, and a row written outside a test's tracking stays) would decide both.
+    the same database, and a row written outside a test's tracking stays) would decide both. A
+    stash a killed run left behind is put back first, never dropped. The move is one statement,
+    so a row is always in exactly one of the two tables.
     """
-    await _execute(f"DROP TABLE IF EXISTS {_STASH}")
-    await _execute(f"CREATE TABLE {_STASH} AS SELECT * FROM security_audit_logs")
-    await _execute("DELETE FROM security_audit_logs")
+    await _put_back_other_rows()
+    await _execute(f"CREATE TABLE {_STASH} (LIKE security_audit_logs)")
+    await _execute(
+        f"WITH moved AS (DELETE FROM security_audit_logs RETURNING *) INSERT INTO {_STASH} SELECT * FROM moved"
+    )
 
 
 async def _put_back_other_rows() -> None:
-    """Put the rows :func:`_set_aside_other_rows` moved back, ids included, at head."""
+    """Put the rows :func:`_set_aside_other_rows` moved back, ids included (at head); nothing without a stash.
+
+    The audit table's trigger recomputes ``issue_ids`` of each row put back from its details, so a
+    stored value is replaced by the one the trigger gives now. The move back is one statement too.
+    """
+    if not await _exists(f"to_regclass('{_STASH}') IS NOT NULL"):
+        return
     columns = ", ".join(
         f'"{name}"'
         for (name,) in await _execute(
@@ -125,14 +135,17 @@ async def _put_back_other_rows() -> None:
             {"t": _STASH},
         )
     )
-    await _execute(f"INSERT INTO security_audit_logs ({columns}) SELECT {columns} FROM {_STASH}")
+    await _execute(
+        f"WITH back AS (DELETE FROM {_STASH} RETURNING {columns})"
+        f" INSERT INTO security_audit_logs ({columns}) SELECT {columns} FROM back ON CONFLICT DO NOTHING"
+    )
     await _execute(f"DROP TABLE {_STASH}")
 
 
 async def test_the_upgrade_adds_the_column_trigger_and_indexes_and_the_downgrade_takes_them_away() -> None:
-    await _set_aside_other_rows()
-    _alembic("downgrade", "0154")
     try:
+        await _set_aside_other_rows()
+        _alembic("downgrade", "0154")
         assert set((await _schema()).values()) == {False}
         await _insert("before")
 

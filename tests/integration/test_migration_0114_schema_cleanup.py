@@ -70,8 +70,8 @@ _WIDENED = {
 }
 _SEQUENCES = ("journals_id_seq", "journal_details_id_seq", "search_chunks_id_seq")
 #: Indexes 0114 kept that the schema guard has called redundant since a later change taught it that
-#: an index led by expressions can cover one too: ``ix_tags_project_id`` (from 0024) leads
-#: ``uq_tags_project_name_lower (project_id, lower(name))``. Migration 0154 drops it and its
+#: an index led by expressions can cover one too: the column of ``ix_tags_project_id`` (from 0024)
+#: leads ``uq_tags_project_name_lower (project_id, lower(name))``. Migration 0154 drops it and its
 #: downgrade builds it again, so the schema at 0114 and 0113 still has it.
 _REDUNDANT_UNTIL_0154 = frozenset({"ix_tags_project_id"})
 
