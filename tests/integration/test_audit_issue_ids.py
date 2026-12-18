@@ -6,10 +6,11 @@ issue keys and ids in the details with a regular expression on every read;
 they now read the column. On the steps world of ``test_agent_session_steps``
 (plus rows naming issues in every other shape), each page and REST read gives
 the same answer both ways, for a manager, a lead who may not see the private
-issue, and an agent acting for that lead; the statements of the column way
-read ``issue_ids`` and look for no issue in the details. The regular expression
-way is what a row written before the column gets until the backfill reaches
-it: ``issue_ids`` NULL and the backfill not finished.
+issue, and an agent acting for that lead. A row without the column (written
+before it, or with the trigger off) is read with the regular expression
+whatever the backfill job says, so it never drops out of an answer; for a
+filled row the statements read ``issue_ids`` and PostgreSQL never runs the
+regular expression (``EXPLAIN ANALYZE``: its scans never execute).
 """
 
 from __future__ import annotations
@@ -19,31 +20,57 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp import audit_hold
 from specivo.models.issue import IssueRefAlias
-from specivo.models.maintenance_job import MaintenanceJob
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import audit_issue_refs
 from specivo.services.agent_session_steps import StepWindows, read_step_rows
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService, audit_scope, bounded_log
 from tests.integration.test_agent_session_steps import StepsWorld, _api, _get, _rows, sw
-from tests.sql_plans import recorded
+from tests.sql_plans import plan_nodes, recorded
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 _FIXTURES = (sw,)  # the steps world fixture, imported to be used here
 
-#: What only the regular expression way of finding issues runs (wiki pages have a way of their own).
-_ISSUE_REGEX = (audit_issue_refs.ISSUE_KEY_RE, audit_issue_refs.DETAIL_ISSUE_IDS)
+#: The aliases of the scans the regular expression way runs (``audit_issue_refs._detail_keys``/``_numbers``).
+_REGEX_SCANS = {"detail_strings", "detail_numbers", "named_strings", "named_numbers"}
 
 
-def _finds_issues_by_regex(sql: str, params: Any) -> bool:
-    """The statement looks for issues in the details: one of the patterns is in its text or parameters."""
-    values = params.values() if isinstance(params, dict) else params or ()
-    return any(pattern in sql or pattern in values for pattern in _ISSUE_REGEX)
+async def _regex_loops(db: AsyncSession, statements: list[tuple[str, Any]]) -> tuple[int, int]:
+    """(regex scans in the plans of *statements*, times any of them ran), by ``EXPLAIN ANALYZE``."""
+    connection = await db.connection()
+    scans = loops = 0
+    for sql, params in statements:
+        if not sql.lstrip().upper().startswith("SELECT"):
+            continue
+        result = await connection.exec_driver_sql(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", params)
+        plan = result.scalar_one()
+        if isinstance(plan, str):
+            import json
+
+            plan = json.loads(plan)
+        for node in plan_nodes(plan[0]["Plan"]):
+            if node.get("Alias") in _REGEX_SCANS:
+                scans += 1
+                loops += int(node.get("Actual Loops", 0))
+    return scans, loops
+
+
+async def _job_done(db: AsyncSession) -> None:
+    """The backfill job says it has finished (rows without the column must still be read right)."""
+    await db.execute(
+        text(
+            "INSERT INTO maintenance_jobs (job, scope, state, params, cursor, stats, processed, total,"
+            " total_is_estimate, attempts, started_at, finished_at)"
+            " VALUES (:job, 'instance', 'done', '{}', '{}', '{}', 0, 0, false, 1, now(), now())"
+            " ON CONFLICT (job, scope) DO UPDATE SET state = 'done'"
+        ),
+        {"job": audit_issue_refs.JOB_AUDIT_ISSUE_IDS},
+    )
 
 
 async def _stored(db: AsyncSession, row_id: int) -> list[int] | None:
@@ -87,10 +114,8 @@ async def _every_shape(db: AsyncSession, sw_: StepsWorld) -> dict[str, int]:
     return rows
 
 
-async def _regex_way(db: AsyncSession, monkeypatch: pytest.MonkeyPatch, sw_: StepsWorld) -> None:
-    """Rows written before the column: ``issue_ids`` NULL, and the backfill not finished."""
-    monkeypatch.setattr(audit_issue_refs, "_derived", False)
-    await db.execute(delete(MaintenanceJob).where(MaintenanceJob.job == audit_issue_refs.JOB_AUDIT_ISSUE_IDS))
+async def _without_column(db: AsyncSession, sw_: StepsWorld) -> None:
+    """The session's rows lose ``issue_ids``, as rows written before the column (or with the trigger off)."""
     await db.execute(
         update(SecurityAuditLog).where(SecurityAuditLog.agent_session_id == sw_.window.id).values(issue_ids=None)
     )
@@ -134,23 +159,24 @@ async def test_the_column_holds_the_issues_each_shape_names(db_session: AsyncSes
 
 
 async def test_the_pages_answer_the_same_from_the_column_as_from_the_regular_expression(
-    client: AsyncClient, db_session: AsyncSession, sw: StepsWorld, monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient, db_session: AsyncSession, sw: StepsWorld
 ) -> None:
     await _every_shape(db_session, sw)
     sw.tw.agent.works_for_id = sw.tw.lead.id
+    await _job_done(db_session)
     await db_session.commit()
 
-    monkeypatch.setattr(audit_issue_refs, "_derived", True)
     with recorded(db_session, "security_audit_logs") as statements:
         by_column = await _answers(client, db_session, sw)
-    reading = [sql for sql, _params in statements if "issue_ids" in sql]
-    assert reading, "no statement read issue_ids"
-    assert not [sql for sql, params in statements if _finds_issues_by_regex(sql, params)]
+    assert [sql for sql, _params in statements if "issue_ids" in sql], "no statement read issue_ids"
+    scans, loops = await _regex_loops(db_session, statements)
+    assert scans and loops == 0  # guarded by IS NULL: never run for a filled row
 
-    await _regex_way(db_session, monkeypatch, sw)
+    # The job says done, yet the rows have no column: they are read with the regular expression.
+    await _without_column(db_session, sw)
     with recorded(db_session, "security_audit_logs") as statements:
         by_regex = await _answers(client, db_session, sw)
-    assert any(_finds_issues_by_regex(sql, params) for sql, params in statements), "the fallback was not used"
+    assert (await _regex_loops(db_session, statements))[1] > 0, "the fallback was not used"
 
     assert by_column == by_regex
     # The lead and the agent acting for it never see the private issue's steps.
@@ -158,26 +184,18 @@ async def test_the_pages_answer_the_same_from_the_column_as_from_the_regular_exp
     assert hidden and set(by_column["events agent for the lead"][1]).isdisjoint(hidden)
 
 
-async def test_a_row_without_the_column_is_read_with_the_regular_expression_until_the_backfill_finishes(
-    db_session: AsyncSession, sw: StepsWorld, monkeypatch: pytest.MonkeyPatch
+async def test_a_row_without_the_column_names_the_same_issues_whatever_the_job_says(
+    db_session: AsyncSession, sw: StepsWorld
 ) -> None:
     rows, _total = await read_step_rows(db_session, StepWindows(own=(sw.window.id,)))
     filled = {r.id: r.issues for r in rows}
-    await _regex_way(db_session, monkeypatch, sw)
-    # Not finished: the rows without the column still name their issues.
+    assert any(filled.values())
+    await _without_column(db_session, sw)
     rows, _total = await read_step_rows(db_session, StepWindows(own=(sw.window.id,)))
-    assert {r.id: r.issues for r in rows} == filled
-    # The backfill fills them with the same rule, and finishes: the column alone is read.
-    await db_session.execute(
-        text(
-            "UPDATE security_audit_logs SET issue_ids = security_audit_issue_ids(details, resource_type, resource_id)"
-            " WHERE agent_session_id = :w"
-        ),
-        {"w": sw.window.id},
-    )
-    monkeypatch.setattr(audit_issue_refs, "_derived", True)
+    assert {r.id: r.issues for r in rows} == filled  # the job not done
+    await _job_done(db_session)
     rows, _total = await read_step_rows(db_session, StepWindows(own=(sw.window.id,)))
-    assert {r.id: r.issues for r in rows} == filled
+    assert {r.id: r.issues for r in rows} == filled  # the job done
 
 
 # ---------------------------------------------------------------------------
@@ -224,5 +242,20 @@ async def test_every_write_path_fills_the_column(
         ),
         {"d": '{"path": "raw", "issue_ref": "' + key + '"}'},
     )
-    for path in ("direct", "batch", "scope", "held", "raw"):
+    # The throttle sweep's summary rows.
+    from specivo.services.audit_throttle_sweep import _store
+
+    assert await _store(db_session, {"event_type": "resource_access", "details": marked("throttle")})
+    for path in ("direct", "batch", "scope", "held", "throttle", "raw"):
         assert await stored(path) == expected, path
+    # A system event naming no issue (the retention purges): an empty list, never NULL.
+    await SecurityAuditService().log_event(
+        db_session, AuditEvent.CREDENTIAL_AUDIT_PURGED, user_id=None, details={"path": "system", "deleted": 3}
+    )
+    assert await stored("system") == []
+    unfilled = await db_session.scalar(
+        select(SecurityAuditLog.id).where(
+            SecurityAuditLog.details.has_key("path"), SecurityAuditLog.issue_ids.is_(None)
+        )
+    )
+    assert unfilled is None

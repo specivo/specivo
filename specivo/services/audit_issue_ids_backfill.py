@@ -11,11 +11,18 @@ Order: the monthly partitions newest first (the agent session pages read the
 recent months most), then the default partition. Inside a partition, the rows
 still without the column in descending id order, :data:`BATCH` at a time, each
 batch committed with the job's cursor (``{"done": [partitions], "partition":
-name, "before": id}``), so a stopped run loses at most one batch and the next
-one resumes there. A partition dropped by retention meanwhile is simply not
-in the list any more. Every partition is filled, the oldest included: until
-the job has finished, the reads fall back to the regular expression for the
-rows without the column; once it has, they read the column alone.
+name, "before": id, "walk": n, "walk_filled": rows}``), so a stopped run
+loses at most one batch and the next one resumes there. A partition dropped
+by retention meanwhile is simply not in the list any more.
+
+**Done only when nothing is left.** After a walk the partitions are listed
+again: one attached or created meanwhile is walked too. The job is marked
+done only after a whole walk filled no row; a walk that filled rows is
+followed by another from the top, which also finds rows written in a gap (by
+a process that ran without the trigger, or below a cursor already passed).
+The second walk costs one backward index scan per partition. The reads do
+not depend on it: they read a row without the column with the regular
+expression whatever the job's state (``specivo.services.audit_issue_refs``).
 """
 
 from __future__ import annotations
@@ -23,6 +30,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from dataclasses import dataclass
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.task_limits import soft_limit_reached
 from specivo.models.maintenance_job import JOB_DONE, MaintenanceJob
 from specivo.services import maintenance_jobs as jobs
-from specivo.services.audit_issue_refs import JOB_AUDIT_ISSUE_IDS, JOB_SCOPE, forget_derived
+from specivo.services.audit_issue_refs import JOB_AUDIT_ISSUE_IDS, JOB_SCOPE
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +102,6 @@ async def run_slice(
         if outcome == FINISHED:
             await jobs.finish(session, run)
             await session.commit()
-            forget_derived()
             logger.info("Audit issue ids: every row filled (%d this pass)", run.processed)
     except jobs.STOPPED as exc:
         await jobs.record_failure(session, run, exc)
@@ -124,27 +131,55 @@ def _fill_sql(partition: str) -> str:
     )
 
 
+@dataclass
+class _Walk:
+    """Where the job stands: the partitions done in this walk, its number and the rows it filled."""
+
+    done: list[str]
+    number: int
+    filled: int
+
+    def cursor(self, **more: object) -> dict[str, object]:
+        return {"done": list(self.done), "walk": self.number, "walk_filled": self.filled, **more}
+
+
 async def _fill(session: AsyncSession, run: jobs.JobRun, deadline: float, batch_size: int) -> str:
-    done = list(run.cursor.get("done", []))
-    for partition in await partitions(session):
-        if partition in done:
-            continue
-        before = int(run.cursor.get("before") or _TOP) if run.cursor.get("partition") == partition else _TOP
-        while True:
-            if time.monotonic() >= deadline or soft_limit_reached():
-                return CONTINUE
-            filled = list(
-                (await session.execute(text(_fill_sql(partition)), {"before": before, "batch": batch_size})).scalars()
-            )
-            if len(filled) < batch_size:
-                done.append(partition)
-                await jobs.advance(session, run, {"done": done}, len(filled))
-                await session.commit()
-                break
-            before = min(int(i) for i in filled)
-            await jobs.advance(session, run, {"done": done, "partition": partition, "before": before}, len(filled))
+    cursor = dict(run.cursor)
+    walk = _Walk(list(cursor.get("done", [])), int(cursor.get("walk", 0)), int(cursor.get("walk_filled", 0)))
+    while True:
+        todo = [p for p in await partitions(session) if p not in walk.done]
+        if not todo:
+            if walk.filled == 0:
+                return FINISHED
+            # This walk filled rows: walk again from the top until one finds none left.
+            walk = _Walk([], walk.number + 1, 0)
+            await jobs.advance(session, run, walk.cursor(), 0)
             await session.commit()
-    return FINISHED
+            continue
+        before = int(cursor.get("before") or _TOP) if cursor.get("partition") == todo[0] else _TOP
+        if not await _fill_partition(session, run, walk, todo[0], before, deadline, batch_size):
+            return CONTINUE
+        cursor = {}
+
+
+async def _fill_partition(
+    session: AsyncSession, run: jobs.JobRun, walk: _Walk, partition: str, before: int, deadline: float, batch: int
+) -> bool:
+    """Fill *partition* below *before*, batch by batch; False when the time ran out first."""
+    while True:
+        if time.monotonic() >= deadline or soft_limit_reached():
+            return False
+        statement = text(_fill_sql(partition))
+        filled = list((await session.execute(statement, {"before": before, "batch": batch})).scalars())
+        walk.filled += len(filled)
+        if len(filled) < batch:
+            walk.done.append(partition)
+            await jobs.advance(session, run, walk.cursor(), len(filled))
+            await session.commit()
+            return True
+        before = min(int(i) for i in filled)
+        await jobs.advance(session, run, walk.cursor(partition=partition, before=before), len(filled))
+        await session.commit()
 
 
 __all__ = ["BATCH", "CONTINUE", "CURRENT", "FINISHED", "is_finished", "partitions", "run_slice"]

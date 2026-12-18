@@ -32,12 +32,14 @@ written while ``ACME-150`` did not exist yet (an agent asking for an issue
 that is not there) does not name the ``ACME-150`` created later; read with the
 regular expression, it did.
 
-**Rows written before the column.** A maintenance job fills them
-(``specivo.services.audit_issue_ids_backfill``), newest partition first. Until
-it has finished, :func:`issue_ids_derived` is False and the reads use the
-column where it is filled and the regular expression where it is not (per row,
-``CASE WHEN issue_ids IS NULL``); once it has finished, the statements read
-the column alone.
+**Rows without the column.** Rows written before it are filled by a
+maintenance job (``specivo.services.audit_issue_ids_backfill``). Whatever the
+job's state, every read guards a row whose ``issue_ids`` is NULL with the
+regular expression (``CASE WHEN issue_ids IS NULL``): a row the job has not
+reached, or one written with the trigger disabled (a data-only restore), is
+read as before instead of dropping out of the answer. PostgreSQL evaluates
+only the branch a row takes, so a filled row never runs the regular
+expression.
 """
 
 from __future__ import annotations
@@ -66,10 +68,8 @@ from sqlalchemy import (
     union,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONPATH, array
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.issue import Issue, IssueRefAlias
-from specivo.models.maintenance_job import JOB_DONE, MaintenanceJob
 from specivo.models.security_audit import SecurityAuditLog
 
 #: The maintenance job that fills ``issue_ids`` of the rows written before the column (scope ``instance``).
@@ -83,48 +83,22 @@ DETAIL_ISSUE_IDS = '$.keyvalue() ? (@.key like_regex "^issue(_id|_ids|s)?$").val
 #: An issue key (``ACME-12``, also ``issue:ACME-12``), upper-cased: the project key and the number.
 ISSUE_KEY_RE = "^(?:ISSUE:)?([A-Z][A-Z0-9_]*)-([0-9]{1,9})$"
 
-# Set once the backfill has finished: it never goes back (a new row always gets the column).
-_derived = False
-
-
-async def issue_ids_derived(session: AsyncSession) -> bool:
-    """Whether every audit row has ``issue_ids`` (the backfill finished); remembered once True."""
-    global _derived
-    if not _derived:
-        state = await session.scalar(
-            select(MaintenanceJob.state).where(
-                MaintenanceJob.job == JOB_AUDIT_ISSUE_IDS, MaintenanceJob.scope == JOB_SCOPE
-            )
-        )
-        _derived = state == JOB_DONE
-    return _derived
-
-
-def forget_derived() -> None:
-    """Ask the database again on the next read (tests, and a backfill started over)."""
-    global _derived
-    _derived = False
-
-
 # ---------------------------------------------------------------------------
 # Predicates and columns on security_audit_logs
 # ---------------------------------------------------------------------------
 
 
-def names_issue_clause(issue_matches: ColumnElement[bool], *, derived: bool) -> ColumnElement[bool]:
+def names_issue_clause(issue_matches: ColumnElement[bool]) -> ColumnElement[bool]:
     """A predicate on ``security_audit_logs``: the row names an existing issue for which *issue_matches* holds.
 
-    *issue_matches* is a predicate on ``issues``. *derived*: every row has
-    ``issue_ids`` (:func:`issue_ids_derived`); otherwise a row without it is
-    read with the regular expression.
+    *issue_matches* is a predicate on ``issues``. A row without ``issue_ids``
+    is read with the regular expression.
     """
     by_column = exists().where(Issue.id == any_(SecurityAuditLog.issue_ids), issue_matches)
-    if derived:
-        return by_column
     return case((SecurityAuditLog.issue_ids.is_(None), _regex_names_issue(issue_matches)), else_=by_column)
 
 
-def on_issues_clause(issue_ids: Sequence[int], *, derived: bool) -> ColumnElement[bool]:
+def on_issues_clause(issue_ids: Sequence[int]) -> ColumnElement[bool]:
     """A predicate on ``security_audit_logs``: the row names one of *issue_ids*, or names no existing issue.
 
     The steps an issue's Agents tab shows of a session's connections. Combine
@@ -133,22 +107,24 @@ def on_issues_clause(issue_ids: Sequence[int], *, derived: bool) -> ColumnElemen
     is naming one of them.
     """
     wanted = sorted({int(i) for i in issue_ids})
-    names_none = not_(names_issue_clause(true(), derived=derived))
-    if derived:
-        overlap = SecurityAuditLog.issue_ids.overlap(array(wanted, type_=Integer))
-        return or_(overlap, names_none) if wanted else names_none
-    return or_(names_issue_clause(Issue.id.in_(wanted), derived=False), names_none)
+    names_none = not_(names_issue_clause(true()))
+    if not wanted:
+        return names_none
+    overlap = case(
+        (SecurityAuditLog.issue_ids.is_(None), _regex_names_issue(Issue.id.in_(wanted))),
+        else_=SecurityAuditLog.issue_ids.overlap(array(wanted, type_=Integer)),
+    )
+    return or_(overlap, names_none)
 
 
-def named_issues_column(*, derived: bool) -> Any:
+def named_issues_column() -> Any:
     """A column of ``security_audit_logs``: the existing issues the row names, as ``[[id, project_id], ...]``.
 
-    ``NULL`` when it names none. *derived* as for :func:`names_issue_clause`.
+    ``NULL`` when it names none. A row without ``issue_ids`` is read with the regular expression.
     """
     by_column = _named_by(Issue.id == any_(SecurityAuditLog.issue_ids))
-    if derived:
-        return by_column
-    return case((SecurityAuditLog.issue_ids.is_(None), _named_by(Issue.id.in_(_regex_issue_ids()))), else_=by_column)
+    regex = _named_by(Issue.id.in_(_regex_issue_ids()))
+    return case((SecurityAuditLog.issue_ids.is_(None), regex), else_=by_column)
 
 
 def _named_by(condition: ColumnElement[bool]) -> Any:
@@ -246,8 +222,6 @@ __all__ = [
     "ISSUE_KEY_RE",
     "JOB_AUDIT_ISSUE_IDS",
     "JOB_SCOPE",
-    "forget_derived",
-    "issue_ids_derived",
     "named_issues_column",
     "names_issue_clause",
     "on_issues_clause",

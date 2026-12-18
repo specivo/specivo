@@ -79,7 +79,7 @@ from specivo.services import agent_work_session_reads as reads
 from specivo.services.agent_activity_service import AgentActivityService
 from specivo.services.agent_session_service import PROJECT_FREE_TOOLS
 from specivo.services.agent_work_summary import BlockActivity, block_activity, issue_split
-from specivo.services.audit_issue_refs import issue_ids_derived, on_issues_clause
+from specivo.services.audit_issue_refs import on_issues_clause
 from specivo.services.security_audit_service import AuditEvent, project_rows_clause
 
 if TYPE_CHECKING:
@@ -596,7 +596,7 @@ class AgentTimelineService:
         mains = values(column("main_id", BigInteger), column("block_id", BigInteger), name="block_mains").data(pairs)
         where: list[ColumnElement[bool]] = [
             project_rows_clause(project.id, PROJECT_FREE_TOOLS, None),
-            on_issues_clause(issue_ids, derived=await issue_ids_derived(session)),
+            on_issues_clause(issue_ids),
         ]
         hidden = await reads.hidden_steps_clause(session, user)
         if hidden is not None:

@@ -60,8 +60,7 @@ async def test_the_job_fills_every_row_resumes_after_a_stop_and_finishes(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ids, numbers = await _seed(db_session, 7)
-    monkeypatch.setattr(audit_issue_refs, "_derived", False)
-    assert not await audit_issue_refs.issue_ids_derived(db_session)
+    assert not await backfill.is_finished(db_session)
 
     # A run stopped after two batches of the rows' partition (its soft time limit): the cursor says where.
     # Every newer partition (empty here) takes one check of the limit first.
@@ -73,7 +72,7 @@ async def test_the_job_fills_every_row_resumes_after_a_stop_and_finishes(
     assert await backfill.run_slice(db_session, batch_size=2) == backfill.CONTINUE
     job = await _job(db_session)
     assert job is not None and job.state == "running" and job.processed == 4
-    assert set(job.cursor) == {"done", "partition", "before"}
+    assert set(job.cursor) == {"done", "partition", "before", "walk", "walk_filled"}
     filled = await _filled(db_session, ids)
     # Newest first: the four highest ids are filled.
     assert [i for i in sorted(ids, reverse=True) if filled[i] is not None] == sorted(ids, reverse=True)[:4]
@@ -84,10 +83,33 @@ async def test_the_job_fills_every_row_resumes_after_a_stop_and_finishes(
     job = await _job(db_session)
     assert job is not None and job.state == JOB_DONE and job.processed == 7
     assert await _filled(db_session, ids) == {i: [n] for i, n in zip(ids, numbers, strict=True)}
-    assert await audit_issue_refs.issue_ids_derived(db_session)
+    assert await backfill.is_finished(db_session)
 
     # Done stays done: a later run does nothing.
     assert await backfill.run_slice(db_session) == backfill.CURRENT
+
+
+async def test_a_row_left_without_the_column_behind_the_walk_keeps_the_job_from_finishing(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row that loses the column in a partition already walked (a gap) is found by the next walk."""
+    ids, numbers = await _seed(db_session, 3)
+    real_advance = backfill.jobs.advance
+    gaps: list[int] = []
+
+    async def advance(session: AsyncSession, run: Any, cursor: dict[str, Any], processed: int) -> None:
+        await real_advance(session, run, cursor, processed)
+        if cursor.get("walk") == 0 and len(cursor["done"]) == len(await backfill.partitions(session)) and not gaps:
+            # The first walk has just passed every partition: a row written in the gap, without the column.
+            await session.execute(update(SecurityAuditLog).where(SecurityAuditLog.id == ids[0]).values(issue_ids=None))
+            gaps.append(ids[0])
+
+    monkeypatch.setattr(backfill.jobs, "advance", advance)
+    assert await backfill.run_slice(db_session, batch_size=2) == backfill.FINISHED
+    assert gaps == [ids[0]]
+    job = await _job(db_session)
+    assert job is not None and job.state == JOB_DONE and job.cursor["walk"] == 2  # walk 1 refilled it, 2 found none
+    assert await _filled(db_session, ids) == {i: [n] for i, n in zip(ids, numbers, strict=True)}
 
 
 async def test_the_partitions_come_newest_month_first_and_the_default_last(db_session: AsyncSession) -> None:

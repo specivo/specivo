@@ -40,7 +40,7 @@ from specivo.services.agent_step_attribution import (
 
 # The issues an audit row names: ``security_audit_logs.issue_ids`` (``audit_issue_refs``), the rule the
 # reader's hidden-step rule reads too, so a step counts on a link exactly when that rule sees its issue.
-from specivo.services.audit_issue_refs import issue_ids_derived, named_issues_column
+from specivo.services.audit_issue_refs import named_issues_column
 
 
 @dataclass(frozen=True)
@@ -106,7 +106,7 @@ async def read_step_rows(
     limit = limit or STEP_READ_LIMIT
     if windows.empty:
         return [], 0
-    named = named_issues_column(derived=await issue_ids_derived(session)).label("named")
+    named = named_issues_column().label("named")
     result = await session.execute(
         select(
             SecurityAuditLog.id,
@@ -305,7 +305,7 @@ async def steps_page(
     if total <= page_offset:
         return StepsPage([], total, all_total, contested, has_timeline(threads))
     result = await session.execute(
-        select(SecurityAuditLog, named_issues_column(derived=await issue_ids_derived(session)).label("named"))
+        select(SecurityAuditLog, named_issues_column().label("named"))
         .where(*where)
         .order_by(SecurityAuditLog.created_at.desc(), SecurityAuditLog.id.desc())
         .offset(page_offset)

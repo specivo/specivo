@@ -27,10 +27,11 @@ and a regular expression on every read. The rows now carry the answer:
 The column, the functions and the trigger are added in one short
 transaction, so no row is written without the column in between. Rows
 written before it are filled by the ``audit_issue_ids`` maintenance job, which
-the workers start by themselves (newest month first, resumable). Until it has
-finished, the reads use the regular expression for the rows it has not
-reached, so no answer changes while it runs. An instance with no audit rows
-yet gets the job marked done here.
+the workers start by themselves (newest month first, resumable; done only
+after a whole walk finds no row left). Whatever the job's state, the reads
+use the regular expression for any row whose column is NULL, so no answer
+changes while it runs or if a row is ever written without the trigger. An
+instance with no audit rows yet gets the job marked done here.
 
 **credential_audit_logs.** ``ix_credential_audit_logs_created_at``, built
 ``CONCURRENTLY``: the new daily purge past ``CREDENTIAL_AUDIT_RETENTION_MONTHS``

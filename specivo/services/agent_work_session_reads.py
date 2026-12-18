@@ -1262,7 +1262,7 @@ async def hidden_steps_clause(session: AsyncSession, viewer: User) -> ColumnElem
     """
     from specivo.services.api_key_scope import scope_clause
     from specivo.services.audit_hidden_pages import hidden_pages_clause
-    from specivo.services.audit_issue_refs import issue_ids_derived, names_issue_clause
+    from specivo.services.audit_issue_refs import names_issue_clause
     from specivo.services.issue_service import IssueService
 
     pages = await hidden_pages_clause(session, viewer)
@@ -1275,8 +1275,7 @@ async def hidden_steps_clause(session: AsyncSession, viewer: User) -> ColumnElem
     if clause is None:
         return pages
     # COALESCE: the visibility clause is NULL, not false, for a row with NULL columns (no assignee).
-    derived = await issue_ids_derived(session)
-    issues = not_(names_issue_clause(not_(func.coalesce(clause, false())), derived=derived))
+    issues = not_(names_issue_clause(not_(func.coalesce(clause, false()))))
     return issues if pages is None else and_(issues, pages)
 
 

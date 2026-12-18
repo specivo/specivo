@@ -598,8 +598,9 @@ issue's **Agents** tab now read it, instead of searching every row's details on 
 
 Rows written before the upgrade are filled by a background job, `audit_issue_ids`. Nobody starts
 it: the workers start it themselves, newest month first, in short slices, and it resumes where it
-stopped after a restart. Until it has finished, rows it has not reached yet are read the old way,
-so no page changes while it runs. See its progress under `GET /api/v1/admin/maintenance-jobs/?job=audit_issue_ids`.
+stopped after a restart. It finishes only after a whole pass over the log finds no row left to
+fill. Any row without the column, before or after the job finishes, is read the old way, so no page
+changes while it runs. See its progress under `GET /api/v1/admin/maintenance-jobs/?job=audit_issue_ids`.
 On a new install there is nothing to fill and the job is marked done by the migration.
 
 One difference from the old way: a row is matched by the issue keys that existed when it was
