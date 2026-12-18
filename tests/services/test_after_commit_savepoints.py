@@ -16,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from specivo.core.after_commit import AfterCommitQueue
-from specivo.services import entity_link_index, search_index_service, webhook_events
+from specivo.services import attachment_service, entity_link_index, search_index_service, webhook_events
 from specivo.services.attachment_service import unlink_after_commit
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.service]
@@ -109,6 +109,11 @@ class TestRollbackFixture:
 
 
 class TestAttachmentFiles:
+    @pytest.fixture(autouse=True)
+    def _upload_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Committed unlinks only touch files under the upload directory.
+        monkeypatch.setattr(attachment_service, "_get_upload_dir", lambda: tmp_path)
+
     async def test_file_is_kept_until_the_outer_commit(self, real_session: AsyncSession, tmp_path: Path):
         doomed = tmp_path / "doomed.bin"
         doomed.write_bytes(b"x")
