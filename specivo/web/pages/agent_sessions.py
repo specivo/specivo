@@ -55,7 +55,6 @@ from specivo.services import agent_work_session_reads as reads
 from specivo.services.agent_session_figures import figures_for
 from specivo.services.agent_session_service import (
     CLIENT_KIND_API,
-    PROJECT_FREE_TOOLS,
     AgentSessionService,
     ApiClientWindow,
 )
@@ -65,6 +64,7 @@ from specivo.services.agent_session_steps import (
     FILTER_UNASSIGNED,
     StepSource,
     StepsPage,
+    project_step_conditions,
     session_step_source,
     step_source,
     steps_page,
@@ -77,7 +77,7 @@ from specivo.services.agent_timeline_service import AgentTimelineService
 from specivo.services.agent_work_session_backfill import read_model_rebuilding
 from specivo.services.agent_work_summary import BlockActivity, VisibleActivity
 from specivo.services.permission_service import Permission, check_permission
-from specivo.services.security_audit_service import SecurityAuditService, project_rows_clause
+from specivo.services.security_audit_service import SecurityAuditService
 from specivo.web.deps import PERMISSION_DENIED, ProjectForReader, WebUser, get_templates
 from specivo.web.pages.agent_activity_view import ActivityNav, ActivityState, activity_view, paged_activity
 from specivo.web.pages.agent_session_sections import (
@@ -512,10 +512,7 @@ async def timeline_context(
     *page_id* is the session whose page the pager links to.
     """
     paging = paging or section_paging()
-    hidden = await reads.hidden_steps_clause(db, user)
-    conditions = [project_rows_clause(project.id, PROJECT_FREE_TOOLS, None)]
-    if hidden is not None:
-        conditions.append(hidden)
+    conditions = await project_step_conditions(db, project.id, user)
     # A filter applies only where the reader can see it: with a subagent to tell apart (or a subagent's page).
     chosen = source.filter_of(thread) if len(source.threads) > 1 or source.fixed is not None else FILTER_ALL
     names: dict[str | None, dict[str, Any]] = {
