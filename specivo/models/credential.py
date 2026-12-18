@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -12,7 +12,13 @@ from specivo.models.base import Base, TimestampMixin
 
 
 class ExternalSystem(Base, TimestampMixin):
-    """Registered external system (GitHub, GitLab)."""
+    """Registered external system (GitHub, GitLab).
+
+    ``config`` holds the configuration with its secret values masked, and
+    ``config_secrets_encrypted`` the secret values as a ``secret_box`` token
+    (``specivo.services.external_system_config``). Only the masked form is
+    ever returned.
+    """
 
     __tablename__ = "external_systems"
 
@@ -20,6 +26,7 @@ class ExternalSystem(Base, TimestampMixin):
     system_type: Mapped[str] = mapped_column(String(30), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     config: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    config_secrets_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
 
 
@@ -34,13 +41,17 @@ class IssuedCredential(Base, TimestampMixin):
     )
     agent_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     scope: Mapped[dict] = mapped_column(JSONB, nullable=False)
-    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class CredentialAuditLog(Base):
-    """Immutable audit trail for credential operations."""
+    """Immutable audit trail for credential operations.
+
+    Rows outlive their external system: deleting it sets ``system_id`` to NULL,
+    and ``system_name`` keeps naming it.
+    """
 
     __tablename__ = "credential_audit_logs"
 
@@ -61,7 +72,8 @@ class CredentialAuditLog(Base):
     credential_id: Mapped[int | None] = mapped_column(
         ForeignKey("issued_credentials.id", ondelete="SET NULL"), nullable=True
     )
-    system_id: Mapped[int] = mapped_column(ForeignKey("external_systems.id", ondelete="CASCADE"), nullable=False)
+    system_id: Mapped[int | None] = mapped_column(ForeignKey("external_systems.id", ondelete="SET NULL"), nullable=True)
+    system_name: Mapped[str] = mapped_column(String(255), nullable=False)
     agent_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     action: Mapped[str] = mapped_column(String(30), nullable=False)
     details: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)

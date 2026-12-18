@@ -11,6 +11,12 @@ JWT_ALGORITHM = "HS256"
 API_KEY_ENTROPY_BYTES = 32
 REFRESH_TOKEN_ENTROPY_BYTES = 32
 CREDENTIAL_TOKEN_ENTROPY_BYTES = 48
+# Lifetime bounds of a brokered credential, in minutes. Brokered credentials are
+# short-lived by design (default one hour); a day covers a long agent run, and
+# longer access is issued again, so a leaked token never lives past a day.
+CREDENTIAL_TTL_DEFAULT_MINUTES = 60
+CREDENTIAL_TTL_MIN_MINUTES = 1
+CREDENTIAL_TTL_MAX_MINUTES = 24 * 60
 # Sanity bound on API keys per user, active and inactive alike. Key lists are
 # not paginated and a runaway script should fail rather than add rows forever;
 # authentication is an indexed hash lookup, so the count does not slow it down.

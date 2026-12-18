@@ -8,6 +8,13 @@ credential is issued for it and the credentials issued earlier do not validate.
 Switching it on again restores those that have neither expired nor been
 revoked: deactivation is a reversible pause. To take credentials away for good,
 revoke them (``revoke_credential``, or the kill switch's ``kill_system``).
+
+Secret values of a system's configuration are sealed at rest and masked in
+every response (``specivo.services.external_system_config``). Credentials are
+issued only to active agent accounts (service accounts), for 1 to 1440
+minutes, and stop validating once their agent is no longer active. Issuing and
+revoking are written to the security audit log with the actor; a revoke
+happens once, and repeating it changes and writes nothing.
 """
 
 from __future__ import annotations
@@ -15,24 +22,30 @@ from __future__ import annotations
 import hashlib
 import logging
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import SQLColumnExpression, case, func, select
+from sqlalchemy import Select, SQLColumnExpression, case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import ScalarSelect
 
-from specivo.core.constants import CREDENTIAL_TOKEN_ENTROPY_BYTES
-from specivo.core.exceptions import AppError, ConflictError, NotFoundError
+from specivo.core.constants import (
+    CREDENTIAL_TOKEN_ENTROPY_BYTES,
+    CREDENTIAL_TTL_DEFAULT_MINUTES,
+    CREDENTIAL_TTL_MAX_MINUTES,
+    CREDENTIAL_TTL_MIN_MINUTES,
+    DEFAULT_PAGE_LIMIT,
+)
+from specivo.core.exceptions import AppError, ConflictError, NotFoundError, ValidationError
 from specivo.core.utils import utcnow
 from specivo.models.credential import CredentialAuditLog, ExternalSystem, IssuedCredential
+from specivo.models.user import User
+from specivo.services.external_system_config import seal_config, unseal_config
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
     from fastapi import Request
-
-    from specivo.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +64,38 @@ async def _log_system_event(
     details: dict[str, object] = {"system_id": system.id, "name": system.name, "system_type": system.system_type}
     if credentials is not None:
         details["credentials"] = credentials
+    await _log_event(session, event, "external_system", system.id, details, actor, request)
+
+
+async def _log_credential_event(
+    session: AsyncSession,
+    event: AuditEvent,
+    cred: IssuedCredential,
+    system_name: str,
+    actor: User,
+    request: Request | None,
+    **extra: object,
+) -> None:
+    details: dict[str, object] = {
+        "credential_id": cred.id,
+        "system_id": cred.system_id,
+        "system_name": system_name,
+        "agent_user_id": cred.agent_user_id,
+        **extra,
+    }
+    await _log_event(session, event, "issued_credential", cred.id, details, actor, request)
+
+
+async def _log_event(
+    session: AsyncSession,
+    event: AuditEvent,
+    resource_type: str,
+    resource_id: int,
+    details: dict[str, object],
+    actor: User,
+    request: Request | None,
+) -> None:
+    """Write *event* in the caller's transaction, with the actor and, through a key, ``api_key_id``."""
     api_key_id = getattr(request.state, "api_key_id", None) if request is not None else None
     if api_key_id is not None:
         details["api_key_id"] = api_key_id
@@ -59,8 +104,8 @@ async def _log_system_event(
         session,
         event,
         user_id=actor.id,
-        resource_type="external_system",
-        resource_id=system.id,
+        resource_type=resource_type,
+        resource_id=resource_id,
         details=details,
         ip_address=info["ip_address"],
         request_id=info["request_id"],
@@ -80,6 +125,21 @@ def _live_credential_count(system_id: int | SQLColumnExpression[int]) -> ScalarS
     )
 
 
+def _usable_credentials(now: datetime) -> Select[IssuedCredential]:
+    """Credentials that validate at *now*: unexpired, unrevoked, of an active system and an active agent."""
+    return (
+        select(IssuedCredential)
+        .join(ExternalSystem, ExternalSystem.id == IssuedCredential.system_id)
+        .join(User, User.id == IssuedCredential.agent_user_id)
+        .where(
+            IssuedCredential.expires_at > now,
+            IssuedCredential.revoked_at.is_(None),
+            ExternalSystem.is_active.is_(True),
+            User.status == "active",
+        )
+    )
+
+
 class ExternalSystemInactiveError(AppError):
     """The external system is switched off: no credential is issued for it."""
 
@@ -88,6 +148,18 @@ class ExternalSystemInactiveError(AppError):
             code="external_system_inactive",
             message=f"External system '{system.name}' is inactive; reactivate it to issue credentials",
             status_code=409,
+        )
+
+
+class CredentialAgentInvalidError(AppError):
+    """A credential can only go to an active agent account."""
+
+    def __init__(self, user: User, reason: str) -> None:
+        super().__init__(
+            code="credential_agent_invalid",
+            message=f"User {user.id} cannot receive a credential: {reason}",
+            status_code=422,
+            field="agent_user_id",
         )
 
 
@@ -113,10 +185,12 @@ class CredentialBrokerService:
         if existing.scalar_one_or_none() is not None:
             raise ConflictError(f"External system '{name}' already exists")
 
+        masked, sealed = seal_config(config)
         system = ExternalSystem(
             system_type=system_type,
             name=name,
-            config=config,
+            config=masked,
+            config_secrets_encrypted=sealed,
             is_active=True,
         )
         try:
@@ -128,6 +202,14 @@ class CredentialBrokerService:
         await _log_system_event(session, AuditEvent.EXTERNAL_SYSTEM_REGISTERED, system, actor, request)
         logger.info("Registered external system %d: %s (%s)", system.id, name, system_type)
         return system
+
+    @staticmethod
+    def system_config(system: ExternalSystem) -> dict:
+        """The full configuration of *system*, secrets included: for the code that talks to it, never a response.
+
+        Raises ``SecretUnreadableError`` when ``SECRET_KEY`` changed since the secrets were stored.
+        """
+        return unseal_config(system.config, system.config_secrets_encrypted)
 
     async def list_systems(self, session: AsyncSession) -> list[ExternalSystem]:
         """List all external systems ordered by name."""
@@ -208,7 +290,11 @@ class CredentialBrokerService:
     async def delete_system(
         self, session: AsyncSession, system_id: int, actor: User, request: Request | None = None
     ) -> None:
-        """Delete an external system by ID."""
+        """Delete an external system by ID.
+
+        Its credentials go with it; their audit trail stays, with ``system_id``
+        NULL and ``system_name`` still naming the system.
+        """
         system = await self._lock_system(session, system_id)
         await session.delete(system)
         await session.flush()
@@ -230,13 +316,70 @@ class CredentialBrokerService:
         system_id: int,
         agent_user_id: int,
         scope: dict,
-        ttl_minutes: int = 60,
+        ttl_minutes: int = CREDENTIAL_TTL_DEFAULT_MINUTES,
+        *,
+        actor: User,
+        request: Request | None = None,
     ) -> tuple[IssuedCredential, str]:
-        """Issue a temporary credential.
+        """Issue a temporary credential to an active agent account.
 
         Returns (IssuedCredential, raw_token). The raw token is shown once
-        and never stored — only the SHA-256 hash is persisted.
+        and never stored — only the SHA-256 hash is persisted. Audited as
+        ``credential_issued`` with *actor*.
         """
+        if not CREDENTIAL_TTL_MIN_MINUTES <= ttl_minutes <= CREDENTIAL_TTL_MAX_MINUTES:
+            raise ValidationError(
+                f"ttl_minutes must be between {CREDENTIAL_TTL_MIN_MINUTES} and {CREDENTIAL_TTL_MAX_MINUTES}",
+                field="ttl_minutes",
+            )
+        system = await self._share_lock_active_system(session, system_id)
+        await self._check_agent(session, agent_user_id)
+
+        raw_token = secrets.token_urlsafe(CREDENTIAL_TOKEN_ENTROPY_BYTES)
+        expires_at = utcnow() + timedelta(minutes=ttl_minutes)
+        cred = IssuedCredential(
+            system_id=system_id,
+            agent_user_id=agent_user_id,
+            scope=scope,
+            token_hash=self._hash_token(raw_token),
+            expires_at=expires_at,
+        )
+        session.add(cred)
+        await session.flush()
+
+        session.add(
+            CredentialAuditLog(
+                credential_id=cred.id,
+                system_id=system_id,
+                system_name=system.name,
+                agent_user_id=agent_user_id,
+                action="issued",
+                details={"scope": scope, "ttl_minutes": ttl_minutes, "issued_by": actor.id},
+            )
+        )
+        await session.flush()
+        await _log_credential_event(
+            session,
+            AuditEvent.CREDENTIAL_ISSUED,
+            cred,
+            system.name,
+            actor,
+            request,
+            ttl_minutes=ttl_minutes,
+            expires_at=expires_at.isoformat(),
+        )
+        logger.info(
+            "Issued credential %d for agent %d on system %d (TTL=%dm) by user %d",
+            cred.id,
+            agent_user_id,
+            system_id,
+            ttl_minutes,
+            actor.id,
+        )
+        return cred, raw_token
+
+    @staticmethod
+    async def _share_lock_active_system(session: AsyncSession, system_id: int) -> ExternalSystem:
         # FOR SHARE: waits for a deactivation under way (FOR UPDATE in ``_set_active``),
         # so no credential is issued for a system that is being switched off.
         stmt = (
@@ -250,40 +393,18 @@ class CredentialBrokerService:
             raise NotFoundError(f"External system {system_id} not found")
         if not system.is_active:
             raise ExternalSystemInactiveError(system)
+        return system
 
-        raw_token = secrets.token_urlsafe(CREDENTIAL_TOKEN_ENTROPY_BYTES)
-        token_hash = self._hash_token(raw_token)
-        expires_at = utcnow() + timedelta(minutes=ttl_minutes)
-
-        cred = IssuedCredential(
-            system_id=system_id,
-            agent_user_id=agent_user_id,
-            scope=scope,
-            token_hash=token_hash,
-            expires_at=expires_at,
-        )
-        session.add(cred)
-        await session.flush()
-
-        # Audit log
-        audit = CredentialAuditLog(
-            credential_id=cred.id,
-            system_id=system_id,
-            agent_user_id=agent_user_id,
-            action="issued",
-            details={"scope": scope, "ttl_minutes": ttl_minutes},
-        )
-        session.add(audit)
-        await session.flush()
-
-        logger.info(
-            "Issued credential %d for agent %d on system %d (TTL=%dm)",
-            cred.id,
-            agent_user_id,
-            system_id,
-            ttl_minutes,
-        )
-        return cred, raw_token
+    @staticmethod
+    async def _check_agent(session: AsyncSession, agent_user_id: int) -> None:
+        """Refuse a user who is missing (404), not an agent account, or not active (422)."""
+        user = await session.get(User, agent_user_id)
+        if user is None:
+            raise NotFoundError(f"User {agent_user_id} not found", field="agent_user_id")
+        if not user.is_service_account or user.is_system_principal:
+            raise CredentialAgentInvalidError(user, "not an agent account")
+        if user.status != "active":
+            raise CredentialAgentInvalidError(user, f"the account is {user.status}")
 
     # ------------------------------------------------------------------
     # Revocation
@@ -293,28 +414,47 @@ class CredentialBrokerService:
         self,
         session: AsyncSession,
         credential_id: int,
-        actor_user_id: int,
-    ) -> None:
-        """Revoke a credential immediately."""
-        cred = await session.get(IssuedCredential, credential_id)
-        if cred is None:
-            raise NotFoundError(f"Credential {credential_id} not found")
+        *,
+        actor: User,
+        request: Request | None = None,
+    ) -> IssuedCredential:
+        """Revoke a credential immediately; returns it.
 
-        now = utcnow()
-        cred.revoked_at = now
-
-        # Audit log
-        audit = CredentialAuditLog(
-            credential_id=cred.id,
-            system_id=cred.system_id,
-            agent_user_id=cred.agent_user_id,
-            action="revoked",
-            details={"revoked_by": actor_user_id},
+        The row is locked, so two revokes cannot both write. A credential that
+        is already revoked is returned as it is: its ``revoked_at`` stays and
+        nothing is written (the same as switching a system off twice).
+        Audited as ``credential_revoked`` with *actor*.
+        """
+        stmt = (
+            select(IssuedCredential, ExternalSystem.name)
+            .join(ExternalSystem, ExternalSystem.id == IssuedCredential.system_id)
+            .where(IssuedCredential.id == credential_id)
+            .with_for_update(of=IssuedCredential)
+            .execution_options(populate_existing=True)
         )
-        session.add(audit)
-        await session.flush()
+        row = (await session.execute(stmt)).one_or_none()
+        if row is None:
+            raise NotFoundError(f"Credential {credential_id} not found")
+        cred, system_name = row
+        if cred.revoked_at is not None:
+            return cred
 
-        logger.info("Revoked credential %d by user %d", credential_id, actor_user_id)
+        cred.revoked_at = utcnow()
+        session.add(
+            CredentialAuditLog(
+                credential_id=cred.id,
+                system_id=cred.system_id,
+                system_name=system_name,
+                agent_user_id=cred.agent_user_id,
+                action="revoked",
+                details={"revoked_by": actor.id},
+            )
+        )
+        await session.flush()
+        await session.refresh(cred)  # load the new updated_at for the caller
+        await _log_credential_event(session, AuditEvent.CREDENTIAL_REVOKED, cred, system_name, actor, request)
+        logger.info("Revoked credential %d by user %d", credential_id, actor.id)
+        return cred
 
     # ------------------------------------------------------------------
     # Validation
@@ -327,23 +467,15 @@ class CredentialBrokerService:
     ) -> IssuedCredential | None:
         """Validate a raw token. Returns the credential if valid, None otherwise.
 
-        A credential is valid while it has not expired, has not been revoked and
-        its external system is active. The system is read with the credential,
-        so one issued while a deactivation was under way still fails here.
+        A credential is valid while it has not expired, has not been revoked,
+        its external system is active and its agent account is active. The
+        system is read with the credential, so one issued while a deactivation
+        was under way still fails here.
         """
         token_hash = self._hash_token(raw_token)
         now = utcnow()
 
-        stmt = (
-            select(IssuedCredential)
-            .join(ExternalSystem, ExternalSystem.id == IssuedCredential.system_id)
-            .where(
-                IssuedCredential.token_hash == token_hash,
-                IssuedCredential.expires_at > now,
-                IssuedCredential.revoked_at.is_(None),
-                ExternalSystem.is_active.is_(True),
-            )
-        )
+        stmt = _usable_credentials(now).where(IssuedCredential.token_hash == token_hash)
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -356,17 +488,8 @@ class CredentialBrokerService:
         session: AsyncSession,
         system_id: int | None = None,
     ) -> list[IssuedCredential]:
-        """List unexpired, unrevoked credentials of active systems."""
-        now = utcnow()
-        stmt = (
-            select(IssuedCredential)
-            .join(ExternalSystem, ExternalSystem.id == IssuedCredential.system_id)
-            .where(
-                IssuedCredential.expires_at > now,
-                IssuedCredential.revoked_at.is_(None),
-                ExternalSystem.is_active.is_(True),
-            )
-        )
+        """List unexpired, unrevoked credentials of active systems and active agents."""
+        stmt = _usable_credentials(utcnow())
         if system_id is not None:
             stmt = stmt.where(IssuedCredential.system_id == system_id)
         stmt = stmt.order_by(IssuedCredential.id)
@@ -378,12 +501,23 @@ class CredentialBrokerService:
         session: AsyncSession,
         system_id: int | None = None,
         agent_user_id: int | None = None,
-    ) -> list[CredentialAuditLog]:
-        """List audit log entries with optional filters."""
-        stmt = select(CredentialAuditLog).order_by(CredentialAuditLog.id.desc())
+        *,
+        offset: int = 0,
+        limit: int = DEFAULT_PAGE_LIMIT,
+    ) -> tuple[list[CredentialAuditLog], int]:
+        """One page of audit log entries, newest first, with optional filters; returns (rows, total)."""
+        filters = []
         if system_id is not None:
-            stmt = stmt.where(CredentialAuditLog.system_id == system_id)
+            filters.append(CredentialAuditLog.system_id == system_id)
         if agent_user_id is not None:
-            stmt = stmt.where(CredentialAuditLog.agent_user_id == agent_user_id)
+            filters.append(CredentialAuditLog.agent_user_id == agent_user_id)
+        total = await session.scalar(select(func.count(CredentialAuditLog.id)).where(*filters))
+        stmt = (
+            select(CredentialAuditLog)
+            .where(*filters)
+            .order_by(CredentialAuditLog.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
         result = await session.execute(stmt)
-        return list(result.scalars().all())
+        return list(result.scalars().all()), int(total or 0)

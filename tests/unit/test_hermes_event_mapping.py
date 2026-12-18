@@ -122,9 +122,9 @@ def test_long_values_are_cut() -> None:
 
 
 def test_every_new_audit_event_has_a_category() -> None:
-    hermes = [
-        e for e in AuditEvent if e.name.startswith(("AGENT_", "HERMES_")) and e != AuditEvent.AGENT_SESSION_LINKED
-    ]
+    # The events the Hermes receiver writes, and its receivers' lifecycle: not the session link or the activity purge.
+    others = {AuditEvent.AGENT_SESSION_LINKED, AuditEvent.AGENT_ACTIVITY_PURGED}
+    hermes = [e for e in AuditEvent if e.name.startswith(("AGENT_", "HERMES_")) and e not in others]
     assert len(hermes) == 11
     assert all(e in EVENT_CATEGORIES for e in hermes)
     assert EVENT_CATEGORIES[AuditEvent.HERMES_RECEIVER_CREATED] == AuditCategory.ADMINISTRATION

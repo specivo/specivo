@@ -424,6 +424,11 @@ class AuditEvent(StrEnum):
     EXTERNAL_SYSTEM_DELETED = "external_system_deleted"
     EXTERNAL_SYSTEM_DEACTIVATED = "external_system_deactivated"
     EXTERNAL_SYSTEM_REACTIVATED = "external_system_reactivated"
+    # A brokered credential issued to an agent, or revoked, by ``user_id`` (details: ``credential_id``,
+    # ``system_id``, ``system_name``, ``agent_user_id``; issued adds ``ttl_minutes`` and ``expires_at``;
+    # through a key, ``api_key_id``). Never the token or the scope's values.
+    CREDENTIAL_ISSUED = "credential_issued"
+    CREDENTIAL_REVOKED = "credential_revoked"
     # An administrator asked to retire (delete) an embedding model, and how the retire task ended
     # (``specivo.services.embedding_model_retire``). Details: ``model_id``, ``model_name``, ``task_id``,
     # ``restarted`` (a failed or stale retire started again) and, through a key, ``api_key_id`` with
@@ -643,6 +648,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CALENDAR_FEED_CREATED,
             AuditEvent.CALENDAR_FEED_ROTATED,
             AuditEvent.CALENDAR_FEED_REVOKED,
+            AuditEvent.CREDENTIAL_ISSUED,
+            AuditEvent.CREDENTIAL_REVOKED,
         ],
         AuditCategory.ACCESS,
     ),

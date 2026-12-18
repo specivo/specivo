@@ -25,3 +25,10 @@ def test_every_category_has_a_translatable_label() -> None:
     labels = audit_category_labels()
     assert set(labels) == set(AuditCategory)
     assert all(labels.values())
+
+
+def test_brokered_credential_events_are_access_events() -> None:
+    # Issuing a credential grants an agent access to an external system, like a calendar feed token.
+    for event in (AuditEvent.CREDENTIAL_ISSUED, AuditEvent.CREDENTIAL_REVOKED):
+        assert EVENT_CATEGORIES[event] is AuditCategory.ACCESS
+        assert event.value in events_in(AuditCategory.ACCESS)
