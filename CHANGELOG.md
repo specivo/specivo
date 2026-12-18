@@ -3,13 +3,57 @@
 All notable changes to Specivo are documented here, one line per change.
 Each release also has a blog post with the details.
 
-## [0.19.0] - Unreleased
+## [0.19.0] - 2026-12-18
+
+### Added
+- Added PostgreSQL settings profiles for the bundled database (`DB_PROFILE` small, medium, large or none, with `DB_SHM_SIZE`) and a configurable connection pool (`DB_POOL_SIZE`, `DB_MAX_OVERFLOW`)
+- Added a statement timeout per request class (read, write, report, health, anonymous) and Celery soft and hard time limits per task family
+- Added resumable maintenance jobs for corpus-wide work (embedding, search and link rebuilds), with their progress and resume point on the admin pages
+- Added the `make issue-trees` command to check and repair sub-task trees
+- Added taking over a recurring series from its page, with a notification and an audit entry
+- Added a list of an agent's issues that its person cannot see, with a way to unassign them
+- Added a nightly purge of agent work activity older than `AGENT_ACTIVITY_RETENTION_DAYS` (400 by default) and of the credential audit trail older than `CREDENTIAL_AUDIT_RETENTION_MONTHS` (24 by default); `0` keeps everything
+- Added a scale benchmark for the database hot paths in `bench/`
 
 ### Changed
-- Changed the README to describe planning, meetings and knowledge from 0.18.0, with the new cover.
+- Changed the minimum database to PostgreSQL 18; 0.19.0 refuses to start on an older server
+- Changed the upgrade to need a full stop first (`docker compose down`): the old and new versions must not run side by side
+- Changed search queries to be embedded by `celery-embeddings`; the `api` no longer loads the embedding model and needs about 300 MB, and `backfill_embeddings` runs in `celery-embeddings`
+- Changed issue lists over REST and MCP to page with `cursor`/`next_cursor`; an `offset` above 1,000 is refused, and counts stop at 1,000 with `total_is_lower_bound`
+- Changed search, the audit log and issue lists to cap their counts at "1000+"
+- Changed the audit log page and API to read the last 7 days by default (`after` or `all_time=true` for more), with a new `has_more` field
+- Changed the wiki history list to leave out each version's text unless `include_text=true` is passed
+- Changed deleting an embedding model to answer `202` and retire the model in the background
+- Changed a request past its time limit to answer `503` with `statement_timeout`, and a full Redis pool to answer `503` with `service_busy`
+- Changed MCP to limit running tool calls per key, per user and per process, with a busy error to retry on
+- Changed the ai-usage ingest to refuse work activity older than its retention with `expired` (ai-usage-reporter 0.10.2 settles these)
+- Changed system-wide version sharing to require an instance administrator
+- Changed attachments to be deleted with their project, and the nightly sweep to move unreferenced files to a 14-day trash, with a brake on unusual deletes (`ATTACHMENT_FILE_SWEEP`, `ATTACHMENT_SWEEP_TRASH_DAYS`)
+
+### Fixed
+- Fixed search, the link graph, the dashboard feed, autocomplete, issue lists, the timeline, wiki pages and AI spend reports for large instances (indexes, capped reads and summary tables)
+- Fixed semantic search to filter by project inside the index scan, and to stop returning trashed wiki pages
+- Fixed moving an issue to the top level, which carried its later siblings along, and renumbering that changed `updated_at`
+- Fixed a wiki save that did not move `updated_at` or `lock_version`; a lost save race now answers `409`
+- Fixed the search indexer to re-embed only the chunks whose text changed
+- Fixed lock waits leaking from the admin dashboard and audit counting into the rest of the request
+- Fixed workflow rules on create, move, recurring templates and every other write path
+- Fixed live boards to resume after touch gestures and when focus leaves
+
+### Security
+- Bound an agent's reads, project reach and searches to the person it works for, and closed privilege gaps of API keys and administrator agents
+- Checked `attachment:`, `commit:` and `pr:` refs for visibility, and applied one wiki file rule to downloads, the link graph and search
+- Held MCP audit rows on every tool call, capped MCP request bodies and checked the key before a body is read
+- Made broad exception handlers on authentication paths fail closed, and isolated audit writes from the request
+- Sealed the credential broker's secrets in a write-only field, refused secrets in its settings and scopes, and kept and audited credential history
+- Sealed query embedding requests sent through Valkey, and redacted row details in worker and migration logs
 
 ### Internal
-- Updated `minimatch`, an ESLint dependency used only at build time, to 11.0.10 (GHSA-3924-r96c-gp9w).
+- 23 migrations (`0138` to `0160`): new indexes, `ai_usage_daily`, `maintenance_jobs`, `chunk_embeddings.project_id`, conversation partitions and credential history; several lock tables during the upgrade
+- Bound id sets that grow with the data as one array parameter, and moved locks to namespaced two-key advisory locks
+- Refreshed the bundled AI model prices
+- Changed the README to describe planning, meetings and knowledge from 0.18.0, with the new cover
+- Updated `minimatch`, an ESLint dependency used only at build time, to 11.0.10 (GHSA-3924-r96c-gp9w)
 
 ## [0.18.0] - 2026-12-10
 
