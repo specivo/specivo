@@ -417,19 +417,19 @@ class Settings(BaseSettings):
     # Attachments
     attachment_upload_dir: str = "data/attachments"
     attachment_max_size_mb: int = 50
-    # Nightly sweep of attachment files no row points at (``sweep_orphan_attachments``):
-    # "delete" removes them, "dry_run" only logs each file it would remove, "off"
-    # skips the file sweep. Rows whose container is gone are removed in every mode.
-    # The sweep deletes nothing and logs an ERROR when the database holds no
-    # attachment rows, when more than ``attachment_file_sweep_max_files`` files
-    # would go, or when more than ``attachment_file_sweep_min_files`` would go and
-    # they are over ``attachment_file_sweep_max_share_percent`` of the managed
-    # files: what a database restored from an older dump, files restored before
-    # the database or a wrong DATABASE_URL look like.
+    # Nightly sweep of attachment files no row points at (``sweep_orphan_attachments``,
+    # ``specivo.services.attachment_file_sweep``): "delete" moves them to
+    # ``<upload dir>/.sweep-trash/<day>/``, "dry_run" only logs each one, "off"
+    # leaves them. The trash keeps a day's files ``attachment_sweep_trash_days``
+    # (0: purged in the same run). The brake (moves nothing, logs an ERROR) fires
+    # when the database holds no attachment rows, when no file matches a row, when
+    # more than ``..._max_files`` would go, or when more than ``..._min_files``
+    # would go and they are over ``..._max_share_percent`` of the files.
     attachment_file_sweep: Literal["delete", "dry_run", "off"] = "delete"
     attachment_file_sweep_max_share_percent: int = Field(default=10, ge=0, le=100)
     attachment_file_sweep_min_files: int = Field(default=25, ge=0)
     attachment_file_sweep_max_files: int = Field(default=1000, ge=0)
+    attachment_sweep_trash_days: int = Field(default=14, ge=0)
 
     # Meeting transcripts: the largest file a preview or an import accepts
     # (413 above it). The parsers' own limit is 5 MiB (``TRANSCRIPT_MAX_BYTES``),
