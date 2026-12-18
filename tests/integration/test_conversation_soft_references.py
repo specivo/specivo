@@ -274,3 +274,20 @@ async def test_readers_show_a_dangling_id_as_deleted(
     for path in ("passages/", "revisions/", ""):
         resp = await call(client, world, "author", "GET", f"{base}/{path}")
         assert resp.status_code == 200, (path, resp.text)
+
+
+async def test_the_sweep_clears_nothing_in_a_conversation_whose_project_is_gone(
+    db_session: AsyncSession, world: World
+) -> None:
+    """Such a conversation is reported whole; a reference cleared there would go without its finding."""
+    refs = await _refs(db_session, world)
+    await db_session.execute(
+        text("UPDATE conv.conversations SET project_id = :p WHERE id = :c"),
+        {"p": GONE_ID, "c": refs.conversation_id},
+    )
+    await db_session.execute(text("DELETE FROM agent_sessions WHERE id = :id"), {"id": refs.agent_session.id})
+
+    findings = [f for f in await conversations.sweep_orphans(db_session) if f.conversation_id == refs.conversation_id]
+
+    assert [f.finding for f in findings] == ["project_gone"]
+    assert await _state(db_session, refs) == _cleared(refs)  # the dangling session id is still there

@@ -47,6 +47,9 @@ class FakePeople:
             for uid in user_ids
         }
 
+    async def lock_users(self, session: AsyncSession, user_ids: Iterable[int]) -> set[int]:
+        return set(user_ids) & {NOBODY_IN_CORE}
+
     async def existing_ids(self, session: AsyncSession, kind: str, ids: Iterable[int]) -> set[int]:
         return set(ids) & {NOBODY_IN_CORE} if kind == "user" else set()
 

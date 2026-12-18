@@ -15,7 +15,8 @@ No foreign key crosses the schema, so a core delete cannot ``CASCADE`` or
   "via an API key" or nobody; nothing fails on it.
 - **The nightly orphan sweep** (``orphan_sweep``) finds what slipped past (a
   raw SQL delete, a race with a speaker mapping that the delete refused to
-  wait for) and runs the same statements for the ids that are gone.
+  wait for), reports it, and runs the same statements for the ids that are
+  gone, limited to the conversations it reported them in.
 
 :data:`COLUMNS` lists every column by the core row it names; :data:`ROWS`
 the rows that go with the core row (a member row grants access, so it is
@@ -63,16 +64,37 @@ COLUMNS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
 ROWS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {USER: (ConversationMember.user_id,)}
 
 
-def forget_statements(kind: str, ids: Collection[int]) -> list[Executable]:
-    """What deleting the core rows *ids* of *kind* does in ``conv``: their rows go, their columns become NULL."""
+def forget_statements(
+    kind: str, ids: Collection[int], *, conversation_ids: Collection[int] | None = None
+) -> list[Executable]:
+    """What deleting the core rows *ids* of *kind* does in ``conv``: their rows go, their columns become NULL.
+
+    With *conversation_ids*, only in those conversations (the orphan sweep
+    clears what it has reported, batch by batch, and nothing else).
+    """
     wanted = sorted(set(ids))
     if not wanted:
         return []
-    statements: list[Executable] = [delete(column.class_).where(column.in_(wanted)) for column in ROWS.get(kind, ())]
-    statements += [
-        update(column.class_).where(column.in_(wanted)).values({column.key: None}) for column in COLUMNS[kind]
-    ]
+    scope = sorted(set(conversation_ids)) if conversation_ids is not None else None
+
+    def _where(column: InstrumentedAttribute[Any]) -> list[Any]:
+        clauses = [column.in_(wanted)]
+        if scope is not None:
+            clauses.append(conversation_column(column).in_(scope))
+        return clauses
+
+    statements: list[Executable] = [delete(column.class_).where(*_where(column)) for column in ROWS.get(kind, ())]
+    statements += [update(column.class_).where(*_where(column)).values({column.key: None}) for column in COLUMNS[kind]]
     return statements
+
+
+def by_table() -> dict[Any, list[tuple[str, InstrumentedAttribute[Any]]]]:
+    """Every soft-reference column (rows' and nullable), as ``(kind, column)``, grouped by its table's model."""
+    out: dict[Any, list[tuple[str, InstrumentedAttribute[Any]]]] = {}
+    for kind in KINDS:
+        for column in every_column(kind):
+            out.setdefault(column.class_, []).append((kind, column))
+    return out
 
 
 def conversation_column(column: InstrumentedAttribute[Any]) -> InstrumentedAttribute[Any]:

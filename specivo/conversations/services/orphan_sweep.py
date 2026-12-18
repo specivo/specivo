@@ -10,7 +10,8 @@ writes as audit events:
 - ``project_gone``: a conversation whose project no longer exists (the
   ``ProjectFacts`` port knows no such project). Reported, not removed:
   ``purge_project`` is the delete, and a report every night until someone
-  looks is the point.
+  looks is the point. Nothing else in such a conversation is checked or
+  cleared.
 - ``owner_gone``: a conversation whose owner (a meeting) no longer exists.
   Reported.
 - ``member_user_gone``: a member row of a user who no longer exists (the
@@ -20,7 +21,8 @@ writes as audit events:
   exists (a user, an API key, an agent session, an external participant;
   :mod:`~specivo.conversations.services.soft_references`), left by a raw SQL
   delete or a race the delete path could not see. Cleared (set to NULL, as
-  the delete path does) and reported with the kind and the ids.
+  the delete path does) in the conversations it was found in, and reported
+  there with the kind and the ids: nothing is cleared without its finding.
 - ``access_repaired``: the conversation's ``access`` or its members of the
   owner's origin differ from what the owner says
   (:meth:`~specivo.conversations.policy.ConversationPolicy.expected_access`).
@@ -38,7 +40,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import ports
@@ -99,9 +101,11 @@ async def sweep_batch(session: AsyncSession, *, after: int, limit: int = _BATCH)
 
 async def _check_batch(session: AsyncSession, conversations: Sequence[Conversation]) -> list[Finding]:
     known = await ports.facts().facts(session, {c.project_id for c in conversations})
-    gone = await _gone_references(session, [c.id for c in conversations])
-    for kind, ids in _gone_ids(gone).items():
-        for statement in soft_references.forget_statements(kind, ids):
+    # A conversation whose project is gone is reported whole and left as it is (nothing is cleared in it).
+    alive = [c for c in conversations if c.project_id in known]
+    gone = await _gone_references(session, [c.id for c in alive])
+    for kind, (ids, conversation_ids) in _gone_ids(gone).items():
+        for statement in soft_references.forget_statements(kind, ids, conversation_ids=conversation_ids):
             await session.execute(statement)
     findings: list[Finding] = []
     for conversation in conversations:
@@ -121,17 +125,16 @@ _MEMBER = "member"
 
 
 async def _gone_references(session: AsyncSession, conversation_ids: list[int]) -> _Gone:
-    """The soft references of *conversation_ids* whose core rows the ``People`` port no longer knows."""
+    """The soft references of *conversation_ids* whose core rows the ``People`` port no longer knows.
+
+    One query per table (all its reference columns at once), then one lookup per kind.
+    """
+    if not conversation_ids:
+        return {}
     gone: _Gone = {}
-    for kind in soft_references.KINDS:
-        named: list[tuple[str, int, int]] = []
-        for column in soft_references.every_column(kind):
-            owner = soft_references.conversation_column(column)
-            rows = await session.execute(
-                select(owner, column).where(owner.in_(conversation_ids), column.is_not(None)).distinct()
-            )
-            label = _MEMBER if column is ConversationMember.user_id else kind
-            named += [(label, int(cid), int(ref)) for cid, ref in rows.all()]
+    for kind, named in (await _named_references(session, conversation_ids)).items():
+        if not named:
+            continue
         existing = await ports.people().existing_ids(session, kind, {ref for _label, _cid, ref in named})
         for label, cid, ref in named:
             if ref not in existing:
@@ -139,12 +142,34 @@ async def _gone_references(session: AsyncSession, conversation_ids: list[int]) -
     return gone
 
 
-def _gone_ids(gone: _Gone) -> dict[str, set[int]]:
-    """Every gone id, by the kind of core row it named."""
-    out: dict[str, set[int]] = {}
-    for by_label in gone.values():
+async def _named_references(
+    session: AsyncSession, conversation_ids: list[int]
+) -> dict[str, list[tuple[str, int, int]]]:
+    """By kind of core row: ``(label, conversation id, referenced id)`` of every soft reference in the conversations."""
+    named: dict[str, list[tuple[str, int, int]]] = {kind: [] for kind in soft_references.KINDS}
+    for columns in soft_references.by_table().values():
+        owner = soft_references.conversation_column(columns[0][1])
+        refs = [column for _kind, column in columns]
+        rows = await session.execute(
+            select(owner, *refs).where(owner.in_(conversation_ids), or_(*(c.is_not(None) for c in refs))).distinct()
+        )
+        for cid, *values in rows.all():
+            named_in_row = [(kind, column, ref) for (kind, column), ref in zip(columns, values, strict=True)]
+            for kind, column, ref in named_in_row:
+                if ref is not None:
+                    label = _MEMBER if column is ConversationMember.user_id else kind
+                    named[kind].append((label, int(cid), int(ref)))
+    return named
+
+
+def _gone_ids(gone: _Gone) -> dict[str, tuple[set[int], set[int]]]:
+    """By the kind of core row: every gone id, and the conversations it was found in."""
+    out: dict[str, tuple[set[int], set[int]]] = {}
+    for cid, by_label in gone.items():
         for label, ids in by_label.items():
-            out.setdefault(soft_references.USER if label == _MEMBER else label, set()).update(ids)
+            found, where = out.setdefault(soft_references.USER if label == _MEMBER else label, (set(), set()))
+            found.update(ids)
+            where.add(cid)
     return out
 
 

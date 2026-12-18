@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
+from specivo.conversations import ports
 from specivo.conversations.models.conversation import (
     ACCESS_PROJECT,
     Conversation,
@@ -151,7 +152,9 @@ async def replace_members(
 ) -> None:
     """Make the members of *origin* exactly *roles* (user id to role) and set ``access``; idempotent.
 
-    Members of other origins are kept; a user who is one already keeps that row.
+    Members of other origins are kept; a user who is one already keeps that row. The users' rows are
+    locked first (``People.lock_users``): one deleted meanwhile gets no row, and a delete that comes
+    after waits and then removes it.
     """
     await session.execute(
         update(Conversation)
@@ -165,6 +168,9 @@ async def replace_members(
     if roles:
         stale = stale.where(ConversationMember.user_id.not_in(list(roles)))
     await session.execute(stale)
+    if roles:
+        alive = await ports.people().lock_users(session, roles)
+        roles = {uid: role for uid, role in roles.items() if uid in alive}
     if not roles:
         return
     rows = [
@@ -192,18 +198,20 @@ async def shift_passage_times(session: AsyncSession, conversation_id: int, delta
     decides per partition by that stored month. History rows carry no time
     of their own (only offsets in ms), so nothing else changes. The caller
     holds the owner's row lock, which every writer of the passages takes
-    first.
+    first; the conversation's row lock comes next, as for every other
+    writer (owner, conversation, passages), so the order never inverts.
+    Passages loaded in the session get their new time (``fetch``).
     """
     if not delta:
         return 0
-    kind = await session.scalar(select(Conversation.kind).where(Conversation.id == conversation_id))
+    kind = await session.scalar(select(Conversation.kind).where(Conversation.id == conversation_id).with_for_update())
     if kind is None:
         return 0
     result = await session.execute(
         update(Passage)
         .where(Passage.kind == kind, Passage.conversation_id == conversation_id)
         .values(occurred_at=Passage.occurred_at + delta)
-        .execution_options(synchronize_session=False)
+        .execution_options(synchronize_session="fetch")
     )
     return int(cast("CursorResult[object]", result).rowcount or 0)
 

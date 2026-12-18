@@ -149,6 +149,15 @@ class CorePeople:
     ) -> dict[int, ParticipantUserOut]:
         return await meeting_participants.people_out(session, reader, user_ids)
 
+    async def lock_users(self, session: AsyncSession, user_ids: Iterable[int]) -> set[int]:
+        wanted = sorted({int(uid) for uid in user_ids})
+        if not wanted:
+            return set()
+        rows = await session.scalars(
+            select(User.id).where(User.id.in_(wanted)).order_by(User.id).with_for_update(key_share=True)
+        )
+        return set(rows)
+
     async def existing_ids(self, session: AsyncSession, kind: str, ids: Iterable[int]) -> set[int]:
         wanted = sorted(set(ids))
         if not wanted:

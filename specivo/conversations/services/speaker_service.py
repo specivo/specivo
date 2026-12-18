@@ -284,6 +284,10 @@ class SpeakerService:
             owner = await policy.owner(session, conversation)
         scope = _Scope(conversation, policy, owner)
         decided = await self._decide(session, scope, actor, pending)
+        # The users mapped to are locked against a concurrent delete; one already gone maps nobody.
+        users = {key[1] for key, _how in decided.values() if key[0] == "user"}
+        alive = await ports.people().lock_users(session, users)
+        decided = {sid: (key, how) for sid, (key, how) in decided.items() if key[0] != "user" or key[1] in alive}
         for speaker in pending:
             if speaker.id in decided:
                 self._set(speaker, *decided[speaker.id])
@@ -501,6 +505,10 @@ class SpeakerService:
         self, session: AsyncSession, scope: _Scope, speaker: Speaker, target: Target, how: str, actor: User
     ) -> None:
         """Store the mapping, audit and announce it (the caller prunes a guest it no longer names)."""
+        if target.user_id is not None and target.user_id not in await ports.people().lock_users(
+            session, [target.user_id]
+        ):
+            raise _unknown_user("user_id")  # deleted meanwhile; the lock keeps the others
         self._record(speaker, target, how, actor)
         await session.flush()
         await self._log(session, scope, speaker, target, actor)
