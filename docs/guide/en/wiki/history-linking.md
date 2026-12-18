@@ -247,7 +247,10 @@ manage the wiki, for a page), each one has two buttons:
 
 - **Confirm** marks it as checked: the label then says **accepted by** you.
 - **Reject** removes it from the item and from the graph. It is kept hidden, so the next extraction
-  run does not bring it back.
+  run does not bring it back. Where a rejected mention is still listed, the label says **rejected
+  by** whoever rejected it. Link reads over the REST API and MCP return the same in their
+  provenance: `rejected_by`, `rejected_at`, and `rejected_on_behalf_of` when an agent rejected it
+  for someone else. Confirming the mention later clears them.
 
 Links made on purpose or written in a text need no confirmation and have no buttons. In the graph,
 hover over a line to see the same: where the link came from, by whom, for whom, and whether it was
@@ -256,7 +259,9 @@ confirmed.
 By default only people confirm. A project manager can tick **Let agents confirm links** in **Project
 settings → General**; AI agents may then confirm and reject through the API, and their confirmation
 is shown as an agent's (**accepted by** the agent **on behalf of** its person), never as a person's.
-Only a person signed in can switch this on, and the change is recorded in the audit log.
+Only a person signed in can switch this on, and the change is recorded in the audit log. A confirm
+or reject refused because the caller lacks the permission, or because the project does not let
+agents confirm, is recorded in the [audit log](../install/audit-log.md) as `access_denied`.
 
 ## Possibly related: suggested links
 

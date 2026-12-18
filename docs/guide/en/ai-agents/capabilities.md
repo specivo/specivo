@@ -529,6 +529,10 @@ with `?session=<client session id>` shows one client session.
 
 - A session is listed when it is linked, in this project, to an issue you can see. Issues you cannot
   see are left out of the chips, counts, times, steps and costs, with nothing that says they exist.
+- Steps that name a wiki page you may not read (a page of a project whose wiki is off for you, or
+  whose wiki you may not view) are left out too. A step that links items of two projects, such as a
+  typed link between them, belongs to no project: only the administrators'
+  [audit log](../install/audit-log.md) shows it.
 - A parent that worked only on issues you cannot see, while one of its subagents worked on one you
   can, shows as **Parent session**, with nothing of its own but the account.
 - A session linked to no issue (it only ran `whoami` or searches, for example) is listed in no project.

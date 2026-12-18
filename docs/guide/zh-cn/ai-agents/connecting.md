@@ -91,6 +91,14 @@ https://your-specivo-host/mcp/?toolsets=all
 
 每个工具还会通过 `tools/list` 中的标准 MCP 提示告诉客户端它属于哪类调用：`readOnlyHint`（列出、显示、读取、搜索，以及 `specivo_ai_usage_report`）、`destructiveHint`（删除类工具、`specivo_remove_relation`、`specivo_complete_sprint`、`specivo_skip_recurrence_occurrence`，以及 `specivo_ai_subscriptions`，它的 `delete` 操作会删除一个订阅）、`idempotentHint`（用相同参数重复调用不会再产生任何变化：按标识（key）更新的工具、`specivo_add_relation`、`specivo_tag`）和 `openWorldHint`（始终为 false：工具只操作你自己的 Specivo）。会话中断后，客户端可以直接重试只读工具，只在写入时请求批准。创建类工具、`specivo_add_comment`、`specivo_log_time`、`specivo_log_ai_usage` 和 `specivo_timer` 不是幂等的：超时之后，客户端应先检查再重复调用。
 
+### 同时运行的工具调用上限 {#limits-on-running-tool-calls}
+
+Specivo 同时运行的工具调用最多为：每个 API 密钥 16 个，每个人的全部密钥合计 24 个，每个 `api` 进程 64 个。超出任一上限的调用会立即失败，不做任何操作，并返回 **The server is busy with too many tool calls; retry in a moment**（服务器正忙，工具调用过多，请稍后重试）。无论触发的是哪个上限，消息都相同。并行运行大量工具的智能体应稍等片刻再重试。
+
+搜索有单独的配额：`specivo_search` 和带 `query` 的 `specivo_who_knows` 共用每个用户每分钟 `SEARCH_RATE_LIMIT_PER_MINUTE` 次搜索，默认 60 次（参见[搜索速率限制](../install/configuration.md#search-rate-limits)）。超出后，工具返回 `rate_limit_exceeded` 以及需要等待的秒数。
+
+一次读取过多数据的工具可能触及[请求时间限制](../install/configuration.md#statement-timeouts)。此时它返回的错误会说明如何缩小调用范围：加筛选条件、只查一个项目、减小 `limit`，或分页读取。
+
 ## 验证连接 {#verify-the-connection}
 
 客户端重新加载后，应该能发现 `specivo_…` 系列工具。让智能体运行 `specivo_whoami`，它会返回密钥所属的用户，这样既确认了连接正常，也确认了智能体以哪个账户的身份操作。

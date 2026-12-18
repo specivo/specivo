@@ -20,7 +20,7 @@ Specivo 有两种搜索模式。**关键词搜索** 开箱即用，匹配工作�
 
 如果语义搜索没有结果，很可能是服务器数据目录中缺少模型文件，或者已有内容尚未建立索引。此时关键词搜索仍可正常使用。运维人员需要下载模型（`docker compose exec api python -m specivo.cli.download_model` 或 `make download-model`），再运行索引命令（`docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings`）。之后，新建和编辑的内容会在保存时自动索引：关键词搜索立即可见，语义搜索则在几秒后可见，前提是 `celery-embeddings` 容器正在运行。各个步骤、每一步的检查方法以及修复办法见[语义搜索与向量嵌入](../install/semantic-search.md)。另见[查找工作项](../issues/finding.md)。
 
-如果搜索 `ACME-42` 这样的工作项编号只能找到该工作项本身，却找不到提及它的较早工作项或维基页面，说明搜索索引建立于支持编号匹配之前。管理员可以在 **管理 → 设置** 中点击 **立即重建索引**，或在命令行运行 `make reindex-fts` 重建索引。重建在后台分小批次执行。你编辑的内容会在保存时随即更新。
+如果搜索 `ACME-42` 这样的工作项编号只能找到该工作项本身，却找不到提及它的较早工作项或维基页面，说明搜索索引建立于支持编号匹配之前。管理员可以在 **管理 → 设置** 中点击 **立即重建索引**，或在命令行运行 `make reindex-fts` 重建索引。重建在后台分小批次执行，每一批单独提交；如果中途停止，再次启动会从停止的位置继续（参见[长时间运行的维护任务](../install/configuration.md#maintenance-jobs)）。你编辑的内容会在保存时随即更新。
 
 ## AI 智能体报权限错误 {#an-ai-agent-gets-a-permission-error}
 

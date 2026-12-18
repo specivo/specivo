@@ -99,7 +99,8 @@ Filters:
 page opens the same form with **Status** added: **Scheduled**, **Held** or **Cancelled**. A meeting
 is marked **Held** when a transcript is imported. If a field has a problem, the form keeps what you
 typed and marks the field. If someone else saved the meeting while you were editing it, the form
-asks you to reload it.
+asks you to reload it. When you change the date or start time of a meeting that has a transcript,
+the times of its passages move with it.
 
 Participants with an account get an in-app [notification](../notifications/index.md) when a meeting
 is created with them, when they are added, and when the meeting changes.
