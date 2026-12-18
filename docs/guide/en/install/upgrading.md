@@ -182,7 +182,7 @@ After that there is no way back except your backup.
 
 ## Upgrading to 0.19.0
 
-Specivo 0.19.0 is built for large instances. It runs 22 migrations (`0138` to `0159`), puts time
+Specivo 0.19.0 is built for large instances. It runs 23 migrations (`0138` to `0160`), puts time
 limits on requests and background tasks, starts deleting two kinds of old rows, and changes a few
 REST and MCP answers. Follow the steps below in order; the sections after them explain each change.
 
@@ -204,7 +204,7 @@ service already runs PostgreSQL 19.
     docker compose pull
     ```
 
-2. **Start it, and let migrations `0138` to `0159` run.** The `api` container runs them when it
+2. **Start it, and let migrations `0138` to `0160` run.** The `api` container runs them when it
    starts:
 
     ```bash
