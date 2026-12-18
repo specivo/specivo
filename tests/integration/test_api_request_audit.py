@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import api_audit
@@ -157,6 +157,20 @@ async def test_the_row_names_the_agent_session_and_counts_it(client: AsyncClient
     await db_session.refresh(session)
     # The seeding write of the world counted too.
     assert session.tool_call_count == 2
+
+
+async def test_counting_the_session_leaves_the_lock_timeout_of_the_connection_alone(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    # The count waits at most 200 ms for the session row; that limit must not outlive the count on a
+    # session that goes on (here the test's connection, which every request of the test shares).
+    # Read before the world is built: building it already makes a counted write.
+    before = await db_session.scalar(text("SELECT current_setting('lock_timeout')"))
+    world = await _world(db_session, client)
+    assert (await _patch(client, world, subject="Timed")).status_code == 200
+    row = (await _rows(db_session, AuditEvent.API_REQUEST))[0]
+    assert row.agent_session_id is not None
+    assert await db_session.scalar(text("SELECT current_setting('lock_timeout')")) == before
 
 
 async def test_a_refused_write_is_logged_with_its_status(client: AsyncClient, db_session: AsyncSession) -> None:

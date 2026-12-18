@@ -92,6 +92,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.lock_namespaces import LockNamespace
+from specivo.core.lock_timeout import local_lock_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -236,13 +237,8 @@ async def _locked(session: AsyncSession, group: SiblingGroup) -> bool:
 @asynccontextmanager
 async def _step(session: AsyncSession, group: SiblingGroup) -> AsyncIterator[None]:
     """A savepoint with the group's ``lock_timeout``; the caller's setting is put back afterwards."""
-    previous = await session.scalar(text("SELECT current_setting('lock_timeout')"))
-    try:
-        async with session.begin_nested():
-            await session.execute(text(f"SET LOCAL lock_timeout = '{_checked(group.lock_timeout, _TIMEOUT)}'"))
-            yield
-    finally:
-        await session.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": previous})
+    async with session.begin_nested(), local_lock_timeout(session, _checked(group.lock_timeout, _TIMEOUT)):
+        yield
 
 
 async def _lock(session: AsyncSession, names: Iterable[str], mode: str) -> None:
