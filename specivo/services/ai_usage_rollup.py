@@ -50,6 +50,7 @@ from sqlalchemy.sql.selectable import FromClause
 
 from specivo.core.ai_pricing import TOKEN_CLASSES
 from specivo.core.lock_namespaces import LockNamespace
+from specivo.core.lock_timeout import local_lock_timeout
 from specivo.models.ai_usage_daily import ROLLUP_KEYS, AiUsageDaily, ai_usage_daily_delta
 from specivo.models.ai_usage_entry import AiUsageEntry
 
@@ -401,10 +402,9 @@ class RollupStatus:
 async def rollup_status(session: AsyncSession) -> RollupStatus | None:
     """:class:`RollupStatus` for the admin dashboard; None (logged) when it cannot be read quickly."""
     try:
-        async with session.begin_nested():
-            await session.execute(
-                text("SELECT set_config('lock_timeout', :value, true)"), {"value": STATUS_LOCK_TIMEOUT}
-            )
+        # A savepoint, so a lock timeout leaves the dashboard's transaction usable; releasing it
+        # would keep a plain SET LOCAL for the rest of the page.
+        async with session.begin_nested(), local_lock_timeout(session, STATUS_LOCK_TIMEOUT):
             count, oldest = (await session.execute(select(func.count(), func.min(_DELTA.c.created_at)))).one()
     except DBAPIError:
         logger.warning("Could not read the AI usage delta log", exc_info=True)
@@ -451,16 +451,16 @@ async def rollup_drift(session: AsyncSession, *, limit: int = 20) -> tuple[int, 
 
 @asynccontextmanager
 async def _lock_timeout(session: AsyncSession, value: str) -> AsyncIterator[None]:
-    """Run the block with ``lock_timeout`` *value* for this transaction; a timeout raises :class:`RollupBusyError`."""
-    await session.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": value})
-    try:
-        yield
-    except DBAPIError as exc:
-        if "lock timeout" in str(exc):
-            raise RollupBusyError(
-                f"waited {value} for transactions writing AI usage entries (or for a compaction) to end"
-            ) from exc
-        raise
+    """Run the block with ``lock_timeout`` *value*; a timeout raises :class:`RollupBusyError`."""
+    async with local_lock_timeout(session, value):
+        try:
+            yield
+        except DBAPIError as exc:
+            if "lock timeout" in str(exc):
+                raise RollupBusyError(
+                    f"waited {value} for transactions writing AI usage entries (or for a compaction) to end"
+                ) from exc
+            raise
 
 
 async def rebuild_rollup(session: AsyncSession, *, lock_timeout: str = REBUILD_LOCK_TIMEOUT) -> int:

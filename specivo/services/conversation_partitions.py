@@ -31,11 +31,11 @@ import time
 import weakref
 from datetime import date
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.core.error_text import describe_error
+from specivo.core.lock_timeout import local_lock_timeout
 from specivo.core.redis import CACHE_READ_ERRORS, REDIS_ERRORS, get_redis
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
@@ -167,8 +167,9 @@ async def overview(session: AsyncSession, *, today: date | None = None) -> list[
     :data:`OVERVIEW_LOCK_TIMEOUT`, or any error): the dashboard renders without the section.
     """
     try:
-        async with session.begin_nested():
-            await session.execute(text(f"SET LOCAL lock_timeout = '{OVERVIEW_LOCK_TIMEOUT}'"))
+        # The savepoint keeps the dashboard's transaction usable after a failure; the limit is put
+        # back after the read, as releasing the savepoint would keep it for the rest of the page.
+        async with session.begin_nested(), local_lock_timeout(session, OVERVIEW_LOCK_TIMEOUT):
             return await conversations.partition_overview(session, today=today)
     except Exception:  # the dashboard must render without it
         logger.warning("Could not read the conversation partitions", exc_info=True)

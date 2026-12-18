@@ -38,11 +38,12 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, update
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from specivo.core.app_url import base_path
 from specivo.core.config import get_settings
+from specivo.core.lock_timeout import local_lock_timeout
 from specivo.core.request_state import forget_request_state
 
 logger = logging.getLogger(__name__)
@@ -288,19 +289,15 @@ async def _write_rows(app: object, rows: list[dict[str, Any]], *, count_session:
         # session row while it runs, and the audit row must not wait for it (or be lost with it).
         try:
             async with asynccontextmanager(_session_provider(app))() as session:
-                # The short wait is for this update alone. ``SET LOCAL`` lasts until the transaction
-                # ends, and a provided session may go on in the same one (a test's shared connection,
-                # where a commit only releases a savepoint): the caller's value is put back. A failed
-                # update rolls back, which undoes the setting by itself.
-                previous = await session.scalar(text("SELECT current_setting('lock_timeout')"))
-                await session.execute(text("SET LOCAL lock_timeout = '200ms'"))
-                await session.execute(
-                    update(AgentSession)
-                    .where(AgentSession.id == count_session)
-                    .values(tool_call_count=AgentSession.tool_call_count + 1)
-                    .execution_options(synchronize_session=False)
-                )
-                await session.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": previous})
+                # The short wait is for this update alone: a provided session may go on in the same
+                # transaction (a test's shared connection, where a commit only releases a savepoint).
+                async with local_lock_timeout(session, "200ms"):
+                    await session.execute(
+                        update(AgentSession)
+                        .where(AgentSession.id == count_session)
+                        .values(tool_call_count=AgentSession.tool_call_count + 1)
+                        .execution_options(synchronize_session=False)
+                    )
         except Exception:
             logger.debug("API request audit: session call count skipped", exc_info=True)
 

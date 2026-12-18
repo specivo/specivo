@@ -60,6 +60,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from specivo.core.lock_namespaces import LockNamespace
+from specivo.core.lock_timeout import local_lock_timeout
 from specivo.core.vector_settings import get_vector_index_settings
 
 logger = logging.getLogger(__name__)
@@ -190,15 +191,13 @@ async def _lock(session: AsyncSession, table: ModelVectorTable, model_id: int) -
 @asynccontextmanager
 async def _lock_timeout(session: AsyncSession, what: str) -> AsyncIterator[None]:
     """Run the block with :data:`LOCK_TIMEOUT`; the caller's own setting is put back after it."""
-    previous = await session.scalar(text("SELECT current_setting('lock_timeout')"))
-    await session.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": LOCK_TIMEOUT})
-    try:
-        yield
-    except DBAPIError as exc:
-        if "lock timeout" in str(exc):
-            raise VectorStorageBusyError(f"{what}: a table lock was busy for {LOCK_TIMEOUT}; try again") from exc
-        raise
-    await session.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": previous})
+    async with local_lock_timeout(session, LOCK_TIMEOUT):
+        try:
+            yield
+        except DBAPIError as exc:
+            if "lock timeout" in str(exc):
+                raise VectorStorageBusyError(f"{what}: a table lock was busy for {LOCK_TIMEOUT}; try again") from exc
+            raise
 
 
 async def _lock_tables(session: AsyncSession, names: tuple[str, ...], mode: str) -> None:
