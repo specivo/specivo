@@ -116,6 +116,7 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}cleanup.purge_wiki_trash": TaskFamily.RETENTION,
     f"{_T}cleanup.purge_old_notifications": TaskFamily.RETENTION,
     f"{_T}cleanup.purge_agent_work_activities": TaskFamily.RETENTION,
+    f"{_T}cleanup.purge_credential_audit_logs": TaskFamily.RETENTION,
     f"{_T}meetings.expire_meeting_media": TaskFamily.RETENTION,
     # Cleanup.
     f"{_T}cleanup.cleanup_expired_tokens": TaskFamily.CLEANUP,

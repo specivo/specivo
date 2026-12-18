@@ -588,6 +588,18 @@ yourself if they suit it ([With your own database](configuration.md#postgresql-p
 The pool of the `api` is now set with `DB_POOL_SIZE` and `DB_MAX_OVERFLOW` (the defaults, 10 and
 20, are the old fixed values); see [Connection pool](configuration.md#connection-pool).
 
+### The credential audit trail is kept for 24 months (migration `0155`)
+
+The credential broker's trail (`credential_audit_logs`: each short-lived credential issued to an
+agent for an external system, and each revocation) used to grow without end. Migration `0155`
+indexes it by time (built `CONCURRENTLY`), and a daily job now deletes rows older than
+`CREDENTIAL_AUDIT_RETENTION_MONTHS`, **24 months** by default, counted in whole UTC months like the
+audit log. The first run after the upgrade deletes everything older, in batches. Each run that
+deletes rows writes a `credential_audit_purged` row to the [security audit log](audit-log.md#credential-audit-trail).
+
+To keep everything, set `CREDENTIAL_AUDIT_RETENTION_MONTHS=0` in `.env` and run
+`docker compose up -d` before the upgrade's first night. See [Configuration](configuration.md).
+
 ### Suggested links stay fast in large projects
 
 Suggested links compare each item with the others of its kind in its project. Above 20,000 issues

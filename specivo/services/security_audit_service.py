@@ -394,6 +394,10 @@ class AuditEvent(StrEnum):
     # per run that deleted any, no user, and in ``details`` the ``cutoff`` (first day kept),
     # ``retention_days``, ``deleted`` and whether the run ``stopped_early`` (the next run goes on).
     AGENT_ACTIVITY_PURGED = "agent_activity_purged"
+    # The daily purge deleted credential audit rows past ``CREDENTIAL_AUDIT_RETENTION_MONTHS``: one row
+    # per run that deleted any, no user, and in ``details`` the ``cutoff`` (first day kept),
+    # ``retention_months``, ``deleted`` and whether the run ``stopped_early`` (the next run goes on).
+    CREDENTIAL_AUDIT_PURGED = "credential_audit_purged"
     # MCP tool calls on AI usage (every MCP call is audited): logging, and editing, excluding or including.
     AI_USAGE_LOGGED = "ai_usage_logged"
     AI_USAGE_CHANGED = "ai_usage_changed"
@@ -795,6 +799,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.EXTERNAL_SYSTEM_DELETED,
             AuditEvent.EXTERNAL_SYSTEM_DEACTIVATED,
             AuditEvent.EXTERNAL_SYSTEM_REACTIVATED,
+            AuditEvent.CREDENTIAL_AUDIT_PURGED,
             AuditEvent.CONVERSATION_ORPHAN_FOUND,
             AuditEvent.CONVERSATION_ACCESS_REPAIRED,
             AuditEvent.CONVERSATION_PARTITIONS_CREATED,

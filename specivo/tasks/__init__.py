@@ -111,6 +111,11 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.cleanup.purge_agent_work_activities",
                 "schedule": crontab(minute=20, hour=2),
             },
+            # Credential audit rows past CREDENTIAL_AUDIT_RETENTION_MONTHS (issued credentials stay).
+            "purge-credential-audit-logs": {
+                "task": "specivo.tasks.cleanup.purge_credential_audit_logs",
+                "schedule": crontab(minute=25, hour=2),
+            },
             # Meeting recordings past their project's meeting_media_retention_days (transcripts stay).
             "expire-meeting-media": {
                 "task": "specivo.tasks.meetings.expire_meeting_media",
