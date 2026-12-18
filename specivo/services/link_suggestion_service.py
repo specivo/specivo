@@ -48,11 +48,11 @@ from __future__ import annotations
 import logging
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, delete, false, func, or_, select, true, tuple_
+from sqlalchemy import and_, delete, false, func, or_, select, text, true, tuple_
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -61,7 +61,9 @@ from specivo.core.constants import (
     SIMILAR_LINKS_CANDIDATE_MARGIN,
     SIMILAR_LINKS_DEFAULT_THRESHOLD,
     SIMILAR_LINKS_INDEX_ABOVE,
+    SIMILAR_LINKS_INDEX_CHUNK,
     SIMILAR_LINKS_INDEX_EF_SEARCH,
+    SIMILAR_LINKS_INDEX_STATEMENT_SECONDS,
     SIMILAR_LINKS_MAX_THRESHOLD,
     SIMILAR_LINKS_MIN_ITEMS,
     SIMILAR_LINKS_MIN_THRESHOLD,
@@ -414,19 +416,86 @@ async def compute_for_project(session: AsyncSession, project_id: int, model_id: 
     """Recompute every open suggestion of a project from fresh vectors; return how many are stored.
 
     Open suggestions of the project (of any model) are replaced; accepted and
-    dismissed pairs stay as they are. Holds the project's compute lock until
-    the caller's transaction ends.
+    dismissed pairs stay as they are. A project ranked exactly is done in the
+    caller's transaction, holding the project's compute lock until it ends; a
+    project ranked through the index is done in committed chunks
+    (:func:`compute_project_chunks`), all of them.
+    """
+    stored, _resume = await compute_project_chunks(session, project_id, model_id)
+    return stored
+
+
+async def compute_project_chunks(
+    session: AsyncSession,
+    project_id: int,
+    model_id: int | None = None,
+    *,
+    after: Item | None = None,
+    should_stop: Callable[[], bool] = lambda: False,
+) -> tuple[int, Item | None]:
+    """Recompute a project's open suggestions; ``(stored, where to resume or None when done)``.
+
+    A project with at most ``SIMILAR_LINKS_INDEX_ABOVE`` vectors of each kind
+    is ranked exactly, in one pass in the caller's transaction. A larger one
+    is ranked through the index: its open suggestions are deleted and that is
+    committed, then its items are ranked ``SIMILAR_LINKS_INDEX_CHUNK`` at a
+    time, in (type, id) order, each chunk in a transaction of its own under
+    ``SIMILAR_LINKS_INDEX_STATEMENT_SECONDS`` of statement timeout, committed.
+    When *should_stop* says so between chunks (the task's soft time limit),
+    the last item done comes back: a call with it as *after* goes on from
+    there without deleting anything. Every pair is stored once whichever of
+    its items' chunks finds it (the score is symmetric), so the chunks store
+    what one pass would.
     """
     model_id = model_id if model_id is not None else await default_model_id(session)
     if model_id is None:
-        return 0
-    await _lock_project(session, project_id)
-    await refresh_vectors(session, model_id, project_id=project_id)
-    await session.execute(
-        delete(EntitySuggestion)
-        .where(EntitySuggestion.project_id == project_id, EntitySuggestion.status == STATUS_SUGGESTED)
-        .execution_options(synchronize_session=False)
-    )
+        return 0, None
+    if after is None:
+        await _lock_project(session, project_id)
+        await refresh_vectors(session, model_id, project_id=project_id)
+        await session.execute(
+            delete(EntitySuggestion)
+            .where(EntitySuggestion.project_id == project_id, EntitySuggestion.status == STATUS_SUGGESTED)
+            .execution_options(synchronize_session=False)
+        )
+        if not await _ranked_by_index(session, model_id, project_id):
+            stored = await _compute_whole(session, model_id, project_id)
+            logger.info("Stored %d suggested link(s) in project %d", stored, project_id)
+            return stored, None
+        await session.commit()
+    stored = 0
+    while True:
+        chunk = await _next_items(session, model_id, project_id, after)
+        if not chunk:
+            break
+        await _lock_project(session, project_id)
+        await session.execute(
+            text("SELECT set_config('statement_timeout', :limit, true)"),
+            {"limit": f"{SIMILAR_LINKS_INDEX_STATEMENT_SECONDS}s"},
+        )
+        stored += await _compute_items(session, model_id, chunk)
+        await session.commit()
+        after = chunk[-1]
+        if len(chunk) < SIMILAR_LINKS_INDEX_CHUNK:
+            break
+        if should_stop():
+            logger.info("Project %d: %d suggested link(s) so far, resuming after %s", project_id, stored, after)
+            return stored, after
+    logger.info("Stored %d suggested link(s) in project %d, in chunks", stored, project_id)
+    return stored, None
+
+
+async def _ranked_by_index(session: AsyncSession, model_id: int, project_id: int) -> bool:
+    """Whether the project holds more than ``SIMILAR_LINKS_INDEX_ABOVE`` vectors of a kind."""
+    return await vectors.largest_entity_kind(session, model_id, project_id) > SIMILAR_LINKS_INDEX_ABOVE
+
+
+async def _next_items(session: AsyncSession, model_id: int, project_id: int, after: Item | None) -> list[Item]:
+    """The next ``SIMILAR_LINKS_INDEX_CHUNK`` items of the project with a vector, in (type, id) order."""
+    return await vectors.entity_items_after(session, model_id, project_id, after, SIMILAR_LINKS_INDEX_CHUNK)
+
+
+async def _compute_whole(session: AsyncSession, model_id: int, project_id: int) -> int:
     neighbours = await _neighbours(session, model_id, project_id=project_id)
     if not neighbours:
         return 0
@@ -434,9 +503,20 @@ async def compute_for_project(session: AsyncSession, project_id: int, model_id: 
         session, model_id, project_id=project_id
     )
     chosen = _pick(neighbours, await _thresholds(session, [project_id]), skip)
-    stored = await _store(session, model_id, chosen)
-    logger.info("Stored %d suggested link(s) in project %d", stored, project_id)
-    return stored
+    return await _store(session, model_id, chosen)
+
+
+async def _compute_items(session: AsyncSession, model_id: int, item_list: list[Item]) -> int:
+    """Rank *item_list* and store their suggestions; their old open ones are already gone."""
+    neighbours = await _neighbours(session, model_id, items=item_list)
+    if not neighbours:
+        return 0
+    others = {nb.other for nb in neighbours}
+    skip = await linked_pairs(session, items=item_list) | await _decided_pairs(
+        session, model_id, items=set(item_list) | others
+    )
+    chosen = _pick(neighbours, await _thresholds(session, {nb.project_id for nb in neighbours}), skip)
+    return await _store(session, model_id, chosen)
 
 
 async def compute_for_items(session: AsyncSession, items: Iterable[Item], model_id: int | None = None) -> int:
@@ -458,15 +538,7 @@ async def compute_for_items(session: AsyncSession, items: Iterable[Item], model_
         .where(_involving(item_list), EntitySuggestion.status == STATUS_SUGGESTED)
         .execution_options(synchronize_session=False)
     )
-    neighbours = await _neighbours(session, model_id, items=item_list)
-    if not neighbours:
-        return 0
-    others = {nb.other for nb in neighbours}
-    skip = await linked_pairs(session, items=item_list) | await _decided_pairs(
-        session, model_id, items=set(item_list) | others
-    )
-    chosen = _pick(neighbours, await _thresholds(session, {nb.project_id for nb in neighbours}), skip)
-    return await _store(session, model_id, chosen)
+    return await _compute_items(session, model_id, item_list)
 
 
 async def projects_with_vectors_or_embeddings(session: AsyncSession, model_id: int) -> list[int]:

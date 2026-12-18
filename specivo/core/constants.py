@@ -300,6 +300,10 @@ SIMILAR_LINKS_PREVIEW_CHARS = 220
 # search, since an item's neighbours are what is stored, not one page of hits.
 SIMILAR_LINKS_INDEX_ABOVE = 20_000
 SIMILAR_LINKS_INDEX_EF_SEARCH = 200
+#: Items ranked per committed transaction in a project ranked through the index, so one run's work is bounded.
+SIMILAR_LINKS_INDEX_CHUNK = 2_000
+#: Statement timeout of one such chunk's transaction: well below the indexing tasks' 30-minute soft limit.
+SIMILAR_LINKS_INDEX_STATEMENT_SECONDS = 600
 # Concept extraction (``concept`` nodes, ``mentions`` edges) with the project's own AI provider:
 # the confidence a mention needs to be shown by default (below it, it is a suggestion; per project:
 # settings["concept_confidence_threshold"] within the bounds below), how many changed sources one run

@@ -198,3 +198,42 @@ async def test_without_an_embedding_model_nothing_is_computed_and_no_embedder_is
     assert await svc.compute_for_project(db, world.home.id) == 0
     assert await svc.compute_for_items(db, [key(root)]) == 0
     assert await _stored(db) == {}
+
+
+async def test_a_large_project_is_ranked_in_committed_chunks_that_resume_where_they_stopped(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Chunks of two items, stopped after the first and resumed: the same suggestions as one exact pass."""
+    db = db_session
+    model = await default_model(db, "sgc-mock")
+    await fill(db, world, model, world.home)
+    items = [await issue(db, world, world.home, f"Twin {n}") for n in range(3)]
+    near = await page(db, world, world.home, "Near page")
+    for item, vector in ((items[0], A), (items[1], A), (items[2], NEAR_A), (near, NEAR_A)):
+        await embed(db, model, item, vector)
+    await svc.compute_for_project(db, world.home.id)
+    await db.commit()
+    exact = await _stored(db)
+    assert len(exact) >= 3
+
+    monkeypatch.setattr(svc, "SIMILAR_LINKS_INDEX_ABOVE", 0)
+    monkeypatch.setattr(svc, "SIMILAR_LINKS_INDEX_CHUNK", 2)
+    timeouts: list[str] = []
+    original = db.execute
+
+    async def spy(statement, params=None, *args, **kwargs):
+        if "statement_timeout" in getattr(statement, "text", ""):
+            timeouts.append(str((params or {}).get("limit")))
+        return await original(statement, params, *args, **kwargs)
+
+    monkeypatch.setattr(db, "execute", spy)
+    async with private_index_scans(db, model, vectors.ENTITIES):
+        stored, after = await svc.compute_project_chunks(db, world.home.id, should_stop=lambda: True)
+        assert after is not None and after[0] == "issue"
+        partial = await _stored(db)
+        assert set(partial) <= set(exact)  # one chunk committed, the rest left to the next call
+        more, done = await svc.compute_project_chunks(db, world.home.id, after=after)
+    assert done is None
+    assert await _stored(db) == exact
+    assert stored + more == len(exact)  # each pair stored once, by whichever chunk found it first
+    assert timeouts and set(timeouts) == {f"{svc.SIMILAR_LINKS_INDEX_STATEMENT_SECONDS}s"}

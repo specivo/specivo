@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from pgvector.sqlalchemy import HALFVEC
-from sqlalchemy import ColumnElement, Integer, delete, func, literal, or_, select, text, update
+from sqlalchemy import ColumnElement, Integer, delete, func, literal, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -196,7 +196,8 @@ async def entity_neighbours(
     vector of the kind, for every item) while the project holds at most
     *index_above* vectors of that kind (always, when it is None), and through
     the model's HNSW index above that: an approximate search per item, with
-    the project and kind as filters of an iterative index scan, visiting at
+    the project and kind as filters of an iterative index scan in strict
+    order (the candidates kept are the nearest it found), visiting at
     least *ef_search* candidates. Without iterative scans (pgvector before
     0.8) every kind is ranked exactly.
     """
@@ -272,6 +273,10 @@ async def _prepare_neighbour_scan(
     """
     if not await prepare_index_scan(session):
         return False
+    # Strict order: the scan returns the tuples it found in distance order, so LIMIT keeps the best ones
+    # found. Relaxed order (what semantic search uses, re-ranking afterwards) could hand LIMIT tuples
+    # that a later step of the scan would have beaten.
+    await session.execute(text("SELECT set_config('hnsw.iterative_scan', 'strict_order', true)"))
     if ef_search is not None:
         wanted = max(int(ef_search), int(candidates))
         await session.execute(text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(min(wanted, 1000))})
@@ -297,6 +302,44 @@ async def _partition_rows(session: AsyncSession, model_id: int) -> int:
             )
         ).scalar_one()
     )
+
+
+async def largest_entity_kind(session: AsyncSession, model_id: int, project_id: int) -> int:
+    """How many document vectors the project's largest kind (issues or pages) holds for *model_id*."""
+    largest = await session.scalar(
+        select(func.count())
+        .select_from(EntityVector)
+        .where(
+            EntityVector.model_id == model_id,
+            EntityVector.project_id == project_id,
+            EntityVector.source_type.in_(("issue", "wiki_page")),
+        )
+        .group_by(EntityVector.source_type)
+        .order_by(func.count().desc())
+        .limit(1)
+    )
+    return int(largest or 0)
+
+
+async def entity_items_after(
+    session: AsyncSession, model_id: int, project_id: int, after: tuple[str, int] | None, limit: int
+) -> list[tuple[str, int]]:
+    """The next *limit* ``(type, id)`` items of the project with a vector of *model_id*, in order, after *after*."""
+    query = (
+        select(EntityVector.source_type, SearchSource.entity_id)
+        .join(SearchSource, SearchSource.id == EntityVector.search_source_id)
+        .where(
+            EntityVector.model_id == model_id,
+            EntityVector.project_id == project_id,
+            EntityVector.source_type.in_(("issue", "wiki_page")),
+        )
+        .order_by(EntityVector.source_type, SearchSource.entity_id)
+        .limit(limit)
+    )
+    if after is not None:
+        key = tuple_(EntityVector.source_type, SearchSource.entity_id)
+        query = query.where(key > tuple_(literal(after[0]), literal(int(after[1]))))
+    return [(str(kind), int(entity_id)) for kind, entity_id in await session.execute(query)]
 
 
 # The centred cosine of the root's document vector with each of some issues and pages, around the

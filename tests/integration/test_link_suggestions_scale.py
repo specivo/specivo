@@ -9,6 +9,12 @@ statement is checked, with no planner setting changed), the pages exactly. For
 a fixed sample of items the indexed top ``SIMILAR_LINKS_TOP_K`` are compared
 with the exact ranking's, allowing ties at the cut.
 
+Vectors have 16 dimensions, to keep the test quick; the bound and the recall
+hold the same way for real models (384 dimensions and more), whose timings
+are measured outside the suite. The sweep itself ranks such a project in
+committed chunks of ``SIMILAR_LINKS_INDEX_CHUNK`` items; here the whole
+project is one statement, the heaviest case of the ranking.
+
 Vectors are written with plain SQL to search sources of their own (no issue
 rows), and the model's index is built once over them, as an upgrade or a
 backfill builds it. ``serial``: the index build and the project-wide search
