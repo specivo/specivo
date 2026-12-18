@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import re
@@ -48,7 +49,7 @@ def unlink_stored_file(root: Path, relative: Path, *, older_than: float | None =
 
 #: Where the nightly file sweep moves the files it takes away, one folder per UTC day.
 SWEEP_TRASH_DIR = ".sweep-trash"
-_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
@@ -61,11 +62,49 @@ def _child_dir(parent: int, name: str, stack: ExitStack, *, create: bool = False
     return directory
 
 
+class SweepTrashError(OSError):
+    """The sweep trash cannot take files: no file should be tried after this one."""
+
+
+#: A rename that fails with one of these failed on the trash side (another
+#: filesystem, a component that is not a directory or is a symlink).
+_TRASH_ERRNOS = {errno.EXDEV, errno.ENOTDIR, errno.ELOOP}
+
+
+def _trash_dir(top: int, day: date, parent: Path, stack: ExitStack) -> int:
+    try:
+        target = top
+        for part in (SWEEP_TRASH_DIR, day.isoformat(), *parent.parts):
+            target = _child_dir(target, part, stack, create=True)
+    except OSError as exc:
+        raise SweepTrashError(exc.errno, f"cannot open {SWEEP_TRASH_DIR}/{day.isoformat()}: {exc.strerror}") from exc
+    return target
+
+
+def _move_to_trash(source: int, target: int, name: str, relative: Path) -> bool:
+    try:
+        os.stat(name, dir_fd=target, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    else:
+        logger.warning("Kept attachment file %s: the sweep trash already holds a file of that name", relative)
+        return False
+    try:
+        os.rename(name, name, src_dir_fd=source, dst_dir_fd=target)
+    except OSError as exc:
+        if exc.errno in _TRASH_ERRNOS:
+            raise SweepTrashError(exc.errno, f"cannot move into {SWEEP_TRASH_DIR}: {exc.strerror}") from exc
+        raise
+    return True
+
+
 def quarantine_stored_file(root: Path, relative: Path, day: date, *, older_than: float) -> bool:
     """Move a managed file to ``<root>/.sweep-trash/<day>/<relative>`` on the same filesystem.
 
     Like :func:`unlink_stored_file`: no symlink is followed on either side, and
-    only a regular file last changed before *older_than* moves.
+    only a regular file last changed before *older_than* moves. A file the
+    trash already holds is never overwritten. Raises :class:`SweepTrashError`
+    when the trash itself cannot take files.
     """
     if relative.parent not in _MANAGED_DIRECTORIES or relative.name in {"", ".."}:
         return False
@@ -79,16 +118,15 @@ def quarantine_stored_file(root: Path, relative: Path, day: date, *, older_than:
             info = os.stat(relative.name, dir_fd=source, follow_symlinks=False)
             if not stat.S_ISREG(info.st_mode) or info.st_mtime >= older_than:
                 return False
-            target = top
-            for part in (SWEEP_TRASH_DIR, day.isoformat(), *relative.parent.parts):
-                target = _child_dir(target, part, stack, create=True)
-            os.rename(relative.name, relative.name, src_dir_fd=source, dst_dir_fd=target)
+            target = _trash_dir(top, day, relative.parent, stack)
+            return _move_to_trash(source, target, relative.name, relative)
+    except SweepTrashError:
+        raise
     except FileNotFoundError:
         return False
     except OSError as exc:
         logger.warning("Could not move attachment file %s to the sweep trash: %s", relative, exc)
         return False
-    return True
 
 
 def _count_files(trash: int, name: str) -> int:

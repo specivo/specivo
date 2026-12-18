@@ -10,7 +10,12 @@ from pathlib import Path
 import pytest
 
 from specivo.services.attachment_file_sweep import FileSweepPolicy, FileSweepResult, StoredFile, _abort_reason
-from specivo.services.attachment_files import SWEEP_TRASH_DIR, purge_sweep_trash, quarantine_stored_file
+from specivo.services.attachment_files import (
+    SWEEP_TRASH_DIR,
+    SweepTrashError,
+    purge_sweep_trash,
+    quarantine_stored_file,
+)
 from specivo.tasks.cleanup import _log_attachment_sweep
 
 pytestmark = pytest.mark.unit
@@ -114,6 +119,37 @@ def test_quarantine_refuses_a_fresh_file_a_symlink_and_an_unmanaged_place(tmp_pa
     assert fresh.is_file()
     assert link.is_symlink()
     assert target.is_file()
+
+
+def test_quarantine_never_overwrites_a_file_the_trash_already_holds(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = _old_file(tmp_path / _NAME)
+    earlier = tmp_path / SWEEP_TRASH_DIR / _DAY.isoformat() / _NAME
+    earlier.parent.mkdir(parents=True)
+    earlier.write_bytes(b"earlier")
+
+    assert not quarantine_stored_file(tmp_path, Path(_NAME), _DAY, older_than=2_000_000)
+
+    assert source.read_bytes() == b"payload"
+    assert earlier.read_bytes() == b"earlier"
+    assert "the sweep trash already holds a file of that name" in caplog.text
+
+
+@pytest.mark.parametrize("linked", [SWEEP_TRASH_DIR, f"{SWEEP_TRASH_DIR}/{_DAY.isoformat()}"])
+def test_quarantine_refuses_a_trash_folder_replaced_with_a_symlink(tmp_path: Path, linked: str) -> None:
+    source = _old_file(tmp_path / _NAME)
+    elsewhere = tmp_path.parent / f"{tmp_path.name}-elsewhere"
+    elsewhere.mkdir()
+    link = tmp_path / linked
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(elsewhere, target_is_directory=True)
+
+    with pytest.raises(SweepTrashError):
+        quarantine_stored_file(tmp_path, Path(_NAME), _DAY, older_than=2_000_000)
+
+    assert source.is_file()
+    assert list(elsewhere.rglob("*")) == []
 
 
 def test_purge_removes_day_folders_by_age_and_leaves_anything_else(tmp_path: Path) -> None:

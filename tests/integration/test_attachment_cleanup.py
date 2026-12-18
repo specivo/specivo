@@ -141,7 +141,7 @@ def _payloads(upload_dir: Path) -> list[Path]:
 
 def _restore_from_trash(day: Path, upload_dir: Path) -> None:
     """The restore the guide gives: copy a day folder back over the attachments directory."""
-    subprocess.run(["cp", "-a", f"{day}/.", str(upload_dir)], check=True)
+    subprocess.run(["cp", "-al", "-n", f"{day}/.", str(upload_dir)], check=True)
 
 
 def _cutoff() -> datetime:
@@ -359,7 +359,7 @@ async def test_files_moved_back_from_the_trash_are_served_again(
     await sweep_unreferenced_attachment_files(db_session, _cutoff(), _DELETE, today=_TODAY)
     assert not lost.exists()
 
-    # The right database is back, then the files: cp -a .sweep-trash/<day>/. .
+    # The right database is back, then the files: cp -al -n .sweep-trash/<day>/. .
     restored = Attachment(
         container_type="Issue", container_id=issue.id, author_id=author_id, filename="r.pdf", disk_filename=lost.name
     )
@@ -403,6 +403,42 @@ async def test_file_sweep_stops_when_too_many_files_have_no_row(
     # Payload files only: the kept one and the two stale ones; its thumbnail is not counted.
     assert "stopped, nothing moved to the trash: 2 of 3 attachment files have no row, 1 have one" in errors[0]
     assert reason in errors[0]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_old_trash_is_not_purged_when_the_brake_fires(
+    db_session: AsyncSession, world: World, upload_dir: Path
+) -> None:
+    await _one_kept_and_stale(db_session, world, upload_dir, 2)
+    old_day = upload_dir / SWEEP_TRASH_DIR / (_TODAY - timedelta(days=30)).isoformat()
+    _file(old_day / f"{uuid4()}.pdf", old=True)
+
+    result = await sweep_unreferenced_attachment_files(
+        db_session, _cutoff(), FileSweepPolicy(min_files=1), today=_TODAY
+    )
+
+    assert result.aborted is not None
+    assert result.purged == 0
+    assert old_day.is_dir()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_file_sweep_stops_at_the_first_trash_failure_with_one_error(
+    db_session: AsyncSession, world: World, upload_dir: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stale = await _one_kept_and_stale(db_session, world, upload_dir, 3)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (upload_dir / SWEEP_TRASH_DIR).symlink_to(elsewhere, target_is_directory=True)
+
+    result = await sweep_unreferenced_attachment_files(db_session, _cutoff(), _DELETE, today=_TODAY)
+
+    assert (result.removed, result.purged) == (0, 0)
+    assert all(path.is_file() for path in stale)
+    errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+    assert len(errors) == 1
+    assert errors[0].startswith("Attachment file sweep stopped after moving 0 files: the trash cannot take files")
+    assert _payloads(elsewhere) == []
 
 
 @pytest.mark.asyncio(loop_scope="function")

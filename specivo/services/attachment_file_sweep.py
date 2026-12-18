@@ -17,7 +17,7 @@ import stat
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from itertools import batched
+from itertools import chain
 from pathlib import Path
 from typing import Literal
 
@@ -28,7 +28,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.config import get_settings
 from specivo.core.constants import MEETING_MEDIA_SUBDIR
 from specivo.models.attachment import Attachment
-from specivo.services.attachment_files import THUMBNAIL_DIR, purge_sweep_trash, quarantine_stored_file
+from specivo.services.attachment_files import (
+    THUMBNAIL_DIR,
+    SweepTrashError,
+    purge_sweep_trash,
+    quarantine_stored_file,
+)
 from specivo.services.attachment_service import AttachmentService
 
 logger = logging.getLogger(__name__)
@@ -137,22 +142,39 @@ async def _live_keys(session: AsyncSession, files: Iterable[StoredFile]) -> set[
     if names:
         live.update(await session.scalars(select(Attachment.disk_filename).where(Attachment.disk_filename.in_(names))))
     if stems:
-        # A single typed array keeps this to one scan and one SQL parameter.
+        # The stem is computed, so no index helps: one typed array keeps it to one scan and one parameter.
         stmt = select(_THUMBNAIL_STEM).where(_THUMBNAIL_STEM == any_(literal(stems, ARRAY(Text()))))
         live.update(await session.scalars(stmt))
     return live
 
 
+def _lookup_groups(files: Iterable[StoredFile]) -> Iterator[list[StoredFile]]:
+    """Payload files in batches for an indexed ``IN``; every thumbnail in one group, one table scan."""
+    thumbnails: list[StoredFile] = []
+    batch: list[StoredFile] = []
+    for stored in files:
+        if stored.thumbnail:
+            thumbnails.append(stored)
+            continue
+        batch.append(stored)
+        if len(batch) == _BATCH_SIZE:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
+    if thumbnails:
+        yield thumbnails
+
+
 async def _scan(session: AsyncSession, root: Path, cutoff: float, mode: SweepMode) -> FileSweepResult:
     result = FileSweepResult(mode=mode)
-    sources = (
+    files = chain(
         _managed_files(root, root),
         _managed_files(root, root / MEETING_MEDIA_SUBDIR),
         _managed_files(root, root / THUMBNAIL_DIR, thumbnail=True),
     )
-    for files in sources:
-        for batch in batched(files, _BATCH_SIZE, strict=False):
-            result.add(batch, await _live_keys(session, batch), cutoff)
+    for group in _lookup_groups(files):
+        result.add(group, await _live_keys(session, group), cutoff)
     return result
 
 
@@ -205,13 +227,30 @@ def _log_abort(result: FileSweepResult) -> None:
     )
 
 
-async def _quarantine(session: AsyncSession, root: Path, result: FileSweepResult, cutoff: float, day: date) -> None:
-    for batch in batched(result.candidates, _BATCH_SIZE, strict=False):
-        live = await _live_keys(session, batch)  # A row may have arrived since the scan.
-        for stored in batch:
-            if stored.key not in live and quarantine_stored_file(root, stored.relative, day, older_than=cutoff):
+async def _quarantine(session: AsyncSession, root: Path, result: FileSweepResult, cutoff: float, day: date) -> bool:
+    """Move the candidates to the trash; False when the trash failed and the run stopped."""
+    for group in _lookup_groups(result.candidates):
+        # A row may have arrived since the scan. This query sees rows other
+        # sessions committed meanwhile only because the session runs at READ
+        # COMMITTED (PostgreSQL's default: a new snapshot per statement); under
+        # REPEATABLE READ it would answer from the scan's snapshot.
+        live = await _live_keys(session, group)
+        for stored in group:
+            if stored.key in live:
+                continue
+            try:
+                moved = quarantine_stored_file(root, stored.relative, day, older_than=cutoff)
+            except SweepTrashError as exc:
+                logger.error(
+                    "Attachment file sweep stopped after moving %d files: the trash cannot take files (%s)",
+                    result.removed,
+                    exc,
+                )
+                return False
+            if moved:
                 _log_file("moved to the trash", stored)
                 result.removed += 1
+    return True
 
 
 def _purge_trash(root: Path, keep_days: int, today: date) -> int:
@@ -242,8 +281,8 @@ async def sweep_unreferenced_attachment_files(
         _list_dry_run(result)
     elif not result.aborted:
         day = today or datetime.now(UTC).date()
-        await _quarantine(session, root, result, cutoff, day)
-        result.purged = _purge_trash(root, policy.trash_days, day)
+        if await _quarantine(session, root, result, cutoff, day):
+            result.purged = _purge_trash(root, policy.trash_days, day)
     if result.aborted:
         _log_abort(result)
     return result
