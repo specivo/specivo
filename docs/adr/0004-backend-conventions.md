@@ -6,8 +6,8 @@ debug), the `Permission` enum, and project membership becoming principal-shaped;
 xdist distribution mode in §16.
 **Revised:** 2026-10-26 — recorded role visibility settings and the time tracking permissions,
 the password hasher and import source plugin hooks, and that the plugin contract lists them.
-**Revised:** 2026-10-28 — removed the import source plugin hook and the `redmine` test marker with
-the direct Redmine import (imports now go through bundles, see `docs/import-bundle/v1.md`); recorded the `sso_idp`
+**Revised:** 2026-10-28 — removed the import source plugin hook and the direct-import test marker with
+the direct import (imports now go through bundles, see `docs/import-bundle/v1.md`); recorded the `sso_idp`
 marker.
 **Revised:** 2026-10-29 — recorded how an API key's project limit is enforced (§7).
 **Revised:** 2026-10-31 — recorded the SSO session check at the IdP and its session columns (§7).
@@ -58,8 +58,9 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-13 — recorded the audit throttle's claim index and the decision not to claim the admitted event, in-process counts without Valkey, the address cap on played recordings, audited link review refusals and hidden wiki pages in session steps (§18).
 **Revised:** 2026-12-13 — recorded MCP call admission (caps per key, user and process) and how held audit rows of a tool call are queued and written (§4).
 **Revised:** 2026-12-17 — recorded the statement timeout per request class and its middleware (§8, §12), the configurable pool (§12) and the Celery time limits per task family (§14).
+**Revised:** 2026-12-18 — recorded that broad exception handlers on auth paths fail closed, the best-effort audit write, the reason format of `BLE001`/`S110` suppressions (§3) and that the rate limiter fails open only on a Redis outage, never on a full connection pool (§9).
 **Status:** Accepted
-**Deciders:** Boris
+**Deciders:** Maintainers
 
 ## Context
 
@@ -211,6 +212,8 @@ class ValidationError(AppError):   # 422, code="validation_error"
 ```
 
 The `errors` array supports multiple validation errors in a single response. The `code` field is machine-readable (snake_case); the `message` is human-readable. Validation errors from Pydantic strip the leading `body`/`query`/`path` location prefix and set the `field` to the dotted field path.
+
+**Broad exception handlers fail closed.** A handler in an authentication, authorisation, token, signature or rate-limit check never turns an unexpected error into access: it refuses (the revoked-token check answers "revoked" without Redis, a hasher that raises is "no match", a ticket or session that cannot be checked is refused) or lets the error fail the request. Handlers that degrade catch only the errors they expect (`REDIS_ERRORS`, `SQLAlchemyError`). The audit write after a decision is best effort (`specivo.services.audit_best_effort.best_effort_audit`): its failure is logged and the decision stands, a refusal as much as a success. A logged failure names the operation, ids and `describe_error(exc)`, never the exception text, which can quote a password, token or typed login. A failed write of a revocation to Redis (`blocklist_token`, `mark_sessions_revoked`) is logged at ERROR: the refresh rows are gone, but an access token already issued stays usable until it expires (one access-token lifetime, 15 minutes by default) unless Redis comes back first. The audit write runs in a savepoint after the request's own writes are flushed, so a failed audit insert neither poisons the transaction nor hides a failure of the work it records. The rate limiter's fail-open on a Redis outage (§9) and the realtime session re-check, which closes no socket while the database is down, are the deliberate exceptions. Every `# noqa: BLE001` / `S110` states its reason after the codes (`# noqa: BLE001 - <why>`); `tests/unit/test_broad_except_reasons.py` enforces it.
 
 **Anti-enumeration.** For private resources, endpoints return 404 (not 403) to prevent existence leakage:
 
@@ -986,7 +989,7 @@ async def login(
 ):
 ```
 
-Key format: `rl:{key_prefix}:{identifier}`. Identifier is user ID (if authenticated upstream) or client IP. Graceful degradation: if Redis is down, all requests are allowed (with a warning log). Standard `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` headers. Exceeded limits raise `AppError(429)` with `Retry-After` header. The API (and `/mcp`, `/scim`, `/hooks`) answers with the JSON error; a web page answers with `pages/rate_limited.html` in the app's layout (or `pages/_rate_limited_inline.html` for an htmx request, which `htmx-behaviors.js` swaps in), keeping `Retry-After` and the `X-RateLimit-*` headers. The page says "searching is paused" when the refusing bucket is a search budget (`request.state.rate_limit_bucket`). Search itself is metered per client address for everyone, in every mode (`specivo.core.search_limits`: `anon_search` and `search` buckets, keyed by IP even for signed-in callers).
+Key format: `rl:{key_prefix}:{identifier}`. Identifier is user ID (if authenticated upstream) or client IP. Graceful degradation, a deliberate fail-open: if Redis cannot answer (`REDIS_ERRORS`: a Redis, socket or timeout error), the request is allowed with a warning log. Only an outage counts: a full connection pool is load, not an outage. The shared pool (`specivo.core.redis`) waits `POOL_WAIT_SECONDS` for a free connection and then raises `MaxConnectionsError`, which the limiter (and the revoked-token check) answers with `503` and `Retry-After` (`pool_exhausted()`), so a limit is never lifted under load. Any other error while checking a limit propagates and fails the request; it is never waved through. Standard `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` headers. Exceeded limits raise `AppError(429)` with `Retry-After` header. The API (and `/mcp`, `/scim`, `/hooks`) answers with the JSON error; a web page answers with `pages/rate_limited.html` in the app's layout (or `pages/_rate_limited_inline.html` for an htmx request, which `htmx-behaviors.js` swaps in), keeping `Retry-After` and the `X-RateLimit-*` headers. The page says "searching is paused" when the refusing bucket is a search budget (`request.state.rate_limit_bucket`). Search itself is metered per client address for everyone, in every mode (`specivo.core.search_limits`: `anon_search` and `search` buckets, keyed by IP even for signed-in callers).
 
 Trusted proxy handling: only trusts `X-Forwarded-For` when the direct peer IP matches a CIDR in `settings.trusted_proxies`. Never falls back to `is_private` (prevents spoofing by local network attackers).
 

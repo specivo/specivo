@@ -28,6 +28,7 @@ from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from specivo.core.error_text import describe_error
 from specivo.models.concept import EntityConcept
 from specivo.services.glossary_matching import (
     BATCH_SIZE,
@@ -103,8 +104,8 @@ def dispatch_rematch(project_id: int) -> bool:
         from specivo.tasks.glossary import rematch_glossary
 
         rematch_glossary.apply_async(args=[project_id], retry=False)
-    except Exception as exc:  # a dead broker must not fail the write  # noqa: BLE001
-        logger.warning("Could not queue a glossary rematch of project %d: %s", project_id, exc)
+    except Exception as exc:  # noqa: BLE001 - a dead broker must not fail the write
+        logger.warning("Could not queue a glossary rematch of project %d: %s", project_id, describe_error(exc))
         return False
     return True
 

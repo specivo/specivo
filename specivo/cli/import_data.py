@@ -41,6 +41,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from specivo.core.error_text import describe_error
 from specivo.importers.core.cli_args import parse_list, parse_map
 from specivo.importers.core.pipeline import ImportOptions, ImportPhase, ImportPipeline
 from specivo.importers.core.progress import ProgressReporter
@@ -357,8 +358,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     # need a plugin's password hasher, and it must be registered here.
     try:
         bootstrap()
-    except Exception as exc:  # a misconfigured plugin is reported, not traced  # noqa: BLE001
-        logger.error("Could not load plugins: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - a misconfigured plugin is reported, not traced
+        logger.error("Could not load plugins: %s", describe_error(exc))
         sys.exit(1)
 
     args, adapter_cls = parse_args(argv, get_source_registry())
@@ -370,8 +371,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         # Phases commit as they finish, so an interrupted import is resumable.
         logger.error("Interrupted. Re-run with --resume and the run id printed above to continue.")
         sys.exit(130)
-    except Exception as exc:  # pragma: no cover - CLI surface  # noqa: BLE001
-        logger.error("Import failed: %s", exc)
+    except Exception as exc:  # pragma: no cover  # noqa: BLE001 - CLI boundary: report and exit non-zero
+        logger.error("Import failed: %s", describe_error(exc))
         sys.exit(1)
 
 

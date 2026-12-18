@@ -43,6 +43,7 @@ from specivo.core.constants import (
     ENTITY_LINKS_MAX_LIMIT,
     ENTITY_LINKS_MAX_PER_SOURCE,
 )
+from specivo.core.error_text import describe_error
 from specivo.core.lock_namespaces import LockNamespace
 from specivo.core.sql_ids import id_in
 from specivo.core.time_window import TimeWindow
@@ -117,7 +118,6 @@ from specivo.services.entity_link_types import (
 from specivo.services.link_provenance import fill as fill_provenance
 from specivo.services.markdown_service import FoundLink, extract_links
 from specivo.services.project_keys import resolve_project_keys
-from specivo.services.search_index_service import describe_error
 
 if TYPE_CHECKING:
     from specivo.services.entity_link_time import EdgeClock

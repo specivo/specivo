@@ -52,12 +52,14 @@ async def _resolve_kill_actor(request: Request, db: AsyncSession = DB_SESSION) -
 
     try:
         user = await get_current_user(request, db)
-    except Exception:  # noqa: BLE001
-        raise AppError(  # noqa: B904
+    except AppError:
+        # Any refused credential gets the same answer. Anything else (a bug,
+        # the database) propagates: the request fails, it is never let in.
+        raise AppError(
             code="unauthorized",
             message="Admin access or valid X-Kill-Token required",
             status_code=401,
-        )
+        ) from None
 
     await require_global_admin(db, user)
 

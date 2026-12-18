@@ -31,6 +31,7 @@ from specivo.schemas.project import (
     ProjectUpdate,
 )
 from specivo.services import agent_read_guard, agent_write_guard
+from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.branch_name import BranchNameSettings
 from specivo.services.computed_metadata_service import computed_values
 from specivo.services.concept_extraction import confidence_threshold, extraction_enabled, run_limit
@@ -64,7 +65,7 @@ async def _require_manage(
 ) -> None:
     """Raise 403 if user cannot manage the project, or its person cannot (an agent). Logs failed attempts."""
     if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
-        try:
+        async with best_effort_audit(db, "member_permission_denied", user_id=user.id, project_id=project.id):
             await _audit.log_member_change(
                 session=db,
                 action=MemberAction.PERMISSION_DENIED,
@@ -74,9 +75,7 @@ async def _require_manage(
                 target_login="",
                 request=request,
             )
-            await db.commit()
-        except Exception:  # noqa: BLE001, S110
-            pass
+        await db.commit()  # the refusal's audit row survives the rollback of the failed request
         raise PermissionDeniedError("You do not have permission to manage this project")
     await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project.id)
 
@@ -393,7 +392,7 @@ async def _log_member_change(
     name for a group.  Audit failures never fail the request they describe,
     which is why this swallows.
     """
-    try:
+    async with best_effort_audit(db, "member_change", user_id=actor.id, project_id=project.id):
         if principal.is_user:
             await _audit.log_member_change(
                 session=db,
@@ -416,8 +415,6 @@ async def _log_member_change(
                 roles=roles,
                 request=request,
             )
-    except Exception:  # noqa: BLE001, S110
-        pass
 
 
 async def _principal_label(db: AsyncSession, principal: Principal) -> str:
@@ -426,10 +423,7 @@ async def _principal_label(db: AsyncSession, principal: Principal) -> str:
         stmt = select(User.login).where(User.id == principal.id)
     else:
         stmt = select(UserGroup.name).where(UserGroup.id == principal.id)
-    try:
-        return (await db.execute(stmt)).scalar_one_or_none() or ""
-    except Exception:  # noqa: BLE001
-        return ""
+    return (await db.execute(stmt)).scalar_one_or_none() or ""
 
 
 async def _refuse_key_granting_self(db: AsyncSession, request: Request, caller: User, principal: Principal) -> None:

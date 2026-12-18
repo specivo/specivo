@@ -819,7 +819,7 @@ def hand_off(notification_ids: Sequence[int]) -> None:
         from specivo.tasks.notifications import deliver_notification_emails
 
         deliver_notification_emails.delay(list(notification_ids))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - a dead broker must not fail the write; the sweeper sends them
         logger.warning(
             "Could not queue %d notification mail(s) (%s); the sweeper sends them",
             len(notification_ids),

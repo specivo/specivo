@@ -31,9 +31,16 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from babel.core import UnknownLocaleError
 from babel.support import Translations
 
 logger = logging.getLogger(__name__)
+
+#: What Babel raises for a locale it cannot use: an unknown one, a malformed
+#: identifier, or none at all. Formatting falls back to English on these only.
+LOCALE_ERRORS: tuple[type[Exception], ...] = (UnknownLocaleError, ValueError, TypeError)
+#: A catalog that cannot be loaded: an unusable locale or an unreadable file.
+_CATALOG_ERRORS: tuple[type[Exception], ...] = (*LOCALE_ERRORS, OSError)
 
 # ---------------------------------------------------------------------------
 # Locale ContextVar — per-task isolation for async safety
@@ -115,7 +122,7 @@ def gettext(message: str) -> str:
     try:
         trans = _load_translations(locale)
         return trans.gettext(message)
-    except Exception:  # noqa: BLE001
+    except _CATALOG_ERRORS:  # no readable catalog: English passthrough
         return message
 
 
@@ -128,7 +135,7 @@ def ngettext(singular: str, plural: str, n: int) -> str:
     try:
         trans = _load_translations(locale)
         return trans.ngettext(singular, plural, n)
-    except Exception:  # noqa: BLE001
+    except _CATALOG_ERRORS:  # no readable catalog: English passthrough
         return singular if n == 1 else plural
 
 
@@ -149,7 +156,7 @@ def format_date(value: date | datetime, skeleton: str = "yMMMd", locale: str | N
 
     try:
         return format_skeleton(skeleton, value, locale=locale or get_locale())
-    except Exception:  # noqa: BLE001
+    except LOCALE_ERRORS:
         return format_skeleton(skeleton, value, locale="en")
 
 
@@ -170,7 +177,7 @@ def format_duration(seconds: int | float, locale: str | None = None) -> str:
     if seconds >= DURATION_DECIMAL_FROM_SECONDS:
         try:
             hours = format_decimal(round(seconds / 3600, 1), format="#,##0.0", locale=locale or get_locale())
-        except Exception:  # noqa: BLE001
+        except LOCALE_ERRORS:
             hours = f"{seconds / 3600:.1f}"
         return gettext("%(hours)s h") % {"hours": hours}
     minutes_total = int(seconds / 60 + 0.5)
@@ -194,7 +201,7 @@ def format_datetime(value: datetime, locale: str | None = None) -> str:
     loc = locale or get_locale()
     try:
         pattern = str(get_datetime_format("medium", locale=loc))
-    except Exception:  # noqa: BLE001
+    except LOCALE_ERRORS:
         loc = "en"
         pattern = str(get_datetime_format("medium", locale=loc))
     date_part = format_date(value, "yMMMd", loc)

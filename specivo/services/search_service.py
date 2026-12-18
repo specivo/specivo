@@ -230,7 +230,7 @@ def _warn_embedding_failure(model: EmbeddingModel, exc: BaseException) -> None:
 
     Only the error's class is logged (see ``describe_error``), never its message.
     """
-    from specivo.services.search_index_service import describe_error
+    from specivo.core.error_text import describe_error
 
     if model.id in _failed_embedding_models:
         logger.debug("Query embedding failed again for model %s", model.name, exc_info=True)
@@ -1572,7 +1572,7 @@ async def _query_vector_literal(
         # run the model again (specivo.services.query_embedding_cache).
         release = connection_release(session) if session is not None else None
         query_vector = await embed_query(emb_service, query, model, before_wait=release)
-    except Exception as exc:  # a broken model turns semantic search off, never a 500  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - a broken model turns semantic search off, never a 500
         _warn_embedding_failure(model, exc)
         return None
     if query_vector is None:

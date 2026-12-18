@@ -226,7 +226,7 @@ def queue_processing(delivery_ids: Iterable[int]) -> int:
     for delivery_id in delivery_ids:
         try:
             process_repository_delivery.apply_async(args=[delivery_id], retry=False)
-        except Exception as exc:  # a dead broker must not fail the forge's request  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - a dead broker must not fail the forge's request
             logger.warning(
                 "Could not queue repository delivery %d (%s); the sweeper will retry it",
                 delivery_id,

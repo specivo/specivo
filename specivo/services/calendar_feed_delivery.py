@@ -47,7 +47,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.client_ip import rate_limit_subject
 from specivo.core.config import get_settings
+from specivo.core.error_text import describe_error
 from specivo.core.rate_limit import RateLimiter
+from specivo.core.redis import REDIS_ERRORS
 from specivo.models.calendar_feed import CalendarFeed
 from specivo.models.project import Project
 from specivo.models.user import User
@@ -123,14 +125,14 @@ async def drop_cache(feed: CalendarFeed) -> None:
     """Forget the cached body of *feed* (for its current token)."""
     try:
         await (await _redis()).delete(_cache_key(feed))
-    except Exception:  # noqa: BLE001  (a cache that cannot be reached expires on its own within a minute)
-        logger.warning("Calendar feed %s: could not drop the cached body", feed.id)
+    except REDIS_ERRORS as exc:  # a cache that cannot be reached expires on its own within a minute
+        logger.warning("Calendar feed %s: could not drop the cached body (%s)", feed.id, describe_error(exc))
 
 
 async def _cached(feed: CalendarFeed) -> bytes | None:
     try:
         text = await (await _redis()).get(_cache_key(feed))
-    except Exception:  # noqa: BLE001  (no cache: build the body)
+    except REDIS_ERRORS:  # no cache: build the body
         return None
     return text.encode() if isinstance(text, str) else None
 
@@ -138,8 +140,8 @@ async def _cached(feed: CalendarFeed) -> bytes | None:
 async def _store(feed: CalendarFeed, body: bytes) -> None:
     try:
         await (await _redis()).set(_cache_key(feed), body.decode(), ex=CACHE_SECONDS)
-    except Exception:  # noqa: BLE001  (no cache: the next request builds again)
-        logger.warning("Calendar feed %s: could not cache the body", feed.id)
+    except REDIS_ERRORS as exc:  # no cache: the next request builds again
+        logger.warning("Calendar feed %s: could not cache the body (%s)", feed.id, describe_error(exc))
 
 
 async def _allowed(limiter: RateLimiter, identifier: str) -> tuple[bool, int]:

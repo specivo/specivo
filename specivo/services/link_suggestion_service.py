@@ -69,6 +69,7 @@ from specivo.core.constants import (
     SIMILAR_LINKS_MIN_THRESHOLD,
     SIMILAR_LINKS_TOP_K,
 )
+from specivo.core.error_text import describe_error
 from specivo.core.lock_namespaces import LockNamespace
 from specivo.core.sql_ids import id_in
 from specivo.models.entity_link import EntityLink
@@ -716,7 +717,7 @@ def dispatch_compute(*, project_id: int | None = None, items: Iterable[Item] | N
         from specivo.tasks.link_suggestions import compute_similar_links
 
         compute_similar_links.apply_async(kwargs={"project_id": project_id, "items": payload}, retry=False)
-    except Exception as exc:  # a dead broker must not fail the caller  # noqa: BLE001
-        logger.warning("Could not queue the suggested links computation: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - a dead broker must not fail the caller
+        logger.warning("Could not queue the suggested links computation: %s", describe_error(exc))
         return False
     return True

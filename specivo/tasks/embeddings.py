@@ -40,7 +40,7 @@ def embed_search_sources(self, sources: list[list]) -> None:
             :class:`~specivo.schemas.search.SearchSourceType` values. Lists
             rather than tuples because Celery serializes task args to JSON.
     """
-    from specivo.services.search_index_service import describe_error
+    from specivo.core.error_text import describe_error
 
     try:
         run_async(_embed_sources_async([(str(t), int(i)) for t, i in sources]))
@@ -60,8 +60,8 @@ async def _embed_sources_async(sources: list[tuple[str, int]]) -> None:
     brought in line with their chunks, and the suggested links of those whose
     vector changed are recomputed (``compute_similar_links``).
     """
+    from specivo.core.error_text import describe_error
     from specivo.services.embedding_service import EmbeddingService
-    from specivo.services.search_index_service import describe_error
 
     service = EmbeddingService()
 
@@ -94,9 +94,9 @@ async def _refresh_document_vectors(session, model_id: int, sources: list[tuple[
     Suggestions are hints: a failure here is logged and left to the nightly sweep,
     never retried with the embedding task.
     """
+    from specivo.core.error_text import describe_error
     from specivo.models.link_suggestion import ITEM_TYPES
     from specivo.services.link_suggestion_service import dispatch_compute, refresh_vectors
-    from specivo.services.search_index_service import describe_error
 
     items = [(t, i) for t, i in sources if t in ITEM_TYPES]
     if not items:
@@ -104,7 +104,7 @@ async def _refresh_document_vectors(session, model_id: int, sources: list[tuple[
     try:
         changed = await refresh_vectors(session, model_id, items=items)
         await session.commit()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - vectors are refreshed again later; the indexing itself stands
         await session.rollback()
         logger.warning("Could not update the document vectors of %d item(s): %s", len(items), describe_error(exc))
         return
@@ -117,7 +117,7 @@ def _consumes_embedding_queue(consumer: object) -> bool:
     try:
         queues = consumer.task_consumer.queues  # type: ignore[attr-defined]
         return any(queue.name == EMBEDDING_QUEUE for queue in queues)
-    except Exception:  # only decides whether to log a status line  # noqa: BLE001
+    except AttributeError, TypeError:  # not a consumer we know: only decides whether to log a status line
         return True
 
 
@@ -128,8 +128,8 @@ def _log_embedding_model_status(sender: object = None, **_kwargs) -> None:
         return
     try:
         run_async(_log_model_status_async())
-    except Exception as exc:  # a status line must not stop the worker  # noqa: BLE001
-        from specivo.services.search_index_service import describe_error
+    except Exception as exc:  # noqa: BLE001 - a status line must not stop the worker
+        from specivo.core.error_text import describe_error
 
         logger.info("Could not check the embedding model at worker start: %s", describe_error(exc))
 
@@ -176,7 +176,7 @@ def backfill_model_embeddings(self, model_id: int, reembed: bool = False, restar
         reembed: Recompute embeddings that already exist too.
         restart: Start from the first chunk instead of resuming.
     """
-    from specivo.services.search_index_service import describe_error
+    from specivo.core.error_text import describe_error
 
     retries = int(self.request.retries or 0)
     try:

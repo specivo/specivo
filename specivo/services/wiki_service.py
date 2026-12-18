@@ -21,6 +21,7 @@ from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
 from specivo.schemas.search import SearchSourceType
 from specivo.services import agent_write_guard
+from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.entity_link_index import queue_entity_links
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.permission_service import Permission
@@ -374,7 +375,7 @@ class WikiService:
         queue_entity_links(session, [("wiki_page", pid) for pid in deleted_ids])
 
         # Audit log
-        try:
+        async with best_effort_audit(session, "wiki_page_deleted", page_id=page.id):
             from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
             await SecurityAuditService().log_event(
@@ -391,8 +392,6 @@ class WikiService:
                     "deleted_page_ids": deleted_ids,
                 },
             )
-        except Exception:  # noqa: BLE001
-            logger.debug("Audit logging skipped for wiki page delete %d", page.id)
 
         return deleted_ids
 
@@ -516,7 +515,7 @@ class WikiService:
         await session.flush()
 
         # Audit log
-        try:
+        async with best_effort_audit(session, "wiki_page_restored", page_id=page.id):
             from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
             await SecurityAuditService().log_event(
@@ -533,8 +532,6 @@ class WikiService:
                     "restored_page_ids": restored_ids,
                 },
             )
-        except Exception:  # noqa: BLE001
-            logger.debug("Audit logging skipped for wiki page restore %d", page.id)
 
         return restored_ids
 

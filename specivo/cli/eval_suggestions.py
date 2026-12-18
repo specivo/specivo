@@ -36,6 +36,8 @@ import os
 import sys
 from pathlib import Path
 
+from specivo.core.error_text import describe_error
+
 logger = logging.getLogger("specivo.cli.eval_suggestions")
 
 
@@ -91,8 +93,8 @@ def main(argv: list[str] | None = None) -> None:
     except ValueError as exc:
         logger.error("Bad labels file: %s", exc)
         sys.exit(2)
-    except Exception as exc:  # pragma: no cover - CLI surface  # noqa: BLE001
-        logger.error("Evaluation failed: %s", exc)
+    except Exception as exc:  # pragma: no cover  # noqa: BLE001 - CLI boundary: report and exit non-zero
+        logger.error("Evaluation failed: %s", describe_error(exc))
         sys.exit(1)
 
 

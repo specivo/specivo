@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime
 
+from specivo.core.error_text import describe_error
 from specivo.core.locks import beat_lock
 from specivo.tasks import celery_app
 from specivo.tasks._async import run_async
@@ -69,9 +70,9 @@ def check_ai_spend_budgets(self) -> None:
     """Alert at the thresholds the AI spend budgets reached this month (each once per month)."""
     try:
         run_async(check_ai_spend_budgets_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("AI spend budget check failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("AI spend budget check failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def check_ai_spend_budgets_async(today: date | None = None) -> int:
@@ -92,8 +93,8 @@ async def check_ai_spend_budgets_async(today: date | None = None) -> int:
         # the minute compaction does not run. A failure is logged and the check goes on.
         try:
             await compact_ai_usage_rollup_async()
-        except Exception as exc:  # noqa: BLE001
-            logger.error("AI usage rollup compaction before the budget check failed: %s", type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 - the check goes on without the fold; reads are exact either way
+            logger.error("AI usage rollup compaction before the budget check failed: %s", describe_error(exc))
         service = AiSpendBudgetService()
         async with task_session() as session:
             outcome = await service.check(session, today=today)
@@ -114,9 +115,8 @@ def compact_ai_usage_rollup() -> None:
     """Fold the pending AI usage deltas into the daily rollup (reads are exact either way)."""
     try:
         run_async(compact_ai_usage_rollup_async())
-    except Exception as exc:  # noqa: BLE001
-        # The next run folds what this one left; only the type, the text can quote the statement.
-        logger.error("AI usage rollup compaction failed: %s", type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - task boundary: the next run folds what this one left
+        logger.error("AI usage rollup compaction failed: %s", describe_error(exc))
 
 
 async def compact_ai_usage_rollup_async() -> int | None:

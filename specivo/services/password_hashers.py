@@ -315,7 +315,7 @@ class WrappedLegacyHasher(ABC):
                 return False
             params = self.decode_params(segment)
             inner = self.inner_digest(password, params)
-        except Exception:  # a hasher must never raise on bad input  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - fails closed (no match): an unreadable stored hash never raises
             logger.warning("Unreadable %s password hash; treated as no match", self.algorithm)
             return False
         return _checkpw(self._wrap_input(inner), wrapped)

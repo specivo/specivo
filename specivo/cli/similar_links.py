@@ -19,6 +19,8 @@ import asyncio
 import logging
 import sys
 
+from specivo.core.error_text import describe_error
+
 logger = logging.getLogger("specivo.cli.similar_links")
 
 
@@ -47,9 +49,9 @@ async def _main(project_key: str | None) -> int:
             try:
                 stored = await compute_for_project(session, project_id, model_id)
                 await session.commit()
-            except Exception as exc:  # one project must not stop the others  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - one project must not stop the others
                 await session.rollback()
-                logger.error("Project %d failed: %s", project_id, exc)
+                logger.error("Project %d failed: %s", project_id, describe_error(exc))
                 failed += 1
                 continue
         logger.info("Project %d: %d suggested link(s)", project_id, stored)
@@ -63,8 +65,8 @@ def main() -> None:
     args = parser.parse_args()
     try:
         sys.exit(asyncio.run(_main(args.project)))
-    except Exception as exc:  # pragma: no cover - CLI surface  # noqa: BLE001
-        logger.error("Computing suggested links failed: %s", exc)
+    except Exception as exc:  # pragma: no cover  # noqa: BLE001 - CLI boundary: report and exit non-zero
+        logger.error("Computing suggested links failed: %s", describe_error(exc))
         sys.exit(1)
 
 

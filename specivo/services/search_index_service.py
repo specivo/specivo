@@ -57,13 +57,12 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from specivo.core.config import get_settings
 from specivo.core.constants import SEARCH_EMBED_DEBOUNCE_SECONDS
-from specivo.core.exceptions import AppError
+from specivo.core.error_text import describe_error
 from specivo.core.sql_ids import id_in
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.decision import Decision
@@ -589,26 +588,6 @@ def _guarded(conn: Connection, source_type: str, entity_id: int, work: Any) -> A
         logger.warning("Search indexing failed for %s %d: %s", source_type, entity_id, describe_error(exc))
         logger.debug("Search indexing failure for %s %d", source_type, entity_id, exc_info=True)
         return None
-
-
-def describe_error(exc: BaseException) -> str:
-    """Name an error without its message, which can quote the content being written.
-
-    A database error's message includes the statement's parameters, so only its
-    class and SQLSTATE are given. Our own :class:`AppError` adds its ``code``
-    (a fixed identifier, never content). Log the full exception at DEBUG if
-    needed.
-    """
-    name = type(exc).__name__
-    if isinstance(exc, AppError):
-        return f"{name} ({exc.code})"
-    if isinstance(exc, DBAPIError):
-        orig = exc.orig
-        code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-        inner = type(orig).__name__ if orig is not None else None
-        detail = ", ".join(part for part in (inner, f"SQLSTATE {code}" if code else None) if part)
-        return f"{name} ({detail})" if detail else name
-    return name
 
 
 def _changed(obj: object, attrs: tuple[str, ...]) -> bool:

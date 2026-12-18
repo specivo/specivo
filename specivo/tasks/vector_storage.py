@@ -42,17 +42,17 @@ def retire_embedding_model(self, model_id: int) -> None:
     and the model's backfills refused. Running it twice is harmless: every
     step checks what is left to do.
     """
+    from specivo.core.error_text import describe_error
     from specivo.core.vector_partitions import VectorStorageError
     from specivo.services import embedding_model_retire
     from specivo.services.maintenance_jobs import JobTakenOverError
-    from specivo.services.search_index_service import describe_error
 
     retries = int(self.request.retries or 0)
     try:
         run_async(_retire_async(model_id, self.request.id))
     except JobTakenOverError:
         logger.info("Retire of embedding model %d was taken over by a newer request", model_id)
-    except Exception as exc:  # every failure is retried, then recorded on the job  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - every failure is retried, then recorded on the job
         # Our own messages name tables only; a database error's message may quote row content.
         reason = str(exc) if isinstance(exc, VectorStorageError) else describe_error(exc)
         if retries >= embedding_model_retire.MAX_RETRIES:

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from babel.dates import get_day_names
 
-from specivo.core.i18n import format_date, get_locale, ngettext, recipient_timezone
+from specivo.core.i18n import LOCALE_ERRORS, format_date, get_locale, ngettext, recipient_timezone
 from specivo.core.i18n import gettext as _
 from specivo.web.meeting_view import When, date_tile_at, when_at
 
@@ -36,7 +36,7 @@ def _day_name(code: str) -> str:
         return code
     try:
         names = get_day_names("wide", locale=get_locale())
-    except Exception:  # noqa: BLE001
+    except LOCALE_ERRORS:
         names = get_day_names("wide", locale="en")
     return str(names[WEEKDAYS.index(day)])
 

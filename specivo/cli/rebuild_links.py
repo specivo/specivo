@@ -103,8 +103,8 @@ def main() -> None:
     args = parser.parse_args()
     try:
         sys.exit(asyncio.run(_main(args.project, args.restart, args.force)))
-    except Exception as exc:  # pragma: no cover - CLI surface  # noqa: BLE001
-        from specivo.services.search_index_service import describe_error
+    except Exception as exc:  # pragma: no cover  # noqa: BLE001 - CLI boundary: report and exit non-zero
+        from specivo.core.error_text import describe_error
 
         logger.error("Rebuilding links failed: %s", describe_error(exc))
         sys.exit(1)

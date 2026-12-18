@@ -413,7 +413,7 @@ class Hub:
                 await conn.socket.send_json(item.envelope.to_dict())
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # a dead socket: stop writing, let the route end it  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - a dead socket: stop writing, let the route end it
                 logger.info("Realtime send failed connection=%s (%s)", conn.id, type(exc).__name__)
                 self._drop(conn, CLOSE_GOING_AWAY, "send failed")
                 return
@@ -432,7 +432,7 @@ class Hub:
                     result = await self.authoriser.reauthorise(conn.user_id, sub.grant)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # the database is busy or down  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - fails closed: no delivery on a grant that cannot be refreshed
                 # Fail closed: a stale grant may no longer be valid (it can be
                 # one that an access change expired), so nothing is delivered
                 # on it. The connection stays open, the grant stays stale so

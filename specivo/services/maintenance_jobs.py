@@ -31,11 +31,11 @@ from sqlalchemy import and_, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.error_text import describe_error
 from specivo.core.task_limits import soft_limit_reached
 from specivo.models.maintenance_job import JOB_DONE, JOB_FAILED, JOB_RUNNING, MaintenanceJob
 from specivo.models.user import User
 from specivo.services.api_key_scope import is_global_admin
-from specivo.services.search_index_service import describe_error
 
 logger = logging.getLogger(__name__)
 

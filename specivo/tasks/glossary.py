@@ -18,6 +18,7 @@ from typing import Any
 from celery.signals import worker_ready
 
 from specivo.core.constants import CELERY_MAX_RETRIES
+from specivo.core.error_text import describe_error
 from specivo.core.locks import beat_lock
 from specivo.tasks import celery_app
 from specivo.tasks._async import run_async, task_session
@@ -82,5 +83,5 @@ def _queue_backfill_at_start(**_kwargs: Any) -> None:
         return
     try:
         queue_glossary_backfill.apply_async(retry=False)
-    except Exception as exc:  # a start-up step must not stop the worker  # noqa: BLE001
-        logger.warning("Could not queue the glossary backfill at worker start: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - a start-up step must not stop the worker
+        logger.warning("Could not queue the glossary backfill at worker start: %s", describe_error(exc))

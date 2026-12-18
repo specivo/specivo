@@ -35,6 +35,7 @@ import redis.asyncio as aioredis
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
 
+from specivo.core.error_text import describe_error
 from specivo.realtime.publisher import CHANNEL
 
 logger = logging.getLogger(__name__)
@@ -130,13 +131,13 @@ class Broker:
                 await self._read(pubsub)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # Redis gone or unusable: back off and retry  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - Redis gone or unusable: back off and retry
                 self.connected.clear()
                 failed_before = True
                 if connected_at is not None and loop.time() - connected_at >= self.stable_seconds:
                     delay = self.backoff_initial  # it was up long enough: start the backoff over
                 wait = random.uniform(0, delay)  # noqa: S311 - jitter, not security
-                logger.warning("Realtime broker lost Redis (%s: %s); retrying in %.1f s", type(exc).__name__, exc, wait)
+                logger.warning("Realtime broker lost Redis (%s); retrying in %.1f s", describe_error(exc), wait)
                 await asyncio.sleep(wait)
                 delay = min(delay * 2, self.backoff_max)
             finally:

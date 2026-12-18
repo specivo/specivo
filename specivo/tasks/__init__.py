@@ -306,8 +306,10 @@ def _warn_about_app_url() -> None:
         from specivo.core.config import get_settings
 
         log_app_url_warning(get_settings(), component="worker")
-    except Exception as exc:  # a start-up check must not stop the worker  # noqa: BLE001
-        logging.getLogger(__name__).warning("APP_URL check at worker start failed: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - a start-up check must not stop the worker
+        from specivo.core.error_text import describe_error
+
+        logging.getLogger(__name__).warning("APP_URL check at worker start failed: %s", describe_error(exc))
 
 
 # Eagerly import every task module so that @celery_app.task decorators

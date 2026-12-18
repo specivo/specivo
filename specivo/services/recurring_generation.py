@@ -110,7 +110,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import Table, select, update
 from sqlalchemy.engine import CursorResult
@@ -611,7 +611,7 @@ class RecurringGenerator(RecurringOccurrenceReader):
         """Return *occurrence*'s calendar date as seen in the pattern timezone."""
         try:
             tz = ZoneInfo(pattern.timezone)
-        except Exception:  # noqa: BLE001
+        except ZoneInfoNotFoundError, ValueError, TypeError:  # an unknown or empty zone name
             tz = ZoneInfo("UTC")
         return occurrence.astimezone(tz).date()
 

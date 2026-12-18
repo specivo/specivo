@@ -164,8 +164,8 @@ def raise_named(exc: Exception) -> NoReturn:
 
     ``LockLostError`` (our own message) goes through as itself.
     """
+    from specivo.core.error_text import describe_error
     from specivo.core.locks import LockLostError
-    from specivo.services.search_index_service import describe_error
 
     if isinstance(exc, LockLostError):
         raise exc

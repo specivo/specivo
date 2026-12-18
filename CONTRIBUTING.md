@@ -82,6 +82,16 @@ against a run of the release branch. See [bench/README.md](bench/README.md); the
   (`# noqa: BLE001 - one bad source must not stop the run`). A `noqa` that no
   longer suppresses anything fails the build (`RUF100`), so remove it when you
   fix the line.
+- **Broad `except`.** Catch what the call can raise (for Redis, `REDIS_ERRORS` in
+  `specivo.core.redis`). A broad `except Exception` stays only for a best-effort
+  side effect, a task or plugin boundary, or a check that fails closed, and then
+  logs with ids and `describe_error(exc)` (`specivo.core.error_text`), never the
+  exception text, a password, token, key or session id. A handler in an
+  authentication, authorisation, token, signature or rate-limit check fails
+  closed: an unexpected error refuses or fails the request, never lets it in.
+  Every `# noqa: BLE001` and `# noqa: S110` gives its reason after the codes,
+  separated by ` - ` (a plain hyphen: `# noqa: BLE001 - <why>`);
+  `tests/unit/test_broad_except_reasons.py` fails on a bare one.
 - **Types.** `mypy specivo/` must pass. The same rule applies to
   `# type: ignore[<code>]`: always name the error code, prefer fixing the type,
   give a reason when the ignore stays (`# type: ignore[attr-defined]  # added by

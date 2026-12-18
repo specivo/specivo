@@ -22,6 +22,7 @@ import logging
 
 from celery.signals import worker_ready
 
+from specivo.core.error_text import describe_error
 from specivo.core.locks import beat_lock
 from specivo.tasks import MEDIA_WORKER, celery_app
 from specivo.tasks._async import run_async
@@ -37,9 +38,9 @@ def sweep_conversation_orphans(self) -> None:
     """Report conversation orphans and repair drifted meeting access; see the module docstring."""
     try:
         run_async(_sweep_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Conversation orphan sweep failed: %s", type(exc).__name__)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Conversation orphan sweep failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _sweep_async() -> int:
@@ -65,9 +66,9 @@ def ensure_conversation_partitions(self) -> None:
     """Create the month partitions of the conversation kinds in use; see the module docstring."""
     try:
         run_async(_ensure_partitions_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Conversation partition maintenance failed: %s", type(exc).__name__)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Conversation partition maintenance failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _ensure_partitions_async() -> dict[str, list[str]]:
@@ -93,5 +94,5 @@ def _ensure_partitions_at_start(**_kwargs) -> None:
     try:
         run_async(_ensure_partitions_async())
         logger.info("Conversation partitions checked at worker start")
-    except Exception as exc:  # a start-up check must not stop the worker  # noqa: BLE001
-        logger.warning("Conversation partition check at worker start failed: %s", type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - a start-up check must not stop the worker
+        logger.warning("Conversation partition check at worker start failed: %s", describe_error(exc))

@@ -28,6 +28,7 @@ from specivo.models.user import User
 from specivo.services import issue_ownership
 from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.attachment_files import THUMBNAIL_DIR, unlink_stored_file
+from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -407,7 +408,7 @@ class AttachmentService:
         )
 
         # Audit log
-        try:
+        async with best_effort_audit(session, "attachment_uploaded", attachment_id=attachment.id):
             project_id = await self._resolve_project_id(session, container_type, container_id)
             await _audit.log_event(
                 session=session,
@@ -426,8 +427,6 @@ class AttachmentService:
                 },
                 request=request,
             )
-        except Exception:  # noqa: BLE001
-            logger.debug("Audit logging skipped for attachment %d upload", attachment.id)
 
         return AttachmentUpload(attachment=attachment, journal=history)
 
@@ -503,7 +502,7 @@ class AttachmentService:
             logger.info("Deleted attachment id=%d filename=%r", att_id, att_filename)
 
         # Audit log
-        try:
+        async with best_effort_audit(session, "attachment_deleted", attachment_id=att_id):
             project_id = await self._resolve_project_id(session, att_container_type, att_container_id)
             await _audit.log_event(
                 session=session,
@@ -520,8 +519,6 @@ class AttachmentService:
                 },
                 request=request,
             )
-        except Exception:  # noqa: BLE001
-            logger.debug("Audit logging skipped for attachment %d delete", att_id)
         return recorded
 
     async def get_by_id(self, session: AsyncSession, attachment_id: int) -> Attachment:
@@ -962,7 +959,7 @@ class AttachmentService:
         await session.flush()
 
         # Audit log
-        try:
+        async with best_effort_audit(session, "attachment_description_updated", attachment_id=attachment.id):
             project_id = await self._resolve_project_id(session, attachment.container_type, attachment.container_id)
             await _audit.log_event(
                 session=session,
@@ -980,8 +977,6 @@ class AttachmentService:
                 },
                 request=request,
             )
-        except Exception:  # noqa: BLE001
-            logger.debug("Audit logging skipped for attachment %d description update", attachment.id)
 
         # Refresh to reload attributes expired by flush (prevents MissingGreenlet
         # when the caller accesses updated_at or other columns in async context).

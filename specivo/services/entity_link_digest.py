@@ -67,7 +67,7 @@ def instance_origin() -> str | None:
 
     try:
         return get_settings().app_url
-    except Exception:  # outside a configured environment no URL is this instance's  # noqa: BLE001
+    except ValueError:  # unconfigured (ValidationError, SettingsError): no URL is this instance's
         return None
 
 

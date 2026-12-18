@@ -30,6 +30,7 @@ from specivo.schemas.user import UserCreate, UserDeactivatedOut, UserOut, UserRe
 from specivo.services.anonymous_user_service import real_users_clause, refuse_system_user
 from specivo.services.api_key_scope import project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
+from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.auth_utils import hash_password
 from specivo.services.email_change_service import EmailChangeService
 from specivo.services.hermes_receiver_service import HermesReceiverService
@@ -40,6 +41,20 @@ from specivo.services.user_service import UserService
 
 router = APIRouter(tags=["admin-users"])
 _audit = SecurityAuditService()
+
+
+async def _audit_member_change(
+    db: AsyncSession, request: Request, admin: User, action: str, target: User, **extra: int | str
+) -> None:
+    """Audit an administrator's change to an account; a failed write is logged and never undoes the change."""
+    async with best_effort_audit(db, action, user_id=admin.id, target_user_id=target.id):
+        await _audit.log_event(
+            session=db,
+            event_type=AuditEvent.MEMBER_CHANGE,
+            user_id=admin.id,
+            details={"action": action, "target_user_id": target.id, "target_login": target.login, **extra},
+            request=request,
+        )
 
 
 class ResetPasswordRequest(BaseModel):
@@ -171,16 +186,7 @@ async def create_user(
     await db.flush()
     await db.refresh(user)
 
-    try:  # noqa: SIM105
-        await _audit.log_event(
-            session=db,
-            event_type=AuditEvent.MEMBER_CHANGE,
-            user_id=admin.id,
-            details={"action": "user_created", "target_user_id": user.id, "target_login": user.login},
-            request=request,
-        )
-    except Exception:  # noqa: BLE001, S110
-        pass
+    await _audit_member_change(db, request, admin, "user_created", user)
 
     await db.commit()  # commit before response to avoid reload race condition
     return UserOut.model_validate(user)
@@ -229,16 +235,7 @@ async def reset_password(
     await SessionService().revoke_user_sessions(db, user.id, reason="admin_password_reset", actor_id=admin.id)
     await db.flush()
 
-    try:  # noqa: SIM105
-        await _audit.log_event(
-            session=db,
-            event_type=AuditEvent.MEMBER_CHANGE,
-            user_id=admin.id,
-            details={"action": "password_reset", "target_user_id": user.id, "target_login": user.login},
-            request=request,
-        )
-    except Exception:  # noqa: BLE001, S110
-        pass
+    await _audit_member_change(db, request, admin, "password_reset", user)
 
     return {"detail": "Password reset successfully"}
 
@@ -365,16 +362,7 @@ async def lock_user(
     user_disabled(db, user.id)
     await db.refresh(user)
 
-    try:  # noqa: SIM105
-        await _audit.log_event(
-            session=db,
-            event_type=AuditEvent.MEMBER_CHANGE,
-            user_id=admin.id,
-            details={"action": "user_locked", "target_user_id": user.id, "target_login": user.login},
-            request=request,
-        )
-    except Exception:  # noqa: BLE001, S110
-        pass
+    await _audit_member_change(db, request, admin, "user_locked", user)
 
     return UserOut.model_validate(user)
 
@@ -402,16 +390,7 @@ async def unlock_user(
     await db.flush()
     await db.refresh(user)
 
-    try:  # noqa: SIM105
-        await _audit.log_event(
-            session=db,
-            event_type=AuditEvent.MEMBER_CHANGE,
-            user_id=admin.id,
-            details={"action": "user_unlocked", "target_user_id": user.id, "target_login": user.login},
-            request=request,
-        )
-    except Exception:  # noqa: BLE001, S110
-        pass
+    await _audit_member_change(db, request, admin, "user_unlocked", user)
 
     return UserOut.model_validate(user)
 
@@ -482,16 +461,7 @@ async def reactivate_user(
     inactive = await _user_svc.reactivate(db, user, actor_id=admin.id)
     await db.refresh(user)
 
-    try:  # noqa: SIM105
-        await _audit.log_event(
-            session=db,
-            event_type=AuditEvent.MEMBER_CHANGE,
-            user_id=admin.id,
-            details={"action": "user_reactivated", "target_user_id": user.id, "target_login": user.login},
-            request=request,
-        )
-    except Exception:  # noqa: BLE001, S110
-        pass
+    await _audit_member_change(db, request, admin, "user_reactivated", user)
 
     await db.commit()  # commit before response to avoid reload race condition
     return UserReactivatedOut.model_validate(
@@ -554,21 +524,7 @@ async def create_user_api_key(
         check_scope_access=False,
     )
 
-    try:  # noqa: SIM105
-        await _audit.log_event(
-            session=db,
-            event_type=AuditEvent.MEMBER_CHANGE,
-            user_id=admin.id,
-            details={
-                "action": "api_key_created",
-                "target_user_id": target.id,
-                "target_login": target.login,
-                "key_name": body.name,
-            },
-            request=request,
-        )
-    except Exception:  # noqa: BLE001, S110
-        pass
+    await _audit_member_change(db, request, admin, "api_key_created", target, key_name=body.name)
 
     return ApiKeyCreated(
         id=key.id,
@@ -598,21 +554,7 @@ async def delete_user_api_key(
     target = await _get_user_or_404(db, user_id)
     await _api_key_svc.delete(session=db, user_id=target.id, key_id=key_id)
 
-    try:  # noqa: SIM105
-        await _audit.log_event(
-            session=db,
-            event_type=AuditEvent.MEMBER_CHANGE,
-            user_id=admin.id,
-            details={
-                "action": "api_key_revoked",
-                "target_user_id": target.id,
-                "target_login": target.login,
-                "key_id": key_id,
-            },
-            request=request,
-        )
-    except Exception:  # noqa: BLE001, S110
-        pass
+    await _audit_member_change(db, request, admin, "api_key_revoked", target, key_id=key_id)
 
     return Response(status_code=204)
 

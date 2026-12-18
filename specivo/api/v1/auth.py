@@ -28,6 +28,7 @@ from specivo.core.constants import API_KEY_PREFIX
 from specivo.core.database import DbSession
 from specivo.core.exceptions import AppError
 from specivo.core.rate_limit import rate_limit
+from specivo.core.remember_claim import remember_claim
 from specivo.core.security import get_account_user, request_session, request_session_id
 from specivo.models.user import User
 from specivo.schemas.auth import (
@@ -47,6 +48,7 @@ from specivo.schemas.auth import (
     SessionOut,
     TokenResponse,
 )
+from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.auth_service import AuthService
 from specivo.services.auth_utils import validate_password_policy
 from specivo.services.email_change_service import EmailChangeService
@@ -69,28 +71,9 @@ def _request_access_token(request: Request, cookie_value: str | None) -> str | N
     return cookie_value
 
 
-def _read_remember_from_access_cookie(request: Request, settings) -> bool:
-    """Read the ``rem`` claim from the access token cookie.
-
-    The token may be expired (that is the normal case during refresh), so
-    we decode without verifying expiration.  Returns ``True`` for backward
-    compatibility with tokens that predate the ``rem`` claim.
-    """
-    import jwt as pyjwt
-
-    token = request.cookies.get(ACCESS_COOKIE)
-    if not token:
-        return True  # backward compat: no cookie → persistent (old behaviour)
-    try:
-        payload = pyjwt.decode(
-            token,
-            settings.secret_key,
-            algorithms=["HS256"],
-            options={"verify_exp": False},
-        )
-        return bool(payload.get("rem", True))
-    except Exception:  # noqa: BLE001
-        return True  # decode failure → default to persistent
+def _read_remember_from_access_cookie(request: Request) -> bool:
+    """Read the ``rem`` claim from the access token cookie (see :func:`remember_claim`)."""
+    return remember_claim(request.cookies.get(ACCESS_COOKIE))
 
 
 # ---------------------------------------------------------------------------
@@ -133,9 +116,10 @@ async def login(
             remember=body.remember,
         )
     except AppError as exc:
-        # Log failed login attempt — commit before re-raising so the
-        # audit row survives the get_db rollback on error.
-        try:
+        # Log failed login attempt, then commit before re-raising so the
+        # audit row survives the get_db rollback on error. The refusal
+        # stands whatever happens to the audit write.
+        async with best_effort_audit(db, "login_failure", reason=exc.code):
             from specivo.services.security_audit_service import SecurityAuditService
 
             audit = SecurityAuditService()
@@ -148,15 +132,13 @@ async def login(
                 login_hint=named.login if named is not None else None,
                 reason=exc.code,
             )
-            await db.commit()
-        except Exception:  # noqa: BLE001, S110
-            pass  # Non-critical — never block error response
+        await db.commit()
         raise
 
     access_token, refresh_token = result.access_token, result.refresh_token
 
     # Log successful login, and the hash upgrade it carried out if any.
-    try:
+    async with best_effort_audit(db, "login_success", user_id=result.user_id):
         from specivo.services.security_audit_service import SecurityAuditService
 
         audit = SecurityAuditService()
@@ -168,8 +150,6 @@ async def login(
                 request=request,
                 from_algorithm=result.hash_upgraded_from,
             )
-    except Exception:  # noqa: BLE001, S110
-        pass  # Non-critical — never block login
 
     token_data = TokenResponse(
         access_token=access_token,
@@ -214,7 +194,7 @@ async def refresh(
 
     # Read the "remember me" preference from the existing access token JWT.
     # The token may be expired, so we decode without verifying expiration.
-    remember = _read_remember_from_access_cookie(request, settings)
+    remember = _read_remember_from_access_cookie(request)
 
     access_token, new_refresh_token, _refreshed_user = await _service.refresh(
         session=db, refresh_token_raw=raw_token, remember=remember
@@ -362,7 +342,7 @@ async def forgot_password(
     user_id = await _service.request_password_reset(session=db, email=body.email)
 
     # Audit: log the request (user_id is None if email didn't match)
-    try:
+    async with best_effort_audit(db, "password_reset_requested", user_id=user_id):
         from specivo.services.security_audit_service import SecurityAuditService
 
         audit = SecurityAuditService()
@@ -372,8 +352,6 @@ async def forgot_password(
             request=request,
             email_hint=body.email,
         )
-    except Exception:  # noqa: BLE001, S110
-        pass  # Non-critical — never block the response
 
     return {"detail": "If the email is registered, a reset link has been sent."}
 
@@ -405,7 +383,7 @@ async def reset_password(
         )
     except AppError as exc:
         # Audit: log the failure before re-raising
-        try:
+        async with best_effort_audit(db, "password_reset_failed", reason=exc.code):
             from specivo.services.security_audit_service import SecurityAuditService
 
             audit = SecurityAuditService()
@@ -414,13 +392,11 @@ async def reset_password(
                 reason=exc.code,
                 request=request,
             )
-            await db.commit()
-        except Exception:  # noqa: BLE001, S110
-            pass  # Non-critical — never block error response
+        await db.commit()
         raise
 
     # Audit: log the successful reset
-    try:
+    async with best_effort_audit(db, "password_reset_completed", user_id=user_id):
         from specivo.services.security_audit_service import SecurityAuditService
 
         audit = SecurityAuditService()
@@ -429,8 +405,6 @@ async def reset_password(
             user_id=user_id,
             request=request,
         )
-    except Exception:  # noqa: BLE001, S110
-        pass  # Non-critical — never block the response
 
     return {"detail": "Password has been reset successfully."}
 
@@ -487,16 +461,14 @@ async def change_password(
     except AppError as exc:
         # Audit the rejection, committing before re-raising so the row
         # survives the get_db rollback on error.
-        try:
+        async with best_effort_audit(db, "password_change_failed", user_id=current_user.id, reason=exc.code):
             await audit.log_password_change_failed(
                 session=db,
                 reason=exc.code,
                 user_id=current_user.id,
                 request=request,
             )
-            await db.commit()
-        except Exception:  # noqa: BLE001, S110
-            pass  # Non-critical — never block the error response
+        await db.commit()
         raise
 
     # Revoke the user's other sessions, keeping the caller's own refresh
@@ -510,7 +482,7 @@ async def change_password(
         caller_access_token_raw=_request_access_token(request, access_token_cookie),
     )
 
-    try:
+    async with best_effort_audit(db, "password_changed", user_id=current_user.id):
         if hash_upgraded_from is not None:
             await audit.log_password_hash_upgraded(
                 session=db,
@@ -524,8 +496,6 @@ async def change_password(
             request=request,
             revoked_sessions=revoked,
         )
-    except Exception:  # noqa: BLE001, S110
-        pass  # Non-critical — never block the response
 
     # Commit before responding: the browser reloads its session state as soon
     # as it sees the success payload (ADR-0004 §12).

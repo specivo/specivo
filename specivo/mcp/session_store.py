@@ -80,6 +80,8 @@ from typing import Any, cast
 from redis.asyncio import Redis
 from redis.typing import EncodableT, FieldT
 
+from specivo.core.redis import REDIS_ERRORS
+
 _KEY_PREFIX = "mcp:session:"
 
 
@@ -244,13 +246,13 @@ async def check_redis_persistence(redis: Redis) -> bool:
     session, so a returning client falls back to the SDK's 404 path and
     has to reinitialize.
 
-    Gracefully returns ``True`` if the call fails for any reason —
+    Gracefully returns ``True`` if Redis cannot answer —
     the goal is to warn the operator when we are **certain**
     persistence is off, not to cry wolf on transient Redis errors.
     """
     try:
         cfg = await redis.config_get("appendonly")
-    except Exception:  # noqa: BLE001
+    except REDIS_ERRORS:  # unknown is not "off": no warning on a transient error
         return True
     if not cfg:
         return True

@@ -35,7 +35,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
-from specivo.core.redis import get_redis
+from specivo.core.error_text import describe_error
+from specivo.core.redis import CACHE_READ_ERRORS, REDIS_ERRORS, get_redis
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 #: How long the dashboard waits for a partition a change has locked (the sizes need a lock on each).
@@ -94,8 +95,8 @@ async def record_blocked(session: AsyncSession) -> dict[str, list[date]]:
     payload = {"at": time.time(), "months": {kind: [m.isoformat() for m in months] for kind, months in blocked.items()}}
     try:
         await (await get_redis()).set(BLOCKED_CACHE_KEY, json.dumps(payload), ex=BLOCKED_CACHE_TTL)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not keep the blocked conversation months: %s", type(exc).__name__)
+    except REDIS_ERRORS as exc:  # the reading is a cache for the status page; the months are logged above
+        logger.warning("Could not keep the blocked conversation months: %s", describe_error(exc))
     return blocked
 
 
@@ -107,8 +108,8 @@ async def recorded_blocked() -> tuple[float, dict[str, list[str]]] | None:
             return None
         payload = json.loads(raw)
         at, months = float(payload["at"]), dict(payload["months"])
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not read the blocked conversation months: %s", type(exc).__name__)
+    except CACHE_READ_ERRORS as exc:  # unreachable or unreadable: no reading
+        logger.warning("Could not read the blocked conversation months: %s", describe_error(exc))
         return None
     if time.time() - at > BLOCKED_STALE_SECONDS:
         logger.warning("The blocked conversation months were last read %.0f hours ago", (time.time() - at) / 3600)

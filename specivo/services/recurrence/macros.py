@@ -20,6 +20,8 @@ from datetime import date
 
 from babel.dates import format_date
 
+from specivo.core.i18n import LOCALE_ERRORS
+
 # {{ name }} — case-insensitive, tolerant of surrounding whitespace.
 _MACRO_RE = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 
@@ -31,7 +33,7 @@ def _values(local_date: date, locale: str) -> dict[str, str]:
         # Fall back to English on an unknown/invalid locale rather than raising.
         try:
             return format_date(local_date, skeleton, locale=locale)
-        except Exception:  # noqa: BLE001
+        except LOCALE_ERRORS:
             return format_date(local_date, skeleton, locale="en")
 
     return {

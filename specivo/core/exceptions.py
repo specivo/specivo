@@ -184,8 +184,8 @@ def _render_error_html(
                 context,
                 status_code=status_code,
             )
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except Exception as exc:  # noqa: BLE001 - the full layout needs more context; the bare page follows
+            logger.debug("Error page layout failed for %s, using the bare page: %s", status_code, type(exc).__name__)
 
         # Fall back to standalone error template
         return templates.TemplateResponse(
