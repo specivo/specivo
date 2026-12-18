@@ -1125,6 +1125,9 @@ def _unlink_committed(paths: list[Path]) -> None:
     for path in paths:
         if path.is_relative_to(directory):
             unlink_stored_file(root, path.relative_to(directory))
+        else:
+            # Only the file name: the rest of an unexpected path may say more than a log should.
+            logger.warning("Kept attachment file %s: its path is outside the upload directory", path.name)
 
 
 #: Files of attachment rows deleted by the transaction, removed once the outermost

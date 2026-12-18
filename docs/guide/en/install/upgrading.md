@@ -696,6 +696,19 @@ runs, and `SEARCH_QUERY_EMBEDDER=worker` is the default. After the upgrade:
 
 See [Where search queries are embedded](configuration.md#query-embedding).
 
+### Attachment clean-up
+
+A new nightly job (02:40 UTC) removes attachment rows whose issue, page, comment or meeting is gone,
+and files in the attachments directory, over a day old, that no row points at. Its first run after
+the upgrade also removes what earlier versions left behind, such as the files of deleted projects.
+Back up the attachments directory before then.
+
+To see first what it would remove, set `ATTACHMENT_FILE_SWEEP=dry_run` in `.env`: the worker log
+lists each file with its size and modification time, and nothing is deleted. Set it back to `delete`
+(the default) when the list looks right, or to `off` to keep all files. The job also stops on its own,
+deleting nothing, when an unusually large share of the files have no row; see
+[Configuration](configuration.md#key-variables) for `ATTACHMENT_FILE_SWEEP` and its limits.
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again

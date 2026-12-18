@@ -66,6 +66,8 @@ docker compose up -d
 | `MEDIA_VALKEY_PASSWORD` | `specivo-media` 的密码，它是隔离的媒体 worker 使用的 Valkey 用户。必填；`make configure` 会生成它。见[录制文件元数据](#recording-metadata)。 |
 | `MEDIA_QUEUE` | 媒体工具任务的 Celery 队列。默认 `media`，由 `celery-media` 读取。设为 `celery` 则改在 `celery-worker` 中运行，且必须同时设置 `MEDIA_ALLOW_UNISOLATED=true`（此时把 `celery-media` 缩容到 0）。 |
 | `MEDIA_ALLOW_UNISOLATED` | 允许隔离的媒体 worker 之外的 worker 运行 ffprobe。默认 `false`。 |
+| `ATTACHMENT_FILE_SWEEP` | 每晚的附件清理（UTC 02:40）如何处理附件目录中没有任何附件记录指向、且超过一天的文件：`delete` 删除它们，`dry_run` 只在日志中逐个列出将要删除的文件（路径、大小、修改时间），`off` 保留它们。默认 `delete`。所属问题、页面、评论或会议已不存在的附件记录在任何模式下都会连同文件一起删除。 |
+| `ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT` / `ATTACHMENT_FILE_SWEEP_MIN_FILES` / `ATTACHMENT_FILE_SWEEP_MAX_FILES` | 这项清理的制动。以下情况下它不删除任何文件，并记录一条带有计数的 `ERROR` 日志：将要删除的文件超过 `MAX_FILES` 个（默认 `1000`）；将要删除的文件超过 `MIN_FILES` 个（默认 `25`）且超过它所管理文件的 `MAX_SHARE_PERCENT`（默认 `10`）；或者数据库中完全没有附件记录。从较旧的转储恢复的数据库、先于数据库恢复的文件，或指向错误数据库的 `DATABASE_URL`，看起来都是这样。如果这些文件确实是遗留文件，可以临时调高一晚的上限，或手动删除它们。 |
 | `WIKI_TRASH_RETENTION_DAYS` | 已删除的维基（Wiki）页面在[维基回收站](../wiki/history-linking.md#delete-and-restore)中保留的天数。到期后，worker 每天一次将其连同历史记录、评论和附件永久删除。默认 `90`。`0` 表示回收站永久保留。 |
 | `NOTIFICATION_RETENTION_DAYS` | 已读或已完成的[通知](../notifications/index.md#how-long-notifications-are-kept)在最后一次事件之后保留的天数，到期后每天清理一次。未读通知保留两倍时间。默认 `90`。`0` 表示全部保留。 |
 | `TRUSTED_PROXIES` | 允许在 `X-Forwarded-For` 中指明客户端的反向代理地址，格式为地址或网段的 JSON 列表。默认 `[]`（连接的来源地址即客户端）；内置栈将其设为内置 nginx 的地址 `["10.213.47.2/32"]`。见[代理之后的客户端地址](#client-addresses-behind-a-proxy)。 |

@@ -185,6 +185,17 @@ PostgreSQL 18 新增的 B-tree 索引跳跃扫描，因此迁移 `0156` 删除�
 
 见[搜索查询在哪里嵌入](configuration.md#query-embedding)。
 
+### 附件清理 {#attachment-clean-up}
+
+新增的每晚任务（UTC 02:40）会删除所属问题、页面、评论或会议已不存在的附件记录，以及附件目录中超过一天、
+没有任何记录指向的文件。升级后的第一次运行还会删除旧版本遗留的内容，例如已删除项目的文件。请在此之前备份
+附件目录。
+
+如果想先看看它会删除什么，在 `.env` 中设置 `ATTACHMENT_FILE_SWEEP=dry_run`：worker 日志会逐个列出文件及其
+大小和修改时间，不会删除任何内容。确认列表无误后改回 `delete`（默认值），或设为 `off` 保留所有文件。当没有
+记录的文件占比异常高时，该任务也会自行停止，不删除任何内容；`ATTACHMENT_FILE_SWEEP` 及其上限见
+[配置](configuration.md#key-variables)。
+
 ## 升级到 0.18.0 {#upgrading-to-0180}
 
 ### 关联历史重新按各自一侧显示 {#relation-history-shows-each-side-again}

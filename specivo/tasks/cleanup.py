@@ -83,8 +83,14 @@ async def _sweep_orphan_attachments_async() -> None:
             await session.commit()
         async with task_session() as session:
             files = await remove_unreferenced_attachment_files(session, utcnow() - _ATTACHMENT_FILE_GRACE)
-        if rows or files:
-            logger.info("Attachment orphan sweep: removed %d rows and %d unreferenced files", rows, files)
+        if files.mode == "dry_run" and files.candidates and not files.aborted:
+            logger.info(
+                "Attachment orphan sweep (files in dry run): removed %d rows, would remove %d unreferenced files",
+                rows,
+                len(files.candidates),
+            )
+        elif rows or files.removed:
+            logger.info("Attachment orphan sweep: removed %d rows and %d unreferenced files", rows, files.removed)
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
