@@ -12,7 +12,9 @@ the software needs and the two supported ways to install it.
 - A Linux host (a small cloud VM or your own server is fine) with **Docker** and the **Docker
   Compose** plugin installed.
 - Roughly **2 CPU cores** and **2–4 GB RAM** for a small team. Semantic search and the embedding
-  model are the heaviest parts; without them Specivo runs comfortably at the lower end.
+  model are the heaviest parts; without them Specivo runs comfortably at the lower end. The model
+  lives only in the `celery-embeddings` container (about 1 GB with it loaded); the `api` container
+  needs about 300 MB.
 - A few GB of disk for the database, attachments, and logs. Storage grows with your attachments.
 
 That is the whole list. Everything Specivo needs at runtime runs inside containers — there is no

@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.constants import MCP_SEARCH_MAX_LIMIT, SEARCH_SNIPPET_MAX_CHARS
+from specivo.core.constants import MAX_QUERY_CHARS, MCP_SEARCH_MAX_LIMIT, SEARCH_SNIPPET_MAX_CHARS
 from specivo.core.exceptions import (
+    AppError,
     NotFoundError,
     PermissionDeniedError,
     UnauthorizedError,
     ValidationError,
 )
+from specivo.core.search_limits import mcp_search_allowed
 from specivo.mcp.tools._common import _log_tool, _project_svc, _search_svc
 from specivo.mcp.tools.links import _one_line_in_place
 from specivo.mcp.untrusted import content_block, one_line
@@ -36,6 +38,7 @@ async def _search(
 ) -> str:
     if mode not in SEARCH_MODES:
         raise ValidationError(f"Invalid mode '{mode}'. Must be one of: {', '.join(SEARCH_MODES)}")
+    query = await admit_search(user, query)
     # The tool has no offset; its limit is the only depth a caller controls.
     limit = max(1, min(limit, MCP_SEARCH_MAX_LIMIT))
 
@@ -89,6 +92,22 @@ async def _search(
         {"query": query, "scope": scope, "mode": mode, "result_count": total, "expand": expand},
     )
     return "\n".join(lines)
+
+
+async def admit_search(user: User, query: str) -> str:
+    """429 when *user* has spent this minute's MCP searches; else the query, cut to ``MAX_QUERY_CHARS``.
+
+    Every MCP tool that searches free text spends this per-user budget (``mcp_search``).
+    """
+    allowed, retry_after = await mcp_search_allowed(user.id)
+    if not allowed:
+        raise AppError(
+            code="rate_limit_exceeded",
+            message=f"Too many searches in the last minute. Try again in {retry_after} second(s).",
+            status_code=429,
+            details={"retry_after": retry_after},
+        )
+    return query[:MAX_QUERY_CHARS]
 
 
 def _total_label(total: int, mode: str, lower_bound: bool) -> str:

@@ -10,9 +10,11 @@ Chunks themselves are written by :mod:`specivo.services.search_index_service`.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import math
+import time
 from collections.abc import Awaitable, Callable
 
 from sqlalchemy import select
@@ -155,6 +157,20 @@ def warn_unsupported_provider(model: EmbeddingModel) -> None:
     )
 
 
+#: Seconds between two warnings that a local model's files are missing, per model.
+_MISSING_WARN_SECONDS = 60.0
+_missing_warned_at: dict[str, float] = {}
+
+
+def _warn_model_missing(model_name: str) -> None:
+    """Warn that *model_name*'s files are missing, at most once a minute per model (every query asks)."""
+    now = time.monotonic()
+    if now - _missing_warned_at.get(model_name, -_MISSING_WARN_SECONDS) < _MISSING_WARN_SECONDS:
+        return
+    _missing_warned_at[model_name] = now
+    logger.warning("Local embedding model %r is not available (missing ONNX/tokenizer files)", model_name)
+
+
 class EmbeddingService:
     """Manages embedding generation and storage."""
 
@@ -182,16 +198,30 @@ class EmbeddingService:
         Returns:
             The embedding vector, or None when the model cannot run here (its
             files are missing or its provider is not supported).
+
+        The local model runs in a worker thread: ONNX Runtime and the tokenizer
+        release the GIL while they compute, so the event loop (every other
+        request of an API process) keeps going meanwhile, the first call's
+        model load included. The mock provider is cheap and stays inline.
+        """
+        if model.provider == "local":
+            return await asyncio.to_thread(self.embed_sync, text, model, intent=intent)
+        return self.embed_sync(text, model, intent=intent)
+
+    def embed_sync(self, text: str, model: EmbeddingModel, *, intent: str = "passage") -> list[float] | None:
+        """:meth:`generate_embedding` on the calling thread.
+
+        The one place a single text is prefixed and encoded, so the API (in
+        local mode) and the embeddings worker's query server (see
+        :mod:`specivo.services.query_embedding_server`) embed a query exactly
+        the way the indexing path embeds the passages of the same model.
         """
         prefixed_text = self._apply_prefix(text, model, intent)
 
         if model.provider == "local":
             embedder = get_local_embedder(model.model_name)
             if not embedder.is_available():
-                logger.warning(
-                    "Local embedding model %r is not available (missing ONNX/tokenizer files)",
-                    model.model_name,
-                )
+                _warn_model_missing(model.model_name)
                 return None
             return embedder.encode(prefixed_text)
 

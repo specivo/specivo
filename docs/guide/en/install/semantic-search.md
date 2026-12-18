@@ -255,12 +255,13 @@ takes.
 ### CPU and memory
 
 - The model is loaded into memory the first time it is used by a process, and it stays there. Budget
-  at least the size of the model file for each process that embeds: the `api` container, which
-  embeds search queries, and the `celery-embeddings` container, which embeds content. Embedding jobs
-  go to a queue of their own (`embeddings`) that only `celery-embeddings` reads, and it runs **one
-  process** by default, so content embedding keeps one copy of the model in memory however many
-  cores you have. The general `celery-worker` never loads the model. Measure on your host; a small
-  team fits the 2 CPU / 2 to 4 GB guidance in the [overview](index.md).
+  at least the size of the model file for each process that embeds. That is only the
+  `celery-embeddings` container: it embeds content, and it embeds search queries for the `api` too
+  (see [Where search queries are embedded](configuration.md#query-embedding)), so the `api` never
+  loads the model. Embedding jobs go to a queue of their own (`embeddings`) that only
+  `celery-embeddings` reads, and it runs **one process** by default, so it keeps one copy of the
+  model in memory however many cores you have. The general `celery-worker` never loads the model.
+  Measure on your host; a small team fits the 2 CPU / 2 to 4 GB guidance in the [overview](index.md).
 - To embed faster on a big host, set `EMBEDDING_WORKER_CONCURRENCY` in `.env` (default `1`); each
   extra process costs another copy of the model. To run embedding in the general worker instead of
   a separate container, set `EMBEDDING_QUEUE=celery` and stop `celery-embeddings`. Restart the stack
@@ -268,8 +269,10 @@ takes.
 - Inference uses **2 CPU threads** by default. Set `EMBEDDING_ONNX_THREADS` in `.env` to change that:
   a higher number makes indexing faster and uses more CPU, and `0` lets the model use every core.
   Restart the stack afterwards.
-- Embedding a search query is a single short text, which is cheap. Indexing a large instance is the
-  heavy part (see [Index existing content](#index-existing-content)).
+- Embedding a search query is a single short text, which is cheap: tens of milliseconds, plus about
+  a millisecond for the round trip to the worker. Indexing a large instance is the heavy part (see
+  [Index existing content](#index-existing-content)). While `celery-embeddings` is stopped, hybrid
+  search behaves like keyword search.
 
 ## Turn it on
 
@@ -360,11 +363,12 @@ setting. Day to day there is no need to run it, because new and edited content i
 saved.
 
 ```bash
-docker compose exec api python -m specivo.cli.backfill_embeddings
+docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings
 ```
 
 `make backfill-embeddings` runs the same command (`make backfill-embeddings ARGS=--reembed` passes
-options). It runs in the foreground, prints progress, and ends with what it did:
+options). It runs in `celery-embeddings`, the container that holds the model; with
+`EMBEDDING_QUEUE=celery`, add `EMBED_SERVICE=celery-worker`. It runs in the foreground, prints progress, and ends with what it did:
 
 ```
 Chunked 1840 sources into 2312 chunks; removed 3 stale sources.
@@ -554,9 +558,23 @@ because search widens its candidate set until it has enough results they may see
 `SEARCH_SEMANTIC_OVERFETCH` gets there in fewer steps. Hybrid search also runs a keyword search,
 which is often the larger part of its time.
 
-**The `api` or `celery-embeddings` container uses a lot of memory.**
+**The `celery-embeddings` container uses a lot of memory.**
 The model is loaded into each process the first time it embeds something and stays loaded. This is
 expected: the model file alone is about 470 MB. `celery-embeddings` runs one process by default; if
-you raised `EMBEDDING_WORKER_CONCURRENCY`, lower it. If memory is still tight, give the containers
+you raised `EMBEDDING_WORKER_CONCURRENCY`, lower it. If memory is still tight, give the container
 more, or leave the model files out and use keyword search. The general `celery-worker` does not load
-the model; if it does, check that `EMBEDDING_QUEUE` is not set to `celery`.
+the model; if it does, check that `EMBEDDING_QUEUE` is not set to `celery`. The `api` does not load
+it either unless `SEARCH_QUERY_EMBEDDER=local` is set. The backfill command runs in
+`celery-embeddings` for the same reason; run it there, not in `api`.
+
+**Hybrid search finds only keyword matches, and the `api` log says the embeddings worker did not answer.**
+The `api` asks `celery-embeddings` for each new query's vector. `No embeddings worker answers ...`
+means none is running: check `docker compose ps celery-embeddings` and its log. `... did not answer
+a search query embedding within ...` means it is running but was too slow: right after a start it
+is still loading the model (the log says `Answering search query embeddings for the API` when it is
+ready), or it is busy on a host with few cores. Raise `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` if it
+happens often. `... gave no vector for a search query (...)` names the reason: `unavailable` (the
+model's files are missing in that container), `other_model` (the `api` and the worker see different
+models; restart both after changing the model). When the `api` and the worker have different
+`SECRET_KEY`s, the `api` log shows the timeout message above and the worker log shows `Dropped a
+query embedding request this worker cannot read`: give both the same `SECRET_KEY`. The worker logs `Not answering search query embeddings yet: ...` while it cannot embed. See [Where search queries are embedded](configuration.md#query-embedding).

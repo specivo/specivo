@@ -174,7 +174,7 @@ docker compose exec api python -m specivo.cli.download_model    # or: make downl
 No restart is needed. Then index the content you already have:
 
 ```bash
-docker compose exec api python -m specivo.cli.backfill_embeddings    # or: make backfill-embeddings
+docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings    # or: make backfill-embeddings
 ```
 
 It reports how many items it chunked and how many chunks it embedded. If the model files are

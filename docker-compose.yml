@@ -104,6 +104,9 @@ services:
   # Each worker process that embeds loads its own copy of the model, so one
   # process by default keeps one copy in memory. Raise
   # EMBEDDING_WORKER_CONCURRENCY to embed faster at the cost of a copy per process.
+  # It also embeds search queries for the api, through Valkey, with the same
+  # copy, so the api never loads the model (SEARCH_QUERY_EMBEDDER=worker). When
+  # it is stopped, hybrid search falls back to keyword matching.
   celery-embeddings:
     image: ${SPECIVO_IMAGE:-specivo/specivo}:${SPECIVO_VERSION:-latest}
     command: >-

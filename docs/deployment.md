@@ -269,9 +269,9 @@ rely on it.
 |---------|-------|---------|
 | **nginx** | nginx:1-alpine | Reverse proxy, static files, TLS termination |
 | **init-data** | specivo/specivo | Runs once as root before `api` starts, prepares the app's directories in the data directory for the app user, then exits |
-| **api** | specivo/specivo | FastAPI application server |
+| **api** | specivo/specivo | FastAPI application server; needs about 300 MB and loads no embedding model |
 | **celery-worker** | specivo/specivo | Async task processing (emails, webhooks, search reindex) |
-| **celery-embeddings** | specivo/specivo | Embedding jobs for semantic search, on the `embeddings` queue; one process, so one copy of the model in memory |
+| **celery-embeddings** | specivo/specivo | Embedding jobs for semantic search, on the `embeddings` queue, and the embeddings of search queries for `api` (through Valkey); one process, so one copy of the model in memory (about 1 GB in all) |
 | **celery-media** | specivo/specivo | Reads meeting recordings' metadata with ffprobe (uploads it cannot read are deleted), on the `media` queue, one task at a time in PID 1 (`--pool=solo`); isolated: no `.env`, database or secret key, the `media` network to Valkey only as the ACL user `specivo-media` (its queue and `media:*` keys), the recordings read-only, read-only root, no capabilities, CPU/memory/process limits |
 | **celery-beat** | specivo/specivo | Scheduled task runner |
 | **db** | pgvector/pgvector:pg19 (or `SPECIVO_PG_IMAGE`) | PostgreSQL with pgvector (optional — use external) |
@@ -313,6 +313,8 @@ All configuration is via environment variables. Set them in `.env` (gitignored; 
 | `EMBEDDING_ONNX_THREADS` | No | `2` | CPU threads for the embedding model (`0` = all cores) |
 | `EMBEDDING_WORKER_CONCURRENCY` | No | `1` | Processes in `celery-embeddings`; each loads its own copy of the model |
 | `EMBEDDING_QUEUE` | No | `embeddings` | Celery queue for embedding jobs; `celery` runs them in `celery-worker` instead |
+| `SEARCH_QUERY_EMBEDDER` | No | `worker` | Where search queries are embedded: `worker` (the worker that reads `EMBEDDING_QUEUE`, through Valkey) or `local` (in each `api` process; for a setup with no Celery worker) |
+| `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` | No | `3` | Seconds a search waits for the worker's query embedding before it falls back to keyword matching (at most `10`) |
 | `SEARCH_INDEX_COMMENTS` | No | `true` | Index comments for search |
 | `SEARCH_MIN_COMMENT_LENGTH` | No | `20` | Comments shorter than this are not indexed |
 | `SEARCH_EXCLUDE_BOT_COMMENTS` | No | `true` | Skip comments made by API keys or service accounts |
@@ -330,7 +332,7 @@ Semantic and hybrid search need the `multilingual-e5-small` embedding model, whi
 image or the release bundle. Download it into `$SPECIVO_DATA_DIR/models/` with
 `docker compose exec api python -m specivo.cli.download_model` (or `make download-model`; pinned
 revision, SHA-256 checked), then run
-`docker compose exec api python -m specivo.cli.backfill_embeddings` (or `make backfill-embeddings`)
+`docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings` (or `make backfill-embeddings`)
 to index existing content. The `celery-embeddings` service embeds new content as it is saved. See
 [Semantic search and embeddings](https://specivo.io/docs/specivo/install/semantic-search/) for
 what is indexed when, offline setup, and troubleshooting.

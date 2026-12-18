@@ -121,10 +121,10 @@ Specivo 只读取这两个文件，下载命令也只获取这两个文件。
 
 ### CPU 与内存 {#cpu-and-memory}
 
-- 模型在某个进程首次使用它时加载到内存，之后一直驻留。每个执行嵌入的进程至少要预留模型文件大小的内存：`api` 容器负责嵌入搜索查询，`celery-embeddings` 容器负责嵌入内容。嵌入任务进入单独的队列（`embeddings`），只有 `celery-embeddings` 读取它，并且默认只运行 **1 个进程**，所以无论有多少核，内容嵌入在内存中只保留一份模型。通用的 `celery-worker` 从不加载模型。请在你的主机上实测；小团队符合[概览](index.md)中 2 核 CPU / 2 到 4 GB 内存的建议。
+- 模型在某个进程首次使用它时加载到内存，之后一直驻留。每个执行嵌入的进程至少要预留模型文件大小的内存。这只涉及 `celery-embeddings` 容器：它嵌入内容，也替 `api` 嵌入搜索查询（见[搜索查询在哪里嵌入](configuration.md#query-embedding)），所以 `api` 从不加载模型。嵌入任务进入单独的队列（`embeddings`），只有 `celery-embeddings` 读取它，并且默认只运行 **1 个进程**，所以无论有多少核，内存中只保留一份模型。通用的 `celery-worker` 从不加载模型。请在你的主机上实测；小团队符合[概览](index.md)中 2 核 CPU / 2 到 4 GB 内存的建议。
 - 要在大型主机上加快嵌入，在 `.env` 中设置 `EMBEDDING_WORKER_CONCURRENCY`（默认 `1`）；每多一个进程就多占一份模型的内存。要让通用 worker 执行嵌入而不使用单独的容器，设置 `EMBEDDING_QUEUE=celery` 并停止 `celery-embeddings`。修改其中任何一项后都要重启整套服务。
 - 推理默认使用 **2 个 CPU 线程**。在 `.env` 中设置 `EMBEDDING_ONNX_THREADS` 可以修改：数值越高，索引越快，占用的 CPU 也越多；`0` 表示让模型使用所有核。修改后重启整套服务。
-- 嵌入一次搜索查询只处理一段很短的文本，开销很小。为大型实例建立索引才是重负载（参见[为已有内容建立索引](#index-existing-content)）。
+- 嵌入一次搜索查询只处理一段很短的文本，开销很小：几十毫秒，加上与 worker 往返约 1 毫秒。为大型实例建立索引才是重负载（参见[为已有内容建立索引](#index-existing-content)）。`celery-embeddings` 停止期间，混合搜索的效果与关键词搜索相同。
 
 ## 启用 {#turn-it-on}
 
@@ -173,10 +173,10 @@ Specivo 只读取这两个文件，下载命令也只获取这两个文件。
 回填会遍历每个工作项、维基页面、评论和附件，让它们的分块与内容和当前设置保持一致，并为还没有向量嵌入的分块生成嵌入。它会索引每一个附件，不管有没有描述，也不管附件挂在工作项、评论还是维基页面上。它会删除按当前评论设置应排除的评论的分块，以及已不存在的条目的分块。你可以随时放心地重复运行：文本没有变化的分块会保留原有的向量嵌入。添加模型文件之后要运行一次，修改评论设置之后也要运行一次。日常不需要运行，因为新增和编辑的内容在保存时就会被索引。
 
 ```bash
-docker compose exec api python -m specivo.cli.backfill_embeddings
+docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings
 ```
 
-`make backfill-embeddings` 执行的是同一条命令（用 `make backfill-embeddings ARGS=--reembed` 传递选项）。它在前台运行，打印进度，结束时报告做了什么：
+`make backfill-embeddings` 执行的是同一条命令（用 `make backfill-embeddings ARGS=--reembed` 传递选项）。它在持有模型的 `celery-embeddings` 容器中运行；设置了 `EMBEDDING_QUEUE=celery` 时，加上 `EMBED_SERVICE=celery-worker`。它在前台运行，打印进度，结束时报告做了什么：
 
 ```
 Chunked 1840 sources into 2312 chunks; removed 3 stale sources.
@@ -275,5 +275,8 @@ Embedded 2312 chunks with multilingual-e5-small; 2312 of 2312 chunks now have an
 
 结果应该是 `t`。`indisvalid` 为空表示索引缺失：启动一次[回填](#index-existing-content)，它会建立索引（建立期间内容保存会等待）。`f` 表示索引已损坏；在同一个 `psql` 中执行 `REINDEX INDEX CONCURRENTLY ix_chunk_embeddings_m<id>_hnsw`，可以在不阻塞搜索的情况下重建。还要检查 pgvector 的版本（`SELECT extversion FROM pg_extension WHERE extname = 'vector'`）：0.8 之前的版本不会使用索引。索引就绪之后，慢的情形是读者在大型实例中只能看到少数几个项目，因为搜索会不断扩大候选集，直到凑够他们可以查看的结果；调高 `SEARCH_SEMANTIC_OVERFETCH` 可以用更少的步数达到。混合搜索还会运行一次关键词搜索，这往往占它耗时的大头。
 
-**`api` 或 `celery-embeddings` 容器占用大量内存**。
-模型在每个进程首次执行嵌入时加载，之后一直驻留。这是正常现象：仅模型文件就有约 470 MB。`celery-embeddings` 默认运行 1 个进程；如果你调高过 `EMBEDDING_WORKER_CONCURRENCY`，把它调低。如果内存仍然紧张，给容器分配更多内存，或者不放模型文件，只使用关键词搜索。通用的 `celery-worker` 不会加载模型；如果它加载了，检查 `EMBEDDING_QUEUE` 是否被设成了 `celery`。
+**`celery-embeddings` 容器占用大量内存**。
+模型在每个进程首次执行嵌入时加载，之后一直驻留。这是正常现象：仅模型文件就有约 470 MB。`celery-embeddings` 默认运行 1 个进程；如果你调高过 `EMBEDDING_WORKER_CONCURRENCY`，把它调低。如果内存仍然紧张，给容器分配更多内存，或者不放模型文件，只使用关键词搜索。通用的 `celery-worker` 不会加载模型；如果它加载了，检查 `EMBEDDING_QUEUE` 是否被设成了 `celery`。除非设置了 `SEARCH_QUERY_EMBEDDER=local`，`api` 也不会加载模型。出于同样的原因，回填命令在 `celery-embeddings` 中运行；请在那里运行它，而不是在 `api` 中。
+
+**混合搜索只找到关键词匹配，`api` 日志说嵌入 worker 没有回答**。
+`api` 会向 `celery-embeddings` 请求每个新查询的向量。`No embeddings worker answers ...` 表示没有 worker 在运行：检查 `docker compose ps celery-embeddings` 及其日志。`... did not answer a search query embedding within ...` 表示它在运行但太慢：刚启动时它仍在加载模型（就绪后日志会出现 `Answering search query embeddings for the API`），或者在核数较少的主机上很忙。如果经常出现，调高 `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS`。`... gave no vector for a search query (...)` 会给出原因：`unavailable`（该容器中缺少模型文件）、`other_model`（`api` 和 worker 看到的模型不同；更换模型后两者都要重启）。如果 `api` 和 worker 的 `SECRET_KEY` 不同，`api` 日志会出现上面的超时消息，worker 日志会出现 `Dropped a query embedding request this worker cannot read`：请给两者设置相同的 `SECRET_KEY`。worker 无法嵌入时会记录 `Not answering search query embeddings yet: ...`。见[搜索查询在哪里嵌入](configuration.md#query-embedding)。

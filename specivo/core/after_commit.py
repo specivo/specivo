@@ -30,6 +30,32 @@ from sqlalchemy.orm import Session, SessionTransaction
 
 logger = logging.getLogger(__name__)
 
+#: ``session.info`` keys of every queue made in this process.
+_queue_keys: list[str] = []
+#: ``session.info`` key: the current outermost transaction has flushed writes.
+_FLUSHED_KEY = "specivo.after_commit.flushed_writes"
+
+
+def has_uncommitted_work(session: AsyncSession | Session) -> bool:
+    """Whether the current transaction of *session* flushed writes or queued after-commit work.
+
+    A caller that commits early to give its connection back (a read waiting
+    on something slow) checks this first, so it never commits a write or
+    starts after-commit work before the request is done.
+    """
+    return bool(session.info.get(_FLUSHED_KEY)) or any(session.info.get(key) for key in _queue_keys)
+
+
+@event.listens_for(Session, "after_flush")
+def _note_flush(session: Session, _flush_context: Any) -> None:
+    session.info[_FLUSHED_KEY] = True
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _forget_flush(session: Session, transaction: SessionTransaction) -> None:
+    if transaction.parent is None:
+        session.info.pop(_FLUSHED_KEY, None)
+
 
 class AfterCommitQueue[T]:
     """Items queued on a session, handed to *dispatch* once its outermost transaction commits.
@@ -44,6 +70,7 @@ class AfterCommitQueue[T]:
         #: ``session.info`` key: savepoint -> length of the queue when it began.
         self._marks_key = f"{key}:savepoint_marks"
         self._dispatch = dispatch
+        _queue_keys.append(key)
         event.listen(Session, "after_commit", self._after_commit)
         event.listen(Session, "after_transaction_create", self._after_transaction_create)
         event.listen(Session, "after_soft_rollback", self._after_soft_rollback)
