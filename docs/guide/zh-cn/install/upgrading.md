@@ -192,9 +192,10 @@ PostgreSQL 18 新增的 B-tree 索引跳跃扫描，因此迁移 `0156` 删除�
 附件目录。
 
 清理不会立即删除文件：它把文件移到附件目录内的 `.sweep-trash/<YYYY-MM-DD>/`，并在 14 天后删除这个日期文件夹
-（`ATTACHMENT_SWEEP_TRASH_DAYS`）。要撤销某一晚的清理，先修好数据库（或设置 `ATTACHMENT_FILE_SWEEP=off`），
-再把文件复制回去，例如
-`docker compose exec celery-worker sh -c 'cd data/attachments && cp -a .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'`。
+（`ATTACHMENT_SWEEP_TRASH_DAYS`）；在 `dry_run` 或 `off` 模式下，回收站永远不会被清除。要撤销某一晚的清理，
+先修好数据库（或设置 `ATTACHMENT_FILE_SWEEP=off`），再把文件以硬链接的方式放回去，例如
+`docker compose exec celery-worker sh -c 'cd data/attachments && cp -al -n .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'`
+（如果你修改过 `ATTACHMENT_UPLOAD_DIR`，请 `cd` 到该目录）。见[附件清理回收站](configuration.md#attachment-sweep-trash)。
 
 如果想先看看它会带走什么，在 `.env` 中设置 `ATTACHMENT_FILE_SWEEP=dry_run` 并重启 `celery-worker`。worker 日志会
 逐个列出文件及其大小和修改时间，不会移动任何文件；孤立的附件记录仍会被删除，但它们的文件会保留。确认列表无误

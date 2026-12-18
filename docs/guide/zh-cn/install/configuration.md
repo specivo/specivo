@@ -301,15 +301,19 @@ Specivo 的设置无需任何改动，`SPECIVO_PG_IMAGE` 也不适用于你自�
 
 worker 每晚把没有任何记录指向、且超过一天的附件文件移到数据目录中的 `attachments/.sweep-trash/<YYYY-MM-DD>/`，
 并保留它们所在的子文件夹（`meeting-media/`、`thumbnails/`）。worker 日志会写明每个文件及其大小和修改时间。
-日期文件夹在 `ATTACHMENT_SWEEP_TRASH_DAYS`（默认 14）天后被永久删除。
+日期文件夹在 `ATTACHMENT_SWEEP_TRASH_DAYS`（默认 14）天后被永久删除。回收站只在 `delete` 模式下清除：在 `dry_run`
+或 `off` 模式下，以及制动停止清理的那一晚，回收站都不会被清除。
 
 要恢复文件，先确认数据库是正确的（或设置 `ATTACHMENT_FILE_SWEEP=off` 并重启 `celery-worker`），否则下一晚
-又会把它们移走。然后把日期文件夹复制回附件目录并删除它：
+又会把它们移走。然后把日期文件夹中的文件以硬链接的方式放回附件目录，再删除该文件夹。硬链接（`-l`）不占用额外空间，
+`-n` 不会覆盖已经存在的文件：
 
 ```bash
 docker compose exec celery-worker sh -c \
-  'cd data/attachments && cp -a .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'
+  'cd data/attachments && cp -al -n .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'
 ```
+
+如果你修改过 `ATTACHMENT_UPLOAD_DIR`，请 `cd` 到该目录，而不是 `data/attachments`。
 
 回收站和附件在同一块磁盘上，所以在清除之前会占用空间。附件目录只能属于一个 Specivo 实例：两个实例共用它时，
 每个实例都会把对方的文件当作遗留文件。

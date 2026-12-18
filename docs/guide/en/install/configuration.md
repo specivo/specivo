@@ -429,16 +429,21 @@ Back this directory up alongside a database dump. See [Backup & restore](backup-
 Each night the worker moves attachment files that no row points at, and that are over a day old,
 into `attachments/.sweep-trash/<YYYY-MM-DD>/` in the data directory, keeping their subfolder
 (`meeting-media/`, `thumbnails/`). The worker log names each file with its size and modification
-time. A day folder is deleted for good after `ATTACHMENT_SWEEP_TRASH_DAYS` (default 14).
+time. A day folder is deleted for good after `ATTACHMENT_SWEEP_TRASH_DAYS` (default 14). The
+trash is purged only in `delete` mode: with `dry_run` or `off` it is never purged, and neither on a
+night the brake stops the sweep.
 
 To bring files back, first make sure the database is the right one (or set
 `ATTACHMENT_FILE_SWEEP=off` and restart `celery-worker`), or the next night takes them again. Then
-copy the day folder back over the attachments directory and remove it:
+link the day folder's files back into the attachments directory and remove the folder. Hard links
+(`-l`) take no extra space, and `-n` never overwrites a file that is already there:
 
 ```bash
 docker compose exec celery-worker sh -c \
-  'cd data/attachments && cp -a .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'
+  'cd data/attachments && cp -al -n .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'
 ```
+
+If you changed `ATTACHMENT_UPLOAD_DIR`, `cd` there instead of `data/attachments`.
 
 The trash sits on the same disk as the attachments, so it uses space until it is purged. The
 attachments directory must belong to one Specivo instance: two instances sharing it would each see

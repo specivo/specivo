@@ -704,9 +704,12 @@ after the upgrade also takes what earlier versions left behind, such as the file
 projects. Back up the attachments directory before then.
 
 The sweep does not delete files at once: it moves them to `.sweep-trash/<YYYY-MM-DD>/` inside the
-attachments directory and deletes a day folder after 14 days (`ATTACHMENT_SWEEP_TRASH_DAYS`). To
-undo a night, fix the database first (or set `ATTACHMENT_FILE_SWEEP=off`), then copy the files back,
-for example `docker compose exec celery-worker sh -c 'cd data/attachments && cp -a .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'`.
+attachments directory and deletes a day folder after 14 days (`ATTACHMENT_SWEEP_TRASH_DAYS`); in
+`dry_run` or `off` the trash is never purged. To undo a night, fix the database first (or set
+`ATTACHMENT_FILE_SWEEP=off`), then link the files back, for example
+`docker compose exec celery-worker sh -c 'cd data/attachments && cp -al -n .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'`
+(if you changed `ATTACHMENT_UPLOAD_DIR`, `cd` there instead). See
+[Attachment sweep trash](configuration.md#attachment-sweep-trash).
 
 To see first what it would take, set `ATTACHMENT_FILE_SWEEP=dry_run` in `.env` and restart
 `celery-worker`. The worker log then lists each file with its size and modification time, and no file
