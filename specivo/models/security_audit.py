@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Index, Integer, String, func, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import BigInteger, DateTime, FetchedValue, Index, Integer, String, func, text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
@@ -60,6 +60,8 @@ class SecurityAuditLog(Base):
             text("(details ->> 'throttle_claim')"),
             postgresql_where=text("details ? 'throttle_claim'"),
         ),
+        # The rows that name an issue (``issue_ids``, migration 0155).
+        Index("ix_security_audit_issue_ids", "issue_ids", postgresql_using="gin"),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 
@@ -82,4 +84,8 @@ class SecurityAuditLog(Base):
     request_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     user_agent: Mapped[str | None] = mapped_column(String(512), nullable=True)
     details: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    # The issues the details and the resource name, derived by the ``trg_security_audit_issue_ids``
+    # trigger on insert (whatever is written is replaced; ``specivo.services.audit_issue_refs`` has the
+    # rule). NULL only on rows written before migration 0155 that its backfill job has not reached yet.
+    issue_ids: Mapped[list[int] | None] = mapped_column(ARRAY(Integer), nullable=True, server_default=FetchedValue())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

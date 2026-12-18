@@ -588,6 +588,24 @@ yourself if they suit it ([With your own database](configuration.md#postgresql-p
 The pool of the `api` is now set with `DB_POOL_SIZE` and `DB_MAX_OVERFLOW` (the defaults, 10 and
 20, are the old fixed values); see [Connection pool](configuration.md#connection-pool).
 
+### Agent session pages read the issues of each step from a column (migration `0155`)
+
+Migration `0155` adds `issue_ids` to the security audit log: the issues each row names (issue keys
+in its details, old keys of moved issues, issue ids, and the issue the row is about). A trigger
+fills it on every new row, and a GIN index on it is built `CONCURRENTLY` on each monthly partition,
+so Specivo keeps working during the upgrade. The agent session pages, their REST events and an
+issue's **Agents** tab now read it, instead of searching every row's details on each request.
+
+Rows written before the upgrade are filled by a background job, `audit_issue_ids`. Nobody starts
+it: the workers start it themselves, newest month first, in short slices, and it resumes where it
+stopped after a restart. Until it has finished, rows it has not reached yet are read the old way,
+so no page changes while it runs. See its progress under `GET /api/v1/admin/maintenance-jobs/?job=audit_issue_ids`.
+On a new install there is nothing to fill and the job is marked done by the migration.
+
+One difference from the old way: a row is matched by the issue keys that existed when it was
+written. A key that named no issue then (a typo, or an issue created later with that key) is not
+matched afterwards.
+
 ### The credential audit trail is kept for 24 months (migration `0155`)
 
 The credential broker's trail (`credential_audit_logs`: each short-lived credential issued to an

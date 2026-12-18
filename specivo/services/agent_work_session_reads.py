@@ -40,8 +40,6 @@ from sqlalchemy import (
     exists,
     false,
     func,
-    literal,
-    literal_column,
     not_,
     or_,
     select,
@@ -1243,15 +1241,6 @@ async def measured_by_session(
 # ---------------------------------------------------------------------------
 
 
-#: Every string anywhere in an audit row's details (keys such as ``issue_ref``, ``issue``, ``target_ref``,
-#: lists of keys): the ones shaped like an issue key are checked.
-_DETAIL_STRINGS = '$.** ? (@.type() == "string")'
-#: The numbers under the detail keys that hold issue ids (``issue_id``, ``issue``, ``issue_ids``, ``issues``).
-_DETAIL_ISSUE_IDS = '$.keyvalue() ? (@.key like_regex "^issue(_id|_ids|s)?$").value.** ? (@.type() == "number")'
-#: An issue key (``ACME-12``, also ``issue:ACME-12``), upper-cased: the project key and the number.
-_ISSUE_KEY_RE = "^(?:ISSUE:)?([A-Z][A-Z0-9_]*)-([0-9]{1,9})$"
-
-
 async def hidden_steps_clause(session: AsyncSession, viewer: User) -> ColumnElement[bool] | None:
     """A predicate on ``security_audit_logs`` leaving out the steps that name an issue *viewer* cannot see.
 
@@ -1273,6 +1262,7 @@ async def hidden_steps_clause(session: AsyncSession, viewer: User) -> ColumnElem
     """
     from specivo.services.api_key_scope import scope_clause
     from specivo.services.audit_hidden_pages import hidden_pages_clause
+    from specivo.services.audit_issue_refs import issue_ids_derived, names_issue_clause
     from specivo.services.issue_service import IssueService
 
     pages = await hidden_pages_clause(session, viewer)
@@ -1285,77 +1275,9 @@ async def hidden_steps_clause(session: AsyncSession, viewer: User) -> ColumnElem
     if clause is None:
         return pages
     # COALESCE: the visibility clause is NULL, not false, for a row with NULL columns (no assignee).
-    issues = not_(names_issue_clause(not_(func.coalesce(clause, false()))))
+    derived = await issue_ids_derived(session)
+    issues = not_(names_issue_clause(not_(func.coalesce(clause, false())), derived=derived))
     return issues if pages is None else and_(issues, pages)
-
-
-def names_issue_clause(issue_matches: ColumnElement[bool]) -> ColumnElement[bool]:
-    """A predicate on ``security_audit_logs``: the row names an existing issue for which *issue_matches* holds.
-
-    *issue_matches* is a predicate on ``issues``. The shapes are those of
-    :func:`hidden_steps_clause`: issue-key strings anywhere in the details
-    (directly or through ``issue_ref_aliases``), ids under the issue id keys,
-    and the row's own issue resource.
-    """
-    from sqlalchemy import Integer, Numeric, Text, cast
-    from sqlalchemy.dialects.postgresql import ARRAY, JSONPATH
-
-    from specivo.models.issue import IssueRefAlias
-    from specivo.models.security_audit import SecurityAuditLog
-
-    strings = (
-        func.jsonb_path_query(SecurityAuditLog.details, cast(literal(_DETAIL_STRINGS), JSONPATH))
-        .table_valued("value")
-        .render_derived()
-        .alias("detail_strings")
-    )
-    parts = func.regexp_match(
-        func.upper(strings.c.value.op("#>>")(literal_column("'{}'::text[]"))), _ISSUE_KEY_RE, type_=ARRAY(Text)
-    )
-    keys = (
-        select(parts[1].label("project_key"), cast(parts[2], Integer).label("number"))
-        .select_from(strings)
-        .subquery("detail_keys")
-    )
-    by_key = exists().where(
-        Issue.project_key == keys.c.project_key, Issue.sequence_number == keys.c.number, issue_matches
-    )
-    by_alias = exists().where(
-        IssueRefAlias.old_project_key == keys.c.project_key,
-        IssueRefAlias.old_sequence_number == keys.c.number,
-        Issue.id == IssueRefAlias.issue_id,
-        issue_matches,
-    )
-    named_by_key = exists(select(literal(1)).select_from(keys).where(or_(by_key, by_alias)))
-
-    numbers = (
-        func.jsonb_path_query(SecurityAuditLog.details, cast(literal(_DETAIL_ISSUE_IDS), JSONPATH))
-        .table_valued("value")
-        .render_derived()
-        .alias("detail_ids")
-    )
-    ids = (
-        select(cast(numbers.c.value.op("#>>")(literal_column("'{}'::text[]")), Numeric).label("id"))
-        .select_from(numbers)
-        .subquery("detail_issue_ids")
-    )
-    named_by_id = exists(select(literal(1)).select_from(ids).where(exists().where(Issue.id == ids.c.id, issue_matches)))
-
-    matching_ids = select(Issue.id).where(issue_matches)
-    named_as_resource = and_(SecurityAuditLog.resource_type == "issue", SecurityAuditLog.resource_id.in_(matching_ids))
-    return or_(named_by_key, named_by_id, func.coalesce(named_as_resource, false()))
-
-
-def on_issues_clause(issue_ids: Sequence[int]) -> ColumnElement[bool]:
-    """A predicate on ``security_audit_logs``: the row names one of *issue_ids*, or names no existing issue.
-
-    The steps an issue's Agents tab shows of a session's connections. Combine
-    it with :func:`hidden_steps_clause`: a row naming this issue and a hidden
-    one is still left out.
-    """
-    from sqlalchemy import true
-
-    return or_(names_issue_clause(id_in(Issue.id, issue_ids)), not_(names_issue_clause(true())))
 
 
 __all__ = [
@@ -1374,8 +1296,6 @@ __all__ = [
     "filters_for",
     "get_for_project",
     "hidden_steps_clause",
-    "names_issue_clause",
-    "on_issues_clause",
     "row_visible",
     "links_of",
     "list_for_project",

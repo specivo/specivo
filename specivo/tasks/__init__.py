@@ -307,6 +307,7 @@ from specivo.tasks import (  # noqa: E402, F401
     agent_sessions,
     ai_model_prices,
     ai_usage,
+    audit_issue_ids,
     audit_throttle,
     cleanup,
     concepts,

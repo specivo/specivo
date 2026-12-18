@@ -723,6 +723,10 @@ Three jobs go through a whole table, or a project's share of it:
   `make rebuild-links`, and the hourly backfill of projects never indexed);
 - the **embedding backfill of a model** (`POST /api/v1/admin/embedding-models/{id}/backfill/`).
 
+A fourth, `audit_issue_ids`, runs once after the upgrade to 0.19.0 and starts by itself: it fills
+the issues each older security audit row names, newest month first, 1,000 rows a batch, and resumes
+after a restart until every row has them.
+
 Each works in small batches in id order and commits every batch on its own: about 1,000 rows of the
 search index, 100 changed link sources, or 256 chunks to embed. No batch keeps a transaction open
 for more than a few seconds, so vacuum keeps up and the database does not pile up write-ahead log

@@ -1,0 +1,127 @@
+"""Migration 0155: ``issue_ids`` with its function, trigger and GIN index; the credential audit time index.
+
+Runs Alembic in a subprocess against the test database, so it changes schema
+shared by every test and is marked ``serial``. Rows written at 0154 come out
+of the upgrade without the column (left to the backfill job, which is not
+marked done); a row written after it gets the column from the trigger. The
+GIN index is valid on the parent and on every partition; the downgrade takes
+everything away and a second upgrade puts it back. The upgrade always ends at
+head, and the rows the test wrote are deleted, even when an assertion fails.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_MARKER = "migration-0155"
+
+
+def _alembic(*args: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", *args],
+        cwd=_REPO_ROOT,
+        env=os.environ.copy(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+async def _execute(sql: str, params: dict | None = None) -> list:
+    engine = create_async_engine(os.environ["DATABASE_URL"]).execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        async with engine.connect() as conn:
+            result = await conn.execute(text(sql), params or {})
+            return list(result.all()) if result.returns_rows else []
+    finally:
+        await engine.dispose()
+
+
+async def _insert(note: str) -> None:
+    await _execute(
+        "INSERT INTO security_audit_logs (event_type, details) VALUES ('resource_access', CAST(:d AS jsonb))",
+        {"d": f'{{"marker": "{_MARKER}", "note": "{note}", "issue_id": 1700000001}}'},
+    )
+
+
+async def _column_of(note: str) -> list:
+    return await _execute(
+        "SELECT issue_ids FROM security_audit_logs WHERE details->>'marker' = :m AND details->>'note' = :n",
+        {"m": _MARKER, "n": note},
+    )
+
+
+async def _gin_state() -> tuple[bool | None, int, int]:
+    """(parent index valid, partitions, partitions with a valid attached index)."""
+    parent = await _execute(
+        "SELECT x.indisvalid FROM pg_index x WHERE x.indexrelid = to_regclass('ix_security_audit_issue_ids')"
+    )
+    partitions = await _execute("SELECT count(*) FROM pg_inherits WHERE inhparent = 'security_audit_logs'::regclass")
+    covered = await _execute(
+        "SELECT count(*) FROM pg_inherits i JOIN pg_index x ON x.indexrelid = i.inhrelid"
+        " WHERE i.inhparent = to_regclass('ix_security_audit_issue_ids') AND x.indisvalid"
+    )
+    return (parent[0][0] if parent else None), partitions[0][0], covered[0][0] if parent else 0
+
+
+async def _exists(sql: str) -> bool:
+    return bool((await _execute(f"SELECT {sql}"))[0][0])
+
+
+async def _schema() -> dict[str, bool]:
+    return {
+        "column": await _exists(
+            "EXISTS (SELECT 1 FROM information_schema.columns"
+            " WHERE table_name = 'security_audit_logs' AND column_name = 'issue_ids')"
+        ),
+        "function": await _exists("to_regprocedure('security_audit_issue_ids(jsonb, text, integer)') IS NOT NULL"),
+        "trigger": await _exists(
+            "EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_security_audit_issue_ids'"
+            " AND tgrelid = 'security_audit_logs'::regclass)"
+        ),
+        "gin": await _exists("to_regclass('ix_security_audit_issue_ids') IS NOT NULL"),
+        "credential index": await _exists("to_regclass('ix_credential_audit_logs_created_at') IS NOT NULL"),
+    }
+
+
+async def _job_done() -> bool:
+    return await _exists("EXISTS (SELECT 1 FROM maintenance_jobs WHERE job = 'audit_issue_ids' AND state = 'done')")
+
+
+async def test_the_upgrade_adds_the_column_trigger_and_indexes_and_the_downgrade_takes_them_away() -> None:
+    _alembic("downgrade", "0154")
+    try:
+        assert set((await _schema()).values()) == {False}
+        await _insert("before")
+
+        _alembic("upgrade", "0155")
+        assert set((await _schema()).values()) == {True}
+        assert await _column_of("before") == [(None,)]  # left to the backfill
+        assert not await _job_done()
+        await _insert("after")
+        assert await _column_of("after") == [([1700000001],)]
+        valid, partitions, covered = await _gin_state()
+        assert valid is True and partitions > 0 and covered == partitions
+
+        # An upgrade with no row lacking the column marks the backfill done.
+        _alembic("downgrade", "0154")
+        assert set((await _schema()).values()) == {False}
+        await _execute("DELETE FROM security_audit_logs WHERE details->>'marker' = :m", {"m": _MARKER})
+        _alembic("upgrade", "0155")
+        assert await _job_done()  # nothing to fill: marked done
+        valid, partitions, covered = await _gin_state()
+        assert valid is True and covered == partitions
+    finally:
+        _alembic("upgrade", "head")
+        await _execute("DELETE FROM security_audit_logs WHERE details->>'marker' = :m", {"m": _MARKER})

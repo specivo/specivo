@@ -4,7 +4,8 @@ Tasks:
 - cleanup_expired_tokens: Delete expired password reset tokens and refresh tokens,
   and incoming repository and outgoing webhook deliveries past their retention period,
   and Hermes delivery ids older than seven days.
-- ensure_audit_partitions: Keep the audit log's monthly partitions and drop those past retention.
+- ensure_audit_partitions: Keep the audit log's monthly partitions and drop those past retention,
+  and queue the ``issue_ids`` backfill while it has not finished (``specivo.tasks.audit_issue_ids``).
 - purge_wiki_trash: Delete wiki pages that have been in the trash longer than
   ``WIKI_TRASH_RETENTION_DAYS``, with their attachments and files.
 - purge_old_notifications: Delete read or done notifications older than
@@ -198,6 +199,10 @@ async def _ensure_audit_partitions_async() -> None:
         if not isinstance(engine, AsyncEngine):
             raise TypeError("task_session is bound to an engine")
         await prune_partitions(engine, get_settings().audit_log_retention_months)
+    # Rows written before ``issue_ids`` existed: their backfill runs until it has finished.
+    from specivo.tasks.audit_issue_ids import queue_if_unfinished
+
+    await queue_if_unfinished()
 
 
 @worker_ready.connect
