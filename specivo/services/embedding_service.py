@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import logging
 import math
+import time
 from collections.abc import Awaitable, Callable
 
 from sqlalchemy import select
@@ -156,6 +157,20 @@ def warn_unsupported_provider(model: EmbeddingModel) -> None:
     )
 
 
+#: Seconds between two warnings that a local model's files are missing, per model.
+_MISSING_WARN_SECONDS = 60.0
+_missing_warned_at: dict[str, float] = {}
+
+
+def _warn_model_missing(model_name: str) -> None:
+    """Warn that *model_name*'s files are missing, at most once a minute per model (every query asks)."""
+    now = time.monotonic()
+    if now - _missing_warned_at.get(model_name, -_MISSING_WARN_SECONDS) < _MISSING_WARN_SECONDS:
+        return
+    _missing_warned_at[model_name] = now
+    logger.warning("Local embedding model %r is not available (missing ONNX/tokenizer files)", model_name)
+
+
 class EmbeddingService:
     """Manages embedding generation and storage."""
 
@@ -206,10 +221,7 @@ class EmbeddingService:
         if model.provider == "local":
             embedder = get_local_embedder(model.model_name)
             if not embedder.is_available():
-                logger.warning(
-                    "Local embedding model %r is not available (missing ONNX/tokenizer files)",
-                    model.model_name,
-                )
+                _warn_model_missing(model.model_name)
                 return None
             return embedder.encode(prefixed_text)
 

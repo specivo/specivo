@@ -24,6 +24,7 @@ import logging
 import re
 
 from specivo.core.config import get_settings
+from specivo.core.constants import MAX_QUERY_CHARS
 from specivo.core.redis import get_redis
 from specivo.models.search import EmbeddingModel
 from specivo.services import query_embedding_relay
@@ -55,7 +56,13 @@ def cache_key(text: str, model: EmbeddingModel) -> str:
     return f"{_KEY_PREFIX}:{model.id}:{digest}"
 
 
-async def embed_query(service: EmbeddingService, text: str, model: EmbeddingModel) -> list[float] | None:
+async def embed_query(
+    service: EmbeddingService,
+    text: str,
+    model: EmbeddingModel,
+    *,
+    before_wait: query_embedding_relay.BeforeWait | None = None,
+) -> list[float] | None:
     """The query embedding of *text*, from the cache when it holds one.
 
     On a miss the vector comes from the embeddings worker or from this
@@ -63,13 +70,16 @@ async def embed_query(service: EmbeddingService, text: str, model: EmbeddingMode
     :mod:`specivo.services.query_embedding_relay`). Returns None when the
     model cannot run or the worker did not answer in time; that answer is
     not cached.
+    Only the first ``MAX_QUERY_CHARS`` characters count, so the key matches
+    the text that is embedded. *before_wait* runs just before the worker is
+    asked (see :func:`~specivo.services.query_embedding_relay.embed_query_text`).
     Exceptions from the model propagate, so the caller's handling of a broken
     model is unchanged.
     """
-    query = normalise_query(text)
+    query = normalise_query(text[:MAX_QUERY_CHARS])
     ttl = get_settings().search_query_embedding_cache_seconds
     if ttl <= 0:
-        return await query_embedding_relay.embed_query_text(service, query, model)
+        return await query_embedding_relay.embed_query_text(service, query, model, before_wait=before_wait)
 
     key = cache_key(query, model)
     redis = None
@@ -84,7 +94,7 @@ async def embed_query(service: EmbeddingService, text: str, model: EmbeddingMode
         if vector is not None:
             return vector
 
-    vector = await query_embedding_relay.embed_query_text(service, query, model)
+    vector = await query_embedding_relay.embed_query_text(service, query, model, before_wait=before_wait)
     if vector is not None and redis is not None:
         try:
             await redis.set(key, pack_vector(vector), ex=ttl)

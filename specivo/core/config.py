@@ -547,7 +547,7 @@ class Settings(BaseSettings):
     # the timeout (down, busy or still loading), search falls back to keyword
     # matching (specivo.services.query_embedding_relay).
     search_query_embedder: Literal["worker", "local"] = "worker"
-    search_query_embedding_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
+    search_query_embedding_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
     # AI usage charts and spend reports per minute one user may load (the My
     # AI usage page, the report pages, the report API and CSV, the MCP report
     # tool; specivo.core.ai_report_limits). Each one groups and converts a

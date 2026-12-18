@@ -14,27 +14,39 @@ The exchange is a request list and a reply key per request, on the Valkey the
 API and the workers already share, so it adds no port, no service and no
 credential:
 
-- ``qembed:alive`` is set by every serving thread, with a short expiry. When it
-  is absent no worker serves and the API does not wait for one.
-- ``qembed:requests`` is a list the API pushes a JSON request to: the model
-  (row id, model name, size, prefixes) and the query text. The list expires a
-  few seconds after the last push, so a request nobody takes does not keep the
-  text.
-- ``qembed:reply:<id>`` gets the worker's JSON reply, with a short expiry; the
-  API waits on it (``BLPOP``) until ``SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS``.
+- ``qembed:alive`` is set by every serving thread, with a short expiry, once
+  its process can embed with the default model. When it is absent the API
+  does not wait.
+- ``qembed:requests`` is a list the API pushes a request to: the model it
+  searches (row id, model name, size) and the query text. The list is cut to
+  :data:`MAX_QUEUED_REQUESTS` and expires a few seconds after the last push.
+- ``qembed:reply:<id>`` gets the worker's reply, which expires when the
+  request's deadline has passed; the API waits on it (``BLPOP``) until
+  ``SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS``.
 
-The worker embeds with :meth:`EmbeddingService.embed_sync`, the code the
-indexing path embeds passages with, so a query gets the same model and the
-same prefix (``query: `` for the e5 family) as the stored vectors of that
-model. The reply names the model it embedded with, and the API accepts it
-only when that is the model row it asked for and the vector has that model's
-size, so vectors of two models are never ranked against each other.
+Requests and replies are sealed with a key derived from ``SECRET_KEY``
+(:mod:`specivo.core.secret_box`, purpose ``query-embedding``): the query text
+never sits in Valkey (or its append-only file) in the clear, and a client of
+Valkey without ``SECRET_KEY`` can neither read queries nor slip a vector in.
+A reply names the request it answers.
 
-When no worker answers in time (down, busy, still loading the model) the
-query gets no vector: semantic search returns nothing and hybrid search falls
+The worker looks the model up by id in its own database and embeds with
+:meth:`EmbeddingService.embed_sync`, the code the indexing path embeds
+passages with, so a query gets the same model and the same prefix (``query: ``
+for the e5 family) as the stored vectors of that model. The reply names the
+model it embedded with, and the API accepts it only when that is the model
+row it asked for and the vector has that model's size, so vectors of two
+models are never ranked against each other.
+
+When no vector comes back in time (no worker, busy, still loading, an error)
+the query gets none: semantic search returns nothing and hybrid search falls
 back to keyword matching, as it does when a model cannot run. A warning says
 so in the log, once per change of state and at most once a minute; the query
 text is never logged.
+
+The deadline a request carries is the API's clock; the worker compares it
+with its own, so the API and the workers need synchronised clocks (as they
+have on one host).
 """
 
 from __future__ import annotations
@@ -48,23 +60,33 @@ import math
 import time
 import uuid
 from array import array
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
 import redis.asyncio as redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
+from redis.exceptions import TimeoutError as RedisTimeoutError
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core import secret_box
 from specivo.core.config import get_settings
+from specivo.core.constants import MAX_QUERY_CHARS
+from specivo.core.statement_timeout import RequestClass, current_class
 from specivo.models.search import EmbeddingModel
 from specivo.services.embedding_service import EmbeddingService
 
 logger = logging.getLogger(__name__)
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
+#: ``secret_box`` purpose of the sealed requests and replies.
+SEAL_PURPOSE = "query-embedding"
 ALIVE_KEY = "qembed:alive"
 REQUESTS_KEY = "qembed:requests"
 REPLY_PREFIX = "qembed:reply:"
+#: Requests the list keeps; older ones are dropped (their callers have stopped waiting).
+MAX_QUEUED_REQUESTS = 256
 #: Seconds the request list outlives its last push when nobody takes from it.
 REQUEST_LIST_GRACE_SECONDS = 5
 #: Requests one API process may have waiting at once; past that a search does not wait.
@@ -73,6 +95,8 @@ MAX_WAITING_REQUESTS = 16
 SLOT_WAIT_SECONDS = 0.05
 #: Seconds between two warnings about the same state.
 WARN_INTERVAL_SECONDS = 60.0
+
+BeforeWait = Callable[[], Awaitable[None]]
 
 
 # ---------------------------------------------------------------------------
@@ -98,46 +122,58 @@ def unpack_vector(value: str | bytes, dimensions: int) -> list[float] | None:
     return floats.tolist()
 
 
-def model_fields(model: EmbeddingModel) -> dict[str, Any]:
-    """What a worker needs to embed with *model* exactly as the indexing path does."""
-    return {
-        "id": model.id,
-        "name": model.name,
-        "provider": model.provider,
-        "model_name": model.model_name,
-        "dimensions": model.dimensions,
-        "query_prefix": model.query_prefix,
-        "passage_prefix": model.passage_prefix,
-    }
+def seal(message: dict[str, Any]) -> str:
+    """*message* as JSON, encrypted and authenticated for the other side."""
+    return secret_box.encrypt(json.dumps(message), SEAL_PURPOSE)
+
+
+def unseal(token: str | bytes) -> dict[str, Any] | None:
+    """The message :func:`seal` made, or None when it is not one sealed with this ``SECRET_KEY``."""
+    if isinstance(token, bytes):
+        token = token.decode("ascii", "replace")
+    try:
+        message = json.loads(secret_box.decrypt(token, SEAL_PURPOSE))
+    except secret_box.SecretUnreadableError, ValueError:
+        return None
+    return message if isinstance(message, dict) else None
 
 
 def build_request(request_id: str, text: str, model: EmbeddingModel, deadline: float) -> str:
-    """The JSON request for *text*; the worker drops it once *deadline* (Unix seconds) has passed."""
-    return json.dumps(
-        {"v": PROTOCOL_VERSION, "id": request_id, "deadline": deadline, "text": text, "model": model_fields(model)}
+    """The sealed request for *text*; the worker drops it once *deadline* (Unix seconds) has passed."""
+    return seal(
+        {
+            "v": PROTOCOL_VERSION,
+            "id": request_id,
+            "deadline": deadline,
+            "text": text[:MAX_QUERY_CHARS],
+            "model": {"id": model.id, "model_name": model.model_name, "dimensions": model.dimensions},
+        }
     )
 
 
-def parse_reply(raw: str | bytes, model: EmbeddingModel) -> list[float] | None:
-    """The vector in a worker's reply, or None when it has none or it is not one of *model*."""
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        return None
-    if not isinstance(data, dict) or "vector" not in data:
-        # {"error": ...}: the worker could not embed with this model; it logged why.
-        return None
+@dataclass(frozen=True)
+class Reply:
+    """What a reply gave: a vector, else the reason there is none."""
+
+    vector: list[float] | None
+    error: str | None = None
+
+
+def parse_reply(raw: str | bytes, model: EmbeddingModel, request_id: str) -> Reply:
+    """The vector in the worker's reply to *request_id*, when it is one of *model*."""
+    data = unseal(raw)
+    if data is None or data.get("v") != PROTOCOL_VERSION or data.get("id") != request_id:
+        return Reply(None, "unreadable")
+    if "error" in data:
+        return Reply(None, str(data["error"])[:40])
     if (data.get("model_id"), data.get("model_name"), data.get("dimensions")) != (
         model.id,
         model.model_name,
         model.dimensions,
     ):
-        logger.warning(
-            "The embeddings worker answered a query embedding for another model than %s; the vector is not used",
-            model.name,
-        )
-        return None
-    return unpack_vector(data["vector"], model.dimensions)
+        return Reply(None, "other_model")
+    vector = unpack_vector(data.get("vector", ""), model.dimensions)
+    return Reply(vector, None if vector is not None else "bad_vector")
 
 
 # ---------------------------------------------------------------------------
@@ -145,16 +181,51 @@ def parse_reply(raw: str | bytes, model: EmbeddingModel) -> list[float] | None:
 # ---------------------------------------------------------------------------
 
 
-async def embed_query_text(service: EmbeddingService, text: str, model: EmbeddingModel) -> list[float] | None:
+async def embed_query_text(
+    service: EmbeddingService,
+    text: str,
+    model: EmbeddingModel,
+    *,
+    before_wait: BeforeWait | None = None,
+) -> list[float] | None:
     """The query embedding of *text* by *model*, where ``SEARCH_QUERY_EMBEDDER`` says to compute it.
 
     A local model goes to the embeddings worker unless the setting is
     ``local``; the mock provider (tests) and the unsupported ones stay with
-    :meth:`EmbeddingService.generate_embedding`. None when no vector came.
+    :meth:`EmbeddingService.generate_embedding`. *before_wait* runs just
+    before the worker is asked (the search hands its database connection
+    back there). Only the first ``MAX_QUERY_CHARS`` characters count. None
+    when no vector came.
     """
+    text = text[:MAX_QUERY_CHARS]
     if model.provider == "local" and get_settings().search_query_embedder == "worker":
+        if before_wait is not None:
+            await before_wait()
         return await embed_via_worker(text, model)
     return await service.generate_embedding(text, model, intent="query")
+
+
+async def release_read_connection(session: AsyncSession) -> None:
+    """Hand a read request's database connection back to the pool while the embeddings worker works.
+
+    Commits the read's transaction (nothing to write; ``expire_on_commit`` is
+    off, so loaded rows stay usable), so a search waiting up to
+    ``SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS`` for its vector holds no
+    connection; the next statement begins a new transaction with the
+    request's statement timeout. Only for a read request (``GET``, a read-only
+    MCP tool) outside any savepoint, so no write and no scoped setting is cut.
+    """
+    if current_class() is RequestClass.READ and session.in_transaction() and not session.in_nested_transaction():
+        await session.commit()
+
+
+def connection_release(session: AsyncSession) -> BeforeWait:
+    """:func:`release_read_connection` for *session*, as a ``before_wait`` hook."""
+
+    async def release() -> None:
+        await release_read_connection(session)
+
+    return release
 
 
 class _Outcome(enum.StrEnum):
@@ -162,14 +233,15 @@ class _Outcome(enum.StrEnum):
     NO_WORKER = "no_worker"
     TIMEOUT = "timeout"
     BUSY = "busy"
-    ERROR = "error"
+    REFUSED = "refused"
+    TRANSPORT = "transport"
 
 
 _WARNINGS = {
     _Outcome.NO_WORKER: (
-        "No embeddings worker answers search query embeddings (is the celery-embeddings service running? "
-        "SEARCH_QUERY_EMBEDDER=local embeds in the API instead); semantic search is off and search falls "
-        "back to keyword matching"
+        "No embeddings worker answers search query embeddings (is the celery-embeddings service running, "
+        "with the embedding model's files? SEARCH_QUERY_EMBEDDER=local embeds in the API instead); semantic "
+        "search is off and search falls back to keyword matching"
     ),
     _Outcome.TIMEOUT: (
         "The embeddings worker did not answer a search query embedding within %.1f s (busy, or still "
@@ -178,8 +250,12 @@ _WARNINGS = {
     _Outcome.BUSY: (
         "Too many search query embeddings are waiting for the embeddings worker; search fell back to keyword matching"
     ),
-    _Outcome.ERROR: "Could not ask the embeddings worker for a search query embedding (%s); search fell back to "
-    "keyword matching",
+    _Outcome.REFUSED: (
+        "The embeddings worker gave no vector for a search query (%s); search fell back to keyword matching"
+    ),
+    _Outcome.TRANSPORT: (
+        "Could not ask the embeddings worker for a search query embedding (%s); search fell back to keyword matching"
+    ),
 }
 
 
@@ -214,49 +290,76 @@ def _relay_client() -> redis.Redis:
     Each waiting search holds a connection in ``BLPOP``, so they do not come
     from the shared pool, which they could drain. The pool's size bounds the
     waiting searches; one more waits :data:`SLOT_WAIT_SECONDS` for a slot and
-    then falls back.
+    then falls back. Socket timeouts bound a Valkey that stops answering.
     """
     global _client, _client_loop
     loop = asyncio.get_running_loop()
     if _client is None or _client_loop is not loop:
+        settings = get_settings()
         pool = redis.BlockingConnectionPool.from_url(
-            get_settings().redis_url,
+            settings.redis_url,
             decode_responses=True,
             max_connections=MAX_WAITING_REQUESTS,
             timeout=SLOT_WAIT_SECONDS,
+            socket_timeout=settings.search_query_embedding_timeout_seconds + 2,
+            socket_connect_timeout=1,
         )
         _client = redis.Redis(connection_pool=pool)
         _client_loop = loop
     return _client
 
 
+async def close_relay() -> None:
+    """Close the relay's connections (the API's shutdown); a client of another loop is dropped."""
+    global _client, _client_loop
+    client, loop = _client, _client_loop
+    _client = _client_loop = None
+    if client is not None and loop is asyncio.get_running_loop():
+        await client.aclose()
+
+
+async def _exchange(client: redis.Redis, payload: str, reply_key: str, wait_seconds: float) -> Any:
+    """Push *payload* when a worker is alive and wait for its reply: the popped item, None, or ``False`` (no worker)."""
+    async with client.pipeline(transaction=False) as pipe:
+        pipe.exists(ALIVE_KEY)
+        pipe.lpush(REQUESTS_KEY, payload)
+        pipe.ltrim(REQUESTS_KEY, 0, MAX_QUEUED_REQUESTS - 1)
+        pipe.expire(REQUESTS_KEY, math.ceil(wait_seconds) + REQUEST_LIST_GRACE_SECONDS)
+        alive, *_ = await pipe.execute()
+    if not alive:
+        # The sealed request expires with the list.
+        return False
+    return await client.blpop([reply_key], timeout=wait_seconds)
+
+
 async def embed_via_worker(text: str, model: EmbeddingModel) -> list[float] | None:
     """Ask the embeddings worker for the query embedding of *text* by *model*; None when none came in time."""
     timeout = get_settings().search_query_embedding_timeout_seconds
     request_id = uuid.uuid4().hex
-    reply_key = REPLY_PREFIX + request_id
-    client = _relay_client()
+    payload = build_request(request_id, text, model, time.time() + timeout)
     try:
-        if not await client.exists(ALIVE_KEY):
-            _health.report(_Outcome.NO_WORKER)
-            return None
-        payload = build_request(request_id, text, model, time.time() + timeout)
-        async with client.pipeline(transaction=False) as pipe:
-            pipe.lpush(REQUESTS_KEY, payload)
-            pipe.expire(REQUESTS_KEY, math.ceil(timeout) + REQUEST_LIST_GRACE_SECONDS)
-            await pipe.execute()
-        popped = await client.blpop([reply_key], timeout=timeout)
+        async with asyncio.timeout(timeout + 1):
+            popped = await _exchange(_relay_client(), payload, REPLY_PREFIX + request_id, timeout)
+    except TimeoutError, RedisTimeoutError:
+        popped = None
     except RedisConnectionError as exc:
         if "connection available" in str(exc).lower():
             _health.report(_Outcome.BUSY)
         else:
-            _health.report(_Outcome.ERROR, type(exc).__name__)
+            _health.report(_Outcome.TRANSPORT, type(exc).__name__)
         return None
     except (RedisError, OSError) as exc:
-        _health.report(_Outcome.ERROR, type(exc).__name__)
+        _health.report(_Outcome.TRANSPORT, type(exc).__name__)
+        return None
+    if popped is False:
+        _health.report(_Outcome.NO_WORKER)
         return None
     if popped is None:
         _health.report(_Outcome.TIMEOUT, timeout)
         return None
+    reply = parse_reply(popped[1], model, request_id)
+    if reply.vector is None:
+        _health.report(_Outcome.REFUSED, reply.error)
+        return None
     _health.report(_Outcome.OK)
-    return parse_reply(popped[1], model)
+    return reply.vector

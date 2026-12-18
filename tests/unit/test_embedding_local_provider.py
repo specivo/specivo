@@ -17,6 +17,14 @@ import pytest
 pytestmark = pytest.mark.unit
 
 
+@pytest.fixture(autouse=True)
+def _fresh_missing_model_warnings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The missing-model warning is rate-limited per process: start each test with none sent."""
+    from specivo.services import embedding_service
+
+    monkeypatch.setattr(embedding_service, "_missing_warned_at", {})
+
+
 def _make_local_model(
     model_name: str = "multilingual-e5-small",
     dimensions: int = 384,

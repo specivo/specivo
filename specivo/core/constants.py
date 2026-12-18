@@ -23,6 +23,11 @@ MAX_PAGE_LIMIT = 200
 # Search
 RRF_K = 60
 SEARCH_SNIPPET_MAX_CHARS = 200
+# Longest search query (characters) parsed and embedded; the rest is ignored.
+# Every term of the free text must match, so a longer query finds nothing a
+# shorter one would not, and parsing and embedding stay cheap whatever the
+# caller sends (the model reads at most 512 tokens anyway).
+MAX_QUERY_CHARS = 1000
 SEARCH_HYBRID_PREFETCH_LIMIT = 100
 # Deepest result offset search accepts. Each keyword-search part ranks every
 # row up to the end of the requested page, so an unbounded offset would let a

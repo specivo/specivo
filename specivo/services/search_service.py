@@ -24,6 +24,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import (
+    MAX_QUERY_CHARS,
     SEARCH_HYBRID_PREFETCH_LIMIT,
     SEARCH_SNIPPET_MAX_CHARS,
 )
@@ -147,10 +148,6 @@ _SOURCE_NUMBER_RE = re.compile(r"(?<![\w&#-])(?:([^\W\d_][\w-]{0,63})\s+)?(?<![\
 
 # Bounds the per-query lookup; further tokens are searched as plain text.
 MAX_QUERY_IDENTIFIERS = 10
-# Longest search query (characters) parsed; the rest is ignored. Every term of
-# the free text must match, so a longer query finds nothing a shorter one
-# would not, and parsing stays cheap whatever the caller sends.
-MAX_QUERY_CHARS = 1000
 
 _PG_INT_MAX = 2**31 - 1
 
@@ -1268,7 +1265,7 @@ class SearchService:
 
         emb_service = EmbeddingService()
         model = await emb_service.get_default_model(session)
-        vec_literal = await _query_vector_literal(emb_service, query, model) if model is not None else None
+        vec_literal = await _query_vector_literal(emb_service, query, model, session) if model is not None else None
         if model is None or vec_literal is None:
             return SemanticPage(pinned[pinned_slice], len(pinned))
 
@@ -1558,18 +1555,23 @@ class SearchService:
 # ---------------------------------------------------------------------------
 
 
-async def _query_vector_literal(emb_service: Any, query: str, model: EmbeddingModel) -> str | None:
+async def _query_vector_literal(
+    emb_service: Any, query: str, model: EmbeddingModel, session: AsyncSession | None = None
+) -> str | None:
     """The query's embedding as a PostgreSQL vector literal (``'[0.1,0.2,...]'``), or ``None``.
 
     ``None`` when the model cannot embed it: a broken model turns semantic
-    search off, never a 500.
+    search off, never a 500. With *session*, a read request gives its
+    connection back while it waits for the embeddings worker.
     """
     from specivo.services.query_embedding_cache import embed_query
+    from specivo.services.query_embedding_relay import connection_release
 
     try:
         # Cached briefly in Redis, so a repeated or paged query does not
         # run the model again (specivo.services.query_embedding_cache).
-        query_vector = await embed_query(emb_service, query, model)
+        release = connection_release(session) if session is not None else None
+        query_vector = await embed_query(emb_service, query, model, before_wait=release)
     except Exception as exc:  # a broken model turns semantic search off, never a 500  # noqa: BLE001
         _warn_embedding_failure(model, exc)
         return None

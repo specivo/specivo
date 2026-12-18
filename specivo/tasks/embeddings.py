@@ -336,10 +336,14 @@ async def _backfill_locked(model_id: int, reembed: bool, restart: bool, task_id:
 # Query embedding server (specivo.services.query_embedding_relay)
 # ---------------------------------------------------------------------------
 
-#: Set in the worker's main process when it consumes the embedding queue; the
-#: pool's processes inherit it (prefork) or are that process (solo).
-_serves_query_embeddings = False
+#: Set in the worker's main process; the pool's processes inherit it (prefork) or are
+#: that process (solo). ``eager``: the worker reads only the embedding queue and loads
+#: the model before it serves; ``lazy``: it reads other queues too, and a process loads
+#: the model on its first query; None: it does not serve.
+_query_serve_mode: str | None = None
 _query_server = None
+#: Pools whose processes get ``worker_process_init``, where the server starts.
+_SERVING_POOLS = ("prefork", "solo")
 
 
 def _worker_queue_names(worker: object) -> set[str] | None:
@@ -350,26 +354,46 @@ def _worker_queue_names(worker: object) -> set[str] | None:
         return None
 
 
+def _pool_name(worker: object) -> str:
+    pool = getattr(worker, "pool_cls", None)
+    if pool is None:
+        return "prefork"  # Celery's default
+    return pool if isinstance(pool, str) else f"{getattr(pool, '__module__', '')}.{getattr(pool, '__name__', '')}"
+
+
 @worker_init.connect
 def _note_query_embedding_role(sender: object = None, **_kwargs) -> None:
-    """Whether this worker answers query embeddings: the one that consumes the embedding queue does."""
-    global _serves_query_embeddings
+    """Whether and how this worker answers query embeddings: the one that consumes the embedding queue does."""
+    global _query_serve_mode
     names = _worker_queue_names(sender)
-    _serves_query_embeddings = names is not None and EMBEDDING_QUEUE in names
+    if names is None or EMBEDDING_QUEUE not in names:
+        _query_serve_mode = None
+        return
+    _query_serve_mode = "eager" if names == {EMBEDDING_QUEUE} else "lazy"
+    pool = _pool_name(sender)
+    if not any(name in pool for name in _SERVING_POOLS):
+        logger.warning(
+            "This worker reads the embedding queue with the %s pool, which does not answer search query "
+            "embeddings (only prefork and solo do); hybrid search falls back to keyword matching",
+            pool,
+        )
 
 
 @worker_process_init.connect
 def _start_query_embedding_server(**_kwargs) -> None:
     """In each process of the embedding worker, start the threads that answer query embeddings."""
     global _query_server
-    if not _serves_query_embeddings or _query_server is not None:
+    if _query_serve_mode is None or _query_server is not None:
         return
+    from functools import partial
+
     from specivo.core.config import get_settings
     from specivo.services.embedding_service import EmbeddingService
-    from specivo.services.query_embedding_server import QueryEmbeddingServer
+    from specivo.services.query_embedding_server import ModelDirectory, QueryEmbeddingServer, ServerOptions
 
+    warm_up = partial(_warm_up_default_model, load=_query_serve_mode == "eager")
     _query_server = QueryEmbeddingServer(
-        get_settings().redis_url, EmbeddingService().embed_sync, warm_up=_warm_up_default_model
+        get_settings().redis_url, EmbeddingService().embed_sync, ModelDirectory().get, ServerOptions(warm_up=warm_up)
     )
     _query_server.start()
 
@@ -382,18 +406,15 @@ def _stop_query_embedding_server(**_kwargs) -> None:
         _query_server = None
 
 
-def _warm_up_default_model() -> None:
-    """Load the default local model, so the first query does not wait for it (runs in a server thread)."""
+def _warm_up_default_model(*, load: bool) -> bool:
+    """Whether the default model can run in this process; with *load*, load it too (runs in a server thread)."""
     from specivo.services.embedding_service import EmbeddingService
+    from specivo.services.query_embedding_server import run_with_session
 
     service = EmbeddingService()
-    model = asyncio.run(_default_model())
-    if model is not None and model.provider == "local" and service.is_model_usable(model):
+    model = run_with_session(service.get_default_model)
+    if model is None or model.provider != "local" or not service.is_model_usable(model):
+        return False
+    if load:
         service.embed_sync("warm-up", model, intent="query")
-
-
-async def _default_model():
-    from specivo.services.embedding_service import EmbeddingService
-
-    async with task_session() as session:
-        return await EmbeddingService().get_default_model(session)
+    return True

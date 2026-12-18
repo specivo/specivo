@@ -55,6 +55,7 @@ from specivo.schemas.common import HealthResponse
 from specivo.scim.router import scim_error_handler, scim_router
 from specivo.services.conversation_partitions import DEGRADED as PARTITIONS_DEGRADED
 from specivo.services.conversation_partitions import recent_status as recent_partition_status
+from specivo.services.query_embedding_relay import close_relay
 from specivo.services.scim.errors import ScimError
 from specivo.web.assets import load_asset_manifests, warn_if_bundles_missing
 from specivo.web.router import web_router
@@ -180,6 +181,7 @@ async def lifespan(app: FastAPI):
         await _drain_audit_rows()
         await flush_open_windows()
 
+    await close_relay()
     await close_redis()
     await engine.dispose()
 
