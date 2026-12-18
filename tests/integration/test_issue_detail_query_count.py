@@ -60,15 +60,19 @@ pytestmark = [
     pytest.mark.usefixtures("pinned_lookup_cache"),
 ]
 
-# The first page load, whatever the issue holds.
-PAGE_QUERY_BUDGET = 25
-# One lazily loaded tab partial.
-TAB_QUERY_BUDGET = 12
+# The first page load, whatever the issue holds. Loading the issue reads its project's issue tracking
+# module once (the module switch binds every issue read); the answer is kept for the rest of the request.
+PAGE_QUERY_BUDGET = 26
+# One lazily loaded tab partial (the module read included).
+TAB_QUERY_BUDGET = 13
+# The mentions tab reads the projects whose wiki the reader may read once more (two queries), so its
+# link reads leave out pages and notes the reader may not see before their cap, in SQL.
+MENTIONS_TAB_QUERY_BUDGET = TAB_QUERY_BUDGET + 2
 # The mentions tab with every section filled (text links, comments, typed links both ways, concept
 # mentions): each kind of row costs a fixed few queries (visibility, description, provenance), none per row.
 # The sections share the session's memberships and module answers, so each is read once per request
 # (each module once, issue tracking included), and no section reads the anonymous switch for a member.
-LINKED_MENTIONS_QUERY_BUDGET = 36
+LINKED_MENTIONS_QUERY_BUDGET = 37
 
 NOW = datetime.now(UTC)
 REPO_URL = "https://forge.example.com/example-org/gadgets"
@@ -375,7 +379,8 @@ async def test_tab_partial_stays_within_budget(client: AsyncClient, db_session: 
         headers={"HX-Request": "true"},
     )
     assert tab.status == 200, tab.text
-    assert tab.count <= TAB_QUERY_BUDGET, _explain(tab)
+    budget = MENTIONS_TAB_QUERY_BUDGET if partial == "mentions/" else TAB_QUERY_BUDGET
+    assert tab.count <= budget, _explain(tab)
 
 
 @pytest.mark.parametrize("partial", TAB_PARTIALS)

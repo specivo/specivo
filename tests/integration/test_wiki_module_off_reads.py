@@ -122,7 +122,7 @@ async def test_the_service_counts_exclude_the_switched_off_wiki(db_session, ww):
         assert [r.title for r in results] == [B_TITLE]
         assert total == 1
         assert counts["wiki"] == 1
-        semantic, semantic_total = await service.semantic_search(db_session, TERM, user=user)
+        semantic, semantic_total, _ = await service.semantic_search(db_session, TERM, user=user)
         assert [r.title for r in semantic] == [B_TITLE]
         assert semantic_total == 1
 

@@ -193,7 +193,7 @@ async def test_a_service_account_is_refused_what_its_person_may_not_do(client, d
         f"/api/v1/issues/{cast.a.display_key}/relations/",
         json={"issue_to_key": secret_key, "relation_type": "relates"},
     )
-    assert resp.status_code == 403, resp.text
-    assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
-    assert secret_key not in resp.text and secret_subject not in resp.text
+    # The person cannot see the target, so neither can the agent: not found, never named.
+    assert resp.status_code == 404, resp.text
+    assert secret_subject not in resp.text
     assert (await db_session.execute(select(IssueRelation))).scalars().all() == []

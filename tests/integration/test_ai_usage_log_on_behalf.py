@@ -6,7 +6,8 @@ not the agent's. ``AiUsageService.require_can_log`` runs
 ``ai_usage_write_guard.ai_usage_log``: the person's own usage and the agent's own
 need the person's ``log_ai_usage``, anybody else's
 ``log_ai_usage_for_others``, and the person must see the issue. A refusal is
-403 ``on_behalf_of_not_permitted``, audited, with nothing stored. The ingest
+403 ``on_behalf_of_not_permitted``, audited, with nothing stored; a project the
+person cannot reach is hidden from the agent instead (404, audited the same way). The ingest
 rejects only the refused record and stores the others of the batch; an
 attribution hint it only inferred is dropped without an audit row. Agents
 for people who may, autonomous agents and people keep their rules.
@@ -77,9 +78,19 @@ async def _reported_by(db: AsyncSession, w: World, who: str) -> int:
     return int(await db.scalar(stmt) or 0)
 
 
-async def _refused(db: AsyncSession, w: World, resp: Response, who: str, permission: str) -> None:
-    assert resp.status_code == 403, resp.text
-    assert resp.json()["errors"][0]["code"] == REFUSED, resp.text
+#: Agents whose person cannot reach ``home`` (``pat``): the project is hidden from them (404), audited
+#: naming no permission. An agent reaches only the projects its person reaches.
+OUT_OF_REACH = frozenset({"for_pat"})
+
+
+async def _refused(db: AsyncSession, w: World, resp: Response, who: str, permission: str | None) -> None:
+    if who in OUT_OF_REACH:
+        assert resp.status_code == 404, resp.text
+        assert resp.json()["errors"][0]["code"] == "not_found", resp.text
+        permission = None
+    else:
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["errors"][0]["code"] == REFUSED, resp.text
     assert "Seed" not in resp.text
     assert await _reported_by(db, w, who) == 0
     rows = await refusals(db, w.user(who))
@@ -100,11 +111,15 @@ async def test_own_usage_is_refused_when_the_person_may_not_log(
     await _refused(db_session, world, await _log(client, world, who), who, LOG)
 
 
-async def test_own_usage_on_an_issue_the_person_cannot_see_is_refused(
+async def test_own_usage_on_an_issue_the_person_cannot_see_is_hidden(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
+    """The issue is hidden from the agent as from its person: 404 like a missing one, nothing stored."""
     w = world
-    await _refused(db_session, w, await _log(client, w, "for_oli", issue_id=w.seed_id), "for_oli", LOG)
+    resp = await _log(client, w, "for_oli", issue_id=w.seed_id)
+    assert resp.status_code == 404 and resp.json()["errors"][0]["code"] == "not_found", resp.text
+    assert "Seed" not in resp.text
+    assert await _reported_by(db_session, w, "for_oli") == 0
     # Without the issue Oli may log in the project.
     assert (await _log(client, w, "for_oli")).status_code == 201
 
@@ -269,7 +284,7 @@ async def test_ingest_skips_the_refused_bucket_and_stores_the_others(
         _record("obl-none"),
     )
     assert [r["status"] for r in results] == ["rejected", "created", "created"], results
-    assert results[0]["error"]["code"] == "forbidden"
+    assert results[0]["error"]["code"] == "not_found"
     assert "Seed" not in str(results[0])
     assert await _entry(db_session, w, "for_oli", "obl-hidden") is None
     project_entry = await _entry(db_session, w, "for_oli", "obl-project")
@@ -277,8 +292,8 @@ async def test_ingest_skips_the_refused_bucket_and_stores_the_others(
     assert project_entry.issue_id is None
     unassigned = await _entry(db_session, w, "for_oli", "obl-none")
     assert unassigned is not None and unassigned.project_id is None
-    rows = await refusals(db_session, w.user("for_oli"))
-    assert {(row.details["reason"], row.permission) for row in rows} == {(REFUSED, LOG)}
+    # Hidden like a missing issue: nothing to audit.
+    assert await refusals(db_session, w.user("for_oli")) == []
 
 
 async def test_ingest_refuses_a_project_the_person_may_not_log_in(
@@ -305,10 +320,10 @@ async def test_ingest_drops_an_inferred_issue_the_person_cannot_see_without_an_a
     assert await refusals(db_session, w.user("for_oli")) == []
 
 
-async def test_ingest_drops_an_agent_log_issue_the_person_cannot_see_and_audits_it(
+async def test_ingest_drops_an_agent_log_issue_the_person_cannot_see(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    """An ``agent_log`` hint is the sender's word, so its refusal is audited (no silent probing)."""
+    """The issue is hidden from the agent as from its person: dropped as a missing issue would be."""
     w = world
     results = await _ingest(
         client, w, "for_oli", _record("obl-agent-log", issue_ref=w.seed_key, issue_ref_source="agent_log")
@@ -317,7 +332,6 @@ async def test_ingest_drops_an_agent_log_issue_the_person_cannot_see_and_audits_
     assert [p["code"] for p in results[0]["warnings"]] == ["attribution_dropped"]
     entry = await _entry(db_session, w, "for_oli", "obl-agent-log")
     assert entry is not None and entry.issue_id is None
-    assert await refusals(db_session, w.user("for_oli"))
 
 
 async def test_ingest_refuses_to_reattribute_a_bucket_to_an_issue_the_person_cannot_see(
@@ -327,10 +341,9 @@ async def test_ingest_refuses_to_reattribute_a_bucket_to_an_issue_the_person_can
     first = await _ingest(client, w, "for_oli", _record("obl-refine", project_key=w.project.key))
     assert first[0]["status"] == "created", first
     again = await _ingest(client, w, "for_oli", _record("obl-refine", issue_ref=w.seed_key))
-    assert again[0]["status"] == "rejected" and again[0]["error"]["code"] == "forbidden", again
+    assert again[0]["status"] == "rejected" and again[0]["error"]["code"] == "not_found", again
     entry = await _entry(db_session, w, "for_oli", "obl-refine")
     assert entry is not None and entry.issue_id is None and entry.revision == 1
-    assert await refusals(db_session, w.user("for_oli"))
 
 
 async def test_ingest_refuses_a_replay_where_the_person_may_not_log(
@@ -447,11 +460,12 @@ async def test_moving_somebody_elses_entry_to_another_project_needs_the_persons_
     resp = await client.patch(
         f"/api/v1/ai-usage/{entry_id}/", json={"project_key": w.away.key}, headers=_headers(w, "for_mia")
     )
-    assert resp.status_code == 403 and resp.json()["errors"][0]["code"] == REFUSED, resp.text
+    # Mia cannot reach ``away`` at all, so neither does her agent: the project is hidden (404), audited.
+    assert resp.status_code == 404 and resp.json()["errors"][0]["code"] == "not_found", resp.text
     entry = await stored_entry(db_session, entry_id)
     assert entry is not None and entry.project_id == w.project.id
     rows = await refusals(db_session, w.user("for_mia"))
-    assert {row.permission for row in rows} == {FOR_OTHERS}
+    assert {(row.project_id, row.permission, row.details["reason"]) for row in rows} == {(w.away.id, None, REFUSED)}
     resp = await client.patch(
         f"/api/v1/ai-usage/{entry_id}/", json={"project_key": w.away.key}, headers=_headers(w, "loner")
     )

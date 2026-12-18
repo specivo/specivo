@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.exceptions import NotFoundError, ValidationError
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.agent_session import AgentSession
 from specivo.services.agent_work_session_service import AgentWorkSessionService
@@ -803,7 +804,7 @@ class AgentSessionService:
                 select(AgentSession)
                 .where(
                     AgentSession.user_id == agent_session.user_id,
-                    AgentSession.parent_session_id.in_(frontier),
+                    id_in(AgentSession.parent_session_id, frontier),
                 )
                 .order_by(AgentSession.last_activity_at.desc(), AgentSession.id.desc())
             )

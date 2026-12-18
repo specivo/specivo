@@ -135,7 +135,6 @@ def bundle_dir(tmp_path: Path) -> Path:
     ("target", "command"),
     [
         ("download-model", "python -m specivo.cli.download_model"),
-        ("backfill-embeddings", "python -m specivo.cli.backfill_embeddings"),
         ("reindex-fts", "python -m specivo.cli.reindex_fts"),
         ("import-data", "python -m specivo.cli.import_data --list-sources"),
     ],
@@ -149,9 +148,19 @@ def test_container_targets_use_the_production_compose_file_in_a_bundle(bundle_di
 @pytest.mark.skipif(_make is None, reason="make is not installed")
 def test_container_targets_use_the_dev_stack_in_a_checkout_unless_prod(bundle_dir):
     (bundle_dir / "docker-compose.dev.yml").write_text("services: {}\n")
-    assert "-f docker-compose.dev.yml exec api" in _dry_run(bundle_dir, "backfill-embeddings")
+    assert "-f docker-compose.dev.yml exec celery-embeddings" in _dry_run(bundle_dir, "backfill-embeddings")
     prod = _dry_run(bundle_dir, "backfill-embeddings", "PROD=1", "ARGS=--reembed")
-    assert "docker compose exec api python -m specivo.cli.backfill_embeddings --reembed" in prod
+    assert "docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings --reembed" in prod
+
+
+@pytest.mark.skipif(_make is None, reason="make is not installed")
+def test_the_backfill_runs_where_the_model_is_not_in_api(bundle_dir):
+    """The backfill loads the model: never in api, whose memory is sized without one."""
+    out = _dry_run(bundle_dir, "backfill-embeddings")
+    assert "docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings" in out
+    assert "exec api" not in out
+    other = _dry_run(bundle_dir, "backfill-embeddings", "EMBED_SERVICE=celery-worker")
+    assert "docker compose exec celery-worker python -m specivo.cli.backfill_embeddings" in other
 
 
 @pytest.mark.skipif(_make is None, reason="make is not installed")

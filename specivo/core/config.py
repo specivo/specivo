@@ -5,6 +5,7 @@ import re
 from datetime import UTC, datetime
 from functools import lru_cache
 from importlib.metadata import version as _pkg_version
+from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -34,6 +35,10 @@ _MAIL_DOMAIN_RE = re.compile(
 def is_mail_domain(value: str) -> bool:
     """Whether *value* (lowercase) is a host name usable in a Message-ID."""
     return bool(_MAIL_DOMAIN_RE.match(value))
+
+
+#: The shortest ``AGENT_ACTIVITY_RETENTION_DAYS`` other than 0 (keep everything).
+_MIN_AGENT_ACTIVITY_RETENTION_DAYS = 30
 
 
 _ALLOWED_FTS_LANGUAGES: frozenset[str] = frozenset(
@@ -412,6 +417,19 @@ class Settings(BaseSettings):
     # Attachments
     attachment_upload_dir: str = "data/attachments"
     attachment_max_size_mb: int = 50
+    # Nightly sweep of attachment files no row points at (``sweep_orphan_attachments``,
+    # ``specivo.services.attachment_file_sweep``): "delete" moves them to
+    # ``<upload dir>/.sweep-trash/<day>/``, "dry_run" only logs each one, "off"
+    # leaves them. The trash keeps a day's files ``attachment_sweep_trash_days``
+    # (0: purged in the same run). The brake (moves nothing, logs an ERROR) fires
+    # when the database holds no attachment rows, when no file matches a row, when
+    # more than ``..._max_files`` would go, or when more than ``..._min_files``
+    # would go and they are over ``..._max_share_percent`` of the files.
+    attachment_file_sweep: Literal["delete", "dry_run", "off"] = "delete"
+    attachment_file_sweep_max_share_percent: int = Field(default=10, ge=0, le=100)
+    attachment_file_sweep_min_files: int = Field(default=25, ge=0)
+    attachment_file_sweep_max_files: int = Field(default=1000, ge=0)
+    attachment_sweep_trash_days: int = Field(default=14, ge=0)
 
     # Meeting transcripts: the largest file a preview or an import accepts
     # (413 above it). The parsers' own limit is 5 MiB (``TRANSCRIPT_MAX_BYTES``),
@@ -452,6 +470,12 @@ class Settings(BaseSettings):
     # kept must not be changeable from an admin session or key.
     audit_log_retention_months: int = Field(default=12, ge=0)
 
+    # Credential audit trail (``credential_audit_logs``: credentials the broker issued to agents
+    # for external systems, and revocations): whole months kept, like the audit log; older rows are
+    # deleted daily (``purge_credential_audit_logs``). 0 keeps everything; the shortest other value,
+    # 1, still keeps the current month and the whole month before it.
+    credential_audit_retention_months: int = Field(default=24, ge=0)
+
     # Wiki trash: days a deleted page stays restorable before the daily purge
     # deletes it for good, with its history, comments and attachments. 0 keeps
     # the trash forever.
@@ -461,6 +485,13 @@ class Settings(BaseSettings):
     # last event, unread ones after twice that (daily, ``purge_old_notifications``).
     # 0 keeps them all.
     notification_retention_days: int = Field(default=90, ge=0)
+
+    # Agent work activity (the reporter's per-thread summaries: counters, timeline,
+    # names): rows whose UTC day is more than this many days ago are deleted daily
+    # (``purge_agent_work_activities``), and the ingest refuses records that old.
+    # Usage entries, costs and the agent session rows stay. 0 keeps everything; otherwise at
+    # least 30, so a reporter that was offline for a few weeks can still send its backlog.
+    agent_activity_retention_days: int = Field(default=400, ge=0)
 
     # MCP Streamable HTTP sessions.
     # How long a session may go unused before it expires: the Redis entry's
@@ -520,6 +551,16 @@ class Settings(BaseSettings):
     # Seconds a query's embedding is kept in Redis, so a repeated or paged
     # query does not run the model again. 0 turns the cache off.
     search_query_embedding_cache_seconds: int = Field(default=300, ge=0)
+    # Where a search query is embedded when the cache has no vector for it.
+    # "worker": by the process that already holds the model for indexing (the
+    # celery-embeddings service, or whichever worker consumes EMBEDDING_QUEUE),
+    # asked through Valkey, so the API never loads a model. "local": in the API
+    # process itself, for a setup with no Celery worker; each API process then
+    # loads its own copy of the model. When the worker does not answer within
+    # the timeout (down, busy or still loading), search falls back to keyword
+    # matching (specivo.services.query_embedding_relay).
+    search_query_embedder: Literal["worker", "local"] = "worker"
+    search_query_embedding_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
     # AI usage charts and spend reports per minute one user may load (the My
     # AI usage page, the report pages, the report API and CSV, the MCP report
     # tool; specivo.core.ai_report_limits). Each one groups and converts a
@@ -656,6 +697,16 @@ class Settings(BaseSettings):
         from specivo.core.app_url import normalize_prefix
 
         return normalize_prefix(v)
+
+    @field_validator("agent_activity_retention_days")
+    @classmethod
+    def validate_agent_activity_retention(cls, v: int) -> int:
+        if 0 < v < _MIN_AGENT_ACTIVITY_RETENTION_DAYS:
+            raise ValueError(
+                f"AGENT_ACTIVITY_RETENTION_DAYS: {v} is too short; use 0 (keep everything) "
+                f"or at least {_MIN_AGENT_ACTIVITY_RETENTION_DAYS} days"
+            )
+        return v
 
     @field_validator("search_fts_language")
     @classmethod

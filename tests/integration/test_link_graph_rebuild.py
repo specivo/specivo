@@ -134,7 +134,7 @@ class TestTask:
         calls: list[int | None] = []
         stored: list[dict] = []
 
-        async def work(factory, project_id, *, triggered_by=None, progress=None):
+        async def work(factory, project_id, *, triggered_by=None, progress=None, **_options):
             calls.append(project_id)
             if progress is not None:
                 await progress(1, 1)
@@ -163,7 +163,7 @@ class TestTask:
     async def test_releases_its_lock_and_records_a_failure(self, monkeypatch, fake_work):
         _calls, stored = fake_work
 
-        async def broken(factory, project_id, *, triggered_by=None, progress=None):
+        async def broken(factory, project_id, *, triggered_by=None, progress=None, **_options):
             raise RuntimeError("parser exploded")
 
         monkeypatch.setattr("specivo.services.link_graph_admin_service.run_full_rebuild", broken)
@@ -176,7 +176,8 @@ class TestTask:
         with pytest.raises(RuntimeError):
             await _full_rebuild_async("task-bad", 987002, None, report)
         assert await lock.holder() is None
-        assert stored[-1]["status"] == "failed" and "parser exploded" in stored[-1]["error"]
+        # Only the error's name is stored: a message can quote row content.
+        assert stored[-1]["status"] == "failed" and stored[-1]["error"] == "RuntimeError"
 
     async def test_a_run_whose_lock_is_taken_over_stops(self, fake_work, monkeypatch):
         _calls, stored = fake_work
@@ -184,7 +185,7 @@ class TestTask:
         lock = TokenLock(redis, rebuild_lock_key(987004))
         assert await lock.acquire("task-run", 300)
 
-        async def work(factory, project_id, *, triggered_by=None, progress=None):
+        async def work(factory, project_id, *, triggered_by=None, progress=None, **_options):
             await redis.set(rebuild_lock_key(987004), "task-intruder")
             await progress(1, 2)
             return {"status": "success"}
@@ -205,7 +206,7 @@ class TestTask:
         assert await lock.acquire("task-slow", 300)
         seen: list[str | None] = []
 
-        async def work(factory, project_id, *, triggered_by=None, progress=None):
+        async def work(factory, project_id, *, triggered_by=None, progress=None, **_options):
             await redis.delete(rebuild_lock_key(987005))
             await progress(1, 2)
             seen.append(await lock.holder())

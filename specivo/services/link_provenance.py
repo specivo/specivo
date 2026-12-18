@@ -26,7 +26,10 @@ always; for a reader who may be shown people (anyone but the anonymous user,
   for, or ``"unknown"`` when that was not recorded (an older row, or a person
   since deleted); ``autonomous: true`` instead for a run nobody started;
 - ``confirmed_by`` and ``confirmed_on_behalf_of``: the logins of whoever
-  accepted it, and of the person an agent accepted it for.
+  accepted it, and of the person an agent accepted it for;
+- ``rejected_by`` and ``rejected_on_behalf_of``: the same for a rejected
+  concept mention (``rejected_at`` is shown to every reader, as
+  ``confirmed_at`` is).
 
 The anonymous reader gets none of those, so no read names a person to it.
 Every other reader is shown a login only when the user directory lets them
@@ -34,7 +37,8 @@ list that user (``visible_users_clause``), and for an agent acting for a
 person, only when that person may list the user too (the stricter of the two,
 ``nameable_users.listable_by_viewers``). A user hidden from the reader
 is :data:`HIDDEN_PERSON` (``"a person"``) in ``by``, ``on_behalf_of``,
-``confirmed_by`` and ``confirmed_on_behalf_of``: the reader learns that
+``confirmed_by``, ``confirmed_on_behalf_of``, ``rejected_by`` and
+``rejected_on_behalf_of``: the reader learns that
 someone did it, never who.
 
 Text for agents and people
@@ -53,6 +57,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 
+from specivo.core.sql_ids import id_in
 from specivo.models.agent_session import AgentSession
 from specivo.models.auth import ApiKey
 from specivo.models.concept import ConceptMention
@@ -162,7 +167,7 @@ async def fill(session: AsyncSession, reader: User, pairs: Iterable[tuple[_RawEd
     rows: dict[tuple[str, int], Any] = {}
     for prefix, ids in by_prefix.items():
         model = _PROVENANCE_MODEL_OF_PREFIX[prefix]
-        for row in (await session.execute(select(model).where(model.id.in_(sorted(ids))))).scalars():
+        for row in (await session.execute(select(model).where(id_in(model.id, sorted(ids))))).scalars():
             rows[(prefix, row.id)] = row
     people = shows_people(reader)
     names = await _Names.load(session, rows.values(), reader=reader)
@@ -207,6 +212,8 @@ def shape_of(row: Any, names: _Names, *, people: bool) -> dict[str, Any]:
     out["confirmation"] = derived["confirmation"]
     if derived["confirmed_at"] is not None:
         out["confirmed_at"] = derived["confirmed_at"].isoformat()
+    if derived["rejected_at"] is not None:
+        out["rejected_at"] = derived["rejected_at"].isoformat()
     return out
 
 
@@ -224,13 +231,21 @@ def _add_people(out: dict[str, Any], row: Any, derived: dict[str, Any], names: _
     confirmed_by = names.login(derived["confirmed_by_id"])
     if confirmed_by:
         out["confirmed_by"] = confirmed_by
-    confirmed_for = names.login(derived["confirmed_on_behalf_of_id"])
-    if confirmed_for:
-        out["confirmed_on_behalf_of"] = confirmed_for
+    for name in ("confirmed_on_behalf_of", "rejected_by", "rejected_on_behalf_of"):
+        login = names.login(derived[f"{name}_id"])
+        if login:
+            out[name] = login
 
 
 def _people_of(row: Any) -> set[int]:
-    ids = (row.created_by_id, row.created_on_behalf_of_id, row.confirmed_by_id, row.confirmed_on_behalf_of_id)
+    ids = (
+        row.created_by_id,
+        row.created_on_behalf_of_id,
+        row.confirmed_by_id,
+        row.confirmed_on_behalf_of_id,
+        getattr(row, "rejected_by_id", None),
+        getattr(row, "rejected_on_behalf_of_id", None),
+    )
     return {i for i in ids if i is not None}
 
 
@@ -241,7 +256,7 @@ async def _lookup(
     wanted = sorted({i for i in ids if i is not None})
     if not wanted:
         return {}
-    rows = await session.execute(select(id_column, value_column).where(id_column.in_(wanted)))
+    rows = await session.execute(select(id_column, value_column).where(id_in(id_column, wanted)))
     return {row_id: value for row_id, value in rows if value}
 
 
@@ -286,7 +301,7 @@ async def _issue_authors(session: AsyncSession, ids: set[int]) -> dict[int, Any]
 async def _page_authors(session: AsyncSession, ids: set[int]) -> dict[int, Any]:
     latest = (
         select(WikiContent.page_id, func.max(WikiContent.version).label("version"))
-        .where(WikiContent.page_id.in_(ids))
+        .where(id_in(WikiContent.page_id, ids))
         .group_by(WikiContent.page_id)
         .subquery()
     )
@@ -643,6 +658,9 @@ def _confirmation_suffix(shape: dict[str, Any]) -> str:
     if state == provenance.CONFIRMATION_UNCONFIRMED:
         return ", " + _("not confirmed")
     if state == provenance.CONFIRMATION_REJECTED:
+        rejected_by = shape.get("rejected_by")
+        if rejected_by:
+            return ", " + _("rejected by %(name)s") % {"name": person_name(rejected_by)}
         return ", " + _("rejected")
     if state == provenance.CONFIRMATION_AGENT_CONFIRMED:
         person = shape.get("confirmed_on_behalf_of")

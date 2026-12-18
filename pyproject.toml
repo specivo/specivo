@@ -1,6 +1,6 @@
 [project]
 name = "specivo"
-version = "0.18.0"
+version = "0.19.0"
 description = "Your team's knowledge, finally findable. Self-hosted project tracking, wiki, and search that understands what you wrote."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -84,6 +84,7 @@ markers = [
     "e2e: End-to-end browser tests (requires running server)",
     "sso_idp: Tests against the disposable IdP (make sso-idp-up)",
     "vector_storage: Tests that create embedding model partitions (queued behind each other, see tests/conftest.py)",
+    "allow_cross_schema_sql: The test sends SQL joining schema conv with core on purpose (specivo.testing.cross_schema_guard)",
 ]
 # loadfile, not worksteal: test modules define fixtures that insert rows with
 # fixed unique keys (logins, project keys). Spreading one module's tests across
@@ -127,6 +128,7 @@ select = [
     "ARG",     # unused arguments
     "ERA",     # commented-out code
     "RUF100",  # unused noqa: keeps the ratchet tight as lines get fixed
+    "PGH004",  # blanket noqa: every suppression names its codes
 ]
 ignore = [
     "RET505", "RET506", "RET507", "RET508",  # else-after-return style is a matter of taste

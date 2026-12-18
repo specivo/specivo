@@ -22,9 +22,14 @@ stays the raw cosine. A project with fewer than ``SIMILAR_LINKS_MIN_ITEMS``
 vectors gets none: its mean is mostly its own items. Pairs already linked by any stored
 or structured edge (a text link, a typed link, a relation, parent and child)
 and pairs someone accepted or dismissed are skipped, so a dismissed pair never
-comes back for that model. The neighbour search is exact (no vector index):
-one project's items at a time. All SQL on the vectors is in
-:mod:`specivo.search.vectors`.
+comes back for that model. The neighbour search is exact (every vector of
+the project and kind, for every item) while a project holds at most
+``SIMILAR_LINKS_INDEX_ABOVE`` (20,000) vectors of a kind; above that, the
+neighbours of that kind come from the model's HNSW index, one approximate
+search per item filtered to the project and kind, so a sweep of a large
+project grows with n log n instead of n squared. The suggestions are computed
+for no reader either way: who sees one is decided when it is read (below).
+All SQL on the vectors is in :mod:`specivo.search.vectors`.
 
 Reading
 -------
@@ -43,11 +48,11 @@ from __future__ import annotations
 import logging
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, delete, false, func, or_, select, tuple_
+from sqlalchemy import and_, delete, false, func, or_, select, text, true, tuple_
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,12 +60,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.constants import (
     SIMILAR_LINKS_CANDIDATE_MARGIN,
     SIMILAR_LINKS_DEFAULT_THRESHOLD,
+    SIMILAR_LINKS_INDEX_ABOVE,
+    SIMILAR_LINKS_INDEX_CHUNK,
+    SIMILAR_LINKS_INDEX_EF_SEARCH,
+    SIMILAR_LINKS_INDEX_STATEMENT_SECONDS,
     SIMILAR_LINKS_MAX_THRESHOLD,
     SIMILAR_LINKS_MIN_ITEMS,
     SIMILAR_LINKS_MIN_THRESHOLD,
     SIMILAR_LINKS_TOP_K,
 )
+from specivo.core.error_text import describe_error
 from specivo.core.lock_namespaces import LockNamespace
+from specivo.core.sql_ids import id_in
 from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -77,6 +88,7 @@ from specivo.models.relation import IssueRelation
 from specivo.models.search import EmbeddingModel, SearchSource
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.search import vectors
+from specivo.services.entity_link_neighbours import links_touching
 from specivo.services.wiki_utils import WIKI_LINK_RE
 
 logger = logging.getLogger(__name__)
@@ -141,7 +153,7 @@ async def refresh_vectors(
     if not changed_ids:
         return set()
     rows = await session.execute(
-        select(SearchSource.source_type, SearchSource.entity_id).where(SearchSource.id.in_(changed_ids))
+        select(SearchSource.source_type, SearchSource.entity_id).where(id_in(SearchSource.id, changed_ids))
     )
     changed = {(t, i) for t, i in rows}
     # A removed vector's source may be gone (a deleted issue): report the items asked about too.
@@ -211,20 +223,7 @@ async def _stored_link_pairs(
     if project_id is not None:
         stmt = stmt.where(or_(EntityLink.source_project_id == project_id, EntityLink.target_project_id == project_id))
     else:
-        conditions = []
-        if issue_ids:
-            conditions += [
-                EntityLink.source_issue_id.in_(issue_ids),
-                Journal.issue_id.in_(issue_ids),
-                EntityLink.target_issue_id.in_(issue_ids),
-            ]
-        if page_ids:
-            conditions += [
-                EntityLink.source_wiki_page_id.in_(page_ids),
-                Journal.wiki_page_id.in_(page_ids),
-                EntityLink.target_wiki_page_id.in_(page_ids),
-            ]
-        stmt = stmt.where(or_(*conditions))
+        stmt = stmt.where(EntityLink.id.in_(links_touching(issue_ids, page_ids)))
     pairs: set[Pair] = set()
     for src_issue, src_page, j_issue, j_page, dst_issue, dst_page in await session.execute(stmt):
         source = _link_source_item(src_issue, src_page, j_issue, j_page)
@@ -242,12 +241,12 @@ async def _structured_pairs(
     issue_scope: Any = select(Issue.id).where(Issue.project_id == project_id) if project_id is not None else issue_ids
     if project_id is not None or issue_ids:
         relations = select(IssueRelation.issue_from_id, IssueRelation.issue_to_id).where(
-            or_(IssueRelation.issue_from_id.in_(issue_scope), IssueRelation.issue_to_id.in_(issue_scope))
+            or_(id_in(IssueRelation.issue_from_id, issue_scope), id_in(IssueRelation.issue_to_id, issue_scope))
         )
         for a, b in await session.execute(relations):
             pairs.add(pair_key((ITEM_ISSUE, a), (ITEM_ISSUE, b)))
         hierarchy = select(Issue.id, Issue.parent_id).where(
-            Issue.parent_id.is_not(None), or_(Issue.id.in_(issue_scope), Issue.parent_id.in_(issue_scope))
+            Issue.parent_id.is_not(None), or_(id_in(Issue.id, issue_scope), id_in(Issue.parent_id, issue_scope))
         )
         for child, parent in await session.execute(hierarchy):
             pairs.add(pair_key((ITEM_ISSUE, child), (ITEM_ISSUE, int(parent or 0))))
@@ -258,7 +257,7 @@ async def _structured_pairs(
     )
     if project_id is not None or page_ids:
         hierarchy = select(WikiPage.id, WikiPage.parent_id).where(
-            WikiPage.parent_id.is_not(None), or_(WikiPage.id.in_(page_scope), WikiPage.parent_id.in_(page_scope))
+            WikiPage.parent_id.is_not(None), or_(id_in(WikiPage.id, page_scope), id_in(WikiPage.parent_id, page_scope))
         )
         for child, parent in await session.execute(hierarchy):
             pairs.add(pair_key((ITEM_WIKI_PAGE, child), (ITEM_WIKI_PAGE, int(parent or 0))))
@@ -271,15 +270,17 @@ def _row_pair(row: EntitySuggestion) -> Pair:
 
 def _involving(items: Iterable[Item]) -> Any:
     item_list = list(items)
-    issue_ids, page_ids = _ids(item_list, ITEM_ISSUE), _ids(item_list, ITEM_WIKI_PAGE)
+    return or_(_end_in(item_list, "source"), _end_in(item_list, "target"))
+
+
+def _end_in(items: list[Item], end: str) -> Any:
+    """The suggestion's *end* (``source`` or ``target``) is one of *items*."""
+    issue_ids, page_ids = _ids(items, ITEM_ISSUE), _ids(items, ITEM_WIKI_PAGE)
     conditions = []
     if issue_ids:
-        conditions += [EntitySuggestion.source_issue_id.in_(issue_ids), EntitySuggestion.target_issue_id.in_(issue_ids)]
+        conditions.append(id_in(getattr(EntitySuggestion, f"{end}_issue_id"), issue_ids))
     if page_ids:
-        conditions += [
-            EntitySuggestion.source_wiki_page_id.in_(page_ids),
-            EntitySuggestion.target_wiki_page_id.in_(page_ids),
-        ]
+        conditions.append(id_in(getattr(EntitySuggestion, f"{end}_wiki_page_id"), page_ids))
     return or_(*conditions) if conditions else false()
 
 
@@ -344,6 +345,8 @@ async def _neighbours(
         project_id=project_id,
         issue_ids=issue_ids,
         page_ids=page_ids,
+        index_above=SIMILAR_LINKS_INDEX_ABOVE,
+        ef_search=SIMILAR_LINKS_INDEX_EF_SEARCH,
     )
     return [
         _Neighbour((r.item_type, r.item_id), r.project_id, (r.other_type, r.other_id), float(r.score), float(r.centred))
@@ -414,19 +417,86 @@ async def compute_for_project(session: AsyncSession, project_id: int, model_id: 
     """Recompute every open suggestion of a project from fresh vectors; return how many are stored.
 
     Open suggestions of the project (of any model) are replaced; accepted and
-    dismissed pairs stay as they are. Holds the project's compute lock until
-    the caller's transaction ends.
+    dismissed pairs stay as they are. A project ranked exactly is done in the
+    caller's transaction, holding the project's compute lock until it ends; a
+    project ranked through the index is done in committed chunks
+    (:func:`compute_project_chunks`), all of them.
+    """
+    stored, _resume = await compute_project_chunks(session, project_id, model_id)
+    return stored
+
+
+async def compute_project_chunks(
+    session: AsyncSession,
+    project_id: int,
+    model_id: int | None = None,
+    *,
+    after: Item | None = None,
+    should_stop: Callable[[], bool] = lambda: False,
+) -> tuple[int, Item | None]:
+    """Recompute a project's open suggestions; ``(stored, where to resume or None when done)``.
+
+    A project with at most ``SIMILAR_LINKS_INDEX_ABOVE`` vectors of each kind
+    is ranked exactly, in one pass in the caller's transaction. A larger one
+    is ranked through the index: its open suggestions are deleted and that is
+    committed, then its items are ranked ``SIMILAR_LINKS_INDEX_CHUNK`` at a
+    time, in (type, id) order, each chunk in a transaction of its own under
+    ``SIMILAR_LINKS_INDEX_STATEMENT_SECONDS`` of statement timeout, committed.
+    When *should_stop* says so between chunks (the task's soft time limit),
+    the last item done comes back: a call with it as *after* goes on from
+    there without deleting anything. Every pair is stored once whichever of
+    its items' chunks finds it (the score is symmetric), so the chunks store
+    what one pass would.
     """
     model_id = model_id if model_id is not None else await default_model_id(session)
     if model_id is None:
-        return 0
-    await _lock_project(session, project_id)
-    await refresh_vectors(session, model_id, project_id=project_id)
-    await session.execute(
-        delete(EntitySuggestion)
-        .where(EntitySuggestion.project_id == project_id, EntitySuggestion.status == STATUS_SUGGESTED)
-        .execution_options(synchronize_session=False)
-    )
+        return 0, None
+    if after is None:
+        await _lock_project(session, project_id)
+        await refresh_vectors(session, model_id, project_id=project_id)
+        await session.execute(
+            delete(EntitySuggestion)
+            .where(EntitySuggestion.project_id == project_id, EntitySuggestion.status == STATUS_SUGGESTED)
+            .execution_options(synchronize_session=False)
+        )
+        if not await _ranked_by_index(session, model_id, project_id):
+            stored = await _compute_whole(session, model_id, project_id)
+            logger.info("Stored %d suggested link(s) in project %d", stored, project_id)
+            return stored, None
+        await session.commit()
+    stored = 0
+    while True:
+        chunk = await _next_items(session, model_id, project_id, after)
+        if not chunk:
+            break
+        await _lock_project(session, project_id)
+        await session.execute(
+            text("SELECT set_config('statement_timeout', :limit, true)"),
+            {"limit": f"{SIMILAR_LINKS_INDEX_STATEMENT_SECONDS}s"},
+        )
+        stored += await _compute_items(session, model_id, chunk)
+        await session.commit()
+        after = chunk[-1]
+        if len(chunk) < SIMILAR_LINKS_INDEX_CHUNK:
+            break
+        if should_stop():
+            logger.info("Project %d: %d suggested link(s) so far, resuming after %s", project_id, stored, after)
+            return stored, after
+    logger.info("Stored %d suggested link(s) in project %d, in chunks", stored, project_id)
+    return stored, None
+
+
+async def _ranked_by_index(session: AsyncSession, model_id: int, project_id: int) -> bool:
+    """Whether the project holds more than ``SIMILAR_LINKS_INDEX_ABOVE`` vectors of a kind."""
+    return await vectors.largest_entity_kind(session, model_id, project_id) > SIMILAR_LINKS_INDEX_ABOVE
+
+
+async def _next_items(session: AsyncSession, model_id: int, project_id: int, after: Item | None) -> list[Item]:
+    """The next ``SIMILAR_LINKS_INDEX_CHUNK`` items of the project with a vector, in (type, id) order."""
+    return await vectors.entity_items_after(session, model_id, project_id, after, SIMILAR_LINKS_INDEX_CHUNK)
+
+
+async def _compute_whole(session: AsyncSession, model_id: int, project_id: int) -> int:
     neighbours = await _neighbours(session, model_id, project_id=project_id)
     if not neighbours:
         return 0
@@ -434,9 +504,20 @@ async def compute_for_project(session: AsyncSession, project_id: int, model_id: 
         session, model_id, project_id=project_id
     )
     chosen = _pick(neighbours, await _thresholds(session, [project_id]), skip)
-    stored = await _store(session, model_id, chosen)
-    logger.info("Stored %d suggested link(s) in project %d", stored, project_id)
-    return stored
+    return await _store(session, model_id, chosen)
+
+
+async def _compute_items(session: AsyncSession, model_id: int, item_list: list[Item]) -> int:
+    """Rank *item_list* and store their suggestions; their old open ones are already gone."""
+    neighbours = await _neighbours(session, model_id, items=item_list)
+    if not neighbours:
+        return 0
+    others = {nb.other for nb in neighbours}
+    skip = await linked_pairs(session, items=item_list) | await _decided_pairs(
+        session, model_id, items=set(item_list) | others
+    )
+    chosen = _pick(neighbours, await _thresholds(session, {nb.project_id for nb in neighbours}), skip)
+    return await _store(session, model_id, chosen)
 
 
 async def compute_for_items(session: AsyncSession, items: Iterable[Item], model_id: int | None = None) -> int:
@@ -458,15 +539,7 @@ async def compute_for_items(session: AsyncSession, items: Iterable[Item], model_
         .where(_involving(item_list), EntitySuggestion.status == STATUS_SUGGESTED)
         .execution_options(synchronize_session=False)
     )
-    neighbours = await _neighbours(session, model_id, items=item_list)
-    if not neighbours:
-        return 0
-    others = {nb.other for nb in neighbours}
-    skip = await linked_pairs(session, items=item_list) | await _decided_pairs(
-        session, model_id, items=set(item_list) | others
-    )
-    chosen = _pick(neighbours, await _thresholds(session, {nb.project_id for nb in neighbours}), skip)
-    return await _store(session, model_id, chosen)
+    return await _compute_items(session, model_id, item_list)
 
 
 async def projects_with_vectors_or_embeddings(session: AsyncSession, model_id: int) -> list[int]:
@@ -501,31 +574,42 @@ async def pending_suggestions(session: AsyncSession, item: Item, model_id: int) 
     Not filtered for any reader: the link graph reader drops the pairs whose
     other end the reader may not see.
     """
-    rows = (
-        (
-            await session.execute(
-                select(EntitySuggestion)
-                .where(
-                    EntitySuggestion.model_id == model_id,
-                    EntitySuggestion.status == STATUS_SUGGESTED,
-                    _involving([item]),
-                )
-                .order_by(EntitySuggestion.score.desc(), EntitySuggestion.id)
-            )
-        )
-        .scalars()
-        .all()
+    return (await pending_suggestions_of(session, [item], model_id)).get(item, [])
+
+
+async def pending_suggestions_of(
+    session: AsyncSession, items: Iterable[Item], model_id: int, ends_ok: tuple[Any, Any] | None = None
+) -> dict[Item, list[PendingSuggestion]]:
+    """:func:`pending_suggestions` of many items in two queries: each item's list as it would be alone.
+
+    A suggestion between two of *items* is listed for both (a suggestion of an
+    item to itself, once). The pairs linked since are read once for all the
+    items: a pair that touches an item is in that set exactly when it is
+    linked. *ends_ok*, the SQL conditions that the source and the target are
+    items a reader may see, keeps only the suggestions whose other end is one
+    (a graph read: its reader drops the others anyway).
+    """
+    wanted = list(dict.fromkeys(items))
+    source_ok, target_ok = ends_ok if ends_ok is not None else (true(), true())
+    involving = or_(_end_in(wanted, "source") & target_ok, _end_in(wanted, "target") & source_ok)
+    result = await session.execute(
+        select(EntitySuggestion, source_ok.label("source_ok"), target_ok.label("target_ok"))
+        .where(EntitySuggestion.model_id == model_id, EntitySuggestion.status == STATUS_SUGGESTED, involving)
+        .order_by(EntitySuggestion.score.desc(), EntitySuggestion.id)
     )
+    rows = result.all()
     if not rows:
-        return []
-    linked = await linked_pairs(session, items=[item])
-    out: list[PendingSuggestion] = []
-    for row in rows:
-        pair = _row_pair(row)
-        if pair in linked:
+        return {}
+    linked = await linked_pairs(session, items=wanted)
+    members = set(wanted)
+    out: dict[Item, list[PendingSuggestion]] = {}
+    for row, source_seen, target_seen in rows:
+        if _row_pair(row) in linked:
             continue
-        other = row.target if row.source == item else row.source
-        out.append(PendingSuggestion(row.id, other, row.score))
+        ends = ((row.source, row.target, target_seen), (row.target, row.source, source_seen))
+        for end, other, other_seen in ends[:1] if row.source == row.target else ends:
+            if end in members and other_seen:
+                out.setdefault(end, []).append(PendingSuggestion(row.id, other, row.score))
     return out
 
 
@@ -633,7 +717,7 @@ def dispatch_compute(*, project_id: int | None = None, items: Iterable[Item] | N
         from specivo.tasks.link_suggestions import compute_similar_links
 
         compute_similar_links.apply_async(kwargs={"project_id": project_id, "items": payload}, retry=False)
-    except Exception as exc:  # a dead broker must not fail the caller  # noqa: BLE001
-        logger.warning("Could not queue the suggested links computation: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - a dead broker must not fail the caller
+        logger.warning("Could not queue the suggested links computation: %s", describe_error(exc))
         return False
     return True

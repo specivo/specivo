@@ -8,13 +8,14 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, NamedTuple
 
-from sqlalchemy import Select, and_, func, or_, select, text
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.journal import (
@@ -154,15 +155,14 @@ class JournalService:
     async def _lock_issue(self, session: AsyncSession, issue_id: int) -> None:
         """Take the per-issue journal lock until the surrounding transaction ends.
 
-        A PostgreSQL advisory lock keyed on ``issue_id``: whoever holds it is
-        the only transaction adding journals to the issue, so reading the
-        latest entry and writing the next one cannot interleave with another
-        writer. It is reentrant within a transaction.
+        A PostgreSQL advisory lock keyed on ``issue_id``, in its own namespace
+        (``LockNamespace.JOURNAL_ISSUE``) so it never waits on another
+        feature's lock of the same number: whoever holds it is the only
+        transaction adding journals to the issue, so reading the latest entry
+        and writing the next one cannot interleave with another writer. It is
+        reentrant within a transaction.
         """
-        await session.execute(
-            text("SELECT pg_advisory_xact_lock(:issue_id)"),
-            {"issue_id": issue_id},
-        )
+        await session.execute(select(func.pg_advisory_xact_lock(int(LockNamespace.JOURNAL_ISSUE), issue_id)))
 
     async def lock_issue(self, session: AsyncSession, issue_id: int) -> None:
         """Take the per-issue journal lock (see :meth:`_lock_issue`) for a caller outside this service."""

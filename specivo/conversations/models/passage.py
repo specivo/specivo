@@ -154,6 +154,18 @@ class Speaker(Base, TimestampMixin):
         ),
         CheckConstraint(SPEAKER_ONE_PERSON_CHECK_SQL, name="ck_speakers_one_person"),
         CheckConstraint(MAPPED_BY_CHECK_SQL, name="ck_speakers_mapped_by"),
+        # Soft references (no foreign key): a core delete clears them by these (soft_references).
+        Index("ix_speakers_mapped_by_id", "mapped_by_id", postgresql_where=text("mapped_by_id IS NOT NULL")),
+        Index(
+            "ix_speakers_mapped_on_behalf_of_id",
+            "mapped_on_behalf_of_id",
+            postgresql_where=text("mapped_on_behalf_of_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_speakers_mapped_via_api_key_id",
+            "mapped_via_api_key_id",
+            postgresql_where=text("mapped_via_api_key_id IS NOT NULL"),
+        ),
         {"schema": SCHEMA},
     )
 
@@ -235,6 +247,19 @@ class PassageRevision(Base):
         Index(
             "ix_passage_revisions_new_speaker_id", "new_speaker_id", postgresql_where=text("new_speaker_id IS NOT NULL")
         ),
+        # Soft references (no foreign key): a core delete clears them by these (soft_references).
+        Index("ix_passage_revisions_user_id", "user_id", postgresql_where=text("user_id IS NOT NULL")),
+        Index(
+            "ix_passage_revisions_on_behalf_of_id",
+            "on_behalf_of_id",
+            postgresql_where=text("on_behalf_of_id IS NOT NULL"),
+        ),
+        Index("ix_passage_revisions_api_key_id", "api_key_id", postgresql_where=text("api_key_id IS NOT NULL")),
+        Index(
+            "ix_passage_revisions_agent_session_id",
+            "agent_session_id",
+            postgresql_where=text("agent_session_id IS NOT NULL"),
+        ),
         {"schema": SCHEMA, "postgresql_partition_by": LIST_BY_KIND},
     )
 
@@ -286,6 +311,8 @@ class PassageRedaction(Base):
         CheckConstraint(REDACTION_PURGED_CHECK_SQL, name="ck_passage_redactions_purged"),
         Index("ix_passage_redactions_conversation_id", "conversation_id"),
         Index("ix_passage_redactions_revision", "kind", "revision_id"),
+        # Soft references (no foreign key): a core delete clears them by these (soft_references).
+        Index("ix_passage_redactions_purged_by_id", "purged_by_id", postgresql_where=text("purged_by_id IS NOT NULL")),
         {"schema": SCHEMA, "postgresql_partition_by": LIST_BY_KIND},
     )
 

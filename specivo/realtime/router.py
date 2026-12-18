@@ -58,12 +58,15 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 from starlette.websockets import WebSocketState
 
 from specivo.core.client_ip import get_client_ip, rate_limit_subject
 from specivo.core.config import get_settings
+from specivo.core.error_text import describe_error
+from specivo.core.sql_ids import id_in, values_in
 from specivo.core.utils import utcnow
 from specivo.realtime.broker import Broker
 from specivo.realtime.envelope import (
@@ -185,9 +188,9 @@ class RealtimeRuntime:
         The database is authoritative (a revocation deletes the session's
         refresh rows); the Redis revoked-session marker only shortens the
         window, so a Redis failure skips the marker and the database check still
-        runs. A database failure closes nothing: the control messages are the
-        primary signal, and closing every socket on a blip would only bring
-        every client back at once.
+        runs. A database failure closes only the sessions Redis reported
+        revoked: the control messages are the primary signal, and closing every
+        socket on a blip would only bring every client back at once.
         """
         snapshot = self.hub.connection_sessions()
         if not snapshot:
@@ -198,14 +201,26 @@ class RealtimeRuntime:
             active_users, live_sessions = await self.live_state(
                 {uid for _cid, uid, _sid in snapshot}, [sid for sid in session_ids if sid not in revoked]
             )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Realtime session re-check skipped: database unavailable (%s)", type(exc).__name__)
-            return 0
+        except (SQLAlchemyError, OSError, TimeoutError) as exc:
+            # Fail-open on purpose for sockets already open: a database blip
+            # closes nothing (see the docstring). A bug propagates to the loop.
+            # Sessions Redis reported revoked are still closed: that answer needs no database.
+            logger.warning("Realtime session re-check skipped: database unavailable (%s)", describe_error(exc))
+            return self._close_where(snapshot, lambda _uid, sid: sid is not None and sid in revoked)
+        return self._close_where(
+            snapshot,
+            lambda uid, sid: not (uid in active_users and sid is not None and sid in live_sessions),
+        )
+
+    def _close_where(
+        self, snapshot: list[tuple[str, int, str | None]], ended: Callable[[int, str | None], bool]
+    ) -> int:
+        """Close (4401) the connections of *snapshot* whose (user, session) *ended*; returns how many."""
         closed = 0
         for connection_id, user_id, session_id in snapshot:
-            if user_id in active_users and session_id is not None and session_id in live_sessions:
-                continue
-            if self.hub.close_connection(connection_id, CLOSE_UNAUTHENTICATED, "session ended"):
+            if ended(user_id, session_id) and self.hub.close_connection(
+                connection_id, CLOSE_UNAUTHENTICATED, "session ended"
+            ):
                 closed += 1
                 self.hub.counters["session_recheck_closed"] += 1
         return closed
@@ -222,14 +237,16 @@ class RealtimeRuntime:
         now = utcnow()
         async with self.open_session() as session:
             active = set(
-                (await session.execute(select(User.id).where(User.id.in_(user_ids), User.status == "active"))).scalars()
+                (
+                    await session.execute(select(User.id).where(id_in(User.id, user_ids), User.status == "active"))
+                ).scalars()
             )
             live: set[str] = set()
             if uuids:
                 rows = await session.execute(
                     select(RefreshToken.session_id)
                     .where(
-                        RefreshToken.session_id.in_(uuids),
+                        values_in(RefreshToken.session_id, uuids),
                         RefreshToken.expires_at > now,
                         or_(RefreshToken.absolute_expires_at.is_(None), RefreshToken.absolute_expires_at > now),
                     )
@@ -487,8 +504,8 @@ async def _session_usable(runtime: RealtimeRuntime, owner: TicketOwner) -> bool:
                 return False
         _active, live = await runtime.live_state({owner.user_id}, [owner.session_id])
         return owner.session_id in live
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Realtime authentication refused: database unavailable (%s)", type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - fails closed: a session that cannot be checked is refused
+        logger.warning("Realtime authentication refused: session check failed (%s)", describe_error(exc))
         return False
 
 
@@ -569,7 +586,7 @@ async def _revoked_sessions(session_ids: list[str]) -> set[str] | None:
     """Which of *session_ids* carry the revoked-session marker; None when Redis cannot be asked."""
     if not session_ids:
         return set()
-    from specivo.core.redis import get_redis
+    from specivo.core.redis import REDIS_ERRORS, get_redis
     from specivo.core.security import REVOKED_SESSION_PREFIX
 
     try:
@@ -578,7 +595,7 @@ async def _revoked_sessions(session_ids: list[str]) -> set[str] | None:
             for sid in session_ids:
                 pipe.exists(f"{REVOKED_SESSION_PREFIX}{sid}")
             found = await pipe.execute()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Realtime session re-check skipped: Redis unavailable (%s)", type(exc).__name__)
+    except REDIS_ERRORS as exc:
+        logger.warning("Realtime session re-check skipped: Redis unavailable (%s)", describe_error(exc))
         return None
     return {sid for sid, hit in zip(session_ids, found, strict=True) if hit}

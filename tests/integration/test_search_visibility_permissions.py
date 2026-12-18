@@ -41,6 +41,7 @@ from specivo.services.chunking_service import ChunkingService
 from specivo.services.embedding_service import EmbeddingService
 from specivo.services.journal_service import JournalService
 from specivo.services.permission_service import Permission
+from specivo.services.search_attachment_gate import admin_comment_file_sql
 from specivo.services.search_service import SearchService
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -711,22 +712,27 @@ async def test_role_permission_edits_through_a_group_apply_to_visibility(
 async def test_admin_clauses_are_empty(admin: User):
     """Admins bypass every permission clause, so the builders return nothing to append.
 
-    The exceptions bind admins too: the wiki module gate (a project whose wiki
-    is off shows no wiki page or wiki attachment), the trash (attachments of a
-    wiki page in it stay hidden), and the allow-list of attachment containers
-    (never a meeting's recording or any other container type).
+    The exceptions bind admins too: the wiki and issue tracking module gates (a
+    project whose module is off shows none of its pages, issues, comments or
+    their files), the trash (attachments of a wiki page in it stay hidden), and
+    the allow-list of attachment containers (never a meeting's recording or any
+    other container type), and a comment's file follows its issue's module or its live page's wiki.
     """
     assert _service._visibility_cte_sql(admin) == ""
-    assert _service._comment_visibility_clause(admin) == ""
-    assert _service._issue_visibility_cte_clause(admin) == ""
+    assert _service._comment_visibility_clause(admin) == "AND ci.project_id = ANY(:gate_issue_tracking_project_ids)"
+    assert _service._issue_visibility_cte_clause(admin) == "AND i.project_id = ANY(:gate_issue_tracking_project_ids)"
     assert _service._wiki_visibility_cte_clause(admin) == "AND w.project_id = ANY(:gate_wiki_project_ids)"
     assert _service._attachment_semantic_vis(admin) == (
         "AND att.container_type IN ('Issue', 'Journal', 'WikiPage')"
         " AND (att.container_type <> 'WikiPage'"
         " OR (att_wp.deleted_at IS NULL AND att_w.project_id = ANY(:gate_wiki_project_ids)))"
+        " AND (att_iss.id IS NULL OR att_iss.project_id = ANY(:gate_issue_tracking_project_ids))"
+        f" AND (att.container_type <> 'Journal' OR {admin_comment_file_sql('att')})"
     )
     assert _service._attachment_visibility_cte_clause(admin) == (
         "AND att.container_type IN ('Issue', 'Journal', 'WikiPage')"
         " AND (att.container_type <> 'WikiPage'"
         " OR (awp.deleted_at IS NULL AND aw.project_id = ANY(:gate_wiki_project_ids)))"
+        " AND (ai.id IS NULL OR ai.project_id = ANY(:gate_issue_tracking_project_ids))"
+        f" AND (att.container_type <> 'Journal' OR {admin_comment_file_sql('att')})"
     )

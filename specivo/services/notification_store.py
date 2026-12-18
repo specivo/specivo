@@ -64,6 +64,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
+from specivo.core.sql_ids import id_in, id_not_in
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting
@@ -223,10 +224,10 @@ async def _readable_note_rows(session: AsyncSession, reader: User) -> ColumnElem
             .distinct()
         )
     ).scalars()
-    projects = (await session.execute(select(Project).where(Project.id.in_(list(project_ids))))).scalars()
+    projects = (await session.execute(select(Project).where(id_in(Project.id, list(project_ids))))).scalars()
     allowed = await projects_granting(session, reader, list(projects), Permission.VIEW_PRIVATE_NOTES)
     unreadable = select(Journal.id).where(
-        Journal.id == Notification.journal_id, others_private, Journal.project_id.not_in(sorted(allowed))
+        Journal.id == Notification.journal_id, others_private, id_not_in(Journal.project_id, sorted(allowed))
     )
     return ~exists(unreadable)
 

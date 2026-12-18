@@ -29,7 +29,6 @@ from specivo.services.permission_service import clear_role_cache
 from specivo.services.recurring_pattern_service import RecurringPatternService
 from tests.integration.on_behalf_recurring_world import (
     DTSTART,
-    INACTIVE,
     REFUSED,
     World,
     build_world,
@@ -44,6 +43,10 @@ from tests.integration.on_behalf_recurring_world import (
 )
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+
+#: The skip reasons of the last writer's refusals (the audit rows keep the ``on_behalf_of_*`` code).
+LW_REFUSED = "last_writer_not_permitted"
+LW_INACTIVE = "last_writer_inactive"
 
 #: Two days and an hour after the first occurrence: three are due, the fourth is inside the one-day lead time.
 NOW = DTSTART + timedelta(days=2, hours=1)
@@ -189,9 +192,10 @@ async def test_an_agents_update_keeps_the_author_and_checks_its_person_until_the
 
     assert await _materialize(db_session, pattern.id) == 0
     assert await issues_of(db_session, pattern.id) == []
-    assert _skips(await exceptions_of(db_session, pattern.id), REFUSED, "add_issues")
+    assert _skips(await exceptions_of(db_session, pattern.id), LW_REFUSED, "add_issues")
     [row] = await refusals(db_session, w.user("for_alex"))
     assert (row.permission, row.project_id, row.details["reason"]) == ("add_issues", w.home.id, REFUSED)
+    assert (row.resource_type, row.resource_id, row.details["via"]) == ("recurring_pattern", pattern.id, "last_writer")
     assert await refusals(db_session, w.user("sam")) == []
 
     # Sam saves the pattern again: sam is the last writer, the extra check goes away.
@@ -212,7 +216,7 @@ async def test_an_inactive_person_of_the_last_writer_skips_with_its_reason(
     await db_session.commit()
 
     assert await _materialize(db_session, pattern.id) == 0
-    assert _skips(await exceptions_of(db_session, pattern.id), INACTIVE, None)
+    assert _skips(await exceptions_of(db_session, pattern.id), LW_INACTIVE, None)
 
 
 async def test_the_last_writers_person_needs_set_issues_private_for_a_private_series(
@@ -233,7 +237,7 @@ async def test_the_last_writers_person_needs_set_issues_private_for_a_private_se
     await _with_role(db_session, w, "alex", "Adder", ["view_issues", "add_issues"])
 
     assert await _materialize(db_session, pattern.id) == 0
-    assert _skips(await exceptions_of(db_session, pattern.id), REFUSED, "set_issues_private")
+    assert _skips(await exceptions_of(db_session, pattern.id), LW_REFUSED, "set_issues_private")
     [row] = await refusals(db_session, w.user("for_alex"))
     assert row.permission == "set_issues_private"
 
@@ -307,7 +311,7 @@ async def test_an_agent_writer_of_an_agents_pattern_is_checked_for_its_own_perso
     await leave(db_session, w.user("alex"), w.home)
 
     assert await _materialize(db_session, pattern.id) == 0
-    assert _skips(await exceptions_of(db_session, pattern.id), REFUSED, "add_issues")
+    assert _skips(await exceptions_of(db_session, pattern.id), LW_REFUSED, "add_issues")
     [row] = await refusals(db_session, w.user("for_alex"))
     assert row.details["on_behalf_of"] == w.user("alex").id
     assert await refusals(db_session, w.user("for_sam")) == []

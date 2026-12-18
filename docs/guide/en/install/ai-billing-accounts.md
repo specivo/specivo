@@ -174,7 +174,8 @@ Once a month has ended, claim it:
    never change. **Withdraw** takes a submitted claim back to a draft.
 4. An administrator opens **Admin → AI reimbursement claims**, then **Approve** or **Reject**
    (with an optional reason that you see). Once the money is sent, they select **Mark as paid**.
-   You get an email for each decision. Nobody decides on their own claim, administrators included.
+   You get an email for each decision. Nobody decides on their own claim, administrators included,
+   and an administrator agent cannot decide the claim of the person it works for.
 
 You have one claim per month. A rejected claim is final: delete it if you like and claim the month
 again. **Export CSV** downloads a claim with one line per entry and the total, for your expense
@@ -211,7 +212,9 @@ pay-per-token spend plus seat cost, the share of subscription fees carried by th
 company plan, the fee of seats nobody holds). It is converted into the budget's currency at each
 amount's own day; spend without an exchange rate yet is not counted, and the budget says so.
 
-Specivo checks the budgets every hour. When the month's spend reaches a threshold, the active
+Specivo checks the budgets every hour. The check reads the daily summary of the usage that Specivo
+keeps in step as usage is written (see [Large instances](../projects/ai-spend-reports.md#large-instances)),
+so it takes moments whatever the number of entries. When the month's spend reaches a threshold, the active
 administrators get an email, and for a personal account its owner too, each in their own language.
 **Each threshold sends one email a month**: later checks, and raising the amount, do not send it
 again; the next month starts over. On the first day of a month the check also looks at the month
@@ -321,7 +324,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 | Endpoint | Who |
 |---|---|
 | `GET`, `POST /api/v1/my/ai-reimbursement-claims/`; `GET`, `DELETE /api/v1/my/ai-reimbursement-claims/{id}/`; `POST .../{id}/refresh/`, `.../submit/`, `.../withdraw/`; `GET .../{id}/export/` (CSV) | the person, for their own claims |
-| `GET /api/v1/admin/ai-reimbursement-claims/` (`?status=`, `?user_id=`); `GET .../{id}/`; `POST .../{id}/approve/`, `.../reject/` (`{"reason": "..."}`), `.../paid/`; `GET .../{id}/export/` | administrators, never on their own claim |
+| `GET /api/v1/admin/ai-reimbursement-claims/` (`?status=`, `?user_id=`); `GET .../{id}/`; `POST .../{id}/approve/`, `.../reject/` (`{"reason": "..."}`), `.../paid/`; `GET .../{id}/export/` | administrators, never on their own claim (nor an agent on its person's) |
 
 Budgets have their own endpoints. Amounts are strings; each budget in a response carries this
 month's `spend`, `percent`, the thresholds `reached` and those `alerted`, and `unconverted` when some

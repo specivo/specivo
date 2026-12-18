@@ -92,9 +92,13 @@ class AgentWorkActivity(Base, TimestampMixin):
             name="ck_agent_work_activities_parent_thread",
         ),
         Index("ix_agent_work_activities_usage_entry_id", "usage_entry_id"),
-        Index("ix_agent_work_activities_reporter_user_id", "reporter_user_id"),
+        # API keys are deleted (SET NULL). No index on reporter_user_id or tool_slug (migration
+        # 0154): users and tools are never deleted and no read starts from them.
         Index("ix_agent_work_activities_reporter_api_key_id", "reporter_api_key_id"),
-        Index("ix_agent_work_activities_tool_slug", "tool_slug"),
+        # The retention purge takes the rows past the cutoff by day, batch after batch
+        # (``AGENT_ACTIVITY_RETENTION_DAYS``). A B-tree, not a BRIN: its scans skip the rows
+        # earlier batches deleted, where a BRIN bitmap scan would read them again each batch.
+        Index("ix_agent_work_activities_usage_date", "usage_date"),
         # The agent sessions read model reads a client session's threads by it (built concurrently).
         Index("ix_agent_work_activities_user_session", "user_id", "external_session_id", "thread"),
     )

@@ -34,6 +34,7 @@ from specivo.services.auth_service import _make_access_token
 from specivo.services.recurring_pattern_service import RecurringPatternService
 from tests.integration.on_behalf_recurring_world import (
     DTSTART,
+    REFUSED,
     World,
     build_world,
     exceptions_of,
@@ -46,6 +47,7 @@ from tests.integration.on_behalf_recurring_world import (
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 REASSIGNED = "on_behalf_of_reassigned"
+LAST_WRITER_REASSIGNED = "last_writer_reassigned"
 #: Two days and an hour after the first occurrence: three are due, the fourth is inside the one-day lead time.
 NOW = DTSTART + timedelta(days=2, hours=1)
 DUE = [DTSTART + timedelta(days=d) for d in range(3)]
@@ -105,9 +107,9 @@ async def _resave(client: AsyncClient, db: AsyncSession, w: World, who: str, pat
         await _override(client, w, who, pattern_id)
 
 
-def _reassigned_skips(exceptions: list) -> bool:
+def _reassigned_skips(exceptions: list, reason: str = REASSIGNED) -> bool:
     return [(e.occurrence_at, e.kind, e.reason, e.missing_permission) for e in exceptions] == [
-        (d, "skip", REASSIGNED, None) for d in DUE
+        (d, "skip", reason, None) for d in DUE
     ]
 
 
@@ -356,13 +358,17 @@ async def test_a_last_writer_moved_to_another_person_stops_the_series(
     pattern_id = await _edited_series_moved_to(db_session, client, w, "dana")
 
     assert await issues_of(db_session, pattern_id) == []
-    assert _reassigned_skips(await exceptions_of(db_session, pattern_id))
+    # The skip names the last writer; the audit row keeps the agent's code and says where it came from.
+    assert _reassigned_skips(await exceptions_of(db_session, pattern_id), LAST_WRITER_REASSIGNED)
     [row] = await refusals(db_session, w.user("for_alex"))
     assert row.permission is None
-    assert {k: row.details[k] for k in ("reason", "on_behalf_of", "works_for")} == {
+    assert (row.resource_type, row.resource_id) == ("recurring_pattern", pattern_id)
+    assert {k: row.details[k] for k in ("reason", "on_behalf_of", "works_for", "author_id", "via")} == {
         "reason": REASSIGNED,
         "on_behalf_of": w.user("alex").id,
         "works_for": w.user("dana").id,
+        "author_id": w.user("sam").id,
+        "via": "last_writer",
     }
     assert await refusals(db_session, w.user("sam")) == []
 
@@ -444,3 +450,34 @@ async def test_the_web_pattern_page_shows_the_reason(
     page = await client.get(f"/projects/{w.home.key}/recurring-patterns/{pattern_id}/")
     assert page.status_code == 200, page.text
     assert text not in page.text and page.text.count("Skipped by the generator") == 3
+
+
+async def test_an_agent_re_authoring_for_its_new_person_meets_that_persons_workflow(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Saving its series for a new person is a take-over: the template status is judged for that person too."""
+    from specivo.models.workflow import WorkflowTransition
+    from tests.factories.lookups import StatusFactory
+
+    w = world
+    db = db_session
+    doing = StatusFactory.build(name="Snapshot Doing", position=50, category="active")
+    db.add(doing)
+    await db.flush()
+    # A Planner (alex, and the agent itself) may create in Doing; sam's Scheduler role may not.
+    db.add(
+        WorkflowTransition(
+            tracker_id=w.tracker.id, role_id=w.roles["Planner"].id, old_status_id=w.status.id, new_status_id=doing.id
+        )
+    )
+    await db.commit()
+    pattern = await new_pattern(db, w, "for_alex", "Doing series", template_status_id=doing.id)
+    pattern_id, alex_id = pattern.id, w.user("alex").id
+    await _work_for(db, w, "for_alex", "sam")
+
+    body = {"name": "Saved again", "lock_version": (await _stored(db, pattern_id)).lock_version}
+    resp = await _send(client, w, "for_alex", "PATCH", f"{pattern_id}/", body)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == REFUSED
+    stored = await _stored(db, pattern_id)
+    assert (stored.name, stored.author_person_id) == ("Doing series", alex_id)

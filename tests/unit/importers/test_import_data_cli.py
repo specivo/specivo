@@ -287,6 +287,25 @@ class TestMain:
             main(["--list-sources"])
         assert exc.value.code == 1
 
+    def test_a_plugin_error_is_logged_without_its_text(self, monkeypatch, caplog):
+        import logging
+
+        import specivo.core.plugin_manager as plugin_manager
+
+        secret = "postgresql://importer:Hunter2-Pass@db.example/legacy"
+
+        def broken_bootstrap() -> None:
+            raise RuntimeError(f"plugin could not connect to {secret}")
+
+        monkeypatch.setattr(plugin_manager, "bootstrap", broken_bootstrap)
+        with caplog.at_level(logging.ERROR), pytest.raises(SystemExit) as exc:
+            main(["--list-sources"])
+        assert exc.value.code == 1
+        records = [r for r in caplog.records if "Could not load plugins" in r.getMessage()]
+        assert len(records) == 1
+        assert "RuntimeError" in records[0].getMessage()
+        assert not any(secret in r.getMessage() for r in caplog.records)
+
 
 def test_unknown_redmine_source_points_to_the_migration_tool(registry, capsys):
     with pytest.raises(SystemExit) as exc:

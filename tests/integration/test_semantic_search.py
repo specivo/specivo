@@ -218,17 +218,26 @@ async def test_list_embedding_models(admin_client: AsyncClient, db_session: Asyn
 
 
 @pytest.mark.asyncio
-async def test_delete_embedding_model(admin_client: AsyncClient, db_session: AsyncSession):
-    """Admin can delete an embedding model, but not the default one."""
+async def test_delete_embedding_model(
+    admin_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+):
+    """Admin can retire an embedding model (queued, 202), but not the default one."""
+    from specivo.tasks.vector_storage import retire_embedding_model
+
+    queued: list[tuple] = []
+    monkeypatch.setattr(retire_embedding_model, "apply_async", lambda args, **_kw: queued.append(tuple(args)))
     model = await _create_mock_model(db_session)
     resp = await admin_client.delete(f"{ADMIN_MODELS_URL}{model.id}/")
     assert resp.status_code == 409, resp.text
     assert "embedding_model_is_default" in resp.text
+    assert queued == []
 
     model.is_default = False
     await db_session.commit()
     resp = await admin_client.delete(f"{ADMIN_MODELS_URL}{model.id}/")
-    assert resp.status_code == 204, resp.text
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["job"]["state"] == "running"
+    assert queued == [(model.id,)]
 
 
 # ---------------------------------------------------------------------------

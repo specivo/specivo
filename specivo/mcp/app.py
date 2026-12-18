@@ -23,7 +23,15 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from specivo.core.database import get_session_factory
 from specivo.core.exceptions import AppError
+from specivo.core.statement_timeout import (
+    current_class,
+    current_timeout_ms,
+    is_statement_timeout,
+    timeout_seconds_label,
+)
+from specivo.mcp.audit_hold import held_audit
 from specivo.mcp.auth import authenticate_mcp_tool
+from specivo.mcp.call_admission import admitted
 from specivo.mcp.client_context import (
     ClientInfoMiddleware,
     agent_session_id_var,
@@ -33,7 +41,7 @@ from specivo.mcp.client_context import (
 )
 from specivo.mcp.compact_server import SpecivoMCPServer
 from specivo.mcp.toolsets import ToolsetMiddleware
-from specivo.mcp.untrusted import UNTRUSTED_TEXT_NOTE
+from specivo.mcp.untrusted import UNTRUSTED_TEXT_NOTE, one_line
 from specivo.services import acting_principal
 from specivo.services.agent_session_service import CLIENT_TYPE_MCP, AgentSessionService
 from specivo.services.api_key_scope import activate_api_key_scope, end_scope_context, start_scope_context
@@ -79,6 +87,14 @@ async def _get_session_and_user() -> AsyncGenerator[tuple]:
 
     The session is committed on clean exit and rolled back on error.
 
+    The call is first admitted (``specivo.mcp.call_admission``): past the
+    number of calls its key, or the process, may run at once, it is answered
+    "busy" at once. The whole call, the key check included, then runs inside
+    :func:`~specivo.mcp.audit_hold.held_audit`: a throttled refusal row (a
+    refused key, ``on_behalf_of_refused``) and the ``record_event`` rows of
+    the call are queued when it ends and written after it has answered, so a
+    refusal costs the same time before the answer as no refusal, on every tool.
+
     Any failure is re-raised as ``ToolError`` (see ``_to_tool_error``) so
     the client receives ``Error executing tool <name>: <message>`` as an
     ``isError`` result. The SDK only forwards the message of a
@@ -86,6 +102,14 @@ async def _get_session_and_user() -> AsyncGenerator[tuple]:
     "Error executing tool", hiding actionable errors such as
     "Wiki page 'x' not found".
     """
+    with admitted():
+        async with _session_and_user() as session_and_user:
+            yield session_and_user
+
+
+@asynccontextmanager
+async def _session_and_user() -> AsyncGenerator[tuple]:
+    """The body of :func:`_get_session_and_user`, once the call is admitted."""
     factory = get_session_factory()
     # Roles are cached in session.info, so each tool call's new session starts clean.
     # The key's project limit holds for this tool call only: every access
@@ -94,7 +118,7 @@ async def _get_session_and_user() -> AsyncGenerator[tuple]:
     scope_token = start_scope_context()
     principal_token = acting_principal.start_context()
     try:
-        async with factory() as session:
+        async with held_audit(), factory() as session:
             try:
                 user, api_key = await authenticate_mcp_tool(session)
                 await activate_api_key_scope(session, api_key)
@@ -146,10 +170,40 @@ def _to_tool_error(exc: Exception) -> ToolError:
     ``ValueError`` raised by argument checks) forward their message.
     Anything else is logged server-side and reported generically, so SQL,
     file paths or other internal state never reach the MCP client.
+
+    A message can name stored text (a heading, a field, a title), so it goes
+    out on one line (``untrusted.one_line``): a name with a line break or a
+    bidi override cannot start a line of its own in the error either.
     """
     if isinstance(exc, ToolError):
-        return exc
+        message = str(exc)
+        return exc if one_line(message) == message else ToolError(one_line(message))
     if isinstance(exc, AppError | ValueError):
-        return ToolError(str(exc))
+        return ToolError(one_line(str(exc)))
+    if is_statement_timeout(exc):
+        return _statement_timeout_error()
     logger.exception("MCP tool failed with an unexpected error")
     return ToolError(_INTERNAL_TOOL_ERROR)
+
+
+def _statement_timeout_error() -> ToolError:
+    """The error of a tool call whose database statement ran past the call's statement timeout.
+
+    Logged as a warning with the tool's request class and limit; the agent is
+    told how to narrow the call rather than to retry it unchanged.
+    """
+    timeout_ms = current_timeout_ms()
+    request_class = current_class()
+    logger.warning(
+        "Statement timeout in an MCP tool call (request class %s, limit %s ms)",
+        request_class.value if request_class is not None else "none",
+        timeout_ms if timeout_ms is not None else "server default",
+    )
+    limit = timeout_seconds_label(timeout_ms)
+    took = f"took longer than {limit} seconds" if limit else "took too long"
+    return ToolError(
+        f"The query {took} and was stopped (statement_timeout; waiting for a row another change holds counts "
+        "too). Narrow the call: filter by status, assignee, "
+        "tag or release, search one project, ask for a smaller limit and page with offset or cursor, "
+        "or use a more specific search query."
+    )

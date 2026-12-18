@@ -8,7 +8,7 @@ from starlette.responses import FileResponse
 from specivo.core import app_url
 from specivo.core.http_ranges import bytes_sent
 from specivo.services import meeting_media_store
-from specivo.services.meeting_media_files import DOWNLOAD_POLICY, PARTIAL_POLICY, PLAYED_POLICY
+from specivo.services.meeting_media_files import DOWNLOAD_POLICY, PARTIAL_POLICY, PLAYED_POLICY, SPREAD_POLICY
 
 pytestmark = [pytest.mark.unit]
 
@@ -71,5 +71,6 @@ def test_the_urls_are_under_the_instance_prefix(monkeypatch: pytest.MonkeyPatch)
 
 def test_the_recording_policies() -> None:
     assert PLAYED_POLICY.window == 3600 and not PLAYED_POLICY.count and PLAYED_POLICY.local_fallback
-    assert DOWNLOAD_POLICY.window == 60 and DOWNLOAD_POLICY.count
-    assert PARTIAL_POLICY.window == 3600 and PARTIAL_POLICY.count
+    assert DOWNLOAD_POLICY.window == 60 and DOWNLOAD_POLICY.count and DOWNLOAD_POLICY.local_fallback
+    assert PARTIAL_POLICY.window == 3600 and PARTIAL_POLICY.count and PARTIAL_POLICY.local_fallback
+    assert SPREAD_POLICY.window == 3600 and SPREAD_POLICY.count and not SPREAD_POLICY.local_fallback

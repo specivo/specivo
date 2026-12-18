@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.constants import MAX_SEARCH_OFFSET
+from specivo.core.constants import MAX_SEARCH_OFFSET, SEARCH_COUNT_CAP
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import (
     AnonymousAccessDeniedError,
@@ -29,7 +29,7 @@ from specivo.core.security import (
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.links import LinkGraphOut
-from specivo.schemas.search import SearchFilters, SearchResponse, SearchResult
+from specivo.schemas.search import SearchFilters, SearchResponse, SearchResult, count_is_lower_bound
 from specivo.services.entity_link_query import expand_hits
 from specivo.services.project_service import ProjectService
 from specivo.services.search_service import SearchService
@@ -210,12 +210,14 @@ class _SearchRequest:
 
 async def _run_search(
     db: AsyncSession, user: User, req: _SearchRequest
-) -> tuple[list[SearchResult], int, dict[str, int]]:
-    """Run *req* in the service method its query and mode call for: ``(items, total, counts per type)``.
+) -> tuple[list[SearchResult], int, dict[str, int], bool]:
+    """Run *req* in the service method its query and mode call for.
 
+    ``(items, total, counts per type, whether the total is a lower bound)``.
     Without a query it is a filter listing (tagged items, else issues);
     with one, the mode picks keyword, semantic or hybrid search. Semantic
-    search reports no counts per type.
+    search reports no counts per type. Semantic and hybrid search report a
+    lower-bound total when they stopped before they saw every match.
     """
     common: dict[str, Any] = {
         "session": db,
@@ -229,14 +231,15 @@ async def _run_search(
     if not req.query.strip():
         if req.tagged:
             # Tag-only listing — issues + wiki, ordered by recency.
-            return await _service.filter_tagged(**common, scope=req.scope)
+            return *await _service.filter_tagged(**common, scope=req.scope), False
         # Metadata/attribute-only listing — no full-text term.
-        return await _service.filter_issues(**common)
+        return *await _service.filter_issues(**common), False
     if req.mode == "semantic":
-        items, total_count = await _service.semantic_search(**common, query=req.query, scope=req.scope)
-        return items, total_count, {}
-    run = _service.hybrid_search if req.mode == "hybrid" else _service.search
-    return await run(**common, query=req.query, scope=req.scope)
+        page = await _service.semantic_search(**common, query=req.query, scope=req.scope)
+        return page.results, page.total, {}, page.total_is_lower_bound
+    if req.mode == "hybrid":
+        return await _service.hybrid_page(**common, query=req.query, scope=req.scope)
+    return *await _service.search(**common, query=req.query, scope=req.scope), False
 
 
 async def _audit_search(
@@ -273,6 +276,19 @@ async def _audit_search(
         )
     except Exception:
         logger.warning("Failed to log search query audit", exc_info=True)
+
+
+def _reported_total(query: str, mode: str, total: int, lower_bound: bool) -> tuple[int, bool]:
+    """The total a search response reports, and whether more match than it says.
+
+    Keyword search stops counting past ``SEARCH_COUNT_CAP`` and reports the
+    cap; semantic and hybrid search report the matches they saw when they
+    stopped before seeing every match (*lower_bound*); the other listings
+    count exactly.
+    """
+    if mode == "keyword" and bool(query.strip()) and count_is_lower_bound(total):
+        return SEARCH_COUNT_CAP, True
+    return total, lower_bound
 
 
 @router.get(
@@ -389,7 +405,7 @@ async def search(  # noqa: PLR0913
             field="q",
         )
 
-    items, total_count, type_counts = await _run_search(
+    items, total_count, type_counts, lower_bound = await _run_search(
         db,
         user,
         _SearchRequest(
@@ -428,8 +444,10 @@ async def search(  # noqa: PLR0913
         for index, graph in (await expand_hits(db, user, items)).items():
             items[index].links = LinkGraphOut.model_validate(graph.as_dict())
 
+    total_count, lower_bound = _reported_total(q, mode, total_count, lower_bound)
     return SearchResponse(
         total_count=total_count,
+        total_is_lower_bound=lower_bound,
         offset=offset,
         limit=limit,
         items=items,

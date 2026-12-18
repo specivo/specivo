@@ -85,6 +85,7 @@ from specivo.core.constants import (
     SEARCH_EXPAND_HITS,
     SEARCH_EXPAND_NEIGHBOURS,
 )
+from specivo.core.sql_ids import id_in
 from specivo.core.time_window import TimeWindow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus, StatusCategory, Tracker
@@ -93,6 +94,7 @@ from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.services.entity_link_decisions import DECISION_KINDS
+from specivo.services.entity_link_kinds import KIND_CHILD, KIND_PARENT, KIND_RELATION, STORED_LINK_KINDS
 from specivo.services.entity_link_meetings import MEETING_ITEM_KINDS
 from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode, NodeKey, _RawEdge, ids_of
 from specivo.services.entity_link_nodes import (
@@ -111,10 +113,6 @@ from specivo.services.entity_link_people import PEOPLE_KINDS
 from specivo.services.entity_link_service import (
     AGENT_DEFAULT_KINDS,
     ALL_KINDS,
-    KIND_CHILD,
-    KIND_PARENT,
-    KIND_RELATION,
-    STORED_LINK_KINDS,
     EntityLinkService,
     _clock,
     _finish,
@@ -357,7 +355,7 @@ class _PathSearch:
                 await self.session.execute(
                     select(Tag.project_id)
                     .join(TagLink, TagLink.tag_id == Tag.id)
-                    .where(or_(TagLink.issue_id.in_(issues), TagLink.wiki_page_id.in_(pages)))
+                    .where(or_(id_in(TagLink.issue_id, issues), id_in(TagLink.wiki_page_id, pages)))
                     .distinct()
                 )
             ).scalars()
@@ -524,7 +522,7 @@ async def _issue_facts(session: AsyncSession, ids: set[int]) -> dict[int, _Issue
         .join(Project, Project.id == Issue.project_id)
         .outerjoin(Version, Version.id == Issue.fixed_version_id)
         .outerjoin(User, User.id == Issue.assigned_to_id)
-        .where(Issue.id.in_(ids))
+        .where(id_in(Issue.id, ids))
     )
     return {
         issue_id: _IssueFacts(

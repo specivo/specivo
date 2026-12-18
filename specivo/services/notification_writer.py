@@ -160,10 +160,12 @@ class RowSpec:
     cascade_issues: int | None = None
     #: The meeting of a ``meeting`` row (``issue_id`` is then None).
     meeting_id: int | None = None
+    #: What a ``system`` row is about, ``(type, id)``: kept as ``data["subject"]``.
+    subject: tuple[str, int] | None = None
 
     @property
     def group_key(self) -> str:
-        return group_key(self.kind, self.issue_id, self.meeting_id)
+        return group_key(self.kind, self.issue_id, self.meeting_id, subject=self.subject)
 
 
 @dataclass(frozen=True, slots=True)
@@ -569,6 +571,27 @@ async def _non_members_read_private_notes(session: AsyncSession, issue: Issue) -
 # ---------------------------------------------------------------------------
 
 
+def _row_data(row: RowSpec) -> dict[str, Any]:
+    """The ``data`` a new row of *row* starts with: its one event, its actor, and the flags it carries."""
+    data: dict[str, Any] = {
+        "events": [
+            event_entry(
+                journal_id=row.journal_id,
+                actor_id=row.actor_id,
+                at=row.at,
+                changes=row.changes,
+                cascade_issues=row.cascade_issues,
+            )
+        ],
+        "actor_ids": [row.actor_id] if row.actor_id is not None else [],
+    }
+    if row.done:
+        data[EMAIL_ONLY_KEY] = True
+    if row.subject is not None:
+        data["subject"] = {"type": row.subject[0], "id": row.subject[1]}
+    return data
+
+
 async def upsert_rows(session: AsyncSession, rows: Sequence[RowSpec]) -> list[WrittenRow]:
     """Write *rows* with one statement, each merging into its user's unread row of the same group.
 
@@ -596,19 +619,7 @@ async def upsert_rows(session: AsyncSession, rows: Sequence[RowSpec]) -> list[Wr
             "actor_id": row.actor_id,
             "group_key": row.group_key,
             "event_count": 1,
-            "data": {
-                "events": [
-                    event_entry(
-                        journal_id=row.journal_id,
-                        actor_id=row.actor_id,
-                        at=row.at,
-                        changes=row.changes,
-                        cascade_issues=row.cascade_issues,
-                    )
-                ],
-                "actor_ids": [row.actor_id] if row.actor_id is not None else [],
-                **({EMAIL_ONLY_KEY: True} if row.done else {}),
-            },
+            "data": _row_data(row),
             "last_event_at": row.at,
             "email_due_at": row.email_due_at,
             "read_at": row.at if row.done else None,

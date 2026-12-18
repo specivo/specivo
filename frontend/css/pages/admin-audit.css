@@ -20,6 +20,7 @@
 .sp-audit-actions { display: flex; flex: 0 0 auto; gap: var(--sp-space-sm); align-items: flex-end; }
 .sp-audit-actions .sp-btn { align-self: auto; }
 .sp-audit-nomatch { flex: 1 0 100%; margin: 0; }
+.sp-audit-range-hint { flex: 1 0 100%; margin: 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
 
 .sp-audit-card { padding: 0; overflow: hidden; margin-bottom: var(--sp-space-lg); }
 .sp-audit-table td { vertical-align: top; }

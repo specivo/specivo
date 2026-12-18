@@ -31,6 +31,12 @@ notifications, "related issues" or the board, uses them.
 Issue keys such as `ACME-42` are matched directly and put first in every mode, with or without a
 model.
 
+Keyword search counts matches up to 1,000 of each kind (issues, wiki pages, comments, files,
+decisions). Past that, the result count and the filter tabs show **1000+**, the REST API returns
+`total_count: 1000` with `total_is_lower_bound: true`, and MCP says `1000+ total`. When a word
+matches more than about 1,200 items of one kind, only the newest of them are ranked: add a second
+word or narrow to a project to reach older ones.
+
 Where each mode is offered:
 
 - The **web search page** offers *Hybrid* (the default) and *Keyword*, to people without an account
@@ -75,14 +81,73 @@ size of full precision, with no noticeable effect on ranking). Each embedding mo
 partition of the embeddings table and its own **HNSW index**, so semantic and hybrid search find the
 nearest chunks without comparing the query with every stored embedding. A model of any size up to
 4,000 numbers is indexed, and two models never share an index. Deleting a model drops its
-partition, and with it all of its vectors, at once.
+partition, and with it all of its vectors, at once (see [Changing the model](#changing-the-model)).
 
-Search reads the nearest chunks from the index first and only then removes what the reader may not
-see: other projects, private issues, the trash. When too few of those chunks are visible, it reads a
-wider set from the index, and in the end compares every embedding in the projects the reader can
-see. A visible match is never dropped because content the reader cannot see ranks ahead of it. The
-cost is that someone who can see only a small part of a large instance gets slower semantic queries
-than an administrator.
+Each embedding also carries its project, so search reads candidates only from the projects the
+reader can read something in:
+
+- When those projects hold at most 50,000 embedded chunks, search compares the query with every
+  one of them. At that size this is fast, and it finds every match.
+- Otherwise it reads the nearest chunks of those projects from the index: pgvector skips other
+  projects' vectors while it walks the index, so a project-scoped search, or one by someone who sees
+  a few projects of a large instance, costs about as much as an administrator's.
+- An administrator searching every project reads the index without a project condition.
+
+Search then removes what the reader may not see in those projects: private issues and notes,
+pages in the trash, modules that are off. Every hit is checked against the issue, comment or page
+as it is now, so an item that just moved to another project never shows up in its old one. When
+too few of the candidates are visible, search reads a wider set from the index, up to 10,000
+chunks. If that is still not enough, which happens when a filter, a scope or a tag keeps few of the
+candidates (a status filter, comments only, someone who sees only their own issues), search compares
+the query once with every chunk that can still match, so the pages and the total agree:
+
+- when the search has a filter of its own (an issue filter such as status, tracker or assignee, a
+  tag, a scope such as comments only), the chunks of the items that filter leaves: the issues of
+  that status, all the comments;
+- otherwise every chunk of the reader's projects (for an administrator's search of every project:
+  the whole model).
+
+It does that only while there are at most 200,000 of those chunks. Past that, the comparison would
+cost more the more content the instance has, so search returns what the widest index read found
+instead. A filter that leaves at most 50,000 chunks skips the index altogether: search compares the
+query with each of them from the start. So a selective filter, such as a status few issues have,
+finds the true nearest matches and their exact number however large the instance is. A filter on
+issues does not narrow the other kinds of results in an "all" search (wiki pages, comments,
+attachments): those still count toward the chunks. Counting the chunks a filter leaves runs under
+the same time limit as the search; a count that takes longer is treated as too many, so the search
+reads the index, and its total is a lower bound.
+
+#### The total of a semantic search
+
+Search never counts the matches by comparing the query with every embedding of a large instance.
+The total comes from the same reads as the results:
+
+- When search compared the query with every chunk of the reader's projects (few chunks, or the
+  last comparison above), the total is exact.
+- When it read the index, the total is the number of visible matches among the chunks it read. It
+  is exact when that read reached every chunk that could match: the last chunks read were already
+  clearly below the [minimum similarity](#minimum-similarity) (by 0.02: the index returns its chunks
+  only roughly in order, so a read that ends just under it may have missed one or two), or the
+  index holds fewer chunks than were asked for. Otherwise there may be more matches further away. If the first page filled up from a
+  narrower read, search reads the widest set (10,000 chunks) once more to count, so the total is
+  either exact or as large as that set allows.
+- When there may be more, the total is a **lower bound**: `total_is_lower_bound` is true in the REST
+  response, and the search page and the MCP `search` tool show it as, for example, `120+`. Paging
+  goes on as long as there are results.
+
+The total is also a lower bound when the last exact comparison or the count runs out of time: every
+semantic search statement runs under the same time limit as keyword search.
+
+Hybrid search counts the results of its fused lists, each of up to 100 keyword and 100 semantic
+hits. Its total is a lower bound when either list was full, or when its semantic side stopped short
+as described above; the search page then shows the counts per kind (issues, wiki pages, comments)
+with a `+` as well, since they count the same lists.
+
+A filtered index scan visits more index entries than an unfiltered one before it has its candidates:
+up to 640,000 for a reader whose projects are a small share of a large instance. pgvector also ends a
+scan when its memory reaches `work_mem` times `hnsw.scan_mem_multiplier`; search raises that
+multiplier for its own transaction so the entry limit is what ends the scan, at about 150 MB
+for the widest scan. Such a scan takes a few seconds.
 
 The index needs pgvector **0.8 or later**, for its iterative index scans; the bundled database image
 has it. On an older pgvector, search compares every embedding and logs a warning once per process.
@@ -90,10 +155,33 @@ has it. On an older pgvector, search compares every embedding and logs a warning
 | Variable | Default | Effect |
 |---|---|---|
 | `SEARCH_HNSW_EF_SEARCH` | `100` | Candidates pgvector keeps per index scan (`hnsw.ef_search`). Higher finds the true nearest chunks more reliably, at some speed |
-| `SEARCH_SEMANTIC_OVERFETCH` | `4` | Nearest chunks read per wanted result before invisible ones are removed. Raise it if many readers see only a few projects |
+| `SEARCH_SEMANTIC_OVERFETCH` | `4` | Nearest chunks read per wanted result before invisible ones are removed. Raise it if many readers see only part of their projects (their own issues, no private ones) |
 
 Index lookups are approximate: on a large instance a close match can rank a place or two
 differently than an exact comparison would. Raising `SEARCH_HNSW_EF_SEARCH` narrows that.
+
+#### Building the index
+
+A model's index is built once over the vectors already stored: when the first backfill of a model
+creates its storage, or when a lost index is rebuilt. Two settings govern that build:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `VECTOR_INDEX_BUILD_MEMORY` | `256MB` | Memory of the build (`maintenance_work_mem`, for example `1GB`, at least `64MB`). An index whose graph fits builds several times faster. In our test, a `1GB` build held the graph of about 740,000 384-number vectors, so one million need about 1.4 GB |
+| `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` | `0` | Extra processes the build may use (`max_parallel_maintenance_workers`, up to `64`, still limited by the server's `max_parallel_workers`). `0` builds in one process |
+
+A parallel build keeps its graph in shared memory of about the build memory, in the database
+container's `/dev/shm`. Docker gives a container 64 MB there by default, which is why the defaults
+build without workers. The bundled `db` service sets `shm_size` from `DB_SHM_SIZE` (default `1g`);
+before you turn workers on, make it larger than `VECTOR_INDEX_BUILD_MEMORY`, and make sure the
+database container has that memory to spare. A parallel build whose memory does not fit in
+`/dev/shm` fails, and the backfill that started it fails with it. The settings are read by the `api` container (the seed)
+and by the workers (the backfill). With your own database, size `/dev/shm` on that server.
+
+Searches read the planner statistics of the embeddings table as a whole. PostgreSQL's autovacuum
+keeps the statistics of each model's partition but never of the table they belong to, so a worker
+task analyzes it once a day (`analyze-vector-tables`, at 04:00 UTC), the seed does it at start when
+it was never done, and the backfill after each run.
 
 ### Minimum similarity
 
@@ -167,12 +255,13 @@ takes.
 ### CPU and memory
 
 - The model is loaded into memory the first time it is used by a process, and it stays there. Budget
-  at least the size of the model file for each process that embeds: the `api` container, which
-  embeds search queries, and the `celery-embeddings` container, which embeds content. Embedding jobs
-  go to a queue of their own (`embeddings`) that only `celery-embeddings` reads, and it runs **one
-  process** by default, so content embedding keeps one copy of the model in memory however many
-  cores you have. The general `celery-worker` never loads the model. Measure on your host; a small
-  team fits the 2 CPU / 2 to 4 GB guidance in the [overview](index.md).
+  at least the size of the model file for each process that embeds. That is only the
+  `celery-embeddings` container: it embeds content, and it embeds search queries for the `api` too
+  (see [Where search queries are embedded](configuration.md#query-embedding)), so the `api` never
+  loads the model. Embedding jobs go to a queue of their own (`embeddings`) that only
+  `celery-embeddings` reads, and it runs **one process** by default, so it keeps one copy of the
+  model in memory however many cores you have. The general `celery-worker` never loads the model.
+  Measure on your host; a small team fits the 2 CPU / 2 to 4 GB guidance in the [overview](index.md).
 - To embed faster on a big host, set `EMBEDDING_WORKER_CONCURRENCY` in `.env` (default `1`); each
   extra process costs another copy of the model. To run embedding in the general worker instead of
   a separate container, set `EMBEDDING_QUEUE=celery` and stop `celery-embeddings`. Restart the stack
@@ -180,8 +269,10 @@ takes.
 - Inference uses **2 CPU threads** by default. Set `EMBEDDING_ONNX_THREADS` in `.env` to change that:
   a higher number makes indexing faster and uses more CPU, and `0` lets the model use every core.
   Restart the stack afterwards.
-- Embedding a search query is a single short text, which is cheap. Indexing a large instance is the
-  heavy part (see [Index existing content](#index-existing-content)).
+- Embedding a search query is a single short text, which is cheap: tens of milliseconds, plus about
+  a millisecond for the round trip to the worker. Indexing a large instance is the heavy part (see
+  [Index existing content](#index-existing-content)). While `celery-embeddings` is stopped, hybrid
+  search behaves like keyword search.
 
 ## Turn it on
 
@@ -225,6 +316,13 @@ Indexing happens in two steps, and only the second needs the model.
    that job has run, usually within seconds. Quick edits in a row are usually embedded once, from
    the latest text.
 
+An edit rewrites only the chunks whose text changed. Editing one section of a long wiki page
+replaces that section's chunk and embeds it again; the other chunks keep their embeddings, even
+when a new section above them moved them down the page (they only get their new position). Saving
+without a change writes nothing. Two exceptions rewrite every chunk of a page: renaming it (each chunk starts with
+the title), and an edit that changes how small sections are merged into chunks (see the table
+above), which can shift the sections after it into other chunks.
+
 This covers every way content changes: the web UI, the REST API, agents over MCP, recurring issues,
 moving an issue to another project (its chunks, comments and attachments move with it) and commit
 messages that reference an issue. An import indexes everything it brought in at the end of the run.
@@ -265,11 +363,12 @@ setting. Day to day there is no need to run it, because new and edited content i
 saved.
 
 ```bash
-docker compose exec api python -m specivo.cli.backfill_embeddings
+docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings
 ```
 
 `make backfill-embeddings` runs the same command (`make backfill-embeddings ARGS=--reembed` passes
-options). It runs in the foreground, prints progress, and ends with what it did:
+options). It runs in `celery-embeddings`, the container that holds the model; with
+`EMBEDDING_QUEUE=celery`, add `EMBED_SERVICE=celery-worker`. It runs in the foreground, prints progress, and ends with what it did:
 
 ```
 Chunked 1840 sources into 2312 chunks; removed 3 stale sources.
@@ -300,8 +399,13 @@ An administrator can also start a backfill for one registered model in the backg
 embeds the chunks that have none for that model; add `?reembed=true` to recompute every embedding,
 for example after replacing the model files. It does not rebuild chunk text (that is kept current
 as content is saved, and the command above rebuilds it). It answers `409` when the model cannot run
-here, for example because its files are missing. It needs an administrator account; there is no
-button for it in the web UI.
+here, for example because its files are missing, and when a backfill of that model is already
+running. It needs an administrator account; there is no button for it in the web UI.
+
+The background backfill commits every 256 chunks. If it stops part-way, starting it again resumes
+after the last committed batch; `?restart=true` starts from the first chunk. Follow it at
+`GET /api/v1/admin/embedding-models/{id}/backfill/status/`: see
+[Long-running maintenance jobs](configuration.md#maintenance-jobs).
 
 ## Check that it works
 
@@ -369,8 +473,29 @@ supported either. There is no setting for it and no screen for it.
   `409`): clear its flag first (`UPDATE embedding_models SET is_default = false WHERE id = <id>;` in
   `psql`), delete the row through the API, and restart the `api` container so the seed makes the local
   model the default again, then run the backfill.
-- Deleting a model through the API drops its vectors at once, with its own partition and index; the
-  vectors of the other models are not touched.
+- Deleting a model through the API (`DELETE /api/v1/admin/embedding-models/{id}/`) retires it in the
+  background and answers `202`. A worker task detaches the model's partitions without locking the
+  embeddings table, so searches and indexing carry on, then drops them with their vectors and index
+  and deletes the model. Follow it at `GET /api/v1/admin/embedding-models/{id}/retire/status/`
+  (`job.state` is `done` once the model is gone); the model list marks the model `retiring` until
+  then, a backfill of it is refused, and the seed leaves it alone (it does not make it the default
+  or give it storage again). When the tables are busy the task tries again later, with growing
+  pauses (from 30 seconds up to 30 minutes, for about three and a half hours); a detach that was
+  interrupted is finished by the next try, and so is another model's interrupted detach, since
+  PostgreSQL detaches one partition of a table at a time. If it still fails (`job.state` is
+  `failed`), send the `DELETE` again. The task is given back to the queue if its worker dies; if it
+  is lost anyway (the queue was flushed), the status shows `stale: true` once it has not moved for
+  45 minutes, and another `DELETE` starts it again. A model that is being backfilled cannot be
+  deleted until the backfill ends (`409`). The vectors of the other models are not touched.
+- The end of each detach, and the drop after it, lock the search chunks and the models table
+  against writes for a moment: PostgreSQL moves the foreign keys of the detached table. A detach
+  waits for content being saved at that moment, at most 3 seconds, and saving content waits
+  behind it as long: a save can take up to 3 seconds longer, once per try. A detach that cannot
+  get the lock in time leaves the partition half-detached, and the next try finishes it.
+- If someone makes a model the default by hand while it is being retired, its row is kept, it gets
+  empty storage again, and the job fails with `embedding_model_made_default`: run a
+  [backfill](#index-existing-content) of it. Retire requests and their outcomes, and backfill
+  starts, are in the [audit log](audit-log.md#embedding-models).
 - Vectors from different models cannot be compared. Each model has its own
   [vector index](#vector-index), whatever its size; moving to another model means embedding all
   content again with it, and this page will describe it if that becomes supported.
@@ -408,7 +533,7 @@ example because a proxy altered it; it was discarded and nothing was replaced. A
 leaves no partial file, and running the command again skips the files that are already complete.
 
 **Indexing is slow.**
-Embedding is one chunk at a time on the CPU. Raise `EMBEDDING_ONNX_THREADS` while you backfill, and
+Embedding runs on the CPU, 32 chunks per model call. Raise `EMBEDDING_ONNX_THREADS` while you backfill, and
 give the `api` and `celery-embeddings` containers more cores, or raise
 `EMBEDDING_WORKER_CONCURRENCY` if you have memory for another copy of the model. Saving is not slowed down: content is
 embedded by the worker after it is saved, so a burst of changes only means semantic search catches up
@@ -426,14 +551,30 @@ slowly with the number of chunks. Check that each model's index exists and is va
 [backfill](#index-existing-content), which builds it (content saves wait while it does). `f` means it is broken; rebuild it without blocking search with
 `REINDEX INDEX CONCURRENTLY ix_chunk_embeddings_m<id>_hnsw` in the same `psql`. Check the pgvector
 version too (`SELECT extversion FROM pg_extension WHERE extname = 'vector'`): before 0.8 the index
-is not used. With the index in place, a reader who can see only a few projects of a large instance is the
-slow case, because search widens its candidate set until it has enough results they may see; a
-higher `SEARCH_SEMANTIC_OVERFETCH` gets there in fewer steps. Hybrid search also runs a keyword
-search, which is often the larger part of its time.
+is not used. Check that the embeddings carry their project index too (`\d chunk_embeddings` lists
+`ix_chunk_embeddings_project_id`); without it a reader with few chunks is slow. With the indexes in
+place, a reader who sees only part of their projects (their own issues, say) is the slow case,
+because search widens its candidate set until it has enough results they may see; a higher
+`SEARCH_SEMANTIC_OVERFETCH` gets there in fewer steps. Hybrid search also runs a keyword search,
+which is often the larger part of its time.
 
-**The `api` or `celery-embeddings` container uses a lot of memory.**
+**The `celery-embeddings` container uses a lot of memory.**
 The model is loaded into each process the first time it embeds something and stays loaded. This is
 expected: the model file alone is about 470 MB. `celery-embeddings` runs one process by default; if
-you raised `EMBEDDING_WORKER_CONCURRENCY`, lower it. If memory is still tight, give the containers
+you raised `EMBEDDING_WORKER_CONCURRENCY`, lower it. If memory is still tight, give the container
 more, or leave the model files out and use keyword search. The general `celery-worker` does not load
-the model; if it does, check that `EMBEDDING_QUEUE` is not set to `celery`.
+the model; if it does, check that `EMBEDDING_QUEUE` is not set to `celery`. The `api` does not load
+it either unless `SEARCH_QUERY_EMBEDDER=local` is set. The backfill command runs in
+`celery-embeddings` for the same reason; run it there, not in `api`.
+
+**Hybrid search finds only keyword matches, and the `api` log says the embeddings worker did not answer.**
+The `api` asks `celery-embeddings` for each new query's vector. `No embeddings worker answers ...`
+means none is running: check `docker compose ps celery-embeddings` and its log. `... did not answer
+a search query embedding within ...` means it is running but was too slow: right after a start it
+is still loading the model (the log says `Answering search query embeddings for the API` when it is
+ready), or it is busy on a host with few cores. Raise `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` if it
+happens often. `... gave no vector for a search query (...)` names the reason: `unavailable` (the
+model's files are missing in that container), `other_model` (the `api` and the worker see different
+models; restart both after changing the model). When the `api` and the worker have different
+`SECRET_KEY`s, the `api` log shows the timeout message above and the worker log shows `Dropped a
+query embedding request this worker cannot read`: give both the same `SECRET_KEY`. The worker logs `Not answering search query embeddings yet: ...` while it cannot embed. See [Where search queries are embedded](configuration.md#query-embedding).

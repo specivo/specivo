@@ -16,6 +16,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError
 from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.sprint import Sprint
@@ -260,6 +261,12 @@ class SprintService:
         through the ORM so its ``lock_version`` and ``updated_at`` advance, and
         emits ``issue.updated`` as any sprint change does. The completion is
         audited (``SPRINT_COMPLETED``). No notification is sent.
+
+        Workflow field rules do not judge the sprint change: closing a sprint
+        is the project's decision (``manage_sprints``), taken for all its
+        issues at once, and an unfinished issue kept in a completed sprint
+        would be stranded there (no edit can put it back in one). A read-only
+        or required ``sprint_id`` binds the issue's own edits.
         """
         if sprint.status != "active":
             raise ConflictError("Only active sprints can be completed")
@@ -475,7 +482,7 @@ class SprintService:
             wanted = {i for s in tracked for i in s.velocity_snapshot["issue_ids"]}  # type: ignore[index]
             visible = set()
             if wanted:
-                stmt = select(Issue.id).where(Issue.id.in_(sorted(wanted)))
+                stmt = select(Issue.id).where(id_in(Issue.id, sorted(wanted)))
                 if visibility is not None:
                     stmt = stmt.where(visibility)
                 visible = set((await session.execute(stmt)).scalars().all())

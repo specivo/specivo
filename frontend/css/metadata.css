@@ -411,6 +411,14 @@ a.sp-tag-name:hover { text-decoration: underline; color: var(--sp-text-accent); 
   font-size: var(--sp-font-size-xs);
 }
 .sp-recurring-note .sp-icon-14 { flex: 0 0 auto; margin-top: 2px; }
+/* The generator skips the series for a refusal a take-over clears: the note turns into a call to act. */
+.sp-recurring-note.sp-recurring-note--warning {
+  align-items: center;
+  background: var(--sp-warning-subtle);
+  border-color: var(--sp-warning-border);
+  color: var(--sp-warning-text);
+}
+.sp-recurring-note--warning .sp-recurring-note-text { flex: 1 1 auto; }
 /* Recurring pattern detail: full-width single column. Compact info cards sit
    below the header as a responsive row that wraps to one column on narrow
    screens; the occurrence/preview/instances sections then span full width. */

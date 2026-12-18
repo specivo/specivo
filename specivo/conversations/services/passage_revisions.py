@@ -12,9 +12,12 @@ so the history of one passage (:meth:`RevisionReader.list_for_reader` with
 ``passage``) also finds the split that made it and the merge that ended it.
 
 Rows are kept per conversation and read in ``seq`` order: their ids are UUID
-v7 built from the time of the passage they concern (the conversation's base
-time when none), so a month of a kind keeps its history in the same
-partitions as its passages, and the ids do not sort by when a change was made.
+v7 built from the time of the passage they concern as it was stored (the
+time in the passage's own id, which a reschedule does not move), or the
+conversation's base time when none, so a month of a kind keeps its history in
+the same partitions as its passages, and the ids do not sort by when a change
+was made. A redaction keeps every row it points at in its own month
+(``transcript_redaction``).
 
 Reading needs only that the reader may open the meeting (the router checks);
 users are named as the reader may see them ("Someone" otherwise). The text
@@ -80,7 +83,7 @@ def record(
 ) -> PassageRevision:
     """Add one revision row of *action* by *actor*; *values* are the old and new columns and ``details``.
 
-    *at* is the time the row belongs to (the passage's ``occurred_at``, or the
+    *at* is the time the row belongs to (the time of the passage's id, or the
     conversation's base time), which gives its id and so its partition.
     *numbers* (default: *passage_number*) go into ``details["numbers"]``.
     """
@@ -129,6 +132,24 @@ async def unverify_after_change(
     """After any change to a verified transcript (edit, split, merge, delete, import): it is no longer verified."""
     if owner.transcript_status == STATUS_VERIFIED:
         await set_unverified(session, conversation, owner, actor, REASON_EDITED, after=action)
+
+
+async def transcript_changed_at(session: AsyncSession, kind: str, conversation_ids: set[int]) -> dict[int, datetime]:
+    """When each transcript of *conversation_ids* last changed: its newest revision, by conversation id.
+
+    Every change writes a revision (module docstring), so this moves on an
+    edit, split, merge, delete, import, redaction or verification. One
+    statement for any number of conversations; none for an empty set. A
+    conversation without revisions is left out.
+    """
+    if not conversation_ids:
+        return {}
+    rows = await session.execute(
+        select(PassageRevision.conversation_id, func.max(PassageRevision.created_at))
+        .where(PassageRevision.kind == kind, PassageRevision.conversation_id.in_(sorted(conversation_ids)))
+        .group_by(PassageRevision.conversation_id)
+    )
+    return {int(cid): at for cid, at in rows.all()}
 
 
 class RevisionReader:

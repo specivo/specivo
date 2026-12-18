@@ -323,7 +323,7 @@ export function issueForm(initial) {
                     // Without set_issues_private the server applies the tracker's
                     // default on create and keeps the current value on edit.
                     is_private: this.canSetPrivate ? this.is_private : null,
-                    version_id: this.version_id ? parseInt(this.version_id) : null
+                    fixed_version_id: this.version_id ? parseInt(this.version_id) : null
                 };
                 if (metadataVal !== null) {
                     payload.metadata = metadataVal;

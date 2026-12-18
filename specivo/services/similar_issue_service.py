@@ -23,6 +23,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.core.statement_timeout import is_statement_timeout
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
 from specivo.models.project import Project
@@ -43,7 +44,6 @@ from specivo.services.similar_issues import (
 
 logger = logging.getLogger(__name__)
 
-_QUERY_CANCELED = "57014"
 
 # The title's lexemes, built exactly as the index trigger builds the subject's
 # (``_`` read as a space, identifier lexemes added), each quoted and limited
@@ -107,7 +107,7 @@ class SimilarIssueService:
             await session.execute(text(f"SET LOCAL statement_timeout = {int(STATEMENT_TIMEOUT_MS)}"))
             rows = (await session.execute(stmt)).all()
         except DBAPIError as exc:
-            if getattr(exc.orig, "sqlstate", None) != _QUERY_CANCELED:
+            if not is_statement_timeout(exc):
                 raise
             logger.info("Similar issues query timed out in project %s", project.id)
             rows = []

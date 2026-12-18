@@ -41,8 +41,15 @@ wiki. Switching a module off hides its content from everyone, administrators inc
 would show. For the wiki that means its pages, their attachments, snippets and counts leave
 [search](../issues/finding.md) (keyword, semantic and the `specivo_search` MCP tool), the
 dashboard, the project list, the link graph and the unresolved-links report, and the wiki pages
-answer *Permission denied*. Nothing is deleted: switch the module back on and the pages show again
-at once, with no reindexing. The **meetings** module works the same way for [meetings](meetings.md).
+answer *Permission denied*. The files of a wiki page and of its comments can no longer be downloaded
+either, and the same holds for the files of a page in the trash until it is restored. Nothing is
+deleted: switch the module back on and the pages show again at once, with no reindexing. The
+**meetings** module works the same way for [meetings](meetings.md).
+
+The **Issue tracking** module works the same way for issues. With it off, the project behaves as if
+it had no issues: the issue list, the new-issue page and every issue page answer *Not found*, REST
+and MCP issue lists and search return nothing, the files of its issues and comments cannot be
+downloaded, and creating an issue is refused. Imports and recurring tasks are not affected.
 
 ## Member roles
 

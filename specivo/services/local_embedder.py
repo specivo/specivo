@@ -5,13 +5,16 @@ ONNX Runtime and HuggingFace tokenizers, with the multilingual-e5-small
 model stored in ``data/models/``.
 
 The ``get_local_embedder()`` factory caches instances per model name so
-that tokenizer and ONNX session are loaded only once.
+that tokenizer and ONNX session are loaded only once, even when several
+threads ask for the same model at the same time (the API embeds queries in
+worker threads, see ``EmbeddingService.generate_embedding``).
 """
 
 from __future__ import annotations
 
 import logging
 import math
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +24,7 @@ _DEFAULT_MODEL_DIR = Path("data/models")
 
 # Module-level cache: model_name -> LocalEmbedder
 _embedder_cache: dict[str, LocalEmbedder] = {}
+_embedder_cache_lock = threading.Lock()
 
 
 class LocalEmbedder:
@@ -36,6 +40,9 @@ class LocalEmbedder:
         self._model_name = model_name
         self._session: Any | None = None
         self._tokenizer: Any | None = None
+        # Two threads that encode the first text at once must not both build a
+        # session: each one holds the whole model (several hundred MB).
+        self._load_lock = threading.Lock()
 
     def is_available(self) -> bool:
         """Check whether both the ONNX model and tokenizer files exist."""
@@ -44,10 +51,15 @@ class LocalEmbedder:
         return onnx_path.exists() and tokenizer_path.exists()
 
     def _ensure_loaded(self) -> None:
-        """Lazy-load ONNX session and tokenizer on first use."""
+        """Lazy-load ONNX session and tokenizer on first use, once even when threads race."""
         if self._session is not None:
             return
+        with self._load_lock:
+            if self._session is None:
+                self._load()
 
+    def _load(self) -> None:
+        """Read the tokenizer and build the ONNX session; the caller holds ``_load_lock``."""
         import os
 
         import onnxruntime
@@ -122,6 +134,40 @@ class LocalEmbedder:
         result: list[float] = vector.tolist()
         return result
 
+    def encode_batch(self, texts: list[str]) -> list[list[float]]:
+        """Encode several texts in one inference call; the same vectors :meth:`encode` gives one by one.
+
+        The texts are padded to the longest of them (at most 512 tokens) and
+        the mean pooling counts only real tokens, through the attention mask,
+        so padding does not move a vector. Memory grows with ``len(texts)``
+        times the longest text: callers pass bounded batches
+        (``EMBED_ENCODE_BATCH`` in ``embedding_service``).
+        """
+        import numpy as np
+
+        if not texts:
+            return []
+        self._ensure_loaded()
+        assert self._tokenizer is not None and self._session is not None  # noqa: S101 - set by _ensure_loaded
+
+        encoded = self._tokenizer.encode_batch(texts)
+        width = max(len(e.ids) for e in encoded)
+        input_ids = np.zeros((len(encoded), width), dtype=np.int64)
+        attention_mask = np.zeros((len(encoded), width), dtype=np.int64)
+        for row, item in enumerate(encoded):
+            input_ids[row, : len(item.ids)] = item.ids
+            attention_mask[row, : len(item.attention_mask)] = item.attention_mask
+        outputs = self._session.run(
+            None,
+            {"input_ids": input_ids, "attention_mask": attention_mask, "token_type_ids": np.zeros_like(input_ids)},
+        )
+        mask = attention_mask[:, :, None].astype(outputs[0].dtype)
+        pooled = (outputs[0] * mask).sum(axis=1) / np.maximum(mask.sum(axis=1), 1)
+        norms = np.linalg.norm(pooled, axis=1, keepdims=True)
+        pooled = pooled / np.where(norms > 0, norms, 1)
+        result: list[list[float]] = pooled.tolist()
+        return result
+
 
 def get_local_embedder(model_name: str = "multilingual-e5-small") -> LocalEmbedder:
     """Get or create a cached LocalEmbedder instance.
@@ -132,6 +178,8 @@ def get_local_embedder(model_name: str = "multilingual-e5-small") -> LocalEmbedd
     Returns:
         A cached LocalEmbedder instance.
     """
-    if model_name not in _embedder_cache:
-        _embedder_cache[model_name] = LocalEmbedder(model_name=model_name)
-    return _embedder_cache[model_name]
+    embedder = _embedder_cache.get(model_name)
+    if embedder is not None:
+        return embedder
+    with _embedder_cache_lock:
+        return _embedder_cache.setdefault(model_name, LocalEmbedder(model_name=model_name))

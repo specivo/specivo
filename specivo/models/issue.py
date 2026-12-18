@@ -70,24 +70,45 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
         Index("ix_issues_assigned_to_id", "assigned_to_id"),
         Index("ix_issues_parent_id", "parent_id"),
         Index("ix_issues_fixed_version_id", "fixed_version_id"),
-        # FK indexes — PostgreSQL does NOT auto-index FK columns
+        # Cross-project lists filter by tracker or priority alone (every epic, every urgent issue).
         Index("ix_issues_tracker_id", "tracker_id"),
         Index("ix_issues_priority_id", "priority_id"),
+        # The "own" visibility reads author OR assignee OR on behalf of: a bitmap OR needs every
+        # branch indexed (assigned_to above). Also the dashboard's activity of one person.
         Index("ix_issues_author_id", "author_id"),
         # Partial: only issues an agent created for a person hold one.
         Index("ix_issues_on_behalf_of_id", "on_behalf_of_id", postgresql_where=text("on_behalf_of_id IS NOT NULL")),
-        Index("ix_issues_category_id", "category_id"),
+        # Deleting a project deletes its categories, each clearing its issues (SET NULL).
+        # Partial: most issues have no category.
+        Index("ix_issues_category_id", "category_id", postgresql_where=text("category_id IS NOT NULL")),
         Index("ix_issues_sprint_id", "sprint_id"),
         Index("ix_issues_updated_at", "updated_at"),
+        # Autocomplete matches subjects with ILIKE '%q%' (3 characters or more);
+        # pg_trgm's operator class serves it without a table scan (migration 0146).
+        Index("ix_issues_subject_trgm", "subject", postgresql_using="gin", postgresql_ops={"subject": "gin_trgm_ops"}),
         Index("ix_issues_project_created", "project_id", "created_at"),
+        # The timeline, the calendar and the agenda read a project's issues by
+        # date range; partial, as most issues have no date (migration 0151).
+        Index(
+            "ix_issues_project_start_date", "project_id", "start_date", postgresql_where=text("start_date IS NOT NULL")
+        ),
+        Index("ix_issues_project_due_date", "project_id", "due_date", postgresql_where=text("due_date IS NOT NULL")),
+        # The timeline's open dated issues by status (its default range, and open bars running until today).
+        Index(
+            "ix_issues_project_dated_status",
+            "project_id",
+            "status_id",
+            postgresql_where=text("start_date IS NOT NULL OR due_date IS NOT NULL"),
+        ),
         # GIN index on metadata JSONB for key/value queries
         Index("ix_issues_metadata_gin", "issue_metadata", postgresql_using="gin"),
-        Index("ix_issues_recurring_pattern_id", "recurring_pattern_id"),
         # The nested-set shifts run ``WHERE root_id = :r AND lft >= :x`` (and on
         # rgt) under the tree's lock on every subtask insert and move.
         Index("ix_issues_root_id_lft", "root_id", "lft"),
         # DB-level idempotency guard: at most one issue per (pattern, occurrence).
-        # Partial so non-recurring issues (NULL pattern) are unconstrained.
+        # Partial so non-recurring issues (NULL pattern) are unconstrained. It leads
+        # with recurring_pattern_id, so it also serves the pattern's lookups and
+        # its ON DELETE SET NULL (``col = x`` implies the predicate).
         Index(
             "uq_issue_occurrence",
             "recurring_pattern_id",

@@ -11,6 +11,12 @@ JWT_ALGORITHM = "HS256"
 API_KEY_ENTROPY_BYTES = 32
 REFRESH_TOKEN_ENTROPY_BYTES = 32
 CREDENTIAL_TOKEN_ENTROPY_BYTES = 48
+# Lifetime bounds of a brokered credential, in minutes. Brokered credentials are
+# short-lived by design (default one hour); a day covers a long agent run, and
+# longer access is issued again, so a leaked token never lives past a day.
+CREDENTIAL_TTL_DEFAULT_MINUTES = 60
+CREDENTIAL_TTL_MIN_MINUTES = 1
+CREDENTIAL_TTL_MAX_MINUTES = 24 * 60
 # Sanity bound on API keys per user, active and inactive alike. Key lists are
 # not paginated and a runaway script should fail rather than add rows forever;
 # authentication is an indexed hash lookup, so the count does not slow it down.
@@ -23,11 +29,43 @@ MAX_PAGE_LIMIT = 200
 # Search
 RRF_K = 60
 SEARCH_SNIPPET_MAX_CHARS = 200
+# Longest search query (characters) parsed and embedded; the rest is ignored.
+# Every term of the free text must match, so a longer query finds nothing a
+# shorter one would not, and parsing and embedding stay cheap whatever the
+# caller sends (the model reads at most 512 tokens anyway).
+MAX_QUERY_CHARS = 1000
 SEARCH_HYBRID_PREFETCH_LIMIT = 100
 # Deepest result offset search accepts. Each keyword-search part ranks every
 # row up to the end of the requested page, so an unbounded offset would let a
 # client make the database rank and sort arbitrarily many rows per request.
 MAX_SEARCH_OFFSET = 1000
+# Keyword search counts the matches of each result type up to this many and
+# reports more as "1000+": counting every match of a common word costs as much
+# as the search itself, and nobody pages that far.
+SEARCH_COUNT_CAP = 1000
+# The audit log (admin page and API) counts the rows of a listing up to this
+# many, as keyword search does, and reports more as "1000+": an exact count
+# over a large audit table costs seconds.
+AUDIT_LOG_COUNT_CAP = SEARCH_COUNT_CAP
+# The issue list (web, REST, MCP) counts matching issues up to this many and
+# reports more as "1000+", as search and the audit log do.
+ISSUE_LIST_COUNT_CAP = SEARCH_COUNT_CAP
+# Deepest offset the issue list API and MCP accept; further pages use the
+# keyset cursor (next_cursor), which costs the same on every page.
+ISSUE_LIST_MAX_OFFSET = 1000
+# Longest issue list cursor accepted. A cursor carries the last row's sort
+# values (the subject when sorting by subject): a 1024-character subject of
+# control characters (6 JSON bytes each) with every other sort value is about
+# 8.6 KB of base64, so this leaves room.
+ISSUE_LIST_CURSOR_MAX_LENGTH = 16384
+# specivo_list_issues (and the version and sprint listings) sum the hours of
+# every matching issue only up to this many issues; past it the hours line says
+# the listing is too large to sum instead of reading every issue.
+ISSUE_LIST_SUM_CAP = 5000
+# Days the audit log shows when the reader gives no start of the range.
+AUDIT_LOG_DEFAULT_DAYS = 7
+#: Longest a keyword-search statement may run before it is cancelled (a 503 for the caller).
+SEARCH_STATEMENT_TIMEOUT_MS = 15_000
 # Results the MCP search tool returns at most.
 MCP_SEARCH_MAX_LIMIT = 50
 SEARCH_FTS_HEADLINE_OPTIONS = "MaxWords=35, MinWords=15, StartSel=<mark>, StopSel=</mark>"
@@ -35,11 +73,30 @@ SEARCH_FTS_HEADLINE_OPTIONS = "MaxWords=35, MinWords=15, StartSel=<mark>, StopSe
 # is embedded once, from its latest text.
 SEARCH_EMBED_DEBOUNCE_SECONDS = 5
 # Semantic search reads candidates from the index in widening rounds (times
-# this factor) until enough of them are visible to the user. Past this many
-# candidates it ranks every embedding exactly instead, so a user who can see
-# only a sliver of the instance never loses a match that ranks behind hidden ones.
+# this factor) until enough of them are visible to the user, up to this many
+# candidates (specivo.services.search_semantic_scan). The index scan is limited
+# to the reader's projects; a reader whose projects hold at most
+# SEMANTIC_EXACT_MAX_CHUNKS embedded chunks gets an exact ranking of all of
+# them instead: cheap at that size, and it finds every match.
 SEMANTIC_CANDIDATE_GROWTH = 4
 SEMANTIC_MAX_INDEX_CANDIDATES = 10_000
+SEMANTIC_EXACT_MAX_CHUNKS = 50_000
+# The exact round that ends an index scan whose widest round found too few
+# visible results scores every chunk of the reader's projects. It runs only
+# while those hold at most this many embedded chunks; past it the search stops
+# at the widest index round and reports its total as a lower bound, so its cost
+# never grows with the size of the model's whole store.
+SEMANTIC_EXACT_PASS_MAX_CHUNKS = 4 * SEMANTIC_EXACT_MAX_CHUNKS
+# How far below the minimum similarity an index round's lowest candidate must be
+# for the round to count as having seen every match (an exact total). An
+# iterative scan in relaxed order returns its candidates only roughly sorted,
+# so one whose lowest is just under the cut-off may still have missed a few
+# above it; such a round's total stays a lower bound.
+SEMANTIC_EXHAUSTED_SCORE_MARGIN = 0.02
+# The most tuples a project-filtered index scan may visit (``hnsw.max_scan_tuples``),
+# raised in rounds from 40,000 when a scan stops there: the reader's projects are
+# a small share of the instance and the scan walks past other projects' vectors.
+SEMANTIC_MAX_SCAN_TUPLES = 640_000
 
 # Hierarchy
 MAX_HIERARCHY_DEPTH = 10  # Issue nesting (parent/child issues)
@@ -91,13 +148,16 @@ WEBHOOK_SWEEP_INTERVAL_SECONDS = 60
 WEBHOOK_SWEEP_BATCH = 200
 # How long a project's active-webhook list is cached in Redis.
 WEBHOOK_SUBSCRIPTION_CACHE_SECONDS = 60
-# Settled delivery log rows older than this are deleted by the scheduled cleanup,
-# at most WEBHOOK_PURGE_BATCH per transaction and WEBHOOK_PURGE_MAX_BATCHES
-# transactions per run, so a large backlog is worked off over several runs
-# instead of outliving the cleanup lock.
+# Settled delivery log rows older than this are deleted by the hourly cleanup,
+# WEBHOOK_PURGE_BATCH per transaction, batch after batch until none is left or
+# the run has spent WEBHOOK_PURGE_TIME_BUDGET_SECONDS (well inside the cleanup
+# lock's 120 s), and never more than WEBHOOK_PURGE_MAX_BATCHES batches. At a
+# few milliseconds a batch, one run keeps up with hundreds of thousands of
+# deliveries an hour; a larger backlog is worked off over the next runs.
 WEBHOOK_DELIVERY_RETENTION_DAYS = 30
 WEBHOOK_PURGE_BATCH = 1000
-WEBHOOK_PURGE_MAX_BATCHES = 50
+WEBHOOK_PURGE_TIME_BUDGET_SECONDS = 60
+WEBHOOK_PURGE_MAX_BATCHES = 2000
 
 # Incoming repository webhooks (see specivo.services.repository_hooks)
 # Commit messages are stored up to this many characters.
@@ -153,6 +213,9 @@ ENTITY_LINKS_MAX_LIMIT = 200
 # Edges a link graph read returns at most (more are cut, and the read says it was truncated),
 # so a densely linked project cannot send the browser thousands of edges to lay out.
 ENTITY_LINKS_MAX_EDGES = 1000
+# Edges a link graph read keeps between a node and one neighbour per edge family (seven comments of one
+# issue mentioning the node are seven edges); more mark the read truncated.
+ENTITY_LINKS_EDGES_PER_NEIGHBOUR = 20
 # Refs one ``resolve_refs`` call (REST, MCP specivo_resolve_refs) checks at most.
 RESOLVE_REFS_MAX = 100
 # Neighbours of the first hop expanded when depth=2.
@@ -240,6 +303,18 @@ SIMILAR_LINKS_CANDIDATE_MARGIN = 20
 SIMILAR_LINKS_INLINE_LIMIT = 5
 SIMILAR_LINKS_WEB_LIMIT_PER_TYPE = 10
 SIMILAR_LINKS_PREVIEW_CHARS = 220
+# Above this many vectors of one kind (issues, or pages) in a project, the neighbours of that kind
+# are found through the model's HNSW index (approximate, about n log n for the project) instead of
+# ranking every vector of the kind for every item (exact, n squared). At 20,000 the exact ranking of
+# one kind already compares 400 million pairs per sweep. The index scan of a neighbour search may
+# visit this many candidates (``hnsw.ef_search``), at least: more than the default of semantic
+# search, since an item's neighbours are what is stored, not one page of hits.
+SIMILAR_LINKS_INDEX_ABOVE = 20_000
+SIMILAR_LINKS_INDEX_EF_SEARCH = 200
+#: Items ranked per committed transaction in a project ranked through the index, so one run's work is bounded.
+SIMILAR_LINKS_INDEX_CHUNK = 2_000
+#: Statement timeout of one such chunk's transaction: well below the indexing tasks' 30-minute soft limit.
+SIMILAR_LINKS_INDEX_STATEMENT_SECONDS = 600
 # Concept extraction (``concept`` nodes, ``mentions`` edges) with the project's own AI provider:
 # the confidence a mention needs to be shown by default (below it, it is a suggestion; per project:
 # settings["concept_confidence_threshold"] within the bounds below), how many changed sources one run

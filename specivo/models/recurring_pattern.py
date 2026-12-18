@@ -59,15 +59,11 @@ class RecurringPattern(Base, TimestampMixin, LockVersionMixin):
             "last_written_by_id",
             postgresql_where=text("last_written_by_id IS NOT NULL"),
         ),
-        Index(
-            "ix_recurring_patterns_author_person_id",
-            "author_person_id",
-            postgresql_where=text("author_person_id IS NOT NULL"),
-        ),
-        Index(
-            "ix_recurring_patterns_last_writer_person_id",
-            "last_writer_person_id",
-            postgresql_where=text("last_writer_person_id IS NOT NULL"),
+        # Versions and sprints are deleted, and categories go with their project: each clears
+        # the templates naming it (SET NULL). Partial, as most templates name none (migration 0154).
+        *(
+            Index(f"ix_recurring_patterns_{column}", column, postgresql_where=text(f"{column} IS NOT NULL"))
+            for column in ("template_category_id", "template_fixed_version_id", "template_sprint_id")
         ),
         CheckConstraint(
             "freq IN ('daily','weekly','monthly','yearly')",
@@ -125,17 +121,14 @@ class RecurringPattern(Base, TimestampMixin, LockVersionMixin):
 
     # The person the author, and the last writer, worked for when they saved the pattern: an agent's
     # ``works_for_id`` at that save, NULL for a person or an autonomous agent. Generation acts for this
-    # person, and skips while the agent's current ``works_for_id`` differs (``on_behalf_of_reassigned``).
-    # SET NULL: a person can be deleted only once no agent works for them, so their series is skipped
-    # by then; after the delete it matches an agent that works for nobody (autonomous issues, no person).
-    author_person_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"),
-        nullable=True,
-    )
-    last_writer_person_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"),
-        nullable=True,
-    )
+    # person, and skips while the agent's current ``works_for_id`` differs (``on_behalf_of_reassigned``,
+    # ``last_writer_reassigned``). Plain ids, no foreign key: the snapshot must outlive the person. With
+    # ``ON DELETE SET NULL`` a deleted person's id turned into NULL, which matches an agent made to work
+    # for nobody, and a series stopped for that person would resume as autonomous. A deleted person's id
+    # matches no ``works_for_id`` (that column is a foreign key), so the series stays stopped until
+    # someone saves it again or takes it over. Nothing joins through these ids to show a person.
+    author_person_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_writer_person_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
 

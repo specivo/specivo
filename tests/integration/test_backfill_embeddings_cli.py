@@ -337,21 +337,59 @@ ADMIN_URL = "/api/v1/admin/embedding-models/{id}/backfill/"
 class TestAdminBackfillEndpoint:
     @pytest.fixture
     def delayed(self, monkeypatch) -> list[tuple]:
+        """Queued backfill tasks; a queued task counts as running, so its run lock is held."""
         calls: list[tuple] = []
-        monkeypatch.setattr(backfill_model_embeddings, "delay", lambda *args: calls.append(args))
+
+        def fake_apply_async(args=None, task_id=None, **_kwargs):
+            calls.append(tuple(args))
+
+        monkeypatch.setattr(backfill_model_embeddings, "apply_async", fake_apply_async)
+        monkeypatch.setattr("specivo.api.v1.admin.embedding_models._task_state", lambda _task_id: "STARTED")
         return calls
 
     async def test_fill_gaps_by_default(self, admin_client: AsyncClient, mock_model, delayed):
         resp = await admin_client.post(ADMIN_URL.format(id=mock_model.id))
         assert resp.status_code == 202, resp.text
-        assert resp.json() == {"status": "backfill_started", "model_id": mock_model.id, "reembed": False}
-        assert delayed == [(mock_model.id, False)]
+        body = resp.json()
+        assert (body["status"], body["model_id"], body["reembed"]) == ("backfill_started", mock_model.id, False)
+        assert body["task_id"]
+        assert delayed == [(mock_model.id, False, False)]
 
     async def test_reembed_option(self, admin_client: AsyncClient, mock_model, delayed):
         resp = await admin_client.post(ADMIN_URL.format(id=mock_model.id), params={"reembed": "true"})
         assert resp.status_code == 202, resp.text
         assert resp.json()["reembed"] is True
-        assert delayed == [(mock_model.id, True)]
+        assert delayed == [(mock_model.id, True, False)]
+
+    async def test_restart_option(self, admin_client: AsyncClient, mock_model, delayed):
+        resp = await admin_client.post(ADMIN_URL.format(id=mock_model.id), params={"restart": "true"})
+        assert resp.status_code == 202, resp.text
+        assert delayed == [(mock_model.id, False, True)]
+
+    async def test_a_second_backfill_while_one_runs_is_refused(self, admin_client: AsyncClient, mock_model, delayed):
+        first = await admin_client.post(ADMIN_URL.format(id=mock_model.id))
+        second = await admin_client.post(ADMIN_URL.format(id=mock_model.id), params={"reembed": "true"})
+        assert first.status_code == 202, first.text
+        assert second.status_code == 409, second.text
+        assert "embedding_backfill_running" in second.text
+        assert delayed == [(mock_model.id, False, False)]
+
+        status = await admin_client.get(ADMIN_URL.format(id=mock_model.id) + "status/")
+        assert status.status_code == 200, status.text
+        assert status.json()["running"] is True
+        assert status.json()["task_id"] == first.json()["task_id"]
+
+    async def test_status_shows_the_durable_progress(self, admin_client: AsyncClient, db_session, mock_model, delayed):
+        from specivo.services.embedding_service import EmbeddingService
+
+        await EmbeddingService().backfill_model(db_session, mock_model.id)
+        resp = await admin_client.get(ADMIN_URL.format(id=mock_model.id) + "status/")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["running"] is False and body["state"] == "IDLE"
+        job = body["job"]
+        assert (job["job"], job["scope"], job["state"]) == ("embedding_backfill", f"model:{mock_model.id}", "done")
+        assert job["percent"] == 100.0 and job["started_at"] and job["finished_at"]
 
     async def test_model_that_cannot_run_is_refused(self, admin_client: AsyncClient, db_session, delayed):
         model = EmbeddingModel(

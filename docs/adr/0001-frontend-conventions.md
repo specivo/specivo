@@ -20,7 +20,7 @@ custom series) and tree-shaken entry, `lib/echarts-gantt.js` (§1, §12).
 **Revised:** 2026-12-05 — rescheduling on the timeline (drag, bar stand-ins, the table's rows and a
 date form) lives in the same bundle and goes through the shared reschedule preview dialog (§12).
 **Status:** Accepted
-**Deciders:** Boris
+**Deciders:** Maintainers
 
 ## Context
 

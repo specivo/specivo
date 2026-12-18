@@ -30,11 +30,12 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
-from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import ColumnElement, Text, and_, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.client_ip import get_client_ip
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.services.audit_log_paging import AuditPage, capped_page, page_statement
 
 if TYPE_CHECKING:
     from specivo.models.project import Project
@@ -389,6 +390,14 @@ class AuditEvent(StrEnum):
     # the activity and anchor entry ids, the target, tool, usage date, level,
     # thread kind and revision. Never the summary's content.
     AI_USAGE_ACTIVITY_REPORTED_FOR_OTHER = "agent_activity_reported_for_other"
+    # The daily purge deleted agent work activity past ``AGENT_ACTIVITY_RETENTION_DAYS``: one row
+    # per run that deleted any, no user, and in ``details`` the ``cutoff`` (first day kept),
+    # ``retention_days``, ``deleted`` and whether the run ``stopped_early`` (the next run goes on).
+    AGENT_ACTIVITY_PURGED = "agent_activity_purged"
+    # The daily purge deleted credential audit rows past ``CREDENTIAL_AUDIT_RETENTION_MONTHS``: one row
+    # per run that deleted any, no user, and in ``details`` the ``cutoff`` (first day kept),
+    # ``retention_months``, ``deleted`` and whether the run ``stopped_early`` (the next run goes on).
+    CREDENTIAL_AUDIT_PURGED = "credential_audit_purged"
     # MCP tool calls on AI usage (every MCP call is audited): logging, and editing, excluding or including.
     AI_USAGE_LOGGED = "ai_usage_logged"
     AI_USAGE_CHANGED = "ai_usage_changed"
@@ -410,11 +419,27 @@ class AuditEvent(StrEnum):
     HERMES_RECEIVER_CREATED = "hermes_receiver_created"
     HERMES_RECEIVER_UPDATED = "hermes_receiver_updated"
     HERMES_RECEIVER_DELETED = "hermes_receiver_deleted"
-    # An administrator switched an external system of the credential broker off
-    # or on again (details: ``system_id``, ``name``, ``system_type``). While it is
-    # off, no credential is issued for it and the ones issued earlier do not validate.
+    # External system lifecycle (details: ``system_id``, ``name``, ``system_type``).
+    EXTERNAL_SYSTEM_REGISTERED = "external_system_registered"
+    EXTERNAL_SYSTEM_DELETED = "external_system_deleted"
     EXTERNAL_SYSTEM_DEACTIVATED = "external_system_deactivated"
     EXTERNAL_SYSTEM_REACTIVATED = "external_system_reactivated"
+    # A brokered credential issued to an agent, or revoked, by ``user_id`` (details: ``credential_id``,
+    # ``system_id``, ``system_name``, ``agent_user_id``; issued adds ``ttl_minutes`` and ``expires_at``;
+    # through a key, ``api_key_id``). Never the token or the scope's values.
+    CREDENTIAL_ISSUED = "credential_issued"
+    CREDENTIAL_REVOKED = "credential_revoked"
+    # An administrator asked to retire (delete) an embedding model, and how the retire task ended
+    # (``specivo.services.embedding_model_retire``). Details: ``model_id``, ``model_name``, ``task_id``,
+    # ``restarted`` (a failed or stale retire started again) and, through a key, ``api_key_id`` with
+    # ``agent_session`` and ``on_behalf_of`` / ``autonomous``; the outcome rows add ``requested_by`` (the
+    # administrator's id), ``dropped`` (the partitions) or ``error`` (the error's name and code only).
+    EMBEDDING_MODEL_RETIRE_REQUESTED = "embedding_model_retire_requested"
+    EMBEDDING_MODEL_RETIRED = "embedding_model_retired"
+    EMBEDDING_MODEL_RETIRE_FAILED = "embedding_model_retire_failed"
+    # An administrator started a background embedding backfill of a model: ``model_id``, ``model_name``,
+    # ``task_id``, ``reembed``, ``restart`` and the key's principal as above.
+    EMBEDDING_BACKFILL_STARTED = "embedding_backfill_started"
     # The nightly conversations orphan sweep (``specivo.tasks.conversations``).
     CONVERSATION_ORPHAN_FOUND = "conversation_orphan_found"
     CONVERSATION_ACCESS_REPAIRED = "conversation_access_repaired"
@@ -445,6 +470,12 @@ class AuditEvent(StrEnum):
     # author, ``resource_id`` the pattern; ``details``: ``previous_author_id``, ``previous_author_person_id``.
     # Also written when an agent author updates its series for another person than the recorded one.
     RECURRING_PATTERN_TAKEN_OVER = "recurring_pattern_taken_over"
+    # Someone other than a recurring pattern's author wrote it: an update, an occurrence override or skip,
+    # a split (the old series is cut; ``new_pattern_id`` names the new one) or a delete. ``user_id`` the
+    # writer, ``resource_id`` the pattern; ``details``: ``action`` (``update``, ``override``, ``skip``,
+    # ``split``, ``delete``), ``author_id``, ``author_person_id``, ``on_behalf_of`` (the writer's person,
+    # for an agent).
+    RECURRING_PATTERN_WRITTEN_BY_OTHER = "recurring_pattern_written_by_other"
     # An upgrade (migration 0136) dropped fields of a stored occurrence override that no longer pass
     # the override checks: no ``user_id``; ``resource_type`` ``recurrence_exception``, ``resource_id``
     # the exception; ``details``: ``pattern_id``, ``occurrence_at``, ``dropped`` (field names, and
@@ -617,6 +648,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CALENDAR_FEED_CREATED,
             AuditEvent.CALENDAR_FEED_ROTATED,
             AuditEvent.CALENDAR_FEED_REVOKED,
+            AuditEvent.CREDENTIAL_ISSUED,
+            AuditEvent.CREDENTIAL_REVOKED,
         ],
         AuditCategory.ACCESS,
     ),
@@ -725,6 +758,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.DEVELOPMENT_LINK_DETACHED,
             AuditEvent.DEVELOPMENT_LINK_MOVED,
             AuditEvent.RECURRING_PATTERN_TAKEN_OVER,
+            AuditEvent.RECURRING_PATTERN_WRITTEN_BY_OTHER,
             AuditEvent.RECURRING_OVERRIDE_CLEANED,
         ],
         AuditCategory.ISSUES_AND_WIKI,
@@ -768,11 +802,18 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.HERMES_RECEIVER_CREATED,
             AuditEvent.HERMES_RECEIVER_UPDATED,
             AuditEvent.HERMES_RECEIVER_DELETED,
+            AuditEvent.EXTERNAL_SYSTEM_REGISTERED,
+            AuditEvent.EXTERNAL_SYSTEM_DELETED,
             AuditEvent.EXTERNAL_SYSTEM_DEACTIVATED,
             AuditEvent.EXTERNAL_SYSTEM_REACTIVATED,
+            AuditEvent.CREDENTIAL_AUDIT_PURGED,
             AuditEvent.CONVERSATION_ORPHAN_FOUND,
             AuditEvent.CONVERSATION_ACCESS_REPAIRED,
             AuditEvent.CONVERSATION_PARTITIONS_CREATED,
+            AuditEvent.EMBEDDING_MODEL_RETIRE_REQUESTED,
+            AuditEvent.EMBEDDING_MODEL_RETIRED,
+            AuditEvent.EMBEDDING_MODEL_RETIRE_FAILED,
+            AuditEvent.EMBEDDING_BACKFILL_STARTED,
         ],
         AuditCategory.ADMINISTRATION,
     ),
@@ -824,6 +865,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.AI_USAGE_DELETED,
             AuditEvent.AI_USAGE_COSTS_RECOMPUTED,
             AuditEvent.AI_USAGE_ACTIVITY_REPORTED_FOR_OTHER,
+            AuditEvent.AGENT_ACTIVITY_PURGED,
             AuditEvent.AI_USAGE_LOGGED,
             AuditEvent.AI_USAGE_CHANGED,
             *_AI_REIMBURSEMENT_CLAIM_EVENTS,
@@ -1108,20 +1150,45 @@ def project_rows_clause(
     return or_(in_project, and_(SecurityAuditLog.project_id.is_(None), or_(*extra)))
 
 
-def _names_login_clause(login: str) -> ColumnElement[bool]:
-    """The rows whose details name *login* (case-insensitive): an admin action's target or a failed sign-in.
+def _details_text(key: str) -> ColumnElement[str]:
+    """``details ->> 'key'`` with the key written into the SQL, never a bound parameter.
 
-    ``login_hint`` is only written on ``login_failure`` rows; naming the event
-    type lets PostgreSQL use the event type index for that half.
+    The expression indexes name the key as a constant. With a parameter
+    (``details ->> $1``) a generic plan, which asyncpg's prepared statements
+    get after a few runs, cannot match them, and the lookup reads every row.
     """
-    wanted = login.strip().lower()
-    return or_(
-        func.lower(SecurityAuditLog.details["target_login"].astext) == wanted,
-        and_(
-            SecurityAuditLog.event_type == AuditEvent.LOGIN_FAILURE.value,
-            func.lower(SecurityAuditLog.details["login_hint"].astext) == wanted,
-        ),
+    if not key.isidentifier():
+        raise ValueError(f"not a details key: {key!r}")
+    return SecurityAuditLog.details.op("->>", return_type=Text)(literal_column(f"'{key}'"))
+
+
+def _target_login_clause(login: str) -> ColumnElement[bool]:
+    """The rows whose details name *login* (case-insensitive) as an admin action's target.
+
+    Same expression as ``ix_security_audit_target_login`` (a partial index on
+    the rows that carry a ``target_login``): keep the two the same, or the
+    lookup reads the whole table.
+    """
+    return func.lower(_details_text("target_login")) == login.strip().lower()
+
+
+def _login_hint_clause(login: str) -> ColumnElement[bool]:
+    """The failed sign-ins that named *login* (case-insensitive).
+
+    ``login_hint`` is only written on ``login_failure`` rows. Same expression
+    and predicate as ``ix_security_audit_login_hint``; the event type is
+    written into the SQL too, so a generic plan can prove the index's
+    ``WHERE event_type = 'login_failure'``.
+    """
+    return and_(
+        SecurityAuditLog.event_type == literal_column(f"'{AuditEvent.LOGIN_FAILURE.value}'"),
+        func.lower(_details_text("login_hint")) == login.strip().lower(),
     )
+
+
+def _names_login_clause(login: str) -> ColumnElement[bool]:
+    """The rows whose details name *login* (case-insensitive): an admin action's target or a failed sign-in."""
+    return or_(_target_login_clause(login), _login_hint_clause(login))
 
 
 class SecurityAuditService:
@@ -1141,9 +1208,12 @@ class SecurityAuditService:
         fields.setdefault("details", {})
         log = bounded_log(fields)
         if savepoint:
-            async with session.begin_nested():
+            async with session.begin_nested():  # flushes the work pending in the session first
                 session.add(log)
         else:
+            # The work this event records goes in first: the insert trigger resolves the issue keys the
+            # details name (``issue_ids``), so an issue created in the same session must exist by then.
+            await session.flush()
             session.add(log)
             await session.flush()
         return log
@@ -1206,7 +1276,8 @@ class SecurityAuditService:
 
     @classmethod
     async def flush_events(cls, session: AsyncSession, events: list[dict[str, Any]]) -> list[SecurityAuditLog]:
-        """Batch INSERT a list of event dicts into the database."""
+        """Batch INSERT a list of event dicts into the database, after the work pending in *session*."""
+        await session.flush()  # the issues the events name exist before the trigger resolves their keys
         logs = []
         for event_data in events:
             log = bounded_log(event_data)
@@ -2136,8 +2207,12 @@ class SecurityAuditService:
         names_login: str | None = None,
         user_ids: Sequence[int] | None = None,
         extra_conditions: Sequence[ColumnElement[bool]] = (),
-    ) -> tuple[list[SecurityAuditLog], int]:
-        """Query audit logs with optional filters, newest first. Returns (items, total_count).
+    ) -> AuditPage:
+        """Query audit logs with optional filters, newest first: one page and its capped count.
+
+        The count stops one past ``max(AUDIT_LOG_COUNT_CAP, offset + limit)``
+        (:func:`~specivo.services.audit_log_paging.capped_page`), so a page
+        past the cap still has a next one.
 
         *extra_conditions* are added as they are (a caller's visibility rule).
 
@@ -2187,18 +2262,9 @@ class SecurityAuditService:
         if before is not None:
             conditions.append(SecurityAuditLog.created_at < before)
 
-        stmt = (
-            select(SecurityAuditLog)
-            .where(*conditions)
-            .order_by(SecurityAuditLog.created_at.desc(), SecurityAuditLog.id.desc())
-            .offset(offset)
-            .limit(limit)
-        )
+        stmt = page_statement(conditions, offset=offset, limit=limit)
         items = list((await session.execute(stmt)).scalars().all())
-        total = (
-            await session.execute(select(func.count()).select_from(SecurityAuditLog).where(*conditions))
-        ).scalar_one()
-        return items, total
+        return await capped_page(session, items, conditions, offset=offset, limit=limit)
 
     @staticmethod
     async def user_id_for_login(session: AsyncSession, login: str) -> int | None:
@@ -2223,19 +2289,21 @@ class SecurityAuditService:
 
     @staticmethod
     async def login_is_named(session: AsyncSession, login: str) -> bool:
-        """Whether any audit row names *login* in its details (see ``list_events``' ``names_login``)."""
-        stmt = select(SecurityAuditLog.id).where(_names_login_clause(login)).limit(1)
-        return (await session.scalar(stmt)) is not None
+        """Whether any audit row names *login* in its details (see ``list_events``' ``names_login``).
+
+        One query per half, each on its own index: with the two ORed under
+        ``LIMIT 1`` PostgreSQL bets on finding a row early and reads the whole
+        table when none names the login.
+        """
+        for clause in (_target_login_clause(login), _login_hint_clause(login)):
+            if await session.scalar(select(SecurityAuditLog.id).where(clause).limit(1)) is not None:
+                return True
+        return False
 
     @staticmethod
     async def former_user_ids(session: AsyncSession, login: str) -> list[int]:
         """The ids of the accounts admin actions recorded under *login* (``target_user_id``), e.g. before a rename."""
-        wanted = login.strip().lower()
-        stmt = (
-            select(SecurityAuditLog.details["target_user_id"].astext)
-            .where(func.lower(SecurityAuditLog.details["target_login"].astext) == wanted)
-            .distinct()
-        )
+        stmt = select(SecurityAuditLog.details["target_user_id"].astext).where(_target_login_clause(login)).distinct()
         ids = {int(v) for v in (await session.execute(stmt)).scalars().all() if v is not None and v.isdigit()}
         return sorted(ids)
 

@@ -67,6 +67,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from specivo.core.exceptions import AppError
+from specivo.core.statement_timeout import is_statement_timeout
 from specivo.models.knowledge_health import RULE_MAX, SUBJECT_COLUMNS
 from specivo.schemas.knowledge_health import KnowledgeHealthConfig
 
@@ -89,8 +90,6 @@ RULE_MODULES: tuple[str, ...] = (
     "specivo.services.knowledge_health_rules",
     "specivo.services.knowledge_health_meetings",
 )
-
-_QUERY_CANCELED = "57014"
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +160,7 @@ class RuleContext:
             rows: Sequence[Row[Any]] = (await self.session.execute(stmt)).all()
             return rows
         except DBAPIError as exc:
-            if getattr(exc.orig, "sqlstate", None) != _QUERY_CANCELED:
+            if not is_statement_timeout(exc):
                 raise
             raise RuleTimeoutError from None
         finally:

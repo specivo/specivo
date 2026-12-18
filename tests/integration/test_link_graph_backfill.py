@@ -185,7 +185,7 @@ class TestBackfill:
     async def test_a_backfill_finding_the_project_rebuilt_does_nothing(self, monkeypatch):
         calls: list[int | None] = []
 
-        async def work(factory, project_id, *, triggered_by=None, progress=None):
+        async def work(factory, project_id, *, triggered_by=None, progress=None, **_options):
             calls.append(project_id)
             return {"status": "success"}
 

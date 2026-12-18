@@ -105,7 +105,7 @@ connected machine and copy it into `SPECIVO_DATA_DIR` on the offline host (defau
 3. Index the content you already have:
 
     ```bash
-    docker compose exec api python -m specivo.cli.backfill_embeddings
+    docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings
     ```
 
 Specivo looks for the files whenever it needs them, so no restart is needed. It loads them locally and

@@ -12,8 +12,10 @@ move, git commit refs) changes content through ORM objects:
 
 * ``after_flush`` looks at the issues, journals, wiki pages, wiki contents,
   attachments and decisions the flush wrote (``_TRACKED``), re-reads each affected source from the database
-  and writes, replaces or deletes its chunks on the same connection. Unchanged
-  chunk text is left alone, so its embeddings survive.
+  and writes, replaces or deletes its chunks on the same connection. Only the
+  chunks whose text changed are rewritten (matched by content hash; a chunk
+  that only moved gets its new index), so unchanged chunks keep their
+  embeddings.
 * ``after_commit`` of the outermost transaction (not a released savepoint)
   queues one embedding task for the sources whose chunks were
   (re)written, once per source per transaction. A rollback queues nothing.
@@ -32,17 +34,37 @@ from dataclasses import dataclass, field
 from operator import attrgetter
 from typing import Any, cast
 
-from sqlalchemy import Table, and_, delete, event, insert, inspect, literal, or_, select, update
+from sqlalchemy import (
+    BigInteger,
+    Integer,
+    LargeBinary,
+    Select,
+    Table,
+    and_,
+    case,
+    column,
+    delete,
+    event,
+    insert,
+    inspect,
+    literal,
+    or_,
+    select,
+    tuple_,
+    update,
+    values,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from specivo.core.config import get_settings
 from specivo.core.constants import SEARCH_EMBED_DEBOUNCE_SECONDS
-from specivo.models.attachment import Attachment
+from specivo.core.error_text import describe_error
+from specivo.core.sql_ids import id_in
+from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -51,6 +73,7 @@ from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.schemas.search import SearchSourceType
 from specivo.search import vectors
+from specivo.services.chunk_diff import ChunkPlan, StoredChunk, chunk_hash, plan_chunks
 from specivo.services.chunking_service import ChunkingService
 
 logger = logging.getLogger(__name__)
@@ -216,55 +239,134 @@ def load_source_chunks(conn: Connection, source_type: str, entity_id: int) -> tu
 # ---------------------------------------------------------------------------
 
 
-def write_source_chunks(conn: Connection, source_type: str, entity_id: int, project_id: int, chunks: list[str]) -> bool:
-    """Make the source's chunks equal *chunks*; return True when chunk rows were (re)written.
+def _stored_chunks(conn: Connection, source_id: int) -> list[StoredChunk]:
+    """Lock the source's chunks and return them with their hashes.
 
-    Chunks whose text is unchanged are kept with their embeddings. A changed
-    project is applied in place, and the chunks' full-text vectors are rebuilt
-    for its search language.
+    All of them ``FOR UPDATE`` in one statement, in id order, before the plan
+    deletes or moves any: an embedding writer holds the chunks it embeds
+    ``FOR SHARE`` in the same order (``embedding_service._still_there``), so
+    the two wait on each other in one direction only. Locking them in the
+    plan's order (deleted ids, then moved ones by new index) could close a
+    cycle with an embedding in flight.
+
+    A chunk written before hashes were stored is hashed from its text.
+    """
+    rows = conn.execute(
+        select(
+            _chunks.c.id,
+            _chunks.c.chunk_index,
+            _chunks.c.content_hash,
+            case((_chunks.c.content_hash.is_(None), _chunks.c.content)).label("content"),
+        )
+        .where(_chunks.c.source_id == source_id)
+        .order_by(_chunks.c.id)
+        .with_for_update()
+    ).all()
+    return [
+        StoredChunk(row.id, row.chunk_index, row.content_hash, True)
+        if row.content_hash is not None
+        else StoredChunk(row.id, row.chunk_index, chunk_hash(row.content or ""), False)
+        for row in rows
+    ]
+
+
+def _lock_source(conn: Connection, source_type: str, entity_id: int, project_id: int) -> tuple[int, int | None]:
+    """Create the source row, or lock the existing one; ``(source id, its project before)``.
+
+    The project is None for a new source. A source another transaction
+    deletes between the insert and the lock is inserted again (once). The lock (``FOR NO KEY UPDATE``,
+    which inserts of chunks referencing the source do not wait on) makes two
+    transactions writing the same source take turns: the second reads the
+    chunks the first committed and diffs against them.
+    """
+    for _attempt in range(2):
+        source_id = conn.execute(
+            pg_insert(_sources)
+            .values(source_type=source_type, entity_id=entity_id, project_id=project_id)
+            .on_conflict_do_nothing(index_elements=["source_type", "entity_id"])
+            .returning(_sources.c.id)
+        ).scalar_one_or_none()
+        if source_id is not None:
+            return source_id, None
+        row = conn.execute(
+            select(_sources.c.id, _sources.c.project_id)
+            .where(_sources.c.source_type == source_type, _sources.c.entity_id == entity_id)
+            .with_for_update(key_share=True)
+        ).first()
+        if row is not None:
+            return row.id, row.project_id
+        # Deleted by another transaction between the insert and the lock: insert again.
+    raise RuntimeError(f"search source {source_type} {entity_id} keeps disappearing")
+
+
+def _apply_plan(
+    conn: Connection, source_type: str, entity_id: int, source_id: int, project_id: int, plan: ChunkPlan
+) -> None:
+    """Write *plan* on chunks :func:`_stored_chunks` locked: delete, update in one statement, then insert.
+
+    The update gives moved chunks their new index and stores the hashes that
+    were missing. ``uq_search_chunk`` is checked at the end of each statement
+    (deferrable, initially immediate), so moves that swap or shift indexes
+    pass. A moved chunk is cheaper than a rewritten one but not free: it is a
+    new row version with new entries in every index of ``search_chunks``
+    (the full-text GIN index included), and the statement trigger that keeps
+    the embeddings' project runs (and finds nothing to change).
+    """
+    if plan.deleted:
+        # Cascades to the deleted chunks' embeddings.
+        conn.execute(delete(_chunks).where(id_in(_chunks.c.id, plan.deleted)))
+    if plan.updated:
+        rows = values(
+            column("id", BigInteger), column("chunk_index", Integer), column("content_hash", LargeBinary), name="moves"
+        ).data(plan.updated)
+        conn.execute(
+            update(_chunks)
+            .where(_chunks.c.id == rows.c.id, _chunks.c.source_id == source_id)
+            .values(chunk_index=rows.c.chunk_index, content_hash=rows.c.content_hash)
+        )
+    if plan.inserted:
+        conn.execute(
+            insert(_chunks),
+            [
+                {
+                    "source_id": source_id,
+                    "chunk_index": idx,
+                    "content": text,
+                    "content_hash": digest,
+                    # The chunk FTS trigger sets these from the source as well.
+                    "project_id": project_id,
+                    "source_type": source_type,
+                    "metadata_json": {"source_type": source_type, "entity_id": entity_id, "project_id": project_id},
+                }
+                for idx, text, digest in plan.inserted
+            ],
+        )
+
+
+def write_source_chunks(conn: Connection, source_type: str, entity_id: int, project_id: int, chunks: list[str]) -> bool:
+    """Make the source's chunks equal *chunks*; True when chunk texts were added or removed.
+
+    Only what changed is written (:func:`plan_chunks`): an unchanged chunk is
+    not touched (except once, to store a hash it lacks), so its row, full-text
+    vector and embeddings of every model stay, and no dead tuple is left in the
+    vector index. A moved chunk only gets its new index (see
+    :func:`_apply_plan` for what that costs). A changed chunk is a new row,
+    embedded again. A changed project is applied in place, and the
+    chunks' full-text vectors are rebuilt for its search language.
     """
     if not chunks:
         remove_source(conn, source_type, entity_id)
         return False
 
-    source_id = conn.execute(
-        pg_insert(_sources)
-        .values(source_type=source_type, entity_id=entity_id, project_id=project_id)
-        .on_conflict_do_nothing(index_elements=["source_type", "entity_id"])
-        .returning(_sources.c.id)
-    ).scalar_one_or_none()
-
-    if source_id is None:
-        source_id, old_project_id = conn.execute(
-            select(_sources.c.id, _sources.c.project_id).where(
-                _sources.c.source_type == source_type, _sources.c.entity_id == entity_id
-            )
-        ).one()
-        existing = list(
-            conn.execute(
-                select(_chunks.c.content).where(_chunks.c.source_id == source_id).order_by(_chunks.c.chunk_index)
-            ).scalars()
-        )
+    source_id, old_project_id = _lock_source(conn, source_type, entity_id, project_id)
+    stored: list[StoredChunk] = []
+    if old_project_id is not None:
         if old_project_id != project_id:
             _rescope_sources(conn, [source_id], project_id)
-        if existing == chunks:
-            return False
-        # Cascades to the stale chunks' embeddings.
-        conn.execute(delete(_chunks).where(_chunks.c.source_id == source_id))
-
-    conn.execute(
-        insert(_chunks),
-        [
-            {
-                "source_id": source_id,
-                "chunk_index": idx,
-                "content": text,
-                "metadata_json": {"source_type": source_type, "entity_id": entity_id, "project_id": project_id},
-            }
-            for idx, text in enumerate(chunks)
-        ],
-    )
-    return True
+        stored = _stored_chunks(conn, source_id)
+    plan = plan_chunks(stored, chunks)
+    _apply_plan(conn, source_type, entity_id, source_id, project_id, plan)
+    return plan.content_changed
 
 
 def remove_source(conn: Connection, source_type: str, entity_id: int) -> None:
@@ -276,16 +378,82 @@ def _rescope_sources(conn: Connection, source_ids: list[int], project_id: int) -
     """Move sources to *project_id* with their document vectors, re-running the chunk FTS trigger for its language."""
     if not source_ids:
         return
-    conn.execute(update(_sources).where(_sources.c.id.in_(source_ids)).values(project_id=project_id))
+    # The sources first, then their chunks, as a chunk writer does (_lock_source, then the chunks).
+    # The chunks FOR NO KEY UPDATE in id order: an embedding writer holds its chunks FOR SHARE,
+    # taken in the same order (embedding_service._still_there), so neither waits on the other in a cycle.
+    _lock_sources(conn, select(_sources.c.id).where(id_in(_sources.c.id, source_ids)))
+    conn.execute(
+        select(_chunks.c.id)
+        .where(id_in(_chunks.c.source_id, source_ids))
+        .order_by(_chunks.c.id)
+        .with_for_update(key_share=True)
+    )
+    conn.execute(update(_sources).where(id_in(_sources.c.id, source_ids)).values(project_id=project_id))
     vectors.rescope_entity_vectors(conn, source_ids, project_id)
     conn.execute(
         update(_chunks)
-        .where(_chunks.c.source_id.in_(source_ids))
+        .where(id_in(_chunks.c.source_id, source_ids))
         .values(
             # Assigning content fires the trigger (BEFORE UPDATE OF content).
             content=_chunks.c.content,
             metadata_json=_chunks.c.metadata_json.op("||")(literal({"project_id": project_id}, type_=JSONB)),
         )
+    )
+
+
+def lock_moving_chunks(conn: Connection, issue_ids: list[int], keys: Iterable[SourceKey] = ()) -> None:
+    """Lock the sources of *keys* and of moving issues (with their comments and attachments), then those chunks.
+
+    Sources in one statement in id order, then the moving chunks in id order.
+    A flush writes several sources in separate statements; taking all their
+    locks first, in the order every writer takes them (sources by id, then
+    chunks by id, as an embedding writer does: ``embedding_service._still_there``),
+    keeps two writers from waiting on each other in a cycle.
+    """
+    conditions = []
+    key_list = sorted(set(keys))
+    if key_list:
+        conditions.append(tuple_(_sources.c.source_type, _sources.c.entity_id).in_(key_list))
+    moving = _moving_sources(issue_ids) if issue_ids else None
+    if moving is not None:
+        conditions.append(_sources.c.id.in_(moving))
+    if not conditions:
+        return
+    _lock_sources(conn, select(_sources.c.id).where(or_(*conditions)))
+    if moving is not None:
+        conn.execute(
+            select(_chunks.c.id)
+            .where(_chunks.c.source_id.in_(moving))
+            .order_by(_chunks.c.id)
+            .with_for_update(key_share=True)
+        )
+
+
+def _moving_sources(issue_ids: list[int]) -> Select[Any]:
+    """The ids of the sources of *issue_ids* and of their comments and attachments."""
+    journal_ids = select(Journal.id).where(id_in(Journal.issue_id, issue_ids))
+    attachment_ids = select(Attachment.id).where(
+        or_(
+            and_(Attachment.container_type == "Issue", id_in(Attachment.container_id, issue_ids)),
+            and_(Attachment.container_type == "Journal", Attachment.container_id.in_(journal_ids)),
+        )
+    )
+    return select(_sources.c.id).where(
+        or_(
+            and_(_sources.c.source_type == _ISSUE, id_in(_sources.c.entity_id, issue_ids)),
+            and_(_sources.c.source_type == _JOURNAL, _sources.c.entity_id.in_(journal_ids)),
+            and_(_sources.c.source_type == _ATTACHMENT, _sources.c.entity_id.in_(attachment_ids)),
+        )
+    )
+
+
+def _lock_sources(conn: Connection, source_ids: Select[Any]) -> None:
+    """Lock the search sources selected by *source_ids* FOR NO KEY UPDATE, in id order (see :func:`_lock_source`)."""
+    conn.execute(
+        select(_sources.c.id)
+        .where(_sources.c.id.in_(source_ids))
+        .order_by(_sources.c.id)
+        .with_for_update(key_share=True)
     )
 
 
@@ -391,10 +559,16 @@ def _sync_in_session(
     page_ids = sorted(set(trashed_pages))
     if page_ids:
         attachment_ids = conn.execute(
-            select(Attachment.id).where(Attachment.container_type == "WikiPage", Attachment.container_id.in_(page_ids))
+            select(Attachment.id).where(
+                Attachment.container_type == "WikiPage", id_in(Attachment.container_id, page_ids)
+            )
         ).scalars()
         keys.update((_ATTACHMENT, attachment_id) for attachment_id in attachment_ids)
 
+    rescopes = list(rescopes)
+    # The existing sources this flush writes, all at once in id order, before any of them.
+    moving = sorted({issue_id for issue_id, _project_id in rescopes})
+    _guarded(conn, "search sources", len(keys), lambda: lock_moving_chunks(conn, moving, keys))
     for issue_id, project_id in deleted_issues:
         _guarded(conn, _ISSUE, issue_id, lambda i=issue_id, p=project_id: remove_issue_children(conn, i, p))
     for issue_id, project_id in rescopes:
@@ -414,22 +588,6 @@ def _guarded(conn: Connection, source_type: str, entity_id: int, work: Any) -> A
         logger.warning("Search indexing failed for %s %d: %s", source_type, entity_id, describe_error(exc))
         logger.debug("Search indexing failure for %s %d", source_type, entity_id, exc_info=True)
         return None
-
-
-def describe_error(exc: BaseException) -> str:
-    """Name an error without its message, which can quote the content being written.
-
-    A database error's message includes the statement's parameters, so only its
-    class and SQLSTATE are given. Log the full exception at DEBUG if needed.
-    """
-    name = type(exc).__name__
-    if isinstance(exc, DBAPIError):
-        orig = exc.orig
-        code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-        inner = type(orig).__name__ if orig is not None else None
-        detail = ", ".join(part for part in (inner, f"SQLSTATE {code}" if code else None) if part)
-        return f"{name} ({detail})" if detail else name
-    return name
 
 
 def _changed(obj: object, attrs: tuple[str, ...]) -> bool:
@@ -496,6 +654,8 @@ _TRACKED: dict[type, _Tracked] = {
 
 
 def _tracked(obj: object) -> _Tracked | None:
+    if isinstance(obj, Attachment) and obj.container_type == MEETING_CONTAINER:
+        return None
     for cls in type(obj).__mro__:
         tracked = _TRACKED.get(cls)
         if tracked is not None:

@@ -20,12 +20,12 @@ from specivo.schemas.links import (
     TypedLinkIn,
     TypedLinkOut,
 )
+from specivo.services.entity_link_kinds import KIND_SIMILAR
 from specivo.services.entity_link_model import NodeKey
 from specivo.services.entity_link_nodes import HubReader
 from specivo.services.entity_link_service import (
     ALL_KINDS,
     ITEM_KINDS,
-    KIND_SIMILAR,
     EntityLinkService,
     resolve_root,
 )

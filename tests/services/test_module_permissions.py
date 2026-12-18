@@ -48,7 +48,7 @@ pytestmark = pytest.mark.service
 
 
 async def _project(db: AsyncSession, key: str, *, public: bool = False, modules: tuple[str, ...] = ()) -> Project:
-    project = ProjectFactory.build(key=key, name=f"{key} project", is_public=public)
+    project = ProjectFactory.build(key=key, name=f"{key} project", is_public=public, modules=())
     db.add(project)
     await db.flush()
     for module in modules:

@@ -16,27 +16,19 @@ from typing import Any
 
 from sqlalchemy import (
     ColumnElement,
-    Integer,
-    Numeric,
-    Text,
     and_,
-    cast,
     false,
     func,
-    literal,
-    literal_column,
     or_,
     select,
-    union,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.agent_work_activity import AgentWorkActivity
 from specivo.models.agent_work_session import THREAD_SUBAGENT, AgentWorkSession, AgentWorkSessionIssue
 from specivo.models.ai_usage_entry import AiUsageEntry
-from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.models.user import User
 from specivo.services.agent_step_attribution import (
     STEP_READ_LIMIT,
     STEP_SLACK,
@@ -47,65 +39,9 @@ from specivo.services.agent_step_attribution import (
     threads_of,
 )
 
-# The shapes an audit row names an issue in are those of ``names_issue_clause``: a step counts on a link
-# exactly when the reader's hidden-step rule sees the issue it names.
-from specivo.services.agent_work_session_reads import _DETAIL_ISSUE_IDS, _DETAIL_STRINGS, _ISSUE_KEY_RE
-
-
-def named_issues_column() -> Any:
-    """A column of ``security_audit_logs``: the existing issues the row names, as ``[[id, project_id], ...]``.
-
-    The shapes of ``agent_work_session_reads.names_issue_clause``: issue-key
-    strings anywhere in the details (directly or through
-    ``issue_ref_aliases``), ids under the issue id keys, and the row's own
-    issue resource. ``NULL`` when it names none.
-    """
-    strings = (
-        func.jsonb_path_query(SecurityAuditLog.details, cast(literal(_DETAIL_STRINGS), JSONPATH))
-        .table_valued("value")
-        .render_derived()
-        .alias("named_strings")
-    )
-    parts = func.regexp_match(
-        func.upper(strings.c.value.op("#>>")(literal_column("'{}'::text[]"))), _ISSUE_KEY_RE, type_=ARRAY(Text)
-    )
-    keys = (
-        select(parts[1].label("project_key"), cast(parts[2], Integer).label("number"))
-        .select_from(strings)
-        .subquery("named_keys")
-    )
-    by_key = select(Issue.id).join(
-        keys, and_(Issue.project_key == keys.c.project_key, Issue.sequence_number == keys.c.number)
-    )
-    by_alias = select(IssueRefAlias.issue_id).join(
-        keys,
-        and_(IssueRefAlias.old_project_key == keys.c.project_key, IssueRefAlias.old_sequence_number == keys.c.number),
-    )
-    numbers = (
-        func.jsonb_path_query(SecurityAuditLog.details, cast(literal(_DETAIL_ISSUE_IDS), JSONPATH))
-        .table_valued("value")
-        .render_derived()
-        .alias("named_numbers")
-    )
-    number = cast(numbers.c.value.op("#>>")(literal_column("'{}'::text[]")), Numeric)
-    # Only whole numbers in the id range name an issue (a cast of anything else would fail the query).
-    by_id = (
-        select(cast(number, Integer))
-        .select_from(numbers)
-        .where(number == func.trunc(number), number >= 1, number <= 2147483647)
-    )
-    by_resource = (
-        select(SecurityAuditLog.resource_id)
-        .where(SecurityAuditLog.resource_type == "issue", SecurityAuditLog.resource_id.is_not(None))
-        .correlate(SecurityAuditLog)
-    )
-    ids: Any = union(by_key, by_alias, by_id, by_resource)
-    return (
-        select(func.jsonb_agg(func.jsonb_build_array(Issue.id, Issue.project_id)))
-        .where(Issue.id.in_(ids))
-        .correlate(SecurityAuditLog)
-        .scalar_subquery()
-    )
+# The issues an audit row names: ``security_audit_logs.issue_ids`` (``audit_issue_refs``), the rule the
+# reader's hidden-step rule reads too, so a step counts on a link exactly when that rule sees its issue.
+from specivo.services.audit_issue_refs import named_issues_column
 
 
 @dataclass(frozen=True)
@@ -461,7 +397,6 @@ __all__ = [
     "StepSource",
     "StepWindows",
     "StepsPage",
-    "named_issues_column",
     "read_step_rows",
     "read_threads",
     "session_step_source",
@@ -470,3 +405,22 @@ __all__ = [
     "step_windows",
     "steps_page",
 ]
+
+
+async def project_step_conditions(session: AsyncSession, project_id: int, viewer: User) -> list[ColumnElement[bool]]:
+    """The conditions on ``security_audit_logs`` of a session's steps shown in *project_id* to *viewer*.
+
+    The project's rows and the project-less rows of ``PROJECT_FREE_TOOLS``
+    (the others can name other projects' issues), without the rows that name
+    an issue *viewer* cannot see (:func:`hidden_steps_clause`).
+    """
+    # Imported here: both modules import this one (through agent_work_session_service / its reads).
+    from specivo.services.agent_session_service import PROJECT_FREE_TOOLS
+    from specivo.services.agent_work_session_reads import hidden_steps_clause
+    from specivo.services.security_audit_service import project_rows_clause
+
+    conditions = [project_rows_clause(project_id, PROJECT_FREE_TOOLS, None)]
+    hidden = await hidden_steps_clause(session, viewer)
+    if hidden is not None:
+        conditions.append(hidden)
+    return conditions

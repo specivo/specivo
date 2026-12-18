@@ -11,11 +11,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import NotFoundError
+from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.core.lookup_cache import get_lookups as _get_cached_lookups
 from specivo.models.version import Version
-from specivo.services import decision_detail
+from specivo.services import decision_detail, issue_read_rule
 from specivo.services.activity_lookups import activity_lookup_maps, metadata_value_names
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.computed_metadata_service import merge_computed
@@ -42,6 +42,7 @@ from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import TimeEntryService
 from specivo.services.version_service import picker_order
 from specivo.services.wiki_link_keys import resolve_wiki_link_keys
+from specivo.services.workflow_service import WORKFLOW_CODES
 from specivo.web.boards import (
     IssueListQuery,
     board_context,
@@ -180,7 +181,7 @@ async def _filter_chips(db: AsyncSession, project: Project, user: User, params: 
     from specivo.models.tag import Tag
     from specivo.models.user import User as UserModel
     from specivo.services.anonymous_user_service import real_users_clause
-    from specivo.services.permission_service import visible_users_clause
+    from specivo.services.user_listing import visible_users_clause
     from specivo.services.version_service import VersionService
 
     chips: dict[str, dict] = {}
@@ -277,6 +278,7 @@ async def issues_list(  # noqa: PLR0913
         return refuse_anonymous_web(request)
     except NotFoundError:
         raise HTTPException(status_code=404, detail="Project not found")  # noqa: B904
+    await issue_read_rule.require_module(db, project.id)
 
     anon_can_view_wiki = False
     if anonymous:
@@ -308,8 +310,9 @@ async def issues_list(  # noqa: PLR0913
 
     issues: list[Issue] = []
     total = 0
+    total_label = None
     if view != "board":
-        issues, total = await _issue_svc.list_issues(
+        page = await _issue_svc.list_issues(
             db,
             project_id=project.id,
             filters=filters,
@@ -318,6 +321,8 @@ async def issues_list(  # noqa: PLR0913
             limit=paging.limit,
             user=user,
         )
+        # Past the count cap the total is one row past it: the pager offers the next page and the label says "N+".
+        issues, total, total_label = page.items, page.total, page.lower_bound_label
 
     lookups = await _get_lookups(db)
 
@@ -392,6 +397,7 @@ async def issues_list(  # noqa: PLR0913
             "project": project,
             "issues": issues,
             "total": total,
+            "total_label": total_label,
             "saved_filters": saved_filters,
             "filter_chips": chips,
             "has_tags": has_tags,
@@ -421,6 +427,7 @@ async def issue_create_form(
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """Render the issue creation form."""
+    await issue_read_rule.require_module(db, project.id)
     # The form saves through the API, which needs add_issues: without it the
     # visitor would fill in a form that cannot be saved.
     if not await check_permission(user, project.id, Permission.ADD_ISSUES, db):
@@ -1097,5 +1104,10 @@ async def move_issue_form(
         moved = await _issue_svc.move(db, issue, target, user, notes=notes or None)
     except ValidationError as exc:
         raise HTTPException(status_code=400, detail=exc.message) from exc
+    except AppError as exc:
+        # A field rule of the issue's status protects a field the move would clear.
+        if exc.code not in WORKFLOW_CODES:
+            raise
+        raise HTTPException(status_code=422, detail=exc.message) from exc
 
     return redirect_to(f"/issue/{moved.display_key}/", status_code=302)

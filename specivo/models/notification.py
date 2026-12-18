@@ -21,7 +21,10 @@ merge target and the unread count index.
   cascade, ``notification_writer.batched``); ``changes`` entries are
   ``{"field", "old", "new"}`` with raw ids, as ``journal_details`` stores them
   (see :func:`change_entry`: free text fields keep no values);
-* ``actor_ids``: at most :data:`MAX_ACTORS` distinct actors, newest first.
+* ``actor_ids``: at most :data:`MAX_ACTORS` distinct actors, newest first;
+* ``subject``: for a ``system`` row about something other than an issue or a
+  meeting, ``{"type", "id"}`` (a recurring pattern whose authorship moved
+  away from the reader); the row merges only with rows about the same one.
 """
 
 from __future__ import annotations
@@ -61,7 +64,8 @@ class NotificationKind(StrEnum):
     ISSUE_CHANGE = "issue_change"
     # A meeting the user takes part in was created, changed, or they were added to it.
     MEETING = "meeting"
-    # Reserved: not produced yet; the only kind without a project.
+    # Without an issue or a meeting: about nothing, or about a ``data["subject"]`` (a recurring
+    # pattern taken over from the reader). The only kind that may have no project.
     SYSTEM = "system"
 
 
@@ -124,13 +128,23 @@ GROUP_KEY_LENGTH = 80
 TEXT_FIELDS: frozenset[str] = frozenset({"subject", "description"})
 
 
-def group_key(kind: str, issue_id: int | None, meeting_id: int | None = None) -> str:
+#: What a ``system`` row may be about (``data["subject"]["type"]``), besides nothing.
+SYSTEM_SUBJECT_TYPES: frozenset[str] = frozenset({"recurring_pattern"})
+
+
+def group_key(
+    kind: str, issue_id: int | None, meeting_id: int | None = None, *, subject: tuple[str, int] | None = None
+) -> str:
     """``<kind>:issue:<issue_id>`` (``<kind>:meeting:<meeting_id>``), the key unread rows merge on.
 
-    ``system`` rows have neither.
+    ``system`` rows have neither: ``system:none``, or ``system:<type>:<id>``
+    for one about a *subject* (a recurring pattern), so rows about two
+    subjects never merge.
     """
     if kind not in KINDS:
         raise ValueError(f"unknown notification kind {kind!r}")
+    if subject is not None:
+        return _subject_group_key(kind, issue_id, meeting_id, subject)
     if meeting_id is not None:
         if kind != NotificationKind.MEETING or issue_id is not None:
             raise ValueError("only meeting notifications name a meeting, and never an issue")
@@ -142,6 +156,15 @@ def group_key(kind: str, issue_id: int | None, meeting_id: int | None = None) ->
             raise ValueError("only system notifications go without an issue")
         return f"{kind}:none"
     return f"{kind}:issue:{int(issue_id)}"
+
+
+def _subject_group_key(kind: str, issue_id: int | None, meeting_id: int | None, subject: tuple[str, int]) -> str:
+    """``system:<type>:<id>`` of a ``system`` row about *subject* (:func:`group_key`)."""
+    if kind != NotificationKind.SYSTEM or issue_id is not None or meeting_id is not None:
+        raise ValueError("only system notifications name a subject, and never an issue or a meeting")
+    if subject[0] not in SYSTEM_SUBJECT_TYPES:
+        raise ValueError(f"unknown notification subject {subject[0]!r}")
+    return f"{kind}:{subject[0]}:{int(subject[1])}"
 
 
 def change_entry(field: str, old: Any, new: Any) -> dict[str, Any]:

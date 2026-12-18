@@ -67,7 +67,8 @@ async def specivo_search(
     itself is listed first (also under a reference it had before a move), and
     issues, comments and wiki pages mentioning it follow.
 
-    Returns results with type, title, subtitle, and snippet; a decision hit is
+    Returns results with type, title, subtitle, and snippet, after the number
+    of matches (keyword search stops counting at 1000 and says ``1000+``); a decision hit is
     ``decision:KEY/N``, its title and its status. scope='decisions' finds
     decisions only.
     Use project_key to narrow results to a single project.

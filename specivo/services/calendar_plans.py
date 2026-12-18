@@ -17,6 +17,7 @@ from typing import ClassVar
 
 from sqlalchemy import func, select
 
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
 from specivo.models.project import Project
@@ -62,7 +63,7 @@ async def plan_projects(query: CalendarQuery) -> dict[int, str]:
     readable = await readable_project_ids(query.session, query.reader, candidates)
     if not readable:
         return {}
-    rows = await query.session.execute(select(Project.id, Project.key).where(Project.id.in_(sorted(readable))))
+    rows = await query.session.execute(select(Project.id, Project.key).where(id_in(Project.id, sorted(readable))))
     return dict(rows.tuples().all())
 
 
@@ -91,7 +92,8 @@ async def _versions(query: CalendarQuery, projects: dict[int, str]) -> list[Cale
     stmt = (
         select(Version)
         .where(
-            Version.project_id.in_(sorted(projects)), Version.effective_date.between(window.first_day, window.last_day)
+            id_in(Version.project_id, sorted(projects)),
+            Version.effective_date.between(window.first_day, window.last_day),
         )
         .order_by(Version.effective_date, Version.id)
         .limit(MAX_ITEMS + 1)
@@ -124,7 +126,7 @@ async def _sprints(query: CalendarQuery, projects: dict[int, str]) -> list[Calen
     last = func.coalesce(Sprint.end_date, Sprint.start_date)
     stmt = (
         select(Sprint)
-        .where(Sprint.project_id.in_(sorted(projects)), first <= window.last_day, last >= window.first_day)
+        .where(id_in(Sprint.project_id, sorted(projects)), first <= window.last_day, last >= window.first_day)
         .order_by(first, Sprint.id)
         .limit(MAX_ITEMS + 1)
     )

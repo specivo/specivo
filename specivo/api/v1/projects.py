@@ -30,7 +30,8 @@ from specivo.schemas.project import (
     ProjectOut,
     ProjectUpdate,
 )
-from specivo.services import agent_write_guard
+from specivo.services import agent_read_guard, agent_write_guard
+from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.branch_name import BranchNameSettings
 from specivo.services.computed_metadata_service import computed_values
 from specivo.services.concept_extraction import confidence_threshold, extraction_enabled, run_limit
@@ -64,7 +65,7 @@ async def _require_manage(
 ) -> None:
     """Raise 403 if user cannot manage the project, or its person cannot (an agent). Logs failed attempts."""
     if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
-        try:
+        async with best_effort_audit(db, "member_permission_denied", user_id=user.id, project_id=project.id):
             await _audit.log_member_change(
                 session=db,
                 action=MemberAction.PERMISSION_DENIED,
@@ -74,9 +75,7 @@ async def _require_manage(
                 target_login="",
                 request=request,
             )
-            await db.commit()
-        except Exception:  # noqa: BLE001, S110
-            pass
+        await db.commit()  # the refusal's audit row survives the rollback of the failed request
         raise PermissionDeniedError("You do not have permission to manage this project")
     await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project.id)
 
@@ -95,8 +94,8 @@ async def _reachable(key: str, user: User, db: AsyncSession) -> Project:
 
 
 async def _can_manage(project, user: User, db: AsyncSession) -> bool:
-    """Non-raising variant of :func:`_require_manage`, for response shaping."""
-    return await check_permission(user, project.id, Permission.MANAGE_PROJECT, db)
+    """Non-raising variant of :func:`_require_manage`, for response shaping: an agent's person must manage it too."""
+    return await agent_read_guard.holds(db, user, Permission.MANAGE_PROJECT, project.id)
 
 
 async def _disclosed_computed_metadata(project, user: User, db: AsyncSession) -> dict | None:
@@ -129,9 +128,7 @@ async def _ancestors_reachable(db: AsyncSession, project: Project, user: User) -
         parent = await db.get(Project, parent_id)
         if parent is None:
             return False
-        try:
-            await _service.require_project_access(db, parent, user)
-        except NotFoundError:
+        if not await _service.can_reach(db, parent, user):
             return False
         parent_id = parent.parent_id
     return True
@@ -395,7 +392,7 @@ async def _log_member_change(
     name for a group.  Audit failures never fail the request they describe,
     which is why this swallows.
     """
-    try:
+    async with best_effort_audit(db, "member_change", user_id=actor.id, project_id=project.id):
         if principal.is_user:
             await _audit.log_member_change(
                 session=db,
@@ -418,8 +415,6 @@ async def _log_member_change(
                 roles=roles,
                 request=request,
             )
-    except Exception:  # noqa: BLE001, S110
-        pass
 
 
 async def _principal_label(db: AsyncSession, principal: Principal) -> str:
@@ -428,18 +423,15 @@ async def _principal_label(db: AsyncSession, principal: Principal) -> str:
         stmt = select(User.login).where(User.id == principal.id)
     else:
         stmt = select(UserGroup.name).where(UserGroup.id == principal.id)
-    try:
-        return (await db.execute(stmt)).scalar_one_or_none() or ""
-    except Exception:  # noqa: BLE001
-        return ""
+    return (await db.execute(stmt)).scalar_one_or_none() or ""
 
 
 async def _refuse_key_granting_self(db: AsyncSession, request: Request, caller: User, principal: Principal) -> None:
-    """A key may not give its own account roles here, directly or through a group (``key_self_grant``)."""
+    """A key may not give its own account (or its person's or an admin agent) roles here (``key_self_grant``)."""
     await refuse_key_granting_self(
         db,
         api_key_id=getattr(request.state, "api_key_id", None),
-        caller_id=caller.id,
+        caller=caller,
         user_id=principal.user_id,
         group_id=principal.group_id,
     )

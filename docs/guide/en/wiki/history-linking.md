@@ -155,8 +155,13 @@ scheduler to be running.
 **Rebuild link graph** re-reads every text of the project and links what can be linked. You rarely need
 it: imports rebuild the graph themselves. Use it after a large data import from outside Specivo, after
 an upgrade that changes what counts as a link, or when links look out of date. The rebuild runs in the
-background with a progress count, and only one runs per project at a time. From the command line,
-`make rebuild-links` (or `make rebuild-links PROJECT=ACME`) does the same.
+background with a progress count, and only one runs per project at a time. It skips the texts that have
+not changed since their links were last built (unless they link to something missing, name a key or
+page that did not exist yet, or link to a page or issue that changed since), and a
+rebuild that stopped part-way resumes where it stopped the next time you start it. From the command
+line, `make rebuild-links` (or `make rebuild-links PROJECT=ACME`) does the same; add `ARGS=--force` to
+rebuild every text and `ARGS=--restart` to start from the beginning. See
+[Long-running maintenance jobs](../install/configuration.md#maintenance-jobs).
 
 Tags, versions, sprints, assignees and the values of some metadata keys are part of the graph too,
 for AI agents: see [Navigating the link graph](../ai-agents/capabilities.md#navigating-the-link-graph).
@@ -206,7 +211,11 @@ the keyboard and screen readers, with a **Show its items** button for each tag, 
 
 The graph shows only what you can open yourself, like the lists above. It is capped so that a densely
 linked project stays readable: a read returns at most 1,000 links (the nearest ones first), and the
-picture holds at most 1,500 links across all the diamonds you open. When the server leaves some out,
+picture holds at most 1,500 links across all the diamonds you open. An item with thousands of links,
+such as an epic with thousands of children or an issue mentioned in thousands of comments, shows as
+many linked items of each kind as the read has room for, the oldest links first, with up to 20
+links to each item (an issue whose seven comments mention the item still counts once). Items you
+can't open never take one of those places. When the server leaves some out,
 the line above the picture says so; when the picture is full it reads "The graph is full: open an
 item to explore from there." A graph of more than 150 items or 600 links is laid out at once instead
 of settling in an animation. **Show suggestions** adds
@@ -238,7 +247,10 @@ manage the wiki, for a page), each one has two buttons:
 
 - **Confirm** marks it as checked: the label then says **accepted by** you.
 - **Reject** removes it from the item and from the graph. It is kept hidden, so the next extraction
-  run does not bring it back.
+  run does not bring it back. Where a rejected mention is still listed, the label says **rejected
+  by** whoever rejected it. Link reads over the REST API and MCP return the same in their
+  provenance: `rejected_by`, `rejected_at`, and `rejected_on_behalf_of` when an agent rejected it
+  for someone else. Confirming the mention later clears them.
 
 Links made on purpose or written in a text need no confirmation and have no buttons. In the graph,
 hover over a line to see the same: where the link came from, by whom, for whom, and whether it was
@@ -247,7 +259,9 @@ confirmed.
 By default only people confirm. A project manager can tick **Let agents confirm links** in **Project
 settings → General**; AI agents may then confirm and reject through the API, and their confirmation
 is shown as an agent's (**accepted by** the agent **on behalf of** its person), never as a person's.
-Only a person signed in can switch this on, and the change is recorded in the audit log.
+Only a person signed in can switch this on, and the change is recorded in the audit log. A confirm
+or reject refused because the caller lacks the permission, or because the project does not let
+agents confirm, is recorded in the [audit log](../install/audit-log.md) as `access_denied`.
 
 ## Possibly related: suggested links
 

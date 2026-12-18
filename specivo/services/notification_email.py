@@ -69,6 +69,7 @@ from specivo.core import notification_templates as tpl
 from specivo.core.after_commit import AfterCommitQueue
 from specivo.core.app_url import public_url
 from specivo.core.i18n import LazyString, format_datetime_for, get_locale, recipient_locale
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
@@ -362,7 +363,7 @@ async def claim_due(
         id_list = sorted({int(i) for i in ids})
         if not id_list:
             return Claim()
-        stmt = stmt.where(Notification.id.in_(id_list))
+        stmt = stmt.where(id_in(Notification.id, id_list))
     else:
         stmt = stmt.where(Notification.email_due_at <= now)
     stmt = (
@@ -391,7 +392,7 @@ async def claim_due(
         claim.outgoing.append(Outgoing(row.id, to_email, payload, row.emailed_event_count, row.event_count))
     await session.execute(
         update(Notification)
-        .where(Notification.id.in_([row.id for row in rows]))
+        .where(id_in(Notification.id, [row.id for row in rows]))
         .values(email_due_at=None, emailed_event_count=Notification.event_count)
         .execution_options(synchronize_session="fetch")
     )
@@ -554,7 +555,7 @@ async def build_mails(
         for u in (
             await session.execute(
                 select(User)
-                .where(User.id.in_({r.user_id for r, _, _ in todo}))
+                .where(id_in(User.id, {r.user_id for r, _, _ in todo}))
                 .execution_options(populate_existing=True)
             )
         ).scalars()
@@ -569,7 +570,7 @@ async def build_mails(
             await session.execute(
                 select(Issue, Project)
                 .join(Project, Project.id == Issue.project_id)
-                .where(Issue.id.in_({r.issue_id for r, _, _ in todo}))
+                .where(id_in(Issue.id, {r.issue_id for r, _, _ in todo}))
                 .execution_options(populate_existing=True)
             )
         ).all()
@@ -683,13 +684,13 @@ async def _journals_and_files(
         j.id: j
         for j in (
             await session.execute(
-                select(Journal).where(Journal.id.in_(journal_ids)).execution_options(populate_existing=True)
+                select(Journal).where(id_in(Journal.id, journal_ids)).execution_options(populate_existing=True)
             )
         ).scalars()
     }
     details = await session.execute(
         select(JournalDetail.journal_id, JournalDetail.new_value)
-        .where(JournalDetail.journal_id.in_(journal_ids), JournalDetail.property == _ATTACHMENT)
+        .where(id_in(JournalDetail.journal_id, journal_ids), JournalDetail.property == _ATTACHMENT)
         .order_by(JournalDetail.id)
     )
     for journal_id, name in details.all():
@@ -739,7 +740,7 @@ async def _visible_actor_names(
     of the others (their reachable projects differ): per recipient, never
     per row.
     """
-    from specivo.services.permission_service import sees_all_users, visible_users_clause
+    from specivo.services.user_listing import sees_all_users, visible_users_clause
 
     wanted: dict[int, set[int]] = defaultdict(set)
     for row, _count, events in todo:
@@ -818,7 +819,7 @@ def hand_off(notification_ids: Sequence[int]) -> None:
         from specivo.tasks.notifications import deliver_notification_emails
 
         deliver_notification_emails.delay(list(notification_ids))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - a dead broker must not fail the write; the sweeper sends them
         logger.warning(
             "Could not queue %d notification mail(s) (%s); the sweeper sends them",
             len(notification_ids),

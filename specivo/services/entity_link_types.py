@@ -59,7 +59,7 @@ Adding a type
 Write one ``ItemType`` subclass with its ``name``, ``parse_ref``, ``resolve``
 (if it can be a root), ``load_visible`` and ``describe``, and add an instance
 to :data:`ITEM_TYPES`. The edges that reach the new type are written by the
-edge readers (``entity_link_service._raw_edges`` and the batched path readers
+edge readers (``entity_link_frontier.frontier_edges`` and the batched path readers
 of ``entity_link_query``), which are separate on purpose.
 """
 
@@ -73,10 +73,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, PermissionDeniedError
+from specivo.core.sql_ids import id_in
 from specivo.models.attachment import Attachment
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
-from specivo.models.journal import Journal
 from specivo.models.lookups import IssueStatus
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
@@ -237,7 +237,7 @@ class IssueType(ItemType):
     async def load_visible(self, reader: VisibilityReader, ids: set[Any]) -> set[Any]:
         from specivo.services.issue_module_clause import module_visible_issues_clause
 
-        stmt = select(Issue.id).where(Issue.id.in_(ids))
+        stmt = select(Issue.id).where(id_in(Issue.id, ids))
         stmt = stmt.where(await module_visible_issues_clause(reader.session, reader.user))
         return set((await reader.session.execute(stmt)).scalars().all())
 
@@ -255,7 +255,7 @@ class IssueType(ItemType):
                 Issue.project_key,
             )
             .join(IssueStatus, IssueStatus.id == Issue.status_id)
-            .where(Issue.id.in_(ids))
+            .where(id_in(Issue.id, ids))
         ):
             out[(ISSUE, issue_id)] = LinkNode(key, ISSUE, subject, status, issue_url(key), project_key)
         return out
@@ -326,7 +326,7 @@ class WikiPageType(ItemType):
                 select(WikiPage.id, Project)
                 .join(Wiki, Wiki.id == WikiPage.wiki_id)
                 .join(Project, Project.id == Wiki.project_id)
-                .where(WikiPage.id.in_(ids), WikiPage.deleted_at.is_(None))
+                .where(id_in(WikiPage.id, ids), WikiPage.deleted_at.is_(None))
             )
         ).all()
         projects = {project.id: project for _, project in rows}
@@ -344,7 +344,7 @@ class WikiPageType(ItemType):
             select(WikiPage.id, WikiPage.slug, WikiPage.title, Project.key)
             .join(Wiki, Wiki.id == WikiPage.wiki_id)
             .join(Project, Project.id == Wiki.project_id)
-            .where(WikiPage.id.in_(ids))
+            .where(id_in(WikiPage.id, ids))
         ):
             out[(WIKI_PAGE, page_id)] = LinkNode(
                 wiki_ref(project_key, slug), WIKI_PAGE, title, None, wiki_url(project_key, slug), project_key
@@ -368,49 +368,47 @@ class AttachmentType(ItemType):
 
     @override
     async def load_visible(self, reader: VisibilityReader, ids: set[Any]) -> set[Any]:
-        """As for downloads: a file follows its container (an issue, a page, or a comment's issue)."""
+        """As for downloads (``AttachmentService.can_view_container``): a file follows its container.
+
+        An issue's file follows the issue; an issue comment's too, a private
+        note's for admins only (an admin's project-limited key reaches only
+        its projects). A wiki page's or wiki comment's file follows
+        ``wiki_read_rule`` (live page, readable wiki, binding admins too; a
+        wiki comment's file for admins only).
+        """
+        from specivo.services.attachment_view_rules import issue_comment_parents
+        from specivo.services.wiki_read_rule import readable_wiki_containers
+
         if reader.user.is_anonymous:
             # The API leaves attachments out of every anonymous response.
             return set()
         session = reader.session
         rows = (
             await session.execute(
-                select(Attachment.id, Attachment.container_type, Attachment.container_id).where(Attachment.id.in_(ids))
+                select(Attachment.id, Attachment.container_type, Attachment.container_id).where(
+                    id_in(Attachment.id, ids)
+                )
             )
         ).all()
-        journal_ids = {cid for _, ctype, cid in rows if ctype == "Journal"}
-        journal_parent: dict[int, tuple[int | None, int, bool]] = {}
-        if journal_ids:
-            for jid, issue_id, project_id, is_private in await session.execute(
-                select(Journal.id, Journal.issue_id, Journal.project_id, Journal.is_private).where(
-                    Journal.id.in_(journal_ids)
-                )
-            ):
-                journal_parent[jid] = (issue_id, project_id, is_private)
+        comments = await issue_comment_parents(session, {cid for _, ctype, cid in rows if ctype == "Journal"})
         await reader.load(
             [(ISSUE, cid) for _, ctype, cid in rows if ctype == "Issue"]
-            + [(ISSUE, p[0]) for p in journal_parent.values() if p[0] is not None]
-            + [(WIKI_PAGE, cid) for _, ctype, cid in rows if ctype == "WikiPage"]
+            + [(ISSUE, issue_id) for issue_id, _, _ in comments.values()]
         )
-        visible: set[Any] = set()
-        for attachment_id, ctype, cid in rows:
+        wiki = await readable_wiki_containers(session, reader.user, [(ctype, cid) for _, ctype, cid in rows])
+
+        def issue_comment(cid: int) -> bool:
+            issue_id, project_id, is_private = comments[cid]
+            return reader.visible((ISSUE, issue_id)) and (not is_private or admin_reaches(reader.user, project_id))
+
+        def visible(ctype: str, cid: int) -> bool:
+            if (ctype, cid) in wiki:
+                return True
             if ctype == "Issue":
-                ok = reader.visible((ISSUE, cid))
-            elif ctype == "WikiPage":
-                ok = reader.visible((WIKI_PAGE, cid))
-            elif ctype == "Journal" and cid in journal_parent:
-                issue_id, journal_project_id, is_private = journal_parent[cid]
-                # As for downloads (``AttachmentService.can_view_container``):
-                # a comment's file follows its issue, a private note's is for
-                # admins only, and files on wiki comments are for admins only;
-                # an admin's project-limited key reaches only its projects.
-                admin = admin_reaches(reader.user, journal_project_id)
-                ok = admin if issue_id is None else reader.visible((ISSUE, issue_id)) and (not is_private or admin)
-            else:
-                ok = False
-            if ok:
-                visible.add(attachment_id)
-        return visible
+                return reader.visible((ISSUE, cid))
+            return ctype == "Journal" and cid in comments and issue_comment(cid)
+
+        return {attachment_id for attachment_id, ctype, cid in rows if visible(ctype, cid)}
 
     @override
     async def describe(self, session: AsyncSession, ids: set[Any]) -> dict[NodeKey, LinkNode]:
@@ -418,7 +416,7 @@ class AttachmentType(ItemType):
 
         out: dict[NodeKey, LinkNode] = {}
         for attachment_id, filename in await session.execute(
-            select(Attachment.id, Attachment.filename).where(Attachment.id.in_(ids))
+            select(Attachment.id, Attachment.filename).where(id_in(Attachment.id, ids))
         ):
             out[(ATTACHMENT, attachment_id)] = LinkNode(
                 item_ref(ATTACHMENT, None, attachment_id),
@@ -453,7 +451,7 @@ class CommitType(ItemType):
 
         pairs = (
             await reader.session.execute(
-                select(IssueCommitLink.commit_id, IssueCommitLink.issue_id).where(IssueCommitLink.commit_id.in_(ids))
+                select(IssueCommitLink.commit_id, IssueCommitLink.issue_id).where(id_in(IssueCommitLink.commit_id, ids))
             )
         ).all()
         return await _linked_to_visible_issue(reader, pairs)
@@ -466,7 +464,7 @@ class CommitType(ItemType):
         out: dict[NodeKey, LinkNode] = {}
         for commit_id, sha, message, url in await session.execute(
             select(RepositoryCommit.id, RepositoryCommit.sha, RepositoryCommit.message, RepositoryCommit.url).where(
-                RepositoryCommit.id.in_(ids)
+                id_in(RepositoryCommit.id, ids)
             )
         ):
             first = (message or "").splitlines()[0] if message else ""
@@ -490,7 +488,7 @@ class PullRequestType(ItemType):
         pairs = (
             await reader.session.execute(
                 select(IssuePullRequestLink.pull_request_id, IssuePullRequestLink.issue_id).where(
-                    IssuePullRequestLink.pull_request_id.in_(ids)
+                    id_in(IssuePullRequestLink.pull_request_id, ids)
                 )
             )
         ).all()
@@ -504,7 +502,7 @@ class PullRequestType(ItemType):
         out: dict[NodeKey, LinkNode] = {}
         for pr_id, number, title, url, state in await session.execute(
             select(PullRequest.id, PullRequest.number, PullRequest.title, PullRequest.url, PullRequest.state).where(
-                PullRequest.id.in_(ids)
+                id_in(PullRequest.id, ids)
             )
         ):
             out[(PULL_REQUEST, pr_id)] = LinkNode(
@@ -566,7 +564,7 @@ class MeetingType(ItemType):
             Meeting.transcript_status,
         )
         rows = await session.execute(
-            select(*columns, Project.key).join(Project, Project.id == Meeting.project_id).where(Meeting.id.in_(ids))
+            select(*columns, Project.key).join(Project, Project.id == Meeting.project_id).where(id_in(Meeting.id, ids))
         )
         return {
             (MEETING, mid): LinkNode(
@@ -621,7 +619,7 @@ class DecisionType(ItemType):
             await reader.session.execute(
                 select(Decision.id, Project)
                 .join(Project, Project.id == Decision.project_id)
-                .where(Decision.id.in_(ids))
+                .where(id_in(Decision.id, ids))
             )
         ).all()
         readable = await readable_project_ids(reader.session, reader.user, {p.id: p for _, p in rows}.values())
@@ -635,7 +633,7 @@ class DecisionType(ItemType):
         for decision_id, number, title, status, project_key in await session.execute(
             select(Decision.id, Decision.number, Decision.title, Decision.status, Project.key)
             .join(Project, Project.id == Decision.project_id)
-            .where(Decision.id.in_(ids))
+            .where(id_in(Decision.id, ids))
         ):
             out[(DECISION, decision_id)] = LinkNode(
                 decision_ref(project_key, number),

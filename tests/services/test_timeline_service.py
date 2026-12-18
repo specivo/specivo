@@ -276,12 +276,13 @@ async def test_an_agent_edits_only_what_its_person_could(db_session: AsyncSessio
     for_alex = acting_principal.ActingPrincipal(actor_id=agent.id, on_behalf_of_id=tw.alex.id)
     with acting_principal.bound(for_alex):
         assert row_of(await read(db_session, tw, agent), issue).editable is True
-    # Working for Alex, but on an issue Alex may not see (private, the agent's own, not his): not editable.
+    # Working for Alex, but on an issue Alex may not see (private, the agent's own, not his): not even shown.
     private = await dated(db_session, tw, "Private plan", dec(4), dec(6), private=True)
     await db_session.execute(update(Issue).where(Issue.id == private.id).values(assigned_to_id=agent.id))
     await db_session.commit()
     with acting_principal.bound(for_alex):
-        assert row_of(await read(db_session, tw, agent), private).editable is False
+        timeline = await read(db_session, tw, agent)
+    assert private.display_key not in {row.ref for row in timeline.rows + timeline.unscheduled}
 
 
 # ---------------------------------------------------------------------------

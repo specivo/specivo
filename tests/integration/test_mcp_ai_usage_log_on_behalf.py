@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.register.ai_usage import specivo_log_ai_usage
+from specivo.models.agent_session import AgentSession
 from specivo.models.ai_usage_entry import AiUsageEntry
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 from tests.integration.on_behalf_ai_usage_world import REFUSED, World, build_world, grant
@@ -63,16 +64,19 @@ async def _reported_by(db: AsyncSession, w: World, who: str) -> int:
     return int(await db.scalar(stmt) or 0)
 
 
-async def _refused(db: AsyncSession, w: World, who: str, **kw: Any) -> None:
+async def _refused(db: AsyncSession, w: World, who: str, *, hidden: bool = False, **kw: Any) -> None:
+    """The call fails, stores nothing, and is audited; or, *hidden*, answers like a missing issue."""
     with pytest.raises(ToolError) as exc:
         await _log(w, who, **kw)
     # The failed call rolled the shared session back: load the world's rows again.
     for row in (w.project, *w.users.values()):
         await db.refresh(row)
     message = str(exc.value)
-    assert "may not make this change" in message, message
+    assert ("not found" if hidden else "may not make this change") in message, message
     assert "Seed" not in message
     assert await _reported_by(db, w, who) == 0
+    if hidden:
+        return
     rows = await refusals(db, w.user(who))
     assert rows and {row.details["reason"] for row in rows} == {REFUSED}
 
@@ -81,8 +85,32 @@ async def test_own_usage_is_refused_when_the_person_may_not_log(db_session: Asyn
     await _refused(db_session, world, "for_vic")
 
 
-async def test_own_usage_on_an_issue_the_person_cannot_see_is_refused(db_session: AsyncSession, world: World) -> None:
-    await _refused(db_session, world, "for_oli", issue_ref=world.seed_key)
+async def test_own_usage_on_an_issue_the_person_cannot_see_is_hidden(db_session: AsyncSession, world: World) -> None:
+    await _refused(db_session, world, "for_oli", hidden=True, issue_ref=world.seed_key)
+
+
+async def test_usage_stays_unassigned_when_the_person_cannot_see_the_session_issue(
+    db_session: AsyncSession, world: World
+) -> None:
+    agent = world.user("for_oli")
+    await _log(world, "for_oli", project_key=None)
+    session_query = select(AgentSession).where(AgentSession.user_id == agent.id)
+    session = (await db_session.scalars(session_query)).one()
+    session.issue_id = world.seed_id
+    await db_session.commit()
+
+    text = await _log(world, "for_oli", project_key=None, idempotency_key="hidden-session-issue")
+
+    assert "unassigned" in text
+    assert world.seed_key not in text
+    entry_query = select(AiUsageEntry).where(
+        AiUsageEntry.reporter_user_id == agent.id, AiUsageEntry.idempotency_key == "hidden-session-issue"
+    )
+    entry = (await db_session.scalars(entry_query)).one()
+    assert (entry.project_id, entry.issue_id) == (None, None)
+    await db_session.refresh(session)
+    assert session.issue_id == world.seed_id
+    assert await refusals(db_session, agent) == []
 
 
 async def test_usage_for_somebody_else_needs_the_persons_right(db_session: AsyncSession, world: World) -> None:

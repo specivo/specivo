@@ -6,8 +6,8 @@ debug), the `Permission` enum, and project membership becoming principal-shaped;
 xdist distribution mode in §16.
 **Revised:** 2026-10-26 — recorded role visibility settings and the time tracking permissions,
 the password hasher and import source plugin hooks, and that the plugin contract lists them.
-**Revised:** 2026-10-28 — removed the import source plugin hook and the `redmine` test marker with
-the direct Redmine import (imports now go through bundles, see `docs/import-bundle/v1.md`); recorded the `sso_idp`
+**Revised:** 2026-10-28 — removed the import source plugin hook and the direct-import test marker with
+the direct import (imports now go through bundles, see `docs/import-bundle/v1.md`); recorded the `sso_idp`
 marker.
 **Revised:** 2026-10-29 — recorded how an API key's project limit is enforced (§7).
 **Revised:** 2026-10-31 — recorded the SSO session check at the IdP and its session columns (§7).
@@ -52,8 +52,15 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-09 — recorded knowledge health: rules as bounded statements filtered for the reader, their registry and dismissals by fingerprint (§4).
 **Revised:** 2026-12-09 — recorded the curated glossary: concept terms, curation provenance, its read rule and how it coexists with extraction (§4), and its audit events (§18).
 **Revised:** 2026-12-10 — recorded that gaps in the numbers of restricted meetings are an accepted leak (§6).
+**Revised:** 2026-12-11 — recorded that a key cannot grant rights to the other agents of its person or to administrator agents, cannot open access to everyone, and mints only keys bounded by itself (§7).
+**Revised:** 2026-12-11 — recorded that project reach binds an agent to its person: a project the person cannot reach is a 404 for the agent, audited as `on_behalf_of_refused` (§3, §4).
+**Revised:** 2026-12-11 — recorded the permission kinds (read, write, write gating reads) and that reads gated on a write permission bind an agent to its person (§3).
+**Revised:** 2026-12-13 — recorded the audit throttle's claim index and the decision not to claim the admitted event, in-process counts without Valkey, the address cap on played recordings, audited link review refusals and hidden wiki pages in session steps (§18).
+**Revised:** 2026-12-13 — recorded MCP call admission (caps per key, user and process) and how held audit rows of a tool call are queued and written (§4).
+**Revised:** 2026-12-17 — recorded the statement timeout per request class and its middleware (§8, §12), the configurable pool (§12) and the Celery time limits per task family (§14).
+**Revised:** 2026-12-18 — recorded that broad exception handlers on auth paths fail closed, the best-effort audit write, the reason format of `BLE001`/`S110` suppressions (§3) and that the rate limiter fails open only on a Redis outage, never on a full connection pool (§9).
 **Status:** Accepted
-**Deciders:** Boris
+**Deciders:** Maintainers
 
 ## Context
 
@@ -108,15 +115,21 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   swap them with `ports.override(...)`.
 - **Soft references.** No foreign key crosses the schema in either direction: core ids in `conv` and
   conversation ids in core are plain columns. What a cascade would do is an explicit call in the same
-  transaction (`purge_project` with the project's delete, the member mirror with every roster change). The
-  nightly `sweep_conversation_orphans` task reports what slipped past (project or owner gone, member rows
-  of deleted users) and repairs drifted meeting access, as audit events.
+  transaction (`purge_project` with the project's delete, the member mirror with every roster change, and
+  `forget_statements` from the delete listeners of users, API keys, agent sessions and external
+  participants in `specivo/services/conversation_references.py`). Readers treat an id that names no row as
+  deleted. The nightly `sweep_conversation_orphans` task reports what slipped past (project or owner gone)
+  and clears the ids of deleted rows a raw SQL delete left, and repairs drifted meeting access, as audit
+  events.
 - **No cross-schema SQL** except the entries of `specivo/conversations/cross_schema_allowlist.py`, each
   tagged in its SQL (`/* conv-join:<name> */`) and each naming what it becomes with two databases. Prefer
   two queries (core ids first, then `conv` by those ids) to a new entry.
 - **Tests** that fail the build: `tests/unit/test_conversations_import_contracts.py` (the contracts on
   deliberately bad modules), `tests/integration/test_conversations_boundary.py` (`pg_constraint`, and the
-  statements of a run over every conversations service checked against the allow-list).
+  statements of a run over every conversations service checked against the allow-list). Every test's SQL
+  is checked too: the shared `db_engine` fixture fails a test at teardown when it sent a statement joining
+  `conv` with core outside the allow-list (`specivo/testing/cross_schema_guard.py`; a deliberate case
+  takes `@pytest.mark.allow_cross_schema_sql`).
 
 ### 2. API Endpoint Conventions
 
@@ -200,6 +213,8 @@ class ValidationError(AppError):   # 422, code="validation_error"
 
 The `errors` array supports multiple validation errors in a single response. The `code` field is machine-readable (snake_case); the `message` is human-readable. Validation errors from Pydantic strip the leading `body`/`query`/`path` location prefix and set the `field` to the dotted field path.
 
+**Broad exception handlers fail closed.** A handler in an authentication, authorisation, token, signature or rate-limit check never turns an unexpected error into access: it refuses (the revoked-token check answers "revoked" without Redis, a hasher that raises is "no match", a ticket or session that cannot be checked is refused) or lets the error fail the request. Handlers that degrade catch only the errors they expect (`REDIS_ERRORS`, `SQLAlchemyError`). The audit write after a decision is best effort (`specivo.services.audit_best_effort.best_effort_audit`): its failure is logged and the decision stands, a refusal as much as a success. A logged failure names the operation, ids and `describe_error(exc)`, never the exception text, which can quote a password, token or typed login. A failed write of a revocation to Redis (`blocklist_token`, `mark_sessions_revoked`) is logged at ERROR: the refresh rows are gone, but an access token already issued stays usable until it expires (one access-token lifetime, 15 minutes by default) unless Redis comes back first. The audit write runs in a savepoint after the request's own writes are flushed, so a failed audit insert neither poisons the transaction nor hides a failure of the work it records. The rate limiter's fail-open on a Redis outage (§9) and the realtime session re-check, which closes no socket while the database is down, are the deliberate exceptions. Every `# noqa: BLE001` / `S110` states its reason after the codes (`# noqa: BLE001 - <why>`); `tests/unit/test_broad_except_reasons.py` enforces it.
+
 **Anti-enumeration.** For private resources, endpoints return 404 (not 403) to prevent existence leakage:
 
 ```python
@@ -208,6 +223,29 @@ if not project.is_public:
     # ... check membership ...
     raise NotFoundError(f"Project '{project.key}' not found")  # 404, not 403
 ```
+
+**An agent reaches only what its person reaches.** Project reach (`ProjectService.require_project_access`,
+`accessible_projects_clause`; the rule lives in `specivo.services.project_reach`) is, for an agent working for a
+person, the intersection of the agent's reach and the person's (`acting_principal.read_binding`,
+`issue_read_rule.for_both`), the same rule as for its reads. A missing or inactive person reaches nothing. A project
+the agent reaches but its person does not answers like a missing one: 404 on every path that resolves the project
+(the project itself, its members, versions, sprints, tags, metadata schemas, saved filters and wiki, and every write there),
+left out of the project list. The refusal is still audited as `on_behalf_of_refused` (reason
+`on_behalf_of_not_permitted`, or `on_behalf_of_inactive`; the project, no permission), so administrators can
+investigate it as they can the guard's 403.
+
+**Permission kinds.** Whether a permission binds an agent on every check is not read from its name: every
+`Permission` is classified by hand in `specivo.services.permission_kinds` as `READ` (it lets its holder see
+something), `WRITE` (it lets its holder change something) or `WRITE_GATING_READS` (a write permission some reads are
+gated on too), and a unit test fails for a permission without a kind. `check_permission` and `projects_granting` grant
+a `READ` permission to an agent only while its person holds it too. Writes check the person on every write path
+(`acting_principal.require`, `agent_write_guard`). A read gated on a `WRITE_GATING_READS` permission (`manage_project`:
+a project's webhooks, repository integrations, agent sessions, API client windows, computed metadata, search, link
+graph and concept extraction status, metadata schemas and presets; `delete_wiki_pages`: the wiki trash;
+`manage_recurring_tasks`: why an occurrence was skipped; `manage_glossary`: a term's match count) checks the person through `specivo.services.agent_read_guard`: the agent gets the 403 a person without the
+permission gets, code `on_behalf_of_not_permitted`, audited as `on_behalf_of_refused` naming the permission, and a
+list that only shows more to holders is narrowed without an audit row. The read guard refuses a `WRITE` permission
+outright, so gating a new read on a write permission starts with reclassifying it.
 
 ### 4. SQLAlchemy Model Conventions
 
@@ -240,7 +278,7 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
 - Table names: plural snake_case (`projects`, `issues`, `enabled_modules`).
 - Index names: `ix_{table}_{column}` or `idx_{table}_{purpose}`.
 - Unique constraint names: `uq_{table}_{columns}`.
-- Check constraint names: `ck_{table}_{purpose}`.
+- Check constraint names: `ck_{table}_{purpose}`. The prefix `ck_attach_` is reserved: the partition engine (`specivo/core/partitioning.py`) adds `ck_attach_YYYY_MM` to default partitions while it attaches a month and drops every constraint with that prefix it finds left over.
 - Column types are always explicit (`mapped_column(Integer, ...)`, not inferred from the Python type alone).
 
 **PostgreSQL-specific features used:**
@@ -551,6 +589,24 @@ editing or creating one register module (plus its entries in the toolset and ann
 `tests/unit/test_mcp_tools_list_snapshot.py` compares the advertised tools, their help, the resources and the
 setup guide with a checked-in snapshot; regenerate it when a change to them is intended.
 
+**MCP call admission and held audit rows.** A tool call is admitted in `_get_session_and_user` before anything
+else runs, the key check included (`specivo.mcp.call_admission`): at most 16 calls run at once per API key, 24 per
+user over all their keys (when the transport's key check named the owner) and 64 in the process. A call past any
+cap is answered at once with one busy message, the same whatever the cap. The check never waits (a per-loop
+semaphore that is only tried) and counts calls running, never audit rows. Every call runs in an audit context of
+its own (`specivo.mcp.audit_hold.held_audit`), so throttled events are held and `record_event` rows buffered as in
+an HTTP request; past `MAX_HELD` held events further ones are decided during the call. When the call ends (also
+with an error or cancelled) its rows go onto a bounded queue synchronously in the `finally`, before any `await`;
+a few workers per loop take them in batches no sooner than 100 ms after the newest item was queued, decide the
+held events, write the rows in one session and settle the throttle's claims. The queue is bounded (2,048 items,
+256 per key or user, a few overflow tasks waiting up to 2 s; past that rows are dropped and the drop logged from
+a timer). A write failure caused by the rows (SQLSTATE class 22 or 23, an unbindable parameter) is not retried:
+the batch is split in halves down to single rows, so one bad row drops only itself. Other failures before the
+commit (connection, timeout, serialization, shutdown) are retried, three tries. A commit that times out or loses
+its connection is an unknown outcome: logged, not retried, and its rows settled as stored. Rows finally not
+stored are settled with `stored=False`, giving the throttle's counts back. Failures are logged with the
+exception class, SQLSTATE and event types, never the exception text.
+
 **Text people wrote is marked in every tool answer** (`specivo.mcp.untrusted`), so an agent can tell it from the
 tool's own words and a prompt injection in a description cannot pass for an instruction. Names and titles go
 through `one_line` (line breaks, control and format characters become spaces); longer text (descriptions,
@@ -637,7 +693,7 @@ through, the person acted for (`created_on_behalf_of_id`, a snapshot) or `create
 the API key scope is (`authenticate_request`, the MCP tool session helper), reset with it, and bound explicitly by
 Celery tasks (`for_user`, `autonomous`). No request parameter sets origin or "on behalf of". A write path that
 stamps provenance calls `acting_principal.require` so a service account never does what the person it works for
-could not (403 `on_behalf_of_not_permitted` / `on_behalf_of_inactive`, audited as `on_behalf_of_refused` in a session of its own), and the person needs the permission in the project of every item: a relation or an accepted suggestion between two projects needs it in both for that person, while the actor's own rule stays as before (create: the path issue's project; accept: both; delete: either).
+could not (403 `on_behalf_of_not_permitted` / `on_behalf_of_inactive`, audited as `on_behalf_of_refused` in a session of its own; in a project the person cannot reach at all the agent gets the audited 404 of §3 instead, before the guard runs), and the person needs the permission in the project of every item: a relation or an accepted suggestion between two projects needs it in both for that person, while the actor's own rule stays as before (create: the path issue's project; accept: both; delete: either).
 `journals.on_behalf_of_id` and `api_key_id` are filled from the same principal. `confirmation` and "on behalf of /
 autonomous / unknown" are derived, never stored. Text links are rebuilt as a diff, so a kept link keeps its row
 and `created_at`.
@@ -899,7 +955,7 @@ Implemented in `specivo.core.security`:
 
 **API keys** use the `spv_` prefix. Locked users can still authenticate via API key (locking is brute-force protection, not agent access control). Deactivated users are blocked from both JWT and API key auth.
 
-**Session-only admin routes.** An admin route that hands out a way to sign in or to act as someone (set a password, create any account other than a service account, unlock/reactivate an account, mint or re-enable API keys or credentials for another user, change the SSO configuration) depends on `require_admin_session_api` (`specivo/api/v1/admin/__init__.py`) instead of `require_admin_api`: API-key auth (`request.state.api_key_id` set) gets 403 `api_key_not_allowed`. The matching web forms use `require_admin_session` (`specivo/web/pages/admin.py`) as defence in depth: web pages do not accept an API key at all (a `Bearer spv_` request is answered as not signed in, `presents_api_key` in `specivo/core/security.py`), and a request without a session cookie is not CSRF-checked. Changing who a service account works for (`PUT /admin/users/{id}/works-for/`) is session-only too: the person decides what an administrator agent may do, so a key that could clear its own link, or another agent's, would keep admin rights its person lost. An API key, whoever it belongs to, also cannot grant rights to its own account: putting its account into a user group (`POST /admin/groups/{id}/users/`), adding or changing the roles of a project membership held by its account or by a group its account is in (`POST` / `PATCH /projects/{key}/members/...`), or changing the permissions or visibility of a role its account holds (`PATCH /admin/roles/{id}/`; the Non member role counts as held) answers 403 `api_key_not_allowed` (`specivo.services.key_self_grant`); the same changes for other accounts, and leaving or removing a membership, stay key-accessible (a key gives up its own roles by removing the membership). These refusals are audited as `api_request` rows with status 403 (§18). Taking access away (lock, deactivate, revoke) and ordinary administration stay key-accessible. Creating a Hermes event receiver for another account (`POST /admin/users/{id}/hermes-receivers/`) is gated too, and its `PATCH` refuses a key when it rotates the secret or switches the receiver on; switching it off and deleting it stay key-accessible. `tests/integration/test_admin_api_key_gates.py` lists the gated routes; add a new credential-minting route there.
+**Session-only admin routes.** An admin route that hands out a way to sign in or to act as someone (set a password, create any account other than a service account, unlock/reactivate an account, mint or re-enable API keys or credentials for another user, change the SSO configuration) depends on `require_admin_session_api` (`specivo/api/v1/admin/__init__.py`) instead of `require_admin_api`: API-key auth (`request.state.api_key_id` set) gets 403 `api_key_not_allowed`. The matching web forms use `require_admin_session` (`specivo/web/pages/admin.py`) as defence in depth: web pages do not accept an API key at all (a `Bearer spv_` request is answered as not signed in, `presents_api_key` in `specivo/core/security.py`), and a request without a session cookie is not CSRF-checked. Changing who a service account works for (`PUT /admin/users/{id}/works-for/`) is session-only too: the person decides what an administrator agent may do, so a key that could clear its own link, or another agent's, would keep admin rights its person lost. An API key, whoever it belongs to, also cannot grant rights to its own account: putting its account into a user group (`POST /admin/groups/{id}/users/`), adding or changing the roles of a project membership held by its account or by a group its account is in (`POST` / `PATCH /projects/{key}/members/...`), or changing the permissions or visibility of a role its account holds (`PATCH /admin/roles/{id}/`; the Non member role counts as held) answers 403 `api_key_not_allowed` (`specivo.services.key_self_grant`); the same holds for the person a service account works for, for every other service account working for the same person as the key's account (the account itself for a person's key) and for every administrator service account, so two agents of one person cannot grant each other roles that outlive the person's demotion; the same changes for other accounts (an agent of another person included, so provisioning works), and leaving or removing a membership, stay key-accessible (a key gives up its own roles by removing the membership). A key cannot open access to everyone either: making a private project public, adding anonymous permissions to a project and turning the anonymous access switch on answer 403 `api_key_not_allowed` before anything changes (`specivo.services.key_access_widening`); narrowing them stays key-accessible. A key creating a key for its own account (`POST /my/api-keys/`) gets one bounded by itself, its expiry and IP allowlist inherited or narrower (422 otherwise), a service account's key creates none, and a key cannot switch a key back on (`specivo.services.api_key_minting`). These refusals are audited as `api_request` rows with status 403 (§18). Taking access away (lock, deactivate, revoke) and ordinary administration stay key-accessible. Creating a Hermes event receiver for another account (`POST /admin/users/{id}/hermes-receivers/`) is gated too, and its `PATCH` refuses a key when it rotates the secret or switches the receiver on; switching it off and deleting it stay key-accessible. `tests/integration/test_admin_api_key_gates.py` lists the gated routes; add a new credential-minting route there.
 
 **Cookie settings:** httpOnly, SameSite=Lax, Secure when not debug. Refresh token scoped to `/api/v1/auth` path.
 
@@ -910,15 +966,16 @@ Implemented in `specivo.core.security`:
 All middleware uses **raw ASGI** (not `BaseHTTPMiddleware`) to avoid event loop issues with asyncpg in tests. Stack order (outermost first, as registered in `create_app()`):
 
 1. `RequestIDMiddleware` -- generates/propagates `X-Request-ID`, adds security headers (CSP, X-Frame-Options, X-Content-Type-Options, etc.).
-2. `CSRFMiddleware` -- double-submit cookie CSRF protection: sets a signed, non-HttpOnly `csrf_token` cookie on GET responses and requires a matching `X-CSRF-Token` header on POST/PATCH/PUT/DELETE. Exempt: requests carrying an `X-API-Key` or `Authorization` header (not cookie-based); the exact auth endpoints `login/`, `refresh/`, `forgot-password/` and `reset-password/` (listed one by one in `_CSRF_EXEMPT_PATHS`, never as an `/api/v1/auth/` prefix, so a new auth route is protected by default); and the MCP mount, which accepts Bearer API keys only.
-3. `AuditBatchMiddleware` -- initializes `scope["state"]["audit_events"]` list and binds the request's audit context (client address, user agent, request id); flushes collected audit events in a single batch INSERT after the response, in a session of its own (`specivo/core/audit_batch.py`). A failed flush is logged and never fails the response; a cancelled request still flushes, within a short grace (§18).
-4. `SQLDebugMiddleware` -- per-request SQL profiler adding `X-SQL-Query-Count` and friends. Registered only when `settings.debug`; the middleware itself does not check the flag.
-5. `RateLimitHeaderMiddleware` -- copies `X-RateLimit-*` headers from `request.state` onto the ASGI response (survives endpoints that return custom `JSONResponse`).
-6. `TokenRefreshMiddleware` -- when `get_current_user_optional()` has transparently rotated an expired access token using the refresh cookie, it parks the new pair on `scope["state"]["refreshed_tokens"]`; this middleware appends the `Set-Cookie` headers for them.
-7. `LocaleMiddleware` -- detects language from cookie (`specivo_lang`) / `Accept-Language` header, activates per-request locale.
-8. `TrustedHostMiddleware` (Starlette) -- only added when `allowed_hosts != ["*"]`.
-9. `CORSMiddleware` -- standard FastAPI/Starlette CORS handling.
-10. `ApiRequestAuditMiddleware` -- registered first, so it is the innermost: it sees the status the application answered with, and after the response writes the audit rows of REST requests made with an API key or token (§18).
+2. `StatementTimeoutMiddleware` -- sets the request class (read, write, report, health) of each HTTP request from its method and `ROUTE_CLASSES` (`specivo/core/statement_timeout.py`); the sessions of `get_session_factory()` give every transaction they begin that class's `SET LOCAL statement_timeout` (§12). Outside the stack below, so streamed bodies and the audit rows written after the response keep it.
+3. `CSRFMiddleware` -- double-submit cookie CSRF protection: sets a signed, non-HttpOnly `csrf_token` cookie on GET responses and requires a matching `X-CSRF-Token` header on POST/PATCH/PUT/DELETE. Exempt: requests carrying an `X-API-Key` or `Authorization` header (not cookie-based); the exact auth endpoints `login/`, `refresh/`, `forgot-password/` and `reset-password/` (listed one by one in `_CSRF_EXEMPT_PATHS`, never as an `/api/v1/auth/` prefix, so a new auth route is protected by default); and the MCP mount, which accepts Bearer API keys only.
+4. `AuditBatchMiddleware` -- initializes `scope["state"]["audit_events"]` list and binds the request's audit context (client address, user agent, request id); flushes collected audit events in a single batch INSERT after the response, in a session of its own (`specivo/core/audit_batch.py`). A failed flush is logged and never fails the response; a cancelled request still flushes, within a short grace (§18).
+5. `SQLDebugMiddleware` -- per-request SQL profiler adding `X-SQL-Query-Count` and friends. Registered only when `settings.debug`; the middleware itself does not check the flag.
+6. `RateLimitHeaderMiddleware` -- copies `X-RateLimit-*` headers from `request.state` onto the ASGI response (survives endpoints that return custom `JSONResponse`).
+7. `TokenRefreshMiddleware` -- when `get_current_user_optional()` has transparently rotated an expired access token using the refresh cookie, it parks the new pair on `scope["state"]["refreshed_tokens"]`; this middleware appends the `Set-Cookie` headers for them.
+8. `LocaleMiddleware` -- detects language from cookie (`specivo_lang`) / `Accept-Language` header, activates per-request locale.
+9. `TrustedHostMiddleware` (Starlette) -- only added when `allowed_hosts != ["*"]`.
+10. `CORSMiddleware` -- standard FastAPI/Starlette CORS handling.
+11. `ApiRequestAuditMiddleware` -- registered first, so it is the innermost: it sees the status the application answered with, and after the response writes the audit rows of REST requests made with an API key or token (§18).
 
 ### 9. Rate Limiting
 
@@ -932,7 +989,7 @@ async def login(
 ):
 ```
 
-Key format: `rl:{key_prefix}:{identifier}`. Identifier is user ID (if authenticated upstream) or client IP. Graceful degradation: if Redis is down, all requests are allowed (with a warning log). Standard `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` headers. Exceeded limits raise `AppError(429)` with `Retry-After` header. The API (and `/mcp`, `/scim`, `/hooks`) answers with the JSON error; a web page answers with `pages/rate_limited.html` in the app's layout (or `pages/_rate_limited_inline.html` for an htmx request, which `htmx-behaviors.js` swaps in), keeping `Retry-After` and the `X-RateLimit-*` headers. The page says "searching is paused" when the refusing bucket is a search budget (`request.state.rate_limit_bucket`). Search itself is metered per client address for everyone, in every mode (`specivo.core.search_limits`: `anon_search` and `search` buckets, keyed by IP even for signed-in callers).
+Key format: `rl:{key_prefix}:{identifier}`. Identifier is user ID (if authenticated upstream) or client IP. Graceful degradation, a deliberate fail-open: if Redis cannot answer (`REDIS_ERRORS`: a Redis, socket or timeout error), the request is allowed with a warning log. Only an outage counts: a full connection pool is load, not an outage. The shared pool (`specivo.core.redis`) waits `POOL_WAIT_SECONDS` for a free connection and then raises `MaxConnectionsError`, which the limiter (and the revoked-token check) answers with `503` and `Retry-After` (`pool_exhausted()`), so a limit is never lifted under load. Any other error while checking a limit propagates and fails the request; it is never waved through. Standard `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` headers. Exceeded limits raise `AppError(429)` with `Retry-After` header. The API (and `/mcp`, `/scim`, `/hooks`) answers with the JSON error; a web page answers with `pages/rate_limited.html` in the app's layout (or `pages/_rate_limited_inline.html` for an htmx request, which `htmx-behaviors.js` swaps in), keeping `Retry-After` and the `X-RateLimit-*` headers. The page says "searching is paused" when the refusing bucket is a search budget (`request.state.rate_limit_bucket`). Search itself is metered per client address for everyone, in every mode (`specivo.core.search_limits`: `anon_search` and `search` buckets, keyed by IP even for signed-in callers).
 
 Trusted proxy handling: only trusts `X-Forwarded-For` when the direct peer IP matches a CIDR in `settings.trusted_proxies`. Never falls back to `is_private` (prevents spoofing by local network attackers).
 
@@ -1017,7 +1074,9 @@ Consequences:
 
 MCP tool calls do not use `get_db`: `_get_session_and_user()` in `specivo.mcp.app` commits inside the tool function, before the tool result is returned.
 
-Engine settings: `pool_pre_ping=True`, `pool_size=10`, `max_overflow=20`, `expire_on_commit=False`.
+Engine settings: `pool_pre_ping=True`, `pool_size=DB_POOL_SIZE` (10), `max_overflow=DB_MAX_OVERFLOW` (20), `pool_timeout=DB_POOL_TIMEOUT_SECONDS` (30), `expire_on_commit=False`.
+
+**Statement timeouts.** `get_session_factory()` makes its sessions on `RequestSession`, whose `after_begin` listener runs `SET LOCAL statement_timeout` with the limit of the current request class (`specivo.core.statement_timeout`): every transaction, a second one after a mid-request commit included. HTTP requests get their class from `StatementTimeoutMiddleware` (by method, and `ROUTE_CLASSES` by method and path), WebSocket connections the read class, MCP tool calls the tool's `readOnlyHint` or its entry in `TOOL_REQUEST_CLASSES` (`SpecivoMCPServer.call_tool`); tasks, commands and migrations have none and keep the server's setting, as does a limit of 0. The listener skips savepoints (`after_begin` fires for `begin_nested` too), so a stricter limit set before one stays. The batched audit write after the response runs with no class. A block that needs another limit sets it with `SET LOCAL` inside a savepoint that it rolls back (`run_bounded`, the anonymous reader scope, knowledge health rules), which restores the request's limit. A cancelled statement (SQLSTATE 57014) answers 503 `statement_timeout` (`database_error_handler`: a page, an htmx note or the JSON envelope) or, over MCP, a tool error that says how to narrow the call; other `DBAPIError`s are re-raised to the catch-all handler unchanged. Plain `engine.connect()` users set their own limit (the health check).
 
 ### 13. Logging
 
@@ -1036,6 +1095,8 @@ Celery + Redis for background jobs in `specivo/tasks/`. Constants in `specivo.co
 - Per-task retry delays: email 60s, embedding 30s, link graph 15s. Outgoing webhook deliveries retry on their own schedule (`WEBHOOK_*` constants, see `specivo.services.webhook_delivery`).
 
 Task types: email notifications, webhook delivery, embedding generation, wiki link graph updates, partition management.
+
+**Time limits.** Every task has a soft and a hard time limit: its decorator's, else its family's from `TASK_FAMILIES` (`specivo/core/task_limits.py`, applied through `task_annotations`; soft from `CELERY_SOFT_TIME_LIMIT_<FAMILY>`, hard = soft + max(30 s, soft/10)). `tests/unit/test_task_time_limits.py` fails on a task in no family. In a coroutine run by `run_async`, the soft limit's signal does not raise inside the event loop: it sets `soft_limit_reached()`, `maintenance_jobs.advance`/`heartbeat` raise `SoftTimeLimitExceeded` at the next batch (the job is recorded failed at its last committed cursor and resumes), and the coroutine is cancelled 5 s later if still running so its `finally` blocks release sessions and locks before the hard limit.
 
 ### 15. Web Layer (HTML Pages)
 
@@ -1227,11 +1288,19 @@ logged and never fails the request. An endpoint that audits itself once per batc
   10 minutes later (a worker killed between taking and committing, or a Valkey answer that came after the
   throttle stopped waiting) is settled by the next sweep: dropped when a committed audit row names it (the
   commit went through, only the drop failed; the lookup reads only the log from an hour before the claims to
-  an hour after their TTL), else given back to its key or overflow count, which writes it later. The
+  an hour after their TTL, through the partial expression index `ix_security_audit_throttle_claim` on
+  `details->>'throttle_claim'` where `details ? 'throttle_claim'`, with the key as a literal so a generic plan
+  uses it too), else given back to its key or overflow count, which writes it later. The
   give-back drops the claim in the same script, so concurrent sweeps give it back once. An unreadable claim
   is logged and put back by one TTL; a failed lookup leaves the claims for the next run and the sweep goes
-  on. The event being written is not in its claim: like any buffered audit row, it is lost if the worker
-  dies before the commit. Where the throttle cannot be exact it errs towards counting twice, never towards
+  on. A claim record lives as long as its count could have waited (an hour for a per-address count, a week
+  for the others; never less than twice the claim TTL), and the claims index's expiry is only ever
+  lengthened. The event being written is not in its claim: like any buffered audit row, it is lost if the
+  worker dies before the commit. *Decided (2026-12-13): claiming the admitted event too is not done.* It
+  would add a claim write and its drop to every admitted event (most carry no count and take no claim
+  today), and the fallback row written on a Valkey timeout would need the mark as well, to save one event
+  per killed worker, the same exposure every buffered audit row has. Revisit only if rows of a killed worker
+  turn out to matter in practice. Where the throttle cannot be exact it errs towards counting twice, never towards
   losing a count of left-out events: a commit that lands after the claim's TTL, or one that went through but
   reported a failure, is given back too, and a Valkey answer after the wait leaves an event out and writes
   the row anyway. Only with a full claims index can a late Valkey answer still lose a count. Every row that
@@ -1269,6 +1338,45 @@ logged and never fails the request. An endpoint that audits itself once per batc
   (`ok`/`high`/`unknown`, `status: degraded` when high, still HTTP 200; one reading per process every 10 s;
   the bundled nginx serves `/health/` to internal networks only), and the `check-valkey-memory` beat task
   logs a warning every 5 minutes while it is high.
+- **Without Valkey** a policy can keep its window in the process instead of writing every event
+  (`local_fallback`, at most `MAX_LOCAL_WINDOWS` keys, oldest dropped): one row per worker, key and window. A
+  counted policy also counts the events it leaves out in the process (`audit_throttle_local.LOCAL_COUNTS`,
+  with the row template and policy, addresses capped as in Valkey). After the worker's first Valkey answer
+  every such count is given back to its key in Valkey (`give_back`), so the key's next row on any worker or
+  the sweep writes it; the key's next row in the process takes its own directly. The app tries once more at
+  shutdown. A count whose key is dropped from the full table, that has no local window to wait in, or that is
+  still there when the worker stops is lost and logged with its number of events. The recording routes use it: `meeting_media_played` (uncounted) and both
+  `meeting_media_downloaded` policies (counted), so a loop of `Range: bytes=0-0` while Valkey is down writes
+  one row a minute per worker.
+- **Address rotation.** `meeting_media_played` is throttled per caller, recording, address group and hour on
+  purpose. `audit_address_cap.write_first_addresses` writes the first `MAX_ADDRESS_ROWS` (10) distinct
+  addresses of a caller (user and API key), recording and hour as rows of their own (counted in Valkey,
+  `audit:throttle-spread:<key>`, a set of at most the cap: an address keeps its place when its window opens
+  again); further addresses go to one counted key per
+  caller, recording and hour (`details.address_cap`), whose repeats carry `suppressed` and `ips`. Without
+  Valkey there is no cap (the per-address fallback decides). `TRUSTED_PROXY_HOPS` set too high makes the
+  address client-chosen; the configuration guide says so.
+- **Refused link reviews.** `link_review` audits a refusal of the caller's own rights (`permission_denied`,
+  `agent_confirm_not_allowed`) as `access_denied` with `reason`, `edge`, `api_key_id` (and `on_behalf_of`),
+  `resource_type`/`resource_id` of the edge row, through the throttle (key per actor, key, reason and edge),
+  on REST, MCP and the web pages alike. The person's refusal stays `on_behalf_of_refused`.
+- **Wiki pages in audit details.** Typed link and link suggestion rows name both ends (`ref`, `other_ref`;
+  a page is `wiki:KEY/slug`). The agent session steps (`hidden_steps_clause`) leave out, at read time, a row
+  naming a page of a project whose wiki the reader may not read (`audit_hidden_pages`), as they leave out
+  rows naming a hidden issue. One predicate (`names_wiki_of_clause`) holds the shapes the audit writers are
+  known to name a page in: a `wiki:` ref in any string of the details, read with the ref grammar's leniency
+  (any space `str.strip` removes, NBSP included, around the scheme, colon, key and slash); a
+  `{"kind": "wiki_page", "project_id"}` object; or a page row (a `wiki_*` event, a `wiki_slug` detail, an
+  attachment on a page, `container_type = 'WikiPage'`, an `api_request` of a wiki route) whose `project_id`,
+  `project_key` or `params.project_key` is such a project. Every shape but the wiki events has "wiki" in the
+  details' text, so that text test runs before the one jsonpath walk; the hidden wikis are read once per
+  session and reader. The project's retired keys count too; a retired key now held by a
+  readable project is hidden as well (fail closed, no rename-time comparison). A new shape is added there,
+  not at a call site; writers log the canonical ref (`entity_link_refs.canonical_ref`) and the project id where they know it.
+  A row naming two linked items (typed links, link suggestion decisions, the MCP path read) is filed under a
+  project only when both ends are in it (`audit_link_project.shared_project`); across projects it names no
+  project, so only the admin audit log shows it (project readers see project-less rows of
+  `PROJECT_FREE_TOOLS` only). The admin audit log is for instance administrators only.
 - A failed sign-in stores `login_hint` only as the login of the account the attempt named, otherwise
   `login_known: false`: a password typed into the login field must not become readable.
   A password reset request stores the address only when it matches an account, otherwise
@@ -1405,7 +1513,11 @@ with the request so it survives the 4xx; an unknown receiver is written at most 
 `name`, `target_user_id`, `target_login`; an update adds `changes`, `secret_rotated` and `is_active`) never hold the
 token or the secret.
 
-**External systems (credential broker).** `CredentialBrokerService.deactivate_system` / `reactivate_system` set
+**External systems (credential broker).** Registration and deletion write
+`EXTERNAL_SYSTEM_REGISTERED` and `EXTERNAL_SYSTEM_DELETED` (Administration). They record the actor,
+system ID, name and type, and the API key ID when present. The system configuration and credential
+material stay out of these events. All lifecycle events commit with the system change.
+`CredentialBrokerService.deactivate_system` / `reactivate_system` set
 `external_systems.is_active` and write `EXTERNAL_SYSTEM_DEACTIVATED` / `_REACTIVATED` (Administration; actor = the
 administrator; `resource_type = "external_system"`; `system_id`, `name`, `system_type`, `credentials` = how many
 unexpired, unrevoked credentials the change paused or brought back, and `api_key_id` when an API key made it). A call
@@ -1415,6 +1527,8 @@ reads the system `FOR SHARE`, so it waits for a deactivation under way (`FOR UPD
 revokes nothing: reactivation brings back the credentials that have neither expired nor been revoked. To take them
 away for good, revoke them (`revoke_credential`, or the kill switch's `kill_system`). Deactivating takes access away,
 so an admin API key may do it; reactivating re-enables credentials and needs a session (`require_admin_session_api`).
+The reactivation preview reports how many credentials are restorable at read time. Reactivation returns
+the number restored by the action, which is zero if the system was already active.
 
 **Single sign-on events.** Each one is recorded by one function in `specivo.services.sso.events` (provider
 configuration through `ProviderService._emit`), which also writes a structured `specivo.sso` log line

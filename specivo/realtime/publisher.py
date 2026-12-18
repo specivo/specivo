@@ -48,6 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from specivo.core.after_commit import AfterCommitQueue
+from specivo.core.error_text import describe_error
 from specivo.core.redis import get_redis
 from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import TOPIC_PROJECT, LiveEvent, lacks_audience, split_topic
@@ -134,13 +135,12 @@ class RedisPublisher:
                     for event in events:
                         pipe.publish(self.channel, encode(event))
                     await pipe.execute()
-        except Exception as exc:  # Redis down costs live updates, never the write  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - Redis down costs live updates, never the write
             stats["publish_failed"] += len(events)
             logger.error(
-                "Lost %d live event(s): could not publish (%s: %s); clients recover on resync",
+                "Lost %d live event(s): could not publish (%s); clients recover on resync",
                 len(events),
-                type(exc).__name__,
-                exc,
+                describe_error(exc),
             )
 
 

@@ -9,7 +9,9 @@ The agent's authorship counts only for the person it works for now. Moved to
 another person, it lends the new person no authorship rights on the previous
 person's issues (the guard refuses), and under the ``own`` visibility it no
 longer sees them by authorship (list, issue page, search, live updates),
-while an issue assigned to it stays in sight. An issue that records nobody
+nor an issue assigned to it that the new person cannot see (an agent reads
+only what its person may; the administrator's user page lists such issues).
+An issue that records nobody
 (NULL) counts for no person's agent. People's own issues and autonomous
 agents work as before.
 """
@@ -314,13 +316,13 @@ async def test_a_moved_agent_stops_seeing_the_previous_persons_issues(
     assert await _sees(client, db_session, w, "omar", issue) == [True] * 4
 
 
-async def test_a_moved_agent_still_sees_an_issue_assigned_to_it(
+async def test_a_moved_agent_no_longer_sees_an_issue_assigned_to_it_that_its_person_cannot(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
     w = world
     issue = await _create(client, w, "own_agent", assigned_to_id=w.user("own_agent").id)
     await _move(db_session, w, "own_agent", "nina")
-    assert await _sees(client, db_session, w, "own_agent", issue) == [True] * 4
+    assert await _sees(client, db_session, w, "own_agent", issue) == [False] * 4
 
 
 async def test_moved_back_the_agent_sees_them_again(

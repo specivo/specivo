@@ -21,7 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import NotFoundError
 from specivo.models.role import Role, RoleBuiltin
 from specivo.services import link_suggestion_service as svc
-from specivo.services.entity_link_service import KIND_SIMILAR, EntityLinkService
+from specivo.services.entity_link_kinds import KIND_SIMILAR
+from specivo.services.entity_link_service import EntityLinkService
 from specivo.services.link_suggestion_decisions import decide
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.wiki_service import WikiService

@@ -1,6 +1,7 @@
 """A short-lived Redis cache of search query embeddings.
 
-Embedding a query runs the model on the server's CPU. People repeat queries,
+Embedding a query runs the model (in the embeddings worker, see
+:mod:`specivo.services.query_embedding_relay`). People repeat queries,
 page through results (each page is a new request) and search for the same
 popular terms, so the vector is kept in Redis for
 ``SEARCH_QUERY_EMBEDDING_CACHE_SECONDS`` (default 300; 0 turns it off).
@@ -18,16 +19,18 @@ there were no cache; a failure here never fails a search.
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import logging
 import re
-from array import array
 
 from specivo.core.config import get_settings
-from specivo.core.redis import get_redis
+from specivo.core.constants import MAX_QUERY_CHARS
+from specivo.core.error_text import describe_error
+from specivo.core.redis import REDIS_ERRORS, get_redis
 from specivo.models.search import EmbeddingModel
+from specivo.services import query_embedding_relay
 from specivo.services.embedding_service import EmbeddingService
+from specivo.services.query_embedding_relay import pack_vector, unpack_vector
 
 logger = logging.getLogger(__name__)
 
@@ -54,52 +57,48 @@ def cache_key(text: str, model: EmbeddingModel) -> str:
     return f"{_KEY_PREFIX}:{model.id}:{digest}"
 
 
-def _encode(vector: list[float]) -> str:
-    return base64.b64encode(array("f", vector).tobytes()).decode("ascii")
-
-
-def _decode(value: str | bytes, dimensions: int) -> list[float] | None:
-    try:
-        raw = base64.b64decode(value, validate=True)
-        floats = array("f")
-        floats.frombytes(raw)
-    except ValueError, TypeError:
-        return None
-    if len(floats) != dimensions:
-        return None
-    return floats.tolist()
-
-
-async def embed_query(service: EmbeddingService, text: str, model: EmbeddingModel) -> list[float] | None:
+async def embed_query(
+    service: EmbeddingService,
+    text: str,
+    model: EmbeddingModel,
+    *,
+    before_wait: query_embedding_relay.BeforeWait | None = None,
+) -> list[float] | None:
     """The query embedding of *text*, from the cache when it holds one.
 
-    Returns None when the model cannot run here, like
-    :meth:`EmbeddingService.generate_embedding`; that answer is not cached.
+    On a miss the vector comes from the embeddings worker or from this
+    process (``SEARCH_QUERY_EMBEDDER``, see
+    :mod:`specivo.services.query_embedding_relay`). Returns None when the
+    model cannot run or the worker did not answer in time; that answer is
+    not cached.
+    Only the first ``MAX_QUERY_CHARS`` characters count, so the key matches
+    the text that is embedded. *before_wait* runs just before the worker is
+    asked (see :func:`~specivo.services.query_embedding_relay.embed_query_text`).
     Exceptions from the model propagate, so the caller's handling of a broken
     model is unchanged.
     """
-    query = normalise_query(text)
+    query = normalise_query(text[:MAX_QUERY_CHARS])
     ttl = get_settings().search_query_embedding_cache_seconds
     if ttl <= 0:
-        return await service.generate_embedding(query, model, intent="query")
+        return await query_embedding_relay.embed_query_text(service, query, model, before_wait=before_wait)
 
     key = cache_key(query, model)
     redis = None
     try:
         redis = await get_redis()
         cached = await redis.get(key)
-    except Exception as exc:  # the cache is optional  # noqa: BLE001
-        logger.debug("Query embedding cache unavailable (%s)", exc)
+    except REDIS_ERRORS as exc:  # the cache is optional
+        logger.debug("Query embedding cache unavailable (%s)", describe_error(exc))
         cached = None
     if cached:
-        vector = _decode(cached, model.dimensions)
+        vector = unpack_vector(cached, model.dimensions)
         if vector is not None:
             return vector
 
-    vector = await service.generate_embedding(query, model, intent="query")
+    vector = await query_embedding_relay.embed_query_text(service, query, model, before_wait=before_wait)
     if vector is not None and redis is not None:
         try:
-            await redis.set(key, _encode(vector), ex=ttl)
-        except Exception as exc:  # the cache is optional  # noqa: BLE001
-            logger.debug("Could not store a query embedding (%s)", exc)
+            await redis.set(key, pack_vector(vector), ex=ttl)
+        except REDIS_ERRORS as exc:  # the cache is optional
+            logger.debug("Could not store a query embedding (%s)", describe_error(exc))
     return vector

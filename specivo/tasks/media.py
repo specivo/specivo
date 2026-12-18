@@ -35,6 +35,8 @@ from typing import Any
 
 from celery.signals import worker_ready
 
+from specivo.core.error_text import describe_error
+from specivo.core.redis import REDIS_ERRORS
 from specivo.tasks import MEDIA_QUEUE, MEDIA_WORKER, celery_app
 
 logger = logging.getLogger(__name__)
@@ -101,8 +103,8 @@ def probe(disk_filename: str) -> dict[str, Any]:
             result = ProbeResult(status="failed", error="file_missing")
         else:
             result = probe_file(path)
-    except Exception as exc:  # the result must still be written  # noqa: BLE001
-        logger.warning("Probing a media file failed: %s", type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - the result must still be written; logged
+        logger.warning("Probing a media file failed: %s", describe_error(exc))
         result = ProbeResult(status="failed", error="probe_error")
     return result.model_dump(mode="json")
 
@@ -134,7 +136,7 @@ def _consumes_media_queue(consumer: object) -> bool:
     try:
         queues = consumer.task_consumer.queues  # type: ignore[attr-defined]
         return any(queue.name == MEDIA_QUEUE for queue in queues)
-    except Exception:  # only decides whether to report  # noqa: BLE001
+    except AttributeError, TypeError:  # not a consumer we know: the report is optional
         return False
 
 
@@ -142,7 +144,7 @@ def _other_queues(consumer: object) -> list[str]:
     """The queues besides the media queue the starting worker listens on (empty when unknown)."""
     try:
         return sorted(q.name for q in consumer.task_consumer.queues if q.name != MEDIA_QUEUE)  # type: ignore[attr-defined]
-    except Exception:  # noqa: BLE001
+    except AttributeError, TypeError:  # not a consumer we know
         return []
 
 
@@ -165,8 +167,8 @@ def leave_report() -> dict[str, Any]:
     try:
         with valkey() as client:
             client.set(TOOLS_REPORT_KEY, json.dumps(report), ex=REPORT_TTL_SECONDS)
-    except Exception as exc:  # a status report must not stop the worker  # noqa: BLE001
-        logger.info("Could not leave the media tools report in Valkey: %s", type(exc).__name__)
+    except REDIS_ERRORS as exc:  # a status report must not stop the worker
+        logger.info("Could not leave the media tools report in Valkey: %s", describe_error(exc))
     return report
 
 

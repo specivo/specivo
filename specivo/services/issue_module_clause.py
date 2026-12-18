@@ -1,16 +1,16 @@
-"""The issues a reader may see in the link graph and the readers on it: visible, with issue tracking on.
+"""The issue tracking module as a predicate over ``issues``.
 
-``IssueService.visible_issues_clause`` is the issue read rule of roles and private issues. The link graph,
-glossary, decisions, context pack, who-knows and the knowledge report also follow the module switch, as they
-do for wiki pages (``projects_granting(..., module=True)``): in a project whose issue tracking module is off
-no issue is read through them, administrators included.
+Every issue read follows the module switch (``issue_read_rule``): in a project whose issue tracking
+module is off no issue is read, administrators included, as for wiki pages
+(``projects_granting(..., module=True)``). ``IssueService.visible_issues_clause`` already includes it;
+:func:`module_visible_issues_clause` stays as the name the graph readers use.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, select
+from sqlalchemy import select
 
 from specivo.models.issue import Issue
 from specivo.models.project import EnabledModule
@@ -30,9 +30,8 @@ def module_on_clause() -> ColumnElement[bool]:
 
 
 async def module_visible_issues_clause(session: AsyncSession, user: User) -> ColumnElement[bool]:
-    """``IssueService.visible_issues_clause`` narrowed to projects with issue tracking on; never None."""
+    """``IssueService.visible_issues_clause``, which is never None: the module switch binds administrators too."""
     from specivo.services.issue_service import IssueService
 
     visible = await IssueService().visible_issues_clause(session, user)
-    module_on = module_on_clause()
-    return module_on if visible is None else and_(visible, module_on)
+    return module_on_clause() if visible is None else visible

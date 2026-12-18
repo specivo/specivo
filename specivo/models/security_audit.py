@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Index, Integer, String, func
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import BigInteger, DateTime, FetchedValue, Index, Integer, String, func, text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
@@ -25,10 +25,27 @@ class SecurityAuditLog(Base):
     __table_args__ = (
         # The fewest indexes the read paths need: this is the hottest write
         # table. Event type and user are led by the composites below.
-        # BRIN for reads of a stretch of time with no other filter (the audit
-        # throttle sweep, the admin list filtered by date): PostgreSQL before 18
-        # cannot skip-scan the event type composite for them.
-        Index("idx_security_audit_created_at_brin", "created_at", postgresql_using="brin"),
+        # No BRIN on created_at (dropped by 0156): a read of a stretch of time
+        # with no other filter (the audit throttle sweep, the admin list
+        # filtered by date) uses the time B-tree below, or a skip scan of a
+        # composite ending in created_at; PostgreSQL 18, the minimum, has skip scans.
+        # The admin list's order (newest first, id breaking ties): a page is read
+        # from the index and the read stops after it, instead of sorting the range.
+        Index("ix_security_audit_created_at_id", text("created_at DESC"), text("id DESC")),
+        # The rows that name a login as an admin action's target (a former login's
+        # events); partial, as most rows carry no target login. Same expression as
+        # ``_target_login_clause``, which writes the key into the SQL so generic plans match too.
+        Index(
+            "ix_security_audit_target_login",
+            text("lower(details ->> 'target_login')"),
+            postgresql_where=text("(details ->> 'target_login') IS NOT NULL"),
+        ),
+        # The failed sign-ins that named a login (the other half of that lookup).
+        Index(
+            "ix_security_audit_login_hint",
+            text("lower(details ->> 'login_hint')"),
+            postgresql_where=text("event_type = 'login_failure'"),
+        ),
         Index("ix_security_audit_project_id", "project_id"),
         Index("ix_security_audit_resource", "resource_type", "resource_id"),
         # Composite indexes for admin listing: WHERE event_type = X ORDER BY created_at DESC
@@ -36,6 +53,15 @@ class SecurityAuditLog(Base):
         Index("ix_security_audit_user_id_created", "user_id", "created_at"),
         # The tool calls of one agent session, in order (session detail page).
         Index("ix_security_audit_agent_session_created", "agent_session_id", "created_at"),
+        # The audit throttle sweep's claim lookup (rows naming ``details.throttle_claim``): partial, as
+        # few rows carry one, so it costs next to nothing on the other writes.
+        Index(
+            "ix_security_audit_throttle_claim",
+            text("(details ->> 'throttle_claim')"),
+            postgresql_where=text("details ? 'throttle_claim'"),
+        ),
+        # The rows still without ``issue_ids``, for its backfill (migration 0155): empty once it is done.
+        Index("ix_security_audit_issue_ids_missing", "id", postgresql_where=text("issue_ids IS NULL")),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 
@@ -58,4 +84,8 @@ class SecurityAuditLog(Base):
     request_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     user_agent: Mapped[str | None] = mapped_column(String(512), nullable=True)
     details: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    # The issues the details and the resource name, derived by the ``trg_security_audit_issue_ids``
+    # trigger on insert (whatever is written is replaced; ``specivo.services.audit_issue_refs`` has the
+    # rule). NULL only on rows written before migration 0155 that its backfill job has not reached yet.
+    issue_ids: Mapped[list[int] | None] = mapped_column(ARRAY(Integer), nullable=True, server_default=FetchedValue())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

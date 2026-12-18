@@ -32,7 +32,7 @@ If semantic results are empty, the model files are probably missing from the ser
 the existing content hasn't been indexed yet. Keyword search still works in the meantime. The operator
 downloads the model (`docker compose exec api python -m specivo.cli.download_model`, or
 `make download-model`) and runs the indexing command
-(`docker compose exec api python -m specivo.cli.backfill_embeddings`). After that, new and edited
+(`docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings`). After that, new and edited
 content is indexed as it is saved: keyword search sees it at once, and semantic search a few seconds
 later, provided the `celery-embeddings` container is running. The steps, a way to check each one, and
 fixes are in
@@ -41,7 +41,10 @@ fixes are in
 If searching for an issue key like `ACME-42` finds the issue itself but not older issues or wiki pages
 that mention it, the search index predates key matching. An administrator can rebuild it with
 **Reindex now** under **Administration → Settings**, or `make reindex-fts` from the command line. The
-reindex runs in the background in small batches. Content you edit is updated as you save it.
+reindex runs in the background in small batches, each committed on its own; if it stops, starting it
+again resumes where it stopped (see
+[Long-running maintenance jobs](../install/configuration.md#maintenance-jobs)). Content you edit is
+updated as you save it.
 
 ## An AI agent gets a permission error
 

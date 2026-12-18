@@ -45,9 +45,10 @@
 
 {# --- Time entry "logged by" badge ---
    Usage: {{ time_logged_by_badge(entry) }} (entry with user and agent_session loaded)
-   Nothing for a person's entry. An agent-logged entry (TimeEntry.is_agent_logged)
+   Nothing for a person's entry typed by hand. An agent-logged entry (TimeEntry.is_agent_logged)
    shows "Agent" (MCP, or a service account) or "API" (a person's API key),
-   with the client of its agent session when known.
+   with the client of its agent session when known. A person's time logged by a
+   commit message shows "Commit".
 #}
 {% macro time_logged_by_badge(entry) %}
 {% if entry.is_agent_logged %}
@@ -58,6 +59,9 @@
   {%- if via_key %}{% trans %}API{% endtrans %}{% else %}{% trans %}Agent{% endtrans %}{% endif %}
   {%- if client %} · {{ client }}{% endif -%}
 </span>
+{% elif entry.source == 'commit' %}
+<span class="sp-badge-info sp-time-agent-badge" data-testid="time-commit-badge" data-source="commit"
+      title="{{ _('Logged by a commit message') }}">{% trans %}Commit{% endtrans %}</span>
 {% endif %}
 {% endmacro %}
 
@@ -156,7 +160,7 @@
    query: an urlencoded query string (no "?") kept on every link, such as active filters;
    it never holds page or per_page.
 #}
-{% macro pagination(total, paging, base_url, query="") %}
+{% macro pagination(total, paging, base_url, query="", total_label=none) %}
 {% set last_page = paging.last_page(total) %}
 {% if paging.past_end(total) %}
 <div class="sp-pagination sp-pagination-past-end" role="status" data-testid="pagination-past-end">
@@ -168,7 +172,7 @@
 {% elif total > 0 %}
 <nav class="sp-pagination" aria-label="{{ _('Pagination') }}">
   <div class="sp-pagination-info">
-    {% trans first=paging.first_row(total), last=paging.last_row(total), total=total %}%(first)s–%(last)s of %(total)s{% endtrans %}
+    {% trans first=paging.first_row(total), last=paging.last_row(total), total=(total_label or total) %}%(first)s–%(last)s of %(total)s{% endtrans %}
     {% if last_page > 1 %}<span class="sp-pagination-page-of">· {% trans page=paging.page, pages=last_page %}Page %(page)s of %(pages)s{% endtrans %}</span>{% endif %}
   </div>
   {% if last_page > 1 %}

@@ -2,7 +2,7 @@
 
 Every route needs ``manage_project``. A private project the
 caller cannot reach answers 404, like every project route. A change (create,
-update, delete, test event) by an agent also needs its person's
+update, delete, test event) or a read by an agent also needs its person's
 ``manage_project`` (403 ``on_behalf_of_not_permitted``, audited).
 """
 
@@ -25,7 +25,7 @@ from specivo.schemas.webhook import (
     WebhookSecretOut,
     WebhookUpdate,
 )
-from specivo.services import acting_principal, agent_write_guard
+from specivo.services import acting_principal, agent_read_guard, agent_write_guard
 from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
@@ -55,12 +55,17 @@ async def _require_admin_for_private(db: AsyncSession, user: User, private: bool
 
 
 async def _require_manage_project(user: User, project_id: int, db: AsyncSession, *, write: bool = False) -> None:
-    """Raise 403 if user lacks manage_project permission for the project; for a *write*, its person too (an agent)."""
+    """Raise 403 if user lacks manage_project permission for the project; an agent's person needs it too.
+
+    A *write* checks the person through ``agent_write_guard``, a read through ``agent_read_guard``.
+    """
     if not await check_permission(user, project_id, Permission.MANAGE_PROJECT, db):
         await acting_principal.refuse_held_back_admin(db, user)
         raise PermissionDeniedError("Permission required: manage_project")
     if write:
         await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project_id)
+    else:
+        await agent_read_guard.require(db, user, Permission.MANAGE_PROJECT, project_id)
 
 
 @router.get("/", response_model=list[WebhookOut])

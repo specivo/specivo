@@ -1,9 +1,10 @@
 """Recurring pattern writes over MCP by an agent acting for a person (world: ``on_behalf_recurring_world``).
 
 The tools reach the pattern service's "on behalf of" guard, authenticated by
-API key as a real client is. ``for_priya`` (person outside ``home``) and
-``for_dana`` (person without ``manage_recurring_tasks``) get a tool error for
-every write and nothing is stored. ``for_alex`` (for a member) and ``loner``
+API key as a real client is. ``for_dana`` (person without ``manage_recurring_tasks``) gets the guard's tool
+error for every write, ``for_priya`` (person outside ``home``) "not found" (an
+agent reaches only the projects its person reaches); both are audited and
+nothing is stored. ``for_alex`` (for a member) and ``loner``
 (autonomous) work as before. Taking a series over follows the same rule. An
 agent's update of someone else's pattern makes it the last writer, checked for
 its person at generation. A skip leaves a generated issue the agent itself
@@ -46,6 +47,7 @@ from tests.integration.on_behalf_recurring_world import (
     refusals,
     stored_pattern,
 )
+from tests.integration.on_behalf_rest import audited_permissions, refusal_text
 
 pytestmark = [
     pytest.mark.integration,
@@ -80,7 +82,7 @@ async def _refused(db: AsyncSession, w: World, who: str, tool: Tool, **kwargs: A
     with pytest.raises(ToolError) as exc:
         await _call(w, who, tool, **kwargs)
     await _reload(db, w)
-    assert "may not make this change" in str(exc.value), str(exc.value)
+    assert refusal_text(who) in str(exc.value), str(exc.value)
 
 
 def _create_args(w: World, name: str) -> dict[str, Any]:
@@ -119,7 +121,7 @@ async def test_pattern_writes_are_refused_when_the_person_may_not_manage_recurri
     assert stored is not None and stored.name == "Daily check"
     assert await exceptions_of(db_session, pid) == []
     rows = await refusals(db_session, w.user(who))
-    assert rows and {row.permission for row in rows} == {"manage_recurring_tasks"}
+    assert rows and {row.permission for row in rows} == audited_permissions(who, "manage_recurring_tasks")
 
 
 @pytest.mark.parametrize("who", ["for_alex", "loner"])
@@ -152,6 +154,7 @@ async def test_take_over_is_refused_when_the_person_may_not_manage_recurring_tas
     )
     stored = await stored_pattern(db_session, w.pattern_id)
     assert stored is not None and stored.author_id == w.user("alex").id
+    assert await refusals(db_session, w.user(who))
 
 
 @pytest.mark.parametrize("who", ["for_alex", "loner"])
@@ -187,7 +190,7 @@ async def test_an_agents_update_of_someone_elses_pattern_is_checked_for_its_pers
     await db_session.commit()
     assert created == []
     assert [(e.reason, e.missing_permission) for e in await exceptions_of(db_session, w.pattern_id)] == [
-        ("on_behalf_of_not_permitted", "add_issues")
+        ("last_writer_not_permitted", "add_issues")
     ]
 
 

@@ -281,10 +281,11 @@ Agents get no push: ask when you start or resume a session.
    (`concept:ACME/sso`). An issue or page whose subject, title or text holds one of its terms (whole
    words, outside code and URLs) mentions it by rule: `{{rule:glossary}}`, label `1.00`.
 12. Citing: refs are `ACME-12` (`ACME-12#3` is its comment 3), `wiki:ACME/<slug>` (`#2` a comment),
-   `meeting:ACME/12` (`#p41` its passage 41), `decision:ACME/12`; a renamed project's old key still
-   works. Before you answer with citations, `specivo_resolve_refs(refs, since=...)` says per ref whether you may still
-   open it, its `url` and `updated_at`, `changed` after `since`, and `current` when its ref changed
-   (cite that one). A ref you may not open answers like one that does not exist (`visible: false`).
+   `meeting:ACME/12` (`#p41` its passage 41), `decision:ACME/12`, `attachment:7`, `commit:<sha>`,
+   `pr:5`; a renamed project's old key still works. Before you answer with citations,
+   `specivo_resolve_refs(refs, since=...)` says per ref whether you may still open it, its `url` and
+   `updated_at`, `changed` after `since`, and `current` when its ref changed (cite that one). A ref you
+   may not open answers like one that does not exist (`visible: false`).
 
 ### Connecting issues and pages (the link graph)
 - Issue to issue: add a relation with `specivo_add_relation` (`blocks`, `relates`, `duplicates`, ...)
@@ -527,14 +528,20 @@ An unknown name or id is an error naming the argument, never an empty list.
 
 ### Filter issues by metadata
 `specivo_list_issues` accepts `metadata_filters=["key=value", ...]`. Pairs are
-AND-combined. Each pair matches when the issue's metadata satisfies either:
-- scalar equality: `issue_metadata->>'key' = 'value'`, OR
-- array containment: `issue_metadata->'key' @> '["value"]'` (the array stored
-  at *key* contains *value*).
+AND-combined. Each pair matches when the value stored at *key*, read as text,
+equals *value* (`severity=3` matches the number 3, `flag=true` the boolean),
+or when the list stored at *key* contains the string *value*.
 
 So `metadata_filters=["component=frontend"]` matches both
 `component: "frontend"` and `component: ["frontend", "backend"]`. Discover
 available keys with `specivo_list_metadata_schemas(project_key)`.
+
+### Page through a long issue list
+`specivo_list_issues` shows the total up to 1000 (`1000+ total` past that) and
+sums the hours of at most 5000 issues (a larger listing says so instead of a
+sum). When more issues follow, its last line is `Next page: cursor=...`: call it
+again with that `cursor` and the same sort and filters. `offset` works up to
+1000; the cursor reaches any depth at the same cost.
 
 ## File uploads (attachments)
 
@@ -774,7 +781,7 @@ def _build_tool_table(mcp_server: MCPServer | None = None) -> str:
                 if tool.name not in summaries:
                     desc = tool.description or ""
                     summaries[tool.name] = desc.split("\n")[0][:80]
-        except Exception:  # noqa: BLE001, S110
+        except Exception:  # noqa: BLE001, S110 - private SDK attribute; the static summaries stand without it
             pass
 
     rows: list[str] = []

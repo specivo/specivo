@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, cast
 
 from fastapi import Request
-from sqlalchemy import CursorResult, and_, delete, exists, false, func, or_, select, text, union
+from sqlalchemy import CursorResult, and_, delete, exists, func, or_, select, text, union
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
@@ -22,11 +22,12 @@ from specivo.core.exceptions import (
     PermissionDeniedError,
     ValidationError,
 )
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
 from specivo.models.member import Member, MemberRole
-from specivo.models.project import PROJECT_STATUS_ACTIVE, EnabledModule, Project, ProjectKeyAlias
+from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
 from specivo.models.role import Role, RoleBuiltin
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
@@ -34,20 +35,17 @@ from specivo.models.wiki import Wiki, WikiPage
 from specivo.realtime.control import access_changed
 from specivo.schemas.knowledge_health import KNOWLEDGE_HEALTH_SETTING
 from specivo.schemas.project import KNOWN_MODULES, ProjectCreate, ProjectUpdate
-from specivo.services import agent_write_guard
+from specivo.services import agent_write_guard, project_reach
 from specivo.services.anonymous_user_service import real_users_clause, refuse_anonymous_user
-from specivo.services.api_key_scope import acts_as_admin, is_global_admin, project_in_scope, scope_clause
+from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
 from specivo.services.branch_name import BRANCH_NAME_SETTINGS_KEY
 from specivo.services.computed_metadata_service import COMPUTED_METADATA_SETTINGS_KEY
 from specivo.services.entity_link_nodes import GRAPH_METADATA_KEYS_SETTING
 from specivo.services.entity_link_people import PEOPLE_EDGES_SETTING
 from specivo.services.permission_service import (
     Permission,
-    anonymous_role,
     check_permission,
     clear_role_cache,
-    member_principal_clause,
-    membership_roles,
     projects_granting,
 )
 from specivo.services.project_privacy_settings import apply_audited_settings, refuse_key_privilege_settings
@@ -347,7 +345,7 @@ class ProjectService:
         return project
 
     async def require_project_access(self, session: AsyncSession, project: Project, user: User) -> None:
-        """Raise unless *user* may reach *project* at all.
+        """Raise unless *user* may reach *project* at all (``specivo.services.project_reach``).
 
         - Admins reach every project.
         - The anonymous user reaches a project only while its anonymous role
@@ -360,6 +358,10 @@ class ProjectService:
         - A private project is reached through membership, held by the user or
           by a user group they belong to. Anyone else gets ``NotFoundError``
           (404, not 403) so project keys cannot be enumerated.
+        - An agent working for a person reaches a project only while that
+          person reaches it too; else ``NotFoundError``, audited
+          (``on_behalf_of_refused``). A missing or inactive person reaches
+          nothing.
 
         Reaching a project grants nothing by itself: what can be read there is
         decided by ``check_permission`` and issue visibility.
@@ -368,19 +370,16 @@ class ProjectService:
         found, for admins too.
         """
         if not project_in_scope(project.id):
-            raise NotFoundError(f"Project '{project.key}' not found")
-        if acts_as_admin(user):
-            return
-        if user.is_anonymous:
-            if await anonymous_role(session, project) is None:
-                raise AnonymousAccessDeniedError()
-            return
-        if project.is_public:
-            return
-        # The membership rows the permission checks resolve (and cache for the
-        # session): a page that has checked a permission here asks nothing again.
-        if await membership_roles(session, user, project) is None:
-            raise NotFoundError(f"Project '{project.key}' not found")
+            raise project_reach.not_found(project)
+        await project_reach.require_reach(session, project, user)
+
+    async def can_reach(self, session: AsyncSession, project: Project, user: User) -> bool:
+        """Whether :meth:`require_project_access` would admit *user*, without auditing a refusal.
+
+        For deciding what a page shows (a project's lineage), not for a request
+        the caller made: an agent is not audited for a parent it never asked for.
+        """
+        return project_in_scope(project.id) and await project_reach.reaches_quietly(session, project, user)
 
     async def get_readable_by_key(self, session: AsyncSession, key: str, user: User) -> Project:
         """Resolve a project *user* may reach, refusing anonymous visitors uniformly.
@@ -473,34 +472,15 @@ class ProjectService:
         public, active projects opted in to anonymous reading, and nothing
         while the instance switch is off. Signed-in users match public
         projects and projects they hold a membership on, directly or through
-        a user group. Everyone is narrowed to the authenticating API key's
-        project limit (``specivo.services.api_key_scope``).
+        a user group. An agent working for a person matches only what both
+        match (``project_reach.reach_clause``). Everyone is narrowed to the
+        authenticating API key's project limit (``specivo.services.api_key_scope``).
         """
-        clause = await self._accessible_projects_clause(session, user)
+        clause = await project_reach.reach_clause(session, user)
         limit = scope_clause(Project.id)
         if limit is None:
             return clause
         return limit if clause is None else and_(clause, limit)
-
-    async def _accessible_projects_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
-        """``accessible_projects_clause`` before the API key project limit is applied."""
-        if acts_as_admin(user):
-            return None
-        if user.is_anonymous:
-            from specivo.services.anonymous_access_service import is_anonymous_access_enabled
-
-            if not await is_anonymous_access_enabled(session):
-                return false()
-            # A non-empty list is always within the ceiling
-            # (ck_projects_anonymous_permissions_allowed); the predicate
-            # matches ix_projects_anonymous_readable.
-            return and_(
-                Project.is_public.is_(True),
-                Project.status == PROJECT_STATUS_ACTIVE,
-                Project.anonymous_permissions.op("<>")(text("'[]'::jsonb")),
-            )
-        member_projects = select(Member.project_id).where(member_principal_clause(user.id)).scalar_subquery()
-        return or_(Project.is_public.is_(True), Project.id.in_(member_projects))
 
     async def list_all_admin(self, session: AsyncSession, user: User) -> list[Project]:
         """List all projects (including archived). Admin use only."""
@@ -624,7 +604,6 @@ class ProjectService:
         - new_parent_id is not a descendant of the project (cycle).
         - new_parent_id references an existing project (or is None for root).
         """
-        from sqlalchemy import text
 
         from specivo.core.exceptions import AppError, NotFoundError
 
@@ -692,7 +671,7 @@ class ProjectService:
         Admin-only. Re-keys all issues atomically. Stores old key as alias
         for redirect lookups.
         """
-        from sqlalchemy import text, update
+        from sqlalchemy import update
 
         issues_rekeyed = 0
 
@@ -778,17 +757,19 @@ class ProjectService:
                 message=f"Project '{project.key}' has subprojects; delete or move them before deleting it"
             )
         access_changed(session, project_id=project.id)
-        # Meeting recordings are attachments without a foreign key to their meeting: removed
-        # here (files after the commit), or the cascade would leave them on disk for good.
+        from specivo.services.attachment_cleanup import collect_project_attachment_ids, remove_orphan_attachment_rows
         from specivo.services.meeting_media_store import remove_project_media
 
         await remove_project_media(session, project.id)
+        attachment_ids = await collect_project_attachment_ids(session, project.id)
         # Meeting transcripts are in schema ``conv``, which no cascade reaches: deleted here.
         from specivo.services.meeting_conversation import delete_project_transcripts
 
         await delete_project_transcripts(session, project.id)
         await session.delete(project)
         await session.flush()
+        # A concurrent issue move can take an attachment out of the cascade.
+        await remove_orphan_attachment_rows(session, only_ids=attachment_ids)
         clear_role_cache(session)
 
     # -----------------------------------------------------------------------
@@ -1246,7 +1227,7 @@ class ProjectService:
                 func.count().label("total"),
                 func.count().filter(Issue.status_id.in_(done_sub)).label("done_count"),
             )
-            .where(Issue.project_id.in_(project_ids))
+            .where(id_in(Issue.project_id, project_ids))
             .group_by(Issue.project_id)
         )
         from specivo.services.issue_service import IssueService
@@ -1277,7 +1258,7 @@ class ProjectService:
                 User.preferences,
             )
             .join(User, Member.user_id == User.id)
-            .where(Member.project_id.in_(project_ids), real_users_clause())
+            .where(id_in(Member.project_id, project_ids), real_users_clause())
             .order_by(Member.project_id, Member.id)
         )
         via_group_stmt = (
@@ -1290,7 +1271,7 @@ class ProjectService:
             )
             .join(UserGroupMember, UserGroupMember.group_id == Member.group_id)
             .join(User, User.id == UserGroupMember.user_id)
-            .where(Member.project_id.in_(project_ids))
+            .where(id_in(Member.project_id, project_ids))
             .order_by(Member.project_id, User.id)
         )
 
@@ -1318,19 +1299,19 @@ class ProjectService:
         # --- Group-held membership rows per project ---
         group_stmt = (
             select(Member.project_id, func.count().label("group_count"))
-            .where(Member.project_id.in_(project_ids), Member.group_id.is_not(None))
+            .where(id_in(Member.project_id, project_ids), Member.group_id.is_not(None))
             .group_by(Member.project_id)
         )
         for group_row in (await session.execute(group_stmt)).all():
             stats[group_row.project_id]["group_count"] = group_row.group_count
 
         # --- Wiki page counts, where *reader* may read the wiki and its module is on ---
-        listed = (await session.execute(select(Project).where(Project.id.in_(project_ids)))).scalars().all()
+        listed = (await session.execute(select(Project).where(id_in(Project.id, project_ids)))).scalars().all()
         wiki_readable = await projects_granting(session, reader, listed, Permission.VIEW_WIKI, module=True)
         wiki_stmt = (
             select(Wiki.project_id, func.count(WikiPage.id).label("page_count"))
             .join(WikiPage, Wiki.id == WikiPage.wiki_id)
-            .where(Wiki.project_id.in_(sorted(wiki_readable)), WikiPage.deleted_at.is_(None))
+            .where(id_in(Wiki.project_id, sorted(wiki_readable)), WikiPage.deleted_at.is_(None))
             .group_by(Wiki.project_id)
         )
         wiki_rows = (await session.execute(wiki_stmt)).all()
@@ -1339,7 +1320,7 @@ class ProjectService:
 
         # --- Enabled modules ---
         module_stmt = select(EnabledModule.project_id, EnabledModule.name).where(
-            EnabledModule.project_id.in_(project_ids)
+            id_in(EnabledModule.project_id, project_ids)
         )
         module_rows = (await session.execute(module_stmt)).all()
         for module_row in module_rows:

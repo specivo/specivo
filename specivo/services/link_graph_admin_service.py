@@ -14,11 +14,17 @@ guarded twice, so only one runs per scope:
   redelivered or retried message, or an import rebuilding the same project
   (which takes the same key as a transaction lock).
 
-Each source is rebuilt and committed on its own
-(``EntityLinkService.rebuild_sources(..., commit_each=True)``), so the run
-never holds one long transaction, and the queued per-source rebuilds that
-saves trigger meanwhile interleave safely: both take the source's own lock
-before reading its text, and whichever runs last reads the latest text.
+The sources are read by keyset pages (``LINK_SCAN_PAGE`` ids of one type,
+``WHERE id > :last ORDER BY id``), so no list of every source id is held in
+memory. A page's sources whose text is unchanged since their links were built
+are skipped (``entity_link_digest``; ``force`` rebuilds them anyway); the rest
+are rebuilt ``LINK_REBUILD_BATCH`` per transaction, each committed with the
+run's cursor (``maintenance_jobs``, job ``link_rebuild``). A run that stops
+resumes from that cursor when started again (``restart`` starts over). A batch
+holds the locks of its sources for well under a second; the queued
+per-source rebuilds that saves trigger meanwhile take a source's own lock
+before reading its text, so whichever runs last reads the latest text. A
+source that fails inside a batch is retried in a transaction of its own.
 
 A run that gets through every source stamps ``projects.links_rebuilt_at``
 (every project for an instance-wide run). A project where it is ``NULL`` was
@@ -33,21 +39,27 @@ import json
 import logging
 import time
 import uuid
+from bisect import bisect_right
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy import and_, exists, false, func, or_, select, true, update
+from sqlalchemy import Select, and_, exists, false, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from specivo.core.lock_namespaces import LockNamespace
+from specivo.core.sql_ids import id_in, id_not_in
+from specivo.core.task_limits import raise_if_soft_limit_reached
 from specivo.models.attachment import Attachment
-from specivo.models.entity_link import EntityLink
+from specivo.models.entity_link import SOURCE_ISSUE, SOURCE_JOURNAL, SOURCE_TYPES, EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
+from specivo.models.maintenance_job import MaintenanceJob
 from specivo.models.project import EnabledModule, Project
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
+from specivo.services import maintenance_jobs as jobs
+from specivo.services.api_key_scope import is_global_admin
 
 logger = logging.getLogger(__name__)
 
@@ -55,8 +67,14 @@ logger = logging.getLogger(__name__)
 LINK_REBUILD_LOCK_NAMESPACE = int(LockNamespace.LINK_REBUILD)
 #: Seconds the Redis run lock lives without a refresh; the task refreshes it after every batch.
 LINK_REBUILD_LOCK_TTL = 300
-#: Sources per progress report and lock refresh.
+#: Source ids read per keyset page: checked for changes together, then the progress is reported
+#: and the run lock refreshed.
+LINK_SCAN_PAGE = 1000
+#: Sources rebuilt per committed transaction: their source and project locks are held until it commits,
+#: so it stays well under a second.
 LINK_REBUILD_BATCH = 100
+#: Failures listed in a run's summary.
+LINK_REBUILD_ERRORS_KEPT = 10
 #: Unresolved targets listed in the stats.
 STATS_TOP_UNRESOLVED = 5
 #: ``triggered_by`` of a rebuild the backfill task queued.
@@ -109,24 +127,34 @@ def last_result_key(project_id: int | None) -> str:
     return base if project_id is None else f"{base}:project:{project_id}"
 
 
-async def source_keys(session: AsyncSession, project_id: int | None) -> list[tuple[str, int]]:
-    """Every text source of a project (or the instance): issues, comments with text, live wiki pages."""
-    issues = select(Issue.id).order_by(Issue.id)
-    journals = select(Journal.id).where(Journal.notes.is_not(None), Journal.notes != "").order_by(Journal.id)
-    pages = (
-        select(WikiPage.id)
-        .join(Wiki, Wiki.id == WikiPage.wiki_id)
-        .where(WikiPage.deleted_at.is_(None))
-        .order_by(WikiPage.id)
-    )
+def _source_page(source_type: str, project_id: int | None, after: int, limit: int | None) -> Select[Any]:
+    """The next *limit* ids of a source type in the scope after *after* (keyset paging)."""
+    if source_type == SOURCE_ISSUE:
+        stmt = select(Issue.id).where(Issue.id > after)
+        if project_id is not None:
+            stmt = stmt.where(Issue.project_id == project_id)
+        return stmt.order_by(Issue.id).limit(limit)
+    if source_type == SOURCE_JOURNAL:
+        stmt = select(Journal.id).where(Journal.id > after, Journal.notes.is_not(None), Journal.notes != "")
+        if project_id is not None:
+            stmt = stmt.where(Journal.project_id == project_id)
+        return stmt.order_by(Journal.id).limit(limit)
+    stmt = select(WikiPage.id).join(Wiki, Wiki.id == WikiPage.wiki_id)
+    stmt = stmt.where(WikiPage.id > after, WikiPage.deleted_at.is_(None))
     if project_id is not None:
-        issues = issues.where(Issue.project_id == project_id)
-        journals = journals.where(Journal.project_id == project_id)
-        pages = pages.where(Wiki.project_id == project_id)
-    keys: list[tuple[str, int]] = []
-    for source_type, stmt in (("issue", issues), ("journal", journals), ("wiki_page", pages)):
-        keys.extend((source_type, source_id) for source_id in (await session.execute(stmt)).scalars())
-    return keys
+        stmt = stmt.where(Wiki.project_id == project_id)
+    return stmt.order_by(WikiPage.id).limit(limit)
+
+
+async def _expected_sources(session: AsyncSession, project_id: int | None) -> tuple[int | None, bool]:
+    """Sources a run visits: the planner's estimate for the instance (every journal counted), a count for a project."""
+    if project_id is None:
+        return sum([await jobs.estimate_rows(session, table) for table in ("issues", "journals", "wiki_pages")]), True
+    total = 0
+    for source_type in SOURCE_TYPES:
+        page = _source_page(source_type, project_id, 0, None).order_by(None).subquery()
+        total += int(await session.scalar(select(func.count()).select_from(page)) or 0)
+    return total, False
 
 
 async def run_full_rebuild(
@@ -135,22 +163,44 @@ async def run_full_rebuild(
     *,
     triggered_by: str | None = None,
     progress: Callable[[int, int], Awaitable[None]] | None = None,
+    restart: bool = False,
+    force: bool = False,
+    task_id: str | None = None,
 ) -> dict[str, Any]:
-    """Rebuild every source of the scope, a source per transaction; return the summary it stores.
+    """Rebuild the scope's sources batch by batch; return the summary it stores.
 
-    *progress* is awaited after each batch with ``(processed, total)``; the
-    task reports it and refreshes its run lock there. The caller holds the
-    run's locks; this only does the work and writes the last result.
+    Sources whose text is unchanged since their links were built are skipped
+    (``entity_link_digest``) unless *force*. A run that did not finish resumes
+    from its cursor (``maintenance_jobs``, job ``link_rebuild``) unless
+    *restart*. *progress* is awaited after each batch with
+    ``(processed, total)``, the total an estimate for the instance; the task
+    reports it and refreshes its run lock there. The caller holds the run's
+    locks; this only does the work and writes the last result.
     """
     from specivo.core.utils import utcnow
     from specivo.services import acting_principal
 
     started = time.monotonic()
-    started_at = utcnow().isoformat()
+    async with factory() as session:
+        run = await jobs.start(
+            session,
+            jobs.JOB_LINK_REBUILD,
+            jobs.project_scope(project_id),
+            params={"force": force},
+            restart=restart,
+            task_id=task_id,
+            total=lambda: _expected_sources(session, project_id),
+        )
+        await session.commit()
+        started_at = await session.scalar(select(MaintenanceJob.started_at).where(_job_row(run)))
     # Started from settings, the backfill or the command line, the rebuild is
     # autonomous: a rule it runs acts for nobody (text links name their author).
-    with acting_principal.autonomous():
-        total, failures = await _rebuild_in_batches(factory, project_id, progress)
+    try:
+        with acting_principal.autonomous():
+            await _rebuild_in_batches(factory, run, project_id, progress, force=force)
+    except jobs.STOPPED as exc:
+        await jobs.record_failure(factory, run, exc)
+        raise
 
     async with factory() as session:
         # Links into the project itself: the summary is shown to anyone who
@@ -158,47 +208,137 @@ async def run_full_rebuild(
         inside = None if project_id is None else EntityLink.target_project_id == project_id
         stats = await edge_counts(session, project_id, inside)
         summary: dict[str, Any] = {
-            "status": "success" if not failures else "partial",
-            "started_at": started_at,
+            "status": "success" if not run.stats.get("failed") else "partial",
+            "started_at": started_at.isoformat() if started_at is not None else utcnow().isoformat(),
             "finished_at": utcnow().isoformat(),
             "duration_seconds": round(time.monotonic() - started, 1),
             "triggered_by": triggered_by,
-            "sources": total,
-            "failed": len(failures),
-            "errors": [f"{t} {i}: {reason}"[:300] for (t, i), reason in failures[:10]],
+            "sources": run.processed,
+            "rebuilt": int(run.stats.get("rebuilt", 0)),
+            "skipped": int(run.stats.get("skipped", 0)),
+            "resumed": run.resumed,
+            "failed": int(run.stats.get("failed", 0)),
+            "errors": list(run.stats.get("errors", [])),
             "edges": stats["total"],
             "unresolved": stats["unresolved"],
         }
+        logger.info("Link graph rebuild of project %s: %s", project_id, summary)
         await store_last_result(session, project_id, summary)
         # Every source was read (failures are in the summary), so the project
         # counts as indexed and the backfill task leaves it alone.
         await mark_rebuilt(session, project_id)
+        await jobs.finish(session, run)
         await session.commit()
     return summary
 
 
+def _job_row(run: jobs.JobRun) -> Any:
+    return and_(MaintenanceJob.job == run.job, MaintenanceJob.scope == run.scope)
+
+
 async def _rebuild_in_batches(
     factory: async_sessionmaker[AsyncSession],
+    run: jobs.JobRun,
     project_id: int | None,
     progress: Callable[[int, int], Awaitable[None]] | None,
-) -> tuple[int, list[tuple[tuple[str, int], str]]]:
-    """Rebuild every source of the scope in batches; return how many there were and the failures."""
+    *,
+    force: bool,
+) -> None:
+    """Walk the scope's sources type by type, a keyset page at a time, from the run's cursor on."""
+    phases = list(SOURCE_TYPES)
+    first = phases.index(run.cursor["phase"]) if run.cursor.get("phase") in phases else 0
+    for source_type in phases[first:]:
+        after = int(run.cursor.get("last_id", 0)) if run.cursor.get("phase") == source_type else 0
+        while True:
+            async with factory() as session:
+                ids = list(
+                    (await session.execute(_source_page(source_type, project_id, after, LINK_SCAN_PAGE))).scalars()
+                )
+                await session.commit()
+            if not ids:
+                break
+            await _rebuild_page(factory, run, source_type, ids, progress, force=force)
+            after = ids[-1]
+
+
+async def _rebuild_page(
+    factory: async_sessionmaker[AsyncSession],
+    run: jobs.JobRun,
+    source_type: str,
+    ids: list[int],
+    progress: Callable[[int, int], Awaitable[None]] | None,
+    *,
+    force: bool,
+) -> None:
+    """Rebuild the sources of a page that need it, ``LINK_REBUILD_BATCH`` per transaction, moving the cursor with each.
+
+    *progress* runs after every batch: it also keeps the run lock alive, so a
+    page of slow sources cannot outlast the lock.
+
+    A source that fails inside a batch (a lock timeout, a deadlock with a
+    queued per-source rebuild) is tried again on its own once the batch is
+    committed, and counted as failed only if that fails too.
+    """
+    from specivo.services.entity_link_digest import sources_to_rebuild
     from specivo.services.entity_link_index import defer_entity_links
     from specivo.services.entity_link_service import EntityLinkService
 
     service = EntityLinkService()
     async with factory() as session:
-        keys = await source_keys(session, project_id)
-    total = len(keys)
-    failures: list[tuple[tuple[str, int], str]] = []
-    for i in range(0, total, LINK_REBUILD_BATCH):
-        batch = keys[i : i + LINK_REBUILD_BATCH]
+        todo = list(ids) if force else await sources_to_rebuild(session, source_type, ids)
+        await session.commit()
+    batches = [todo[i : i + LINK_REBUILD_BATCH] for i in range(0, len(todo), LINK_REBUILD_BATCH)] or [[]]
+    counted = 0
+    for number, batch in enumerate(batches):
+        raise_if_soft_limit_reached()  # past the task's soft limit: stop between batches, the last one committed
+        # The last batch also covers the unchanged sources after it, up to the end of the page.
+        last_id = ids[-1] if number == len(batches) - 1 else batch[-1]
+        upto = bisect_right(ids, last_id)
         async with factory() as session:
             defer_entity_links(session)
-            failures.extend(await service.rebuild_sources(session, batch, commit_each=True))
-        if progress is not None:
-            await progress(min(i + LINK_REBUILD_BATCH, total), total)
-    return total, failures
+            failed = await service.rebuild_sources(session, [(source_type, i) for i in batch])
+            stats = _add_counts(run.stats, rebuilt=len(batch) - len(failed), skipped=upto - counted - len(batch))
+            await jobs.advance(session, run, {"phase": source_type, "last_id": last_id}, upto - counted, stats)
+            await session.commit()
+        counted = upto
+        await _after_batch(factory, service, run, failed, progress)
+
+
+async def _after_batch(
+    factory: async_sessionmaker[AsyncSession],
+    service: Any,
+    run: jobs.JobRun,
+    failed: list[tuple[tuple[str, int], str]],
+    progress: Callable[[int, int], Awaitable[None]] | None,
+) -> None:
+    """Retry the batch's failed sources one by one, then report progress (which keeps the run lock alive)."""
+    if failed:
+        await _retry_alone(factory, service, run, [key for key, _reason in failed])
+    if progress is not None:
+        await progress(run.processed, max(run.total or 0, run.processed))
+
+
+async def _retry_alone(
+    factory: async_sessionmaker[AsyncSession], service: Any, run: jobs.JobRun, keys: list[tuple[str, int]]
+) -> None:
+    """Rebuild *keys* one transaction each; record the ones that fail again in the run's stats."""
+    from specivo.services.entity_link_index import defer_entity_links
+
+    async with factory() as session:
+        defer_entity_links(session)
+        failures = await service.rebuild_sources(session, keys, commit_each=True)
+        errors = [*run.stats.get("errors", []), *(f"{t} {i}: {reason}"[:300] for (t, i), reason in failures)]
+        stats = _add_counts(run.stats, rebuilt=len(keys) - len(failures), failed=len(failures))
+        stats["errors"] = errors[:LINK_REBUILD_ERRORS_KEPT]
+        await jobs.advance(session, run, run.cursor, 0, stats)
+        await session.commit()
+
+
+def _add_counts(stats: dict[str, Any], **counts: int) -> dict[str, Any]:
+    merged = dict(stats)
+    for key, value in counts.items():
+        merged[key] = int(merged.get(key, 0)) + value
+    return merged
 
 
 async def mark_rebuilt(session: AsyncSession, project_id: int | None) -> None:
@@ -276,6 +416,27 @@ async def store_last_result(session: AsyncSession, project_id: int | None, summa
     await SettingsService().set_many(session, {last_result_key(project_id): json.dumps(summary)})
 
 
+#: Figures of a run that depend on where its sources' links point, into projects
+#: the viewer may not see (a target that changed makes a source rebuild, not skip):
+#: shown to global admins only, and logged.
+_ADMIN_ONLY_FIGURES = frozenset({"rebuilt", "skipped", "errors"})
+
+
+def for_viewer(result: dict[str, Any] | None, user: User) -> dict[str, Any] | None:
+    """A run's result or stats as *user* may see them: without the admin-only figures for others."""
+    if result is None or is_global_admin(user):
+        return result
+    return {key: value for key, value in result.items() if key not in _ADMIN_ONLY_FIGURES}
+
+
+def job_for_viewer(job: dict[str, Any] | None, user: User) -> dict[str, Any] | None:
+    """A serialized link rebuild job (``maintenance_jobs.serialize``) as *user* may see it."""
+    if job is None or is_global_admin(user):
+        return job
+    shown = jobs.for_viewer(job, user) or {}
+    return {**shown, "stats": for_viewer(job.get("stats") or {}, user)}
+
+
 async def last_result(session: AsyncSession, project_id: int | None) -> dict[str, Any] | None:
     from specivo.services.settings_service import SettingsService
 
@@ -338,21 +499,21 @@ async def visible_targets_clause(session: AsyncSession, user: User, project_id: 
                 )
             ).scalars()
         )
-        projects = list((await session.execute(select(Project).where(Project.id.in_(target_ids)))).scalars())
+        projects = list((await session.execute(select(Project).where(id_in(Project.id, target_ids)))).scalars())
     wiki_ok = await projects_granting(session, user, projects, Permission.VIEW_WIKI, module=True)
     if is_global_admin(user):
         return and_(
             own_reading,
-            or_(EntityLink.target_type != "wiki_page", EntityLink.target_project_id.in_(wiki_ok)),
+            or_(EntityLink.target_type != "wiki_page", id_in(EntityLink.target_project_id, wiki_ok)),
         )
     issue_ok = await projects_granting(session, user, projects, Permission.VIEW_ISSUES)
     return and_(
         own_reading,
         or_(
             EntityLink.target_project_id == project_id if project_id is not None else false(),
-            and_(EntityLink.target_type == "issue", EntityLink.target_project_id.in_(issue_ok)),
-            and_(EntityLink.target_type == "wiki_page", EntityLink.target_project_id.in_(wiki_ok)),
-            and_(EntityLink.target_type == "attachment", EntityLink.target_project_id.in_(issue_ok | wiki_ok)),
+            and_(EntityLink.target_type == "issue", id_in(EntityLink.target_project_id, issue_ok)),
+            and_(EntityLink.target_type == "wiki_page", id_in(EntityLink.target_project_id, wiki_ok)),
+            and_(EntityLink.target_type == "attachment", id_in(EntityLink.target_project_id, issue_ok | wiki_ok)),
         ),
     )
 
@@ -364,7 +525,7 @@ async def own_reading_clause(session: AsyncSession, user: User, project_id: int 
     sees the own-wiki title, as when no project has the key
     (``entity_link_store.wiki_link_rows``).
     """
-    from specivo.services.ref_resolution import readable_wiki_projects
+    from specivo.services.wiki_read_rule import readable_wiki_projects
 
     prefix_ids = {
         prefix_id
@@ -378,7 +539,7 @@ async def own_reading_clause(session: AsyncSession, user: User, project_id: int 
         if prefix_id is not None
     }
     readable = await readable_wiki_projects(session, user, prefix_ids)
-    return or_(EntityLink.prefix_project_id.is_(None), EntityLink.prefix_project_id.not_in(readable))
+    return or_(EntityLink.prefix_project_id.is_(None), id_not_in(EntityLink.prefix_project_id, readable))
 
 
 async def edge_counts(session: AsyncSession, project_id: int | None, targets: Any = None) -> dict[str, Any]:
@@ -484,7 +645,7 @@ async def top_unresolved(
     wiki_branch = and_(
         or_(EntityLink.source_wiki_page_id.is_not(None), journal.c.wiki_page_id.is_not(None)),
         page.c.deleted_at.is_(None),
-        page_wiki.c.project_id.in_(wiki_projects),
+        id_in(page_wiki.c.project_id, wiki_projects),
     )
     stmt = (
         select(EntityLink.target_type, EntityLink.target_ref, EntityLink.kind, func.count().label("n"))
@@ -526,7 +687,7 @@ async def project_stats(session: AsyncSession, user: User, project_id: int | Non
         **edges,
         "structured": await structured_counts(session, project_id),
         "top_unresolved": await top_unresolved(session, user, project_id, targets),
-        "last_rebuild": await last_result(session, project_id),
+        "last_rebuild": for_viewer(await last_result(session, project_id), user),
         "links_rebuilt_at": await _rebuilt_at(session, project_id),
     }
 

@@ -4,22 +4,41 @@ Tasks:
 - cleanup_expired_tokens: Delete expired password reset tokens and refresh tokens,
   and incoming repository and outgoing webhook deliveries past their retention period,
   and Hermes delivery ids older than seven days.
-- ensure_audit_partitions: Keep the audit log's monthly partitions and drop those past retention.
+- ensure_audit_partitions: Keep the audit log's monthly partitions and drop those past retention,
+  and queue the ``issue_ids`` backfill while it has not finished (``specivo.tasks.audit_issue_ids``).
+- drop_partition_exclusions: every 15 minutes, drop the ``ck_attach_*``
+  constraints a failed or stopped partition run left on a default partition
+  (they refuse writes of their month until they go;
+  ``specivo.core.partitioning.drop_leftover_exclusions``), then attach the
+  current month or months waiting in a default when any is missing
+  (``partitioning.catch_up``: a step that timed out at the daily run is
+  tried again within minutes).
 - purge_wiki_trash: Delete wiki pages that have been in the trash longer than
   ``WIKI_TRASH_RETENTION_DAYS``, with their attachments and files.
 - purge_old_notifications: Delete read or done notifications older than
   ``NOTIFICATION_RETENTION_DAYS`` and unread ones older than twice that.
+- purge_agent_work_activities: Delete agent work activity older than
+  ``AGENT_ACTIVITY_RETENTION_DAYS`` (see ``specivo.services.agent_activity_retention``).
+- purge_credential_audit_logs: Delete credential audit rows older than
+  ``CREDENTIAL_AUDIT_RETENTION_MONTHS`` (see ``specivo.services.credential_audit_retention``).
 """
 
 from __future__ import annotations
 
 import logging
+import time
+from datetime import timedelta
+from typing import TYPE_CHECKING
 
 from celery.signals import worker_ready
 
+from specivo.core.error_text import describe_error
 from specivo.core.locks import beat_lock
 from specivo.tasks import MEDIA_WORKER, celery_app
 from specivo.tasks._async import run_async
+
+if TYPE_CHECKING:
+    from specivo.services.attachment_file_sweep import FileSweepResult
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +51,62 @@ _WIKI_TRASH_LOCK_TIMEOUT = 600  # seconds
 _NOTIFICATION_PURGE_LOCK_KEY = "specivo:purge_old_notifications"
 _NOTIFICATION_PURGE_LOCK_TIMEOUT = 600  # seconds
 
+_ACTIVITY_PURGE_LOCK_KEY = "specivo:purge_agent_work_activities"
+# Above the purge's own time budget (``agent_activity_retention.PURGE_TIME_BUDGET_SECONDS``).
+_ACTIVITY_PURGE_LOCK_TIMEOUT = 900  # seconds
+
+_CREDENTIAL_AUDIT_PURGE_LOCK_KEY = "specivo:purge_credential_audit_logs"
+# Above the purge's own time budget (``credential_audit_retention.PURGE_TIME_BUDGET_SECONDS``).
+_CREDENTIAL_AUDIT_PURGE_LOCK_TIMEOUT = 900  # seconds
+
+_ATTACHMENT_SWEEP_LOCK_KEY = "specivo:sweep-orphan-attachments"
+_ATTACHMENT_SWEEP_LOCK_TIMEOUT = 1800  # seconds
+_ATTACHMENT_FILE_GRACE = timedelta(days=1)
+
+
+@celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
+def sweep_orphan_attachments(self) -> None:
+    """Clean up attachment rows and files left behind by deletes or failed uploads."""
+    try:
+        run_async(_sweep_orphan_attachments_async())
+    except Exception as exc:
+        logger.warning("Attachment orphan sweep failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
+
+
+async def _sweep_orphan_attachments_async() -> None:
+    from specivo.core.utils import utcnow
+    from specivo.services.attachment_cleanup import remove_orphan_attachment_rows
+    from specivo.services.attachment_file_sweep import sweep_unreferenced_attachment_files
+    from specivo.tasks._async import task_session
+
+    async with beat_lock(_ATTACHMENT_SWEEP_LOCK_KEY, _ATTACHMENT_SWEEP_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            return
+        async with task_session() as session:
+            rows = await remove_orphan_attachment_rows(session)
+            await session.commit()
+        async with task_session() as session:
+            files = await sweep_unreferenced_attachment_files(session, utcnow() - _ATTACHMENT_FILE_GRACE)
+        _log_attachment_sweep(rows, files)
+
+
+def _log_attachment_sweep(rows: int, files: FileSweepResult) -> None:
+    """One summary line; each file and any brake were logged by the sweep itself."""
+    if files.mode == "dry_run" and files.candidates:
+        logger.info(
+            "Attachment orphan sweep: removed %d rows; dry run, %d unreferenced files would move to the trash",
+            rows,
+            files.candidate_count,
+        )
+    elif rows or files.removed or files.purged:
+        logger.info(
+            "Attachment orphan sweep: removed %d rows, moved %d unreferenced files to the trash, purged %d older ones",
+            rows,
+            files.removed,
+            files.purged,
+        )
+
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
 def cleanup_expired_tokens(self) -> None:
@@ -41,9 +116,9 @@ def cleanup_expired_tokens(self) -> None:
     """
     try:
         run_async(_cleanup_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Token cleanup failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Token cleanup failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _cleanup_async() -> None:
@@ -58,6 +133,8 @@ async def _cleanup_async() -> None:
         if not acquired:
             logger.debug("Token cleanup skipped — another worker holds the lock")
             return
+        # The webhook purge's time budget counts from here, so the whole run stays inside the lock.
+        locked_at = time.monotonic()
         now = utcnow()
         async with task_session() as session:
             # Delete expired password reset tokens
@@ -117,7 +194,7 @@ async def _cleanup_async() -> None:
         from specivo.services.webhook_delivery import purge_old_deliveries as purge_old_webhook_deliveries
 
         async with task_session() as session:
-            webhook_count = await purge_old_webhook_deliveries(session)
+            webhook_count = await purge_old_webhook_deliveries(session, started=locked_at)
 
         if webhook_count:
             logger.info("Webhook delivery cleanup: deleted %d old deliveries", webhook_count)
@@ -131,20 +208,59 @@ def ensure_audit_partitions(self) -> None:
     """
     try:
         run_async(_ensure_audit_partitions_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Audit partition maintenance failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Audit partition maintenance failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _ensure_audit_partitions_async() -> None:
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
     from specivo.core.config import get_settings
     from specivo.tasks._async import task_session
     from specivo.tasks.partition_management import ensure_partitions, prune_partitions
 
     async with task_session() as session:
         await ensure_partitions(session)
-        await prune_partitions(session, get_settings().audit_log_retention_months)
         await session.commit()
+        # Retention runs in autocommit on a connection of its own (no lock outlives its statement).
+        engine = session.bind
+        if not isinstance(engine, AsyncEngine):
+            raise TypeError("task_session is bound to an engine")
+        await prune_partitions(engine, get_settings().audit_log_retention_months)
+    # Rows written before ``issue_ids`` existed: their backfill runs until it has finished.
+    from specivo.tasks.audit_issue_ids import queue_if_unfinished
+
+    await queue_if_unfinished()
+
+
+@celery_app.task(bind=True, max_retries=0)
+def drop_partition_exclusions(self) -> None:  # noqa: ARG001
+    """Drop the attach constraints a failed partition run left; see the module docstring."""
+    try:
+        dropped = run_async(_drop_partition_exclusions_async())
+    except Exception as exc:  # noqa: BLE001 - the next run tries again
+        logger.warning("Partition constraint clean-up failed: %s", describe_error(exc))
+        return
+    if dropped:
+        logger.warning("Dropped partition attach constraints left by a failed run: %s", dropped)
+
+
+async def _drop_partition_exclusions_async() -> list[tuple[str, str]]:
+    from specivo.core.partitioning import catch_up, drop_leftover_exclusions
+    from specivo.tasks._async import task_session
+    from specivo.tasks.partition_management import registry
+
+    dropped: list[tuple[str, str]] = []
+    async with task_session() as session:
+        for group in registry():
+            dropped += await drop_leftover_exclusions(session, group)
+            await session.commit()  # each group's lock and drops end here
+            created = await catch_up(session, group, commit=True)
+            await session.commit()
+            if created:
+                logger.info("Partitions created by the periodic catch-up: %s", created)
+    return dropped
 
 
 @worker_ready.connect
@@ -160,8 +276,8 @@ def _ensure_audit_partitions_at_start(**_kwargs) -> None:
     try:
         run_async(_ensure_audit_partitions_async())
         logger.info("Audit log partitions checked at worker start")
-    except Exception as exc:  # a start-up check must not stop the worker  # noqa: BLE001
-        logger.warning("Audit partition check at worker start failed: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - a start-up check must not stop the worker
+        logger.warning("Audit partition check at worker start failed: %s", describe_error(exc))
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
@@ -169,9 +285,9 @@ def purge_wiki_trash(self) -> None:
     """Delete wiki pages in the trash longer than ``WIKI_TRASH_RETENTION_DAYS`` (default 90, ``0`` keeps them)."""
     try:
         run_async(_purge_wiki_trash_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Wiki trash purge failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Wiki trash purge failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _purge_wiki_trash_async() -> None:
@@ -212,9 +328,9 @@ def purge_old_notifications(self) -> None:
     """Delete notifications past ``NOTIFICATION_RETENTION_DAYS`` (default 90; unread: twice that; ``0`` keeps them)."""
     try:
         run_async(_purge_old_notifications_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Notification purge failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Notification purge failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _purge_old_notifications_async() -> int:
@@ -234,4 +350,64 @@ async def _purge_old_notifications_async() -> int:
             count = await purge(session, retention_days)
         if count:
             logger.info("Notification purge: deleted %d notifications older than their retention", count)
+        return count
+
+
+@celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
+def purge_agent_work_activities(self) -> None:
+    """Delete agent work activity past ``AGENT_ACTIVITY_RETENTION_DAYS`` (default 400, ``0`` keeps it)."""
+    try:
+        run_async(_purge_agent_work_activities_async())
+    except Exception as exc:
+        logger.warning("Agent activity purge failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
+
+
+async def _purge_agent_work_activities_async() -> int:
+    from specivo.core.config import get_settings
+    from specivo.services.agent_activity_retention import purge_expired_activities
+    from specivo.tasks._async import task_session
+
+    retention_days = get_settings().agent_activity_retention_days
+    if retention_days == 0:
+        return 0
+
+    async with beat_lock(_ACTIVITY_PURGE_LOCK_KEY, _ACTIVITY_PURGE_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.debug("Agent activity purge skipped — another worker holds the lock")
+            return 0
+        async with task_session() as session:
+            count = await purge_expired_activities(session, retention_days)
+        if count:
+            logger.info("Agent activity purge: deleted %d rows older than %d days", count, retention_days)
+        return count
+
+
+@celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
+def purge_credential_audit_logs(self) -> None:
+    """Delete credential audit rows past ``CREDENTIAL_AUDIT_RETENTION_MONTHS`` (default 24, ``0`` keeps them)."""
+    try:
+        run_async(_purge_credential_audit_logs_async())
+    except Exception as exc:
+        logger.warning("Credential audit purge failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
+
+
+async def _purge_credential_audit_logs_async() -> int:
+    from specivo.core.config import get_settings
+    from specivo.services.credential_audit_retention import purge_expired_credential_audit
+    from specivo.tasks._async import task_session
+
+    months = get_settings().credential_audit_retention_months
+    if months == 0:
+        return 0
+
+    async with beat_lock(_CREDENTIAL_AUDIT_PURGE_LOCK_KEY, _CREDENTIAL_AUDIT_PURGE_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.debug("Credential audit purge skipped — another worker holds the lock")
+            return 0
+        async with task_session() as session:
+            count = await purge_expired_credential_audit(session, months)
+        if count:
+            logger.info("Credential audit purge: deleted %d rows older than %d months", count, months)
         return count

@@ -22,17 +22,30 @@ from __future__ import annotations
 from datetime import datetime
 
 from pgvector.sqlalchemy import HALFVEC
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, String, func
+from sqlalchemy import BigInteger, DateTime, FetchedValue, ForeignKey, Index, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base, TimestampMixin
 
 
 class ChunkEmbedding(Base, TimestampMixin):
-    """The embedding of one search chunk by one model."""
+    """The embedding of one search chunk by one model.
+
+    ``project_id`` is a copy of the chunk's, always derived from it: the
+    ``trg_chunk_embeddings_project`` triggers set it from the chunk on insert
+    and on any update of it (whatever is written is replaced), reading the
+    chunk ``FOR SHARE`` so a write racing a move takes the moved project, and
+    ``trg_search_chunks_embedding_project`` moves it with the chunk (migration
+    0147). Semantic search filters the index scan by it; it is a prefilter
+    only, every hit is still checked against its live owner.
+    """
 
     __tablename__ = "chunk_embeddings"
-    __table_args__ = {"postgresql_partition_by": "LIST (model_id)"}
+    __table_args__ = (
+        # The exact ranking of a reader with few chunks, and the capped count that chooses it.
+        Index("ix_chunk_embeddings_project_id", "project_id"),
+        {"postgresql_partition_by": "LIST (model_id)"},
+    )
 
     chunk_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("search_chunks.id", ondelete="CASCADE"), primary_key=True
@@ -40,6 +53,7 @@ class ChunkEmbedding(Base, TimestampMixin):
     model_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("embedding_models.id", ondelete="CASCADE"), primary_key=True
     )
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False, server_default=FetchedValue())
     embedding = mapped_column(HALFVEC(), nullable=False)
 
     def __repr__(self) -> str:

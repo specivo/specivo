@@ -14,9 +14,8 @@ project when:
    (``api_key_scope.acts_as_admin``);
 3. **an agent acting for a person** (``acting_principal``): the person sees
    the pattern too, by rules 1 and 2, and is active. The stricter of both
-   decides, so an agent never reads a pattern its person could not.
-   (Stricter than the issue rule today, which judges an agent by its own
-   roles alone; the meeting read rule intersects the same way.)
+   decides, so an agent never reads a pattern its person could not (the
+   issue and meeting read rules intersect the same way).
 
 For anyone else the pattern does not exist: a read, an update, a delete and
 an occurrence operation answer the same 404 as an unknown id

@@ -11,11 +11,37 @@ answer says:
   ``meeting_visibility.visible_meetings_clause``, which binds an agent to the
   person it works for; a comment anchor also needs the note to be readable,
   a passage anchor the passage to exist; decisions: ``view_issues`` or
-  ``view_wiki`` in their project, ``decision_access``);
+  ``view_wiki`` in their project, ``decision_access``; attachments, commits
+  and pull requests through the item they belong to, see below);
 - ``current``: the ref of the item now, when that differs from what was
   written: a renamed project's old key, an issue moved to another project, a
   renamed wiki page (only for a visible item);
-- ``url``, ``updated_at`` and ``changed`` (``updated_at`` after *since*).
+- ``url``, ``updated_at`` and ``changed`` (``updated_at`` after *since*). A
+  meeting changes with its transcript too: its ``updated_at`` is the later of
+  the meeting's own and its transcript's newest revision, so ``changed``
+  turns true after a passage is edited, split, merged, deleted or redacted.
+
+Attachments, commits and pull requests are leaves: each is visible through
+the item it belongs to, by the rules of the attachment download and the link
+graph, and is never more visible than that item.
+
+- ``attachment:N``: a file on an issue (the issue is visible), on a comment
+  of an issue (the issue is visible; a private note's file only for an
+  administrator who reaches the project), on a wiki page (the page is live
+  and its wiki readable) or on a wiki comment (administrators only, under
+  the same page rule; ``wiki_read_rule``, as for downloads and the link
+  graph). A meeting's recording never: it is served only by the meeting's
+  own routes.
+  The anonymous reader sees no attachment. ``url`` is its download.
+- ``commit:<sha>`` (4 to 40 hex digits, a prefix of the SHA): a repository
+  commit linked to an issue the reader may see, or a SHA written into the
+  ``commits`` metadata of such an issue. ``url`` is the commit on its forge,
+  else the issue's page. A commit never changes: a repository commit's
+  ``updated_at`` is when it was made, and a SHA known only from metadata has
+  none (``changed`` is then false).
+- ``pr:N`` (the pull request's id, as the link graph writes it): a pull
+  request linked to an issue the reader may see. ``url`` is the pull request
+  on its forge, else the issue's page.
 
 A ref the reader may not open answers exactly like one that does not exist:
 ``visible`` false and nothing else, no "hidden" state, nothing counted. Both
@@ -24,12 +50,13 @@ the whole batch (never one per ref), with the visibility rule inside it or
 decided for every project the batch names, so a hidden item does not cost a
 statement a missing one would not. A text that is not a ref answers an
 ``error`` code (``entity_link_refs``: ``malformed``, ``unknown_type``,
-``anchor_not_allowed``, ``unsupported_time``) or ``unsupported_type`` for a
-kind of item this check does not cover yet (attachments, commits, pull
-requests); the code depends on the text alone, never on what exists.
+``anchor_not_allowed``, ``unsupported_time``); the code depends on the text
+alone, never on what exists.
 
-At most ``RESOLVE_REFS_MAX`` refs per call. Read-only: nothing is written here
-(the MCP tool logs its call in the security audit; the REST route does not).
+At most ``RESOLVE_REFS_MAX`` refs per call. :func:`resolve_refs` reads only;
+each call is logged in the security audit as ``refs_resolved`` with the number
+of refs and never the refs themselves: the MCP tool through its tool log
+(``source: mcp``), the REST route through :func:`audit_resolved` (``source: api``).
 """
 
 from __future__ import annotations
@@ -38,12 +65,31 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, case, func, literal, or_, select, true, tuple_, union_all
+from sqlalchemy import (
+    DateTime,
+    String,
+    and_,
+    case,
+    column,
+    false,
+    func,
+    literal,
+    literal_column,
+    null,
+    or_,
+    select,
+    true,
+    tuple_,
+    union_all,
+    values,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import RESOLVE_REFS_MAX
 from specivo.core.exceptions import ValidationError
+from specivo.models.attachment import Attachment
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.journal import Journal
@@ -53,9 +99,12 @@ from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage, WikiRedirect
 from specivo.services.entity_link_refs import ANCHOR_COMMENT, ANCHOR_PASSAGE, ItemRef, RefError
 from specivo.services.entity_link_types import (
+    ATTACHMENT,
+    COMMIT,
     DECISION,
     ISSUE,
     MEETING,
+    PULL_REQUEST,
     WIKI_PAGE,
     decision_url,
     issue_url,
@@ -64,10 +113,17 @@ from specivo.services.entity_link_types import (
     wiki_url,
 )
 from specivo.services.project_keys import KeyedProject, resolve_project_keys
+from specivo.services.wiki_read_rule import (
+    WikiFile,
+    join_live_page,
+    readable_wiki_files,
+    readable_wiki_projects,
+    wiki_on_column,
+)
 from specivo.services.wiki_utils import slugify
 
-#: The error of a ref of a kind of item this check does not cover.
-UNSUPPORTED_TYPE = "unsupported_type"
+if TYPE_CHECKING:
+    from starlette.requests import Request
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +145,8 @@ class _Found:
 
     ref: ItemRef
     url: str
-    updated_at: datetime
+    # None for an item with no change time of its own (a commit SHA known only from issue metadata).
+    updated_at: datetime | None
     id: int
     # Issues and pages: the project (private notes); meetings: the conversation (passages).
     home: int
@@ -119,13 +176,29 @@ async def resolve_refs(
     return [_answer(text, parsed[text], found, since) for text in refs]
 
 
+async def audit_resolved(session: AsyncSession, reader: User, count: int, request: Request | None = None) -> None:
+    """Write the ``refs_resolved`` row of a REST call: how many refs were checked, never which.
+
+    The MCP tool writes its row through its tool log (``source: mcp``, counted
+    on the agent session); this is the same row for the REST route.
+    """
+    from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+    await SecurityAuditService().log_event(
+        session,
+        AuditEvent.REFS_RESOLVED,
+        user_id=None if reader.is_anonymous else reader.id,
+        details={"count": count, "source": "api"},
+        request=request,
+    )
+
+
 def _parse(text: str) -> ItemRef | str:
-    """The ref *text* is, or the error code of why it is none (or of a type not covered)."""
+    """The ref *text* is, or the error code of why it is none."""
     try:
-        ref = parse_item_ref(text)
+        return parse_item_ref(text)
     except RefError as exc:
         return exc.code
-    return ref if ref.type in _RESOLVERS else UNSUPPORTED_TYPE
 
 
 def _answer(text: str, ref: ItemRef | str, found: dict[ItemRef, _Found], since: datetime | None) -> ResolvedRef:
@@ -141,7 +214,7 @@ def _answer(text: str, ref: ItemRef | str, found: dict[ItemRef, _Found], since: 
         current=current if current != ref.text else None,
         url=item.url,
         updated_at=item.updated_at,
-        changed=None if since is None else item.updated_at > since,
+        changed=None if since is None else item.updated_at is not None and item.updated_at > since,
     )
 
 
@@ -191,8 +264,6 @@ async def _issues(
     The lookup order is ``IssueService.get_by_display_key``'s: the first that
     names an issue decides, and the reader's visibility is then that issue's.
     """
-    from specivo.services.issue_service import IssueService
-
     pairs = [(ref.project_key, ref.key) for ref in refs]
     candidates = union_all(
         select(
@@ -208,8 +279,7 @@ async def _issues(
         .join(Issue, Issue.project_id == ProjectKeyAlias.project_id)
         .where(tuple_(ProjectKeyAlias.old_key, Issue.sequence_number).in_(pairs)),
     ).subquery()
-    clause = await IssueService().visible_issues_clause(session, reader)
-    visible = case((clause if clause is not None else true(), True), else_=False)
+    visible = await _issue_visible_column(session, reader)
     rows = await session.execute(
         select(
             candidates.c.k,
@@ -244,27 +314,6 @@ _NO_PROJECT = KeyedProject(0, "")
 
 def _project_id(keys: dict[str, KeyedProject], ref: ItemRef) -> int:
     return keys.get(str(ref.project_key), _NO_PROJECT).id
-
-
-async def readable_wiki_projects(session: AsyncSession, reader: User, project_ids: set[int]) -> set[int]:
-    """Which of *project_ids* have a wiki *reader* may read (``view_wiki``, module on), at a cost that hides them.
-
-    A non-administrator is checked over its own and the public projects, not
-    over *project_ids*, so a hidden project's id costs what an unknown one
-    does. An administrator reaches every project anyway (within the key's
-    limit, which ``projects_granting`` applies). Also the check behind
-    ``[[KEY:Page]]`` links (``wiki_link_keys``).
-    """
-    from specivo.services.api_key_scope import acts_as_admin
-    from specivo.services.permission_service import Permission, projects_granting, user_memberships
-
-    if acts_as_admin(reader):
-        candidates = select(Project).where(Project.id.in_(project_ids))
-    else:
-        member_ids = set(await user_memberships(session, reader))
-        candidates = select(Project).where(or_(Project.id.in_(member_ids), Project.is_public.is_(True)))
-    projects = list((await session.execute(candidates)).scalars())
-    return await projects_granting(session, reader, projects, Permission.VIEW_WIKI, module=True) & project_ids
 
 
 async def _wiki_pages(
@@ -321,6 +370,7 @@ async def _meetings(
         )
     )
     found = {(project_id, number): (meeting_id, updated, cid) for project_id, number, meeting_id, updated, cid in rows}
+    transcripts = await _transcript_times(session, {cid for _, _, cid in found.values()})
     out: dict[ItemRef, _Found] = {}
     for ref, (project, number) in asked.items():
         if (project.id, number) in found:
@@ -328,11 +378,22 @@ async def _meetings(
             out[ref] = _Found(
                 ItemRef(MEETING, project.key, number),
                 meeting_url(project.key, number),
-                updated_at,
+                max(updated_at, transcripts.get(conversation_id, updated_at)),
                 meeting_id,
                 conversation_id,
             )
     return out
+
+
+async def _transcript_times(session: AsyncSession, conversation_ids: set[int]) -> dict[int, datetime]:
+    """When the transcript of each meeting conversation of *conversation_ids* last changed, if it ever did.
+
+    Only the visible meetings' conversations are asked, so a hidden meeting
+    costs what a missing one does (nothing here).
+    """
+    from specivo.conversations import api as conversations
+
+    return await conversations.transcript_changed_at(session, conversations.KIND_MEETING, conversation_ids)
 
 
 async def _decisions(
@@ -363,6 +424,160 @@ async def _decisions(
                 project.id,
             )
     return out
+
+
+async def _issue_visible_column(session: AsyncSession, reader: User) -> Any:
+    """Whether *reader* may see the joined ``issues`` row, as a column (``IssueService.visible_issues_clause``)."""
+    from specivo.services.issue_service import IssueService
+
+    clause = await IssueService().visible_issues_clause(session, reader)
+    return case((clause if clause is not None else true(), True), else_=False)
+
+
+async def _attachments(
+    session: AsyncSession, reader: User, refs: list[ItemRef], _keys: dict[str, KeyedProject]
+) -> dict[ItemRef, _Found]:
+    """Attachments by id, visible through their container (module docstring); one statement for the files."""
+    from specivo.services.api_key_scope import admin_reaches
+    from specivo.services.attachment_service import AttachmentService
+
+    ids = sorted({int(ref.key) for ref in refs})
+    issue_id = case((Attachment.container_type == "Issue", Attachment.container_id), else_=Journal.issue_id)
+    # The page of a page's file or of a wiki comment's file, while it is live.
+    page_id = case((Attachment.container_type == "WikiPage", Attachment.container_id), else_=Journal.wiki_page_id)
+    stmt = (
+        select(
+            Attachment.id,
+            Attachment.container_type,
+            Attachment.updated_at,
+            Journal.issue_id.label("journal_issue_id"),
+            Journal.project_id.label("journal_project_id"),
+            func.coalesce(Journal.is_private, false()).label("is_private"),
+            Wiki.project_id.label("wiki_project_id"),
+            wiki_on_column().label("wiki_on"),
+            func.coalesce(await _issue_visible_column(session, reader), false()).label("issue_visible"),
+        )
+        .outerjoin(Journal, and_(Attachment.container_type == "Journal", Journal.id == Attachment.container_id))
+        .outerjoin(Issue, Issue.id == issue_id)
+    )
+    rows = (await session.execute(join_live_page(stmt, page_id).where(Attachment.id.in_(ids)))).all()
+    # The wiki rule (``wiki_read_rule``): a non-administrator's check reads its own and the public projects
+    # whatever the ids, and an administrator's is decided from the row, so a file on a hidden page costs what
+    # a missing file does.
+    wiki_files = await readable_wiki_files(
+        session,
+        reader,
+        [
+            WikiFile(row.id, row.wiki_project_id, bool(row.wiki_on), row.container_type == "Journal")
+            for row in rows
+            if row.container_type == "WikiPage" or (row.container_type == "Journal" and row.journal_issue_id is None)
+        ],
+    )
+
+    def journal_file(row: Any) -> bool:
+        if row.journal_issue_id is None:
+            return row.id in wiki_files
+        return bool(row.issue_visible) and (not row.is_private or admin_reaches(reader, row.journal_project_id))
+
+    # By container; a meeting's recording (and any other container) never.
+    rules: dict[str, Callable[[Any], bool]] = {
+        "Issue": lambda row: bool(row.issue_visible),
+        "WikiPage": lambda row: row.id in wiki_files,
+        "Journal": journal_file,
+    }
+
+    def visible(row: Any) -> bool:
+        rule = rules.get(row.container_type)
+        return not reader.is_anonymous and rule is not None and rule(row)
+
+    found = {row.id: row.updated_at for row in rows if visible(row)}
+    return {
+        ref: _Found(ref.item, AttachmentService.download_url(int(ref.key)), found[int(ref.key)], int(ref.key), 0)
+        for ref in refs
+        if int(ref.key) in found
+    }
+
+
+def _metadata_shas() -> Any:
+    """The strings of each issue's ``commits`` metadata (a string or a list), lower-cased, as a lateral table."""
+    raw = Issue.issue_metadata["commits"]
+    as_list = case((func.jsonb_typeof(raw) == "array", raw), else_=func.jsonb_build_array(raw))
+    return func.jsonb_array_elements(as_list).table_valued("value").lateral("sha")
+
+
+async def _commits(
+    session: AsyncSession, reader: User, refs: list[ItemRef], _keys: dict[str, KeyedProject]
+) -> dict[ItemRef, _Found]:
+    """Commits by SHA prefix: a repository commit linked to a visible issue, or a SHA in a visible issue's metadata.
+
+    One statement: every candidate with whether the reader may see its issue;
+    the first visible one decides (a repository commit before a metadata SHA,
+    then the newest), so a hidden one never shadows a visible one.
+    """
+    from specivo.models.repository import IssueCommitLink, RepositoryCommit
+
+    asked = values(column("prefix", String), name="asked").data([(str(ref.key),) for ref in refs])
+    shas = _metadata_shas()
+    candidates = union_all(
+        select(
+            asked.c.prefix.label("prefix"),
+            IssueCommitLink.issue_id.label("issue_id"),
+            RepositoryCommit.url.label("url"),
+            func.coalesce(RepositoryCommit.committed_at, RepositoryCommit.created_at).label("at"),
+            literal(0).label("rank"),
+        )
+        .select_from(asked)
+        .join(RepositoryCommit, RepositoryCommit.sha.startswith(asked.c.prefix))
+        .join(IssueCommitLink, IssueCommitLink.commit_id == RepositoryCommit.id),
+        select(asked.c.prefix, Issue.id, literal(""), null().cast(DateTime(timezone=True)), literal(1))
+        .select_from(asked)
+        .join(Issue, Issue.issue_metadata.has_key("commits"))
+        .join(shas, true())
+        .where(
+            func.jsonb_typeof(shas.c.value) == "string",
+            func.lower(shas.c.value.op("#>>")(literal_column("'{}'::text[]"))).startswith(asked.c.prefix),
+        ),
+    ).subquery()
+    rows = await session.execute(
+        select(candidates, Issue.project_key, Issue.sequence_number, await _issue_visible_column(session, reader))
+        .join(Issue, Issue.id == candidates.c.issue_id)
+        .order_by(candidates.c.prefix, candidates.c.rank, candidates.c.at.desc().nulls_last(), Issue.id)
+    )
+    found: dict[str, _Found] = {}
+    for prefix, issue_id, url, at, _rank, project_key, sequence, ok in rows:
+        if prefix not in found and ok:
+            page = url or issue_url(f"{project_key}-{sequence}")
+            found[prefix] = _Found(ItemRef(COMMIT, None, prefix), page, at, issue_id, 0)
+    return {ref: found[str(ref.key)] for ref in refs if str(ref.key) in found}
+
+
+async def _pull_requests(
+    session: AsyncSession, reader: User, refs: list[ItemRef], _keys: dict[str, KeyedProject]
+) -> dict[ItemRef, _Found]:
+    """Pull requests by id, linked to an issue the reader may see; one statement."""
+    from specivo.models.repository import IssuePullRequestLink, PullRequest
+
+    ids = sorted({int(ref.key) for ref in refs})
+    rows = await session.execute(
+        select(
+            PullRequest.id,
+            PullRequest.url,
+            PullRequest.updated_at,
+            Issue.project_key,
+            Issue.sequence_number,
+            await _issue_visible_column(session, reader),
+        )
+        .join(IssuePullRequestLink, IssuePullRequestLink.pull_request_id == PullRequest.id)
+        .join(Issue, Issue.id == IssuePullRequestLink.issue_id)
+        .where(PullRequest.id.in_(ids))
+        .order_by(PullRequest.id, Issue.id)
+    )
+    found: dict[int, _Found] = {}
+    for pr_id, url, updated_at, project_key, sequence, ok in rows:
+        if pr_id not in found and ok:
+            page = url or issue_url(f"{project_key}-{sequence}")
+            found[pr_id] = _Found(ItemRef(PULL_REQUEST, None, pr_id), page, updated_at, pr_id, 0)
+    return {ref: found[int(ref.key)] for ref in refs if int(ref.key) in found}
 
 
 #: A readable journal entry by ``(item type, issue or page id, sequence)``: its id and when it last changed.
@@ -473,4 +688,7 @@ _RESOLVERS: dict[str, _Resolver] = {
     WIKI_PAGE: _wiki_pages,
     MEETING: _meetings,
     DECISION: _decisions,
+    ATTACHMENT: _attachments,
+    COMMIT: _commits,
+    PULL_REQUEST: _pull_requests,
 }

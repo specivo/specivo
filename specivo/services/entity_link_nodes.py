@@ -62,6 +62,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.sql_ids import id_in
 from specivo.core.time_window import TimeWindow
 from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
@@ -81,7 +82,6 @@ from specivo.services.entity_link_concepts import (
     concept_member_edges,
     concept_projects,
     describe_concepts,
-    item_concept_edges,
     resolve_concept,
     visible_concepts,
 )
@@ -181,7 +181,7 @@ def _metadata_match(key: str, value: str) -> ColumnElement[bool]:
     return or_(Issue.issue_metadata.contains({key: value}), Issue.issue_metadata.contains({key: [value]}))
 
 
-def _hub_edge(source: NodeKey, hub: NodeKey, kind: str) -> _RawEdge:
+def hub_edge(source: NodeKey, hub: NodeKey, kind: str) -> _RawEdge:
     from specivo.services.entity_link_model import _RawEdge
 
     return _RawEdge(source, hub, kind, identity=(kind, source, hub))
@@ -192,30 +192,7 @@ def _hub_edge(source: NodeKey, hub: NodeKey, kind: str) -> _RawEdge:
 # ---------------------------------------------------------------------------
 
 
-async def item_hub_edges(
-    session: AsyncSession, node: NodeKey, kinds: frozenset[str], linked_commits: Iterable[Any] = ()
-) -> list[_RawEdge]:
-    """The tags of an issue or page and, for an issue, its version, sprint, assignee, metadata values and commits.
-
-    *linked_commits* are the commit nodes the issue already has from a
-    connected repository; a hand-entered SHA naming one of them is not
-    listed twice.
-    """
-    edges: list[_RawEdge] = []
-    if KIND_TAGGED in kinds:
-        column = TagLink.issue_id if node[0] == "issue" else TagLink.wiki_page_id
-        tag_ids = (
-            await session.execute(select(TagLink.tag_id).where(column == node[1]).order_by(TagLink.tag_id))
-        ).scalars()
-        edges.extend(_hub_edge(node, (NODE_TAG, tag_id), KIND_TAGGED) for tag_id in tag_ids)
-    if node[0] == "issue" and kinds & (FIELD_KINDS | {"commit"}):
-        edges.extend(await _issue_field_edges(session, node, kinds, set(linked_commits)))
-    if KIND_MENTIONS in kinds:
-        edges.extend(await item_concept_edges(session, node))
-    return edges
-
-
-_FIELD_COLUMNS = (
+FIELD_COLUMNS = (
     Issue.id,
     Issue.project_id,
     Issue.fixed_version_id,
@@ -226,27 +203,8 @@ _FIELD_COLUMNS = (
 )
 
 
-async def _issue_field_edges(
-    session: AsyncSession, node: NodeKey, kinds: frozenset[str], linked_commits: set[Any]
-) -> list[_RawEdge]:
-    row = (
-        await session.execute(
-            select(*_FIELD_COLUMNS).join(Project, Project.id == Issue.project_id).where(Issue.id == node[1])
-        )
-    ).one_or_none()
-    if row is None:
-        return []
-    edges = _field_edges(row, kinds)
-    if "commit" in kinds:
-        metadata = row.issue_metadata or {}
-        edges.extend(
-            await _metadata_commit_edges(session, node, row.project_id, metadata.get(COMMITS_KEY), linked_commits)
-        )
-    return edges
-
-
-def _field_edges(row: Any, kinds: frozenset[str]) -> list[_RawEdge]:
-    """The version, sprint, assignee and metadata-value edges of one issue row (``_FIELD_COLUMNS``)."""
+def field_edges(row: Any, kinds: frozenset[str]) -> list[_RawEdge]:
+    """The version, sprint, assignee and metadata-value edges of one issue row (``FIELD_COLUMNS``)."""
     node: NodeKey = ("issue", row.id)
     metadata = row.issue_metadata or {}
     edges: list[_RawEdge] = []
@@ -256,12 +214,12 @@ def _field_edges(row: Any, kinds: frozenset[str]) -> list[_RawEdge]:
         (KIND_ASSIGNED_TO, NODE_USER, row.assigned_to_id),
     ):
         if kind in kinds and target_id is not None:
-            edges.append(_hub_edge(node, (node_type, target_id), kind))
+            edges.append(hub_edge(node, (node_type, target_id), kind))
     for key in graph_metadata_keys(row.settings):
         hub_kind = KIND_IN_COMPONENT if key == COMPONENT_KEY else KIND_IN_METADATA
         if hub_kind in kinds:
             edges.extend(
-                _hub_edge(node, metadata_node(row.project_id, key, v), hub_kind)
+                hub_edge(node, metadata_node(row.project_id, key, v), hub_kind)
                 for v in metadata_values(metadata.get(key))
             )
     return edges
@@ -271,16 +229,16 @@ async def _tag_edges(
     session: AsyncSession, issues: set[int], pages: set[int], limit: int, tag_projects: set[int] | None
 ) -> tuple[list[_RawEdge], bool]:
     """The ``tagged`` edges of many issues and pages, at most *limit* rows, only of *tag_projects* when given."""
-    conditions: list[ColumnElement[bool]] = [TagLink.issue_id.in_(issues)] if issues else []
-    conditions += [TagLink.wiki_page_id.in_(pages)] if pages else []
+    conditions: list[ColumnElement[bool]] = [id_in(TagLink.issue_id, issues)] if issues else []
+    conditions += [id_in(TagLink.wiki_page_id, pages)] if pages else []
     stmt = select(TagLink.tag_id, TagLink.issue_id, TagLink.wiki_page_id).where(or_(*conditions))
     if tag_projects is not None:
-        stmt = stmt.join(Tag, Tag.id == TagLink.tag_id).where(Tag.project_id.in_(tag_projects))
+        stmt = stmt.join(Tag, Tag.id == TagLink.tag_id).where(id_in(Tag.project_id, tag_projects))
     rows = (await session.execute(stmt.order_by(TagLink.tag_id, TagLink.id).limit(limit))).all()
     edges: list[_RawEdge] = []
     for tag_id, issue_id, page_id in rows:
         item: NodeKey = ("issue", issue_id) if issue_id is not None else ("wiki_page", page_id)
-        edges.append(_hub_edge(item, (NODE_TAG, tag_id), KIND_TAGGED))
+        edges.append(hub_edge(item, (NODE_TAG, tag_id), KIND_TAGGED))
     return edges, len(rows) >= limit
 
 
@@ -306,16 +264,16 @@ async def hub_edges_of(
     if issues and kinds & FIELD_KINDS:
         rows = (
             await session.execute(
-                select(*_FIELD_COLUMNS)
+                select(*FIELD_COLUMNS)
                 .join(Project, Project.id == Issue.project_id)
-                .where(Issue.id.in_(issues))
+                .where(id_in(Issue.id, issues))
                 .order_by(Issue.id)
                 .limit(limit)
             )
         ).all()
         hit = hit or len(rows) >= limit
         for row in rows:
-            edges.extend(_field_edges(row, kinds))
+            edges.extend(field_edges(row, kinds))
     if KIND_MENTIONS in kinds and (issues or pages):
         concept_edges, concept_hit = await concept_edges_of(session, issues, pages, limit)
         edges.extend(concept_edges)
@@ -323,28 +281,21 @@ async def hub_edges_of(
     return edges, hit
 
 
-async def _metadata_commit_edges(
-    session: AsyncSession, node: NodeKey, project_id: int, raw: Any, linked: set[Any]
+def metadata_shas(raw: Any) -> list[str]:
+    """The commit SHAs (or SHA prefixes) typed in an issue's ``commits`` metadata, lower-cased, in order."""
+    return [sha for sha in (v.lower() for v in metadata_values(raw)) if _SHA.match(sha)]
+
+
+def metadata_commit_edges(
+    node: NodeKey, shas: list[str], known: Sequence[tuple[int, str]], linked: set[Any]
 ) -> list[_RawEdge]:
-    """``commit`` edges for the SHAs in the issue's ``commits`` metadata, merged with known repository commits."""
-    from specivo.models.repository import RepositoryCommit, RepositoryIntegration
+    """``commit`` edges for the typed *shas* of an issue, merged with *known* repository commits of its project.
+
+    *known* are ``(commit id, full SHA)`` in commit id order (the commits these
+    SHAs may name); *linked* the commit nodes the issue already has.
+    """
     from specivo.services.entity_link_model import _RawEdge
 
-    shas = [sha for sha in (v.lower() for v in metadata_values(raw)) if _SHA.match(sha)]
-    if not shas:
-        return []
-    known: list[tuple[int, str]] = [
-        (commit_id, sha)
-        for commit_id, sha in await session.execute(
-            select(RepositoryCommit.id, RepositoryCommit.sha)
-            .join(RepositoryIntegration, RepositoryIntegration.id == RepositoryCommit.integration_id)
-            .where(
-                RepositoryIntegration.project_id == project_id,
-                or_(*(RepositoryCommit.sha.startswith(sha) for sha in shas)),
-            )
-            .order_by(RepositoryCommit.id)
-        )
-    ]
     edges: list[_RawEdge] = []
     # Duplicates are dropped by what was typed, never by the commit it matched: two
     # prefixes of one hidden commit must come out as two bare SHAs, or the output
@@ -407,7 +358,7 @@ class HubReader:
             return
         from specivo.services.permission_service import Permission, projects_granting
 
-        projects = list((await self.session.execute(select(Project).where(Project.id.in_(wanted)))).scalars())
+        projects = list((await self.session.execute(select(Project).where(id_in(Project.id, wanted)))).scalars())
         self._projects.update({p.id: p for p in projects})
         issues = await projects_granting(self.session, self.user, projects, Permission.VIEW_ISSUES, module=True)
         wiki = await projects_granting(self.session, self.user, projects, Permission.VIEW_WIKI, module=True)
@@ -463,7 +414,7 @@ class HubReader:
         for node_type, model in ((NODE_TAG, Tag), (NODE_VERSION, Version), (NODE_SPRINT, Sprint)):
             if by_type[node_type]:
                 for hub_id, project_id in await self.session.execute(
-                    select(model.id, model.project_id).where(model.id.in_(by_type[node_type]))
+                    select(model.id, model.project_id).where(id_in(model.id, by_type[node_type]))
                 ):
                     self._hub_project[(node_type, hub_id)] = project_id
         for node_type in (NODE_COMPONENT, NODE_METADATA):
@@ -516,7 +467,7 @@ class HubReader:
             )
             tagged = (await self.session.execute(pages.order_by(WikiPage.id.desc()).limit(cap))).scalars().all()
             members += [("wiki_page", page_id) for page_id in self.count_cap(tagged, cap)]
-        return [_hub_edge(member, hub, kind) for member in members]
+        return [hub_edge(member, hub, kind) for member in members]
 
     def count_cap[T](self, rows: Sequence[T], cap: int) -> Sequence[T]:
         """Note when a member read with a window stopped at *cap* (see ``capped``); returns *rows*."""
@@ -565,7 +516,7 @@ class HubReader:
         """Degrees of the versions, sprints, components and metadata values: issues whose row points at them."""
         for node_type, column in ((NODE_VERSION, Issue.fixed_version_id), (NODE_SPRINT, Issue.sprint_id)):
             if by_type[node_type]:
-                grouped = select(column, func.count()).where(column.in_(by_type[node_type])).group_by(column)
+                grouped = select(column, func.count()).where(id_in(column, by_type[node_type])).group_by(column)
                 for hub_id, count in await self.session.execute(grouped if clause is None else grouped.where(clause)):
                     counts[(node_type, hub_id)] = count
         for node_type in (NODE_COMPONENT, NODE_METADATA):
@@ -586,7 +537,7 @@ class HubReader:
         stmt = (
             select(TagLink.tag_id, func.count())
             .join(Issue, Issue.id == TagLink.issue_id)
-            .where(TagLink.tag_id.in_(tag_ids))
+            .where(id_in(TagLink.tag_id, tag_ids))
             .group_by(TagLink.tag_id)
         )
         for tag_id, count in await self.session.execute(stmt if clause is None else stmt.where(clause)):
@@ -596,7 +547,7 @@ class HubReader:
             for tag_id, count in await self.session.execute(
                 select(TagLink.tag_id, func.count())
                 .join(WikiPage, WikiPage.id == TagLink.wiki_page_id)
-                .where(TagLink.tag_id.in_(readable), WikiPage.deleted_at.is_(None))
+                .where(id_in(TagLink.tag_id, readable), WikiPage.deleted_at.is_(None))
                 .group_by(TagLink.tag_id)
             ):
                 counts[(NODE_TAG, tag_id)] += count
@@ -615,14 +566,16 @@ class HubReader:
         keys = await self._project_keys()
         if by_type[NODE_TAG]:
             for tag_id, name, project_id in await self.session.execute(
-                select(Tag.id, Tag.name, Tag.project_id).where(Tag.id.in_(by_type[NODE_TAG]))
+                select(Tag.id, Tag.name, Tag.project_id).where(id_in(Tag.id, by_type[NODE_TAG]))
             ):
                 key = keys[project_id]
                 out[(NODE_TAG, tag_id)] = LinkNode(f"tag:{key}/{name}", NODE_TAG, name, None, None, key)
         for node_type, model, path in ((NODE_VERSION, Version, "versions"), (NODE_SPRINT, Sprint, "sprints")):
             if by_type[node_type]:
                 for hub_id, name, status, project_id in await self.session.execute(
-                    select(model.id, model.name, model.status, model.project_id).where(model.id.in_(by_type[node_type]))
+                    select(model.id, model.name, model.status, model.project_id).where(
+                        id_in(model.id, by_type[node_type])
+                    )
                 ):
                     key = keys[project_id]
                     out[(node_type, hub_id)] = LinkNode(
@@ -664,7 +617,7 @@ async def attachment_counts(session: AsyncSession, user: User, nodes: Iterable[N
     containers = {"issue": "Issue", "wiki_page": "WikiPage"}
     node_types = {v: k for k, v in containers.items()}
     conditions = [
-        and_(Attachment.container_type == container, Attachment.container_id.in_(ids))
+        and_(Attachment.container_type == container, id_in(Attachment.container_id, ids))
         for container, ids in ((containers[t], [n[1] for n in items if n[0] == t]) for t in ("issue", "wiki_page"))
         if ids
     ]

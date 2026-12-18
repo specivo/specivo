@@ -98,6 +98,26 @@ def test_a_tag_does_not_allow_a_core_table_joined_in_its_own_select() -> None:
     assert violation(f"SELECT count(*) FROM ({allowed}) AS anon_1", CORE) is None
 
 
+def test_the_select_around_a_tagged_one_joins_only_the_core_tables_it_declares() -> None:
+    tag = comment("passage_link_order")
+    links = "(SELECT passage_links.id, passage_links.excerpt_id FROM passage_links) AS links"
+    tagged = f"SELECT {tag} links.id FROM {links} JOIN conv.passages ON conv.passages.id = links.excerpt_id"
+    # The gap: the tagged select is clean, but the select around it carries its conv rows to issues.
+    assert violation(f"SELECT * FROM ({tagged}) AS q JOIN issues ON issues.id = q.id", CORE) is not None
+    assert violation(f"SELECT * FROM issues, ({tagged}) AS q WHERE issues.id = q.id", CORE) is not None
+    # The declared partner around it is fine, and so are grouping parentheses on the way.
+    assert violation(f"SELECT * FROM ({tagged}) AS q JOIN passage_links ON passage_links.id = q.id", CORE) is None
+    participant = comment("external_participant_use")
+    exists = f"EXISTS (SELECT {participant} conv.speakers.id FROM conv.speakers WHERE conv.speakers.id = 1)"
+    where = f"SELECT 1 FROM external_participants WHERE (true OR ({exists}))"
+    assert violation(where, CORE) is None
+    # Other core tables in sibling subqueries of the same WHERE stay allowed; beside it in FROM they are not.
+    other = "EXISTS (SELECT 1 FROM meetings JOIN users ON true)"
+    sibling = f"SELECT 1 FROM external_participants WHERE {other} OR {exists}"
+    assert violation(sibling, CORE) is None
+    assert violation(f"SELECT 1 FROM external_participants JOIN users ON true WHERE {exists}", CORE) is not None
+
+
 def test_one_schema_alone_is_fine() -> None:
     assert violation("SELECT 1 FROM conv.passages JOIN conv.speakers ON true", CORE) is None
     assert violation("SELECT 1 FROM issues JOIN meetings ON true", CORE) is None
@@ -110,3 +130,52 @@ def test_the_allow_list_is_short_and_every_entry_says_why_and_its_later_form() -
         assert entry.reason.strip() and entry.later.strip(), name
     with pytest.raises(KeyError):
         comment("not_listed")
+
+
+def test_the_test_read_comment_is_used_only_by_test_helpers() -> None:
+    """Product code that put the helper's opt-out comment in a statement would pass the guard unseen."""
+    from pathlib import Path
+
+    import specivo
+    from specivo.testing import cross_schema_guard
+
+    package = Path(specivo.__file__).parent
+    marker = cross_schema_guard.TEST_READ.strip("/* ")
+    users = [
+        path.relative_to(package).as_posix()
+        for path in package.rglob("*")
+        if path.is_file()
+        and path.suffix in (".py", ".sql", ".html", ".txt", ".md")
+        and "testing" not in path.relative_to(package).parts[:1]
+        and (
+            marker in path.read_text(encoding="utf-8", errors="ignore")
+            or "TEST_READ" in path.read_text(encoding="utf-8", errors="ignore")
+        )
+    ]
+    assert users == []
+
+
+def test_the_guard_cannot_be_switched_off_on_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    from specivo.testing import cross_schema_guard
+
+    monkeypatch.setenv(cross_schema_guard.ENV_SWITCH, "0")
+    monkeypatch.delenv("CI", raising=False)
+    assert cross_schema_guard.enabled() is False
+    monkeypatch.setenv("CI", "true")
+    with pytest.raises(RuntimeError, match="CI runs with the guard"):
+        cross_schema_guard.enabled()
+    monkeypatch.setenv(cross_schema_guard.ENV_SWITCH, "1")
+    assert cross_schema_guard.enabled() is True
+
+
+def test_every_soft_reference_column_has_an_index() -> None:
+    """A core delete clears these columns by value (``forget_statements``): without an index it scans the table."""
+    from specivo.conversations.services import soft_references
+
+    unindexed = [
+        f"{column.class_.__tablename__}.{column.key}"
+        for kind in soft_references.KINDS
+        for column in soft_references.every_column(kind)
+        if not any(next(iter(index.columns)).name == column.key for index in column.class_.__table__.indexes)
+    ]
+    assert unindexed == []

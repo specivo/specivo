@@ -13,6 +13,10 @@ from specivo.models.base import Base
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
+    # A failed migration's error can repeat a row (a passage's text): redact it like the app does.
+    from specivo.core.logging import install_feed_token_redaction
+
+    install_feed_token_redaction()
 
 target_metadata = Base.metadata
 
@@ -27,7 +31,7 @@ _MIGRATION_ONLY: dict[str, frozenset[str]] = {
     "column": frozenset({"issues.search_vector", "wiki_contents.search_vector"}),
     # The HNSW index of each embedding model is on its partition of the vector tables,
     # which the partition filter below skips with its indexes.
-    "index": frozenset({"ix_issues_search_gin", "ix_wiki_contents_search_gin"}),
+    "index": frozenset({"ix_issues_search_gin", "ix_wiki_contents_search_gin_current"}),
 }
 
 #: The schemas the models live in: the core and the conversations (``specivo.conversations``).

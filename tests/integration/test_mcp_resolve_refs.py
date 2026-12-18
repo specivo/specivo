@@ -12,9 +12,12 @@ from specivo.mcp.register.links import specivo_resolve_refs
 from specivo.mcp.toolsets import CORE, TOOLSETS
 from specivo.models.meeting import MeetingParticipant
 from specivo.services.meeting_conversation import sync_access
+from specivo.services.security_audit_service import AuditEvent
 from specivo.testing.factories.meeting import PassageFactory, add_meeting
-from tests.integration.mcp_meeting_world import call, refused, use_test_session  # noqa: F401
+from tests.integration.mcp_meeting_world import audit_rows, call, refused, use_test_session  # noqa: F401
 from tests.integration.meeting_world import World, add_issue, build_world
+from tests.integration.ref_changes import SINCE, backdate, edit_passage, meeting_by_number
+from tests.integration.ref_leaves import MISSING_PR, SHA_TYPED_OPEN, add_leaves
 
 pytestmark = [
     pytest.mark.integration,
@@ -76,3 +79,35 @@ async def test_hidden_answers_like_missing_and_the_agent_follows_its_person(worl
 async def test_a_bad_since_is_refused(world: World) -> None:
     message = await refused(world, "author", specivo_resolve_refs, refs=["RFM-1"], since="last week")
     assert "since" in message
+
+
+async def test_the_audit_row_holds_the_count_only(db_session: AsyncSession, world: World) -> None:
+    await call(world, "author", specivo_resolve_refs, refs=["RFM-1", "wiki:RFM/secret-plans"])
+    [row] = await audit_rows(db_session, world.user("author").id, AuditEvent.REFS_RESOLVED)
+    assert row.details["source"] == "mcp" and row.details["count"] == 2
+    assert "secret-plans" not in json.dumps(row.details)
+
+
+async def test_files_commits_and_pull_requests(db_session: AsyncSession, world: World) -> None:
+    leaves = await add_leaves(db_session, world, await meeting_by_number(db_session, world, 1))
+    refs = [leaves.ref("on_issue"), f"commit:{SHA_TYPED_OPEN[:12]}", leaves.ref("pr_open"), leaves.ref("recording")]
+    author = json.loads(await call(world, "author", specivo_resolve_refs, refs=refs, since="2020-01-01"))["refs"]
+    assert [r["visible"] for r in author] == [True, True, True, False]
+    # A SHA known only from metadata: no updated_at, never changed.
+    assert "updated_at" not in author[1] and author[1]["changed"] is False
+    assert author[3] == {"ref": refs[3], "visible": False}
+    outsider = json.loads(await call(world, "outsider", specivo_resolve_refs, refs=[*refs, MISSING_PR]))["refs"]
+    assert all(set(r) == {"ref", "visible"} and not r["visible"] for r in outsider)
+
+
+async def test_a_transcript_edit_turns_changed_true(db_session: AsyncSession, world: World) -> None:
+    author = world.user("author")
+    meeting = await meeting_by_number(db_session, world, 1)
+    await backdate(db_session, meeting)
+    since = SINCE.isoformat()
+    before = json.loads(await call(world, "author", specivo_resolve_refs, refs=["meeting:RFM/1"], since=since))
+    assert before["refs"][0]["changed"] is False
+    await edit_passage(db_session, meeting, 1, author)
+    await backdate(db_session, meeting)
+    after = json.loads(await call(world, "author", specivo_resolve_refs, refs=["meeting:RFM/1"], since=since))
+    assert after["refs"][0]["changed"] is True

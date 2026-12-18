@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
+from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
-from specivo.core.exceptions import NotFoundError
+from specivo.core.error_text import describe_error
+from specivo.core.exceptions import AppError, NotFoundError
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.user import User
 from specivo.schemas.bulk import BulkResult, BulkResultItem
@@ -17,6 +24,37 @@ from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import check_permission
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _issue_savepoint(session: AsyncSession, issue: Issue) -> AsyncIterator[None]:
+    """Write one issue of a batch in a savepoint; a concurrent edit or a broken constraint becomes a refusal.
+
+    The savepoint undoes what the write flushed, and expiring the issue drops
+    what it had not, so a refused issue keeps nothing and the next issue's
+    flush cannot write it without a journal entry. A refusal is an
+    :class:`AppError` the batch records; any other error propagates.
+    """
+    try:
+        async with session.begin_nested():
+            yield
+    except StaleDataError:
+        session.expire(issue)
+        raise AppError(
+            code="conflict_lock_version",
+            message="The issue was changed meanwhile; reload it and try again.",
+            status_code=409,
+        ) from None
+    except IntegrityError as exc:
+        session.expire(issue)
+        # The class and SQLSTATE only: the error's text quotes the row's values.
+        raise AppError(
+            code="integrity_error", message=f"The issue could not be saved ({describe_error(exc)}).", status_code=409
+        ) from None
+    except Exception:
+        session.expire(issue)
+        raise
+
 
 # Fields from the updates dict that map directly to IssueUpdate fields.
 _UPDATABLE_FIELDS = frozenset(
@@ -114,16 +152,9 @@ class BulkService:
 
                 # Apply update via IssueService (handles workflow, journals, etc.).
                 # It sets fields one by one and may refuse one late (a version
-                # or category of another project): the savepoint undoes what it
-                # flushed, and expiring the issue drops what it had not, so a
-                # refused issue keeps nothing and the next issue's flush cannot
-                # write it without a journal entry.
-                try:
-                    async with session.begin_nested():
-                        issue = await self._issue_service.update(session, issue, data, user)
-                except Exception:
-                    session.expire(issue)
-                    raise
+                # or category of another project): see _issue_savepoint.
+                async with _issue_savepoint(session, issue):
+                    issue = await self._issue_service.update(session, issue, data, user)
 
                 succeeded.append(
                     BulkResultItem(
@@ -133,9 +164,10 @@ class BulkService:
                     )
                 )
 
-            except Exception as exc:  # noqa: BLE001
-                # Catch any error (workflow denied, validation, etc.) — record and continue
-                code = getattr(exc, "code", "internal_error")
+            except (AppError, PydanticValidationError) as exc:
+                # A refusal (workflow, validation, conflict) is recorded and the next issue goes on.
+                # Anything else (the database, a bug) fails the whole request.
+                code = getattr(exc, "code", "validation_error")
                 message = str(exc)
                 failed.append(
                     BulkResultItem(
@@ -162,10 +194,11 @@ class BulkService:
         # An issue with subtasks cannot be deleted, so delete deepest first: in
         # a nested set a subtask's lft is above its parent's, and a selection
         # holding a parent with all its subtasks is deleted whole, in any order.
-        lft_by_id = dict((await session.execute(select(Issue.id, Issue.lft).where(Issue.id.in_(issue_ids)))).all())
+        lft_by_id = dict((await session.execute(select(Issue.id, Issue.lft).where(id_in(Issue.id, issue_ids)))).all())
         ordered = sorted(issue_ids, key=lambda i: lft_by_id.get(i) or 0, reverse=True)
 
         for issue_id in ordered:
+            display_key = f"#{issue_id}"
             try:
                 issue = await self._load_visible(session, issue_id, user)
                 if issue is None:
@@ -193,7 +226,8 @@ class BulkService:
                     )
                     continue
 
-                await self._issue_service.delete(session, issue, actor=user)
+                async with _issue_savepoint(session, issue):
+                    await self._issue_service.delete(session, issue, actor=user)
 
                 succeeded.append(
                     BulkResultItem(
@@ -203,19 +237,14 @@ class BulkService:
                     )
                 )
 
-            except Exception as exc:  # noqa: BLE001
-                code = getattr(exc, "code", "internal_error")
+            except AppError as exc:
+                # A refusal is recorded and the next issue goes on; anything else fails the request.
+                code = exc.code
                 message = str(exc)
-                display_key_fallback = f"#{issue_id}"
-                try:  # noqa: SIM105
-                    display_key_fallback = issue.display_key  # type: ignore[union-attr]
-                except Exception:  # noqa: BLE001, S110
-                    pass
-
                 failed.append(
                     BulkResultItem(
                         id=issue_id,
-                        key=display_key_fallback,
+                        key=display_key,
                         success=False,
                         error={"code": code, "message": message},
                     )

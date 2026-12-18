@@ -5,7 +5,8 @@ reach answers 404, like every project route. The secret is returned only by
 create, rotate-secret and an update that changes the provider. A change
 (create, update, delete, rotate-secret) by an agent also needs its person's
 ``manage_project``, and a role choice for ``$git`` its person's
-``manage_members`` (403 ``on_behalf_of_not_permitted``, audited).
+``manage_members`` (403 ``on_behalf_of_not_permitted``, audited); so does
+a read (the list, one integration, its deliveries).
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from specivo.schemas.repository import (
     RepositoryIntegrationUpdate,
     RepositoryIntegrationUpdateOut,
 )
-from specivo.services import acting_principal, agent_write_guard
+from specivo.services import acting_principal, agent_read_guard, agent_write_guard
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.repository_service import (
@@ -47,7 +48,7 @@ _service = RepositoryIntegrationService()
 async def _managed_project(project_key: str, user: User, db: AsyncSession, *, write: bool = False) -> Project:
     """The project, if the caller may manage it: 404 when they cannot see it, 403 when they cannot manage it.
 
-    For a *write*, an agent's person must manage it too (``agent_write_guard``).
+    An agent's person must manage it too: ``agent_write_guard`` for a *write*, ``agent_read_guard`` for a read.
     """
     project = await _project_service.get_by_key(db, project_key)
     await _project_service.require_project_access(db, project, user)
@@ -56,6 +57,8 @@ async def _managed_project(project_key: str, user: User, db: AsyncSession, *, wr
         raise PermissionDeniedError("Permission required: manage_project")
     if write:
         await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project.id)
+    else:
+        await agent_read_guard.require(db, user, Permission.MANAGE_PROJECT, project.id)
     return project
 
 

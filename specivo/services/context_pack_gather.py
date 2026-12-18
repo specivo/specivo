@@ -40,9 +40,9 @@ from specivo.models.user import User
 from specivo.services.context_pack_score import Step, confidence, kind_weight
 from specivo.services.entity_link_concepts import KIND_MENTIONS, NODE_CONCEPT
 from specivo.services.entity_link_decisions import DECISION_KINDS, KIND_SUPERSEDES
+from specivo.services.entity_link_kinds import KIND_CHILD, KIND_PARENT, KIND_RELATION, KIND_SIMILAR
 from specivo.services.entity_link_meetings import KIND_DISCUSSED_IN
 from specivo.services.entity_link_model import LinkEdge, LinkGraph, LinkNode, NodeKey
-from specivo.services.entity_link_service import KIND_CHILD, KIND_PARENT, KIND_RELATION, KIND_SIMILAR
 from specivo.services.entity_link_types import DECISION, ISSUE, MEETING, WIKI_PAGE
 
 #: What the second hop may step over: typed links, the decision log, parent and child.

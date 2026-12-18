@@ -46,6 +46,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
+from specivo.core.error_text import describe_error
 from specivo.models.attachment import Attachment
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
@@ -54,7 +55,6 @@ from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.wiki import WikiPage
 from specivo.schemas.search import SearchSourceType
 from specivo.search import vectors
-from specivo.services.search_index_service import describe_error
 
 logger = logging.getLogger("specivo.cli.backfill_embeddings")
 
@@ -161,7 +161,7 @@ async def _prepare_model(session: AsyncSession, embedder: Any, report: BackfillR
     if report.model_usable:
         # Repairs a model registered without its storage; nothing when it exists. Committed at
         # once: creating it stops content writes until its transaction ends.
-        await vectors.ensure_model_storage(session, model)
+        await vectors.ensure_model_storage_with_retries(session, model)
         await session.commit()
     return model.id
 

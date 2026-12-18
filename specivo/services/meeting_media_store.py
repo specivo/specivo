@@ -128,6 +128,9 @@ async def adopt_file(session: AsyncSession, meeting: Meeting, received: Received
     target = AttachmentService.upload_dir() / disk_filename
     target.parent.mkdir(parents=True, exist_ok=True)
     os.replace(received.path, target)
+    # Upload time, not the time the bytes were first written: the nightly file
+    # sweep only looks at files older than a day.
+    os.utime(target)
     received.path = target
     attachment = Attachment(
         container_type=CONTAINER,

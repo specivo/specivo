@@ -76,9 +76,9 @@ def test_only_the_meeting_media_route_lifts_the_body_limit():
 
     ceiling_mb = 2 * 1024
     assert Settings.model_fields["meeting_media_max_size_mb"].metadata[-1].le < ceiling_mb
-    # Everything else keeps the server-wide limit.
+    # Everything else keeps the server-wide limit, but MCP, which lowers it (below).
     text = _CONF.read_text()
-    assert text.count("client_max_body_size") == 2
+    assert text.count("client_max_body_size") == 3
     assert re.search(r"server \{[^{]*client_max_body_size 50M;", text)
     route = re.compile(r"^/api/v[0-9]+/projects/[^/]+/meetings/[0-9]+/media/?$")
     assert route.match("/api/v1/projects/ACME/meetings/12/media/")
@@ -110,3 +110,14 @@ def test_recordings_are_served_through_an_unbuffered_location_that_passes_range(
     assert route.match("/api/v1/projects/ACME/meetings/12/media/download/")
     assert not route.match("/api/v1/projects/ACME/meetings/12/media/")
     assert not route.match("/api/v1/projects/ACME/meetings/12/media/original/")
+
+
+def test_the_mcp_location_has_the_apps_body_limit():
+    """nginx refuses an MCP body over the limit the app enforces (``specivo.mcp.body_limit``), not a larger one."""
+    from specivo.mcp.body_limit import MCP_MAX_BODY_BYTES
+
+    body = _location("${STEALTH_PREFIX}/mcp/")
+    match = re.search(r"client_max_body_size (\d+)m;", body)
+    assert match, "no client_max_body_size on /mcp/"
+    assert int(match.group(1)) * 1024 * 1024 == MCP_MAX_BODY_BYTES
+    assert "proxy_buffering off;" in body

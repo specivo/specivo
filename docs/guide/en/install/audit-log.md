@@ -23,7 +23,7 @@ The viewer groups event types into categories:
 | Access | Refused permission checks (`access_denied`), resource views through the API, searches, project membership and group changes, roles created, changed or deleted (see [Roles and permissions](roles.md#audit-log)), anonymous access settings. |
 | Agents | What only agents do over MCP: reading and listing issues, wiki pages, projects, members and versions, and creating or changing issues, comments, wiki pages, versions, relations, recurring patterns, time entries and AI subscriptions. |
 | Issues and wiki | Attachments, wiki page deletion and restore, sprint start and completion, tags, discarded timers. Rows written by an agent are marked **MCP**. |
-| Administration | Project key renames, repository integrations moved to another provider, metadata schema changes, deactivated accounts, currencies switched on or off, reporting currency changes, exchange rates added, edited, deleted or imported, exchange rate settings and the rate fetch switched on or off, AI model prices added, changed or deleted, bundled prices loaded, other people's AI subscriptions added, changed or deleted by an administrator, and AI subscription self-service switched on or off. Admin actions on users (created, locked, password reset, API keys) are under Access as `member_change`. |
+| Administration | Project key renames, repository integrations moved to another provider, metadata schema changes, deactivated accounts, currencies switched on or off, reporting currency changes, exchange rates added, edited, deleted or imported, exchange rate settings and the rate fetch switched on or off, AI model prices added, changed or deleted, bundled prices loaded, other people's AI subscriptions added, changed or deleted by an administrator, AI subscription self-service switched on or off, embedding models retired and background embedding backfills started. Admin actions on users (created, locked, password reset, API keys) are under Access as `member_change`. |
 | Single sign-on | Single sign-on sign-ins and failures, accounts created, linked or unlinked, role sync, provider configuration. |
 | Provisioning | SCIM user and group changes, refused SCIM requests, SCIM token changes. |
 | Sessions | Revoked sessions, single sign-on logouts (including back-channel), sessions the identity provider refused to renew. |
@@ -31,7 +31,10 @@ The viewer groups event types into categories:
 | API requests | What an API key or bearer token does through the REST API: every write (`api_request`) and a summary of its reads (`api_key_used`). See [REST API requests](#rest-api-requests). |
 
 Every MCP tool call is recorded with `source: mcp` in its details, including the client address,
-request id and user agent of the call.
+request id and user agent of the call. The rows of a call are written shortly after it has answered
+(about a tenth of a second or more), not before. Under heavy load or while the database is
+unreachable, some rows can be dropped; the `api` then logs a warning with the event types and how
+many were dropped, never the rows' contents.
 
 ### REST API requests
 
@@ -99,8 +102,13 @@ value shows as a chip with a clear button). Event type suggests only the chosen 
 User searches login and display name across all accounts, and Project searches key and name across
 all projects, archived ones included. **From** and **To** take a date and an optional time with
 seconds, in your timezone: a date alone runs from 00:00:00 (From) to the end of the day (To), and a
-time is exact, with To including that whole second. Without a From date the page shows the last 30
-days; clear the field for no lower bound.
+time is exact, with To including that whole second. Without a From date the page shows the last 7
+days: the From field is filled in with that date, and a line under the filters says so. Pick an
+earlier date to look further back, or clear the field for no lower bound.
+
+The count under the list stops at 1,000: a filter that matches more shows `1000+`, and you can
+still page on (each page past that counts to its own end). Counting every row of a large log took
+seconds; narrow the dates or add a filter for an exact number.
 
 The address keeps readable values (`login=alex`, `project=ACME`, `event_type=login_failure`,
 `date_from=2026-11-27&time_from=14:05:09`, or `date_from=2026-11-27T14:05:09`), so a link can be
@@ -128,6 +136,16 @@ The same data is at `GET /api/v1/admin/audit-logs/`, with the filters `event_typ
 `offset` and `limit`. Each item carries `user_login` and `project_key`. An unknown event type or
 login answers `422`.
 
+Without `after` the API reads the 7 days before `before` (or before now), like the page. It reads
+the whole history instead when you ask about a person or an address (`user_id`, `login` or
+`ip_address`), since an investigation needs every event, or when you pass `all_time=true`. The
+response names the range it read in `after` (`null` when there is no lower bound) and `before`.
+
+`total_count` is exact up to 1,000 rows. Past that it is a lower bound and `total_is_lower_bound`
+is `true`: the count stops one row past 1,000, or one row past the end of the page you asked for
+when that lies further. A loop on `offset < total_count` still reaches every page, but the
+clearer test is `has_more`, which is `true` while rows follow the page.
+
 Only instance administrators can read the log. An administrator's API key works for the API; a key
 limited to some projects does not.
 
@@ -144,9 +162,24 @@ months. Change it with an environment variable, then restart the stack:
 The setting is deliberately not in the admin pages: how long security evidence is kept should not
 be changeable from an administrator's session or API key.
 
+The credential broker keeps a trail of its own (`credential_audit_logs`: every credential issued
+to an agent for an external system, and every revocation). It is kept for **24 months** by
+default, counted the same way, and older rows are deleted by a daily job: set
+`CREDENTIAL_AUDIT_RETENTION_MONTHS` (`0` keeps everything, see
+[Configuration](configuration.md)). Each run that deletes rows writes one
+`credential_audit_purged` row here, also when a later batch of the run fails. The purge goes by
+the row's age, not by the credential's: a credential still valid after the retention period loses
+the record of its issuance, so keep the retention longer than the longest credential you issue.
+
 The log is stored in monthly partitions of the `security_audit_logs` table, so dropping a month is
-quick. If the job cannot get a lock on the table within five seconds it gives up and tries again
-the next day. The log is part of the database, so the [backup](backup-restore.md) includes it.
+quick. The table also has a default partition, which catches rows of a month that has no partition
+yet; because of it PostgreSQL cannot detach a month without a short exclusive lock on the table.
+New audit rows (nearly every request writes one) wait while the job waits for that lock, so the
+job waits at most one second, holds the lock for that one statement only, and otherwise gives up
+and tries again the next day. A long read of the whole log (an unfiltered audit query with no
+dates) is what makes it wait. A month that stays busy is logged as an error by the worker. A
+month left detached but not dropped (a run that stopped half-way) is dropped by the next run. The
+log is part of the database, so the [backup](backup-restore.md) includes it.
 
 ## What the details hold
 
@@ -315,6 +348,7 @@ events are in the **Administration** category, `ai_spend_budget_alert_sent` in *
 | `ai_usage_deleted` | whoever deleted the entry | the entry, plus its `tokens` and `cost_type` |
 | `ai_usage_logged`, `ai_usage_changed` | the agent account, over MCP (`specivo_log_ai_usage`; `specivo_ai_usage` updating, excluding or including an entry) | `tool: "log_ai_usage"` or `"ai_usage"`, `source: "mcp"`, and the `entry_id`; a logged entry adds `target_login`, `tool`, `model`, `usage_date`, `project_key` and `issue`, a change its `op` and the changed `fields` |
 | `ai_usage_costs_recomputed` | the administrator who started the recompute | `provider`, `models`, `from`, `to`, `entries` (read), `changed`, and `before` / `after` totals per currency of the marginal cost and the API-equivalent value |
+| `agent_activity_purged` | none (the daily work activity clean-up, see `AGENT_ACTIVITY_RETENTION_DAYS` in [Configuration](configuration.md)) | `cutoff` (the first day kept), `retention_days`, `deleted`, `stopped_early` (the next run deletes the rest) |
 
 Usage people log for themselves through the web or the REST API is not recorded here: they can
 always see their own entries. Over MCP, like every agent tool call, it is (`ai_usage_logged`). Comments
@@ -360,8 +394,10 @@ meeting writes `on_behalf_of_refused` (permission `view_meetings`) instead.
 
 While the cache server (Valkey) is unreachable, Specivo cannot tell repeated requests apart across
 its workers. Each worker then keeps the hour of `meeting_media_played` itself: at most one row per
-worker, account, API key, recording, address and hour, and never none. Download rows are written
-for every request while Valkey is down.
+worker, account, API key, recording, address and hour, and never none. Download rows follow the
+same rule: each worker keeps its own window (a minute for whole downloads, an hour for partial
+ones) and counts the downloads it left out into its next row of the same key as `suppressed`. A
+count is lost if its worker stops first; that is logged as a warning.
 
 ### Meeting passage links
 
@@ -400,8 +436,32 @@ See [Hermes events](../ai-agents/hermes-events.md) and [Agent sessions](../ai-ag
 | Event | Who acted | Details |
 |---|---|---|
 | `recurring_author_refused` | the pattern's author (the generator ran, nobody signed in) | the pattern, its project, `reason` (`author_inactive`, or `author_not_permitted` with the permission lacking, `add_issues` or `set_issues_private`) and `skipped`, how many occurrences this run skipped. One row per generation run that skipped something; see [Recurring tasks](../projects/recurring-tasks.md#when-the-author-leaves) |
-| `recurring_pattern_taken_over` | whoever took the series over (REST or MCP) and is now its author | the pattern, its project, `previous_author_id` and `previous_author_person_id` (the person recorded for the previous author, if it was an agent); not written when the caller already was the author, unless the caller is an agent that now works for another person than the one recorded for it, or the last writer is an agent stopped by a reassignment. An agent author's edit of its series after it was moved to another person is written as this event too |
+| `recurring_pattern_taken_over` | whoever took the series over (web page, REST or MCP) and is now its author | the pattern, its project, `previous_author_id` and `previous_author_person_id` (the person recorded for the previous author, if it was an agent); not written when the caller already was the author, unless the caller is an agent that now works for another person than the one recorded for it, or the last writer is an agent stopped by a reassignment. An agent author's edit of its series after it was moved to another person is written as this event too |
+| `recurring_pattern_written_by_other` | whoever saved, skipped an occurrence of or deleted a pattern they do not author | the pattern, its project, `action` (`update`, `override`, `skip`, `split` or `delete`), `author_id`, `author_person_id`, `on_behalf_of` (the person the writer works for, if it is an agent); `fields` for an update, `occurrence_at` for an override, a skip and a split, `new_pattern_id` for a split |
+| `access_denied` on a `recurring_pattern` | whoever tried to take the series over | the pattern, its project, the permission they lack themselves (`add_issues` or `set_issues_private`), `action` `take_over` and `author_id`; throttled. A refusal for the person an agent works for is `on_behalf_of_refused` instead |
+| `on_behalf_of_refused` on a `recurring_pattern` | the agent that authored or last saved the pattern (the generator ran, nobody signed in) | the pattern, its project, the `reason` (`on_behalf_of_inactive`, `on_behalf_of_not_permitted` with the permission, or `on_behalf_of_reassigned`), `author_id`, and `via`: `author` when the agent authored the pattern, `last_writer` when it saved someone else's pattern last. Throttled per agent and pattern |
 | `on_behalf_of_refused` with `reason` `on_behalf_of_reassigned` | the agent that authored or last saved the pattern (the generator ran, nobody signed in) | its project, `on_behalf_of` (the person the agent saved the pattern for) and `works_for` (the person it works for now, or none). Written by a generation run that skipped something while the agent works for somebody else, throttled like the agent's other `on_behalf_of_refused` rows; see [Recurring tasks](../projects/recurring-tasks.md#through-an-ai-agent) |
+
+### Embedding models
+
+| Event | Account | Details |
+|---|---|---|
+| `embedding_model_retire_requested` | the administrator who sent the `DELETE` | `model_id`, `model_name`, `task_id`, `restarted` (a failed or lost retire started again); through an API key also `api_key_id`, `agent_session` and `on_behalf_of` or `autonomous` |
+| `embedding_model_retired` | none (the worker task) | `model_id`, `task_id`, `requested_by` (the administrator's id), `dropped` (the tables whose partition was dropped), `autonomous` |
+| `embedding_model_retire_failed` | none (the worker task) | `model_id`, `task_id`, `requested_by`, `error` (the error's name and code only), `autonomous`; written when the last try fails, and when the model is, or was made, the default |
+| `embedding_backfill_started` | the administrator who started it | `model_id`, `model_name`, `task_id`, `reembed`, `restart`, and the key's principal as above |
+
+The rows name the model (`embedding_model` and its id). See
+[Changing the model](semantic-search.md#changing-the-model) and
+[Index existing content](semantic-search.md#index-existing-content).
+
+### Credential audit trail
+
+| Event | Account | Details |
+|---|---|---|
+| `credential_audit_purged` | none (the daily credential audit clean-up, see `CREDENTIAL_AUDIT_RETENTION_MONTHS` in [Configuration](configuration.md)) | `cutoff` (the first day kept), `retention_months`, `deleted`, `stopped_early` (the next run deletes the rest) |
+
+The row names the trail (`credential_audit_log`, no id) and is in the **Administration** category.
 
 ## Personal data
 

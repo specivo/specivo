@@ -18,6 +18,8 @@ from specivo.core.constants import (
     DEVELOPMENT_TIMELINE_DEFAULT_LIMIT,
     DEVELOPMENT_TIMELINE_MAX_LIMIT,
     DEVELOPMENT_TIMELINE_MAX_OFFSET,
+    ISSUE_LIST_CURSOR_MAX_LENGTH,
+    ISSUE_LIST_MAX_OFFSET,
 )
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import (
@@ -64,18 +66,19 @@ from specivo.schemas.repository import DevelopmentKind, IssueDevelopmentOut, Mov
 from specivo.schemas.saved_filter import SavedFilterDefinition
 from specivo.schemas.watcher import WatcherOut
 from specivo.schemas.workflow import AllowedStatusesOut
+from specivo.services import agent_read_guard
 from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps, metadata_value_names
 from specivo.services.agent_time_service import AgentTimeService
 from specivo.services.agent_timeline_service import (
     BLOCKS_PER_PAGE,
     AgentTimelineService,
 )
-from specivo.services.api_key_scope import admin_reaches
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.bulk_service import BulkService
 from specivo.services.comment_service import CommentService
 from specivo.services.computed_metadata_service import computed_values, load_project_settings
 from specivo.services.issue_list_filters import parse_assignee, parse_id, parse_version, time_bound
+from specivo.services.issue_list_paging import check_paging
 from specivo.services.issue_service import IssueService
 from specivo.services.issue_source_ref_service import imported_from
 from specivo.services.journal_service import JournalService
@@ -134,10 +137,10 @@ async def issue_autocomplete(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> list[dict]:
-    """Lightweight issue autocomplete — searches by key and subject via SQL ILIKE.
+    """Issue autocomplete by key prefix (``ACME-12``, ``ac``, ``ACM-1``, ``12``) and, from 3 characters, by subject.
 
     Returns only issues the user may see, with the same visibility rules as
-    issue listing. No FTS, no vectors — a fast query for autocomplete dropdowns.
+    issue listing. An exact key comes first, then the most recently updated.
     """
     return await _service.autocomplete(db, q, current_user, limit=limit)
 
@@ -291,13 +294,29 @@ async def list_issues(  # noqa: PLR0913
     updated_after: date | datetime | None = Query(default=None, description="A date (that whole day) or timestamp."),
     updated_before: date | datetime | None = Query(default=None, description="A date (that whole day) or timestamp."),
     sort: str = Query(default="created_at:desc"),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(
+        default=0,
+        ge=0,
+        description=f"Issues to skip, at most {ISSUE_LIST_MAX_OFFSET}; page further with cursor. Not with cursor.",
+    ),
     limit: int = Query(default=25, ge=1, le=200),
+    cursor: str | None = Query(
+        default=None,
+        max_length=ISSUE_LIST_CURSOR_MAX_LENGTH,
+        description="next_cursor of the previous page (same sort and filters): the page after it.",
+    ),
     saved_filter_id: int | None = Query(default=None),
     current_user: User = Depends(get_reader, scope="function"),
     db: AsyncSession = DB_SESSION,
 ) -> IssueListResponse:
-    """List issues for a project with optional filtering, sorting, and pagination."""
+    """List issues for a project with optional filtering, sorting, and pagination.
+
+    Page with ``cursor`` (the previous page's ``next_cursor``): every page
+    costs the same, and issues added meanwhile neither shift nor repeat rows.
+    ``offset`` works up to ``ISSUE_LIST_MAX_OFFSET``. ``total_count`` stops
+    one past ``ISSUE_LIST_COUNT_CAP`` (``total_is_lower_bound``).
+    """
+    check_paging(offset, cursor)
     project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
 
     if current_user.is_anonymous:
@@ -342,7 +361,7 @@ async def list_issues(  # noqa: PLR0913
     filters = _issue_list_filters(params, current_user)
     sort = params["sort"]
 
-    issues, total_count = await _service.list_issues(
+    page = await _service.list_issues(
         session=db,
         project_id=project.id,
         filters=filters,
@@ -350,16 +369,19 @@ async def list_issues(  # noqa: PLR0913
         offset=offset,
         limit=limit,
         user=current_user,
+        cursor=cursor,
     )
 
     # Computed metadata is derived from the project's configuration, which is
     # not part of what an anonymous visitor may read.
     project_computed = None if current_user.is_anonymous else computed_values(project.settings)
     return IssueListResponse(
-        total_count=total_count,
+        total_count=page.total,
+        total_is_lower_bound=page.total_is_lower_bound,
         offset=offset,
         limit=limit,
-        items=[_issue_out(i, project_computed) for i in issues],
+        next_cursor=page.next_cursor,
+        items=[_issue_out(i, project_computed) for i in page.items],
     )
 
 
@@ -859,6 +881,7 @@ async def list_issue_agent_sessions(
     await _project_service.require_project_access(db, project, current_user)
     if not await check_permission(current_user, project.id, Permission.MANAGE_PROJECT, db, request=request):
         raise PermissionDeniedError("You do not have permission to inspect agent sessions in this project")
+    await agent_read_guard.require(db, current_user, Permission.MANAGE_PROJECT, project.id)
     with_cost = await check_permission(current_user, project.id, Permission.VIEW_AI_USAGE, db)
     page = await _agent_timeline.page(
         db, current_user, project, issue, include_subtree=sub, offset=offset, limit=limit, with_cost=with_cost
@@ -993,33 +1016,13 @@ async def get_allowed_statuses(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> AllowedStatusesOut:
-    """Return the list of status IDs the current user can transition this issue to."""
+    """Return the status IDs the current user may move this issue to.
+
+    For an agent working for a person, only those the person may pick too: the
+    update would refuse the rest (403 ``on_behalf_of_not_permitted``).
+    """
     issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
-
-    if admin_reaches(current_user, issue.project_id):
-        # Admin can transition to any status — return all status IDs
-        from specivo.models.lookups import IssueStatus as IssueStatusModel
-
-        result = await db.execute(select(IssueStatusModel.id).order_by(IssueStatusModel.position))
-        all_ids = [row[0] for row in result.all()]
-        return AllowedStatusesOut(allowed_status_ids=all_ids)
-
-    role_ids = await _workflow_service._get_user_role_ids(db, current_user, issue.project_id)
-    if not role_ids:
-        return AllowedStatusesOut(allowed_status_ids=[])
-
-    # Check if any transitions exist at all
-    has_rules = await _workflow_service._has_any_transitions(db)
-    if not has_rules:
-        # No workflow rules — return all statuses (backward compat)
-        from specivo.models.lookups import IssueStatus as IssueStatusModel
-
-        result = await db.execute(select(IssueStatusModel.id).order_by(IssueStatusModel.position))
-        all_ids = [row[0] for row in result.all()]
-        return AllowedStatusesOut(allowed_status_ids=all_ids)
-
-    allowed = await _workflow_service.get_allowed_statuses(db, issue.tracker_id, role_ids, issue.status_id)
-    return AllowedStatusesOut(allowed_status_ids=allowed)
+    return AllowedStatusesOut(allowed_status_ids=await _workflow_service.allowed_status_ids(db, current_user, issue))
 
 
 # ---------------------------------------------------------------------------

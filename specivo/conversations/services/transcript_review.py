@@ -90,7 +90,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from specivo.conversations import ports
-from specivo.conversations.ids import uuid7_at
+from specivo.conversations.ids import timestamp_of, uuid7_at
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import REDACTED_PLACEHOLDER, Passage, Speaker, normalize_label
 from specivo.conversations.policy import (
@@ -281,7 +281,7 @@ class TranscriptReviewService:
         # Resolve the speaker first (it may query and flush), then change both fields in one versioned update.
         new_speaker = await self._speaker(session, conversation, data) if data.changes_speaker else passage.speaker_id
         actions: list[str] = []
-        at = passage.occurred_at
+        at = timestamp_of(passage.id)  # the passage's stored month, which a reschedule does not move
         if data.text is not None and data.text != passage.text:
             passage_revisions.record(
                 session,
@@ -397,7 +397,7 @@ class TranscriptReviewService:
             conversation,
             actor,
             "split",
-            at=passage.occurred_at,
+            at=timestamp_of(passage.id),
             passage_number=number,
             numbers=[number, new_number],
             old_text=old_text,
@@ -454,7 +454,7 @@ class TranscriptReviewService:
             conversation,
             actor,
             "merge",
-            at=first.occurred_at,
+            at=timestamp_of(first.id),
             passage_number=number,
             numbers=[number, second.number],
             old_text=first.text,
@@ -504,7 +504,7 @@ class TranscriptReviewService:
             conversation,
             actor,
             "delete",
-            at=passage.occurred_at,
+            at=timestamp_of(passage.id),
             passage_number=number,
             old_text=passage.text,
             old_speaker_id=passage.speaker_id,

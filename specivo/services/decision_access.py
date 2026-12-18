@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 
 from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in
 from specivo.services import acting_principal
 from specivo.services.permission_service import Permission, check_module_permission, projects_granting
 from specivo.services.project_service import ProjectService
@@ -82,7 +83,7 @@ async def candidate_projects(session: AsyncSession, reader: User) -> list[Projec
     candidates = select(Project)
     if not acts_as_admin(reader):
         member_ids = set(await user_memberships(session, reader))
-        candidates = candidates.where(or_(Project.id.in_(member_ids), Project.is_public.is_(True)))
+        candidates = candidates.where(or_(id_in(Project.id, member_ids), Project.is_public.is_(True)))
     return list((await session.execute(candidates)).scalars())
 
 
@@ -90,7 +91,7 @@ async def readable_among(session: AsyncSession, reader: User, project_ids: set[i
     """Which of *project_ids* have decisions *reader* may read, at a cost that does not tell hidden from missing.
 
     A non-administrator is checked over its own and the public projects, not
-    over *project_ids* (as ``ref_resolution.readable_wiki_projects`` does), so a
+    over *project_ids* (as ``wiki_read_rule.readable_wiki_projects`` does), so a
     hidden project's id costs what an unknown one does.
     """
     from sqlalchemy import select
@@ -99,7 +100,7 @@ async def readable_among(session: AsyncSession, reader: User, project_ids: set[i
     from specivo.services.api_key_scope import acts_as_admin
 
     if acts_as_admin(reader):
-        projects = list((await session.execute(select(Project).where(Project.id.in_(project_ids)))).scalars())
+        projects = list((await session.execute(select(Project).where(id_in(Project.id, project_ids)))).scalars())
     else:
         projects = await candidate_projects(session, reader)
     return await readable_project_ids(session, reader, projects) & project_ids

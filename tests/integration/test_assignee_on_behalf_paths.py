@@ -3,16 +3,16 @@
 Paths: issue create and update, a recurring pattern's default assignee, its
 rotation, an occurrence override, and generation. The rule
 (``issue_assignees``) asks the person an agent works for as well as the
-agent (``nameable_users.viewers``); the "on behalf of" guard of each write
-runs first and refuses a person who cannot reach the project at all.
+agent (``nameable_users.viewers``); an agent whose person cannot reach the
+project at all does not reach it either (404, audited).
 
 The rule-level tests use ``issue_assignee_world``, where ``person`` cannot
 list the members of ``main`` but its ``agent`` can: every path passes its
 actor to these functions, so this is the person's side of every path. The
 path tests use ``on_behalf_fields_world`` over REST: ``for_alex`` (its person
 is in ``home``) assigns ``mate`` on each path, ``for_priya`` (its person
-cannot reach ``home``) is refused on each by the guard, and nothing is
-stored. A person who passes the guard reaches the project and so may list
+cannot reach ``home``) gets the audited 404 of a missing project on each,
+and nothing is stored. A person who passes the guard reaches the project and so may list
 its members (``visible_users_clause``), so behind the guard the person's
 view and the agent's agree on who is assignable there.
 """
@@ -35,6 +35,7 @@ from specivo.services.recurring_pattern_service import RecurringPatternService
 from tests.integration import issue_assignee_world as rule_world
 from tests.integration import on_behalf_fields_world as fields
 from tests.integration.on_behalf_recurring_world import exceptions_of, issues_of
+from tests.integration.on_behalf_writes_world import refusals
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -106,13 +107,23 @@ def _patterns(w: fields.World) -> str:
 
 
 def _check(resp: Response, who: str, ok: int) -> bool:
-    """Whether *resp* succeeded (*ok*) for ``for_alex``; for ``for_priya`` it must be the guard's 403."""
+    """Whether *resp* succeeded (*ok*) for ``for_alex``; for ``for_priya`` it must be a 404.
+
+    ``home`` and its issues are hidden from ``for_priya`` like missing ones: her person cannot reach
+    the project, and an agent reaches only what its person reaches (audited, :func:`_audited`).
+    """
     if who == "for_priya":
-        assert resp.status_code == 403, resp.text
-        assert resp.json()["errors"][0]["code"] == fields.REFUSED, resp.text
+        assert resp.status_code == 404 and resp.json()["errors"][0]["code"] == "not_found", resp.text
         return False
     assert resp.status_code == ok, resp.text
     return True
+
+
+async def _audited(db: AsyncSession, w: fields.World, who: str) -> None:
+    """``for_priya``'s refusals in ``home`` are in the audit log, as the guard's 403 was."""
+    if who == "for_priya":
+        rows = await refusals(db, w.user(who))
+        assert rows and {(r.project_id, r.details["reason"]) for r in rows} == {(w.home.id, fields.REFUSED)}
 
 
 WHO = ("for_alex", "for_priya")
@@ -133,8 +144,10 @@ async def test_issue_create_and_update(
 
     issue = await fields.new_issue(db_session, w)
     patch = {"assigned_to_id": mate, "lock_version": issue.lock_version}
-    ok = _check(await _send(client, w, who, "PATCH", f"/issues/{issue.display_key}/", patch), who, 200)
+    resp = await _send(client, w, who, "PATCH", f"/issues/{issue.display_key}/", patch)
+    ok = _check(resp, who, 200)
     assert (await fields.stored_issue(db_session, issue.id)).assigned_to_id == (mate if ok else None)
+    await _audited(db_session, w, who)
 
 
 @pytest.mark.parametrize("who", WHO)
@@ -152,6 +165,7 @@ async def test_pattern_default_assignee_and_rotation_on_create(
         assert row.template_assigned_to_id == mate and row.assignee_rotation["user_ids"] == [mate, alex]
     else:
         assert await fields.pattern_count(db_session, w) == 0
+    await _audited(db_session, w, who)
 
 
 @pytest.mark.parametrize("who", WHO)
@@ -172,6 +186,7 @@ async def test_pattern_default_assignee_and_rotation_on_update(
         assert row.template_assigned_to_id == mate and row.assignee_rotation["user_ids"] == [alex, mate]
     else:
         assert row.template_assigned_to_id is None and not row.assignee_rotation
+    await _audited(db_session, w, who)
 
 
 @pytest.mark.parametrize("who", WHO)
@@ -187,6 +202,7 @@ async def test_occurrence_override_assignee(
         assert [e.override_payload for e in overrides] == [{"assigned_to_id": w.user("mate").id}]
     else:
         assert overrides == []
+    await _audited(db_session, w, who)
 
 
 @pytest.mark.parametrize(("author", "kept"), [("for_alex", True), ("loner", True), ("for_priya", False)])

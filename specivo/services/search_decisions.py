@@ -25,9 +25,9 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
-from specivo.core.constants import SEARCH_FTS_HEADLINE_OPTIONS
 from specivo.models.decision import Decision
 from specivo.schemas.search import SearchResult, SearchResultType, SearchSourceType
+from specivo.services import search_person_binding
 from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.permission_service import Permission
 from specivo.services.search_module_gate import WIKI_GATE, ModuleGate
@@ -58,56 +58,49 @@ def visible_sql(user: User, project_id_column: str) -> str:
     """A predicate, without a leading AND, admitting the decisions of the project in *project_id_column*.
 
     Needs the ``user_visibility`` CTE (none for administrators) and the
-    parameters of both module gates.
+    parameters of both module gates; for an agent working for a person, each
+    arm asks the person's ``person_visibility`` too (``search_person_binding``).
     """
     issues = ISSUE_GATE.sql(project_id_column)
     wiki = WIKI_GATE.sql(project_id_column)
     if acts_as_admin(user):
         return f"({issues} OR {wiki})"
+    person_issues = search_person_binding.project_sql(user, project_id_column, "pv.visibility_level > 0")
+    person_wiki = search_person_binding.wiki_sql(user, project_id_column)
     return f"""((EXISTS (SELECT 1 FROM user_visibility uv
-                     WHERE uv.project_id = {project_id_column} AND uv.visibility_level > 0) AND {issues})
+                     WHERE uv.project_id = {project_id_column} AND uv.visibility_level > 0) AND {issues}{person_issues})
              OR (EXISTS (SELECT 1 FROM user_visibility uv
-                     WHERE uv.project_id = {project_id_column} AND uv.can_view_wiki) AND {wiki}))"""  # noqa: S608
+                     WHERE uv.project_id = {project_id_column} AND uv.can_view_wiki) AND {wiki}{person_wiki}))"""  # noqa: S608
 
 
-def fts_part(user: User, tsquery: str, project_filter: str) -> str:
-    """The ranked keyword rows of decisions (alias ``d``); *tsquery* is the LATERAL item for ``d.project_id``."""
+def fts_candidates(user: User, tsquery: str, project_filter: str) -> str:
+    """Keyword candidates among decisions (``search_keyword``): the newest matches, at most ``:rank_candidates``.
+
+    *tsquery* is the branch's constant tsquery; *project_filter* the branch's
+    and the search's project clauses (on ``sc.project_id`` / ``d.project_id``).
+    """
     return f"""
-                SELECT * FROM (
-                    SELECT
-                        '{_SRT}' as result_type,
-                        d.id,
-                        'decision:' || dp.key || '/' || CAST(d.number AS text) as title,
-                        d.title as subtitle,
-                        ts_headline(specivo_fts_config(d.project_id), specivo_fts_text(sc.content), query,
-                            '{SEARCH_FTS_HEADLINE_OPTIONS}') as snippet,
-                        ts_rank_cd(sc.search_vector, query) as score,
-                        dp.key as project_key
-                    FROM search_chunks sc
-                    JOIN search_sources ss ON ss.id = sc.source_id AND ss.source_type = '{_SST}'
-                    JOIN decisions d ON d.id = ss.entity_id
-                    JOIN projects dp ON dp.id = d.project_id
-                    CROSS JOIN LATERAL {tsquery}
-                    WHERE sc.search_vector @@ query
-                    {project_filter}
-                    AND {visible_sql(user, "d.project_id")}
-                    ORDER BY score DESC LIMIT :part_limit
-                ) decisions_sub
-            """  # noqa: S608
+        SELECT d.id, sc.id AS doc_id, d.project_id AS pid, sc.search_vector AS sv, {tsquery} AS query
+        FROM search_chunks sc
+        JOIN search_sources ss ON ss.id = sc.source_id AND ss.source_type = '{_SST}'
+        JOIN decisions d ON d.id = ss.entity_id
+        WHERE sc.source_type = '{_SST}' AND sc.search_vector @@ {tsquery}
+        {project_filter}
+        AND {visible_sql(user, "d.project_id")}
+        ORDER BY sc.id DESC LIMIT :rank_candidates
+    """  # noqa: S608
 
 
-def fts_count(user: User, tsquery: str, project_filter: str) -> str:
-    """The number of decisions the keyword query matches, with the same rule as :func:`fts_part`."""
+def fts_page(hits: str) -> str:
+    """The best ``:part_limit`` decision hits of the CTE *hits* as keyword result rows (``search_keyword``)."""
     return f"""
-            SELECT COUNT(*) as cnt
-            FROM search_chunks sc
-            JOIN search_sources ss ON ss.id = sc.source_id AND ss.source_type = '{_SST}'
-            JOIN decisions d ON d.id = ss.entity_id
-            CROSS JOIN LATERAL {tsquery}
-            WHERE sc.search_vector @@ query
-            {project_filter}
-            AND {visible_sql(user, "d.project_id")}
-        """  # noqa: S608
+        SELECT '{_SRT}' AS result_type, d.id, 'decision:' || dp.key || '/' || CAST(d.number AS text) AS title,
+               d.title AS subtitle, sc.content AS doc, h.doc_id, h.cfg, h.query, h.score, dp.key AS project_key
+        FROM (SELECT * FROM {hits} ORDER BY score DESC, id DESC, doc_id DESC LIMIT :part_limit) h
+        JOIN search_chunks sc ON sc.id = h.doc_id
+        JOIN decisions d ON d.id = h.id
+        JOIN projects dp ON dp.id = d.project_id
+    """  # noqa: S608
 
 
 def semantic_branch(user: User) -> str:

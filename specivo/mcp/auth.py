@@ -5,8 +5,11 @@ Two-layer design for instant key revocation:
 1. **Transport layer** (``SpvTokenVerifier``):
    Implements the MCP SDK's ``TokenVerifier`` protocol.  Called by
    Starlette auth middleware on every HTTP request (SSE GET/POST,
-   Streamable HTTP POST).  Gates transport-level access and stashes
-   the raw key in ``mcp_raw_key_var``.
+   Streamable HTTP POST), before the SDK reads a request body.  Checks
+   the key against the DB (a key found usable from an address is not
+   checked again from it for ``TRANSPORT_KEY_TTL_SECONDS``), so an
+   unknown, revoked or expired key gets 401 with its body unread and
+   opens no SSE stream; then stashes the raw key in ``mcp_raw_key_var``.
 
 2. **Tool layer** (``authenticate_mcp_tool``):
    Called at the start of every tool invocation.  Re-validates the
@@ -28,6 +31,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import logging
+import time
 
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,7 +53,19 @@ logger = logging.getLogger(__name__)
 # Read by ``authenticate_mcp_tool`` at tool level.
 mcp_raw_key_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("mcp_raw_key", default=None)
 
+# Id of the user owning that key, as the transport's key check found it (None
+# before it, or without the transport). Read by ``call_admission`` to count a
+# person's calls over all their keys.
+mcp_key_owner_var: contextvars.ContextVar[int | None] = contextvars.ContextVar("mcp_key_owner", default=None)
+
 _api_key_svc = ApiKeyService()
+
+#: How long a key found usable from an address passes the transport from it without a DB check.
+#: Only the transport: every tool call checks the key again, so a revoked key does no more meanwhile.
+TRANSPORT_KEY_TTL_SECONDS = 30.0
+_MAX_USABLE_KEYS = 4096
+#: (key principal, client address) -> (monotonic time until which the pair passes the transport, key owner's id).
+_usable_keys: dict[tuple[str, str | None], tuple[float, int]] = {}
 
 
 def key_principal(raw_key: str) -> str:
@@ -102,24 +118,27 @@ async def _authenticate(session: AsyncSession, raw_key: str) -> tuple[User, ApiK
 
 
 class SpvTokenVerifier(TokenVerifier):
-    """Format-only gate at the HTTP transport level.
+    """Key gate at the HTTP transport level, run before the SDK reads a body.
 
-    Only validates the ``spv_`` prefix and minimum length — no DB hit.
-    The raw key is stashed in ``mcp_raw_key_var`` so every subsequent
-    tool call can authenticate against the DB via ``authenticate_mcp_tool``.
-
-    This avoids a double DB round-trip (transport + tool) on every
-    MCP request.  The tool-level auth is the real security gate.
+    A malformed key is refused without a DB hit; a well-formed one is
+    checked against the DB (``_usable_at_transport``), so a request with an
+    unknown, revoked or expired key costs no body read and opens no stream.
+    The raw key is stashed in ``mcp_raw_key_var`` so every tool call
+    authenticates it again via ``authenticate_mcp_tool``, the gate that
+    catches a key revoked within the transport's short cache.
     """
 
     async def verify_token(self, token: str) -> AccessToken | None:
-        # Quick format check — real auth happens per-tool call.
         if not token.startswith(API_KEY_PREFIX) or len(token) < API_KEY_MIN_LENGTH:
             await _audit_refused_key("api_key_invalid")
+            return None
+        owner = await _usable_at_transport(token)
+        if owner is None:
             return None
 
         # Stash the raw key -- tool-level auth will validate against DB.
         mcp_raw_key_var.set(token)
+        mcp_key_owner_var.set(owner)
 
         return AccessToken(
             token=token,
@@ -130,13 +149,32 @@ class SpvTokenVerifier(TokenVerifier):
         )
 
 
+async def _usable_at_transport(raw_key: str) -> int | None:
+    """The id of *raw_key*'s owner if it may use the transport from the current address; else None (audited)."""
+    from specivo.services.security_audit_service import current_request_info
+
+    entry = (key_principal(raw_key), current_request_info()["ip_address"])
+    now = time.monotonic()
+    until, owner = _usable_keys.get(entry, (0.0, 0))
+    if until > now:
+        return owner
+    resolved = await resolve_key_owner(raw_key)
+    if resolved is None:
+        _usable_keys.pop(entry, None)
+        return None
+    if len(_usable_keys) >= _MAX_USABLE_KEYS:
+        _usable_keys.clear()
+    _usable_keys[entry] = (now + TRANSPORT_KEY_TTL_SECONDS, resolved[1])
+    return resolved[1]
+
+
 async def resolve_key_owner(raw_key: str) -> tuple[int, int] | None:
     """Return ``(api_key_id, user_id)`` for a usable key, else ``None``.
 
     Runs the full DB check (revoked, expired, deactivated user), so a
     session bound to a key that is no longer valid cannot be resumed.
-    Used when an MCP session is opened and when one is rehydrated after a
-    restart; regular requests stay format-only at the transport level.
+    Used by the transport's key check, when an MCP session is opened and
+    when one is rehydrated after a restart.
     """
     from specivo.core.database import get_session_factory
 

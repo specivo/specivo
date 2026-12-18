@@ -106,10 +106,16 @@ issue made with "Copy the quote".
 Deleting the meeting deletes its conversation, and this text with it
 (``CASCADE`` inside schema ``conv``).
 
-Keys: a redaction's id and its ``redact`` revision row share one time (the
-passage's ``occurred_at``, or the conversation's base time for a history-only
-redaction), so they sit in the same month partition; the originals are keyed
-by the id of the revision they belong to.
+Keys: a redaction, its ``redact`` revision row, the rows it hides and their
+originals all sit in one month partition, so no row points across months
+(which would keep a month in the default partition and refuse its drop). The
+redaction and its ``redact`` row take the time of the passage's id (for a
+redaction of the history alone, of the newest row it hides), never an older
+month than the passage's, so retention cannot drop the redaction and keep the
+passage; the originals are keyed by the id of the revision they belong to; a
+hidden row of another month (a lineage that spans a month boundary) is moved
+into the redaction's month first, with a new id and the same ``seq``. Nothing
+points at such a row yet: only a redaction's originals do, and it has none.
 """
 
 from __future__ import annotations
@@ -123,7 +129,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import ports
-from specivo.conversations.ids import timestamp_of, uuid7_at
+from specivo.conversations.ids import month_of, timestamp_of, uuid7_at
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import (
     REDACTED_PLACEHOLDER,
@@ -288,6 +294,34 @@ async def _to_hide(session: AsyncSession, conversation: Conversation, number: in
     return [row for row in rows if _involves(row, lineage)]
 
 
+def _history_time(passage: Passage | None, rows: list[PassageRevision], base: datetime) -> datetime:
+    """The time of a redaction and its ``redact`` row: the passage's id, else the newest row it hides, else *base*.
+
+    The rows it hides move into that month too (:func:`_into_month`), so the
+    redaction, its originals and the hidden rows go together. Never an older
+    month than the passage's: dropping that month under retention would take
+    the redaction with it and leave the passage (in a later month) with a
+    history that no longer says it was hidden.
+    """
+    if passage is not None:
+        return timestamp_of(passage.id)
+    if rows:
+        return max(timestamp_of(row.id) for row in rows)
+    return base
+
+
+async def _into_month(session: AsyncSession, rows: list[PassageRevision], at: datetime) -> None:
+    """Give each row of *rows* that is not in *at*'s month a new id of that month (its ``seq`` stays)."""
+    month = month_of(uuid7_at(at))
+    moved = False
+    for row in rows:
+        if month_of(row.id) != month:
+            row.id = uuid7_at(at)
+            moved = True
+    if moved:
+        await session.flush()
+
+
 def _hide_rows(session: AsyncSession, rows: list[PassageRevision], redaction: PassageRedaction) -> None:
     """Keep the text of *rows* in ``passage_revision_originals`` and put the placeholder in its place."""
     for row in rows:
@@ -372,7 +406,8 @@ async def apply(
         return None
     whole = passage is not None and start == 0 and end == len(passage.text)
     details: dict[str, Any] = {"whole": whole, "history_only": passage is None}
-    at = passage.occurred_at if passage is not None else policy.base_time(owner)
+    at = _history_time(passage, rows, policy.base_time(owner))
+    await _into_month(session, rows, at)
     row = passage_revisions.record(
         session, conversation, actor, "redact", at=at, passage_number=number, details=details
     )

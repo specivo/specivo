@@ -59,6 +59,7 @@ def _entry_out(entry: TimeEntry) -> TimeEntryOut:
         spent_on=entry.spent_on,
         is_billable=entry.is_billable,
         source=entry.source,
+        on_behalf_of_id=entry.on_behalf_of_id,
         agent_logged=entry.is_agent_logged,
         client_name=entry.agent_session.client_name if entry.agent_session is not None else None,
         created_at=entry.created_at,

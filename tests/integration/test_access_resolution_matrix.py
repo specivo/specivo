@@ -381,9 +381,11 @@ async def observe(db: AsyncSession, world: World, viewer: str) -> tuple[dict[str
                 by_key.add((await _issues.get_by_display_key(db, issue.display_key, user)).id)
             except NotFoundError:
                 pass
-        listed, _count = await _issues.list_issues(
-            db, project_id=project.id, filters={"status": "all"}, sort="id:asc", offset=0, limit=200, user=user
-        )
+        listed = (
+            await _issues.list_issues(
+                db, project_id=project.id, filters={"status": "all"}, sort="id:asc", offset=0, limit=200, user=user
+            )
+        ).items
         stmt = select(Issue.id).where(Issue.project_id == project.id)
         if clause is not None:
             stmt = stmt.where(clause)

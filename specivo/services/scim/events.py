@@ -18,6 +18,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
+from specivo.core.error_text import describe_error
 from specivo.services.security_audit_service import AuditEvent, current_request_id, record_event
 
 __all__ = [
@@ -40,8 +41,8 @@ def _emit(message: str, *args: object, event: AuditEvent, actor_id: int | None, 
     logger.info(message, *args, extra={"event": str(event), "request_id": current_request_id(), "audit": details})
     try:
         record_event(event, user_id=actor_id, details=details)
-    except Exception as exc:  # the audit trail must never break the action it records  # noqa: BLE001
-        logger.warning("scim.audit.failed event=%s error=%s", event.value, type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - the audit trail must never break the action it records; logged
+        logger.warning("scim.audit.failed event=%s error=%s", event.value, describe_error(exc))
 
 
 def user_changed(

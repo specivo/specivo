@@ -17,7 +17,7 @@ from specivo.core.i18n import gettext as _
 from specivo.core.security import get_current_user
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services import acting_principal, agent_write_guard
+from specivo.services import acting_principal, agent_read_guard, agent_write_guard
 from specivo.services.ai_provider_service import AiProviderService, ProviderInput
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.concept_extraction import dispatch_extract, extraction_enabled, project_status
@@ -85,7 +85,7 @@ async def _project(db: AsyncSession, key: str, user: User) -> Project:
 
 
 async def _require_manage(db: AsyncSession, project: Project, user: User, *, write: bool = False) -> None:
-    """Raise 403 unless *user* holds ``manage_project`` (admins do); for a *write*, its person too (an agent).
+    """Raise 403 unless *user* holds ``manage_project`` (admins do); an agent's person too, for a read as for a *write*.
 
     An administrator agent working for a non-admin person holds no admin
     rights: refused with 403 ``on_behalf_of_not_permitted``, audited, unless
@@ -96,6 +96,8 @@ async def _require_manage(db: AsyncSession, project: Project, user: User, *, wri
         raise PermissionDeniedError(f"Permission '{Permission.MANAGE_PROJECT}' denied for this project")
     if write:
         await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_PROJECT, project.id)
+    else:
+        await agent_read_guard.require(db, user, Permission.MANAGE_PROJECT, project.id)
 
 
 @router.get("/{key}/concept-extraction/", response_model=ConceptExtractionOut)

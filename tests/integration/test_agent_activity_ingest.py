@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
@@ -27,6 +28,7 @@ from httpx import AsyncClient, Response
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.config import get_settings
 from specivo.models.agent_work_activity import AgentWorkActivity
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue
@@ -426,6 +428,42 @@ async def test_record_rules_reject_with_the_right_code_and_field(
     assert results[6]["status"] == "created"
     count = await db_session.scalar(select(func.count()).select_from(AgentWorkActivity))
     assert count == 1
+
+
+async def test_activity_past_a_shorter_retention_is_expired_and_not_stored(
+    client: AsyncClient, db_session: AsyncSession, w: World
+) -> None:
+    # Retention 30 days at 2026-11-06: 2026-10-07 is the first day kept.
+    old_day, kept_day = "2026-10-06", "2026-10-07"
+    await push_usage(
+        client,
+        w,
+        "bot",
+        usage("u-old", usage_date=old_day),
+        usage("u-kept", usage_date=kept_day),
+    )
+    with patch.object(get_settings(), "agent_activity_retention_days", 30):
+        info = (await client.get(URL, headers=w.auth("bot"))).json()
+        results = await post(
+            client,
+            w,
+            "bot",
+            activity("a-old", usage_key="u-old", usage_date=old_day, timeline=[]),
+            activity("a-kept", usage_key="u-kept", usage_date=kept_day, timeline=[]),
+        )
+    assert info["max_age_days"] == 30
+    assert error(results[0]) == ("expired", "usage_date")
+    assert results[1]["status"] == "created"
+    keys = await db_session.scalars(select(AgentWorkActivity.idempotency_key))
+    assert sorted(keys) == ["a-kept"]
+
+
+async def test_with_activity_kept_forever_the_ingest_age_limit_still_applies(client: AsyncClient, w: World) -> None:
+    with patch.object(get_settings(), "agent_activity_retention_days", 0):
+        info = (await client.get(URL, headers=w.auth("bot"))).json()
+        [result] = await post(client, w, "bot", activity("a-ancient", usage_date="2025-01-01", timeline=[]))
+    assert info["max_age_days"] == 400
+    assert error(result) == ("invalid_record", "usage_date")
 
 
 async def test_a_missing_anchor_is_usage_not_found(client: AsyncClient, w: World) -> None:

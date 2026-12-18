@@ -46,6 +46,24 @@ _CASES = [
         "The agent now works for another person than the one it saved the pattern for",
         "on_behalf_of_reassigned",
     ),
+    (
+        "last_writer_inactive",
+        None,
+        "The person the agent that saved the pattern last works for is not active",
+        "last_writer_inactive",
+    ),
+    (
+        "last_writer_not_permitted",
+        "add_issues",
+        "The person the agent that saved the pattern last works for may not add issues",
+        "last_writer_not_permitted, missing add_issues",
+    ),
+    (
+        "last_writer_reassigned",
+        None,
+        "The agent that saved the pattern last now works for another person than the one it saved it for",
+        "last_writer_reassigned",
+    ),
     ("author_inactive", None, "The pattern's author is not active", "author_inactive"),
     (
         "author_not_permitted",

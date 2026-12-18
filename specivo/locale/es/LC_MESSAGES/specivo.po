@@ -7894,6 +7894,12 @@ msgstr "Tamaño"
 msgid "Other months (default)"
 msgstr "Otros meses (predeterminada)"
 
+#: specivo/templates/themes/default/pages/admin/dashboard.html:106
+msgid ""
+"History rows of another month point into these months, so they stay in "
+"the default partition and retention keeps them:"
+msgstr "Filas del historial de otro mes apuntan a estos meses, por lo que permanecen en la partición predeterminada y la retención las conserva:"
+
 #: specivo/templates/themes/default/pages/admin/dashboard.html:125
 #: specivo/templates/themes/default/pages/admin/user_detail.html:5
 #: specivo/templates/themes/default/pages/admin/user_detail.html:13
@@ -26056,3 +26062,8 @@ msgstr "La subida no es un formulario válido."
 #~ msgid "%(start)s–%(end)s of %(total)s"
 #~ msgstr "%(start)s–%(end)s de %(total)s"
 
+#: specivo/templates/themes/default/pages/_fts_i18n.html:21
+#: specivo/templates/themes/default/pages/_link_graph_card.html:36
+#, python-format
+msgid "Stopped after %(done)s of about %(total)s; the next run resumes there."
+msgstr "Se detuvo tras %(done)s de unos %(total)s; la siguiente ejecución continuará desde ahí."

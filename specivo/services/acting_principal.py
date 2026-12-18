@@ -30,7 +30,10 @@ refuses the work while the account works for somebody else.
 
 A person is never assumed: a write counts as the person's own only when
 :func:`sign_in` marked that person for the request (``authenticate_request``
-does, for a browser session or a login token). Code outside a request (a
+does, for a browser session or a login token). A login token is not a
+browser, though: where only a person at the browser may act (link
+confirmation as a person, the agent confirmation setting), a token counts
+like a key (:func:`in_browser`, :func:`through_key_or_token`). Code outside a request (a
 Celery task, a command, startup code) that sets neither a principal nor a
 signed-in person gets origin ``unknown``
 (:func:`specivo.services.provenance.stamp`).
@@ -76,7 +79,10 @@ any other person every admin shortcut is off (``api_key_scope.acts_as_admin``,
 ``is_global_admin``, ``admin_reaches``): the agent acts with its own roles,
 and the administrators-only API refuses it with 403
 ``on_behalf_of_not_permitted``, audited (:func:`refuse_held_back_admin`). An
-autonomous administrator agent keeps its rights. Code that judges stored
+autonomous administrator agent keeps its rights. As defence in depth, a
+service account working for a person that is signed in with no principal (no
+path gives one a session today) has its admin rights held back too, without
+reading the person (:func:`admin_held_back`). Code that judges stored
 accounts rather than the caller (notification recipients) uses the same rule:
 :func:`account_holds_admin` for one account, :func:`account_holds_admin_clause`
 in SQL for a set.
@@ -90,11 +96,10 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from sqlalchemy import and_, event, exists, or_, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.orm import aliased
 
 from specivo.core.exceptions import AppError
-from specivo.models.journal import Journal
 
 if TYPE_CHECKING:
     from sqlalchemy import ColumnElement
@@ -142,9 +147,11 @@ class ActingPrincipal:
 _current: ContextVar[ActingPrincipal | None] = ContextVar("specivo_acting_principal", default=None)
 #: The person signed in for this request (browser session or login token), set by :func:`sign_in`.
 _signed_in: ContextVar[int | None] = ContextVar("specivo_signed_in_user", default=None)
+#: Whether that person signed in with a login token (``Authorization: Bearer``) rather than a browser cookie.
+_by_token: ContextVar[bool] = ContextVar("specivo_signed_in_by_token", default=False)
 
 #: What :func:`start_context` returns and :func:`end_context` restores.
-ContextTokens = tuple[Token[ActingPrincipal | None], Token[int | None]]
+ContextTokens = tuple[Token[ActingPrincipal | None], Token[int | None], Token[bool]]
 
 
 def current() -> ActingPrincipal | None:
@@ -152,14 +159,22 @@ def current() -> ActingPrincipal | None:
     return _current.get()
 
 
-def sign_in[U: User](user: U) -> U:
+def sign_in[U: User](user: U, *, by_token: bool = False) -> U:
     """Mark *user* as the person signed in for this request (dropped with :func:`end_context`); return it.
 
-    Called by ``authenticate_request`` for a browser session or a login
-    token, never for an API key. Only with this mark does a write without a
-    principal count as the person's own act.
+    Called by ``authenticate_request`` for a browser session or, with
+    *by_token*, a login token sent as ``Authorization: Bearer``, never for an
+    API key. Only with this mark does a write without a principal count as the
+    person's own act.
+
+    A login token is the person's identity, but not proof that the person is
+    at a browser: anything that holds the token (a script, an agent given it)
+    sends it. So where a person must act in the browser (confirming links as
+    a person, letting agents confirm them) a token counts like a key
+    (:func:`in_browser`, :func:`through_key_or_token`).
     """
     _signed_in.set(user.id)
+    _by_token.set(by_token)
     return user
 
 
@@ -168,13 +183,34 @@ def is_signed_in(user_id: int) -> bool:
     return _current.get() is None and _signed_in.get() == user_id
 
 
+def in_browser(user_id: int) -> bool:
+    """Whether *user_id* is signed in with a browser session (:func:`is_signed_in`, not with a login token)."""
+    return is_signed_in(user_id) and not _by_token.get()
+
+
+def through_key(user_id: int) -> bool:
+    """Whether *user_id* acts through an API key in this call (a person's own key or an agent's)."""
+    principal = principal_for(user_id)
+    return principal is not None and principal.api_key_id is not None
+
+
+def through_key_or_token(user_id: int) -> bool:
+    """Whether *user_id* acts through an API key or a login token: anything but a browser session.
+
+    Code with no request (no principal, nobody signed in) is neither.
+    """
+    return through_key(user_id) or (is_signed_in(user_id) and _by_token.get())
+
+
 @contextmanager
-def signed_in(user_id: int) -> Iterator[None]:
+def signed_in(user_id: int, *, by_token: bool = False) -> Iterator[None]:
     """Run a block as *user_id*'s signed-in session (tests, and code acting for a person outside a request)."""
     token = _signed_in.set(user_id)
+    channel = _by_token.set(by_token)
     try:
         yield
     finally:
+        _by_token.reset(channel)
         _signed_in.reset(token)
 
 
@@ -200,22 +236,36 @@ def person_acted_for(actor_id: int) -> int | None:
     return principal.on_behalf_of_id
 
 
-@event.listens_for(Journal, "before_insert")
-def _attribute_journal(_mapper: Any, _connection: Any, journal: Journal) -> None:
-    """Record the API key and the person acted for on every history entry the principal's actor writes.
+@dataclass(frozen=True, slots=True)
+class ReadBinding:
+    """The person whose read rights bind an agent in this call (:func:`read_binding`).
 
-    However the entry is written (``JournalService``, a cascade move), the
-    history of a change made through a key says which key and on whose
-    behalf. A value the writer set itself is kept. Registered with this
-    module, which every path that sets a principal imports.
+    ``person`` is None when that person is missing or not active: the agent then reads nothing.
     """
-    principal = principal_for(journal.user_id)
-    if principal is None:
-        return
-    if journal.api_key_id is None:
-        journal.api_key_id = principal.api_key_id
-    if journal.on_behalf_of_id is None:
-        journal.on_behalf_of_id = principal.on_behalf_of_id
+
+    person: User | None
+
+
+async def read_binding(session: AsyncSession, user: User) -> ReadBinding | None:
+    """The person whose read rights also bind *user* in this call, or None when nobody's do.
+
+    An agent never reads more than the person it acts for: when *user* is the
+    current principal's actor and acts for somebody else, every read rule
+    (issues, users, project permissions to view, excerpts, meetings) is the
+    intersection of the agent's rule and the person's. A person, a person's
+    own key, an autonomous agent and a signed-in session are not bound.
+    The person is read from the session's identity map (a request reads it
+    when its key authenticates, :func:`activate_checked`).
+    """
+    principal = principal_for(user.id)
+    if principal is None or not principal.acts_for_someone_else:
+        return None
+    from specivo.models.user import User as UserModel
+
+    person = await session.get(UserModel, principal.on_behalf_of_id)
+    if person is None or person.status != "active" or person.is_system_principal:
+        return ReadBinding(None)
+    return ReadBinding(person)
 
 
 def resolve(user: User, api_key: ApiKey, agent_session_id: int | None = None) -> ActingPrincipal:
@@ -300,9 +350,29 @@ def admin_held_back(user: User) -> ActingPrincipal | None:
     if not user.is_admin:
         return None
     principal = principal_for(user.id)
-    if principal is None or not principal.acts_for_someone_else or principal.person_is_admin:
+    if principal is None:
+        return _signed_in_agent(user)
+    if not principal.acts_for_someone_else or principal.person_is_admin:
         return None
     return principal
+
+
+def _signed_in_agent(user: User) -> ActingPrincipal | None:
+    """Defence in depth: a service account working for a person, signed in with no principal, is held back.
+
+    No path gives a service account a session today (password, reset, SSO
+    and email change all refuse it). Should one appear, the agent would act
+    with no principal, and so with its raw admin flag. Its person is not read
+    here (this check is synchronous), so it fails closed: the agent's admin
+    rights are held back as if its person were not an administrator. Only the
+    signed-in account itself is concerned; a check of another stored account
+    keeps its own rules (:func:`account_holds_admin`).
+    """
+    if not user.is_service_account or user.works_for_id is None:
+        return None
+    if _current.get() is not None or _signed_in.get() != user.id:
+        return None
+    return saved_principal(user, user.works_for_id)
 
 
 async def account_holds_admin(session: AsyncSession, user: User) -> bool:
@@ -394,12 +464,13 @@ async def audit_held_back_admin(session: AsyncSession, user: User) -> None:
 
 def start_context() -> ContextTokens:
     """Start a call with no principal and nobody signed in; pass the tokens to :func:`end_context`."""
-    return _current.set(None), _signed_in.set(None)
+    return _current.set(None), _signed_in.set(None), _by_token.set(False)
 
 
 def end_context(tokens: ContextTokens) -> None:
     """Restore the principal and signed-in person that were current before :func:`start_context`."""
-    principal_token, signed_in_token = tokens
+    principal_token, signed_in_token, by_token_token = tokens
+    _by_token.reset(by_token_token)
     _signed_in.reset(signed_in_token)
     _current.reset(principal_token)
 
@@ -422,6 +493,21 @@ def for_user(user_id: int) -> AbstractContextManager[ActingPrincipal | None]:
 def autonomous() -> AbstractContextManager[ActingPrincipal | None]:
     """A task nobody started (a sweep, the scheduler): its writes are autonomous."""
     return bound(ActingPrincipal(actor_id=None, autonomous=True))
+
+
+def people_acted_for(actor: User) -> set[int]:
+    """The people *actor* acts for in this call: what it may not decide for them as if they decided it.
+
+    The person of the current key principal (an agent working for a person)
+    and, for a service account, the person it works for now, also with no
+    principal. Empty for a person or an autonomous agent. An administrator
+    agent may not, for example, decide its own person's reimbursement claim.
+    """
+    people = {actor.works_for_id} if actor.is_service_account and actor.works_for_id is not None else set()
+    person = person_acted_for(actor.id)
+    if person is not None:
+        people.add(person)
+    return people
 
 
 def account_person_id(user: User) -> int | None:
@@ -596,12 +682,17 @@ async def refuse(
     raise refusal_error(code)
 
 
-def refusal_error(code: str) -> OnBehalfOfError:
-    """The :class:`OnBehalfOfError` of a refusal with *code*, unaudited (:func:`refuse` audits it first)."""
+def refusal_error(code: str, *, reading: bool = False) -> OnBehalfOfError:
+    """The :class:`OnBehalfOfError` of a refusal with *code*, unaudited (:func:`refuse` audits it first).
+
+    *reading*: the refusal of a read (``agent_read_guard``), worded for one.
+    """
     from specivo.core.i18n import gettext as _
 
     if code == CODE_INACTIVE:
         return OnBehalfOfError(code, _("The person this agent works for is not active."))
+    if reading:
+        return OnBehalfOfError(code, _("The person this agent works for may not see this."))
     return OnBehalfOfError(code, _("The person this agent works for may not make this change."))
 
 
@@ -614,18 +705,26 @@ async def audit_refusal(
     code: str,
     *,
     extra: dict[str, Any] | None = None,
+    resource: tuple[str, int] | None = None,
+    details: dict[str, Any] | None = None,
 ) -> None:
     """Audit a refusal on behalf of a person: ``on_behalf_of_refused``, throttled, never in the caller's transaction.
 
     The row names the actor, the project and the permission (None for a whole
     call refused), and in ``details`` the reason code, the person acted for
     and the API key, plus *extra* (``works_for``, the agent's current person,
-    for ``on_behalf_of_reassigned``); the IP address, request id and user agent come from the
-    bound audit context.
+    for ``on_behalf_of_reassigned``) and *details*; the IP address, request id
+    and user agent come from the bound audit context. *resource*
+    (``(resource_type, resource_id)``) names the item the refusal was about,
+    for a refusal that is not a call's (the recurring generator names the
+    pattern whose run was refused); *details* describe it further
+    (``author_id``, ``via``).
 
     An agent that keeps retrying would write a row per call, so the rows are
-    throttled per actor, API key, reason, project, permission and *extra*
-    (so a second reassignment is never folded into the first): one a
+    throttled per actor, API key, reason, project, permission, *resource*,
+    *extra* and *details* (so a second reassignment is never folded into the
+    first, nor one pattern's refusal into another's, nor a refusal under a
+    new author or through another writer into the one before): one a
     minute, the next one carrying how many were left out and their
     distinct addresses (``details["suppressed"]``, ``details["ips"]``;
     ``specivo.services.audit_throttle``), or, when the agent stops, a
@@ -634,7 +733,8 @@ async def audit_refusal(
     trail, with the time of its first refusal; only repeats of the same
     refusal are counted instead of written. The keys stay bounded: a
     project here is one the agent reached (an unknown one is refused
-    before), and permissions are a fixed set. In a request the row is kept back
+    before), permissions are a fixed set, and a resource is one the agent
+    wrote. In a request the row is kept back
     and written after the response by the request's audit flush, so the
     refusal holds no second connection and costs the same before the
     response whether a row is written or not. Elsewhere it goes through a
@@ -644,19 +744,56 @@ async def audit_refusal(
     from specivo.services import audit_throttle
     from specivo.services.security_audit_service import AuditEvent
 
+    resource_type, resource_id = resource if resource is not None else (None, None)
     await audit_throttle.write(
         session,
-        f"{AuditEvent.ON_BEHALF_OF_REFUSED}:{actor.id}:{principal.api_key_id or '-'}:{code}"
-        f":{project_id or '-'}:{permission or '-'}"
-        + "".join(f":{key}={value}" for key, value in sorted((extra or {}).items())),
+        _refusal_key(
+            AuditEvent.ON_BEHALF_OF_REFUSED,
+            actor,
+            principal,
+            permission,
+            project_id,
+            code,
+            resource,
+            {**(extra or {}), **(details or {})},
+        ),
         AuditEvent.ON_BEHALF_OF_REFUSED,
         user_id=actor.id,
         project_id=project_id,
         permission=None if permission is None else str(permission),
+        resource_type=resource_type,
+        resource_id=resource_id,
         details={
             "reason": code,
             "on_behalf_of": principal.on_behalf_of_id,
             "api_key_id": principal.api_key_id,
+            **(details or {}),
             **(extra or {}),
         },
     )
+
+
+def _refusal_key(
+    event: str,
+    actor: User,
+    principal: ActingPrincipal,
+    permission: Permission | str | None,
+    project_id: int | None,
+    code: str,
+    resource: tuple[str, int] | None,
+    described: dict[str, Any],
+) -> str:
+    """The throttle key of :func:`audit_refusal`: per actor, key, reason, project, permission, resource, *described*.
+
+    *described* is the refusal's ``extra`` and ``details`` (a pattern's
+    ``author_id`` and ``via``), so a refusal under another author or through
+    another writer starts a row of its own.
+    """
+    key = f"{event}:{actor.id}:{principal.api_key_id or '-'}:{code}:{project_id or '-'}:{permission or '-'}"
+    if resource is not None:
+        key += f":{resource[0]}={resource[1]}"
+    return key + "".join(f":{name}={value}" for name, value in sorted(described.items()))
+
+
+# The listeners recording the person on journals, files and time entries register with this module.
+from specivo.services import acted_for_stamps  # noqa: E402, F401

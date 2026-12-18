@@ -16,7 +16,8 @@ from specivo.models.repository import IssueCommitLink, RepositoryCommit
 from specivo.models.time_entry import TimeEntry, TimeEntryActivity
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services.api_key_service import ApiKeyService
-from specivo.services.dashboard_service import ActivityEvent, _fold, activity_groups, load_scope
+from specivo.services.dashboard_activity import ActivityEvent, _fold, activity_groups
+from specivo.services.dashboard_service import load_scope
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import DoneStatusFactory, PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory

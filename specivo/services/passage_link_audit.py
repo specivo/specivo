@@ -37,6 +37,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting
 from specivo.models.passage_link import PassageLink
@@ -111,14 +112,14 @@ async def _projects(session: AsyncSession, targets: list[tuple[str, int]]) -> di
     out: dict[tuple[str, int], int] = {}
     issue_ids = sorted({target_id for kind, target_id in targets if kind == ISSUE})
     if issue_ids:
-        rows = await session.execute(select(Issue.id, Issue.project_id).where(Issue.id.in_(issue_ids)))
+        rows = await session.execute(select(Issue.id, Issue.project_id).where(id_in(Issue.id, issue_ids)))
         out.update({(ISSUE, int(iid)): int(pid) for iid, pid in rows.all()})
     page_ids = sorted({target_id for kind, target_id in targets if kind == WIKI_PAGE})
     if page_ids:
         rows = await session.execute(
             select(WikiPage.id, Wiki.project_id)
             .join(Wiki, Wiki.id == WikiPage.wiki_id)
-            .where(WikiPage.id.in_(page_ids))
+            .where(id_in(WikiPage.id, page_ids))
         )
         out.update({(WIKI_PAGE, int(pid_)): int(project) for pid_, project in rows.all()})
     return out
@@ -136,7 +137,7 @@ async def audit_dropped(session: AsyncSession, actor: User, links: Sequence[Drop
         for row in (
             await session.execute(
                 select(Meeting.id, Meeting.number, Meeting.project_id, Meeting.conversation_id).where(
-                    Meeting.conversation_id.in_(conversation_ids)
+                    id_in(Meeting.conversation_id, conversation_ids)
                 )
             )
         ).all()

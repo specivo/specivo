@@ -7,17 +7,21 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
+from sqlalchemy.orm.exc import StaleDataError
 
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError, PermissionDeniedError, ValidationError
+from specivo.core.sql_ids import id_in
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
 from specivo.schemas.search import SearchSourceType
 from specivo.services import agent_write_guard
+from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.entity_link_index import queue_entity_links
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.permission_service import Permission
@@ -34,6 +38,45 @@ class WikiTrashPurge:
 
     page_ids: list[int]
     files: list[Path]
+
+
+class WikiPageSummary(NamedTuple):
+    """The columns of a wiki page that page lists and trees show: no ORM object, no content.
+
+    A wiki can hold tens of thousands of pages and every page view draws its
+    tree, so the list is read as plain rows (``WikiService.list_pages``).
+    """
+
+    id: int
+    title: str
+    slug: str
+    parent_id: int | None
+    protected: bool
+    lock_version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+_SUMMARY_COLUMNS = (
+    WikiPage.id,
+    WikiPage.title,
+    WikiPage.slug,
+    WikiPage.parent_id,
+    WikiPage.protected,
+    WikiPage.lock_version,
+    WikiPage.created_at,
+    WikiPage.updated_at,
+)
+
+
+#: The unique indexes two versions written to one page at the same time can collide on.
+_VERSION_COLLISION_INDEXES = ("uq_wiki_contents_page_version", "uq_wiki_contents_current_page")
+
+
+def is_version_collision(exc: IntegrityError) -> bool:
+    """Whether *exc* is a new wiki version colliding with one written concurrently to the same page."""
+    message = str(exc.orig) if exc.orig else ""
+    return any(f'"{name}"' in message for name in _VERSION_COLLISION_INDEXES)
 
 
 class WikiService:
@@ -221,10 +264,22 @@ class WikiService:
         )
         session.add(content)
 
-        # Bump lock_version via SQLAlchemy's version_id_col mechanism
-        # We need to trigger an UPDATE on the page row
-        page.title = page.title  # no-op assignment to mark dirty
-        await session.flush()
+        # A new version changes the page: write its row, which moves updated_at (the ref check's
+        # "changed") and bumps lock_version through version_id_col. Assigning an attribute its
+        # own value would not: SQLAlchemy writes no UPDATE for a row without a net change.
+        page.updated_at = func.now()
+        try:
+            await session.flush()
+        except StaleDataError:
+            # Another save changed the page between the check above and this write.
+            raise ConflictError("Page has been modified by another user. Please refresh and try again.") from None
+        except IntegrityError as exc:
+            # A version written at the same moment by something that does not bump
+            # lock_version (an import adding revisions) took this number or the
+            # current mark first.
+            if not is_version_collision(exc):
+                raise
+            raise ConflictError("Page has been modified by another user. Please refresh and try again.") from None
         await session.refresh(page)
 
         wiki = await self._get_wiki_by_id(session, page.wiki_id)
@@ -288,7 +343,7 @@ class WikiService:
             all_descendant_ids: set[int] = set()
             while ids_to_check:
                 stmt = select(WikiPage.id).where(
-                    WikiPage.parent_id.in_(ids_to_check),
+                    id_in(WikiPage.parent_id, ids_to_check),
                     WikiPage.deleted_at.is_(None),
                 )
                 result = await session.execute(stmt)
@@ -300,7 +355,7 @@ class WikiService:
             if all_descendant_ids:
                 await session.execute(
                     update(WikiPage)
-                    .where(WikiPage.id.in_(all_descendant_ids))
+                    .where(id_in(WikiPage.id, all_descendant_ids))
                     .values(deleted_at=now, deleted_by_id=deleted_by.id)
                 )
                 deleted_ids.extend(all_descendant_ids)
@@ -320,7 +375,7 @@ class WikiService:
         queue_entity_links(session, [("wiki_page", pid) for pid in deleted_ids])
 
         # Audit log
-        try:
+        async with best_effort_audit(session, "wiki_page_deleted", page_id=page.id):
             from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
             await SecurityAuditService().log_event(
@@ -337,8 +392,6 @@ class WikiService:
                     "deleted_page_ids": deleted_ids,
                 },
             )
-        except Exception:  # noqa: BLE001
-            logger.debug("Audit logging skipped for wiki page delete %d", page.id)
 
         return deleted_ids
 
@@ -462,7 +515,7 @@ class WikiService:
         await session.flush()
 
         # Audit log
-        try:
+        async with best_effort_audit(session, "wiki_page_restored", page_id=page.id):
             from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
             await SecurityAuditService().log_event(
@@ -479,8 +532,6 @@ class WikiService:
                     "restored_page_ids": restored_ids,
                 },
             )
-        except Exception:  # noqa: BLE001
-            logger.debug("Audit logging skipped for wiki page restore %d", page.id)
 
         return restored_ids
 
@@ -530,14 +581,14 @@ class WikiService:
         if not expired_ids:
             return WikiTrashPurge(page_ids=[], files=[])
 
-        comment_ids = select(Journal.id).where(Journal.wiki_page_id.in_(expired_ids))
-        owned = (Attachment.container_type == "WikiPage") & Attachment.container_id.in_(expired_ids)
+        comment_ids = select(Journal.id).where(id_in(Journal.wiki_page_id, expired_ids))
+        owned = (Attachment.container_type == "WikiPage") & id_in(Attachment.container_id, expired_ids)
         owned |= (Attachment.container_type == "Journal") & Attachment.container_id.in_(comment_ids)
         attachments = (await session.execute(select(Attachment.id, Attachment.disk_filename).where(owned))).all()
 
         if attachments:
-            await session.execute(delete(Attachment).where(Attachment.id.in_([a.id for a in attachments])))
-        await session.execute(delete(WikiPage).where(WikiPage.id.in_(expired_ids)))
+            await session.execute(delete(Attachment).where(id_in(Attachment.id, [a.id for a in attachments])))
+        await session.execute(delete(WikiPage).where(id_in(WikiPage.id, expired_ids)))
         await session.flush()
 
         # Bulk deletes are invisible to the session events that keep search in
@@ -548,26 +599,40 @@ class WikiService:
         logger.info("Purged %d wiki pages and %d attachments from the trash", len(expired_ids), len(files))
         return WikiTrashPurge(page_ids=expired_ids, files=files)
 
-    async def list_pages(self, session: AsyncSession, project_id: int) -> list[WikiPage]:
-        """List all pages for a project."""
-        wiki = await self._get_wiki(session, project_id)
-        if wiki is None:
-            return []
+    async def list_pages(self, session: AsyncSession, project_id: int) -> list[WikiPageSummary]:
+        """The live pages of a project's wiki, by title, as summaries (trees, pickers, page lists).
 
+        Pages in the trash are left out. Reads only the summary columns, as
+        rows: no ORM object per page and no content.
+        """
         stmt = (
-            select(WikiPage).where(WikiPage.wiki_id == wiki.id, WikiPage.deleted_at.is_(None)).order_by(WikiPage.title)
+            select(*_SUMMARY_COLUMNS)
+            .join(Wiki, Wiki.id == WikiPage.wiki_id)
+            .where(Wiki.project_id == project_id, WikiPage.deleted_at.is_(None))
+            .order_by(WikiPage.title, WikiPage.id)
         )
         result = await session.execute(stmt)
-        return list(result.scalars().all())
+        return [WikiPageSummary(*row) for row in result]
 
-    async def get_page_history(self, session: AsyncSession, page_id: int) -> list[WikiContent]:
-        """Get all content versions for a page, newest first."""
+    async def get_page_history(
+        self, session: AsyncSession, page_id: int, *, with_text: bool = False
+    ) -> list[WikiContent]:
+        """All content versions of a page, newest first, with their authors.
+
+        The text of each version is not read unless *with_text*: a history list
+        shows the version, author, date and comment, and a long page with a
+        thousand versions would otherwise load all of its text. Reading
+        ``text`` of a version loaded without it raises; load one version with
+        :meth:`get_page_version` instead.
+        """
         stmt = (
             select(WikiContent)
             .where(WikiContent.page_id == page_id)
             .options(selectinload(WikiContent.author))
             .order_by(WikiContent.version.desc())
         )
+        if not with_text:
+            stmt = stmt.options(defer(WikiContent.text, raiseload=True))
         result = await session.execute(stmt)
         return list(result.scalars().all())
 
@@ -635,9 +700,9 @@ class WikiService:
         return page
 
     @staticmethod
-    def build_page_tree(pages: list[WikiPage]) -> dict[int | None, list[WikiPage]]:
+    def build_page_tree(pages: list[WikiPageSummary]) -> dict[int | None, list[WikiPageSummary]]:
         """Group pages by parent_id for tree rendering."""
-        tree: dict[int | None, list[WikiPage]] = {}
+        tree: dict[int | None, list[WikiPageSummary]] = {}
         for p in pages:
             tree.setdefault(p.parent_id, []).append(p)
         return tree

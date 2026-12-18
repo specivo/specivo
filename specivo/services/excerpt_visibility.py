@@ -6,6 +6,9 @@ see, a rule suggestion of a private issue's key, a decision in a project they
 may not read) would tell them that hidden thing exists: such an excerpt is
 left out of the list and answers 404 like a missing one. An excerpt nothing
 cites yet, or with at least one use the reader may see, is shown.
+
+An agent working for a person may know of an excerpt only when both may
+(``acting_principal.read_binding``): what is hidden from either is hidden.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ from sqlalchemy import select
 from specivo.models.decision import Decision
 from specivo.models.meeting_action_item import MeetingActionItem
 from specivo.models.passage_link import PassageLink
-from specivo.services import decision_access
+from specivo.services import acting_principal, decision_access
 from specivo.services.passage_link_reads import visible_targets_clause
 
 if TYPE_CHECKING:
@@ -28,7 +31,21 @@ if TYPE_CHECKING:
 
 
 async def hidden_excerpt_ids(session: AsyncSession, meeting: Meeting, reader: User) -> set[int]:
-    """The excerpts of *meeting* cited only by uses *reader* may not see (the reader may open the meeting)."""
+    """The excerpts of *meeting* cited only by uses *reader* may not see (the reader may open the meeting).
+
+    For an agent working for a person, also those cited only by uses the person may not see.
+    """
+    hidden = await _hidden_for(session, meeting, reader)
+    binding = await acting_principal.read_binding(session, reader)
+    if binding is None:
+        return hidden
+    if binding.person is None:
+        return hidden | await _hidden_for(session, meeting, None)
+    return hidden | await _hidden_for(session, meeting, binding.person)
+
+
+async def _hidden_for(session: AsyncSession, meeting: Meeting, reader: User | None) -> set[int]:
+    """:func:`hidden_excerpt_ids` for *reader* alone; None sees no use, so every cited excerpt is hidden."""
     conversation_id = meeting.conversation_id
     linked = set(
         (
@@ -48,8 +65,8 @@ async def hidden_excerpt_ids(session: AsyncSession, meeting: Meeting, reader: Us
         ).all()
     }
     cited = linked | set(decided)
-    if not cited:
-        return set()
+    if not cited or reader is None:
+        return cited
     seen = set(
         (
             await session.execute(

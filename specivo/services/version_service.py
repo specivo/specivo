@@ -10,14 +10,18 @@ from typing import Any, get_args
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import NotFoundError
+from specivo.core.exceptions import NotFoundError, PermissionDeniedError
+from specivo.core.i18n import gettext as _
 from specivo.core.natural_sort import natural_sort_key
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.schemas.version import RoadmapEntry, VersionCreate, VersionOut, VersionSort, VersionUpdate
+from specivo.services import acting_principal
+from specivo.services.api_key_scope import is_global_admin
 from specivo.services.issue_service import IssueService
 from specivo.services.markdown_budget import check_markdown_length
 
@@ -130,6 +134,15 @@ def picker_order(rows: Iterable[Version]) -> list[Version]:
     return active + closed
 
 
+async def _require_system_sharing(session: AsyncSession, actor: User, sharing: str | None) -> None:
+    if sharing != "system" or is_global_admin(actor):
+        return
+    await acting_principal.refuse_held_back_admin(session, actor)
+    raise PermissionDeniedError(
+        _("System-wide version sharing requires instance administrator rights"), field="sharing"
+    )
+
+
 class VersionService:
     """Service layer for Version operations."""
 
@@ -142,8 +155,12 @@ class VersionService:
         session: AsyncSession,
         project: Project,
         data: VersionCreate,
+        *,
+        actor: User | None,
     ) -> Version:
-        """Create a new version for *project*."""
+        """Create a version for an authenticated actor or a trusted offline import."""
+        if actor is not None:
+            await _require_system_sharing(session, actor, data.sharing)
         check_markdown_length(data.description, "description")
         version = Version(
             project_id=project.id,
@@ -162,9 +179,14 @@ class VersionService:
         self,
         session: AsyncSession,
         version_id: int,
+        *,
+        for_update: bool = False,
     ) -> Version:
         """Return a Version by PK; raises NotFoundError if missing."""
-        result = await session.execute(select(Version).where(Version.id == version_id))
+        stmt = select(Version).where(Version.id == version_id)
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        result = await session.execute(stmt)
         version = result.scalar_one_or_none()
         if version is None:
             raise NotFoundError(f"Version {version_id} not found")
@@ -220,8 +242,7 @@ class VersionService:
     ) -> list[tuple[Version, str]]:
         """Page through the versions *reader* may see from *project*, shared ones included.
 
-        For the issue list's release filter: the versions an issue of the
-        project can target (:meth:`visible_versions`), matched
+        For the issue list's release filter, use :meth:`visible_versions` and match
         case-insensitively on name when *query* is non-empty, in picker order
         (open and locked first by version number, then closed newest first; see
         :func:`picker_order`). Returns
@@ -256,8 +277,14 @@ class VersionService:
         session: AsyncSession,
         version: Version,
         data: VersionUpdate,
+        *,
+        actor: User,
     ) -> Version:
         """Apply a partial update to *version*."""
+        # Check changes to sharing against the latest committed version under the write lock.
+        version = await self.get_by_id(session, version.id, for_update=True)
+        if version.sharing != "system":
+            await _require_system_sharing(session, actor, data.sharing)
         check_markdown_length(data.description, "description")
         if data.name is not None:
             version.name = data.name
@@ -328,7 +355,7 @@ class VersionService:
                 func.sum(case((IssueStatus.category.in_(["done", "closed"]), 1), else_=0)).label("closed_count"),
             )
             .join(IssueStatus, IssueStatus.id == Issue.status_id)
-            .where(Issue.fixed_version_id.in_(version_ids))
+            .where(id_in(Issue.fixed_version_id, version_ids))
             .group_by(Issue.fixed_version_id)
         )
         count_rows = (await session.execute(counts_stmt)).all()
@@ -415,7 +442,7 @@ class VersionService:
                 func.sum(case((IssueStatus.category.in_(["done", "closed"]), 1), else_=0)).label("closed_count"),
             )
             .join(IssueStatus, IssueStatus.id == Issue.status_id)
-            .where(Issue.fixed_version_id.in_(version_ids))
+            .where(id_in(Issue.fixed_version_id, version_ids))
             .group_by(Issue.fixed_version_id)
         )
         visibility = await IssueService().visible_issues_clause(session, reader)

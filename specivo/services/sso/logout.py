@@ -183,7 +183,7 @@ async def _build_url(target: SsoLogoutSession, settings: Settings) -> str | None
     except SsoError as exc:
         logger.warning("sso.logout.discovery_failed provider=%s code=%s", provider.slug, exc.code)
         return None
-    except Exception as exc:  # sign-out must never fail because of the IdP  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - sign-out must never fail because of the IdP; logged, local sign-out
         logger.warning("sso.logout.discovery_failed provider=%s error=%s", provider.slug, type(exc).__name__)
         return None
     endpoint = metadata.end_session_endpoint
@@ -260,7 +260,7 @@ async def release_logout_jti(jti_key: str, *, redis: Redis | None = None) -> Non
     try:
         redis = redis if redis is not None else await get_redis()
         await redis.delete(jti_key)
-    except Exception as exc:  # best effort; the key expires on its own  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - runs on an error path and must not mask it; the key expires on its own
         logger.warning("sso.backchannel_logout.release_failed error=%s", type(exc).__name__)
 
 

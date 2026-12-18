@@ -2,9 +2,9 @@
 
 World: ``on_behalf_setup_world``, authenticated by API key as a real client
 is. The version, sprint, tag and metadata schema tools and ``specivo_tag`` on
-a wiki page give ``for_priya`` (person outside ``home``) and ``for_dana``
-(person who only reads) a tool error for every write, and nothing is
-stored, though the agents themselves hold the permissions. ``for_alex`` (for
+a wiki page give ``for_dana`` (person who only reads) the guard's tool error
+and ``for_priya`` (person outside ``home``) "not found" for every write, both
+audited, and nothing is stored, though the agents themselves hold the permissions. ``for_alex`` (for
 a member) and ``loner`` (autonomous) work as before.
 """
 
@@ -33,6 +33,7 @@ from specivo.mcp.register.sprints import (
 from specivo.mcp.register.tags import specivo_create_tag, specivo_delete_tag, specivo_tag, specivo_update_tag
 from specivo.mcp.register.versions import specivo_create_version, specivo_delete_version, specivo_update_version
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
+from tests.integration.on_behalf_rest import audited_permissions, refusal_text
 from tests.integration.on_behalf_setup_world import (
     ADMIN_ALLOWED,
     ADMIN_BARRED,
@@ -80,12 +81,12 @@ async def _refused(db: AsyncSession, s: Setup, who: str, tool: Tool, **kwargs: A
     w = s.w
     for row in (w.tracker, w.status, w.priority, *w.projects.values(), *w.users.values()):
         await db.refresh(row)  # the failed call rolled the shared session back
-    assert "may not make this change" in str(exc.value), str(exc.value)
+    assert refusal_text(who) in str(exc.value), str(exc.value)
 
 
 async def _refused_for(db: AsyncSession, s: Setup, who: str, permission: str) -> None:
     rows = await refusals(db, s.w.user(who))
-    assert rows and {r.permission for r in rows} == {permission}
+    assert rows and {r.permission for r in rows} == audited_permissions(who, permission)
 
 
 @pytest.mark.parametrize("who", BARRED)
@@ -114,6 +115,18 @@ async def test_version_tools_work_for_an_agent_of_a_member_and_an_autonomous_one
     assert version is not None and version.name == "renamed"
     await _call(s, who, specivo_delete_version, project_key=key, version_id=s.version_id)
     assert await stored_version(db_session, s.version_id) is None
+
+
+async def test_version_tool_can_edit_an_existing_system_shared_version(db_session: AsyncSession, setup: Setup) -> None:
+    version = await stored_version(db_session, setup.version_id)
+    assert version is not None
+    version.sharing = "system"
+    await db_session.commit()
+    params = {"project_key": setup.w.home.key, "version_id": setup.version_id, "name": "Refined plan"}
+
+    await _call(setup, "for_alex", specivo_update_version, **params)
+    version = await stored_version(db_session, setup.version_id)
+    assert version is not None and (version.name, version.sharing) == ("Refined plan", "system")
 
 
 @pytest.mark.parametrize("who", BARRED)

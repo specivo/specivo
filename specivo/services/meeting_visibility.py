@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.core.sql_ids import id_in
 from specivo.models.meeting import MODULE_MEETINGS, VISIBILITY_PARTICIPANTS, Meeting, MeetingParticipant
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule, Project
@@ -62,7 +63,7 @@ async def meeting_project_ids(session: AsyncSession, user: User) -> set[int]:
     if user.is_anonymous:
         return set()
     member_ids = set(await user_memberships(session, user))
-    candidates = select(Project).where(or_(Project.id.in_(member_ids), Project.is_public.is_(True)))
+    candidates = select(Project).where(or_(id_in(Project.id, member_ids), Project.is_public.is_(True)))
     projects = list((await session.execute(candidates)).scalars())
     return await projects_granting(session, user, projects, Permission.VIEW_MEETINGS, module=True)
 
@@ -137,7 +138,7 @@ async def _reader_clause(session: AsyncSession, user: User, shape: ReadShape = M
     if not granted:
         return false()
     return and_(
-        shape.project_id.in_(sorted(granted)),
+        id_in(shape.project_id, sorted(granted)),
         or_(
             shape.visibility != VISIBILITY_PARTICIPANTS,
             # Never NULL for a row whose author was deleted, so ``~clause`` stays two-valued.
@@ -232,7 +233,7 @@ async def reader_ids(session: AsyncSession, meeting: Meeting) -> set[int]:
             if role_grants(permissions or (), Permission.VIEW_MEETINGS):
                 granted.add(int(user_id))
     if granted:
-        granted = set((await session.execute(select(User.id).where(User.id.in_(sorted(granted)), active))).scalars())
+        granted = set((await session.execute(select(User.id).where(id_in(User.id, sorted(granted)), active))).scalars())
     if meeting.visibility == VISIBILITY_PARTICIPANTS:
         people = set(
             (

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.error_text import describe_error
 from specivo.core.exceptions import ValidationError
 from specivo.core.utils import utcnow
 from specivo.mcp.tools._common import _get_project, _log_tool, _recurring_pattern_svc, _require_permission
@@ -17,6 +19,8 @@ from specivo.models.user import User
 from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
 from specivo.services.recurring_skip_reasons import may_see_skip_detail, skip_reason_text, skip_views
 from specivo.services.security_audit_service import AuditEvent
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_byday(byday: str | None) -> list[str] | None:
@@ -83,7 +87,8 @@ async def _list_recurring_patterns(session: AsyncSession, user: User, project_ke
             occ = await _recurring_pattern_svc.upcoming_occurrences(session, p, now, window_end)
             if occ:
                 next_hint = f"  next: {occ[0].isoformat()}"
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - only a hint: the list still answers; logged
+            logger.warning("Next occurrence of recurring pattern %d failed: %s", p.id, describe_error(exc))
             next_hint = ""
         lines.append(f"  [{p.id}] {one_line(p.name)} ({rule}, {p.anchor_mode}, {state}){next_hint}")
     if not patterns:

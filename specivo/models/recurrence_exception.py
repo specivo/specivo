@@ -12,10 +12,12 @@ materialised issue:
 
 A skip the generator records itself carries why in ``reason``: the pattern's
 author is not active (``author_inactive``) or may no longer add issues in the
-project (``author_not_permitted``), or the person a pattern's agent (or the
-agent that saved it last) works for was refused (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``),
-or that agent now works for another person than when it saved the pattern
-(``on_behalf_of_reassigned``). With
+project (``author_not_permitted``), or the person an agent author works for
+was refused (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``), or
+that agent now works for another person than when it saved the pattern
+(``on_behalf_of_reassigned``). The same three for the agent that saved the
+pattern last, when it is not the author, are ``last_writer_not_permitted``,
+``last_writer_inactive`` and ``last_writer_reassigned``. With
 a ``*_not_permitted`` reason, ``missing_permission`` names the permission that
 was lacking (``add_issues`` or ``set_issues_private``); a skip or override a
 person or agent saves has neither.
@@ -48,21 +50,29 @@ REASON_AUTHOR_NOT_PERMITTED = "author_not_permitted"
 #: The generator's skip reason when an agent (the author or the last writer) now works for another person
 #: (or for nobody, or for somebody after working for nobody) than when it saved the pattern.
 REASON_ON_BEHALF_OF_REASSIGNED = "on_behalf_of_reassigned"
+#: The prefix of the generator's skip reasons for the agent that saved a pattern last (not its author):
+#: ``last_writer_not_permitted``, ``last_writer_inactive``, ``last_writer_reassigned``, the ``on_behalf_of_*``
+#: refusal of that agent with this prefix instead.
+LAST_WRITER_PREFIX = "last_writer_"
+REASON_LAST_WRITER_NOT_PERMITTED = "last_writer_not_permitted"
+REASON_LAST_WRITER_INACTIVE = "last_writer_inactive"
+REASON_LAST_WRITER_REASSIGNED = "last_writer_reassigned"
 
-#: A reason is a refusal code, and only on a skip (migration 0123 holds a copy).
+#: A reason is a refusal code, and only on a skip (migration 0140 holds a copy).
 REASON_CHECK_SQL = (
     "reason IS NULL OR (kind = 'skip' AND reason IN ('on_behalf_of_not_permitted', 'on_behalf_of_inactive',"
-    " 'on_behalf_of_reassigned', 'author_not_permitted', 'author_inactive'))"
+    " 'on_behalf_of_reassigned', 'author_not_permitted', 'author_inactive', 'last_writer_not_permitted',"
+    " 'last_writer_inactive', 'last_writer_reassigned'))"
 )
 
 
 #: A missing permission goes only with a ``*_not_permitted`` reason: ``add_issues`` or
-#: ``set_issues_private``, of the person or of the author (``IS NOT NULL``: a CHECK passes on NULL, so
-#: ``reason = ...`` alone would let a permission through without a reason). Migration 0121 holds a copy.
+#: ``set_issues_private``, of a person or of the author (``IS NOT NULL``: a CHECK passes on NULL, so
+#: ``reason = ...`` alone would let a permission through without a reason). Migration 0140 holds a copy.
 MISSING_PERMISSION_CHECK_SQL = (
-    "missing_permission IS NULL OR (reason IS NOT NULL AND ("
-    "(reason = 'on_behalf_of_not_permitted' AND missing_permission IN ('add_issues', 'set_issues_private'))"
-    " OR (reason = 'author_not_permitted' AND missing_permission IN ('add_issues', 'set_issues_private'))))"
+    "missing_permission IS NULL OR (reason IS NOT NULL AND"
+    " reason IN ('on_behalf_of_not_permitted', 'author_not_permitted', 'last_writer_not_permitted')"
+    " AND missing_permission IN ('add_issues', 'set_issues_private'))"
 )
 
 

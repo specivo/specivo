@@ -161,13 +161,19 @@ class ConceptTerm(Base):
         return f"<ConceptTerm concept={self.concept_id} {self.normalized!r}{' primary' if self.is_primary else ''}>"
 
 
+#: Who rejected a mention: foreign keys, each with a partial index (few rows are rejected).
+REJECTED_FK_COLUMNS: tuple[str, ...] = ("rejected_by_id", "rejected_via_api_key_id", "rejected_on_behalf_of_id")
+
+
 class ConceptMention(Base, ProvenanceMixin):
     """Where a concept is mentioned: the source, the passage, its span and the model's confidence.
 
     Provenance (``ProvenanceMixin``): extracted mentions have origin ``llm``
     (the model in ``origin_detail``) and stay unconfirmed until a person
     confirms them. ``rejected_at`` keeps a rejected mention, so the next run
-    does not bring it back.
+    does not bring it back; ``rejected_by_id``, ``rejected_via_api_key_id``
+    and ``rejected_on_behalf_of_id`` say who rejected it, as the
+    ``confirmed_*`` columns say who confirmed it (cleared by a later confirm).
     """
 
     __tablename__ = "concept_mentions"
@@ -197,6 +203,10 @@ class ConceptMention(Base, ProvenanceMixin):
             postgresql_where=text("source_passage_id IS NOT NULL"),
         ),
         *provenance_table_args("concept_mentions"),
+        *(
+            Index(f"ix_concept_mentions_{column}", column, postgresql_where=text(f"{column} IS NOT NULL"))
+            for column in REJECTED_FK_COLUMNS
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -215,6 +225,13 @@ class ConceptMention(Base, ProvenanceMixin):
     # How often the concept's terms occur in the source (a rule match counts them; a model's mention is 1).
     match_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejected_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    rejected_via_api_key_id: Mapped[int | None] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="SET NULL"), nullable=True
+    )
+    rejected_on_behalf_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     @property

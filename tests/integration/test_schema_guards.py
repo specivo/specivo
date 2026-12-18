@@ -10,7 +10,13 @@ A failure on the real schema means a new index another one already covers
 (drop it, or add it with a comment saying which query needs its smaller size
 and list it in ``_REDUNDANT_ALLOWED``), or a new foreign key with no index
 (add one, partial ``WHERE col IS NOT NULL`` when the column is mostly null, or
-list it in ``_BARE_FK_ALLOWED`` when its table is a small lookup table).
+list it in ``_BARE_FK_ALLOWED`` with the reason it needs none).
+
+A foreign key needs an index when its parent row is deleted (or its key
+changed) in normal use: without one, each deleted parent reads the whole
+child table. It needs none when its table is small, or when the parent is
+never deleted and no read starts from the column, as on the large,
+write-heavy tables of migration 0154.
 """
 
 from __future__ import annotations
@@ -26,23 +32,41 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 #: Indexes a query needs despite a longer index led by the same columns: "schema.table: name" -> why.
 _REDUNDANT_ALLOWED: dict[str, str] = {}
 
-_PATTERN = "a few recurring patterns per project"
-#: Foreign keys that need no index of their own: those of small lookup and configuration tables.
+_PATTERN = "a few recurring patterns per project; the parent is never deleted"
+#: Users are deactivated, never deleted (several of their foreign keys are RESTRICT).
+_USER = "users are never deleted; no read starts from this column"
+#: Foreign keys that need no index of their own: "schema.table.(columns)" -> why.
 _BARE_FK_ALLOWED: dict[str, str] = {
     "public.trackers.(default_status_id)": "a lookup table of a few rows",
-    "public.issue_categories.(assigned_to_id)": "a few categories per project",
+    "public.issue_categories.(assigned_to_id)": "a few categories per project; " + _USER,
     "public.project_embedding_configs.(model_id)": "one row per project and model",
     # The partition key of a list partition per model: retiring a model drops its partition.
     "public.chunk_embeddings.(model_id)": "the partition key; one partition per model",
     "public.entity_vectors.(model_id)": "the partition key; one partition per model",
     "public.recurring_patterns.(author_id)": _PATTERN,
     "public.recurring_patterns.(template_assigned_to_id)": _PATTERN,
-    "public.recurring_patterns.(template_category_id)": _PATTERN,
-    "public.recurring_patterns.(template_fixed_version_id)": _PATTERN,
     "public.recurring_patterns.(template_priority_id)": _PATTERN,
-    "public.recurring_patterns.(template_sprint_id)": _PATTERN,
     "public.recurring_patterns.(template_status_id)": _PATTERN,
     "public.recurring_patterns.(template_tracker_id)": _PATTERN,
+    # The write-heavy tables (migration 0154): every index is paid for on each write.
+    "public.ai_usage_entries.(marginal_currency)": "currencies are never deleted; reads filter by currency last",
+    "public.ai_usage_entries.(api_equivalent_currency)": "currencies are never deleted; reads filter by currency last",
+    "public.ai_usage_entries.(reported_cost_currency)": "currencies are never deleted; no read by it",
+    "public.ai_usage_entries.(excluded_by_id)": _USER,
+    "public.ai_usage_entries.(tool_slug)": (
+        "AI tools are never deleted; the report filters on a tool come with a person or project"
+        " (an instance-wide tool and day range read scans the table)"
+    ),
+    "public.ai_usage_entries.(billing_account_id)": "billing accounts are never deleted; re-billing reads in id order",
+    "public.agent_work_activities.(reporter_user_id)": _USER,
+    "public.agent_work_activities.(tool_slug)": "AI tools are never deleted; no read by it",
+    "public.entity_links.(created_by_id)": _USER,
+    "public.entity_links.(created_on_behalf_of_id)": _USER,
+    "public.entity_links.(confirmed_by_id)": _USER,
+    "public.entity_links.(confirmed_on_behalf_of_id)": _USER,
+    "public.journals.(edited_by_id)": _USER,
+    "public.journals.(resolved_by_id)": _USER,
+    "public.journals.(on_behalf_of_id)": _USER,
 }
 
 
@@ -61,6 +85,16 @@ async def test_no_index_is_redundant(db_session: AsyncSession) -> None:
 async def test_every_foreign_key_leads_an_index(db_session: AsyncSession) -> None:
     conn = await _connection(db_session)
     assert bare_foreign_keys(await load_indexes(conn), await load_foreign_keys(conn), _BARE_FK_ALLOWED) == []
+
+
+async def test_every_allowed_bare_foreign_key_is_one_and_says_why(db_session: AsyncSession) -> None:
+    """An entry goes when its key gets an index (or goes away), and none is left without a reason."""
+    conn = await _connection(db_session)
+    bare = {
+        entry.split(" [")[0] for entry in bare_foreign_keys(await load_indexes(conn), await load_foreign_keys(conn))
+    }
+    assert sorted(set(_BARE_FK_ALLOWED) - bare) == []
+    assert [key for key, reason in _BARE_FK_ALLOWED.items() if not reason.strip()] == []
 
 
 def _scratch_tables() -> MetaData:
@@ -87,6 +121,14 @@ def _scratch_tables() -> MetaData:
         Index("guard_scratch_child_kind_note", "kind", "note"),
         # The same columns with NULLS NOT DISTINCT enforce another rule: not a duplicate.
         Index("guard_scratch_child_kind_nnd", "kind", unique=True, postgresql_nulls_not_distinct=True),
+        # A unique index on (label, lower(note)) leads with label: the plain one is redundant.
+        Column("label", String(20)),
+        Index("guard_scratch_child_label", "label"),
+        Index("guard_scratch_child_label_lower_note", "label", text("lower(note)"), unique=True),
+        # An expression first leads with no column: the plain index on its column stays.
+        Column("code", String(20)),
+        Index("guard_scratch_child_code", "code"),
+        Index("guard_scratch_child_lower_code", text("lower(code)"), "code"),
     )
     Table(
         "guard_scratch_bare",
@@ -124,6 +166,7 @@ async def test_the_redundancy_check_finds_a_duplicate_and_a_led_index_in_a_scrat
     conn = await _with_scratch_tables(db_session)
     found = [entry for entry in redundant_indexes(await load_indexes(conn)) if "guard_scratch" in entry]
     assert found == [
+        "public.guard_scratch_child: guard_scratch_child_label (its columns lead guard_scratch_child_label_lower_note)",
         "public.guard_scratch_child: guard_scratch_child_parent (its columns lead guard_scratch_child_parent_note)",
         "public.guard_scratch_child: guard_scratch_child_twin (same definition as guard_scratch_child_parent_note)",
     ]

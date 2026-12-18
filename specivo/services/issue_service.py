@@ -19,7 +19,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.journal import Journal
-from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
+from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus
 from specivo.models.member import Member, MemberRole
 from specivo.models.notification import Notification
 from specivo.models.project import PROJECT_STATUS_ACTIVE, Project, ProjectKeyAlias
@@ -29,18 +29,36 @@ from specivo.models.time_entry import ActiveTimer, TimeEntry
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.schemas.issue import ISSUE_DATE_FIELDS, ISSUE_ESTIMATE_FIELDS, IssueCreate, IssueUpdate
-from specivo.services import acting_principal, agent_write_guard, domain_events, issue_ownership, issue_privacy
+from specivo.schemas.workflow import FIELD_RULE_FIELDS
+from specivo.services import (
+    acting_principal,
+    agent_write_guard,
+    domain_events,
+    issue_ownership,
+    issue_privacy,
+    issue_read_rule,
+)
 from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_scope import acts_as_admin, project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import load_project_settings, strip_computed
 from specivo.services.issue_assignees import assignable_or_none, check_assignee
 from specivo.services.issue_list_filters import NO_VALUE
+from specivo.services.issue_list_paging import (
+    IssuePage,
+    after_cursor,
+    count_limit,
+    decode_cursor,
+    encode_cursor,
+    order_by,
+)
+from specivo.services.issue_metadata_filter import metadata_conditions
 from specivo.services.issue_priorities import require_priority
 from specivo.services.journal_service import _JOURNALIZED_ATTRS, JournalService
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
 from specivo.services.nested_set_service import NestedSetService
 from specivo.services.watcher_service import WatcherService
+from specivo.services.workflow_service import WorkflowWrite
 
 logger = logging.getLogger(__name__)
 
@@ -51,23 +69,6 @@ _MAX_INT4 = 2**31 - 1
 # the DB lookup so text with a huge number of KEY-N tokens cannot turn one page
 # view into an unbounded query. Refs beyond this cap render as plain text.
 MAX_AUTOLINK_REFS = 500
-
-# Allowed sort columns — prevents SQL injection via user-supplied sort params
-_ALLOWED_SORT_FIELDS = frozenset(
-    {
-        "id",
-        "subject",
-        "status_id",
-        "priority_id",
-        "tracker_id",
-        "assigned_to_id",
-        "created_at",
-        "updated_at",
-        "due_date",
-        "done_ratio",
-    }
-)
-
 
 #: Plain fields an update sets when present (not ``None``), before the category and version ...
 _UPDATE_LEADING_FIELDS: tuple[str, ...] = (
@@ -103,6 +104,15 @@ class CreateChecks:
     - ``priority_active``: a priority sent must be active (off: the import
       keeps the source's priority, a recurring template's was checked when it
       was saved). It must exist either way (``issue_priorities``).
+    - ``module``: the project's issue tracking module is on, else 403 (off:
+      the import loads a project's history whatever its modules; the
+      recurring generator keeps its own rules).
+    - ``workflow``: the workflow allows the new issue, as a transition from
+      its tracker's default status to the status it is created in, with the
+      required field rules of that status (``WorkflowService.creation``; off:
+      the import keeps the source's status, a recurring pattern's template
+      status was judged when the pattern was saved). While it is on, an
+      agent's person is judged too.
 
     The "on behalf of" guard (``agent_write_guard``) has no switch: it acts
     only for an agent working for a person, which the import never is (it
@@ -117,6 +127,8 @@ class CreateChecks:
     assignee: bool = True
     date_order: bool = True
     priority_active: bool = True
+    module: bool = True
+    workflow: bool = True
 
 
 ALL_CHECKS = CreateChecks()
@@ -210,52 +222,6 @@ def _field_conditions(filters: dict) -> list[ColumnElement[bool]]:
     return conditions
 
 
-def _metadata_conditions(pairs: Iterable[tuple[str, Any]] | None) -> list[ColumnElement[bool]]:
-    """One condition per metadata ``key=value`` pair (AND-combined by the caller).
-
-    Each pair matches an issue when either:
-      * issue_metadata->>'key' = value          (scalar equality)
-      * issue_metadata->'key' @> '["value"]'    (array contains the value)
-    so callers don't have to know whether the schema stores the key as a
-    scalar string or as a list of strings.
-    """
-    conditions: list[ColumnElement[bool]] = []
-    for key, value in pairs or ():
-        value_str = str(value)
-        # Build a JSONB array literal `[value]` via a parameterised
-        # jsonb_build_array() so the value is properly escaped even when
-        # it contains quotes, backslashes or unicode.
-        array_literal = func.jsonb_build_array(value_str)
-        conditions.append(
-            or_(
-                Issue.issue_metadata[key].astext == value_str,
-                Issue.issue_metadata[key].op("@>")(array_literal),
-            )
-        )
-    return conditions
-
-
-def _issue_order_by(sort: str) -> list[Any]:
-    """ORDER BY of ``field:direction`` pairs (``created_at:desc`` by default), unknown fields skipped.
-
-    A unique last key: issues equal on the chosen sort (same priority, same
-    status) keep one order, so pages neither skip nor repeat them.
-    """
-    order_clauses = []
-    for raw in (sort or "created_at:desc").split(","):
-        part = raw.strip()
-        field, direction = part.rsplit(":", 1) if ":" in part else (part, "asc")
-        field = field.strip().lower()
-        col = getattr(Issue, field, None) if field in _ALLOWED_SORT_FIELDS else None
-        if col is None:
-            continue
-        order_clauses.append(col.desc() if direction.strip().lower() == "desc" else col.asc())
-    if not order_clauses:
-        order_clauses = [Issue.created_at.desc()]
-    order_clauses.append(Issue.id.asc())
-    return order_clauses
-
-
 @dataclass(slots=True)
 class BoardLanes:
     """What :meth:`IssueService.board_lanes` returns: the cards of each lane's page and each lane's total."""
@@ -298,25 +264,6 @@ class IssueService:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
-
-    async def _resolve_default_status(self, session: AsyncSession, tracker_id: int) -> int:
-        """Return the tracker's default_status_id, or the first status by position."""
-        result = await session.execute(select(Tracker).where(Tracker.id == tracker_id))
-        tracker = result.scalar_one_or_none()
-        if tracker is None:
-            raise NotFoundError(f"Tracker {tracker_id} not found")
-        if tracker.default_status_id is not None:
-            return tracker.default_status_id
-        # Fall back to first status ordered by position
-        fallback = await session.execute(select(IssueStatus).order_by(IssueStatus.position).limit(1))
-        status = fallback.scalar_one_or_none()
-        if status is None:
-            raise AppError(
-                code="validation_error",
-                message=_("No issue statuses found; run seed data first"),
-                status_code=422,
-            )
-        return status.id
 
     async def _resolve_default_priority(self, session: AsyncSession) -> int:
         """Return the is_default=True priority, or the first active one."""
@@ -499,25 +446,32 @@ class IssueService:
         return issue_ownership.own_clause(user)
 
     async def project_visible_issues_clause(
-        self, session: AsyncSession, user: User, project: Project
+        self, session: AsyncSession, user: User, project: Project, *, bind: bool = True
     ) -> ColumnElement[bool] | None:
         """Return the predicate selecting the issues of *project* that *user* may see.
 
         The per-project form behind the project issue list: the best
         visibility among *user*'s roles there (``_get_best_visibility``)
         turned into ``_visibility_clause``. It does not restrict
-        ``Issue.project_id`` itself; callers add that. Returns None for
-        admins, who are not filtered. A project outside the authenticating API
-        key's project limit shows nothing.
+        ``Issue.project_id`` itself; callers add that. Administrators are
+        not filtered by roles. A project outside the authenticating API key's
+        project limit shows nothing; so does a project whose issue tracking
+        module is off, and an agent sees only what its person sees too
+        (``issue_read_rule``). Never None.
         """
         if not project_in_scope(project.id):
             return false()
-        if acts_as_admin(user):
-            return None
-        visibility = await self._get_best_visibility(session, user, project)
-        return self._visibility_clause(user, visibility)
 
-    async def visible_issues_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
+        async def by_roles(reader: User) -> ColumnElement[bool] | None:
+            if acts_as_admin(reader):
+                return None
+            return self._visibility_clause(reader, await self._get_best_visibility(session, reader, project))
+
+        return await issue_read_rule.narrowed_clause(session, user, by_roles, bind=bind)
+
+    async def visible_issues_clause(
+        self, session: AsyncSession, user: User, *, bind: bool = True
+    ) -> ColumnElement[bool] | None:
         """Return a cross-project predicate selecting every issue *user* may see.
 
         The cross-project form of ``_get_best_visibility`` and
@@ -532,15 +486,25 @@ class IssueService:
         - a public, active project opted in to anonymous ``view_issues``,
           without a membership, while the instance switch is on: "default".
 
-        Returns None for admins, who are not filtered. Everyone is narrowed to
-        the authenticating API key's project limit
-        (``specivo.services.api_key_scope``).
+        Administrators are not filtered by roles. Everyone is narrowed to the
+        authenticating API key's project limit
+        (``specivo.services.api_key_scope``) and to the projects whose issue
+        tracking module is on, and an agent to what its person sees too
+        (``issue_read_rule``; *bind* False leaves the person out). Never None.
         """
-        clause = await self._visible_issues_clause(session, user)
-        limit = scope_clause(Issue.project_id)
-        if limit is None:
-            return clause
-        return limit if clause is None else and_(clause, limit)
+
+        async def by_roles(reader: User) -> ColumnElement[bool] | None:
+            clause = await self._visible_issues_clause(session, reader)
+            limit = scope_clause(Issue.project_id)
+            if limit is None:
+                return clause
+            return limit if clause is None else and_(clause, limit)
+
+        return await issue_read_rule.narrowed_clause(session, user, by_roles, bind=bind)
+
+    async def visible_by_roles_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
+        """The issues *user*'s roles let them see, ignoring modules, key limits and binding (None: all)."""
+        return await self._visible_issues_clause(session, user)
 
     async def _visible_issues_clause(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
         """``visible_issues_clause`` before the API key project limit is applied.
@@ -622,16 +586,26 @@ class IssueService:
         return await self._check_visible(session, issue, user)
 
     async def _check_visible(self, session: AsyncSession, issue: Issue, user: User) -> bool:
-        """Return whether *user* may see *issue*. Callers raise ``NotFoundError`` when not."""
+        """Return whether *user* may see *issue*. Callers raise ``NotFoundError`` when not.
+
+        The roles decide (:meth:`_visible_by_roles`), with the module switch
+        and an agent's person on top (``issue_read_rule``).
+        """
         if not project_in_scope(issue.project_id):
             return False
+
+        async def by_roles(reader: User) -> bool:
+            return await self._visible_by_roles(session, issue, reader)
+
+        return await issue_read_rule.sees_issue(session, issue, user, by_roles)
+
+    async def _visible_by_roles(self, session: AsyncSession, issue: Issue, user: User) -> bool:
+        """Whether *user*'s roles show *issue* (an administrator sees everything)."""
         if acts_as_admin(user):
             return True
-
         project = await session.get(Project, issue.project_id)
         if project is None:
             return False
-
         visibility = await self._get_best_visibility(session, user, project)
         return self._visible_at(issue, user, visibility)
 
@@ -823,18 +797,19 @@ class IssueService:
         keeps the default, all on.
         """
         _check_create_input(data, checks)
+        await issue_read_rule.require_module_to_create(session, project.id, checked=checks.module)
         await agent_write_guard.issue_create(session, author, project.id, data.parent_id)
 
         # Resolve optional fields to defaults before writing anything
-        status_id = data.status_id
-        if status_id is None:
-            status_id = await self._resolve_default_status(session, data.tracker_id)
-
         priority_id = data.priority_id
         if priority_id is None:
             priority_id = await self._resolve_default_priority(session)
         else:
             await require_priority(session, priority_id, active=checks.priority_active)
+        values = {**data.model_dump(include=set(FIELD_RULE_FIELDS)), "priority_id": priority_id}
+        status_id = await self.workflow_service.initial_status(
+            session, project.id, data.tracker_id, data.status_id, values, author, checked=checks.workflow
+        )
 
         is_private = await issue_privacy.resolve(
             session,
@@ -1366,6 +1341,23 @@ class IssueService:
         )
         return issue, journal
 
+    async def clear_assignee(self, session: AsyncSession, issue: Issue, user: User) -> Journal | None:
+        """Leave *issue* unassigned as *user* (an administrator's clean-up), recorded in its history like an edit.
+
+        :meth:`update` cannot clear the assignee (a null there means "unchanged").
+        """
+        old_attrs: dict = {attr: getattr(issue, attr) for attr, _ in _JOURNALIZED_ATTRS}
+        before = domain_events.IssueSnapshot.of(issue)
+        issue.assigned_to_id = None
+        await session.flush()
+        new_attrs: dict = {attr: getattr(issue, attr) for attr, _ in _JOURNALIZED_ATTRS}
+        journal, changes = await self._journal_service.record_change_with_details(
+            session=session, issue=issue, user=user, old_attrs=old_attrs, new_attrs=new_attrs
+        )
+        if journal is not None:
+            await domain_events.issue_updated(session, issue, journal, user, before, changes)
+        return journal
+
     async def _check_update_allowed(self, session: AsyncSession, issue: Issue, data: IssueUpdate, user: User) -> None:
         """The optimistic lock, the workflow transition and the field rules of the status the issue ends up in."""
         if data.lock_version != issue.lock_version:
@@ -1374,13 +1366,10 @@ class IssueService:
                 details={"current_lock_version": issue.lock_version},
             )
 
-        # Workflow validation — before applying changes
-        if data.status_id is not None and data.status_id != issue.status_id:
-            await self.workflow_service.validate_transition(session, issue, data.status_id, user)
-        # Field rules apply on every update, for the status the issue ends up in.
+        # Workflow validation — before applying changes: the transition, and the
+        # field rules of the status the issue ends up in, on every update.
         target_status_id = data.status_id if data.status_id is not None else issue.status_id
-        await self.workflow_service.validate_field_rules(session, issue, data, user, target_status_id)
-        await agent_write_guard.issue_workflow(session, user, issue, data, target_status_id)
+        await self.workflow_service.check_write(session, WorkflowWrite(issue, data, target_status_id), user)
         await issue_privacy.check_change(session, issue, data.is_private, user)
         # Only a change is checked, for the priority as for the assignee: one
         # switched off since stays on an issue that has it.
@@ -1519,6 +1508,16 @@ class IssueService:
                 field="target_project_key",
             )
 
+        new_assignee_id = await assignable_or_none(session, target_project, issue.assigned_to_id, user)
+        # The fields the move clears, judged by the field rules where the issue is now; where it goes,
+        # the issue arrives in its status as a new issue would.
+        move = self.workflow_service.move(issue, new_assignee_id)
+        await self.workflow_service.check_write(session, move, user)
+        arriving = {name: move.data.get(name, getattr(issue, name)) for name in FIELD_RULE_FIELDS}
+        await self.workflow_service.initial_status(
+            session, target_project.id, issue.tracker_id, issue.status_id, arriving, user
+        )
+
         old_project_key = issue.project_key
         old_seq = issue.sequence_number
         before = domain_events.IssueSnapshot.of(issue)
@@ -1548,7 +1547,7 @@ class IssueService:
         issue.fixed_version_id = None
         issue.sprint_id = None
         issue.category_id = None
-        issue.assigned_to_id = await assignable_or_none(session, target_project, issue.assigned_to_id, user)
+        issue.assigned_to_id = new_assignee_id
 
         # Tags are project-scoped — drop the source project's tag links.
         await session.execute(delete(TagLink).where(TagLink.issue_id == issue.id))
@@ -1680,10 +1679,10 @@ class IssueService:
         offset: int,
         limit: int,
         user: User,
-    ) -> tuple[list[Issue], int]:
-        """List issues with filtering, sorting, and pagination.
-
-        Returns a ``(issues, total_count)`` tuple.
+        *,
+        cursor: str | None = None,
+    ) -> IssuePage:
+        """One page of the issue list, with the capped count and the cursor of the next page.
 
         Parameters
         ----------
@@ -1696,12 +1695,21 @@ class IssueService:
             ``"priority_id:desc,updated_at:desc"``.
             Defaults to ``"created_at:desc"``.
         offset, limit:
-            Pagination parameters.
+            Pagination parameters. With *cursor* (``next_cursor`` of an earlier
+            page, same *sort*) the page starts after that page's last issue and
+            *offset* is ignored (see :mod:`specivo.services.issue_list_paging`).
         user:
             Whose roles and ``issues_visibility`` setting filter the results.
             Admins are not filtered.
         """
-        stmt = (await self.filtered_issues_select(session, project_id, filters, user, select(Issue))).options(
+        after = after_cursor(sort, decode_cursor(sort, cursor)) if cursor else None
+        listed = await self.filtered_issues_select(session, project_id, filters, user, select(Issue))
+        # The count stops one row past its limit (a cursor page counts from the start of the list).
+        most = count_limit(0 if cursor else offset, limit)
+        counted = listed.with_only_columns(Issue.id).limit(most + 1).subquery()
+        total = (await session.execute(select(func.count()).select_from(counted))).scalar_one()
+
+        stmt = listed.options(
             selectinload(Issue.tracker),
             selectinload(Issue.status),
             selectinload(Issue.priority),
@@ -1710,13 +1718,16 @@ class IssueService:
             selectinload(Issue.assigned_to),
             selectinload(Issue.fixed_version),
         )
-
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        total_count = (await session.execute(count_stmt)).scalar_one()
-
-        stmt = stmt.order_by(*_issue_order_by(sort)).offset(offset).limit(limit)
-        issues = list((await session.execute(stmt)).scalars().all())
-        return issues, total_count
+        stmt = stmt.where(after) if after is not None else stmt.offset(offset)
+        issues = list((await session.execute(stmt.order_by(*order_by(sort)).limit(limit + 1))).scalars().all())
+        more = len(issues) > limit
+        issues = issues[:limit]
+        return IssuePage(
+            items=issues,
+            total=total,
+            total_is_lower_bound=total > most,
+            next_cursor=encode_cursor(sort, issues[-1]) if more and issues else None,
+        )
 
     async def filtered_issues_select(
         self,
@@ -1780,7 +1791,7 @@ class IssueService:
         if not counts:
             return lanes
 
-        rank = func.row_number().over(partition_by=Issue.status_id, order_by=_issue_order_by(sort)).label("rank")
+        rank = func.row_number().over(partition_by=Issue.status_id, order_by=order_by(sort)).label("rank")
         ranked = stmt.with_only_columns(Issue.id, Issue.status_id, rank).subquery()
         skip = (
             case({sid: (page - 1) * per_lane for sid, page in pages.items()}, value=ranked.c.status_id, else_=0)
@@ -1806,12 +1817,10 @@ class IssueService:
     async def _visibility_where(
         self, session: AsyncSession, stmt: Select[Any], project_id: int | None, user: User
     ) -> Select[Any]:
-        """*stmt* narrowed to the issues *user* may see (an API key's project limit included; admins see all)."""
+        """*stmt* narrowed to the issues *user* may see (an API key's project limit and the issue module included)."""
         key_limit = scope_clause(Issue.project_id)
         if key_limit is not None:
             stmt = stmt.where(key_limit)
-        if acts_as_admin(user):
-            return stmt
         if project_id is None:
             across_projects = await self.visible_issues_clause(session, user)
             return stmt if across_projects is None else stmt.where(across_projects)
@@ -1831,7 +1840,7 @@ class IssueService:
             sid = await self.resolve_status_filter(session, status_filter)
             stmt = stmt.where(Issue.status_id == sid)
         stmt = stmt.where(*_field_conditions(filters))
-        return stmt.where(*_metadata_conditions(filters.get("metadata_filters")))
+        return stmt.where(*metadata_conditions(filters.get("metadata_filters")))
 
     async def list_attachments(
         self,
@@ -1865,7 +1874,12 @@ class IssueService:
         offset: int = 0,
         module_gate: bool = False,
     ) -> list[dict]:
-        """Search issues by key or subject for autocomplete.
+        """Search issues by key or subject for autocomplete (``specivo.services.issue_autocomplete``).
+
+        A key matches by project key prefix and number prefix (``ACME-12``,
+        ``acme-1``, ``ac``, ``ACM-1``, ``12``, ``ACME-``); the subject only for
+        text of three characters or more, so shorter text matches keys only.
+        An exact key comes first, then the most recently updated.
 
         With *module_gate* only issues of projects with issue tracking on are offered (the link pickers).
 
@@ -1877,51 +1891,21 @@ class IssueService:
         recently updated issues, so a picker can show suggestions before the
         user types. *offset* pages through the matches.
         """
-        q = query.strip()
+        from specivo.services.issue_autocomplete import autocomplete_rows
+
         if project_keys is not None and not project_keys:
             return []
-        if not q and project_keys is None:
+        if not query.strip() and project_keys is None:
             return []
-
-        # Escape LIKE wildcards in user input
-        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-        # display_key is a Python property (project_key + '-' + sequence_number),
-        # so we construct it as a SQL expression for filtering and selection.
-        display_key_expr = func.concat(Issue.project_key, "-", Issue.sequence_number)
-
-        stmt = (
-            select(
-                display_key_expr.label("display_key"),
-                Issue.project_key,
-                Issue.subject,
-                IssueStatus.name.label("status_name"),
-            )
-            .join(IssueStatus, Issue.status_id == IssueStatus.id)
-            .order_by(Issue.updated_at.desc(), Issue.id.desc())
-            .offset(offset)
-            .limit(limit)
-        )
-        if q:
-            stmt = stmt.where(
-                or_(
-                    display_key_expr.ilike(f"%{escaped}%", escape="\\"),
-                    Issue.subject.ilike(f"%{escaped}%", escape="\\"),
-                )
-            )
-        if project_keys is not None:
-            stmt = stmt.where(Issue.project_key.in_(sorted(project_keys)))
-
         if module_gate:
             from specivo.services.issue_module_clause import module_visible_issues_clause
 
-            stmt = stmt.where(await module_visible_issues_clause(session, user))
+            visibility: ColumnElement[bool] | None = await module_visible_issues_clause(session, user)
         else:
             visibility = await self.visible_issues_clause(session, user)
-            if visibility is not None:
-                stmt = stmt.where(visibility)
-
-        rows = (await session.execute(stmt)).all()
+        rows = await autocomplete_rows(
+            session, query, visibility, limit=limit, offset=offset, project_keys=project_keys
+        )
         return [
             {
                 "key": row.display_key,

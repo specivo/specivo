@@ -54,15 +54,18 @@ async def _tag_names(db: AsyncSession, issue_id: int) -> list[str]:
 @pytest.mark.parametrize("who", ["for_priya", "for_dana", "for_omar"])
 async def test_tag_writes_are_refused_when_the_person_may_not(db_session: AsyncSession, world: World, who: str) -> None:
     w = world
+    # ``priya`` and ``omar`` cannot see ``seed``: it is missing for their agents (reads follow the person).
+    hidden = who != "for_dana"
     for op, value in (("add", "new"), ("remove", "kept"), ("set", ["other"])):
         with pytest.raises(ToolError) as exc:
             await _call(w, who, target_ref=w.seed_key, op=op, value=value)
-        assert "may not make this change" in str(exc.value), exc.value
+        assert ("not found" if hidden else "may not make this change") in str(exc.value), exc.value
         assert "Seed" not in str(exc.value)
     assert await _tag_names(db_session, w.seed_id) == ["kept"]
     await db_session.refresh(w.user(who))  # the failed calls rolled the shared session back
-    rows = await refusals(db_session, w.user(who))
-    assert rows and rows[0].permission == "edit_issues"
+    if not hidden:
+        rows = await refusals(db_session, w.user(who))
+        assert rows and rows[0].permission == "edit_issues"
 
 
 @pytest.mark.parametrize("who", ["for_alex", "loner"])

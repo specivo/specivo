@@ -6,8 +6,8 @@ and assignee) and no ``view_private_notes``. In it:
 
 - ``actor``, a member who makes every change;
 - ``held``, an administrator service account working for ``dana``, who is not
-  an administrator; it is a ``Reader`` member, so it sees public issues by
-  its own role;
+  an administrator; both are ``Reader`` members, so it sees public issues by
+  its own role (and its reads are bound to what ``dana`` sees);
 - ``kept``, an administrator service account working for ``boss``, an
   administrator person; no membership;
 - ``loner``, an administrator service account working for nobody;
@@ -21,13 +21,18 @@ notified as before. The admin user page says when an agent is held back.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.utils import utcnow
+from specivo.mcp.auth import mcp_raw_key_var
+from specivo.mcp.register.notifications import specivo_notifications
+from specivo.models.agent_session import AgentSession
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.member import Member, MemberRole
@@ -44,8 +49,10 @@ from specivo.services.notification_writer import write_for_event
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
+from tests.factories.notification import NotificationFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, ServiceAccountFactory, UserFactory
+from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -100,7 +107,7 @@ async def world(db_session: AsyncSession) -> World:
         )
         db.add(users[name])
     await db.flush()
-    for name in ("actor", "held", "reader"):
+    for name in ("actor", "held", "reader", "dana"):
         await _member(db, project, users[name], role)
     keys: dict[str, str] = {}
     for name in ("held", "kept"):
@@ -150,6 +157,19 @@ async def _comment(db: AsyncSession, w: World, issue: Issue, *, private: bool) -
 
 def _headers(w: World, who: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {w.keys[who]}"}
+
+
+def _inbox_row(
+    w: World, issue: Issue, *, read_at: datetime | None = None, done_at: datetime | None = None
+) -> Notification:
+    return NotificationFactory.build(
+        user_id=w.id("held"),
+        issue_id=issue.id,
+        project_id=issue.project_id,
+        kind="status_change",
+        read_at=read_at,
+        done_at=done_at,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -324,6 +344,92 @@ async def test_the_held_back_agents_inbox_leaves_out_rows_about_private_notes_it
     assert counts.json()["by_kind"]["comment"] == 0
     kept = await client.get("/api/v1/notifications/counts/", headers=_headers(world, "kept"))
     assert kept.json()["by_kind"]["comment"] == 1
+
+
+@pytest.mark.parametrize(("action", "done"), [("unread", False), ("undone", True)])
+async def test_bulk_reactivation_only_changes_visible_rows(
+    client: AsyncClient, db_session: AsyncSession, world: World, action: str, done: bool
+) -> None:
+    hidden = await _issue(db_session, world, private=True)
+    public = await _issue(db_session, world, private=False)
+    now = utcnow()
+    done_at = now if done else None
+    hidden_row = _inbox_row(world, hidden, read_at=now, done_at=done_at)
+    public_row = _inbox_row(world, public, read_at=now, done_at=done_at)
+    db_session.add_all([hidden_row, public_row])
+    await db_session.commit()
+
+    url = "/api/v1/notifications/bulk/"
+    headers = _headers(world, "held")
+    response = await client.post(url, headers=headers, json={"action": action, "ids": [hidden_row.id]})
+    assert response.status_code == 200 and response.json()["updated"] == 0, response.text
+    response = await client.post(
+        url, headers=headers, json={"action": action, "filter": {"state": "all", "project_key": world.project.key}}
+    )
+    assert response.status_code == 200 and response.json()["updated"] == 1, response.text
+    await db_session.refresh(hidden_row)
+    await db_session.refresh(public_row)
+    assert (hidden_row.read_at, hidden_row.done_at) == (now, done_at)
+    assert (public_row.read_at, public_row.done_at) == (now if done else None, None)
+
+
+@pytest.mark.serial
+@pytest.mark.usefixtures("tool_engine", "use_test_session")
+async def test_mcp_inbox_respects_both_person_visibility_and_key_scope(db_session: AsyncSession, world: World) -> None:
+    other_project = ProjectFactory.build(key="HBNO", is_public=False)
+    db_session.add(other_project)
+    await db_session.flush()
+    role = (await db_session.scalars(select(Role).where(Role.name == "HBN Reader"))).one()
+    for who in ("held", "dana"):
+        await _member(db_session, other_project, world.users[who], role)
+    other = await _issue(db_session, replace(world, project=other_project), private=False)
+    visible = await _issue(db_session, world, private=False)
+    hidden = await _issue(db_session, world, private=True)
+    visible_row, hidden_row, outside_row = [_inbox_row(world, issue) for issue in (visible, hidden, other)]
+    db_session.add_all([visible_row, hidden_row, outside_row])
+    _, raw = await ApiKeyService().create_key(
+        db_session, world.id("held"), "hbn-scoped", scopes={"projects": [world.project.key]}, check_scope_access=False
+    )
+    await db_session.commit()
+
+    mcp_raw_key_var.set(world.keys["held"])
+    listed = (await specivo_notifications()).splitlines()
+    assert any(line.startswith(f"#{outside_row.id} ") for line in listed)
+    mcp_raw_key_var.set(raw)
+    listed = [line for line in (await specivo_notifications()).splitlines() if line.startswith("#")]
+    assert len(listed) == 1 and listed[0].startswith(f"#{visible_row.id} ")
+    assert (await specivo_notifications(op="count")).startswith("Unread notifications: 1\n")
+
+    ids = [row.id for row in (visible_row, hidden_row, outside_row)]
+    assert await specivo_notifications(op="read", ids=ids) == "Marked 1 notification read. Unread now: 0."
+    assert await specivo_notifications(op="done", ids=ids) == "Marked 1 notification done. Unread now: 0."
+    for row in (visible_row, hidden_row, outside_row):
+        await db_session.refresh(row)
+    assert visible_row.read_at is not None and visible_row.done_at is not None
+    assert (hidden_row.read_at, hidden_row.done_at, outside_row.read_at, outside_row.done_at) == (None,) * 4
+
+
+@pytest.mark.serial
+@pytest.mark.usefixtures("tool_engine", "use_test_session")
+async def test_mcp_inbox_updates_after_the_person_is_demoted_in_the_same_session(
+    db_session: AsyncSession, world: World
+) -> None:
+    visible = await _issue(db_session, world, private=False)
+    hidden = await _issue(db_session, world, private=True)
+    db_session.add_all([_inbox_row(world, visible), _inbox_row(world, hidden)])
+    person = world.users["dana"]
+    person.is_admin = True
+    await db_session.commit()
+
+    mcp_raw_key_var.set(world.keys["held"])
+    assert (await specivo_notifications(op="count")).startswith("Unread notifications: 2\n")
+    session_query = select(AgentSession.id).where(AgentSession.user_id == world.id("held"))
+    session_id = (await db_session.scalars(session_query)).one()
+    person.is_admin = False
+    await db_session.commit()
+
+    assert (await specivo_notifications(op="count")).startswith("Unread notifications: 1\n")
+    assert (await db_session.scalars(session_query)).one() == session_id
 
 
 # ---------------------------------------------------------------------------

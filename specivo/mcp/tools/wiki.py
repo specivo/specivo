@@ -11,6 +11,7 @@ from specivo.mcp.tools.links import _link_lines
 from specivo.mcp.tools.tags import _add_tags, _clean_tag_names
 from specivo.mcp.untrusted import one_line
 from specivo.models.user import User
+from specivo.services import agent_write_guard
 from specivo.services.entity_link_types import wiki_ref
 from specivo.services.markdown_sections import find_section, split_into_sections
 from specivo.services.security_audit_service import AuditEvent
@@ -187,6 +188,8 @@ async def _restore_wiki(
     project = await _get_project(session, user, project_key)
     await _wiki_svc.require_module_enabled(session, project.id)
     await _require_permission(session, user, project.id, "delete_wiki_pages")
+    # The person first: a refusal must not tell a slug in the trash from a missing one.
+    await agent_write_guard.wiki_page_restore(session, user, project.id)
 
     page = await _wiki_svc.find_deleted_page(session, project.id, slug)
 

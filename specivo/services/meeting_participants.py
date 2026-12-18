@@ -49,8 +49,8 @@ from specivo.schemas.meeting import (
 from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.external_participant_service import ExternalParticipantService, lock_guest_changes
 from specivo.services.nameable_users import listable_by_viewers, usable_by_viewers, usable_users, viewers
-from specivo.services.permission_service import visible_users_clause
 from specivo.services.provenance import stamp
+from specivo.services.user_listing import visible_users_clause
 
 _externals = ExternalParticipantService()
 

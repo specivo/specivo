@@ -77,8 +77,7 @@ to the newer major; you can stay on the previous one with one line in `.env` unt
 | PostgreSQL | Status |
 |---|---|
 | 18, 19 | Tested and supported. The bundled default is 19 (since 0.17.0). |
-| 15 to 17 | May work, not tested. Specivo warns at start. |
-| below 15 | Not supported. Specivo refuses to start. |
+| below 18 | Not supported since 0.19.0. Specivo refuses to start. |
 
 This section is about the **bundled** database (the `db` service). With your
 [own database](configuration.md#external-database-and-redis), upgrade it with your provider's
@@ -180,6 +179,713 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 ```
 
 After that there is no way back except your backup.
+
+## Upgrading to 0.19.0
+
+Specivo 0.19.0 is built for large instances. It runs 23 migrations (`0138` to `0160`), puts time
+limits on requests and background tasks, starts deleting two kinds of old rows, and changes a few
+REST and MCP answers. Follow the steps below in order; the sections after them explain each change.
+
+### Upgrade steps, in order {#upgrade-steps-0190}
+
+**Before you start**, take a [backup](backup-restore.md), and check that your database runs
+PostgreSQL 18 or newer: 0.19.0 refuses to start on an older server (see
+[PostgreSQL 18 is the minimum](#postgresql-18-is-the-minimum-migration-0156)). The bundled `db`
+service already runs PostgreSQL 19.
+
+1. **Stop the whole stack before you start the new version.** The old and the new version lock
+   comments, sub-task trees and agent sessions under different keys, so they must never run side by
+   side. Stop everything, pin the new version and pull it:
+
+    ```bash
+    docker compose down
+    # .env
+    SPECIVO_VERSION=0.19.0
+    docker compose pull
+    ```
+
+2. **Start it, and let migrations `0138` to `0160` run.** The `api` container runs them when it
+   starts:
+
+    ```bash
+    docker compose up -d
+    docker compose logs -f api
+    ```
+
+    Several migrations lock a table until the whole upgrade commits: the audit log, search, the
+    link graph and AI usage wait meanwhile. Plan the upgrade for a quiet time; the sections below give
+    the time per million rows. Migrations `0155` and `0156` wait at most 10 seconds for the audit
+    log's lock. If a long transaction holds it, the migration stops with a message that says so, and
+    the `api` does not start. An upgrade that stops in a concurrent index build is finished the same
+    way. Once the transaction has ended, start the `api` again; it runs the migrations that are left:
+
+    ```bash
+    docker compose restart api
+    ```
+
+    Migration `0149` can also stop on AI usage entries changed by hand; it prints the fix (see
+    [AI spend reads a daily summary](#ai-spend-reads-a-daily-summary-migration-0149)).
+
+3. **Size the database settings.** The bundled PostgreSQL now starts with the `small` settings
+   profile, which suits a host with 2 to 4 GB. On a larger host, choose a bigger one in `.env` and
+   recreate the database container. If you tuned the bundled database with `ALTER SYSTEM` or a
+   mounted `postgresql.conf`, set `DB_PROFILE=none` instead, or the profile overrides your values:
+
+    ```bash
+    # .env
+    DB_PROFILE=medium        # small, medium, large or none
+    DB_SHM_SIZE=1g           # 4g with large
+    docker compose up -d db
+    ```
+
+    With your [own database](configuration.md#postgresql-profiles-external), add the `postgresql.conf`
+    lines of the profile that fits the database host's memory, keep any larger values you already
+    have, and restart PostgreSQL. Then check `max_connections`:
+
+    ```bash
+    docker compose exec db psql -U specivo specivo -c "SHOW max_connections"
+    ```
+
+    It must be above what Specivo opens: 30 for each `api` process (`DB_POOL_SIZE` 10 plus
+    `DB_MAX_OVERFLOW` 20), plus 2 for each worker process, plus about 10 in reserve (see
+    [Connection pool](configuration.md#connection-pool)). The `small` profile's 100 is enough for
+    the bundled stack on a 4-core host.
+
+4. **Vacuum the rewritten tables.** Migrations `0141`, `0142`, `0147` and `0153` rewrite rows of
+   the search tables and the wiki history. Give the space back and refresh the planner statistics
+   once:
+
+    ```bash
+    docker compose exec db psql -U specivo specivo \
+      -c "VACUUM (ANALYZE) search_chunks" \
+      -c "VACUUM (ANALYZE) chunk_embeddings" \
+      -c "VACUUM (ANALYZE) wiki_contents"
+    ```
+
+5. **Decide what old rows to keep, before the first night.** Two new nightly jobs delete old rows:
+   agent work activity older than 400 days (at 02:20 UTC) and the credential audit trail older
+   than 24 months (at 02:25 UTC). To keep everything, set both to `0` before the first run:
+
+    ```bash
+    # .env
+    AGENT_ACTIVITY_RETENTION_DAYS=0
+    CREDENTIAL_AUDIT_RETENTION_MONTHS=0
+    docker compose up -d
+    ```
+
+    See [Work activity is kept for 400 days](#work-activity-is-kept-for-400-days) and
+    [The credential audit trail is kept for 24 months](#the-credential-audit-trail-is-kept-for-24-months-migration-0155).
+
+6. **Update the ai-usage reporter** on every machine that sends usage. The server now refuses work
+   activity older than its retention with the error `expired`; newer reporters settle such records
+   instead of counting them as errors and sending them again. Install version 0.10.2 or later:
+
+    ```bash
+    uv tool install --force git+https://github.com/specivo/ai-usage-reporter@v0.10.2
+    ```
+
+7. **Fix scripts that page or read in bulk.** These REST and MCP answers change:
+    - Issue lists refuse an `offset` above 1,000 (`422`). Scripts that page past it must pass the
+      `next_cursor` of each answer as `cursor` (see
+      [Issue lists at scale](#issue-lists-at-scale-migration-0151-api-changes)). Counts stop at
+      1,000 and set `total_is_lower_bound`.
+    - The audit log API reads the last 7 days unless you pass `after` or `all_time=true` (see
+      [The audit log gets three indexes](#the-audit-log-gets-three-indexes-in-migration-0148-and-a-7-day-default-range)).
+    - The wiki history list leaves out each version's `text` unless you pass `include_text=true`.
+    - Deleting an embedding model answers `202`, not `204`.
+    - A request past its time limit answers `503` with the code `statement_timeout`.
+    - An MCP client past its number of running tool calls gets a busy error and should retry (see
+      [MCP tool calls are limited](#mcp-tool-calls-are-limited)).
+
+8. **Run `backfill_embeddings` in `celery-embeddings`.** The embedding model lives in that worker
+   now, not in the `api`:
+
+    ```bash
+    make backfill-embeddings
+    # or
+    docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings
+    ```
+
+9. **Lower the `api` memory limit if you raised it.** The `api` no longer loads the embedding
+   model and needs about 300 MB; a 1 GB limit leaves plenty of room. `celery-embeddings` keeps
+   needing about 1 GB. See
+   [Search queries are embedded by `celery-embeddings`](#search-queries-are-embedded-by-celery-embeddings-the-api-stays-small).
+
+### Files and time entries record the person an agent worked for (migration `0138`)
+
+A file an agent uploads, and time it logs, now record the person the agent worked for at the time.
+Such a file or entry counts as that person's own only, not as the own file of whoever the agent works
+for later: after you move an agent to another person, the new person needs their general rights to
+change the old person's files and entries. Migration `0138` adds the column and fills it for older
+files from the issue history (upload entries and comments written on behalf of a person); files the
+history does not cover count as nobody's own. Older time entries are not filled in.
+
+Time logged by a commit command (`ACME-12 @2h`) is now stored with the source `commit` instead of
+`manual`, and a person's entry shows a **Commit** badge (see
+[Log time from a commit](../projects/time-tracking.md#log-time-from-a-commit)). Entries logged
+before the upgrade stay `manual`. You don't need to run anything. Migration `0150` adds a small
+index for credential validation and needs nothing either.
+
+### Agents read only what their person may see
+
+An agent that [works for a person](../ai-agents/api-keys.md#what-the-agent-can-read) now reads only
+what both of them may see: issues, wiki pages, search hits, time and AI usage entries, excerpts and
+user names. An issue the person cannot see answers `404` to the agent, as if it did not exist,
+where it used to answer an audited `403`. An agent whose person is deactivated reads nothing. The
+statuses offered to such an agent are only those the person's workflow allows.
+
+After the upgrade, open each agent's account under **Administration → Users**. If it is assigned to
+issues its person cannot see, a warning lists them, with a button that unassigns the agent from
+them. An administrator agent can no longer approve, reject or mark paid the AI reimbursement claim
+of the person it works for.
+
+### Switching off issue tracking hides issues from everyone
+
+With the **Issue tracking** module off, a project's issues are hidden from everyone,
+administrators included, as the wiki and meetings already were (see
+[Modules](../projects/index.md#modules)). Its issue pages answer `404`, REST and MCP lists and
+search return nothing, and creating an issue is refused. The files of a wiki page also follow the
+wiki module and the page trash, for administrators too. Nothing is deleted: switching a module back
+on shows everything again.
+
+### MCP tool calls are limited
+
+An API key can run 16 MCP tool calls at once, a person 24 over all their keys, and each `api`
+process 64. A call past a limit fails at once with **The server is busy with too many tool calls;
+retry in a moment**. The audit rows of a tool call are written shortly after it answered (about a
+tenth of a second), not before. Under heavy load or while the database is down, some audit rows can
+be dropped; each drop is logged as a warning with the event types and their number. There is
+nothing to set.
+
+### The audit log is locked while migration `0139` runs
+
+Migration `0139` builds an index on the security audit log (for the audit throttle's background
+task) and fills in who rejected each rejected concept mention, from the audit log. The index is
+built with a plain `CREATE INDEX`, which blocks writes to the audit log until it finishes, and the
+fill reads the audit log once. On a large log this takes minutes; requests that write an audit row
+wait meanwhile. Plan the upgrade for a quiet time. You don't need to run anything: the migration
+runs when the `api` container starts.
+
+### Recurring patterns keep the person an agent saved them for
+
+Migration `0140` drops the foreign keys (and their indexes) from the two columns that record the
+person an agent worked for when it saved a recurring pattern, so deleting that person no longer
+restarts a stopped series. It also moves the skip reasons recorded for the agent that saved someone
+else's pattern last to the new `last_writer_*` codes where that can be told (patterns a person
+authored). You don't need to run anything. A series that already resumed because its person was
+deleted before the upgrade can't be found by the migration; if you deleted such a person, check the
+patterns their agents saved and take them over or disable them.
+
+Don't downgrade below `0140` once you have deleted a person whose agent saved recurring patterns:
+the downgrade clears the deleted person's id, and the series stopped for them resume as an
+autonomous agent's.
+
+### Search is locked while migrations `0141` and `0142` run
+
+Keyword search now uses its full-text indexes for every query. For that, two migrations rewrite
+search data once:
+
+- `0141` copies each search chunk's project and type onto the chunk (`search_chunks`). It drops
+  the chunk full-text index, updates every chunk in batches, and builds the index again.
+- `0142` marks the current version of each wiki page (`wiki_contents.is_current`) and replaces the
+  full-text index over all wiki versions with one over current versions only.
+
+Each takes an exclusive lock on its table. All pending migrations run in one transaction, so both
+locks are held until the whole upgrade commits, not only while `0141` and `0142` run: search,
+indexing of new content, and reading or saving wiki pages wait until then. Plan for about one to
+two minutes per million search chunks and about a minute per million wiki versions. You don't need
+to run anything: the migrations run when the `api` container starts. After the upgrade, vacuum the
+rewritten tables ([step 4](#upgrade-steps-0190)).
+
+After a large wiki import (thousands of pages with their history), run
+`docker compose exec db psql -U specivo specivo -c "VACUUM (ANALYZE) wiki_contents"` once it has
+finished: each imported version is written twice (inserted, then marked as the current one), and
+the vacuum gives the space back and refreshes the statistics wiki search is planned with.
+
+Keyword search counts now stop at 1,000 matches per kind and show **1000+** beyond that (see
+[Semantic search](semantic-search.md#keyword-semantic-and-hybrid)). REST clients read the new
+`total_is_lower_bound` field of `GET /api/v1/search/`.
+
+### The link graph is locked while migration `0143` runs
+
+Migration `0143` replaces two indexes of the stored text links (`entity_links`) with ones that
+also hold the link's id, so the link graph of an item with thousands of links reads only the
+links it shows. It builds the new indexes first, which blocks writes to the links, and then drops
+the old ones, which takes an exclusive lock that blocks reads too. All pending migrations run in
+one transaction, so the lock is held until the whole upgrade commits: link graphs, backlinks and
+the background task that updates the links of an edited issue, comment or wiki page wait until
+then. Plan for about a minute per ten million links. You don't need to run anything: the
+migration runs when the `api` container starts.
+
+### Maintenance jobs resume, and the link rebuild skips unchanged texts
+
+Migration `0144` adds two empty tables: `maintenance_jobs`, where the search index rebuild, the link
+graph rebuild and the embedding backfill record their progress, and `link_source_digests`, where the
+link graph rebuild remembers what each text looked like when its links were built (and whether it
+named a key or page that did not exist yet). The migration takes moments and needs nothing from
+you.
+
+These jobs now commit in small batches and resume where they stopped when started again; see
+[Long-running maintenance jobs](configuration.md#maintenance-jobs). The first full link graph
+rebuild after the upgrade still reads and rebuilds every text, because no digests exist yet; the
+ones after it skip the texts that did not change. Scripts that start a job through the REST API
+keep working; the new `restart` (and, for the link rebuild, `force`) parameters are optional. The
+embedding backfill endpoint now answers `409` while a backfill of the same model runs.
+
+### New indexes for the dashboard activity and issue autocomplete
+
+Migration `0145` indexes journals by time (`ix_journals_created_at_id`), so the dashboard activity
+reads the newest entries instead of every entry you can reach. Migration `0146` adds a trigram index
+on issue subjects (`ix_issues_subject_trgm`) for issue autocomplete, which now matches subjects from
+three characters on (see [Picking an issue by key or subject](../issues/finding.md#picking-an-issue-by-key-or-subject)).
+
+Each index blocks writes to its table (`journals`, `issues`) while it is built, and all pending
+migrations run in one transaction, so writes wait until the whole upgrade commits. On a test
+instance with 2 million journals and 200,000 issues each index took about a third of a second; plan
+for a few minutes per hundred million journals and up to a minute per million issues with long
+subjects (more on slow disks or with a small `maintenance_work_mem`). On a large instance you can
+build both indexes beforehand without blocking writes; the migrations then find them and skip them:
+
+```bash
+docker compose exec db psql -U specivo specivo \
+  -c "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_journals_created_at_id ON journals (created_at DESC, id DESC)" \
+  -c "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_issues_subject_trgm ON issues USING gin (subject gin_trgm_ops)"
+```
+
+If a concurrent build fails, it leaves an invalid index behind: drop it
+(`DROP INDEX CONCURRENTLY ix_issues_subject_trgm`) and run the command again. Otherwise you don't
+need to run anything: the migrations run when the `api` container starts.
+
+### Semantic search is locked while migration `0147` runs
+
+Semantic and hybrid search now read candidates only from the projects the reader can see (see
+[Vector index](semantic-search.md#vector-index)). For that, migration `0147` copies each chunk's
+project onto its embeddings (`chunk_embeddings.project_id`, kept up to date by triggers from then
+on) and indexes it. It rewrites every embedding row: per model it drops the HNSW vector index,
+copies the project in batches, and builds the index again, which is far quicker than updating the
+rows under the index.
+
+The migration takes an exclusive lock on the embeddings, and locks the search chunks against
+writes so no chunk changes project while its embeddings are copied. All pending migrations run in
+one transaction, so the locks are held until the whole upgrade commits: semantic and hybrid search,
+the indexing of new content and its embedding wait until then. The time is mostly the index build: on a test
+instance with 300,000 embeddings (384 numbers each) the copy took under 2 seconds and the
+index build about 4 minutes.
+Plan for about as long as the first backfill of your model took to build its index, plus well
+under a minute per million embeddings for the copy. Instances without an embedding model, or with
+few embeddings, finish in seconds. You don't need to run anything: the migration runs when the `api`
+container starts. After the upgrade, vacuum the rewritten tables ([step 4](#upgrade-steps-0190)).
+
+From then on, moving an issue or a wiki page to another project also updates the project on its
+embeddings, in one statement. Each updated embedding is inserted into the HNSW index again, so moving
+many items at once (a bulk move of thousands of issues) costs about as much index work as embedding
+them did.
+
+### Semantic totals, model deletion and vector index builds
+
+- **Totals.** A semantic or hybrid search no longer compares the query with every embedding to count
+  its matches. The total comes from the index reads that found the results, so on a large instance
+  it can be a lower bound, shown as `120+` (see
+  [The total of a semantic search](semantic-search.md#the-total-of-a-semantic-search)).
+- **Selective filters** (a status few issues have, a tag, comments only) are ranked exactly over the
+  chunks they leave, so they find their true nearest matches and an exact total on any instance size.
+- **Deleting a model** (`DELETE /api/v1/admin/embedding-models/{id}/`) now answers `202` and retires
+  the model in a worker task, without locking the embeddings table; follow it at
+  `.../embedding-models/{id}/retire/status/`. Scripts that expected `204` need the new status code.
+  Saving content can take up to 3 seconds longer while a detach finishes (see
+  [Changing the model](semantic-search.md#changing-the-model)).
+- **Audit log**: retire requests, their outcome and background backfill starts are recorded
+  (`embedding_model_retire_requested`, `embedding_model_retired`, `embedding_model_retire_failed`,
+  `embedding_backfill_started`, under Administration).
+- **New settings**: `VECTOR_INDEX_BUILD_MEMORY` (default `256MB`) and
+  `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` (default `0`) for a model's index build, the same values as
+  before. See [Building the index](semantic-search.md#building-the-index).
+- **Compose change**: the `db` service gets `shm_size: ${DB_SHM_SIZE:-1g}`, so parallel index builds
+  have shared memory. It takes effect when the `db` container is recreated, which the
+  `docker compose down` of [step 1](#upgrade-steps-0190) does.
+- A daily worker task (`analyze-vector-tables`, 04:00 UTC) keeps the planner statistics of the
+  embeddings tables; the first start analyzes them once if they have none.
+
+### The audit log gets three indexes in migration `0148`, and a 7-day default range
+
+Migration `0148` adds three indexes to the security audit log:
+
+- by time (`ix_security_audit_created_at_id`, newest first), so the audit log page and
+  `GET /api/v1/admin/audit-logs/` read one page instead of sorting every row of the range;
+- by the login an admin action names (`ix_security_audit_target_login`) and by the login a failed
+  sign-in named (`ix_security_audit_login_hint`), so filtering by a login no account has any more
+  no longer reads the whole log.
+
+Each index is built partition by partition with `CREATE INDEX CONCURRENTLY`, so audit writes, and
+the requests that make them, go on during the build. The build waits for transactions that are
+already running when it starts. On a test instance with 3 million audit rows the indexes took about
+2 seconds; plan for a few seconds per million rows on slow disks or with a small
+`maintenance_work_mem`. If the upgrade is interrupted, start it again: it drops a half-built index
+and builds the rest. You don't need to run anything: the migration runs when the `api` container
+starts.
+
+Also in this release:
+
+- The audit log page reads the **last 7 days** when no From date is given (it was 30 days); the page
+  fills in the From date.
+- The API (`GET /api/v1/admin/audit-logs/`) reads the last 7 days when no `after` is given; it read
+  everything before. Queries with `user_id`, `login` or `ip_address` still read the whole history,
+  and `all_time=true` does so for any query. The response returns the range it read in `after`
+  (`null` when unbounded) and `before`. Scripts that read the whole log must pass `all_time=true`
+  or an early `after`.
+- Counts stop at 1,000. Past that the page shows `1000+`, and the API returns
+  `total_is_lower_bound: true` with a `total_count` that is a lower bound (one row past what was
+  counted, so `offset < total_count` loops keep paging). Page with the new `has_more` field.
+- The daily retention job detaches old months on its own connection, each statement in its own
+  transaction, and waits at most one second for its lock (it waited up to five seconds and held the
+  lock until the whole job finished). It also drops months a stopped run left detached, and logs a
+  month it cannot drop as an error. See [Retention](audit-log.md#retention).
+
+### AI spend reads a daily summary (migration `0149`)
+
+The hourly budget check and the AI spend reports no longer add up every usage entry of the period.
+Migration `0149` adds `ai_usage_daily`, the counted (not excluded) usage summed per day and per
+person, project, tool, provider, model, cost type, plan, payer, billing account, route, run kind,
+profile and currency. Triggers on `ai_usage_entries` record every write as a change in a second
+table, `ai_usage_daily_delta`, in the same transaction: usage sent by the reporter, the REST API,
+MCP and imports, edits, excluding and including, moving to another person or project, deleting,
+cost recomputation, and the deletion of a project, plan or billing account. Writers only add rows
+there, so concurrent ingests and a running cost recomputation never wait for each other.
+
+A new Celery beat job, `compact-ai-usage-rollup`, folds those changes into `ai_usage_daily` every
+minute. Reports and the budget check read the summary and the changes not yet folded together, so
+they are exact as soon as a write commits; the job only keeps the change table short. If
+`celery-beat` is stopped for a long time, reports stay correct but slow down as the change table
+grows; `make ai-usage-rollup ARGS='--compact'` folds it by hand. Reports grouped or filtered by
+issue, branch, release or sprint, the agent hours and wall clock, and reports of people who see
+only part of the usage still read the entries (see
+[Large instances](../projects/ai-spend-reports.md#large-instances)).
+
+The migration also adds a check that each usage entry's `long_context` holds whole token counts,
+which is all Specivo has ever written there. Before adding it, the migration looks for entries
+that would fail it; if there are any (an entry changed by hand), it stops with their ids and an
+`UPDATE ... SET long_context = NULL WHERE id IN (...)` you can run, and changes nothing. Fix or
+clear those entries and start the upgrade again.
+
+The migration locks the AI usage entries for its whole run: **reads and writes of AI usage**
+(reports, the budget check, the usage lists, ingest) wait until the upgrade commits. Before it
+starts, it waits for open transactions that use the entries, so a long one (a cost recomputation
+of a large range, a long import) delays the upgrade until it ends. All pending migrations run in
+one transaction, so the wait lasts until the whole upgrade commits. It takes seconds per million
+entries: on a test instance with 3 million entries the whole migration (the check and the fill)
+took about 20 seconds; plan for about a minute per 10 million entries, more on slow disks. You
+don't need to run anything: the migration runs when the `api` container starts, and the beat job
+starts with `celery-beat`.
+
+The admin dashboard shows an **AI usage summary** card with the changes waiting to be folded in,
+and warns when the oldest has waited more than 15 minutes (`celery-beat` or the worker is not
+running, or the compaction fails; its errors are in the worker log). The hourly budget check also
+folds them before it reads.
+
+To check the summary against the entries at any time, and to rebuild it if they differ (always
+after restoring a **data-only** dump; see
+[Backup & restore](backup-restore.md#ai-usage-summary-after-restore)):
+
+```bash
+make ai-usage-rollup                    # check; lists a few keys that differ
+make ai-usage-rollup ARGS='--compact'   # fold the pending changes now (what the beat job does)
+make ai-usage-rollup ARGS='--rebuild'   # rebuild from the entries (blocks usage writes meanwhile)
+```
+
+While a rebuild runs, usage writes and the reports that read the summary wait for it. The rebuild waits up to 30 seconds for transactions that are writing usage to finish; if they are
+still open it stops without changing anything and says so (exit status 2). Run it again later.
+
+### System sharing for versions
+
+Only instance administrators can start sharing a version at **System** scope. Existing versions
+keep their sharing scope. Project version managers can still edit them or narrow their scope.
+
+### Issue lists at scale (migration `0151`, API changes)
+
+Migration `0151` adds three small partial indexes on `issues` for the timeline and the calendar
+(`ix_issues_project_start_date`, `ix_issues_project_due_date`, `ix_issues_project_dated_status`).
+They are built with `CREATE INDEX CONCURRENTLY`, so issues can be created and edited during the
+build; with 600,000 issues the three take about a second. If the upgrade is interrupted during a
+build, run `docker compose restart api`: an invalid index left behind is dropped and built again.
+
+Breaking changes in `GET /api/v1/projects/{key}/issues/`:
+
+- Counting stops one issue past 1,000 matches, or one past the end of the requested page when
+  that lies further (`offset` + `limit`). A new field `total_is_lower_bound` is `true` when it
+  stopped: more issues match than `total_count` says.
+- `offset` above 1,000 is refused (`422`, field `offset`). Page with the new `cursor` parameter:
+  pass the `next_cursor` of the previous answer, with the same filters and `sort`. The last page
+  has `"next_cursor": null`. See [Paging through the REST API](../issues/finding.md#paging-through-the-rest-api).
+- A script that pages with `offset` until it reaches `total_count` must switch to `next_cursor`.
+
+The MCP tool `specivo_list_issues` changes the same way: the header's total reads `1000+` past
+1,000, `offset` stops at 1,000, and the last line `Next page: cursor=...` gives the cursor for the
+next call. Hour totals are added up only for listings of up to 5,000 issues; a larger listing
+says it was not summed.
+
+Metadata filters (`key=value`) now use the metadata index; what they match is unchanged.
+
+### Sub-task trees are repaired (migration `0152`)
+
+Moving a sub-task to the top level could take sub-tasks after it, under the same parent, into the
+moved issue's new tree. They kept their parent, but lists of sub-tasks and parents no longer showed
+them in the right place. Migration `0152` checks every tree and rebuilds the ones that are wrong
+from the parent links. The order of sub-tasks is kept where it can be recovered; a sub-task that was
+taken along can end up elsewhere among its siblings when the old order is lost. The repair does not
+change when an issue was last updated. The check takes about a quarter of a second for 200,000
+issues; you don't need to run anything.
+
+To check the trees later, for example after restoring a backup, run `make issue-trees`; add
+`ARGS='--fix'` to repair what it reports. Issue edits wait while the repair runs. Issues whose
+parent links form a loop are listed and left alone: give one of them another parent and run it
+again.
+
+Adding or moving a sub-task also no longer marks the other issues of its tree as updated: the
+issues renumbered around it, parents included, keep their `updated_at` (a parent still gets a new
+one when its dates or progress change with the sub-task). A client that syncs `lft`, `rgt` or
+`root_id` by `updated_after` misses those changes from now on; resync those fields once in full.
+Two sub-tasks created at the same moment in one tree no longer end up in each other's place.
+
+### Edits re-embed only changed chunks (migration `0153`, API change)
+
+An edit of an issue, comment, wiki page or attachment now rewrites only the search chunks whose
+text changed, instead of all of them. Unchanged chunks keep their embeddings, so a wiki edit no
+longer embeds the whole page again or leaves dead rows in the vector index.
+
+Migration `0153` adds a `content_hash` column to `search_chunks` (no table rewrite, no backfill:
+existing chunks get their hash when their source is next edited) and makes the unique index on
+`(source_id, chunk_index)` deferrable. The new index is built with `CREATE INDEX CONCURRENTLY`
+(a few seconds per million chunks), so search and saving go on during the build; only the short
+swap at the end waits for running searches. If the upgrade is interrupted during the build, run
+`docker compose restart api`: an invalid index left behind is dropped and built again. You don't
+need to run anything.
+
+Earlier wiki edits left dead rows in the vector index. The vacuum of [step 4](#upgrade-steps-0190)
+marks their space reusable for new rows (it does not shrink the files).
+
+Breaking change in `GET /api/v1/projects/{key}/wiki/{slug}/versions/`: the history list no longer
+includes each version's `text` (it is `null`). Pass `include_text=true` to get it, or read one
+version from `.../versions/{version}/`, which still returns its text.
+
+### Fewer indexes on the busiest tables (migration `0154`)
+
+Migration `0154` drops indexes that writes paid for and no read needed, on the tables written most:
+AI usage entries, links, agent work activity, comments and history (`journals`) and issues. Each
+one indexed a column whose parent row is never deleted (a user, a currency, an AI tool, a billing
+account) and that no page or report needs an index for. Users are deactivated, never deleted, so
+their columns need no index for that. Indexes that deleting an API key, a subscription, a price, an
+attachment, a version or a project needs are kept, and so are the issue indexes lists read by
+(tracker, priority, author, and the person an agent created the issue for). Four indexes become partial (only the
+rows that have a value) and five are added: AI usage entries by subscription and day (replacing the
+subscription index), three on `recurring_patterns` for deleted versions, sprints and categories, and
+the work activity's day for the purge below. `ix_tags_project_id` goes (the unique tag name index
+covers it). The migration's docstring lists every index with its reason.
+
+Everything is built and dropped with `CONCURRENTLY`, so Specivo keeps working during the upgrade.
+Each drop waits for the transactions running on its table; each build reads its table twice. If the
+upgrade is interrupted, run `docker compose restart api`. Its downgrade builds the dropped indexes
+again. The old and new versions lock comments and agent sessions under different keys, which is why
+[step 1](#upgrade-steps-0190) stops the whole stack first.
+
+### Work activity is kept for 400 days
+
+The [work activity](../ai-agents/reporting-ai-usage.md#work-activity) the ai-usage reporter sends
+(files, lines, tests and the timeline of each agent thread) is now deleted once it is 400 days old,
+by its UTC day, once a day. The first run after the upgrade deletes everything older, in batches,
+over as many nights as it takes. Usage entries, costs and measured time are kept, and so are agent
+sessions. When an older session is next rebuilt (for example because one of its usage entries is
+moved), it is built from its usage entries alone: its subagent rows go, and its page no longer shows
+that work. Each purge that deletes rows writes an `agent_activity_purged` row to the
+[security audit log](audit-log.md#ai-usage).
+The ingest already refused activity older than 400 days, so a reporter that sends old records again
+cannot bring them back.
+
+To keep everything, set `AGENT_ACTIVITY_RETENTION_DAYS=0` before the upgrade's first night
+([step 5](#upgrade-steps-0190)). A shorter period also works (30 days at least; Specivo refuses to
+start with 1 to 29); the ingest then answers records older than it with `expired`. See [Configuration](configuration.md).
+
+The outgoing webhook delivery log also keeps up now at any volume: the hourly clean-up deletes old
+deliveries until none is left or a minute has passed, instead of at most 50,000 per run.
+
+### Requests and background tasks have time limits; the bundled PostgreSQL gets a settings profile
+
+Three new defaults can change how an install behaves:
+
+- **Every database statement of a request has a time limit.** Reads (pages, `GET` API calls,
+  read-only MCP tools, live updates) stop after **10 seconds**, writes after **30 seconds**,
+  reports, admin exports, project deletes and bulk issue deletes after **120 seconds**, the health
+  check after 3 seconds. Until now only visitors without
+  an account had one (2 seconds, unchanged). A request past its limit answers `503` with the code
+  `statement_timeout` (a page in the browser, a tool error over MCP) and is logged as a warning
+  with its route; a write that is cut off is rolled back whole. If a page that used to load
+  slowly now stops with this error, raise the limit in `.env` (for example
+  `DB_STATEMENT_TIMEOUT_READ_SECONDS=30`, or `0` to leave it to the database's own setting) and
+  run `docker compose up -d`, and look
+  at the database's memory settings below. See
+  [Request time limits](configuration.md#statement-timeouts).
+- **Every background task has a time limit**: 30 minutes for indexing, 6 hours for backfills and
+  rebuilds, less for mail, reports and clean-ups. A maintenance job that reaches it stops after
+  its current batch, is recorded as failed where it stopped, and resumes on its retry or next run. See
+  [Background task time limits](configuration.md#task-time-limits).
+- **The bundled PostgreSQL starts with the `small` settings profile** instead of the image's
+  defaults: `shared_buffers` 256MB (was 128MB), `work_mem` 8MB (was 4MB),
+  `maintenance_work_mem` 128MB (was 64MB), `max_connections` 100 (unchanged), SSD cost settings
+  and earlier autovacuum. It is safe on a 2 GB host. On a larger host choose `DB_PROFILE=medium`
+  or `large` in `.env`; `DB_PROFILE=none` keeps the image's own settings as before. See
+  [PostgreSQL settings profiles](configuration.md#postgresql-profiles).
+
+  **If you tuned the bundled database with `ALTER SYSTEM` or a mounted `postgresql.conf`,** the
+  profile now overrides every setting it names, because it passes them on the command line. Set
+  `DB_PROFILE=none` in `.env` to keep your own settings, or move them to `command:` in
+  `docker-compose.override.yml`. The database logs a warning at start when `postgresql.auto.conf`
+  holds settings and a profile is on: `docker compose logs db | grep auto.conf`.
+
+With your own database, nothing changes on the server: apply the profile's `postgresql.conf` lines
+yourself if they suit it ([With your own database](configuration.md#postgresql-profiles-external)).
+The pool of the `api` is now set with `DB_POOL_SIZE` and `DB_MAX_OVERFLOW` (the defaults, 10 and
+20, are the old fixed values); see [Connection pool](configuration.md#connection-pool).
+
+### Agent session pages read the issues of each step from a column (migration `0155`)
+
+Migration `0155` adds `issue_ids` to the security audit log: the issues each row names (issue keys
+in its details, old keys of moved issues, issue ids, and the issue the row is about). A trigger
+fills it on every new row. A small index of the rows still without it is built `CONCURRENTLY` on
+each monthly partition, so Specivo keeps working during the upgrade. Adding the column waits at most
+10 seconds for the audit table's lock; if a long transaction holds it, the migration stops with a
+message saying so: run `docker compose restart api` once it has ended. The agent session pages, their REST events and an
+issue's **Agents** tab now read it, instead of searching every row's details on each request.
+
+Rows written before the upgrade are filled by a background job, `audit_issue_ids`. Nobody starts
+it: the workers start it themselves, newest month first, in short slices, and it resumes where it
+stopped after a restart. It finishes only after a whole pass over the log finds no row left to
+fill. Any row without the column, before or after the job finishes, is read the old way, so no page
+changes while it runs. See its progress under `GET /api/v1/admin/maintenance-jobs/?job=audit_issue_ids`.
+On a new install there is nothing to fill and the job is marked done by the migration.
+
+One difference from the old way: a row is matched by the issue keys that existed when it was
+written. A key that named no issue then (a typo, or an issue created later with that key) is not
+matched afterwards.
+
+### The credential audit trail is kept for 24 months (migration `0155`)
+
+The credential broker's trail (`credential_audit_logs`: each short-lived credential issued to an
+agent for an external system, and each revocation) used to grow without end. Migration `0155`
+indexes it by time (built `CONCURRENTLY`), and a daily job now deletes rows older than
+`CREDENTIAL_AUDIT_RETENTION_MONTHS`, **24 months** by default, counted in whole UTC months like the
+audit log. The first run after the upgrade deletes everything older, in batches. Each run that
+deletes rows writes a `credential_audit_purged` row to the [security audit log](audit-log.md#credential-audit-trail).
+
+To keep everything, set `CREDENTIAL_AUDIT_RETENTION_MONTHS=0` before the upgrade's first night
+([step 5](#upgrade-steps-0190)). See [Configuration](configuration.md).
+
+### Suggested links stay fast in large projects
+
+Suggested links compare each item with the others of its kind in its project. Above 20,000 issues
+(or wiki pages) in a project, they now search the semantic index (HNSW) instead of comparing every
+pair, so a full rebuild of a large project takes a fraction of the time. Such a project is
+ranked 2,000 items at a time, each batch committed and limited to 10 minutes, and a rebuild
+that reaches the background task's time limit goes on in a new task where it stopped. The
+results are the same apart from ties. Smaller projects keep the exact comparison. Nothing to do.
+
+### PostgreSQL 18 is the minimum (migration `0156`)
+
+Specivo 0.19.0 needs PostgreSQL 18 or newer and refuses to start on an older server. Reads of a
+stretch of the audit log use skip scans of its B-tree indexes, which PostgreSQL 18 added, so
+migration `0156` drops the audit log's BRIN index on `created_at`. The drop takes a short exclusive
+lock on the audit log and waits at most 10 seconds for it; if it gives up, run the upgrade again.
+The bundled `db` service already runs PostgreSQL 19. With an external database below 18,
+[upgrade the server](configuration.md#upgrading-an-external-database) before you upgrade Specivo.
+
+### Transcript history stays in one month (migrations `0157` to `0159`)
+
+Transcripts are stored in month partitions. A redaction now keeps its own rows and the history rows
+it hides in the month of its passage (for a passage that is gone, the newest month among the rows
+it hides), so a month can always be split out of the default partition and dropped whole, and
+dropping an older month never takes the redaction of a passage that stays. Migration `0157` moves
+the rows an older version stored in another month (a meeting that ran over the end of a month,
+split, then redacted). A moved history row gets a new id: the `id` of a revision in the API can
+change when a redaction hides it. Audit events written before keep the old ids. If a month still
+points into another, `/health/` reports `"partitions": "blocked"` and the dashboard's Conversation
+storage section names the month. Such a month stays in the default partition and is never dropped.
+The health status reads what the daily partition task found (it shows `unknown` until the worker
+has run once after the upgrade).
+
+Rescheduling a meeting now moves the times of its transcript's passages too. Migration `0159` sets
+the times of meetings rescheduled before the upgrade (passages with a time offset; others keep theirs). Each passage stays in the partition of the
+month it was stored in: when a month is dropped, a rescheduled meeting's rows go with the month
+they were stored in, not with the meeting's new date.
+
+Migration `0158` adds indexes on the columns that name users, API keys, agent sessions and
+external participants in transcripts, so deleting one of them no longer scans the transcript
+history. It builds them while Specivo keeps writing (`CREATE INDEX CONCURRENTLY`, one partition at a
+time); on a large instance it takes a few minutes. The upgrade needs nothing from you.
+
+### Search queries are embedded by `celery-embeddings`; the `api` stays small
+
+The `api` no longer loads the embedding model. Until now each `api` process loaded it on its first
+hybrid or semantic search after a start, which took the container from about 300 MB to about
+1 GB, and a container with a 1 GB memory limit was stopped by the kernel on that search. Now the
+`celery-embeddings` worker, which holds the model for indexing anyway, also embeds search queries
+and sends the vectors back through Valkey. Results are the same: the same model and the same
+`query: ` prefix as before, and the query cache still answers repeated queries.
+
+**The bundled compose file needs no change**, and no `.env` change: `celery-embeddings` already
+runs, and `SEARCH_QUERY_EMBEDDER=worker` is the default. After the upgrade:
+
+- The `api` container needs about 300 MB. If you raised its memory limit for the model, you can
+  lower it again (1 GB leaves plenty of room). `celery-embeddings` keeps needing about 1 GB.
+- While `celery-embeddings` is stopped, or for the few seconds it loads the model after a start,
+  hybrid search returns keyword matches, and the `api` log says that the embeddings worker did not
+  answer. Searches wait at most `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` (default 3) for it.
+- **A compose file of your own without `celery-embeddings`:** with `EMBEDDING_QUEUE=celery`, the
+  general `celery-worker` answers the queries, and each of its processes loads the model on its
+  first query (budget a copy of the model per process). With no Celery worker at all, set
+  `SEARCH_QUERY_EMBEDDER=local` in `.env` to embed in the `api` as before.
+- Requests and replies are encrypted with a key derived from `SECRET_KEY`, so the `api` and
+  `celery-embeddings` need the same `SECRET_KEY`; the bundled compose file already gives both the
+  one in `.env`. With your own Valkey, see [Where search queries are embedded](configuration.md#query-embedding).
+- `make backfill-embeddings` now runs in `celery-embeddings`, where the model is, not in `api`
+  (with `EMBEDDING_QUEUE=celery`: `make backfill-embeddings EMBED_SERVICE=celery-worker`). The
+  command for it is `docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings`.
+- The MCP search tools now have a budget per user: `SEARCH_RATE_LIMIT_PER_MINUTE` searches a minute
+  (default 60), like signed-in searches on the page and the REST API. `specivo_search` and
+  `specivo_who_knows` with a `query` share it. Past it the tool answers `rate_limit_exceeded` with
+  the seconds to wait.
+
+See [Where search queries are embedded](configuration.md#query-embedding).
+
+### Attachment clean-up
+
+A new nightly job (02:40 UTC) removes attachment rows whose issue, page, comment or meeting is gone,
+then sweeps files in the attachments directory, over a day old, that no row points at. Its first run
+after the upgrade also takes what earlier versions left behind, such as the files of deleted
+projects. Back up the attachments directory before then.
+
+The sweep does not delete files at once: it moves them to `.sweep-trash/<YYYY-MM-DD>/` inside the
+attachments directory and deletes a day folder after 14 days (`ATTACHMENT_SWEEP_TRASH_DAYS`); in
+`dry_run` or `off` the trash is never purged. To undo a night, fix the database first (or set
+`ATTACHMENT_FILE_SWEEP=off`), then link the files back, for example
+`docker compose exec celery-worker sh -c 'cd data/attachments && cp -al -n .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'`
+(if you changed `ATTACHMENT_UPLOAD_DIR`, `cd` there instead). See
+[Attachment sweep trash](configuration.md#attachment-sweep-trash).
+
+To see first what it would take, set `ATTACHMENT_FILE_SWEEP=dry_run` in `.env` and restart
+`celery-worker`. The worker log then lists each file with its size and modification time, and no file
+is moved; orphan rows are still removed, but their files stay. Set it back to `delete` (the default)
+when the list looks right, or to `off` to keep every file.
+
+The sweep stops on its own, moving nothing and logging an `ERROR`, when more than 1000 files would go
+or when more than 25 would go and they are over 10% of the files. If the first clean-up after the
+upgrade is that large and the list is right, set `ATTACHMENT_FILE_SWEEP_MAX_FILES` (and if needed
+`ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT`) high enough in `.env` for one night, restart
+`celery-worker`, and remove the line again the next day. The attachments directory must belong to
+one instance only. See [Configuration](configuration.md#key-variables) for these settings.
+
+### Credential broker history (migration `0160`)
+
+Migration `0160` rewrites every row of the credential audit log once (`credential_audit_logs`, to keep each
+row's system name and agent login), so its time grows with that table. Its downgrade deletes the audit rows of
+external systems and agents deleted after the upgrade.
 
 ## Upgrading to 0.18.0
 

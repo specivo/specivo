@@ -29,6 +29,7 @@ from specivo.services import audit_throttle_lua as lua
 if TYPE_CHECKING:
     from collections.abc import Awaitable
 
+    from sqlalchemy import Select
     from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,8 @@ CLAIMS_LIMIT = 500
 #: The sweep starts no new batch or row after this many seconds (under the task's soft time limit of 90 s);
 #: what is left waits for the next run.
 SWEEP_BUDGET_SECONDS = 60
+#: The ``details`` key a row names its claim under (indexed by ``ix_security_audit_throttle_claim``).
+CLAIM_DETAIL = "throttle_claim"
 
 
 #: The clock the budget is kept on (a test can patch it here without touching the event loop's).
@@ -80,7 +83,7 @@ async def _claim_tail(redis: Any, key: str, due_key: str = throttle.DUE_KEY) -> 
             throttle.claim_key(mark),
             throttle.CLAIMS_KEY,
             key,
-            *throttle.claim_args(),
+            *throttle.claim_args(throttle.DUE_INDEXES[due_key]),
         )
     )
     if result is None:
@@ -229,23 +232,36 @@ async def _due_claims(redis: Any) -> tuple[list[str], list[_Claim]]:
 
 
 async def _stored_claims(session: AsyncSession, claims: list[_Claim]) -> set[str]:
-    """The marks among *claims* that a committed audit row names."""
-    from sqlalchemy import select
+    """The marks among *claims* that a committed audit row names (:func:`claims_lookup`)."""
+    found = set((await session.execute(claims_lookup(claims))).scalars())
+    await session.commit()
+    return found
+
+
+def claims_lookup(claims: list[_Claim]) -> Select[str]:
+    """The statement finding the committed rows that name one of *claims*.
+
+    Read through the partial expression index ``ix_security_audit_throttle_claim``
+    (``(details->>'throttle_claim') WHERE details ? 'throttle_claim'``): the
+    key is written as a literal, not a parameter, so the planner matches the
+    index expression and its predicate in a generic plan too.
+    """
+    from sqlalchemy import Text, literal_column, select
 
     from specivo.models.security_audit import SecurityAuditLog
 
-    mark = SecurityAuditLog.details["throttle_claim"].astext
+    name = literal_column(f"'{CLAIM_DETAIL}'", Text)
+    mark = SecurityAuditLog.details.op("->>", return_type=Text)(name)
     # A row is committed after its claim and, short of the late commit counted twice by design, within
     # the claim's TTL: the lookup reads only that stretch of the log (with a margin for the clocks).
     margin = throttle.CLAIM_LOOKBACK_SECONDS
     since = datetime.fromtimestamp(min(claim.at for claim in claims) - margin, UTC)
     until = datetime.fromtimestamp(max(claim.at for claim in claims) + throttle.CLAIM_TTL_SECONDS + margin, UTC)
-    stmt = select(mark).where(
-        SecurityAuditLog.created_at.between(since, until), mark.in_([claim.mark for claim in claims])
+    return select(mark).where(
+        SecurityAuditLog.details.op("?", is_comparison=True)(name),
+        mark.in_([claim.mark for claim in claims]),
+        SecurityAuditLog.created_at.between(since, until),
     )
-    found = set((await session.execute(stmt)).scalars())
-    await session.commit()
-    return found
 
 
 async def _reclaim(session: AsyncSession, redis: Any, deadline: float) -> None:
@@ -324,7 +340,7 @@ async def _sweep_overflow(session: AsyncSession, redis: Any, deadline: float) ->
                     6,
                     *keys,
                     event_type,
-                    *throttle.claim_args(),
+                    *throttle.claim_args(throttle.PER_ADDRESS_COUNT_TTL_SECONDS),
                     throttle.PER_ADDRESS_COUNT_TTL_SECONDS,
                 )
             )

@@ -277,13 +277,21 @@ async def _streamable_open(http: AsyncClient, raw: str) -> dict[str, str]:
     return headers
 
 
-async def _streamable_call(http: AsyncClient, headers: dict[str, str], request_id: str) -> dict[str, Any]:
-    called = await http.post(
+async def _streamable_post(http: AsyncClient, headers: dict[str, str], request_id: str) -> Any:
+    return await http.post(
         "/mcp/",
         headers={**headers, "User-Agent": "calling-agent/2", "X-Request-ID": request_id},
         json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": _WHOAMI},
     )
-    return _sse_json(called.text)["result"]
+
+
+async def _streamable_call(http: AsyncClient, headers: dict[str, str], request_id: str) -> dict[str, Any]:
+    return _sse_json((await _streamable_post(http, headers, request_id)).text)["result"]
+
+
+async def _streamable_refused(http: AsyncClient, headers: dict[str, str], request_id: str) -> bool:
+    """The transport looks the key up from the call's own address first: refused there with 401."""
+    return (await _streamable_post(http, headers, request_id)).status_code == 401
 
 
 @pytest.mark.serial
@@ -299,7 +307,7 @@ async def test_streamable_http_a_key_deactivated_mid_session_is_refused_with_the
                 await conn.execute(update(ApiKey).where(ApiKey.id == key_id).values(is_active=False))
 
             # The same session, from another address.
-            assert (await _streamable_call(second, headers, "refkey-refused-call"))["isError"] is True
+            assert await _streamable_refused(second, headers, "refkey-refused-call")
 
     [row] = await _rows(db_engine, "198.51.100.17")
     assert row.details == {"reason": "api_key_inactive", "source": "mcp", "api_key_id": key_id}
@@ -314,7 +322,7 @@ async def test_streamable_http_checks_a_keys_allowlist_against_the_calls_address
         async with _from(app, allowed) as inside, _from(app, forbidden) as outside:
             headers = await _streamable_open(inside, raw)
             assert (await _streamable_call(inside, headers, "refkey-inside"))["isError"] is False
-            assert (await _streamable_call(outside, headers, "refkey-outside"))["isError"] is True
+            assert await _streamable_refused(outside, headers, "refkey-outside")
 
     [row] = await _rows(db_engine, forbidden)
     assert row.details == {"reason": "api_key_ip_forbidden", "source": "mcp", "api_key_id": key_id}
@@ -426,7 +434,9 @@ async def test_sse_a_key_deactivated_mid_session_is_refused_with_the_calls_reque
             async with db_engine.begin() as conn:
                 await conn.execute(update(ApiKey).where(ApiKey.id == key_id).values(is_active=False))
             refused = {**call, "id": 3}
-            assert (await sse.call(refused, ip=calling, request_id="refkey-sse-refused"))["result"]["isError"] is True
+            # The transport looks the key up from the call's own address first: refused there with 401.
+            rejected = await sse.post(refused, ip=calling, request_id="refkey-sse-refused")
+            assert rejected.status == 401, (rejected.status, rejected.raw_body)
             tg.cancel_scope.cancel()
 
     [row] = await _rows(db_engine, "198.51.100.19")

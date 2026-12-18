@@ -15,7 +15,9 @@ where it landed.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
+import time
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
@@ -30,6 +32,7 @@ from specivo.conversations.ids import uuid7_at
 from specivo.conversations.services import partitions as partitions_module
 from specivo.core import partitioning
 from specivo.core.partitioning import PartitionBlockedError, PartitionsBusyError
+from specivo.core.redis import get_redis
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import conversation_partitions
 from specivo.tasks.partition_management import ensure_partitions, known_partitioned_tables
@@ -427,6 +430,7 @@ async def test_status_is_missing_until_the_task_creates_next_month(session: Asyn
     assert await conversation_partitions.status(session, today=TODAY) == "missing"
 
     await ensure_conversation_partitions(session, today=TODAY)
+    await conversation_partitions.record_blocked(session)
     assert await conversation_partitions.status(session, today=TODAY) == "ok"
 
     await session.execute(
@@ -571,6 +575,50 @@ async def test_drop_month_refuses_rows_in_the_default_that_another_month_points_
 
     assert await _home(session, "passage_revisions", "id", revision) == "conv.passage_revisions_chat_default"
     assert await _home(session, "passage_redactions", "id", redaction) == "conv.passage_redactions_chat_default"
+
+
+async def test_a_month_pointed_into_from_another_is_reported_blocked(session: AsyncSession) -> None:
+    redis = await get_redis()
+    chat = await _conversation(session)
+    await conversations.ensure_partitions(session, today=TODAY)  # next month there: not "missing"
+    await redis.delete(conversation_partitions.BLOCKED_CACHE_KEY)
+    assert await conversation_partitions.status(session, today=TODAY) == "unknown"  # no reading yet
+    assert await conversation_partitions.record_blocked(session) == {}
+    assert await conversation_partitions.status(session, today=TODAY) == "ok"
+
+    await _cross_month_redaction(session, chat)
+
+    # June's redaction points at May's revision: May is the month that cannot leave the default nor be dropped.
+    assert await conversation_partitions.status(session, today=TODAY) == "ok"  # health reads the last reading
+    blocked = await conversation_partitions.record_blocked(session)
+    assert blocked == {"chat": [date(2026, 5, 1)]}
+    assert await conversation_partitions.status(session, today=TODAY) == "blocked"
+    # A reading older than two days is not trusted; one that cannot be read is unknown too.
+    stale = {"at": time.time() - conversation_partitions.BLOCKED_STALE_SECONDS - 60, "months": {}}
+    await redis.set(conversation_partitions.BLOCKED_CACHE_KEY, json.dumps(stale))
+    assert await conversation_partitions.status(session, today=TODAY) == "unknown"
+    await redis.set(conversation_partitions.BLOCKED_CACHE_KEY, "not json")
+    assert await conversation_partitions.status(session, today=TODAY) == "unknown"
+    await redis.delete(conversation_partitions.BLOCKED_CACHE_KEY)
+    chat_entry = next(k for k in await conversations.partition_overview(session, today=TODAY) if k.kind == "chat")
+    assert chat_entry.blocked_months == blocked["chat"]
+
+
+async def test_a_month_whose_history_stays_inside_it_drops_whole(session: AsyncSession) -> None:
+    """What a redaction writes now: its rows and the rows it hid in one month; the drop takes them all."""
+    chat = await _conversation(session)
+    await conversations.ensure_partitions(session, months_ahead=0, today=date(2026, 5, 3))  # May 2026 created
+    passage = await _passage(session, chat, OLD)
+    history = await _history(session, chat, OLD)
+    june = await _passage(session, chat, datetime(2026, 6, 2, tzinfo=UTC))
+    assert await conversations.blocked_partition_months(session) == {}
+
+    dropped = await conversations.drop_partition_month(session, "chat", date(2026, 5, 1), today=TODAY)
+
+    assert sorted(dropped) == sorted(f"conv.{table}_chat_2026_05" for table in TABLES)
+    assert await _home(session, "passages", "id", passage) is None
+    assert set((await _homes(session, history)).values()) == {None}
+    assert await _home(session, "passages", "id", june) == "conv.passages_chat_default"
 
 
 async def test_drop_month_leaves_the_callers_lock_timeout_as_it_was(session: AsyncSession) -> None:

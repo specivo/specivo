@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.mcp.audit_hold import drain
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
@@ -220,6 +221,7 @@ async def comment_count(db: AsyncSession, issue_id: int) -> int:
 
 async def refusals(db: AsyncSession, actor: User) -> list[SecurityAuditLog]:
     """The ``on_behalf_of_refused`` audit rows of *actor* (a user the test made, so pinned to the test)."""
+    await drain()  # rows an MCP tool call held back are written after it answered
     stmt = select(SecurityAuditLog).where(
         SecurityAuditLog.user_id == actor.id, SecurityAuditLog.event_type == "on_behalf_of_refused"
     )

@@ -16,6 +16,7 @@ from sqlalchemy import func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from specivo.core.sql_ids import id_in
 from specivo.core.time_window import TimeWindow
 from specivo.models.entity_link import TARGET_ISSUE, TARGET_WIKI_PAGE, EntityLink
 from specivo.models.issue import Issue
@@ -23,15 +24,14 @@ from specivo.models.journal import Journal
 from specivo.models.relation import IssueRelation
 from specivo.models.wiki import WikiPage
 from specivo.services.entity_link_decisions import DecisionEdges
-from specivo.services.entity_link_model import NodeKey, _RawEdge
-from specivo.services.entity_link_service import (
-    KIND_CHILD,
-    KIND_PARENT,
-    KIND_RELATION,
-    STORED_LINK_KINDS,
-    _hierarchy_edge,
-    _target_node,
+from specivo.services.entity_link_kinds import KIND_CHILD, KIND_PARENT, KIND_RELATION, STORED_LINK_KINDS
+from specivo.services.entity_link_model import _RawEdge
+from specivo.services.entity_link_neighbours import (
+    hierarchy_edge,
     link_label,
+    link_source,
+    links_touching,
+    target_node,
 )
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 
@@ -92,7 +92,7 @@ async def _relations_of(session: AsyncSession, issues: set[int], cap: RowCap) ->
     stmt = (
         select(IssueRelation)
         .where(
-            or_(IssueRelation.issue_from_id.in_(issues), IssueRelation.issue_to_id.in_(issues)),
+            or_(id_in(IssueRelation.issue_from_id, issues), id_in(IssueRelation.issue_to_id, issues)),
             await cap.items.issue_clause(IssueRelation.issue_from_id),
             await cap.items.issue_clause(IssueRelation.issue_to_id),
             cap.window.clause(IssueRelation.created_at),
@@ -125,7 +125,7 @@ async def _hierarchy_of(
     stmt = (
         select(child.id, child.parent_id)
         .where(
-            or_(child.id.in_(ids) & child.parent_id.is_not(None), child.parent_id.in_(ids)),
+            or_(id_in(child.id, ids) & child.parent_id.is_not(None), id_in(child.parent_id, ids)),
             await visible(child.id),
             await visible(child.parent_id),
             cap.window.created_clause(child.created_at),
@@ -135,7 +135,7 @@ async def _hierarchy_of(
     )
     rows = cap.check((await session.execute(stmt)).all())
     return [
-        _hierarchy_edge(node_type, child_id, parent_id, from_child=from_child)
+        hierarchy_edge(node_type, child_id, parent_id, from_child=from_child)
         for child_id, parent_id in rows
         if parent_id is not None
     ]
@@ -144,19 +144,6 @@ async def _hierarchy_of(
 async def _text_edges(
     session: AsyncSession, issues: set[int], pages: set[int], kinds: frozenset[str], cap: RowCap
 ) -> list[_RawEdge]:
-    conditions = []
-    if issues:
-        conditions += [
-            EntityLink.source_issue_id.in_(issues),
-            Journal.issue_id.in_(issues),
-            EntityLink.target_issue_id.in_(issues),
-        ]
-    if pages:
-        conditions += [
-            EntityLink.source_wiki_page_id.in_(pages),
-            Journal.wiki_page_id.in_(pages),
-            EntityLink.target_wiki_page_id.in_(pages),
-        ]
     # The source: the issue or page whose text, or whose comment, holds the link.
     source_issue = func.coalesce(EntityLink.source_issue_id, Journal.issue_id)
     source_page = func.coalesce(EntityLink.source_wiki_page_id, Journal.wiki_page_id)
@@ -165,7 +152,7 @@ async def _text_edges(
         .outerjoin(Journal, Journal.id == EntityLink.source_journal_id)
         .where(
             EntityLink.kind.in_(kinds),
-            or_(*conditions),
+            EntityLink.id.in_(links_touching(issues, pages)),
             EntityLink.target_type.in_((TARGET_ISSUE, TARGET_WIKI_PAGE)),
             await cap.items.item_clause(source_issue, source_page),
             cap.items.note_clause(Journal),
@@ -179,8 +166,8 @@ async def _text_edges(
     rows = cap.check((await session.execute(stmt)).all())
     edges: list[_RawEdge] = []
     for link, journal_issue_id, journal_page_id in rows:
-        source = _link_source(link, journal_issue_id, journal_page_id)
-        target = _target_node(link)
+        source = link_source(link, journal_issue_id, journal_page_id)
+        target = target_node(link)
         if source is None or target is None or target[0] not in (ISSUE, WIKI_PAGE) or source == target:
             continue
         edges.append(
@@ -195,16 +182,3 @@ async def _text_edges(
             )
         )
     return edges
-
-
-def _link_source(link: EntityLink, journal_issue_id: int | None, journal_page_id: int | None) -> NodeKey | None:
-    """The issue or page whose text (or comment) holds *link*."""
-    if link.source_issue_id is not None:
-        return (ISSUE, link.source_issue_id)
-    if link.source_wiki_page_id is not None:
-        return (WIKI_PAGE, link.source_wiki_page_id)
-    if journal_issue_id is not None:
-        return (ISSUE, journal_issue_id)
-    if journal_page_id is not None:
-        return (WIKI_PAGE, journal_page_id)
-    return None

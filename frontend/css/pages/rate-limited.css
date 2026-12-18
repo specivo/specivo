@@ -28,7 +28,10 @@
     font-size: var(--sp-font-size-sm);
 }
 
-.sp-rate-limit-inline {
+/* The 503 note of an htmx request cut off by the statement timeout
+   (specivo.core.exceptions.database_error_handler) looks the same. */
+.sp-rate-limit-inline,
+.sp-request-timeout-inline {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;

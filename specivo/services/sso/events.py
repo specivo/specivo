@@ -24,6 +24,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any, Literal
 
+from specivo.core.error_text import describe_error
 from specivo.services.security_audit_service import AuditEvent, current_request_id, record_event
 from specivo.services.sso.log import logger
 
@@ -89,8 +90,8 @@ def _emit(
         return
     try:
         record_event(event, user_id=actor_id, details=details)
-    except Exception as exc:  # the audit trail must never break the action it records  # noqa: BLE001
-        logger.warning("sso.audit.failed event=%s error=%s", event.value, type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - the audit trail must never break the action it records; logged
+        logger.warning("sso.audit.failed event=%s error=%s", event.value, describe_error(exc))
 
 
 def _ids(values: Iterable[int]) -> str:

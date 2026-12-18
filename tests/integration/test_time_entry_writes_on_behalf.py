@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.services.auth_service import _make_access_token
+from specivo.services.permission_service import clear_role_cache
 from tests.integration.on_behalf_time_world import INACTIVE, REFUSED, World, build_world, new_entry, stored_entry
 from tests.integration.on_behalf_writes_world import refusals
 
@@ -58,6 +59,16 @@ async def _patch(client: AsyncClient, w: World, who: str, entry_id: int, body: A
 
 async def _delete(client: AsyncClient, w: World, who: str, entry_id: int) -> Response:
     return await _send(client, w, who, "DELETE", f"/time-entries/{entry_id}/")
+
+
+#: Agents whose person cannot read Mia's entry on ``seed`` (cannot see the issue, outside the project,
+#: reads only her own time, reads no time): it is hidden from them like a missing entry (404).
+HIDDEN_FROM = frozenset({"for_oli", "for_pat", "for_sue", "for_nov"})
+
+
+def _hidden(resp: Response) -> None:
+    assert resp.status_code == 404 and resp.json()["errors"][0]["code"] == "not_found", resp.text
+    assert "Seed" not in resp.text
 
 
 def _refused(resp: Response, code: str = REFUSED) -> None:
@@ -102,11 +113,13 @@ async def test_editing_someone_elses_entry_is_refused_when_the_person_may_not(
 ) -> None:
     w = world
     entry_id = await new_entry(db_session, w, "mia")
-    _refused(await _patch(client, w, who, entry_id))
+    stop = _hidden if who in HIDDEN_FROM else _refused
+    stop(await _patch(client, w, who, entry_id))
     await _unchanged(db_session, entry_id)
-    _refused(await _delete(client, w, who, entry_id))
+    stop(await _delete(client, w, who, entry_id))
     await _unchanged(db_session, entry_id)
-    await _audited(db_session, w, who, permission=MANAGE)
+    if who not in HIDDEN_FROM:
+        await _audited(db_session, w, who, permission=MANAGE)
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -126,6 +139,23 @@ async def test_an_entry_of_another_agent_of_the_same_person_counts_as_someone_el
     _refused(await _patch(client, w, "for_leo2", entry_id))
     await _unchanged(db_session, entry_id)
     await _audited(db_session, w, "for_leo2", permission=MANAGE)
+
+
+async def test_an_agent_moved_to_another_person_may_not_change_time_it_logged_for_the_first(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """Mia's agent moves to Leo (log time, reads every entry): what it logged for Mia is somebody else's now."""
+    w = world
+    entry_id = await new_entry(db_session, w, "for_mia")
+    w.user("for_mia").works_for_id = w.user("leo").id
+    await db_session.commit()
+    clear_role_cache(db_session)
+
+    _refused(await _patch(client, w, "for_mia", entry_id))
+    await _unchanged(db_session, entry_id)
+    _refused(await _delete(client, w, "for_mia", entry_id))
+    await _unchanged(db_session, entry_id)
+    await _audited(db_session, w, "for_mia", permission=MANAGE)
 
 
 async def test_an_entry_without_an_issue_needs_only_the_permission(
@@ -150,6 +180,11 @@ async def test_editing_the_agents_own_entry_is_refused_when_the_person_may_not_l
 ) -> None:
     w = world
     entry_id = await new_entry(db_session, w, who)
+    if who == "for_pat":  # Pat reads no time in the project: the entry is hidden from her agent
+        _hidden(await _patch(client, w, who, entry_id))
+        _hidden(await _delete(client, w, who, entry_id))
+        await _unchanged(db_session, entry_id)
+        return
     _refused(await _patch(client, w, who, entry_id))
     await _unchanged(db_session, entry_id)
     _refused(await _delete(client, w, who, entry_id))

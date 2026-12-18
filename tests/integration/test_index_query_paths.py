@@ -188,8 +188,9 @@ async def test_the_audit_log_reads_use_their_indexes(db_session, audit_world) ->
     )
     assert "ix_security_audit_event_type_created" in await _indexes_used(db_session, sql, "security_audit_logs")
 
-    # The throttle sweep's read: a few minutes of the log, filtered on details only. It reads
-    # through the BRIN, or on PostgreSQL 18+ maybe a skip scan of a composite ending in created_at.
+    # The throttle sweep's read: a few minutes of the log, filtered on details only. With no BRIN
+    # (dropped once PostgreSQL 18 became the minimum) a B-tree serves it: the time B-tree
+    # (created_at DESC, id DESC) or a skip scan of a composite ending in created_at.
     sql = (
         "SELECT details ->> 'throttle_claim' FROM security_audit_logs "
         "WHERE created_at BETWEEN now() - interval '10 minutes' AND now() "
@@ -197,13 +198,26 @@ async def test_the_audit_log_reads_use_their_indexes(db_session, audit_world) ->
     )
     used = await _indexes_used(db_session, sql, "security_audit_logs")
     on_created_at = {
-        "idx_security_audit_created_at_brin",
+        "ix_security_audit_created_at_id",
         "ix_security_audit_event_type_created",
         "ix_security_audit_user_id_created",
         "ix_security_audit_agent_session_created",
     }
     assert used, sql
     assert used <= on_created_at, used
+    assert await _access_methods(db_session, used) == {"btree"}
+    assert await db_session.scalar(text("SELECT to_regclass('idx_security_audit_created_at_brin')")) is None
+
+
+async def _access_methods(db: AsyncSession, indexes: set[str]) -> set[str]:
+    rows = await db.scalars(
+        text(
+            "SELECT DISTINCT a.amname FROM pg_class c JOIN pg_am a ON a.oid = c.relam"
+            " WHERE c.relname = ANY(CAST(:names AS text[]))"
+        ),
+        {"names": sorted(indexes)},
+    )
+    return set(rows)
 
 
 # ---------------------------------------------------------------------------
@@ -271,8 +285,9 @@ async def lookups(db_session: AsyncSession) -> SimpleNamespace:
     )
     await db_session.execute(
         text(
-            "INSERT INTO credential_audit_logs (credential_id, system_id, agent_user_id, action, details) "
-            "SELECT c.id, c.system_id, c.agent_user_id, 'used', '{}' "
+            "INSERT INTO credential_audit_logs"
+            " (credential_id, system_id, system_name, agent_user_id, agent_login, action, details) "
+            "SELECT c.id, c.system_id, 'IQP system', c.agent_user_id, 'iqp-agent', 'used', '{}' "
             "FROM issued_credentials c, generate_series(1, 40) g WHERE c.system_id = :system"
         ),
         {"system": system_id},
@@ -323,3 +338,84 @@ async def test_deleting_an_unused_activity_checks_time_entries_through_an_index(
     await _assert_delete_uses_indexes(
         db_session, "DELETE FROM time_entry_activities WHERE id = :id", {"id": activity}, ["time_entries"]
     )
+
+
+# ---------------------------------------------------------------------------
+# Migration 0154: reads and deletes that lost an index of their own
+# ---------------------------------------------------------------------------
+
+
+async def test_issues_of_a_recurring_pattern_use_the_occurrence_key(db_session, issue_world) -> None:
+    # ix_issues_recurring_pattern_id went: the partial unique key leads with the column,
+    # and "= x" implies its "IS NOT NULL" predicate.
+    sql = "SELECT id FROM issues WHERE recurring_pattern_id = 4242"
+    assert "uq_issue_occurrence" in await _indexes_used(db_session, sql, "issues")
+
+
+async def test_a_projects_usage_by_day_uses_the_unattended_index(db_session) -> None:
+    # ix_ai_usage_entries_project_date went: (project, unattended, day) serves a day range
+    # without "unattended" through a skip scan over its two values (PostgreSQL 18+), which
+    # EXPLAIN ANALYZE shows as more than one search of the index.
+    user = UserFactory.build(login="iqp_usage", status="active")
+    projects = [ProjectFactory.build(key=f"IQPU{n}", name=f"IQP usage {n}") for n in range(20)]
+    db_session.add_all([user, *projects])
+    await db_session.flush()
+    await db_session.execute(
+        text(
+            "INSERT INTO ai_usage_entries (project_id, user_id, reporter_user_id, source, tool_slug, model,"
+            " usage_date, priced_at, unattended) "
+            "SELECT p.id, :user, :user, 'manual', 'claude-code', 'iqp-model', current_date - (g % 365),"
+            " now(), g % 3 = 0 FROM projects p, generate_series(1, 400) g WHERE p.key LIKE 'IQPU%'"
+        ),
+        {"user": user.id},
+    )
+    await _analyze(db_session, "ai_usage_entries")
+    sql = (
+        f"SELECT id FROM ai_usage_entries WHERE project_id = {projects[3].id}"
+        " AND usage_date BETWEEN current_date - 10 AND current_date"
+    )
+    assert "ix_ai_usage_entries_project_unattended_date" in await _indexes_used(db_session, sql, "ai_usage_entries")
+    result = await db_session.execute(text(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}"))
+    scans = [
+        node
+        for node in _nodes(result.scalar_one()[0]["Plan"])
+        if node.get("Index Name") == "ix_ai_usage_entries_project_unattended_date"
+    ]
+    assert scans and all(node["Index Searches"] > 1 for node in scans), scans
+
+
+async def test_the_own_issues_of_a_member_are_read_through_a_bitmap_or(db_session, issue_world) -> None:
+    # The "own" visibility reads author OR assignee OR on behalf of: every branch needs an
+    # index (ix_issues_on_behalf_of_id is the partial one), or the list scans the table.
+    member = UserFactory.build(login="iqp_member", status="active")
+    db_session.add(member)
+    await db_session.flush()
+    await db_session.execute(
+        text(
+            "UPDATE issues SET author_id = CASE WHEN sequence_number = 1 THEN :m ELSE author_id END,"
+            " assigned_to_id = CASE WHEN sequence_number = 2 THEN :m END,"
+            " on_behalf_of_id = CASE WHEN sequence_number = 3 THEN :m END"
+            " WHERE project_key LIKE 'IQPX%' AND sequence_number <= 3"
+        ),
+        {"m": member.id},
+    )
+    await _analyze(db_session, "issues")
+    sql = (
+        f"SELECT id FROM issues WHERE assigned_to_id = {member.id} OR on_behalf_of_id = {member.id}"
+        f" OR author_id = {member.id}"
+    )
+    used = await _indexes_used(db_session, sql, "issues")
+    assert {"ix_issues_on_behalf_of_id", "ix_issues_author_id", "ix_issues_assigned_to_id"} <= used, used
+
+
+async def test_deleting_an_api_key_clears_its_journals_through_the_partial_index(db_session, issue_world) -> None:
+    from specivo.services.api_key_service import ApiKeyService
+
+    user_id = await db_session.scalar(text("SELECT id FROM users WHERE login = 'iqp_user'"))
+    key, _raw = await ApiKeyService().create_key(db_session, user_id=user_id, name="iqp-key", check_scope_access=False)
+    await db_session.execute(
+        text("UPDATE journals SET api_key_id = :key WHERE id IN (SELECT id FROM journals ORDER BY id LIMIT 20)"),
+        {"key": key.id},
+    )
+    await _analyze(db_session, "journals")
+    await _assert_delete_uses_indexes(db_session, "DELETE FROM api_keys WHERE id = :id", {"id": key.id}, ["journals"])

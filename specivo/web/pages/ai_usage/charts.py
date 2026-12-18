@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from datetime import date
 from decimal import Decimal
@@ -14,10 +15,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.core.error_text import describe_error
 from specivo.core.i18n import format_date, get_locale, ngettext
 from specivo.core.i18n import gettext as _
 from specivo.core.money import Money
-from specivo.core.redis import get_redis
+from specivo.core.redis import CACHE_READ_ERRORS, REDIS_ERRORS, get_redis
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.project import Project
 from specivo.models.user import User
@@ -34,6 +36,8 @@ from specivo.services.permission_service import ai_usage_visibility
 from specivo.web.pages.ai_usage._common import NONE_VALUE, _parse_date, _parse_int
 from specivo.web.pages.ai_usage.filters import Filters
 from specivo.web.pages.ai_usage.rows import _tool_names
+
+logger = logging.getLogger(__name__)
 
 #: Token classes of the two token charts: the fresh tokens, and the cache.
 _FRESH_TOKENS = ("input", "output", "reasoning")
@@ -321,14 +325,15 @@ async def cached_chart_payload(
             if cached:
                 payload: dict[str, Any] | None = json.loads(cached)
                 return payload
-        except Exception:  # noqa: BLE001
+        except CACHE_READ_ERRORS as exc:  # no or unreadable cache: build the payload, do not store it
+            logger.debug("AI usage chart cache unavailable: %s", describe_error(exc))
             key = ""
     view = await build()
     if key:
-        try:  # noqa: SIM105
+        try:
             await redis.set(key, json.dumps(view), ex=ttl)
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except REDIS_ERRORS as exc:  # not cached: the next request builds again
+            logger.debug("AI usage chart not cached: %s", describe_error(exc))
     return view
 
 

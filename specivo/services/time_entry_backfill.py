@@ -55,6 +55,7 @@ from typing import Any
 from sqlalchemy import DateTime, Integer, Numeric, and_, cast, column, func, or_, select, text, tuple_, update, values
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from specivo.core.sql_ids import id_in
 from specivo.models.agent_session import AgentSession
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.project import Project, ProjectKeyAlias
@@ -459,7 +460,7 @@ async def _load_entry_facts(
     if issue_ids:
         moved = await session.execute(
             select(IssueRefAlias.issue_id, IssueRefAlias.old_project_key, IssueRefAlias.old_sequence_number).where(
-                IssueRefAlias.issue_id.in_(issue_ids)
+                id_in(IssueRefAlias.issue_id, issue_ids)
             )
         )
         for issue_id, old_key, old_seq in moved.all():

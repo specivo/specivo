@@ -66,8 +66,13 @@ docker compose up -d
 | `MEDIA_VALKEY_PASSWORD` | `specivo-media` 的密码，它是隔离的媒体 worker 使用的 Valkey 用户。必填；`make configure` 会生成它。见[录制文件元数据](#recording-metadata)。 |
 | `MEDIA_QUEUE` | 媒体工具任务的 Celery 队列。默认 `media`，由 `celery-media` 读取。设为 `celery` 则改在 `celery-worker` 中运行，且必须同时设置 `MEDIA_ALLOW_UNISOLATED=true`（此时把 `celery-media` 缩容到 0）。 |
 | `MEDIA_ALLOW_UNISOLATED` | 允许隔离的媒体 worker 之外的 worker 运行 ffprobe。默认 `false`。 |
+| `ATTACHMENT_FILE_SWEEP` | 每晚的附件清理（UTC 02:40）如何处理附件目录中没有任何附件记录指向、且超过一天的文件：`delete` 将它们移到附件目录内的 `.sweep-trash/<YYYY-MM-DD>/`，`dry_run` 只在日志中逐个列出（路径、大小、修改时间），不动任何文件，`off` 保留它们。默认 `delete`。所属问题、页面、评论或会议已不存在的附件记录在任何模式下都会被删除；它们的文件随后就没有记录指向，和其他文件一样经过这项清理。附件目录只能属于一个 Specivo 实例：不要让两个实例共用它。见[附件清理回收站](#attachment-sweep-trash)。 |
+| `ATTACHMENT_SWEEP_TRASH_DAYS` | 清理回收站中每个日期文件夹保留的天数，到期后被永久删除。默认 `14`。`0` 表示在同一次运行中直接删除，无法恢复。只有在 `delete` 模式下、且当晚制动没有停止清理时，才会清除旧文件夹。 |
+| `ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT` / `ATTACHMENT_FILE_SWEEP_MIN_FILES` / `ATTACHMENT_FILE_SWEEP_MAX_FILES` | 这项清理的制动。以下情况下它不移动任何文件，并记录一条带有计数的 `ERROR` 日志：数据库中完全没有附件记录；磁盘上没有任何文件与记录匹配；将要移走的文件超过 `MAX_FILES` 个（默认 `1000`）；或者将要移走的文件超过 `MIN_FILES` 个（默认 `25`）且超过附件文件的 `MAX_SHARE_PERCENT`（默认 `10`；缩略图不计入）。它能发现空的或错误的数据库以及大范围的不一致，但发现不了小范围的不一致，例如从几天前的转储恢复的数据库：这时保护你的是回收站。在 `dry_run` 模式下，日志列出这些文件（最多 2000 行），然后说明制动是否会停止这次运行。 |
 | `WIKI_TRASH_RETENTION_DAYS` | 已删除的维基（Wiki）页面在[维基回收站](../wiki/history-linking.md#delete-and-restore)中保留的天数。到期后，worker 每天一次将其连同历史记录、评论和附件永久删除。默认 `90`。`0` 表示回收站永久保留。 |
 | `NOTIFICATION_RETENTION_DAYS` | 已读或已完成的[通知](../notifications/index.md#how-long-notifications-are-kept)在最后一次事件之后保留的天数，到期后每天清理一次。未读通知保留两倍时间。默认 `90`。`0` 表示全部保留。 |
+| `AGENT_ACTIVITY_RETENTION_DAYS` | ai-usage 上报程序发送的[工作活动](../ai-agents/reporting-ai-usage.md#work-activity)保留的天数，按记录所属的 UTC 日期计算；更早的记录每天清理一次，摄入接口也会拒绝这么旧的记录（`expired`）。用量记录、费用、实测时间和智能体会话都会保留：较早的会话不再显示文件、行数、测试和工作时间线，并在下次重建时失去其子智能体行。每次删除了数据行的运行都会以 `agent_activity_purged` 记入审计日志。默认 `400`，这本来就是摄入接口接受的最早日期。`0` 表示全部保留；其他值至少为 `30`（设为 1 到 29 时 Specivo 不会启动）。 |
+| `CREDENTIAL_AUDIT_RETENTION_MONTHS` | 凭据审计记录在当前月份之前保留的整月数。这份记录包含凭据代理（credential broker）为智能体签发的每一个访问外部系统（GitHub、GitLab）的短期凭据，以及每一次吊销。更早的数据行每天清理一次；凭据本身不受影响。计算方式与 `AUDIT_LOG_RETENTION_MONTHS` 相同（按 UTC）：设为 `24` 时，在 2026 年 12 月 18 日，保留的最早日期是 2024 年 12 月 1 日。每次删除了数据行的运行都会以 `credential_audit_purged` 记入审计日志。默认 `24`。`0` 表示全部保留；除此之外最小的值 `1` 仍会保留当前月份和上一个完整的月份。 |
 | `TRUSTED_PROXIES` | 允许在 `X-Forwarded-For` 中指明客户端的反向代理地址，格式为地址或网段的 JSON 列表。默认 `[]`（连接的来源地址即客户端）；内置栈将其设为内置 nginx 的地址 `["10.213.47.2/32"]`。见[代理之后的客户端地址](#client-addresses-behind-a-proxy)。 |
 | `TRUSTED_PROXY_HOPS` | Specivo 前面串联了几层代理。默认 `1`。 |
 | `REALTIME_ENABLED` | 浏览器通过 `/ws/` 上的 WebSocket 接收实时更新。默认 `true`。你自己的反向代理必须放行它。见[实时更新（WebSocket）](#live-updates-websockets)。 |
@@ -166,7 +171,7 @@ services:
 
 ### 版本与扩展 {#versions-and-extensions}
 
-对 PostgreSQL 主版本的要求与内置数据库相同：**18** 和 **19** 经过测试并受支持，**15 到 17** 可能可用（Specivo 启动时会警告），低于 15 时 Specivo 拒绝启动。见 [PostgreSQL 版本](#postgresql-version)。
+对 PostgreSQL 主版本的要求与内置数据库相同：**18** 和 **19** 经过测试并受支持，低于 18 时 Specivo 拒绝启动。见 [PostgreSQL 版本](#postgresql-version)。
 
 数据库需要四个扩展：
 
@@ -240,11 +245,13 @@ services:
 
 该文件必须能被应用的用户（uid 10001）读取：对 CA 文件执行 `chmod 644` 即可。使用 `verify-ca` 或 `verify-full` 而没有设置 `PGSSLROOTCERT` 时，连接会失败：系统的 CA 存储不会被自动使用。如果服务器证书由公共 CA 签发，把 `PGSSLROOTCERT` 指向镜像中的 CA 存储 `/etc/ssl/certs/ca-certificates.crt`。`require` 只加密、不校验，除非给出了 CA 文件；那时它会像 `verify-ca` 一样校验证书，与 libpq 的行为一致。
 
-### 连接池 {#connection-poolers}
+### 连接池中间件 {#connection-poolers}
 
 PgBouncer 这类连接池只能在 **会话模式** 下使用。**不支持事务模式和语句模式**。有几个后台任务（包括重建搜索索引、重建工作项链接图和回填智能体会话）会跨多个事务持有一把 PostgreSQL 会话级咨询锁，以保证同一时间只有一个在运行。在事务模式下，连接池会把每个事务交给任意一个服务器连接，于是锁在错误的连接上释放，实际上一直被持有：这些任务此后每次运行都会被跳过，直到连接池关闭那个服务器连接。（asyncpg 的预处理语句本身可以在 PgBouncer 1.21 及以上版本中使用，前提是设置了 `max_prepared_statements`；排除事务模式的原因是咨询锁。）
 
-在会话模式下，按应用的需要设置连接池大小：`api` 容器最多保持 30 个连接（连接池 10 个，加上 20 个溢出连接），每个 Celery worker 进程在执行任务时使用一到两个连接。`celery-worker` 每个 CPU 运行一个进程，`celery-embeddings` 运行 `EMBEDDING_WORKER_CONCURRENCY` 个进程（默认 1）。连接池小于总需求时，请求需要等待空闲连接。
+持有会话级咨询锁的有：搜索索引重建、链接图重建、向量嵌入回填、智能体会话回填、向量索引分区的创建和删除，以及每日的分区任务和保留期限任务。请求的[时间限制](#statement-timeouts)在两种模式下都能工作（它们使用 `SET LOCAL`，随事务结束而失效）；关闭语句缓存的 asyncpg（在 URL 中写 `prepared_statement_cache_size=0`）同样可以；排除事务模式的原因是咨询锁。
+
+在会话模式下，按应用的需要设置连接池大小：`api` 容器最多保持 `DB_POOL_SIZE` + `DB_MAX_OVERFLOW` 个连接（默认 10 + 20），每个 Celery worker 进程在执行任务时使用一到两个连接。`celery-worker` 每个 CPU 运行一个进程，`celery-embeddings` 运行 `EMBEDDING_WORKER_CONCURRENCY` 个进程（默认 1）。连接池小于总需求时，请求需要等待空闲连接；见[连接池](#connection-pool)。
 
 ### 托管服务 {#managed-services}
 
@@ -294,9 +301,30 @@ Specivo 的设置无需任何改动，`SPECIVO_PG_IMAGE` 也不适用于你自�
 
 请把这个目录与数据库转储一起备份。见[备份与恢复](backup-restore.md)。
 
+## 附件清理回收站 {#attachment-sweep-trash}
+
+worker 每晚把没有任何记录指向、且超过一天的附件文件移到数据目录中的 `attachments/.sweep-trash/<YYYY-MM-DD>/`，
+并保留它们所在的子文件夹（`meeting-media/`、`thumbnails/`）。worker 日志会写明每个文件及其大小和修改时间。
+日期文件夹在 `ATTACHMENT_SWEEP_TRASH_DAYS`（默认 14）天后被永久删除。回收站只在 `delete` 模式下清除：在 `dry_run`
+或 `off` 模式下，以及制动停止清理的那一晚，回收站都不会被清除。
+
+要恢复文件，先确认数据库是正确的（或设置 `ATTACHMENT_FILE_SWEEP=off` 并重启 `celery-worker`），否则下一晚
+又会把它们移走。然后把日期文件夹中的文件以硬链接的方式放回附件目录，再删除该文件夹。硬链接（`-l`）不占用额外空间，
+`-n` 不会覆盖已经存在的文件：
+
+```bash
+docker compose exec celery-worker sh -c \
+  'cd data/attachments && cp -al -n .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'
+```
+
+如果你修改过 `ATTACHMENT_UPLOAD_DIR`，请 `cd` 到该目录，而不是 `data/attachments`。
+
+回收站和附件在同一块磁盘上，所以在清除之前会占用空间。附件目录只能属于一个 Specivo 实例：两个实例共用它时，
+每个实例都会把对方的文件当作遗留文件。
+
 ## PostgreSQL 版本 {#postgresql-version}
 
-Specivo 在 PostgreSQL **18** 和 **19** 上经过测试并受支持：完整的测试套件在两个版本上都会运行。PostgreSQL 15 到 17 可能可用，但未经测试，Specivo 启动时会给出警告。低于 15 的版本无法使用，Specivo 也不会启动（见[数据库检查](#database-check)）。
+Specivo 支持 PostgreSQL **18** 和 **19**。完整的测试套件在 19 上运行。PostgreSQL 18 由外部数据库冒烟测试和从 18 升级到 19 的冒烟测试覆盖。低于 18 时 Specivo 不会启动（见[数据库检查](#database-check)）：从 0.19.0 起，审计日志的读取依赖 PostgreSQL 18 新增的索引跳跃扫描（skip scan）。内置数据库一直是 18 或更新的版本；如果[自己的数据库](#external-database-and-redis)版本更旧，请先用服务商的主版本升级方式把它升级到 18 或 19（见[升级外部数据库](#upgrading-an-external-database)）。
 
 内置数据库是 PostgreSQL 19，除非你用 `SPECIVO_PG_IMAGE` 另行选择：
 
@@ -308,6 +336,175 @@ SPECIVO_PG_IMAGE=pgvector/pgvector:pg18
 请在 **首次启动之前** 设置它。镜像把每个主版本的文件放在各自的子目录中（`<SPECIVO_DATA_DIR>/postgresql/18`、`.../19`），所以在已有数据的安装上，只手动修改 `SPECIVO_PG_IMAGE` 是不够的：新的主版本没有自己的数据时，数据库会拒绝启动并说明原因。要把现有数据库迁移到更新的主版本，请运行 `scripts/pg-upgrade.sh`，详见[升级 PostgreSQL](upgrading.md#upgrading-postgresql)。
 
 使用[自己的数据库](#external-database-and-redis)时，对主版本的要求相同，而 `SPECIVO_PG_IMAGE` 不适用：见[升级外部数据库](#upgrading-an-external-database)。
+
+## PostgreSQL 设置档位 {#postgresql-profiles}
+
+内置 PostgreSQL 启动时使用按主机内存大小确定的设置，通过 `.env` 中的 `DB_PROFILE` 选择：
+
+```bash
+# .env
+DB_PROFILE=medium
+DB_SHM_SIZE=1g
+```
+
+| 档位 | 适用主机内存 | `shared_buffers` | `effective_cache_size` | `work_mem` | `maintenance_work_mem` | `max_connections` | 并行 worker（总数 / 每个查询 / 每次索引构建） | WAL 大小（最小 / 最大） | `DB_SHM_SIZE` |
+|---|---|---|---|---|---|---|---|---|---|
+| `small`（默认） | 2 到 4 GB | 256MB | 1GB | 8MB | 128MB | 100 | 2 / 1 / 1 | 256MB / 1GB | `1g` |
+| `medium` | 8 到 16 GB | 2GB | 6GB | 16MB | 512MB | 200 | 4 / 2 / 2 | 1GB / 4GB | `1g` |
+| `large` | 32 GB 及以上 | 8GB | 24GB | 32MB | 2GB | 300 | 8 / 4 / 4 | 2GB / 16GB | `4g` |
+| `none` | | 镜像自身的设置 | | | | | | | |
+
+这里的内存指整台主机的内存：各档位为 `api`、各个 worker、嵌入模型（每个 `celery-embeddings` 进程几百 MB）和 Valkey 留出了空间。每个档位还都假定使用 SSD 存储（`random_page_cost = 1.1`、`effective_io_concurrency = 200`），压缩预写日志（WAL），并且比 PostgreSQL 的默认值更早地对繁忙的表执行 vacuum 和 analyze。每个档位的完整设置以 `postgresql.conf` 行的形式列在下面。
+
+修改 `DB_PROFILE` 后，重建数据库容器：`docker compose up -d db`。数据库日志会写明它启动时使用的档位（`docker compose logs db | grep profile`）。设为上述四个值以外的值时，数据库会给出提示并停止。
+
+**共享内存**。并行查询和并行索引构建把工作内存放在容器的 `/dev/shm` 中，其大小为 `DB_SHM_SIZE`（默认 `1g`）。只有在有任务运行时才会占用。`small` 和 `medium` 用默认值就够；使用 `large` 时，设置 `DB_SHM_SIZE=4g`。`/dev/shm` 小于档位所需时，数据库仍会启动，并记录一条说明此事的警告。
+
+**在档位之上加你自己的设置**。不要修改 `docker-compose.yml`，每次升级都会替换它。在 `docker-compose.override.yml` 中给出单项设置，它们优先于档位中的值：
+
+```yaml
+# docker-compose.override.yml
+services:
+  db:
+    command: postgres -c work_mem=24MB -c max_connections=250
+```
+
+调高 `max_connections` 消耗的内存取决于各进程实际打开的连接，而不是这个上限本身；Specivo 会打开多少连接，见[连接池](#connection-pool)。
+
+**`ALTER SYSTEM` 和挂载的 `postgresql.conf`**。档位通过服务器命令行（`-c`）传递设置，而 PostgreSQL 让命令行参数优先于 `postgresql.conf`，也优先于 `ALTER SYSTEM` 写入的 `postgresql.auto.conf`。因此，档位中给出的设置会忽略这两个文件：`ALTER SYSTEM SET work_mem = '64MB'` 会被保存并显示为待生效，但实际生效的仍是档位中的值。要用文件或 `ALTER SYSTEM` 管理设置，请设置 `DB_PROFILE=none`；只想改几项的话，像上面那样写在 `command:` 中。`postgresql.auto.conf` 中有设置而档位又处于开启状态时，数据库会在启动时记录一条警告（`docker compose logs db | grep auto.conf`）。
+
+### 使用自己的数据库时 {#postgresql-profiles-external}
+
+`DB_PROFILE` 只作用于内置的 `db` 服务。对于[自己的数据库](#external-database-and-redis)，按数据库主机的内存选出合适的档位，把它的设置行写进 `postgresql.conf`（或其 `conf.d/` 目录中的某个文件），然后重启 PostgreSQL：`shared_buffers`、`max_connections`、`max_worker_processes` 和 `autovacuum_max_workers` 只有重启后才生效。在托管服务上，把相同的值设为服务器参数。这些大小假定数据库与 Specivo 共用一台主机；如果数据库独占一台主机，`shared_buffers` 可以提高到内存的四分之一，`effective_cache_size` 可以提高到四分之三。
+
+所有档位：
+
+```ini
+random_page_cost = 1.1
+effective_io_concurrency = 200
+wal_compression = on
+checkpoint_completion_target = 0.9
+autovacuum_vacuum_scale_factor = 0.05
+autovacuum_analyze_scale_factor = 0.025
+```
+
+`small`（2 到 4 GB）：
+
+```ini
+shared_buffers = 256MB
+effective_cache_size = 1GB
+work_mem = 8MB
+maintenance_work_mem = 128MB
+max_connections = 100
+max_worker_processes = 8
+max_parallel_workers = 2
+max_parallel_workers_per_gather = 1
+max_parallel_maintenance_workers = 1
+min_wal_size = 256MB
+max_wal_size = 1GB
+autovacuum_vacuum_cost_limit = 400
+```
+
+`medium`（8 到 16 GB）：
+
+```ini
+shared_buffers = 2GB
+effective_cache_size = 6GB
+work_mem = 16MB
+maintenance_work_mem = 512MB
+max_connections = 200
+max_worker_processes = 8
+max_parallel_workers = 4
+max_parallel_workers_per_gather = 2
+max_parallel_maintenance_workers = 2
+min_wal_size = 1GB
+max_wal_size = 4GB
+autovacuum_max_workers = 4
+autovacuum_vacuum_cost_limit = 1000
+```
+
+`large`（32 GB 及以上）：
+
+```ini
+shared_buffers = 8GB
+effective_cache_size = 24GB
+work_mem = 32MB
+maintenance_work_mem = 2GB
+max_connections = 300
+max_worker_processes = 16
+max_parallel_workers = 8
+max_parallel_workers_per_gather = 4
+max_parallel_maintenance_workers = 4
+min_wal_size = 2GB
+max_wal_size = 16GB
+autovacuum_max_workers = 6
+autovacuum_vacuum_cost_limit = 2000
+```
+
+查看服务器实际使用的设置：在 `psql` 中执行 `SHOW shared_buffers;`、`SHOW max_connections;` 等。如果服务器上的这些参数之前调过，两个值中取较大的那个。
+
+## 请求时间限制 {#statement-timeouts}
+
+请求执行的每条数据库语句都有时间限制（PostgreSQL 的 `statement_timeout`），这样一条慢查询就不会把一个数据库连接（连同其他所有人的请求）占住好几分钟。限制的大小取决于请求做什么：
+
+| 请求类别 | 哪些请求 | 变量 | 默认值 |
+|---|---|---|---|
+| 读取 | 使用 `GET` 或 `HEAD` 的页面和 API 调用、实时更新（WebSocket）、只读的 MCP 工具（`readOnlyHint`） | `DB_STATEMENT_TIMEOUT_READ_SECONDS` | `10` |
+| 写入 | 其他所有方法（`POST`、`PATCH`、`PUT`、`DELETE`）、会修改数据的 MCP 工具 | `DB_STATEMENT_TIMEOUT_WRITE_SECONDS` | `30` |
+| 报告 | AI 支出报告、审计日志、冲刺分析、报销申请导出、管理端的重新计算和导入、删除项目或批量删除工作项，以及 MCP 工具 `specivo_ai_usage_report`、`specivo_knowledge_report` 和 `specivo_ai_reimbursement_claims` | `DB_STATEMENT_TIMEOUT_REPORT_SECONDS` | `120` |
+| 健康检查 | `/health/` | `DB_STATEMENT_TIMEOUT_HEALTH_SECONDS` | `3` |
+| 匿名 | 没有账户的访客的读取 | `DB_STATEMENT_TIMEOUT_ANONYMOUS_SECONDS` | `2` |
+
+取值单位为秒，可以带小数（`2.5`）。设为 `0` 时，Specivo 不为该类别设置限制（匿名读取不能这样设），于是适用数据库自身的 `statement_timeout`：默认没有，或者是你用 `ALTER ROLE` 或 `ALTER DATABASE` 设置的值。限制作用于每条语句，而不是整个请求：执行五十条快速查询的页面不受影响。语句等待被其他修改锁住的行所花的时间也计入其中。写入要么全部完成，要么全部不做：其中一条语句被中断时，整个请求回滚，什么都不会保存。搜索在它自己的限制（15 秒）和请求的限制中取较低者停止。
+
+语句超过限制时，PostgreSQL 会终止它，Specivo 的响应如下：
+
+- **在浏览器中**，显示一个说明请求耗时过长的页面，状态码为 `503`（原地加载的页面局部会在原本出现的位置显示同样的信息）；
+- **通过 REST API**，状态码 `503`，错误码为 `statement_timeout`，并带有 `details.timeout_seconds` 和响应头 `X-Specivo-Error: statement_timeout`；
+- **通过 MCP**，返回一个工具错误，说明查询耗时过长以及如何缩小范围（加筛选条件、只查一个项目、调小 `limit`、分页）。
+
+消息中给出的限制是终止该语句的那一个（对匿名访客而言是匿名限制）。每次超时都会由 `api` 以警告记录，包含路由、请求类别和限制：`docker compose logs api | grep "Statement timeout"`。如果用户在普通页面上就遇到超时，通常是数据库内存不足或正忙于别的事情：先检查[设置档位](#postgresql-profiles)。要调高某个限制，在 `.env` 中设置对应的变量，然后运行 `docker compose up -d`。
+
+后台任务、数据库迁移和命令行工具没有自己的语句限制；它们有的是[任务时间限制](#task-time-limits)。
+
+## 后台任务时间限制 {#task-time-limits}
+
+每个后台任务都有一个软时间限制和一个硬时间限制。超过软限制时，任务会被要求停止：耗时较长的[维护任务](#maintenance-jobs)会做完手头的批次，记下进度后停止，下次运行从那里继续；其他任务立即停止，然后重试，或按计划再次运行。超过硬限制时，worker 进程会被终止。硬限制等于软限制再加上它的十分之一（至少一分钟）。
+
+软限制按任务类别设置，单位为秒：
+
+| 变量 | 任务 | 默认值 |
+|---|---|---|
+| `CELERY_SOFT_TIME_LIMIT_INDEXING` | 已更改内容的搜索索引和向量嵌入、单个项目的链接和术语表匹配、概念提取 | `1800`（30 分钟） |
+| `CELERY_SOFT_TIME_LIMIT_MAINTENANCE` | 向量嵌入回填、搜索索引和链接图重建、模型删除、智能体会话重建、AI 费用重新计算、每晚的链接建议和向量统计 | `21600`（6 小时） |
+| `CELERY_SOFT_TIME_LIMIT_REPORTS` | AI 支出预算检查、AI 使用汇总、智能体会话刷新 | `600` |
+| `CELERY_SOFT_TIME_LIMIT_EMAIL` | 通知邮件、外发 Webhook、仓库事件 | `300` |
+| `CELERY_SOFT_TIME_LIMIT_RETENTION` | 审计日志和对话的分区，旧通知、维基回收站和过期录制文件的清理 | `3600` |
+| `CELERY_SOFT_TIME_LIMIT_CLEANUP` | 过期令牌、孤立的附件和对话 | `1800` |
+| `CELERY_SOFT_TIME_LIMIT_DEFAULT` | 重复任务、汇率、AI 模型价格，以及插件添加的任务 | `900` |
+
+少数任务保留着自己更短的限制（录制文件元数据、媒体 worker 的报告、Valkey 内存检查、审计节流）。在大型实例上，达到限制的向量嵌入回填会重试一次并从中断处继续；之后再次启动它，它会从停下的地方接着做。在 `.env` 中设置这些变量（每个 Specivo 容器都会读取 `.env`，由 worker 应用这些设置），然后运行 `docker compose up -d`。
+
+## 连接池 {#connection-pool}
+
+`api` 维护一个数据库连接池，供它的页面、REST 调用和 MCP 工具调用共用：
+
+| 变量 | 说明 |
+|---|---|
+| `DB_POOL_SIZE` | 保持打开的连接数。默认 `10`。 |
+| `DB_MAX_OVERFLOW` | 负载高时额外打开、之后再关闭的连接数。默认 `20`。 |
+| `DB_POOL_TIMEOUT_SECONDS` | 请求等待空闲连接的时长，超时则失败。默认 `30`。 |
+
+Celery worker 不维护连接池：运行中的任务打开自己的连接，持有任务锁期间再多打开一个，所以每个 worker 进程按两个计算。把这些加起来，总和要低于服务器的 `max_connections`，并为管理和备份留出余量：
+
+```text
+api processes × (DB_POOL_SIZE + DB_MAX_OVERFLOW)
++ 2 × (celery-worker processes + celery-embeddings processes + 1 for celery-beat)
++ about 10 in reserve (superuser connections, psql, pg_dump)
+< max_connections
+```
+
+在 4 核主机上运行内置栈时：1 × 30 + 2 × (4 + 1 + 1) + 10 = 52，远低于 `small` 档位的 100。`celery-worker` 每个 CPU 运行一个进程，`celery-embeddings` 运行 `EMBEDDING_WORKER_CONCURRENCY` 个进程。负载均衡器后面的多个 `api` 容器各有自己的连接池。更大的连接池并不能让繁忙的数据库变快：请求在等待连接时，先找慢语句（它们会被记录，见[请求时间限制](#statement-timeouts)）。
 
 ## 数据库检查 {#database-check}
 
@@ -321,11 +518,11 @@ Database check passed.
 
 Specivo 无法使用该数据库时，检查会 **阻止启动**：容器退出，日志说明原因和修复方法，Docker 会不断重启容器，直到数据库修好。以下情况会触发：
 
-- 服务器版本低于 PostgreSQL 15；
+- 服务器版本低于 PostgreSQL 18；
 - Specivo 需要的扩展 `vector`（pgvector **0.8** 或更高版本）、`pg_trgm`、`btree_gist` 和 `ltree` 中有一个未安装，且数据库角色无法创建它：服务器不提供该扩展、提供的 pgvector 低于 0.8，或拒绝了该角色。检查会在一个随后回滚的事务中尝试创建每个缺失的扩展，所以得到的是服务器自己的答复。pgvector 不是受信任的扩展：在自有数据库上，除非已经安装，否则需要由超级用户（或云服务的管理角色）执行一次 `CREATE EXTENSION vector;` 来创建；
 - pgvector 已安装但低于 0.8。在服务器上安装更新的 pgvector，然后以超级用户或扩展所有者身份执行 `ALTER EXTENSION vector UPDATE;`。
 
-在 PostgreSQL 15 到 17 以及高于 19 的主版本上，检查会 **发出警告并继续启动**：这些版本未经测试。
+在高于 19 的主版本上，检查会 **发出警告并继续启动**：这些版本未经测试。
 
 **管理 → 管理控制台** 的 **数据库** 卡片显示 PostgreSQL 和 pgvector 的版本，并附带同样的警告。卡片只显示已安装的 pgvector。
 
@@ -338,6 +535,46 @@ docker compose exec -e NEW_DATABASE_URL="$NEW_DATABASE_URL" api \
 ```
 
 不带 `--database-url` 时，检查的是 `DATABASE_URL`。
+
+## 长时间运行的维护任务 {#maintenance-jobs}
+
+有三个任务会遍历整张表，或其中属于某个项目的部分：
+
+- **搜索索引重建**（**管理 → 设置** 或项目搜索设置中的 **立即重建索引**，`make reindex-fts`）；
+- **链接图重建**（项目或实例设置中的 **重建链接图**，`make rebuild-links`，以及每小时对从未建立过索引的项目执行的回填）；
+- **模型的向量嵌入回填**（`POST /api/v1/admin/embedding-models/{id}/backfill/`）。
+
+第四个任务 `audit_issue_ids` 在升级到 0.19.0 后运行一次，会自动启动：它为较早的每条安全审计记录补上其涉及的工作项，从最近的月份开始，每批 1,000 行，重启后会继续，直到每一行都补齐。
+
+每个任务都按 ID 顺序小批量处理，每批单独提交：搜索索引约 1,000 行，或 100 个有变化的链接来源，或 256 个待嵌入的文本块。没有哪个批次会让事务保持打开超过几秒钟，所以 vacuum 跟得上，在大型实例上运行任务时数据库也不会堆积预写日志。
+
+**断点续做**。每个批次还会记录任务的进度。如果任务中途停止（出错、worker 或容器重启、在命令行按下 Ctrl-C），对同一范围再次启动同一个任务时，会从最后提交的批次之后继续，而不是从头开始。以下情况下，新的运行会从头开始：
+
+- 上一次运行已经完成；
+- 你明确要求：在启动任务的 REST 调用上加 `?restart=true`，或在命令上加 `--restart`（`make reindex-fts ARGS=--restart`、`make rebuild-links ARGS=--restart`）；
+- 请求的参数不同：向量嵌入回填的 `reembed` 不同、链接重建的 `force` 不同，或者在搜索语言更改之后重建搜索索引。
+
+同一任务在同一范围内同时只能有一次运行处于活动状态。再请求一次会得到 `409`，命令行会提示另一次运行占用着该范围。
+
+**跳过未变化的链接来源**。链接图重建会记住每个工作项描述、评论和维基页面在上次构建链接时的样子，并跳过此后文本没有变化的那些。以下情况下，文本仍会重建：
+
+- 它包含指向缺失对象的链接，或者提到了构建时还不存在的项目标识或 `[[Word:Page]]` 页面：目标现在可能已经存在；
+- 它链接到的对象在其链接构建之后发生了变化（页面移入回收站、被重命名或移动，工作项被移动或重新编号），它通过重命名留下的重定向链接到某个页面，或者有人上传了一个与它所链接的文件同名的更新文件；
+- 自构建以来创建了项目或更改了项目标识：某个标识现在可能指向另一个项目。因此，发生这类变化后的第一次重建会把每段文本都重建一次。
+
+在某段文本上次构建之前 10 分钟内的变化，都按构建之后的变化计算，这样重建读取文本时仍在保存中的变化永远不会被漏掉。如果没有其他变化，第二次重建只做读取。如果仍想全部重建（例如链接看起来不对），加上 `?force=true` 或 `--force`（`make rebuild-links ARGS=--force`）。
+
+**进度**。设置卡片显示当前计数；中途停止的任务会显示 *在约 M 个中处理了 N 个后停止；下次运行会从这里继续。* 管理员可以通过 REST API 读取同样的记录：
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" https://specivo.example.com/api/v1/admin/maintenance-jobs/
+```
+
+每一项给出任务（`embedding_backfill`、`embedding_model_retire`、`fts_reindex`、`link_rebuild`）及其范围（`instance`、`project:<id>`、`model:<id>`），以及 `state`（`running`、`done` 或 `failed`，失败时附 `error`：只有错误类型，完整错误在 worker 日志中）、`processed` 与 `total`（对整个实例的运行，这是根据数据库统计信息得出的估计值，由 `total_is_estimate` 标明）、`percent`、`started_at`、`last_batch_at` 和 `attempts`（1 加上每次续做的次数）。仍显示 `running` 但 `last_batch_at` 已经很旧的任务，说明它的 worker 已经丢失；再次启动它即可续做。每个任务的状态端点都以 `job` 字段携带同样的记录：`.../search/reindex/status/`、`.../links/rebuild/status/`、`/api/v1/admin/embedding-models/{id}/backfill/status/`，以及正在删除的模型的 `/api/v1/admin/embedding-models/{id}/retire/status/`。模型的停用是一个后台任务，会以逐渐加长的间隔重试；它的任务丢失时，状态中会显示 `stale: true`，对该模型再发一次 `DELETE` 即可重新启动它（见[更换模型](semantic-search.md#changing-the-model)）。
+
+不是管理员的项目管理者可以看到项目的搜索索引和链接重建进度（`state`、`processed`、`total`、`resumable`）以及来源数量，但看不到任务的 `cursor`、`params` 或 `task_id`，也看不到有多少链接来源被重建或跳过，以及各个来源的错误：这些取决于指向该管理者可能看不到的项目的链接。
+
+失败的向量嵌入回填会在一分钟后重试一次。在此之前，它一直持有该模型的运行锁，所以中间不会启动该模型的其他回填；只有当任务仍是失败的那一个时，重试才会续做。如果某个回填所用的模型不产生任何向量（其文件已被删除），它会以 `EmbeddingUnavailableError` 停止，而不是在什么都没嵌入的情况下完成。
 
 ## 邮件（SMTP） {#email-smtp}
 
@@ -442,7 +679,7 @@ Sitemap: https://specivo.example.com/sitemap.xml
 
 ## 搜索速率限制 {#search-rate-limits}
 
-每次搜索都要在数据库中执行查询，混合搜索或语义搜索还要在服务器的 CPU 上运行[嵌入模型](#semantic-search-model)。因此搜索按客户端地址限速，适用于搜索页面和 REST 搜索端点（`GET /api/v1/search/`），适用于所有搜索模式，对有账户和没有账户的人都生效。没有账户的人使用的搜索与其他人相同，默认为混合搜索，但只能搜到不登录就可以阅读的内容。
+每次搜索都要在数据库中执行查询，混合搜索或语义搜索还要在服务器的 CPU 上运行[嵌入模型](#semantic-search-model)（在 `celery-embeddings` worker 中，见[搜索查询在哪里嵌入](#query-embedding)）。因此搜索按客户端地址限速，适用于搜索页面和 REST 搜索端点（`GET /api/v1/search/`），适用于所有搜索模式，对有账户和没有账户的人都生效。没有账户的人使用的搜索与其他人相同，默认为混合搜索，但只能搜到不登录就可以阅读的内容。
 
 | 变量 | 用途 / 默认值 |
 |---|---|
@@ -476,6 +713,8 @@ Specivo 在以下场合使用客户端的 IP 地址：按地址的速率限制�
 - **`TRUSTED_PROXY_HOPS`**：Specivo 前面串联了几层代理。客户端地址取 `X-Forwarded-For` 中从右往左数的第这么多个条目。它左边的内容都是客户端写的，会被忽略，所以没有人能靠发送这个请求头来自选地址。默认 `1`。
 
 请列出代理的确切地址，而不是整个私有网段：受信任网段中的任何主机都可以冒充任意客户端。
+
+**这两项设置都与安全相关**。如果 `TRUSTED_PROXY_HOPS` 大于实际的代理层数，或者受信任网段比你的代理更宽，客户端就可以把自己写的地址放进 `X-Forwarded-For`，而 Specivo 会相信它。这样它就能绕过按地址的速率限制和 API 密钥的 IP 允许列表，并把任意地址写进审计日志。按地址记录的审计行（例如从第二个地址播放录制文件）按每人每小时设有上限，所以自选地址无法刷爆审计日志；但其中地址的可靠程度，完全取决于这两项设置。
 
 ### 内置栈 {#the-bundled-stack}
 
@@ -580,6 +819,7 @@ MCP 响应是流式的。内置 nginx 已经为此配置好。如果 Specivo 前
 - **不缓冲响应**。nginx 的写法：`proxy_buffering off;`。Specivo 还会发送 `X-Accel-Buffering: no`，基于 nginx 的代理会遵从它。
 - **允许长时间的响应**。智能体连接期间会一直保持一个流，Specivo 每 15 秒在流上发送一次保活消息。读取超时至少一分钟就够了；内置 nginx 使用 `proxy_read_timeout 24h;`。
 - **以 HTTP/1.1 或更高版本连接 Specivo**，并启用 keep-alive。nginx 的写法：`proxy_http_version 1.1;` 和 `proxy_set_header Connection "";`。
+- **接受最大 4 MB 的请求体**。对于更大的 MCP 请求，Specivo 在读取之前就以 HTTP 413 拒绝；在 API 密钥检查通过之前不读取任何请求体；请求体超过 60 秒仍未传完时返回 408（最大的工具调用，即 1 MB 的转录稿导入，也绰绰有余）。内置 nginx 在 `/mcp/` 上设置了 `client_max_body_size 4m;`，并且和大多数代理一样，先接收完整个请求体再转发请求，所以密钥检查在代理拿到请求体之后才执行；前面的代理可以更早地拒绝更大的请求体，但不应拒绝更小的。
 
 代理切断流并不会结束会话：智能体会重新连接并继续工作。
 
@@ -737,6 +977,8 @@ REALTIME_ENABLED=false
 | `AI_USAGE_INGEST_RATE_LIMIT_PER_MINUTE` | 一个账户每分钟可向 [AI 使用上报 API](../ai-agents/reporting-ai-usage.md) 发送的批次数，超过后 Specivo 返回 429。默认 `60`。 |
 | `WEBHOOK_TIMEOUT` | 外发 Webhook 的请求中每个步骤（连接、发送、读取响应）可用的秒数。默认 `30`；一次完整的尝试总会在 60 秒后被中断。 |
 
+外发 Webhook 的投递日志会把成功和失败的投递保留 30 天。每小时运行的清理任务每次删除 1,000 条更早的记录，直到删完或运行满一分钟为止，这足以应对每小时数十万次投递；更多的积压会在后续几次运行中逐步消化。等待中的投递永远不会被删除。
+
 ## 单点登录：恢复访问 {#single-sign-on-getting-back-in}
 
 身份提供商在 **管理 → 单点登录** 中配置，登录页面的设置在 **管理 → 设置 → 认证** 中。这些设置可以隐藏密码表单、让登录页面直接跳转到某个提供商，以及只允许管理员使用密码登录。它们都不会把管理员锁在外面：
@@ -796,18 +1038,35 @@ docker compose exec api python -m specivo.cli.download_model   # or: make downlo
 
 没有专门用来开启它的设置：模型文件在 `SPECIVO_DATA_DIR/models` 中，它就是开启的。没有这些文件时，关键词搜索和其他一切功能正常工作，混合搜索的行为与关键词搜索相同。只支持这个内置的本地模型：没有托管的嵌入服务提供商，没有自带密钥（BYOK）选项，也无法切换到其他模型（见[更换模型](semantic-search.md#changing-the-model)）。
 
-向量嵌入以半精度向量存储，每个模型有自己的分区和自己的向量索引；维度不超过 4,000 的模型会建立索引，删除模型会立即删除它的向量。见[向量索引](semantic-search.md#vector-index)。
+向量嵌入以半精度向量存储，每个模型有自己的分区和自己的向量索引；维度不超过 4,000 的模型会建立索引；删除模型时，它的向量在后台删除，不会锁住搜索。见[向量索引](semantic-search.md#vector-index)。
 
 | 变量 | 用途 / 默认值 |
 |---|---|
 | `EMBEDDING_ONNX_THREADS` | 模型可使用的 CPU 线程数。默认 `2`；`0` 表示使用所有核心。 |
 | `EMBEDDING_WORKER_CONCURRENCY` | `celery-embeddings` 容器中的进程数。默认 `1`；每个进程都会加载一份自己的模型副本。 |
 | `EMBEDDING_QUEUE` | 嵌入任务的 Celery 队列。默认 `embeddings`，由 `celery-embeddings` 读取；设为 `celery` 则改在 `celery-worker` 中运行。 |
+| `SEARCH_QUERY_EMBEDDER` | 搜索查询在哪里嵌入：`worker`（默认），由读取 `EMBEDDING_QUEUE` 的 worker 嵌入，`api` 从不加载模型；`local`，在每个 `api` 进程中嵌入，适用于没有 Celery worker 的部署。见[搜索查询在哪里嵌入](#query-embedding)。 |
+| `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` | 搜索等待 worker 返回查询向量的秒数，超时后退回关键词匹配。默认 `3`（最多 `10`）。 |
 | `SEARCH_INDEX_COMMENTS` | 为评论建立搜索索引。默认 `true`。 |
 | `SEARCH_MIN_COMMENT_LENGTH` | 短于这个字符数的评论不建立索引。默认 `20`。 |
 | `SEARCH_EXCLUDE_BOT_COMMENTS` | 跳过通过 API 密钥或由服务账户发表的评论。默认 `true`。 |
 | `SEARCH_HNSW_EF_SEARCH` | 每次向量索引扫描时 pgvector 候选列表的大小（`hnsw.ef_search`，10 到 1000）。值越高，越能可靠地找到真正最近的匹配，速度也略慢。默认 `100`。 |
 | `SEARCH_SEMANTIC_OVERFETCH` | 每个所需结果从向量索引中读取的最近文本块数量，读取之后才会剔除读者无权查看的结果（1 到 50）。默认 `4`。见[向量索引](semantic-search.md#vector-index)。 |
+| `VECTOR_INDEX_BUILD_MEMORY` | 构建一个模型的向量索引时使用的内存（`maintenance_work_mem`），范围 `64MB` 到 `2047GB`，写法如 `512MB` 或 `1GB`。默认 `256MB`。使用并行 worker 时，它必须能放进数据库容器的 `/dev/shm`（`DB_SHM_SIZE`），否则构建会失败。见[构建索引](semantic-search.md#building-the-index)。 |
+| `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` | 向量索引构建可使用的额外进程数（`max_parallel_maintenance_workers`，0 到 64）。默认 `0`。使用 worker 时，数据库容器的 `/dev/shm` 要大于构建内存：先调高 `DB_SHM_SIZE`。 |
+| `DB_SHM_SIZE` | 内置 `db` 容器的共享内存（`shm_size`），用于并行索引构建和并行查询。默认 `1g`。 |
 | `SEARCH_SEMANTIC_MIN_SIMILARITY` | 文本块要算作语义匹配所需的最低余弦相似度（-1 到 1）；在混合搜索中，它只作用于仅凭语义找到的匹配。默认不设置，此时使用模型自身的最低值（`multilingual-e5-small` 为 `0.82`）；`-1` 表示关闭。见[最低相似度](semantic-search.md#minimum-similarity)。 |
+
+### 搜索查询在哪里嵌入 {#query-embedding}
+
+混合搜索或语义搜索要用同一个模型把查询转换为向量。`api` 不会为此加载模型，也不需要模型文件：`celery-embeddings` worker 本来就为建立索引持有模型，它同时嵌入查询，并通过 Valkey 把向量返回。不会新增任何网络监听端口，`api` 容器保持不含模型时的大小（约 300 MB）。在最近 `SEARCH_QUERY_EMBEDDING_CACHE_SECONDS` 秒内出现过的查询直接由缓存回答，不会发到 worker。查询只有前 1,000 个字符会被嵌入。
+
+worker 在自己的数据库中查找模型，并使用与被比较的向量相同的模型和前缀（`multilingual-e5-small` 为 `query: `）嵌入查询；`api` 只接受来自该模型的向量。如果 worker 在 `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` 秒内没有回答（已停止、繁忙、启动后仍在加载模型，或那里缺少模型文件），这次搜索退回关键词匹配，`api` 日志会记录一次：`No embeddings worker answers search query embeddings ...`、`The embeddings worker did not answer a search query embedding within ...` 或 `The embeddings worker gave no vector for a search query (...)`。搜索在等待 worker 时，只要可以，就会把数据库连接还给连接池：仅限读取类请求（页面或 API 的 `GET`、只读的 MCP 工具），且其事务中没有要写入的内容。匿名访客的搜索在保存点（savepoint）内运行，会一直占用连接，因此最多只等待一秒（如果超时设置更短，则以超时为准）；其他无法归还连接的请求也是如此。
+
+**搜索文本会经过 Valkey。** 每个请求和回复都用由 `SECRET_KEY` 派生的密钥加密并认证，因此查询文本不会以明文保存在 Valkey 或其追加日志（AOF）中；没有 `SECRET_KEY` 的 Valkey 客户端既不能读取查询，也不能伪造回答。所以 `api` 和 `celery-embeddings` 必须使用同一个 `SECRET_KEY`（内置的 Compose 文件把 `.env` 中的值同时提供给两者）。Valkey 只应能从 Compose 网络内部访问，内置部署就是这样：它不对外发布 Valkey 端口。使用外部服务器（`REDIS_URL`）时，请使用 `rediss://`（TLS），并使用一个不与其他应用或其他 Specivo 实例共用的数据库编号。`api` 和 worker 用各自的时钟比较请求的截止时间，因此部署在多台主机上时要保持时钟同步。
+
+只读取嵌入队列的 worker（`celery-embeddings`）在启动时加载模型，加载完成后才开始回答。设置 `EMBEDDING_QUEUE=celery` 时，由通用的 `celery-worker` 读取嵌入任务并回答查询；它的每个进程在第一次查询或嵌入任务时加载模型，所以要按 `celery-worker` 的进程数为每个进程预留一份模型内存。只有 `prefork`（默认）和 `solo` 两种 Celery 进程池会回答查询；使用其他进程池启动的 worker 会记录一条警告，搜索退回关键词匹配。
+
+完全不使用 Celery 时（例如开发环境的单进程），设置 `SEARCH_QUERY_EMBEDDER=local`：此时每个 `api` 进程在首次语义搜索时加载自己的一份模型，与 0.19.0 之前相同。
 
 它的用途、现有内容如何建立索引、如何确认它在工作以及故障排查，见[语义搜索与向量嵌入](semantic-search.md)。离线主机见[离线部署](air-gapped.md#semantic-search-offline)。

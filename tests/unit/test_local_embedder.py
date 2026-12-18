@@ -220,3 +220,68 @@ class TestGetLocalEmbedder:
 
         instance = get_local_embedder("multilingual-e5-small")
         assert isinstance(instance, LocalEmbedder)
+
+
+# ---------------------------------------------------------------------------
+# encode_batch() — one inference call, the same vectors as encode()
+# ---------------------------------------------------------------------------
+
+
+class _Encoded:
+    def __init__(self, ids: list[int]) -> None:
+        self.ids = ids
+        self.attention_mask = [1] * len(ids)
+
+
+class _CharTokenizer:
+    """One token per character (id = code point % 50 + 1); 0 is left for padding."""
+
+    def encode(self, text: str) -> _Encoded:
+        return _Encoded([ord(c) % 50 + 1 for c in text])
+
+    def encode_batch(self, texts: list[str]) -> list[_Encoded]:
+        return [self.encode(text) for text in texts]
+
+
+class _LookupSession:
+    """A model whose token embeddings are rows of a fixed table: padding (id 0) has a vector of its own."""
+
+    def __init__(self, dims: int = 6) -> None:
+        self.table = np.random.default_rng(7).normal(size=(64, dims)).astype(np.float32)
+        self.calls = 0
+
+    def run(self, _outputs, feeds):
+        self.calls += 1
+        return [self.table[feeds["input_ids"]]]
+
+
+class TestEncodeBatch:
+    def _embedder(self, tmp_path: Path):
+        from specivo.services.local_embedder import LocalEmbedder
+
+        embedder = LocalEmbedder(model_dir=tmp_path, model_name="fake")
+        embedder._tokenizer = _CharTokenizer()
+        embedder._session = _LookupSession()
+        return embedder
+
+    def test_matches_encode_one_by_one_despite_padding(self, tmp_path: Path):
+        embedder = self._embedder(tmp_path)
+        texts = ["a", "pump station", "valve", "a much longer text than the others"]
+
+        batched = embedder.encode_batch(texts)
+        single = [embedder.encode(text) for text in texts]
+
+        assert len(batched) == len(texts)
+        for got, want in zip(batched, single, strict=True):
+            assert got == pytest.approx(want, abs=1e-5)
+            assert math.sqrt(sum(v * v for v in got)) == pytest.approx(1.0, abs=1e-5)
+
+    def test_runs_one_inference_per_batch(self, tmp_path: Path):
+        embedder = self._embedder(tmp_path)
+        embedder.encode_batch(["one", "two", "three"])
+        assert embedder._session.calls == 1
+
+    def test_an_empty_batch_runs_nothing(self, tmp_path: Path):
+        embedder = self._embedder(tmp_path)
+        assert embedder.encode_batch([]) == []
+        assert embedder._session.calls == 0

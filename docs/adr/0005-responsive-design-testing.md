@@ -4,7 +4,7 @@
 **Revised:** 2026-09-08 — refreshed the test counts as pages were added. 2026-11-06 — removed the
 visual regression baselines (see below); structural assertions are the only automated layer.
 **Status:** Accepted
-**Deciders:** Boris
+**Deciders:** Maintainers
 
 ## Context
 

@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from specivo.services.hermes_event_service import (
+    EVENT_MAP,
     KIND_APPROVAL,
     KIND_SESSION_END,
     KIND_SESSION_START,
@@ -122,13 +123,20 @@ def test_long_values_are_cut() -> None:
 
 
 def test_every_new_audit_event_has_a_category() -> None:
-    hermes = [
-        e for e in AuditEvent if e.name.startswith(("AGENT_", "HERMES_")) and e != AuditEvent.AGENT_SESSION_LINKED
-    ]
-    assert len(hermes) == 11
-    assert all(e in EVENT_CATEGORIES for e in hermes)
-    assert EVENT_CATEGORIES[AuditEvent.HERMES_RECEIVER_CREATED] == AuditCategory.ADMINISTRATION
-    assert EVENT_CATEGORIES[AuditEvent.AGENT_TOOL_CALLED] == AuditCategory.AGENTS
+    # The events the Hermes receiver writes, taken from its own tables rather than
+    # from a name prefix: other features also name events AGENT_* (e.g. the agent
+    # activity retention purge, which belongs to AI usage).
+    ingested = {audit_event for _kind, audit_event, _details in EVENT_MAP.values()}
+    assert len(ingested) == 7
+    assert all(EVENT_CATEGORIES[e] == AuditCategory.AGENTS for e in ingested)
+    # The receiver's own events, each with its category: a new HERMES_* event must be added here.
+    receiver = {e: EVENT_CATEGORIES.get(e) for e in AuditEvent if e.name.startswith("HERMES_")}
+    assert receiver == {
+        AuditEvent.HERMES_EVENT_REJECTED: AuditCategory.AGENTS,
+        AuditEvent.HERMES_RECEIVER_CREATED: AuditCategory.ADMINISTRATION,
+        AuditEvent.HERMES_RECEIVER_UPDATED: AuditCategory.ADMINISTRATION,
+        AuditEvent.HERMES_RECEIVER_DELETED: AuditCategory.ADMINISTRATION,
+    }
 
 
 def test_signatures() -> None:

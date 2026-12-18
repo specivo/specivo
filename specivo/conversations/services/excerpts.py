@@ -47,6 +47,7 @@ from specivo.conversations.services.transcript_text import (
 )
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in
 
 CODE_BAD_RANGE = "bad_passage_range"
 CODE_BAD_SPAN = "bad_link_span"
@@ -409,7 +410,7 @@ async def delete_excerpts(session: AsyncSession, ids: Iterable[int]) -> None:
     wanted = sorted(set(ids))
     if wanted:
         await session.execute(
-            delete(Excerpt).where(Excerpt.id.in_(wanted)).execution_options(synchronize_session=False)
+            delete(Excerpt).where(id_in(Excerpt.id, wanted)).execution_options(synchronize_session=False)
         )
 
 
@@ -443,7 +444,7 @@ async def renormalize(session: AsyncSession, conversation_id: int, ids: Iterable
             )
             .join(start, and_(start.id == ExcerptPart.passage_id, start.conversation_id == conversation_id))
             .outerjoin(end, and_(end.id == ExcerptPart.end_passage_id, end.conversation_id == conversation_id))
-            .where(ExcerptPart.excerpt_id.in_(wanted), ExcerptPart.conversation_id == conversation_id)
+            .where(id_in(ExcerptPart.excerpt_id, wanted), ExcerptPart.conversation_id == conversation_id)
             .order_by(ExcerptPart.excerpt_id, ExcerptPart.position)
             # The hooks move parts with bulk statements: read the rows as stored, not as loaded before.
             .execution_options(populate_existing=True)
@@ -456,7 +457,7 @@ async def renormalize(session: AsyncSession, conversation_id: int, ids: Iterable
         (
             await session.execute(
                 select(ExcerptPart.excerpt_id, func.count())
-                .where(ExcerptPart.excerpt_id.in_(list(grouped)))
+                .where(id_in(ExcerptPart.excerpt_id, list(grouped)))
                 .group_by(ExcerptPart.excerpt_id)
             )
         ).all()

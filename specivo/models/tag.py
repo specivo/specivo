@@ -33,9 +33,9 @@ class Tag(Base, TimestampMixin):
     __tablename__ = "tags"
 
     __table_args__ = (
-        Index("ix_tags_project_id", "project_id"),
         Index("ix_tags_created_by_id", "created_by_id", postgresql_where=text("created_by_id IS NOT NULL")),
-        # Case-insensitive uniqueness per project (mirrors ix_metadata_presets_slug_lower).
+        # Case-insensitive uniqueness per project (mirrors ix_metadata_presets_slug_lower). It
+        # leads with project_id, so it also serves the project lookups and the cascade.
         Index("uq_tags_project_name_lower", "project_id", text("lower(name)"), unique=True),
     )
 

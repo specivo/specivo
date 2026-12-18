@@ -65,6 +65,7 @@ from specivo.core.i18n import format_date, recipient_locale
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import gettext_lazy as _l
 from specivo.core.money import Money
+from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_reimbursement_claim import (
@@ -80,6 +81,7 @@ from specivo.models.ai_reimbursement_claim import (
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services import acting_principal
 from specivo.services.ai_spend_billing import reimburse_factors
 from specivo.services.api_key_scope import is_global_admin, require_unlimited_key
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -262,8 +264,8 @@ class AiReimbursementClaimService:
 
     @staticmethod
     def can_decide(viewer: User, claim: AiReimbursementClaim) -> bool:
-        """Global administrators, on somebody else's claim."""
-        return is_global_admin(viewer) and claim.user_id != viewer.id
+        """Global administrators, on somebody else's claim (nor on the claim of the person an agent acts for)."""
+        return is_global_admin(viewer) and claim.user_id not in {viewer.id, *acting_principal.people_acted_for(viewer)}
 
     @staticmethod
     def can_hold(user: User) -> bool:
@@ -280,6 +282,10 @@ class AiReimbursementClaimService:
             raise PermissionDeniedError(_("Only administrators approve, reject or pay AI reimbursement claims."))
         if claim.user_id == actor.id:
             raise PermissionDeniedError(_("You cannot decide on your own AI reimbursement claim."))
+        if claim.user_id in acting_principal.people_acted_for(actor):
+            raise PermissionDeniedError(
+                _("An agent cannot decide on the AI reimbursement claim of the person it works for.")
+            )
 
     # -- reading --------------------------------------------------------------
 
@@ -739,7 +745,7 @@ class AiReimbursementClaimService:
         rows = {int(r.key["entry"]): r for r in report.rows if r.key.get("entry") is not None and not r.seat_only}
         if not rows or not report.reimbursable_shown:
             raise _invalid("Nothing to reimburse in this month", "month", code="ai_reimbursement_claim_empty")
-        loaded = await session.execute(select(AiUsageEntry).where(AiUsageEntry.id.in_(list(rows))))
+        loaded = await session.execute(select(AiUsageEntry).where(id_in(AiUsageEntry.id, list(rows))))
         live = sorted(loaded.scalars().all(), key=lambda e: (e.usage_date, e.id))
         factors = await reimburse_factors(session, ((e.payer, e.billing_account_id, e.project_id) for e in live))
         out: list[AiReimbursementClaimEntry] = []

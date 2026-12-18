@@ -8,9 +8,10 @@ import os
 
 from celery import Celery
 from celery.schedules import crontab
-from celery.signals import worker_init
+from celery.signals import after_setup_logger, after_setup_task_logger, worker_init
 
 from specivo.core.celery_beat import default_schedule_file
+from specivo.core.task_limits import FamilyTimeLimits
 
 # Use REDIS_URL env var directly for the broker — avoids triggering
 # pydantic-settings validation (which requires SECRET_KEY etc.) at import time.
@@ -28,6 +29,9 @@ _WEBHOOK_SWEEP_INTERVAL_SECONDS = 60
 _NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS = 60
 # Mirrors specivo.tasks.agent_sessions.REFRESH_INTERVAL_SECONDS; a literal for the same reason.
 _AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS = 300
+#: How often the AI usage deltas are folded into the daily rollup. Reads are exact without it;
+#: it only keeps the delta log (which every report also reads) short.
+_AI_USAGE_COMPACT_INTERVAL_SECONDS = 60
 # Mirrors specivo.core.constants.REPOSITORY_SWEEP_INTERVAL_SECONDS; a literal for the same reason.
 _REPOSITORY_SWEEP_INTERVAL_SECONDS = 300
 # Mirrors specivo.services.audit_throttle.SWEEP_INTERVAL_SECONDS; a literal for the same reason.
@@ -67,6 +71,9 @@ celery_app.config_from_object(
         "result_serializer": "json",
         "accept_content": ["json"],
         "timezone": "UTC",
+        # Soft and hard time limits of every task: its decorator's, else its family's
+        # (specivo.core.task_limits, CELERY_SOFT_TIME_LIMIT_<FAMILY>).
+        "task_annotations": [FamilyTimeLimits()],
         "task_routes": {
             "specivo.tasks.embeddings.embed_search_sources": {"queue": EMBEDDING_QUEUE},
             "specivo.tasks.embeddings.backfill_model_embeddings": {"queue": EMBEDDING_QUEUE},
@@ -86,6 +93,11 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.cleanup.ensure_audit_partitions",
                 "schedule": 86400,  # daily
             },
+            # Attach constraints a failed partition run left on a default: they refuse writes of their month.
+            "drop-partition-exclusions": {
+                "task": "specivo.tasks.cleanup.drop_partition_exclusions",
+                "schedule": 900,  # every 15 minutes
+            },
             # Month partitions of the conversation kinds in use (also run once at worker start).
             "ensure-conversation-partitions": {
                 "task": "specivo.tasks.conversations.ensure_conversation_partitions",
@@ -99,10 +111,24 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.cleanup.purge_old_notifications",
                 "schedule": 86400,  # daily
             },
+            # Agent work activity past AGENT_ACTIVITY_RETENTION_DAYS (usage entries stay).
+            "purge-agent-work-activities": {
+                "task": "specivo.tasks.cleanup.purge_agent_work_activities",
+                "schedule": crontab(minute=20, hour=2),
+            },
+            # Credential audit rows past CREDENTIAL_AUDIT_RETENTION_MONTHS (issued credentials stay).
+            "purge-credential-audit-logs": {
+                "task": "specivo.tasks.cleanup.purge_credential_audit_logs",
+                "schedule": crontab(minute=25, hour=2),
+            },
             # Meeting recordings past their project's meeting_media_retention_days (transcripts stay).
             "expire-meeting-media": {
                 "task": "specivo.tasks.meetings.expire_meeting_media",
                 "schedule": crontab(minute=30, hour=2),
+            },
+            "sweep-orphan-attachments": {
+                "task": "specivo.tasks.cleanup.sweep_orphan_attachments",
+                "schedule": crontab(minute=40, hour=2),
             },
             # Conversations whose project or owner is gone, member rows of deleted users (reported),
             # and meeting conversations whose access drifted from the meeting's (repaired).
@@ -129,6 +155,13 @@ celery_app.config_from_object(
             "check-ai-spend-budgets": {
                 "task": "specivo.tasks.ai_usage.check_ai_spend_budgets",
                 "schedule": 3600,  # hourly
+            },
+            # The AI usage deltas the entry triggers append, folded into ai_usage_daily (one run at a
+            # time under an advisory lock; a run that finds another skips).
+            "compact-ai-usage-rollup": {
+                "task": "specivo.tasks.ai_usage.compact_ai_usage_rollup",
+                "schedule": _AI_USAGE_COMPACT_INTERVAL_SECONDS,
+                "options": {"expires": _AI_USAGE_COMPACT_INTERVAL_SECONDS - 10},
             },
             # Agent sessions read model: rows of the windows active lately (their last activity, end and
             # client are not written live). Bounded per run; reporter data is rebuilt after each ingest.
@@ -168,6 +201,12 @@ celery_app.config_from_object(
             "sweep-similar-links": {
                 "task": "specivo.tasks.link_suggestions.sweep_similar_links",
                 "schedule": crontab(minute=40, hour=3),
+            },
+            # Planner statistics of the vector tables' partitioned parents, which autovacuum never
+            # analyzes (it does their partitions). After the nightly link sweep has written vectors.
+            "analyze-vector-tables": {
+                "task": "specivo.tasks.vector_storage.analyze_vector_tables",
+                "schedule": crontab(minute=0, hour=4),
             },
             # Concept extraction with each project's own AI provider: only projects that switched
             # it on, and only their changed issues and pages, up to each project's run limit.
@@ -220,6 +259,19 @@ if MEDIA_WORKER:
     )
 
 
+@after_setup_logger.connect
+@after_setup_task_logger.connect
+def _redact_worker_logs(**_kwargs) -> None:
+    """Put the log redaction (feed tokens, database row details) on the handlers Celery just set up.
+
+    Covers the worker, the beat and the media worker, and ``celery.app.trace``
+    (a failed task's traceback).
+    """
+    from specivo.core.logging import install_feed_token_redaction
+
+    install_feed_token_redaction()
+
+
 @worker_init.connect
 def _bootstrap_worker(**_kwargs) -> None:
     """Load plugins in the worker the same way ``create_app()`` does.
@@ -254,8 +306,10 @@ def _warn_about_app_url() -> None:
         from specivo.core.config import get_settings
 
         log_app_url_warning(get_settings(), component="worker")
-    except Exception as exc:  # a start-up check must not stop the worker  # noqa: BLE001
-        logging.getLogger(__name__).warning("APP_URL check at worker start failed: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - a start-up check must not stop the worker
+        from specivo.core.error_text import describe_error
+
+        logging.getLogger(__name__).warning("APP_URL check at worker start failed: %s", describe_error(exc))
 
 
 # Eagerly import every task module so that @celery_app.task decorators
@@ -273,6 +327,7 @@ from specivo.tasks import (  # noqa: E402, F401
     agent_sessions,
     ai_model_prices,
     ai_usage,
+    audit_issue_ids,
     audit_throttle,
     cleanup,
     concepts,
@@ -289,5 +344,6 @@ from specivo.tasks import (  # noqa: E402, F401
     repositories,
     search,
     valkey_memory,
+    vector_storage,
     webhooks,
 )

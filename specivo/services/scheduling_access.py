@@ -100,18 +100,15 @@ class Access:
 
     async def _field_rules(self, issue: Issue, move: Move) -> tuple[str, str | None] | None:
         """Rule 9: the workflow field rules judge the date write as they judge any edit."""
-        from specivo.services.issue_service import IssueService
+        from specivo.services.workflow_service import WorkflowService, WorkflowWrite
 
         data = IssueUpdate(start_date=move.new_start, due_date=move.new_due, lock_version=issue.lock_version)
+        write = WorkflowWrite(issue, data, issue.status_id)
         try:
-            await IssueService().workflow_service.validate_field_rules(
-                self.session, issue, data, self.actor, issue.status_id
-            )
+            await WorkflowService().check(self.session, write, self.actor)
         except AppError as exc:
             return REASON_WORKFLOW, exc.message
-        if self.person is not None and not await agent_write_guard.workflow_allows(
-            self.session, self.person, issue, data, issue.status_id
-        ):
+        if self.person is not None and not await agent_write_guard.workflow_allows(self.session, self.person, write):
             # The person's rules are not shown: the same reason as any other refusal for them.
             return acting_principal.CODE_NOT_PERMITTED, None
         return None

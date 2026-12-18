@@ -239,6 +239,7 @@ async def test_a_run_over_every_conversations_service_joins_the_schemas_only_as_
     }
 
 
+@pytest.mark.allow_cross_schema_sql  # the statements cross on purpose: the harness guard would fail it
 async def test_a_new_join_of_passages_and_issues_is_caught(db_session: AsyncSession) -> None:
     with recorded_statements(db_session) as statements:
         await db_session.execute(select(Passage.id).join(Issue, Issue.id == Passage.number).limit(1))

@@ -10,10 +10,12 @@ agent accepting a link.
 Derived states (pure, see the unit tests):
 
 - :func:`confirmation`: ``explicit`` (person, agent, text, import, unknown),
-  ``confirmed`` (accepted by a signed-in person), ``agent_confirmed``
+  ``confirmed`` (accepted by a person in a browser session), ``agent_confirmed``
   (accepted through an API key or MCP, on behalf of a person or not),
   ``unconfirmed`` or ``rejected``; ``confirmed_channel_unknown`` for a link
-  accepted before provenance was recorded (who is known, the channel not). An agent accepting on behalf of a person
+  accepted before provenance was recorded, or with a login token sent as
+  ``Authorization: Bearer``, which anything holding it can send (who is
+  known, the channel not). An agent accepting on behalf of a person
   does not count as confirmed by a person: only the person's own act does.
 - :func:`acting`: for origins an agent or a run can have, whether it acted
   ``on_behalf_of`` a person, ``autonomous``-ly, or ``unknown`` (a row older
@@ -177,17 +179,20 @@ def confirmation_stamp(actor: User) -> ConfirmationStamp:
     """The ``confirmed_*`` values of *actor* accepting a link now (through a key or in a browser).
 
     As with :func:`stamp`, a browser is never assumed: with neither *actor*'s
-    key principal nor *actor* signed in, who confirmed is recorded and the
-    channel is not (``confirmed_channel_unknown``).
+    key principal nor *actor* signed in to a browser, who confirmed is
+    recorded and the channel is not (``confirmed_channel_unknown``). A login
+    token sent as ``Authorization: Bearer`` is not a browser
+    (``acting_principal.in_browser``): it records the channel as unknown.
     """
     from specivo.core.utils import utcnow
 
     principal = acting_principal.principal_for(actor.id)
     if principal is None or principal.api_key_id is None:
+        # Only a browser session proves a person; a login token may be held by anything.
         return ConfirmationStamp(
             confirmed_by_id=actor.id,
             confirmed_at=utcnow(),
-            confirmed_channel_unknown=not acting_principal.is_signed_in(actor.id),
+            confirmed_channel_unknown=not acting_principal.in_browser(actor.id),
         )
     return ConfirmationStamp(
         confirmed_by_id=actor.id,
@@ -258,6 +263,10 @@ def describe(row: Any) -> dict[str, Any]:
         "confirmed_by_id": row.confirmed_by_id,
         "confirmed_on_behalf_of_id": row.confirmed_on_behalf_of_id,
         "confirmed_at": row.confirmed_at,
+        # Only a concept mention keeps a rejection, and who made it.
+        "rejected_by_id": getattr(row, "rejected_by_id", None),
+        "rejected_on_behalf_of_id": getattr(row, "rejected_on_behalf_of_id", None),
+        "rejected_at": getattr(row, "rejected_at", None),
     }
 
 
@@ -280,17 +289,17 @@ def agent_confirm_allowed(settings: dict[str, Any] | None) -> bool:
 def refuse_key_enabling_agent_confirm(actor: User | None, *, enabling: bool) -> None:
     """Only a person signed in lets agents confirm links: a key switching it on is 403 ``api_key_not_allowed``.
 
-    An agent could otherwise turn on the setting that lets its own confirmations count. Switching it off
-    through a key stays allowed.
+    An agent could otherwise turn on the setting that lets its own confirmations count. A login token
+    sent as ``Authorization: Bearer`` counts as a key here (``acting_principal.through_key_or_token``).
+    Switching it off through a key stays allowed.
     """
     from specivo.core.exceptions import AppError
 
     if not enabling or actor is None:
         return
-    principal = acting_principal.principal_for(actor.id)
-    if principal is not None and principal.api_key_id is not None:
+    if acting_principal.through_key_or_token(actor.id):
         raise AppError(
             code="api_key_not_allowed",
-            message="An API key cannot let agents confirm links; sign in to change this setting",
+            message="An API key or login token cannot let agents confirm links; sign in to change this setting",
             status_code=403,
         )

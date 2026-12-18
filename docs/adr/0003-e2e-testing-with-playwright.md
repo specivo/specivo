@@ -5,7 +5,7 @@
 Page Object list and the suite size.
 **Revised:** 2026-09-15 — frontend bundles are generated, not committed; E2E needs a build first.
 **Status:** Accepted
-**Deciders:** Boris
+**Deciders:** Maintainers
 
 ## Context
 

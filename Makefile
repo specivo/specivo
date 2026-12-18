@@ -3,9 +3,10 @@
        migrate migrate-gen migrate-merge seed \
        lint-js test-db-up test-db-down test-db-reset test-ci \
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
-       install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage reindex-fts import-data \
+       install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage ai-usage-rollup issue-trees reindex-fts import-data \
        build bundle bundle-check sbom frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
-       sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso
+       sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso \
+       bench-up bench-generate bench-run bench-concurrency bench-compare bench-reset bench-down
 
 # Load environment from .env (if it exists). The shell environment overrides it.
 # .env is the only settings file: docker compose reads it for substitution and
@@ -65,7 +66,7 @@ endif
 help:  ## List the documented targets
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "  %-24s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 	@echo ""
-	@echo "Targets that run in the api container use: $(APP_COMPOSE)"
+	@echo "Targets that run in the app containers use: $(APP_COMPOSE)"
 	@echo "(the dev stack in a checkout; pass PROD=1 for the production stack)."
 
 # -----------------------------------------------------------------------------
@@ -205,7 +206,7 @@ lint:
 	$(RUN) ruff format --check .
 	$(RUN) lint-imports
 	$(RUN) python scripts/check_static_rules.py
-	$(RUN) mypy specivo/
+	$(RUN) mypy specivo/ bench/
 	sh scripts/check-action-pins.sh
 
 # ESLint on the frontend sources (frontend/js and the build script). Uses host
@@ -293,12 +294,18 @@ test-db-down:
 	$(TEST_COMPOSE) down
 	$(remove-old-test-redis)
 
-# Reset test DB: destroy and recreate (clears all leftover data)
+# Reset test DB: destroy and recreate (clears all leftover data). The migration needs a
+# SECRET_KEY to build its settings, and SECRET_KEY is not exported (above): it gets the public
+# CI test key, which a fresh test database never uses (no sealed secrets to rewrite). The
+# migration is pinned to the test database (TEST_DATABASE_URL, else the test stack's port), so
+# a DATABASE_URL from .env or the shell is never migrated with that key.
+TEST_MIGRATE = DATABASE_URL="$${TEST_DATABASE_URL:-postgresql+asyncpg://specivo:specivo@localhost:$${SPECIVO_TEST_DB_PORT:-5433}/specivo_test}" \
+	SECRET_KEY=ci-test-secret-key-minimum-32-bytes-for-hs256 ALLOW_INSECURE_SECRET_KEY=true
 test-db-reset:
 	$(TEST_COMPOSE) down -v
 	$(remove-old-test-redis)
 	$(TEST_COMPOSE) up -d --wait
-	$(RUN) alembic upgrade head
+	$(TEST_MIGRATE) $(RUN) alembic upgrade head
 
 # Compose smoke test of scripts/pg-upgrade.sh: builds the image, installs the stack in a
 # scratch directory on PostgreSQL 18, upgrades it to 19 and rolls back. Needs Docker and
@@ -377,17 +384,21 @@ sbom:  ## CycloneDX SBOM of the local image (IMAGE=... overrides specivo/specivo
 # Embedding model
 # ---------------------------------------------------------------------------
 
-# These run inside the running api container (see APP_COMPOSE above), so they
-# work from a release bundle as well as from a checkout.
+# These run inside the running containers (see APP_COMPOSE above), so they
+# work from a release bundle as well as from a checkout. The backfill loads the
+# embedding model, so it runs in the container that holds it anyway
+# (EMBED_SERVICE; set EMBED_SERVICE=celery-worker with EMBEDDING_QUEUE=celery),
+# never in api, whose memory is sized without a model.
+EMBED_SERVICE ?= celery-embeddings
 
 download-model:  ## Download the embedding model (~487 MB, checksum-verified) into the data dir (ARGS=--force)
 	$(APP_COMPOSE) exec api python -m specivo.cli.download_model $(ARGS)
 
 backfill-embeddings:  ## Rebuild search chunks and embed them (ARGS='--reembed --require-model')
-	$(APP_COMPOSE) exec api python -m specivo.cli.backfill_embeddings $(ARGS)
+	$(APP_COMPOSE) exec $(EMBED_SERVICE) python -m specivo.cli.backfill_embeddings $(ARGS)
 
-rebuild-links:  ## Rebuild the stored links of issues, comments and wiki pages (optionally PROJECT=KEY)
-	$(APP_COMPOSE) exec api python -m specivo.cli.rebuild_links $(if $(PROJECT),--project $(PROJECT),)
+rebuild-links:  ## Rebuild the stored links of issues, comments and wiki pages (optionally PROJECT=KEY, ARGS='--restart --force')
+	$(APP_COMPOSE) exec api python -m specivo.cli.rebuild_links $(if $(PROJECT),--project $(PROJECT),) $(ARGS)
 
 rebuild-agent-sessions:  ## Build agent sessions from stored usage and windows (dry run; ARGS='--apply [--user LOGIN] [--since DATE]')
 	$(APP_COMPOSE) exec api python -m specivo.cli.rebuild_agent_sessions $(ARGS)
@@ -395,8 +406,14 @@ rebuild-agent-sessions:  ## Build agent sessions from stored usage and windows (
 attribute-unattended-usage:  ## Give stored unattended usage the one issue its session created (dry run; ARGS='--apply [--since DATE]')
 	$(APP_COMPOSE) exec api python -m specivo.cli.attribute_unattended_usage $(ARGS)
 
-reindex-fts:  ## Rebuild FTS vectors (optionally PROJECT=KEY) after a language change
-	$(APP_COMPOSE) exec api python -m specivo.cli.reindex_fts $(if $(PROJECT),--project $(PROJECT),)
+ai-usage-rollup:  ## Check the daily AI usage rollup against the entries (ARGS='--rebuild' rebuilds it)
+	$(APP_COMPOSE) exec api python -m specivo.cli.ai_usage_rollup $(ARGS)
+
+issue-trees:  ## Check the issue trees (sub-task hierarchy) against the parent links (ARGS='--fix' repairs them)
+	$(APP_COMPOSE) exec api python -m specivo.cli.issue_trees $(ARGS)
+
+reindex-fts:  ## Rebuild FTS vectors (optionally PROJECT=KEY, ARGS=--restart) after a language change
+	$(APP_COMPOSE) exec api python -m specivo.cli.reindex_fts $(if $(PROJECT),--project $(PROJECT),) $(ARGS)
 
 import-data:  ## Import a bundle (SOURCE=bundle ARGS='--path /import/x.zip --dry-run'; ARGS=--help for the options)
 	$(APP_COMPOSE) exec api python -m specivo.cli.import_data $(if $(SOURCE),--source $(SOURCE),--list-sources) $(ARGS)
@@ -428,3 +445,42 @@ SSO_E2E_BIND := $(if $(filter Linux,$(shell uname -s)),0.0.0.0,127.0.0.1)
 
 test-e2e-sso: frontend-build sso-authentik-up  ## Start the test IdPs, run the SSO browser tests (checkout only)
 	E2E_SERVER_BIND=$${E2E_SERVER_BIND:-$(SSO_E2E_BIND)} $(RUN) pytest tests/e2e/test_sso_login.py -m 'e2e and sso_idp' -n 0
+
+# --- Scale benchmark (developer tool, bench/README.md) ------------------------
+# Its own stack (compose project spv-bench, PostgreSQL on 127.0.0.1:5495, Valkey on
+# :6412, a disk-backed volume). Not part of the test suite or CI. Run the heavy
+# targets on an otherwise idle machine; 1/100 needs about 4 GB of memory and disk.
+# BENCH_SCALE: 1/100 (default), 1/10, full or a fraction; PROFILE=tuned starts the
+# server with BENCH_TUNED. The compose project is pinned: the COMPOSE_* variables this
+# Makefile exports from .env must not point these commands at the app's own stack.
+BENCH_COMPOSE := env -u COMPOSE_PROJECT_NAME -u COMPOSE_FILE -u COMPOSE_PROFILES \
+	docker compose -p spv-bench -f bench/docker-compose.yml
+BENCH_SCALE ?= 1/100
+BENCH_TUNED ?= -c shared_buffers=1GB -c effective_cache_size=3GB -c work_mem=32MB \
+	-c maintenance_work_mem=1GB -c random_page_cost=1.1 -c max_parallel_workers_per_gather=4 \
+	-c shared_preload_libraries=pg_stat_statements,auto_explain -c auto_explain.log_min_duration=500ms \
+	-c auto_explain.log_analyze=on -c auto_explain.log_buffers=on -c auto_explain.log_nested_statements=on
+
+bench-up:  ## Start the scale benchmark stack (PROFILE=tuned for tuned server settings)
+	BENCH_PG_TUNING="$(if $(filter tuned,$(PROFILE)),$(BENCH_TUNED))" $(BENCH_COMPOSE) up -d --wait
+
+# Not dependent on bench-up: an `up` without the PROFILE the stack was started with would recreate the
+# server with the other settings.
+bench-generate:  ## Migrate, seed and load the benchmark dataset into the running stack (BENCH_SCALE=1/100; ARGS='--seed 7')
+	$(RUN) python -m bench generate --scale $(BENCH_SCALE) $(ARGS)
+
+bench-run:  ## Time the service calls per reader, warm and cold, into bench/results/ (ARGS='--only search')
+	$(RUN) python -m bench run $(ARGS)
+
+bench-concurrency:  ## Simulated users over HTTP against the app (ARGS='--users 30 --duration 60 --into FILE')
+	$(RUN) python -m bench concurrency $(ARGS)
+
+bench-compare:  ## Diff two result files, exit 1 on a regression (A=old.json B=new.json ARGS='--threshold 0.25')
+	@test -n "$(A)" -a -n "$(B)" || (echo "Usage: make bench-compare A=old.json B=new.json" && exit 1)
+	$(RUN) python -m bench compare $(A) $(B) $(ARGS)
+
+bench-reset:  ## Empty the benchmark database (drop and recreate it), keeping the stack
+	$(BENCH_COMPOSE) exec -T bench-db sh -c 'dropdb -U specivo --force specivo_bench && createdb -U specivo specivo_bench && psql -q -U specivo -d specivo_bench -f /docker-entrypoint-initdb.d/01-extensions.sql'
+
+bench-down:  ## Stop the benchmark stack and delete its volume (all its data)
+	$(BENCH_COMPOSE) down -v

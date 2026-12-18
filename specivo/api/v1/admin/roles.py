@@ -174,13 +174,14 @@ async def update_role(
     (422), and the Non member role refuses permissions outside its ceiling
     (422 ``role_permission_not_allowed``, ``details.not_allowed``). A request
     that changes nothing writes no audit event. An API key cannot change the
-    permissions or visibility of a role its own account holds (403
+    permissions or visibility of a role its own account, an agent of its
+    person or an administrator agent holds (403
     ``api_key_not_allowed``, ``key_self_grant``).
     """
     await refuse_key_editing_held_role(
         db,
         api_key_id=getattr(request.state, "api_key_id", None),
-        caller_id=admin.id,
+        caller=admin,
         role_id=role_id,
         fields=data.model_fields_set,
     )

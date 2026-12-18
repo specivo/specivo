@@ -4,7 +4,10 @@ Reads: every stored edge has an ``id`` and ``provenance`` (origin, who, the
 agent, for whom, the confirmation), edges read live have ``provenance: null``,
 and a reader who may not be shown people gets no names.
 
-Review: a person signed in confirms (``confirmed``); a key confirms only when
+Review: a person in a browser session confirms (``confirmed``); a login token
+sent as ``Authorization: Bearer`` is no browser: it needs the agent setting like
+a key and records the channel as unknown, and it cannot switch that setting on;
+a key confirms only when
 the project allows it (``agent_confirmed``, also on behalf of a person); an
 explicit link is 422 ``not_confirmable``; an edge the caller may not see is
 404 exactly like a missing one; a member without the permission is 403, and so
@@ -42,6 +45,7 @@ from tests.integration.link_review_helpers import (
     stored,
     use_browser,
     use_key,
+    use_login_token,
 )
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -321,7 +325,7 @@ async def test_an_agent_is_refused_what_its_person_cannot_see(client, db_session
     await grant(db, helper, world.home, ["view_issues", "edit_issues"])
     await add_permissions(db, cast.priya, world.home, ["edit_issues"])
     await allow_agents(db, world.home)
-    # Private and assigned to the agent: the agent sees it, Priya does not.
+    # Private and assigned to the agent: Priya does not see it, so her agent does not either (404, as missing).
     private = await issue(db, world, world.home, "Agent's own plan", private=True)
     private.assigned_to_id = helper.id
     await db.commit()
@@ -329,8 +333,7 @@ async def test_an_agent_is_refused_what_its_person_cannot_see(client, db_session
     await use_key(client, db, helper)
 
     resp = await _review(client, "confirm", f"mention:{row.id}")
-    assert resp.status_code == 403, resp.text
-    assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+    assert resp.status_code == 404, resp.text
     assert private.display_key not in resp.text
     assert (await stored(db, ConceptMention, row.id)).confirmed_at is None
 
@@ -366,6 +369,43 @@ async def test_the_agent_setting_is_switched_on_by_a_person_only(client, db_sess
     await use_key(client, db, cast.alex)
     resp = await client.patch(f"/api/v1/projects/{world.home.key}/", json={"ai_agent_confirm": False})
     assert resp.status_code == 200 and resp.json()["ai_agent_confirm"] is False
+
+
+async def test_a_login_token_is_not_a_browser_for_confirming(client, db_session, cast):
+    db, world = db_session, cast.world
+    root = await issue(db, world, world.home, "Root")
+    row = await mention(db, root, "Ledger")
+    await use_login_token(client, cast.alex)
+
+    resp = await _review(client, "confirm", f"mention:{row.id}")
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == "agent_confirm_not_allowed"
+    assert (await stored(db, ConceptMention, row.id)).confirmed_at is None
+
+    await allow_agents(db, world.home)
+    resp = await _review(client, "confirm", f"mention:{row.id}")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["provenance"]["confirmation"] == "confirmed_channel_unknown"
+    saved = await stored(db, ConceptMention, row.id)
+    assert saved.confirmed_by_id == cast.alex.id
+    assert saved.confirmed_via_api_key_id is None and saved.confirmed_channel_unknown is True
+
+    # The browser session makes it the person's own confirmation.
+    await use_browser(client, cast.alex)
+    resp = await _review(client, "confirm", f"mention:{row.id}")
+    assert resp.status_code == 200 and resp.json()["changed"] is True
+    assert resp.json()["provenance"]["confirmation"] == "confirmed"
+
+
+async def test_a_login_token_cannot_switch_the_agent_setting_on(client, db_session, cast):
+    db, world = db_session, cast.world
+    await add_permissions(db, cast.alex, world.home, ["manage_project"])
+    await use_login_token(client, cast.alex)
+    resp = await client.patch(f"/api/v1/projects/{world.home.key}/", json={"ai_agent_confirm": True})
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == "api_key_not_allowed"
+    await db.refresh(world.home)
+    assert not (world.home.settings or {}).get("ai_agent_confirm")
 
 
 async def test_malformed_edges_are_refused(client, db_session, cast):
@@ -539,7 +579,7 @@ async def test_an_agent_is_refused_an_edge_whose_far_end_its_person_cannot_see(c
     db, world = db_session, cast.world
     await allow_agents(db, world.home)
     here = await issue(db, world, world.home, "Here")
-    # Private and assigned to the agent: the agent sees it, Alex (its person) does not.
+    # Private and assigned to the agent: Alex (its person) does not see it, so the agent does not either.
     secret = await issue(db, world, world.home, "Agent's own plan", private=True)
     secret.assigned_to_id = cast.bot.id
     relation = IssueRelation(
@@ -550,8 +590,7 @@ async def test_an_agent_is_refused_an_edge_whose_far_end_its_person_cannot_see(c
     await use_key(client, db, cast.bot)
 
     resp = await _review(client, "confirm", f"relation:{relation.id}")
-    assert resp.status_code == 403, resp.text
-    assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
+    assert resp.status_code == 404, resp.text
     assert secret.display_key not in resp.text and "Agent's own plan" not in resp.text
     assert (await stored(db, IssueRelation, relation.id)).confirmed_at is None
 
@@ -576,3 +615,77 @@ async def test_the_switch_of_the_agent_setting_is_audited(client, db_session, ca
         .all()
     )
     assert [(r.user_id, r.details["old"], r.details["new"]) for r in rows] == [(cast.alex.id, False, True)]
+
+
+# -- who rejected, and refusals in the audit log --------------------------------
+
+
+async def _denied(db: AsyncSession, user_id: int, edge: str) -> list[SecurityAuditLog]:
+    stmt = only_own_audit_rows(
+        select(SecurityAuditLog)
+        .where(SecurityAuditLog.event_type == str(AuditEvent.ACCESS_DENIED), SecurityAuditLog.user_id == user_id)
+        .order_by(SecurityAuditLog.id)
+    )
+    return [row for row in (await db.execute(stmt)).scalars() if row.details.get("edge") == edge]
+
+
+async def test_a_rejected_mention_says_who_rejected_it_until_it_is_confirmed(client, db_session, cast):
+    db, world = db_session, cast.world
+    root = await issue(db, world, world.home, "Root")
+    row = await mention(db, root, "Ledger")
+    await allow_agents(db, world.home)
+    key_id = await use_key(client, db, cast.alex)
+
+    resp = await _review(client, "reject", f"mention:{row.id}")
+    assert resp.status_code == 200, resp.text
+    shape = resp.json()["provenance"]
+    assert shape["rejected_by"] == cast.alex.login and shape["rejected_at"]
+    saved = await stored(db, ConceptMention, row.id)
+    assert saved.rejected_by_id == cast.alex.id and saved.rejected_via_api_key_id == key_id
+    # A person's own key acts for nobody else: no person is recorded (as on the audit row).
+    assert saved.rejected_on_behalf_of_id is None
+
+    await use_browser(client, cast.alex)
+    resp = await _review(client, "confirm", f"mention:{row.id}")
+    assert resp.status_code == 200, resp.text
+    assert "rejected_by" not in resp.json()["provenance"]
+    saved = await stored(db, ConceptMention, row.id)
+    assert (saved.rejected_at, saved.rejected_by_id, saved.rejected_via_api_key_id) == (None, None, None)
+    assert saved.rejected_on_behalf_of_id is None
+
+
+async def test_an_agent_working_for_a_person_records_that_person_on_a_rejection(client, db_session, cast):
+    db, world = db_session, cast.world
+    root = await issue(db, world, world.home, "Root")
+    row = await mention(db, root, "Ledger")
+    await allow_agents(db, world.home)
+    key_id = await use_key(client, db, cast.bot)
+
+    resp = await _review(client, "reject", f"mention:{row.id}")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["provenance"]["rejected_on_behalf_of"] == cast.alex.login
+    saved = await stored(db, ConceptMention, row.id)
+    assert (saved.rejected_by_id, saved.rejected_via_api_key_id) == (cast.bot.id, key_id)
+    assert saved.rejected_on_behalf_of_id == cast.alex.id
+
+
+async def test_refused_reviews_are_audited_and_throttled(client, db_session, cast):
+    db, world = db_session, cast.world
+    root = await issue(db, world, world.home, "Root")
+    row = await mention(db, root, "Ledger")
+    edge = f"mention:{row.id}"
+
+    await use_browser(client, cast.priya)  # may read the issue, not edit it
+    for _ in range(3):
+        assert (await _review(client, "reject", edge)).status_code == 403
+    rows = await _denied(db, cast.priya.id, edge)
+    assert len(rows) == 1  # the repeats are counted, not written
+    assert rows[0].details["reason"] == "permission_denied" and rows[0].permission == "edit_issues"
+    assert rows[0].resource_type == "concept_mention" and rows[0].resource_id == row.id
+    assert rows[0].project_id == world.home.id
+
+    key_id = await use_key(client, db, cast.alex)
+    assert (await _review(client, "confirm", edge)).status_code == 403
+    rows = await _denied(db, cast.alex.id, edge)
+    assert len(rows) == 1
+    assert rows[0].details["reason"] == "agent_confirm_not_allowed" and rows[0].details["api_key_id"] == key_id

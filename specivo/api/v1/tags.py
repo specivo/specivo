@@ -28,6 +28,7 @@ from specivo.schemas.tag import (
     TagWithUsageOut,
 )
 from specivo.services import agent_write_guard
+from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
@@ -82,7 +83,7 @@ async def _log_tag(
     details: dict,
 ) -> None:
     """Emit a tag audit event, swallowing audit failures (matches metadata schemas)."""
-    try:  # noqa: SIM105
+    async with best_effort_audit(db, "tag_change", project_id=project.id, tag_id=tag_id):
         await _audit.log_event(
             session=db,
             event_type=event,
@@ -93,8 +94,6 @@ async def _log_tag(
             details={"project_key": project.key, **details},
             request=request,
         )
-    except Exception:  # noqa: BLE001, S110
-        pass
 
 
 # ---------------------------------------------------------------------------

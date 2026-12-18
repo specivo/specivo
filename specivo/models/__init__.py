@@ -15,6 +15,7 @@ from specivo.models.ai_provider import ProjectAiProvider
 from specivo.models.ai_reimbursement_claim import AiReimbursementClaim, AiReimbursementClaimEntry
 from specivo.models.ai_spend_budget import AiSpendBudget, AiSpendBudgetAlert
 from specivo.models.ai_subscription import AiSubscription, AiSubscriptionMember, AiTool
+from specivo.models.ai_usage_daily import AiUsageDaily
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.attachment import Attachment
 from specivo.models.auth import ApiKey, RefreshToken
@@ -34,8 +35,10 @@ from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.kill_switch import KillEvent, KillTriggerConfig
 from specivo.models.knowledge_health import KnowledgeFindingDismissal
+from specivo.models.link_source_digest import LinkSourceDigest
 from specivo.models.link_suggestion import EntitySuggestion
 from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tracker
+from specivo.models.maintenance_job import MaintenanceJob
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, MeetingParticipant
 from specivo.models.meeting_action_item import MeetingActionItem
 from specivo.models.meeting_series import (
@@ -101,6 +104,7 @@ __all__ = [
     "AiSubscription",
     "AiSubscriptionMember",
     "AiTool",
+    "AiUsageDaily",
     "AiUsageEntry",
     "AgentWorkActivity",
     "AgentSessionMark",
@@ -162,6 +166,8 @@ __all__ = [
     "EnabledModule",
     "EntityLink",
     "EntitySuggestion",
+    "LinkSourceDigest",
+    "MaintenanceJob",
     "EntityConcept",
     "ConceptMention",
     "ConceptTerm",

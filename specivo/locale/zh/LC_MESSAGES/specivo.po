@@ -7455,6 +7455,12 @@ msgstr "大小"
 msgid "Other months (default)"
 msgstr "其他月份（默认）"
 
+#: specivo/templates/themes/default/pages/admin/dashboard.html:106
+msgid ""
+"History rows of another month point into these months, so they stay in "
+"the default partition and retention keeps them:"
+msgstr "其他月份的历史记录指向这些月份，因此它们留在默认分区中，保留期限不会删除它们："
+
 #: specivo/templates/themes/default/pages/admin/dashboard.html:125
 #: specivo/templates/themes/default/pages/admin/user_detail.html:5
 #: specivo/templates/themes/default/pages/admin/user_detail.html:13
@@ -24270,3 +24276,8 @@ msgstr "上传内容不是有效的表单。"
 #~ msgid "%(start)s–%(end)s of %(total)s"
 #~ msgstr "第 %(start)s–%(end)s 条，共 %(total)s 条"
 
+#: specivo/templates/themes/default/pages/_fts_i18n.html:21
+#: specivo/templates/themes/default/pages/_link_graph_card.html:36
+#, python-format
+msgid "Stopped after %(done)s of about %(total)s; the next run resumes there."
+msgstr "已在约 %(total)s 项中的第 %(done)s 项后停止；下次运行将从此处继续。"

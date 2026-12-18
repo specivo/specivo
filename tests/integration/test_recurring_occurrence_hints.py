@@ -33,7 +33,6 @@ from specivo.services.recurring_pattern_service import RecurringPatternService
 from specivo.testing.sql_recorder import recorded_statements
 from tests.integration.on_behalf_recurring_world import (
     DTSTART,
-    REFUSED,
     World,
     build_world,
     exceptions_of,
@@ -122,17 +121,20 @@ async def test_a_hidden_issue_takes_the_same_statements_as_none(
 
 
 @pytest.mark.parametrize(
-    ("op", "body", "permission"),
+    ("op", "body"),
     [
-        ("skip", {"occurrence_at": DTSTART.isoformat()}, "delete_issues"),
-        ("override", {"occurrence_at": DTSTART.isoformat(), "payload": {"subject": "Changed"}}, "edit_issues"),
+        ("skip", {"occurrence_at": DTSTART.isoformat()}),
+        ("override", {"occurrence_at": DTSTART.isoformat(), "payload": {"subject": "Changed"}}),
     ],
     ids=["skip", "override"],
 )
-async def test_an_agent_whose_person_cannot_see_the_issue_leaves_it_and_is_audited(
-    client: AsyncClient, db_session: AsyncSession, world: World, op: str, body: dict, permission: str
+async def test_an_agent_whose_person_cannot_see_the_issue_leaves_it(
+    client: AsyncClient, db_session: AsyncSession, world: World, op: str, body: dict
 ) -> None:
-    """``for_sam`` sees the private issue (assigned to it); ``sam`` does not: as for a caller who cannot see it."""
+    """The private issue is assigned to ``for_sam``, but ``sam`` cannot see it, so neither does the agent.
+
+    As for a caller who cannot see it: the issue stays, nothing is audited (hidden like a missing issue).
+    """
     w = world
     issue = await _generated(db_session, w, private=True)
     issue.assigned_to_id = w.user("for_sam").id
@@ -146,11 +148,7 @@ async def test_an_agent_whose_person_cannot_see_the_issue_leaves_it_and_is_audit
     assert kept.id == issue.id and kept.subject == issue.subject
     [exc] = await exceptions_of(db_session, w.pattern_id)
     assert (exc.kind, exc.materialized_issue_id) == (op, None)
-    rows = await refusals(db_session, w.user("for_sam"))
-    assert len(rows) == 1
-    assert rows[0].permission == permission and rows[0].project_id == w.home.id
-    assert rows[0].details["reason"] == REFUSED and rows[0].details["on_behalf_of"] == w.user("sam").id
-    assert "issue_id" not in rows[0].details
+    assert await refusals(db_session, w.user("for_sam")) == []
 
 
 async def test_an_agent_whose_person_sees_the_issue_acts_on_it(

@@ -89,6 +89,15 @@ def test_group_key_refuses_unknown_kinds_and_issueless_non_system_rows() -> None
         group_key("comment", None)
 
 
+def test_a_system_row_about_a_subject_has_a_group_of_its_own() -> None:
+    assert group_key("system", None, subject=("recurring_pattern", 5)) == "system:recurring_pattern:5"
+    assert group_key("system", None, subject=("recurring_pattern", 5)) != group_key("system", None)
+    with pytest.raises(ValueError, match="only system"):
+        group_key("comment", 1, subject=("recurring_pattern", 5))
+    with pytest.raises(ValueError, match="unknown notification subject"):
+        group_key("system", None, subject=("wiki_page", 5))
+
+
 def test_group_key_fits_the_column() -> None:
     longest = max(KINDS, key=len)
     assert len(group_key(longest, 2**31 - 1)) <= 80

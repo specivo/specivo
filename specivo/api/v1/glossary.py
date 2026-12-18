@@ -108,7 +108,7 @@ async def count_glossary_matches(
     422 ``glossary_invalid_term`` for a bad term; ``capped`` when the scan stopped at its row limit.
     """
     project = await glossary_access.project_for_reader(db, current_user, project_key)
-    await glossary_access.require_manage(db, current_user, project)
+    await glossary_access.require_manage_read(db, current_user, project)
     counted = await glossary_match_count.count_matches(db, current_user, project, term, match_case=match_case)
     return GlossaryMatchCountOut(
         term=term,

@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, ValidationError
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.project import EnabledModule, Project
 from specivo.models.user import User
@@ -40,13 +41,9 @@ from specivo.services.calendar_model import (
     ResolvedScope,
 )
 from specivo.services.issue_service import IssueService
-from specivo.services.permission_service import (
-    Permission,
-    check_permission,
-    projects_granting,
-    visible_users_clause,
-)
+from specivo.services.permission_service import Permission, check_permission, projects_granting
 from specivo.services.project_service import ProjectService
+from specivo.services.user_listing import visible_users_clause
 
 #: The project module the calendar's built-in kinds belong to.
 ISSUE_MODULE = "issue_tracking"
@@ -185,5 +182,5 @@ async def readable_project_ids(session: AsyncSession, reader: User, project_ids:
     ids = sorted(set(project_ids))
     if not ids:
         return set()
-    projects = list((await session.execute(select(Project).where(Project.id.in_(ids)))).scalars())
+    projects = list((await session.execute(select(Project).where(id_in(Project.id, ids)))).scalars())
     return await projects_granting(session, reader, projects, Permission.VIEW_ISSUES, module=ISSUE_MODULE)

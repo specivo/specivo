@@ -15,8 +15,8 @@ more: planning, recurring tasks, tag and schema management and AI spend are opt-
 
 | Area | What the agent can do |
 |---|---|
-| **Issues & comments** | List issues, narrowed like the issue list's filters (status, assignee — a login, `me` or `none` —, tag, release — a version name or `none` —, sprint, parent and metadata values); read, create, and update issues; edit descriptions and core fields; set or change an issue's [parent](../issues/subtasks.md) and list its subtasks; [move an issue to another project](../issues/updating.md#move-an-issue-to-another-project); add comments and read the comment history, or the whole change history with the names of the statuses, people and versions a change refers to. |
-| **Estimates** | Set, change and clear an issue's **Estimated**, **Original estimate** and **Remaining estimate** with `estimated_hours`, `original_estimate_hours` and `remaining_estimate_hours` (decimal hours, `0` clears one) on `specivo_create_issue` and `specivo_update_issue`; changing them needs the same **Edit issues** permission as the issue page, and each change appears in the issue's history. Setting the estimate does not fill the original estimate. `specivo_show_issue` shows the estimates and `Spent hours`, the issue page's **Time Logged** (people's hours; agent-logged and measured agent time are not counted; only with **View time entries**). `specivo_list_version_issues`, `specivo_list_sprint_issues` and `specivo_list_issues` add the hours to each issue and a total of the whole listing, so an agent can answer "how many hours is this release" in one call. |
+| **Issues & comments** | List issues, narrowed like the issue list's filters (status, assignee — a login, `me` or `none` —, tag, release — a version name or `none` —, sprint, parent and metadata values), and page through a long list: the header's total stops at `1000+`, and the last line `Next page: cursor=...` gives the cursor for the next call (`offset` works up to 1,000); read, create, and update issues; edit descriptions and core fields; set or change an issue's [parent](../issues/subtasks.md) and list its subtasks; [move an issue to another project](../issues/updating.md#move-an-issue-to-another-project); add comments and read the comment history, or the whole change history with the names of the statuses, people and versions a change refers to. |
+| **Estimates** | Set, change and clear an issue's **Estimated**, **Original estimate** and **Remaining estimate** with `estimated_hours`, `original_estimate_hours` and `remaining_estimate_hours` (decimal hours, `0` clears one) on `specivo_create_issue` and `specivo_update_issue`; changing them needs the same **Edit issues** permission as the issue page, and each change appears in the issue's history. Setting the estimate does not fill the original estimate. `specivo_show_issue` shows the estimates and `Spent hours`, the issue page's **Time Logged** (people's hours; agent-logged and measured agent time are not counted; only with **View time entries**). `specivo_list_version_issues`, `specivo_list_sprint_issues` and `specivo_list_issues` add the hours to each issue and a total of the whole listing, so an agent can answer "how many hours is this release" in one call. A listing of more than 5,000 issues is not summed: the hours line says so, and a narrower filter (a release, a sprint, a status) gives the total. |
 | **Search** | Search across issues, wiki, and more using Specivo's hybrid (keyword + meaning) search. With `expand=1`, each of the top 5 issue and wiki page hits also lists up to 10 things it is linked to (links, backlinks, relations, parent, children, tags, version, assignee), one line per link, so the agent sees a hit's context without a second call. Comments and attachments are not expanded. |
 | **Wiki** | List, read, create, edit, and append to wiki pages, including section-level reads and edits, and history/restore. |
 | **Metadata & schemas** | Read and set [issue metadata](../metadata/values.md) values, and list the available metadata schemas. |
@@ -128,6 +128,10 @@ that does not exist; an explicit link answers 422 `not_confirmable`. Through an 
 and rejecting are refused with 403 `agent_confirm_not_allowed` unless every project the link touches
 allows it (`ai_agent_confirm`, **Let agents confirm links** in the project settings, which only a
 person signed in can switch on); a link an agent confirms is `agent_confirmed`, never `confirmed`.
+A login token sent as `Authorization: Bearer` (from `POST /api/v1/auth/login/`) counts like a key
+here: anything holding it can send it, so it needs the same setting, cannot switch the setting on,
+and a link confirmed with it is `confirmed_channel_unknown`. Only a person in the browser confirms a
+link as `confirmed`.
 An agent working for a person may only do what that person could.
 
 **Compact output.** `format="compact"` saves tokens. It starts with a header such as
@@ -249,6 +253,10 @@ Every item an agent can cite has a **ref**, the same text the tools print:
 | `wiki:ACME/release-process` | a wiki page (`#2` after it: its comment 2) |
 | `meeting:ACME/12` | a meeting |
 | `meeting:ACME/12#p41` | passage 41 of that meeting's transcript |
+| `decision:ACME/12` | a decision of the decision log |
+| `attachment:7` | a file on an issue, a comment or a wiki page |
+| `commit:3f9a2c41b7e0` | a commit, by its SHA or the first 4 or more characters of it |
+| `pr:5` | a pull request (the number the link graph prints, not the forge's) |
 
 Schemes and project keys are read in any case. A project that was renamed keeps answering to its old
 key, so an old citation still works, and so does the key of an issue from before it was moved. A
@@ -260,20 +268,28 @@ once. For each one it answers:
 
 - `visible`: whether you may still open it, by the same rules as everywhere else: the project's
   modules and your roles, private issues and notes, and for a meeting whether you are let in (an
-  agent that works for a person sees only the meetings that person may open);
+  agent that works for a person sees only the meetings that person may open). A file, commit or pull
+  request is visible through what it belongs to: a file through its issue, comment or wiki page (a
+  meeting recording never), a commit or pull request through an issue it is linked to, and a commit
+  SHA also through an issue whose `commits` field holds it;
 - `url` and `updated_at`, and with `since` (an ISO date or time) `changed`: whether it changed after
-  that time;
+  that time. A meeting also counts as changed when its transcript was edited. A commit never changes:
+  a SHA known only from an issue's `commits` field has no `updated_at`, and `changed` is false. The
+  `url` of a file is its download; of a commit or pull request, its page on the forge, or the
+  issue's page when there is none;
 - `current`, when the item's ref is now another one (a renamed project or page, a moved issue):
   cite that one instead.
 
 A ref you may not open answers exactly like one that does not exist: `visible: false` and nothing
 else, so the answer never tells that a hidden item is there. A text that is not a ref gets an
-`error` instead (`malformed`, `unknown_type`, `anchor_not_allowed`, `unsupported_time`), and so do
-attachment, commit and pull request refs for now (`unsupported_type`).
+`error` instead (`malformed`, `unknown_type`, `anchor_not_allowed`, `unsupported_time`).
 
 The same check is in the REST API: `POST /api/v1/refs/resolve/` with
 `{"refs": ["ACME-12", "meeting:ACME/12#p41"], "since": "2026-12-01T00:00:00Z"}` returns
 `{"since": ..., "items": [...]}`, one item per ref in the same order. More than 100 refs is a 422.
+Both the tool and the route write a `refs_resolved` row to the
+[security audit log](../install/audit-log.md) with the number of refs checked, never the refs
+themselves (`source` is `mcp` or `api`).
 
 ## Read vs write
 
@@ -283,6 +299,22 @@ add comments, update status, log time or AI usage, edit wiki). The split matters
 - **Reads** return whatever the key's account is allowed to see.
 - **Writes** are checked against that account's project role *every time*. If the account can't make
   a change in the UI, the agent can't make it over MCP either.
+- **An agent that [works for a person](api-keys.md)** never goes beyond that person, for reads and
+  writes alike. It reaches only the projects both it and the person can open: a private project the
+  person is not a member of is left out of `specivo_list_projects` and answers "not found" to every
+  tool, including its members, versions, sprints, tags, metadata schemas, saved filters and wiki, even
+  when the agent's own account is a member there. The same holds over the REST API (404). Such a
+  refusal is still recorded in the [security audit log](../install/audit-log.md) as a refusal on
+  behalf of the person, so administrators can see what the agent tried. An agent whose person is
+  deactivated reaches nothing.
+- **Settings an agent reads for a person** follow the person too. A project's outgoing webhooks,
+  repository integrations, agent sessions, search and link graph status, concept extraction and
+  metadata schemas need **Manage project**, and the wiki trash needs **Delete wiki pages**: an agent
+  reads them only while its person holds that permission in the project as well. Otherwise it gets
+  the same "permission denied" answer (403) the person would, recorded in the audit log as a refusal
+  on behalf of the person. Where these permissions only add detail, the agent sees what its person
+  would: no API clients in the session list, no computed metadata on the project, and no reason
+  for a skipped recurring occurrence without **Manage recurring tasks**.
 
 This is why a [dedicated service account with the right role](api-keys.md) is the safe way to scope
 an agent: give it read-only roles where it should only look, write roles only where it should act.
@@ -305,10 +337,13 @@ way an agent can tell apart from the tool's own words:
     ```
 
     The tag is made for each text by the server and cannot be guessed by whoever wrote the text, so
-    no text can close its block early and carry on as if the tool said it. A line inside the text
-    that only looks like a marker gets a backslash (`\`) in front of it.
+    no text can close its block early and carry on as if the tool said it. It is derived from the
+    server's `SECRET_KEY`, so the same text gets the same tag from every worker and after a restart;
+    changing `SECRET_KEY` changes the tags. A line inside the text that only looks like a marker gets
+    a backslash (`\`) in front of it.
 - **Names and titles** (issue subjects, page titles, display names, tags, branch names) are always
   printed on one line: a line break or an invisible formatting character in one becomes a space.
+  An error message is printed on one line too, since it can name a stored title or field.
 - **JSON results** (`specivo_get_links`, `specivo_resolve_refs`, `specivo_issue_development`) stay
   valid JSON, with every string in them on one line and no longer text (the passage that mentions a
   concept is left out). A metadata value (`specivo_metadata` with
@@ -494,6 +529,10 @@ with `?session=<client session id>` shows one client session.
 
 - A session is listed when it is linked, in this project, to an issue you can see. Issues you cannot
   see are left out of the chips, counts, times, steps and costs, with nothing that says they exist.
+- Steps that name a wiki page you may not read (a page of a project whose wiki is off for you, or
+  whose wiki you may not view) are left out too. A step that links items of two projects, such as a
+  typed link between them, belongs to no project: only the administrators'
+  [audit log](../install/audit-log.md) shows it.
 - A parent that worked only on issues you cannot see, while one of its subagents worked on one you
   can, shows as **Parent session**, with nothing of its own but the account.
 - A session linked to no issue (it only ran `whoami` or searches, for example) is listed in no project.

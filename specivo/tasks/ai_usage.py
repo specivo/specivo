@@ -9,6 +9,13 @@ totals before and after.
 under a Redis lock, like the wiki trash purge: it records the budget
 thresholds reached this month and mails the administrators and account
 holders (:mod:`specivo.services.ai_spend_budget_service`).
+
+``compact_ai_usage_rollup`` runs every minute from beat
+(``compact-ai-usage-rollup``): it folds the deltas the entry triggers
+appended into ``ai_usage_daily`` (:func:`specivo.services.ai_usage_rollup.
+compact_rollup`, under a PostgreSQL advisory lock so only one runs). The
+budget check runs one first too. Failures are logged as errors; the admin
+dashboard warns when the oldest pending delta is older than 15 minutes.
 """
 
 from __future__ import annotations
@@ -16,6 +23,7 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime
 
+from specivo.core.error_text import describe_error
 from specivo.core.locks import beat_lock
 from specivo.tasks import celery_app
 from specivo.tasks._async import run_async
@@ -62,9 +70,9 @@ def check_ai_spend_budgets(self) -> None:
     """Alert at the thresholds the AI spend budgets reached this month (each once per month)."""
     try:
         run_async(check_ai_spend_budgets_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("AI spend budget check failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("AI spend budget check failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def check_ai_spend_budgets_async(today: date | None = None) -> int:
@@ -81,6 +89,12 @@ async def check_ai_spend_budgets_async(today: date | None = None) -> int:
         if not acquired:
             logger.debug("AI spend budget check skipped — another worker holds the lock")
             return 0
+        # Reads are exact either way; folding first keeps them fast, and keeps the log short even when
+        # the minute compaction does not run. A failure is logged and the check goes on.
+        try:
+            await compact_ai_usage_rollup_async()
+        except Exception as exc:  # noqa: BLE001 - the check goes on without the fold; reads are exact either way
+            logger.error("AI usage rollup compaction before the budget check failed: %s", describe_error(exc))
         service = AiSpendBudgetService()
         async with task_session() as session:
             outcome = await service.check(session, today=today)
@@ -94,3 +108,28 @@ async def check_ai_spend_budgets_async(today: date | None = None) -> int:
             mails,
         )
     return len(outcome.alerts)
+
+
+@celery_app.task(ignore_result=True)
+def compact_ai_usage_rollup() -> None:
+    """Fold the pending AI usage deltas into the daily rollup (reads are exact either way)."""
+    try:
+        run_async(compact_ai_usage_rollup_async())
+    except Exception as exc:  # noqa: BLE001 - task boundary: the next run folds what this one left
+        logger.error("AI usage rollup compaction failed: %s", describe_error(exc))
+
+
+async def compact_ai_usage_rollup_async() -> int | None:
+    """One compaction, committed: the delta rows moved, or None when another run holds the lock."""
+    from specivo.services.ai_usage_rollup import compact_rollup
+    from specivo.tasks._async import task_session
+
+    async with task_session() as session:
+        done = await compact_rollup(session)
+        await session.commit()
+    if done is None:
+        logger.debug("AI usage rollup compaction skipped: another run holds the lock")
+        return None
+    if done.moved:
+        logger.debug("AI usage rollup: %d deltas into %d keys, %d keys emptied", done.moved, done.keys, done.deleted)
+    return done.moved

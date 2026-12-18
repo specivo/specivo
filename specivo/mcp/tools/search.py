@@ -4,17 +4,20 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.constants import MCP_SEARCH_MAX_LIMIT, SEARCH_SNIPPET_MAX_CHARS
+from specivo.core.constants import MAX_QUERY_CHARS, MCP_SEARCH_MAX_LIMIT, SEARCH_SNIPPET_MAX_CHARS
 from specivo.core.exceptions import (
+    AppError,
     NotFoundError,
     PermissionDeniedError,
     UnauthorizedError,
     ValidationError,
 )
+from specivo.core.search_limits import mcp_search_allowed
 from specivo.mcp.tools._common import _log_tool, _project_svc, _search_svc
 from specivo.mcp.tools.links import _one_line_in_place
 from specivo.mcp.untrusted import content_block, one_line
 from specivo.models.user import User
+from specivo.schemas.search import count_label
 from specivo.services.entity_link_compact import compact_edges
 from specivo.services.entity_link_model import LinkGraph
 from specivo.services.entity_link_query import expand_hits
@@ -35,6 +38,7 @@ async def _search(
 ) -> str:
     if mode not in SEARCH_MODES:
         raise ValidationError(f"Invalid mode '{mode}'. Must be one of: {', '.join(SEARCH_MODES)}")
+    query = await admit_search(user, query)
     # The tool has no offset; its limit is the only depth a caller controls.
     limit = max(1, min(limit, MCP_SEARCH_MAX_LIMIT))
 
@@ -49,12 +53,15 @@ async def _search(
             raise NotFoundError(f"Project '{project_key}' not found") from None
         project_id = project.id
 
+    # Semantic and hybrid search that stopped before seeing every match report the matches they saw,
+    # as a lower bound.
+    lower_bound = False
     if mode == "hybrid":
-        results, total, _type_counts = await _search_svc.hybrid_search(
+        results, total, _type_counts, lower_bound = await _search_svc.hybrid_page(
             session, query, user=user, project_id=project_id, scope=scope, limit=limit
         )
     elif mode == "semantic":
-        results, total = await _search_svc.semantic_search(
+        results, total, lower_bound = await _search_svc.semantic_search(
             session, query, user=user, project_id=project_id, limit=limit, scope=scope
         )
     else:
@@ -73,7 +80,7 @@ async def _search(
             hits.extend(_context_lines(context[index]))
     # The hits are one block: titles and snippets are what people wrote, each on a line of its own.
     lines = [
-        f"Search results for '{one_line(query)}' [mode={mode}] ({total} total):",
+        f"Search results for '{one_line(query)}' [mode={mode}] ({_total_label(total, mode, lower_bound)} total):",
         "",
         *(content_block(hits, "search results") or ["  (no results)"]),
     ]
@@ -85,6 +92,27 @@ async def _search(
         {"query": query, "scope": scope, "mode": mode, "result_count": total, "expand": expand},
     )
     return "\n".join(lines)
+
+
+async def admit_search(user: User, query: str) -> str:
+    """429 when *user* has spent this minute's MCP searches; else the query, cut to ``MAX_QUERY_CHARS``.
+
+    Every MCP tool that searches free text spends this per-user budget (``mcp_search``).
+    """
+    allowed, retry_after = await mcp_search_allowed(user.id)
+    if not allowed:
+        raise AppError(
+            code="rate_limit_exceeded",
+            message=f"Too many searches in the last minute. Try again in {retry_after} second(s).",
+            status_code=429,
+            details={"retry_after": retry_after},
+        )
+    return query[:MAX_QUERY_CHARS]
+
+
+def _total_label(total: int, mode: str, lower_bound: bool) -> str:
+    """The total as shown: ``1000+`` past keyword search's cap, ``N+`` when semantic or hybrid search stopped short."""
+    return f"{total}+" if lower_bound else count_label(total, capped=mode == "keyword")
 
 
 def _context_lines(graph: LinkGraph) -> list[str]:

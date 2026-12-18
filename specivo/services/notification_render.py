@@ -11,6 +11,9 @@ current permissions:
 * for a ``meeting`` row, the meeting, only when the reader may open it now
   (``meeting_visibility.visible_meetings_clause``), with the same fallback;
   its changes are field names only;
+* for a ``system`` row about a recurring pattern, the pattern, only when the
+  reader may see it now (``notification_render_patterns``), with the same
+  fallback;
 * the journal, with the private note rule (``view_private_notes`` in the
   project, or the reader wrote it); an unreadable journal gives no excerpt
   and no anchor;
@@ -41,16 +44,19 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import notification_templates as tpl
-from specivo.core.i18n import get_locale
+from specivo.core.i18n import LOCALE_ERRORS, get_locale
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.meeting import Meeting
 from specivo.models.notification import Notification, NotificationKind, NotificationReason
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services import notification_render_patterns as render_patterns
 from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps, lookup_key
 from specivo.services.metadata_fields import humanise
-from specivo.services.permission_service import Permission, projects_granting, visible_users_clause
+from specivo.services.permission_service import Permission, projects_granting
+from specivo.services.user_listing import visible_users_clause
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +170,7 @@ def join_names(names: Sequence[str], hidden: int = 0) -> str:
 def _format_list(names: Sequence[str]) -> str:
     try:
         return str(format_list(list(names), locale=get_locale()))
-    except Exception:  # an unknown locale must not break a page  # noqa: BLE001
+    except LOCALE_ERRORS:  # an unknown locale must not break a page
         return ", ".join(names)
 
 
@@ -215,13 +221,16 @@ class NotificationRenderer:
             return []
         issues = await self._visible_issues(session, reader, {r.issue_id for r in rows if r.issue_id is not None})
         meetings = await _visible_meetings(session, reader, rows)
-        accessible = [r for r in rows if _subject_visible(r, issues, meetings)]
+        patterns = await render_patterns.visible_patterns(session, reader, rows)
+        accessible = [
+            r for r in rows if _subject_visible(r, issues, meetings) and render_patterns.subject_visible(r, patterns)
+        ]
         journals = await self._readable_journals(session, reader, accessible, issues)
         actors = await self._row_actors(session, reader, accessible)
         changes = {r.id: _combined_changes(r.data or {}) for r in accessible}
         names = await self._lookups(session, reader, accessible, changes)
         views = [self._view(r, issues, journals, actors.get(r.id, {}), changes.get(r.id, []), names) for r in rows]
-        return _with_meetings(views, rows, meetings)
+        return render_patterns.with_patterns(_with_meetings(views, rows, meetings), rows, patterns)
 
     # ------------------------------------------------------------------
     # Batch loads
@@ -234,7 +243,7 @@ class NotificationRenderer:
             return {}
         from specivo.services.issue_service import IssueService
 
-        stmt = select(Issue, Project).join(Project, Project.id == Issue.project_id).where(Issue.id.in_(issue_ids))
+        stmt = select(Issue, Project).join(Project, Project.id == Issue.project_id).where(id_in(Issue.id, issue_ids))
         clause = await IssueService().visible_issues_clause(session, reader)
         if clause is not None:
             stmt = stmt.where(clause)
@@ -251,7 +260,7 @@ class NotificationRenderer:
         wanted = {r.journal_id: r.issue_id for r in rows if r.journal_id is not None and r.issue_id is not None}
         if not wanted:
             return {}
-        stmt = select(Journal).where(Journal.id.in_(wanted))
+        stmt = select(Journal).where(id_in(Journal.id, wanted))
         found = {j.id: j for j in (await session.execute(stmt)).scalars() if wanted.get(j.id) == j.issue_id}
         private_projects = {
             j.project_id for j in found.values() if j.is_private and j.user_id != reader.id and j.issue_id in issues
@@ -284,7 +293,7 @@ class NotificationRenderer:
         """The actors every one of *viewers* may list, by id; anyone missing renders as "Someone"."""
         if not ids:
             return {}
-        stmt = select(User.id, User.display_name, User.login, User.is_service_account).where(User.id.in_(ids))
+        stmt = select(User.id, User.display_name, User.login, User.is_service_account).where(id_in(User.id, ids))
         for viewer in viewers:
             visible = await visible_users_clause(session, viewer)
             if visible is not None:

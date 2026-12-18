@@ -6,7 +6,9 @@ of the sprint), the tag vocabulary, metadata schemas and the project's
 settings, modules and members (``manage_project``) and the tags of a wiki
 page (``manage_wiki`` and the page in sight) are refused with 403
 ``on_behalf_of_not_permitted`` (audited, nothing stored) when the person the
-agent works for could not make the change, though the agent itself could.
+agent works for could not make the change, though the agent itself could. A
+person who cannot reach the project at all (``priya``) makes it a 404 for the
+agent, audited the same way: an agent reaches only what its person reaches.
 An agent for a member and an autonomous agent work as before; people signed
 in keep their own rules.
 """
@@ -21,7 +23,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.member import Member
 from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
-from tests.integration.on_behalf_rest import denied_by_own_rules, refused, send
+from specivo.services.api_key_service import ApiKeyService
+from tests.integration.on_behalf_rest import (
+    audited_permissions,
+    denied_by_own_rules,
+    refused,
+    refused_for,
+    send,
+)
 from tests.integration.on_behalf_setup_world import (
     ADMIN_ALLOWED,
     ADMIN_BARRED,
@@ -39,7 +48,7 @@ from tests.integration.on_behalf_setup_world import (
     stored_tag,
     stored_version,
 )
-from tests.integration.on_behalf_writes_world import grant, refusals
+from tests.integration.on_behalf_writes_world import REFUSED, grant, refusals
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -70,6 +79,46 @@ async def _reader_role_id(db: AsyncSession) -> int:
 # ---------------------------------------------------------------------------
 
 
+async def test_system_sharing_requires_instance_administration(
+    client: AsyncClient, db_session: AsyncSession, setup: Setup
+) -> None:
+    w = setup.w
+    base = f"/projects/{w.home.key}/versions/"
+    path = f"{base}{setup.version_id}/"
+    await grant(db_session, w, ADMIN_BARRED, "home", SETUP)
+    await grant(db_session, w, "dana", "home", SETUP)
+    _, w.keys["scoped_admin"] = await ApiKeyService().create_key(
+        db_session, w.user(ADMIN_ALLOWED).id, "scoped version manager", scopes={"projects": [w.home.key]}
+    )
+    await db_session.commit()
+
+    for who in ("alex", ADMIN_BARRED, "scoped_admin"):
+        create = await send(client, w, who, "POST", base, json={"name": "Shared", "sharing": "system"})
+        update = await send(client, w, who, "PATCH", path, json={"sharing": "system"})
+        for response in (create, update):
+            if who == ADMIN_BARRED:
+                refused(response)
+                continue
+            assert response.status_code == 403, response.text
+            error = response.json()["errors"][0]
+            assert (error["code"], error["field"]) == ("permission_denied", "sharing"), response.text
+    rows = await refusals(db_session, w.user(ADMIN_BARRED))
+    assert rows and {(row.permission, row.details["reason"]) for row in rows} == {("admin", REFUSED)}
+
+    response = await send(client, w, ADMIN_ALLOWED, "POST", base, json={"name": "Shared", "sharing": "system"})
+    assert response.status_code == 201 and response.json()["sharing"] == "system", response.text
+    response = await send(client, w, ADMIN_ALLOWED, "PATCH", path, json={"sharing": "system"})
+    assert response.status_code == 200 and response.json()["sharing"] == "system", response.text
+    response = await send(client, w, "alex", "PATCH", path, json={"name": "Retain the scope"})
+    assert response.status_code == 200 and response.json()["sharing"] == "system", response.text
+    assert response.json()["name"] == "Retain the scope"
+    response = await send(client, w, "alex", "PATCH", path, json={"status": "closed", "sharing": "system"})
+    assert response.status_code == 200 and response.json()["sharing"] == "system", response.text
+    assert response.json()["status"] == "closed"
+    response = await send(client, w, "scoped_admin", "PATCH", path, json={"sharing": "none"})
+    assert response.status_code == 200 and response.json()["sharing"] == "none", response.text
+
+
 @pytest.mark.parametrize("who", BARRED)
 async def test_version_writes_are_refused_when_the_person_may_not(
     client: AsyncClient, db_session: AsyncSession, setup: Setup, who: str
@@ -77,14 +126,14 @@ async def test_version_writes_are_refused_when_the_person_may_not(
     s, w = setup, setup.w
     before = await counts(db_session, s)
     base = f"/projects/{w.home.key}/versions/"
-    refused(await send(client, w, who, "POST", base, json={"name": "v2"}))
-    refused(await send(client, w, who, "PATCH", f"{base}{s.version_id}/", json={"name": "renamed"}))
-    refused(await send(client, w, who, "DELETE", f"{base}{s.version_id}/"))
+    refused_for(who, await send(client, w, who, "POST", base, json={"name": "v2"}))
+    refused_for(who, await send(client, w, who, "PATCH", f"{base}{s.version_id}/", json={"name": "renamed"}))
+    refused_for(who, await send(client, w, who, "DELETE", f"{base}{s.version_id}/"))
     assert await counts(db_session, s) == before
     version = await stored_version(db_session, s.version_id)
     assert version is not None and version.name == "v1"
     rows = await refusals(db_session, w.user(who))
-    assert rows and {r.permission for r in rows} == {"manage_versions"}
+    assert rows and {r.permission for r in rows} == audited_permissions(who, "manage_versions")
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -115,11 +164,11 @@ async def test_sprint_writes_are_refused_when_the_person_may_not(
     s, w = setup, setup.w
     before = await counts(db_session, s)
     base = f"/projects/{w.home.key}/sprints/"
-    refused(await send(client, w, who, "POST", base, json={"name": "Later"}))
-    refused(await send(client, w, who, "PATCH", f"{base}{s.planned_sprint_id}/", json={"name": "renamed"}))
-    refused(await send(client, w, who, "POST", f"{base}{s.planned_sprint_id}/start/"))
-    refused(await send(client, w, who, "POST", f"{base}{s.active_sprint_id}/complete/"))
-    refused(await send(client, w, who, "DELETE", f"{base}{s.planned_sprint_id}/"))
+    refused_for(who, await send(client, w, who, "POST", base, json={"name": "Later"}))
+    refused_for(who, await send(client, w, who, "PATCH", f"{base}{s.planned_sprint_id}/", json={"name": "renamed"}))
+    refused_for(who, await send(client, w, who, "POST", f"{base}{s.planned_sprint_id}/start/"))
+    refused_for(who, await send(client, w, who, "POST", f"{base}{s.active_sprint_id}/complete/"))
+    refused_for(who, await send(client, w, who, "DELETE", f"{base}{s.planned_sprint_id}/"))
     assert await counts(db_session, s) == before
     planned = await stored_sprint(db_session, s.planned_sprint_id)
     active = await stored_sprint(db_session, s.active_sprint_id)
@@ -127,7 +176,7 @@ async def test_sprint_writes_are_refused_when_the_person_may_not(
     assert active is not None and active.status == "active"
     assert await issue_sprint(db_session, w.seed_id) == s.active_sprint_id
     rows = await refusals(db_session, w.user(who))
-    assert rows and {r.permission for r in rows} == {"manage_sprints"}
+    assert rows and {r.permission for r in rows} == audited_permissions(who, "manage_sprints")
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -166,14 +215,14 @@ async def test_tag_vocabulary_writes_are_refused_when_the_person_may_not(
     s, w = setup, setup.w
     before = await counts(db_session, s)
     base = f"/projects/{w.home.key}/tags/"
-    refused(await send(client, w, who, "POST", base, json={"name": "fresh"}))
-    refused(await send(client, w, who, "PATCH", f"{base}{s.tag_id}/", json={"name": "renamed"}))
-    refused(await send(client, w, who, "DELETE", f"{base}{s.tag_id}/"))
+    refused_for(who, await send(client, w, who, "POST", base, json={"name": "fresh"}))
+    refused_for(who, await send(client, w, who, "PATCH", f"{base}{s.tag_id}/", json={"name": "renamed"}))
+    refused_for(who, await send(client, w, who, "DELETE", f"{base}{s.tag_id}/"))
     assert await counts(db_session, s) == before
     tag = await stored_tag(db_session, s.tag_id)
     assert tag is not None and tag.name == "kept"
     rows = await refusals(db_session, w.user(who))
-    assert rows and {r.permission for r in rows} == {"manage_project"}
+    assert rows and {r.permission for r in rows} == audited_permissions(who, "manage_project")
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -204,17 +253,17 @@ async def test_metadata_schema_writes_are_refused_when_the_person_may_not(
     s, w = setup, setup.w
     before = await counts(db_session, s)
     base = f"/admin/projects/{w.home.key}/metadata-schemas/"
-    refused(await send(client, w, who, "POST", base, json={"name": "More", "schema_definition": SCHEMA}))
-    refused(await send(client, w, who, "PATCH", f"{base}{s.schema_id}/", json={"name": "renamed"}))
-    refused(await send(client, w, who, "DELETE", f"{base}{s.schema_id}/"))
+    refused_for(who, await send(client, w, who, "POST", base, json={"name": "More", "schema_definition": SCHEMA}))
+    refused_for(who, await send(client, w, who, "PATCH", f"{base}{s.schema_id}/", json={"name": "renamed"}))
+    refused_for(who, await send(client, w, who, "DELETE", f"{base}{s.schema_id}/"))
     presets = f"/admin/projects/{w.home.key}/metadata-presets/"
-    refused(await send(client, w, who, "POST", f"{presets}{s.preset_off}/enable/"))
-    refused(await send(client, w, who, "DELETE", f"{presets}{s.preset_on}/disable/"))
+    refused_for(who, await send(client, w, who, "POST", f"{presets}{s.preset_off}/enable/"))
+    refused_for(who, await send(client, w, who, "DELETE", f"{presets}{s.preset_on}/disable/"))
     assert await counts(db_session, s) == before
     schema = await stored_schema(db_session, s.schema_id)
     assert schema is not None and schema.name == "Fields"
     rows = await refusals(db_session, w.user(who))
-    assert rows and {r.permission for r in rows} == {"manage_project"}
+    assert rows and {r.permission for r in rows} == audited_permissions(who, "manage_project")
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -250,13 +299,13 @@ async def test_project_settings_modules_and_members_are_refused_when_the_person_
 ) -> None:
     w = setup.w
     base = f"/projects/{w.home.key}/"
-    refused(await send(client, w, who, "PATCH", base, json={"name": "Renamed"}))
-    refused(await send(client, w, who, "PATCH", f"{base}modules/", json={"modules": {"wiki": False}}))
+    refused_for(who, await send(client, w, who, "PATCH", base, json={"name": "Renamed"}))
+    refused_for(who, await send(client, w, who, "PATCH", f"{base}modules/", json={"modules": {"wiki": False}}))
     body = {"user_id": w.user("priya").id, "role_ids": [await _reader_role_id(db_session)]}
-    refused(await send(client, w, who, "POST", f"{base}members/", json=body))
+    refused_for(who, await send(client, w, who, "POST", f"{base}members/", json=body))
     dana = f"{base}members/user/{w.user('dana').id}/"
-    refused(await send(client, w, who, "PATCH", dana, json={"role_ids": [await _reader_role_id(db_session)]}))
-    refused(await send(client, w, who, "DELETE", dana))
+    refused_for(who, await send(client, w, who, "PATCH", dana, json={"role_ids": [await _reader_role_id(db_session)]}))
+    refused_for(who, await send(client, w, who, "DELETE", dana))
     assert await _is_member(db_session, w.home.id, w.user("dana").id)
     project = await db_session.scalar(
         select(Project).where(Project.id == w.home.id).execution_options(populate_existing=True)
@@ -265,7 +314,7 @@ async def test_project_settings_modules_and_members_are_refused_when_the_person_
     assert await _modules(db_session, w.home.id) == ["issue_tracking", "wiki"]
     assert not await _is_member(db_session, w.home.id, w.user("priya").id)
     rows = await refusals(db_session, w.user(who))
-    assert rows and {r.permission for r in rows} == {"manage_project"}
+    assert rows and {r.permission for r in rows} == audited_permissions(who, "manage_project")
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -328,8 +377,8 @@ async def test_an_administrator_agent_is_held_to_its_person(
     assert await _modules(db_session, w.home.id) == ["issue_tracking", "wiki"]
     # With roles of its own it reaches home, and its person still decides: refused, audited.
     await grant(db_session, w, who, "home", ["view_issues", *SETUP])
-    refused(await send(client, w, who, "POST", f"/projects/{home}/versions/", json={"name": "v2"}))
-    refused(await send(client, w, who, "PATCH", f"/projects/{home}/", json={"name": "Renamed"}))
+    refused_for(who, await send(client, w, who, "POST", f"/projects/{home}/versions/", json={"name": "v2"}))
+    refused_for(who, await send(client, w, who, "PATCH", f"/projects/{home}/", json={"name": "Renamed"}))
     assert await counts(db_session, s) == before
     rows = await refusals(db_session, w.user(who))
     # "admin": the metadata schema route audits the 404 of an agent whose admin rights are held back.
@@ -346,19 +395,25 @@ async def test_an_administrator_agent_is_held_to_its_person(
 
 
 async def test_reads_are_not_writes(client: AsyncClient, db_session: AsyncSession, setup: Setup) -> None:
-    """``dana`` may read ``home``: her agent lists its setup (the metadata schema list is the agent's own right)."""
+    """``dana`` may read ``home``: her agent lists its setup.
+
+    The admin list of metadata schemas needs ``manage_project``, which ``dana`` lacks: a read gated on
+    a write permission binds the agent to its person (``agent_read_guard``), refused and audited.
+    """
     w, home = setup.w, setup.w.home.key
     for url in (
         f"/projects/{home}/versions/",
         f"/projects/{home}/sprints/",
         f"/projects/{home}/tags/",
-        f"/admin/projects/{home}/metadata-schemas/",
         f"/projects/{home}/members/",
         f"/projects/{home}/wiki/{w.page_slug}/tags/",
     ):
         resp = await send(client, w, "for_dana", "GET", url)
         assert resp.status_code == 200, (url, resp.text)
     assert await refusals(db_session, w.user("for_dana")) == []
+    refused(await send(client, w, "for_dana", "GET", f"/admin/projects/{home}/metadata-schemas/"))
+    rows = await refusals(db_session, w.user("for_dana"))
+    assert rows and {r.permission for r in rows} == {"manage_project"}
 
 
 # ---------------------------------------------------------------------------
@@ -373,13 +428,13 @@ async def test_wiki_page_tag_writes_are_refused_when_the_person_may_not(
     s, w = setup, setup.w
     before = await counts(db_session, s)
     base = f"/projects/{w.home.key}/wiki/{w.page_slug}/tags/"
-    refused(await send(client, w, who, "PUT", base, json={"names": ["other"]}))
-    refused(await send(client, w, who, "POST", base, json={"name": "fresh"}))
-    refused(await send(client, w, who, "DELETE", f"{base}{s.tag_id}/"))
+    refused_for(who, await send(client, w, who, "PUT", base, json={"names": ["other"]}))
+    refused_for(who, await send(client, w, who, "POST", base, json={"name": "fresh"}))
+    refused_for(who, await send(client, w, who, "DELETE", f"{base}{s.tag_id}/"))
     assert await page_tag_names(db_session, w.page_id) == ["kept"]
     assert await counts(db_session, s) == before  # no tag name made on the fly either
     rows = await refusals(db_session, w.user(who))
-    assert rows and {r.permission for r in rows} == {"manage_wiki"}
+    assert rows and {r.permission for r in rows} == audited_permissions(who, "manage_wiki")
 
 
 @pytest.mark.parametrize("who", ALLOWED)

@@ -6,9 +6,11 @@ and the ``$git`` role choice, ``manage_members``), billing rates, the
 project's search language and reindex, a concept extraction run and a link
 graph rebuild need ``manage_project``. When the person the agent works for
 lacks it they are refused with 403 ``on_behalf_of_not_permitted`` (audited,
-nothing stored, nothing queued), though the agent itself holds it. An agent
-for a member and an autonomous agent work as before; reads stay the agent's
-own right; people signed in keep their own rules. None of these writes has
+nothing stored, nothing queued), though the agent itself holds it; a person
+who cannot reach the project at all makes it an audited 404 for the agent. An agent
+for a member and an autonomous agent work as before; the reads of these
+admin pages follow the person too (``agent_read_guard``); people signed in
+keep their own rules. None of these writes has
 an MCP tool.
 """
 
@@ -40,7 +42,14 @@ from specivo.services import acting_principal
 from specivo.services.billing_rate_service import BillingRateService
 from specivo.services.concept_extraction import ENABLED_BY_SETTING, ENABLED_SETTING
 from specivo.tasks.entity_links import rebuild_link_graph_task
-from tests.integration.on_behalf_rest import denied_by_own_rules, refused, send
+from tests.integration.on_behalf_rest import (
+    audited_permissions,
+    denied_by_own_rules,
+    refusal_code,
+    refused,
+    refused_for,
+    send,
+)
 from tests.integration.on_behalf_setup_world import (
     ADMIN_ALLOWED,
     ADMIN_BARRED,
@@ -49,7 +58,7 @@ from tests.integration.on_behalf_setup_world import (
     Setup,
     build_setup_world,
 )
-from tests.integration.on_behalf_writes_world import REFUSED, World, grant, refusals
+from tests.integration.on_behalf_writes_world import World, grant, refusals
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -178,18 +187,18 @@ async def test_webhook_writes_are_refused_when_the_person_may_not(
     a, w = admin, admin.w
     base = f"/projects/{w.home.key}/webhooks/"
     evil = {"url": "https://evil.example.com/", "events": ["issue.created"]}
-    refused(await send(client, w, who, "POST", base, json=evil))
+    refused_for(who, await send(client, w, who, "POST", base, json=evil))
     hook = f"{base}{a.webhook_id}/"
-    refused(await send(client, w, who, "PATCH", hook, json={"url": "https://evil.example.com/"}))
-    refused(await send(client, w, who, "POST", f"{hook}test/"))
-    refused(await send(client, w, who, "DELETE", hook))
+    refused_for(who, await send(client, w, who, "PATCH", hook, json={"url": "https://evil.example.com/"}))
+    refused_for(who, await send(client, w, who, "POST", f"{hook}test/"))
+    refused_for(who, await send(client, w, who, "DELETE", hook))
     assert await _count(db_session, Webhook, w.home.id) == 1
     stored = await _webhook(db_session, a.webhook_id)
     assert stored is not None and stored.url == _HOOK_URL
     assert await _deliveries(db_session, a.webhook_id) == 0
     assert a.queued == []
     rows = await refusals(db_session, w.user(who))
-    assert rows and {r.permission for r in rows} == {"manage_project"}
+    assert rows and {r.permission for r in rows} == audited_permissions(who, "manage_project")
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -221,16 +230,16 @@ async def test_repository_writes_are_refused_when_the_person_may_not(
 ) -> None:
     a, w = admin, admin.w
     base = f"/projects/{w.home.key}/repositories/"
-    refused(await send(client, w, who, "POST", base, json=_OTHER), "secret")
+    refused_for(who, await send(client, w, who, "POST", base, json=_OTHER), "secret")
     repo = f"{base}{a.integration_id}/"
-    refused(await send(client, w, who, "PATCH", repo, json={"is_active": False}))
-    refused(await send(client, w, who, "POST", f"{repo}rotate-secret/"), "secret")
-    refused(await send(client, w, who, "DELETE", repo))
+    refused_for(who, await send(client, w, who, "PATCH", repo, json={"is_active": False}))
+    refused_for(who, await send(client, w, who, "POST", f"{repo}rotate-secret/"), "secret")
+    refused_for(who, await send(client, w, who, "DELETE", repo))
     assert await _count(db_session, RepositoryIntegration, w.home.id) == 1
     stored = await _integration(db_session, a.integration_id)
     assert stored is not None and stored.is_active and stored.created_by_id == w.user("alex").id
     rows = await refusals(db_session, w.user(who))
-    assert rows and {r.permission for r in rows} == {"manage_project"}
+    assert rows and {r.permission for r in rows} == audited_permissions(who, "manage_project")
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -304,11 +313,11 @@ async def test_billing_rate_writes_are_refused_when_the_person_may_not(
         for call in _rate_calls(db_session, a, who):
             with pytest.raises(AppError) as caught:
                 await call()
-            assert caught.value.code == REFUSED
+            assert caught.value.code == refusal_code(who)
     rates = await BillingRateService().list_rates(db_session, w.home.id)
     assert [(r.id, r.rate) for r in rates] == [(a.rate_id, Money("80", "USD"))]
     rows = await refusals(db_session, w.user(who))
-    assert rows and {r.permission for r in rows} == {"manage_project"}
+    assert rows and {r.permission for r in rows} == audited_permissions(who, "manage_project")
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -344,11 +353,11 @@ async def test_search_concept_and_link_writes_are_refused_when_the_person_may_no
 ) -> None:
     a, w = admin, admin.w
     for method, url, body in _task_writes(w.home.key):
-        refused(await send(client, w, who, method, url, json=body))
+        refused_for(who, await send(client, w, who, method, url, json=body))
     assert await _fts_language(db_session, w.home.id) is None
     assert a.queued == []
     rows = await refusals(db_session, w.user(who))
-    assert rows and {r.permission for r in rows} == {"manage_project"}
+    assert rows and {r.permission for r in rows} == audited_permissions(who, "manage_project")
 
 
 @pytest.mark.parametrize("who", ALLOWED)
@@ -368,8 +377,8 @@ async def test_search_concept_and_link_writes_work_for_an_agent_of_a_member_and_
 # ---------------------------------------------------------------------------
 
 
-async def test_reads_stay_the_agents_own_right(client: AsyncClient, db_session: AsyncSession, admin: Admin) -> None:
-    """``dana`` may not manage ``home``; her agent, which may, still reads the admin pages."""
+async def test_reads_follow_the_person_too(client: AsyncClient, db_session: AsyncSession, admin: Admin) -> None:
+    """``dana`` may not manage ``home``; her agent, which may, reads none of the admin pages (403, audited)."""
     a, w = admin, admin.w
     home = w.home.key
     for url in (
@@ -381,9 +390,11 @@ async def test_reads_stay_the_agents_own_right(client: AsyncClient, db_session: 
         f"/projects/{home}/concept-extraction/",
         f"/projects/{home}/links/stats/",
     ):
-        resp = await send(client, w, "for_dana", "GET", url)
+        refused(await send(client, w, "for_dana", "GET", url), _HOOK_URL)
+        resp = await send(client, w, "for_alex", "GET", url)
         assert resp.status_code == 200, (url, resp.text)
-    assert await refusals(db_session, w.user("for_dana")) == []
+    rows = await refusals(db_session, w.user("for_dana"))
+    assert rows and {(r.project_id, r.permission) for r in rows} == {(w.home.id, "manage_project")}
 
 
 async def test_an_administrator_agent_is_held_to_its_person(

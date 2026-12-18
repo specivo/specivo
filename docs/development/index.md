@@ -11,6 +11,10 @@ is read on GitHub.
 - [Security scanning with Trivy](security-scanning.md) — what CI scans, how to
   run the same scans locally, and what to do when the release gate fails.
 
+- [Scale benchmark](../../bench/README.md) — a synthetic large dataset, the hot service calls timed
+  per reader (warm, cold, with plans), a concurrency run over HTTP and a compare of two runs. Run it
+  before a release that touches queries; the benchmark does not run in CI (only its unit test does).
+
 - [MCP tool listing evaluation](../../scripts/mcp_eval/README.md) — the harness that compares a
   model's work with the full and the short tool descriptions: the scenarios, what it records and how
   to run it against a throwaway database.

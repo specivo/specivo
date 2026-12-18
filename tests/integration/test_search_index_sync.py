@@ -606,7 +606,7 @@ async def test_upgrade_creates_chunks_for_existing_comments(db_session, world, n
 
 
 async def _semantic_ids(db: AsyncSession, user: User, query: str) -> set[int]:
-    results, _total = await _search.semantic_search(db, query, user, limit=50)
+    results, _total, _ = await _search.semantic_search(db, query, user, limit=50)
     return {r.id for r in results if r.result_type == "attachment"}
 
 
@@ -718,9 +718,13 @@ async def test_failure_log_does_not_quote_content(db_session, world, no_model, m
 def test_describe_error_names_only_the_class():
     from sqlalchemy.exc import DataError
 
-    from specivo.services.search_index_service import describe_error
+    from specivo.core.error_text import describe_error
+    from specivo.core.exceptions import AppError
 
     assert describe_error(ValueError("secret text")) == "ValueError"
+    # Our own error code is a fixed identifier: kept, the message is not.
+    named = describe_error(AppError("embedding_model_is_default", "secret text"))
+    assert named == "AppError (embedding_model_is_default)"
     described = describe_error(DataError("SELECT :v", {"v": "secret text"}, Exception("bad value secret text")))
     assert "secret" not in described
     assert described.startswith("DataError")

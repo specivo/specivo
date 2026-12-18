@@ -28,12 +28,12 @@ Access mirror (:func:`sync_access`): ``conversations.access`` is ``members``
 for a restricted meeting (``participants``), else ``project``; the members
 (origin ``meeting_roster``) are the meeting's user participants and its
 author (``owner``), for both visibilities. It runs in the same transaction as
-every change of the roster, the visibility or the author. A user deleted
-through the ORM leaves no member row behind (:func:`_forget_deleted_user`,
-in the flush that deletes them: the database drops their participant rows and
-clears ``author_id`` by its own foreign keys). The application never deletes
-users (it deactivates them); a user row deleted by hand outside the ORM
-leaves soft ids in ``conv`` that nothing clears yet.
+every change of the roster, the visibility or the author. A deleted user,
+API key, agent session or external participant leaves no member row and no
+id behind in ``conv``: the delete listeners of
+:mod:`specivo.services.conversation_references` (imported here) clear them in
+the same transaction, and the nightly orphan sweep clears what a raw SQL
+delete leaves.
 """
 
 from __future__ import annotations
@@ -42,17 +42,21 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import Connection, delete, event, exists, select
+from sqlalchemy import delete, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import api as conversations
 from specivo.core.constants import TRANSCRIPT_MAX_MEETING_PASSAGES
+from specivo.core.sql_ids import id_in
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS, VISIBILITY_PROJECT, Meeting, MeetingParticipant
 from specivo.models.meeting_series import MeetingSeries
 from specivo.models.passage_link import PassageLink
 from specivo.models.user import User
-from specivo.services import domain_events
+from specivo.services import (
+    conversation_references,  # noqa: F401  (registers the delete listeners)
+    domain_events,
+)
 from specivo.services.meeting_access import guard, lock_meeting, meeting_not_found, person_sees, recheck_under_lock
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -146,7 +150,9 @@ async def delete_project_transcripts(session: AsyncSession, project_id: int) -> 
     ids = await conversations.lock_project(session, project_id)
     if ids:
         await session.execute(
-            delete(PassageLink).where(PassageLink.conversation_id.in_(ids)).execution_options(synchronize_session=False)
+            delete(PassageLink)
+            .where(id_in(PassageLink.conversation_id, ids))
+            .execution_options(synchronize_session=False)
         )
     await conversations.purge_project(session, project_id)
 
@@ -284,10 +290,3 @@ class MeetingPolicy:
 
 
 conversations.register_policy(MeetingPolicy())
-
-
-@event.listens_for(User, "after_delete")
-def _forget_deleted_user(_mapper: Any, connection: Connection, target: User) -> None:
-    """A deleted user leaves no member row and no speaker mapped to them (the core cascade cannot reach ``conv``)."""
-    for statement in conversations.forget_user_statements(target.id):
-        connection.execute(statement)

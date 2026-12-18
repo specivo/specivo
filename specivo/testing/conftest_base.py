@@ -73,6 +73,20 @@ async def _test_lifespan(app: FastAPI):  # noqa: ARG001
     yield
 
 
+def fixture_login(base: str) -> str:
+    """The login of a fixture user (``auth_client``, ``admin_client``, ``agent_client``): one per xdist worker.
+
+    Each test holds its fixture user's row, uncommitted, until its transaction
+    ends. With one login for every worker, a test inserting it waits for the
+    same row on another worker; a ``vector_storage`` test does that while it
+    holds its table locks (``tests/conftest.py``), and a neighbour holding the
+    row and writing content to those tables then closes a deadlock. A login
+    (and so an email) of each worker's own leaves nothing to wait for.
+    """
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "")
+    return f"{base}_{worker}" if worker else base
+
+
 def _create_test_app() -> FastAPI:
     """Create a FastAPI app with no-op lifespan for testing."""
     test_app = create_app()
@@ -155,9 +169,14 @@ class _AuditRowTracker:
 
 
 @pytest_asyncio.fixture
-async def db_engine() -> AsyncGenerator[AsyncEngine]:
-    """Per-test async engine on pytest's event loop."""
+async def db_engine(request: pytest.FixtureRequest) -> AsyncGenerator[AsyncEngine]:
+    """Per-test async engine on pytest's event loop.
+
+    It fails the test at teardown when a statement it sent joined schema
+    ``conv`` with core outside the allow-list (:mod:`specivo.testing.cross_schema_guard`).
+    """
     from specivo.core.database import _register_ltree_codec
+    from specivo.testing import cross_schema_guard
 
     engine = create_async_engine(TEST_DB_URL, poolclass=NullPool)
 
@@ -165,12 +184,17 @@ async def db_engine() -> AsyncGenerator[AsyncEngine]:
     def _on_connect(dbapi_connection, connection_record):  # noqa: ARG001
         dbapi_connection.run_async(_register_ltree_codec)
 
+    opted_out = request.node.get_closest_marker(cross_schema_guard.OPT_OUT_MARKER) is not None
+    guarded = cross_schema_guard.enabled() and not opted_out
+    crossed = cross_schema_guard.install(engine) if guarded else []
     audit_rows = _AuditRowTracker()
     try:
         yield engine
     finally:
         await audit_rows.delete(engine)
     await engine.dispose()
+    if crossed:
+        pytest.fail(cross_schema_guard.report(crossed), pytrace=False)
 
 
 @contextmanager
@@ -513,7 +537,7 @@ async def auth_client(
 
     transport = ASGITransport(app=_test_app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        user = UserFactory.build(login="auth_fixture_user", status="active")
+        user = UserFactory.build(login=fixture_login("auth_fixture_user"), status="active")
         db_session.add(user)
         await db_session.flush()
 
@@ -545,7 +569,7 @@ async def admin_client(
 
     transport = ASGITransport(app=_test_app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        user = AdminUserFactory.build(login="admin_fixture_user", status="active")
+        user = AdminUserFactory.build(login=fixture_login("admin_fixture_user"), status="active")
         db_session.add(user)
         await db_session.flush()
 
@@ -578,7 +602,7 @@ async def agent_client(
 
     transport = ASGITransport(app=_test_app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        user = ServiceAccountFactory.build(login="agent_fixture_user", status="active")
+        user = ServiceAccountFactory.build(login=fixture_login("agent_fixture_user"), status="active")
         db_session.add(user)
         await db_session.flush()
 

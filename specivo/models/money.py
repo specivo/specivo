@@ -74,13 +74,17 @@ def currency_column(*, nullable: bool = False, **kwargs: Any) -> MappedColumn[An
     )
 
 
-def money_pair_constraints(table: str, name: str, *, nullable: bool) -> tuple[Any, ...]:
+def money_pair_constraints(table: str, name: str, *, nullable: bool, index: bool = True) -> tuple[Any, ...]:
     """``__table_args__`` entries for the ``<name>_amount`` / ``<name>_currency`` pair.
 
-    Always the index on the currency column; for a nullable pair also a check
-    that the two are set together (both NULL or neither).
+    The index on the currency column (unless *index* is false); for a nullable
+    pair also a check that the two are set together (both NULL or neither).
+
+    Currencies are never deleted, so the index only serves reads by currency:
+    a large, write-heavy table that never reads by currency alone leaves it
+    out (and lists the foreign key in the schema guard's allow-list).
     """
-    items: list[Any] = [Index(f"ix_{table}_{name}_currency", f"{name}_currency")]
+    items: list[Any] = [Index(f"ix_{table}_{name}_currency", f"{name}_currency")] if index else []
     if nullable:
         items.append(
             CheckConstraint(

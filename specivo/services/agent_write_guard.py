@@ -48,8 +48,11 @@ naming the item, before the change is written (anything flushed earlier in
 the request is rolled back with the refusal).
 
 The workflow binds the person too (:func:`issue_workflow`): a status change
-or a field write the person's roles forbid is refused the same way, after
-the actor's own workflow check, without the person's allowed statuses.
+or a field write the person's roles forbid, a new issue in a status the
+person may not create it in or without a field the person must fill, and a
+move that clears a field the person's rules protect are refused the same
+way, after the actor's own workflow check, without the person's allowed
+statuses.
 
 A write whose actor rule is more than one permission (edit a comment:
 ``edit_notes``, or ``edit_own_notes`` on one's own) runs that same rule for
@@ -83,10 +86,7 @@ if TYPE_CHECKING:
     from specivo.models.time_entry import TimeEntry
     from specivo.models.user import User
     from specivo.models.wiki import WikiPage
-    from specivo.schemas.issue import IssueUpdate
-
-#: The codes of a workflow refusal (``WorkflowService``): for the person they become ``on_behalf_of_not_permitted``.
-_WORKFLOW_CODES = frozenset({"workflow_transition_denied", "workflow_field_required", "workflow_field_readonly"})
+    from specivo.services.workflow_service import WorkflowWrite
 
 #: A rule a write holds its actor to, asked for the person an agent works for (see :func:`require_person_rule`).
 PersonRule = Callable[["User"], Awaitable[bool]]
@@ -187,38 +187,38 @@ async def issue_privacy(session: AsyncSession, actor: User, project_id: int) -> 
 
 
 async def issue_workflow(
-    session: AsyncSession, actor: User, issue: Issue, data: IssueUpdate, target_status_id: int
+    session: AsyncSession, actor: User, write: WorkflowWrite, permission: Permission = Permission.EDIT_ISSUES
 ) -> None:
-    """Refuse an edit of *issue* the workflow of the person *actor* acts for forbids.
+    """Refuse a *write* of an issue the workflow of the person *actor* acts for forbids.
 
-    Runs the transition (when the status changes) and the field rules of
-    *target_status_id* with the person's roles; the administrator bypass
-    applies only when the person is an administrator. Called after the
-    actor's own workflow check, so an agent's own denial keeps its 422. A
-    denial for the person is 403 ``on_behalf_of_not_permitted``, audited like
-    the other refusals, and never carries the person's allowed statuses.
-    No query unless *actor* acts for somebody else.
+    Runs the transition (when the status changes) and the field rules of the
+    status the write ends in with the person's roles; the administrator
+    bypass applies only when the person is an administrator. Every write
+    path calls it after the actor's own workflow check, so an agent's own
+    denial keeps its 422: an update (``edit_issues``), a new issue
+    (``add_issues``: a transition from the tracker's default status, and its
+    required fields) and a move (``edit_issues``: the fields it clears). A
+    denial for the person is 403 ``on_behalf_of_not_permitted``, audited
+    like the other refusals (*permission* names the write), and never
+    carries the person's allowed statuses. No query unless *actor* acts for
+    somebody else.
     """
+    project_id = write.issue.project_id
 
     async def allows(person: User) -> bool:
-        return await workflow_allows(session, person, issue, data, target_status_id)
+        return await workflow_allows(session, person, write)
 
-    await require_person_rule(session, actor, Permission.EDIT_ISSUES, issue.project_id, allows)
+    await require_person_rule(session, actor, permission, project_id, allows)
 
 
-async def workflow_allows(
-    session: AsyncSession, person: User, issue: Issue, data: IssueUpdate, target_status_id: int
-) -> bool:
-    """Whether *person*'s workflow allows *data* on *issue*, ending in *target_status_id*; audits nothing."""
-    from specivo.services.workflow_service import WorkflowService
+async def workflow_allows(session: AsyncSession, person: User, write: WorkflowWrite) -> bool:
+    """Whether *person*'s workflow allows *write*; audits nothing."""
+    from specivo.services.workflow_service import WORKFLOW_CODES, WorkflowService
 
-    workflow = WorkflowService()
     try:
-        if target_status_id != issue.status_id:
-            await workflow.validate_transition(session, issue, target_status_id, person)
-        await workflow.validate_field_rules(session, issue, data, person, target_status_id)
+        await WorkflowService().check(session, write, person)
     except AppError as exc:
-        if exc.code not in _WORKFLOW_CODES:
+        if exc.code not in WORKFLOW_CODES:
             raise
         return False
     return True
@@ -387,9 +387,11 @@ async def attachment_change(
     """A deletion of *attachment*, or a change of its description: the person may open and change it.
 
     ``AttachmentService.can_change_attachment`` for the person: their own
-    file and the agent's need the right to add files to the container,
-    anybody else's the right to manage them. *container_seen*: the caller
-    checked that the person reads the container (a comment being edited).
+    file and one the agent uploaded for them (``attachments.on_behalf_of_id``)
+    need the right to add files to the container, anybody else's the right
+    to manage them, including a file the agent uploaded while it worked for
+    somebody else or for nobody. *container_seen*: the caller checked that
+    the person reads the container (a comment being edited).
     """
 
     async def may_change(person: User) -> bool:
@@ -400,6 +402,9 @@ async def attachment_change(
         if not container_seen and not await files.can_view_container(session, person, ctype, cid):
             return False
         own_ids = await _file_owners(session, actor, person, ctype, cid)
+        if attachment.author_id == actor.id and attachment.on_behalf_of_id != person.id:
+            # Not uploaded for this person: the agent's file is somebody else's to them.
+            own_ids = tuple(owner for owner in own_ids if owner != actor.id)
         return await files.can_change_attachment(session, person, attachment, own_ids=own_ids)
 
     await _file_write(session, actor, attachment.container_type, attachment.container_id, may_change)
@@ -411,8 +416,8 @@ async def _file_owners(
     """Whose comments and files count as *person*'s own for a file write: the agent's, as a rule.
 
     On a comment, only when the agent wrote it for *person* (:func:`_comment_owners`).
-    Files do not record the person, so the agent's own count whoever it worked
-    for, as time entries do. The issue itself is never extended this way: an
+    A file the agent uploaded counts as the person's own only when it records
+    them (:func:`attachment_change`). The issue itself is never extended this way: an
     agent's issue is *person*'s only when it records them
     (``issue_ownership.created``), which ``can_attach_to_container`` reads.
     """
@@ -475,14 +480,16 @@ async def time_entry_edit(session: AsyncSession, actor: User, entry: TimeEntry) 
     (``TimeEntryService.get_visible``: time entry visibility, and the issue
     unless it is their own entry), except the agent's own entries, which the
     person reads through the issue only (an ``own`` visibility never shows
-    another account's entries). Any entry of the agent's account counts as
-    its own, also one logged while it worked for somebody else: entries do
-    not record the person.
+    another account's entries). The agent's own entries are those it logged
+    for this person (``on_behalf_of_id``): one it logged for a person it
+    worked for before, or before entries recorded the person, is somebody
+    else's and needs ``manage_time_entries``, as the read rule treats it
+    (``TimeEntryService.visible_entries_clause``).
     """
     principal = acting_principal.principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
         return
-    agents_own = entry.user_id == actor.id
+    agents_own = entry.user_id == actor.id and entry.on_behalf_of_id == principal.on_behalf_of_id
     permission = Permission.MANAGE_TIME_ENTRIES
     if (agents_own or entry.user_id == principal.on_behalf_of_id) and await acting_principal.person_refusal(
         session, actor, permission, entry.project_id
@@ -577,18 +584,27 @@ async def managed_project(session: AsyncSession, key: str, actor: User, permissi
     as at the admin API (audited, ``acting_principal.refuse_held_back_admin``)
     when its own roles do not grant *permission*; a 404 stays a 404, audited.
     """
+    project = await permitted_project(session, key, actor, permission)
+    await project_setup_write(session, actor, permission, project.id)
+    return project
+
+
+async def permitted_project(session: AsyncSession, key: str, actor: User, permission: Permission) -> Project:
+    """Project *key* if *actor* holds *permission* there, by its own rights: 404 unless reachable, 403 without it.
+
+    The first half of :func:`managed_project` (and of ``agent_read_guard.managed_project``): an
+    administrator agent whose admin rights its person holds back is refused (or, for a 404, audited) here.
+    """
     from specivo.services.project_service import ProjectService
 
     try:
-        project = await ProjectService().get_permitted_by_key(session, key.upper(), actor, permission)
+        return await ProjectService().get_permitted_by_key(session, key.upper(), actor, permission)
     except PermissionDeniedError:
         await acting_principal.refuse_held_back_admin(session, actor)
         raise
     except NotFoundError:
         await acting_principal.audit_held_back_admin(session, actor)
         raise
-    await project_setup_write(session, actor, permission, project.id)
-    return project
 
 
 def _acts_for_someone_else(actor: User) -> bool:

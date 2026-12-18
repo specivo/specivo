@@ -467,7 +467,8 @@ class TestGrantRefresh:
         assert len(ttls) > 1
         assert all(225 <= t <= 300 for t in ttls)
 
-    async def test_failed_refresh_delivers_nothing_then_retries_and_resyncs(self, hub, authoriser, clock):
+    @pytest.mark.parametrize("error", [ConnectionError("database is down"), RuntimeError("unexpected")])
+    async def test_failed_refresh_delivers_nothing_then_retries_and_resyncs(self, hub, authoriser, clock, error):
         conn = FakeConnection()
         await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="s"), "project:ACME")
         plain = authoriser.reauthorise
@@ -477,7 +478,7 @@ class TestGrantRefresh:
             nonlocal calls
             calls += 1
             if calls == 1:
-                raise ConnectionError("database is down")
+                raise error
             return await plain(user_id, grant)
 
         authoriser.reauthorise = flaky

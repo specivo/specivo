@@ -132,7 +132,7 @@ async def test_a_pattern_over_mcp_takes_its_tracker_default_without_the_permissi
 async def test_a_pattern_default_assignee_over_mcp_is_judged_for_the_person(
     db_session: AsyncSession, world: World, who: str, created: bool
 ) -> None:
-    """``for_priya``'s person cannot reach ``home``: the guard refuses before the assignee is looked at."""
+    """``for_priya``'s person cannot reach ``home``: it is hidden from the agent before the assignee is looked at."""
     w = world
     args = _pattern_args(w, "Assigned series", "task", template_assigned_to_id=w.user("mate").id)
     if created:
@@ -143,5 +143,7 @@ async def test_a_pattern_default_assignee_over_mcp_is_judged_for_the_person(
     with pytest.raises(ToolError) as exc:
         await _call(w, who, specivo_create_recurring_pattern, **args)
     await _reload(db_session, w)
-    assert "may not make this change" in str(exc.value), str(exc.value)
+    assert "not found" in str(exc.value), str(exc.value)
     assert await pattern_count(db_session, w) == 0
+    rows = await refusals(db_session, w.user(who))
+    assert rows and {(row.project_id, row.permission) for row in rows} == {(w.home.id, None)}

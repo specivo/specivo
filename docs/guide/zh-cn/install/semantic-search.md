@@ -24,6 +24,8 @@ Specivo 有两种搜索方式。**关键词搜索** 按字词匹配；**语义�
 
 `ACME-42` 这样的工作项编号在任何模式下都直接匹配并排在最前，有没有模型都一样。
 
+关键词搜索对每一类结果（工作项、维基页面、评论、文件、决策）最多统计 1,000 条匹配。超过之后，结果数和筛选标签页显示 **1000+**，REST API 返回 `total_count: 1000` 和 `total_is_lower_bound: true`，MCP 显示 `1000+ total`。当一个词在某一类中匹配超过约 1,200 条时，只对其中最新的条目排名：要找到更早的条目，再加一个词，或者把范围缩小到某个项目。
+
 各模式的提供位置：
 
 - **网页搜索页面** 提供 *混合*（默认）和 *关键词* 两种模式，没有账号的人也能用，范围是他们可以阅读的公开项目。嵌入查询要消耗 CPU，所以搜索改为按客户端地址限流，参见[搜索速率限制](configuration.md#search-rate-limits)。
@@ -57,18 +59,56 @@ Specivo 有两种搜索方式。**关键词搜索** 按字词匹配；**语义�
 
 ### 向量索引 {#vector-index}
 
-向量嵌入通过 pgvector 存储在 PostgreSQL 中，采用半精度向量（`halfvec`，体积是全精度的一半，对排名没有明显影响）。每个嵌入模型在嵌入表中有自己的分区和自己的 **HNSW 索引**，因此语义搜索和混合搜索不必把查询与每一个已存储的向量嵌入逐一比较，就能找到最近的分块。向量大小不超过 4,000 个数字的模型都会建立索引，两个模型绝不共用索引。删除模型会立即删除它的分区，连同其中的全部向量。
+向量嵌入通过 pgvector 存储在 PostgreSQL 中，采用半精度向量（`halfvec`，体积是全精度的一半，对排名没有明显影响）。每个嵌入模型在嵌入表中有自己的分区和自己的 **HNSW 索引**，因此语义搜索和混合搜索不必把查询与每一个已存储的向量嵌入逐一比较，就能找到最近的分块。向量大小不超过 4,000 个数字的模型都会建立索引，两个模型绝不共用索引。删除模型会立即删除它的分区，连同其中的全部向量（参见[更换模型](#changing-the-model)）。
 
-搜索先从索引读取最近的分块，然后才去掉读者无权查看的内容：其他项目、私有工作项、回收站。如果这些分块中可见的太少，就从索引读取更大的范围，最后会比较读者可见项目中的每一个向量嵌入。可见的匹配结果绝不会因为读者看不到的内容排在它前面而被丢掉。代价是：在大型实例中只能看到一小部分内容的人，语义查询会比管理员慢。
+每个向量嵌入还带有它所属的项目，因此搜索只从读者能读到内容的项目中读取候选：
+
+- 这些项目中已嵌入的分块不超过 50,000 个时，搜索把查询与其中每一个分块比较。在这个规模下这样做很快，而且能找到所有匹配。
+- 否则，它从索引读取这些项目中最近的分块：pgvector 在遍历索引时会跳过其他项目的向量，因此限定在某个项目内的搜索，或者在大型实例中只能看到少数几个项目的人所做的搜索，开销与管理员的搜索大致相同。
+- 管理员搜索所有项目时，读取索引不带项目条件。
+
+然后，搜索去掉读者在这些项目中无权查看的内容：私有工作项和私有备注、回收站中的页面、已关闭的模块。每条命中都会与工作项、评论或页面的当前状态核对，因此刚移到另一个项目的条目绝不会出现在原来的项目中。如果候选中可见的太少，搜索会从索引读取更大的范围，最多 10,000 个分块。如果仍然不够（当筛选条件、范围或标签只留下很少的候选时就会这样，例如状态筛选、只搜评论、只能看到自己工作项的人），搜索会把查询与仍可能匹配的每一个分块比较一次，使分页和总数一致：
+
+- 搜索带有自己的筛选条件时（状态、追踪器或负责人等工作项筛选、标签、只搜评论这样的范围），比较该筛选条件留下的条目的分块：该状态的工作项、全部评论；
+- 否则，比较读者所在项目的每一个分块（管理员搜索所有项目时：该模型的全部分块）。
+
+只有当这些分块不超过 200,000 个时，它才这样做。超过之后，这种比较的开销会随实例内容增多而增长，因此搜索改为返回范围最大的那次索引读取找到的结果。留下不超过 50,000 个分块的筛选条件会完全跳过索引：搜索从一开始就把查询与其中每一个分块比较。所以选择性强的筛选条件（例如只有少数工作项处于的某个状态）无论实例多大，都能找到真正最近的匹配及其准确数量。在“全部”搜索中，工作项筛选不会缩小其他类别的结果（维基页面、评论、附件）：它们仍然计入分块数。统计筛选条件留下的分块数时，适用与搜索相同的时间限制；超时的统计按“太多”处理，于是搜索读取索引，总数为下限。
+
+#### 语义搜索的总数 {#the-total-of-a-semantic-search}
+
+搜索绝不会通过把查询与大型实例的每一个向量嵌入比较来统计匹配数。总数来自与结果相同的读取：
+
+- 搜索把查询与读者所在项目的每一个分块比较过时（分块很少，或者上面所说的最后一次比较），总数是准确的。
+- 搜索读取了索引时，总数是已读取分块中可见匹配的数量。如果这次读取覆盖了所有可能匹配的分块，总数就是准确的：最后读到的分块已经明显低于[最低相似度](#minimum-similarity)（低 0.02：索引返回分块的顺序只是大致有序，刚好停在略低于最低值处的读取可能漏掉一两个），或者索引中的分块比请求的数量少。否则更远处可能还有匹配。如果第一页是由较小范围的读取填满的，搜索会再读取一次最大范围（10,000 个分块）来计数，因此总数要么是准确的，要么达到该范围所能统计的最大值。
+- 可能还有更多匹配时，总数是一个**下限**：REST 响应中 `total_is_lower_bound` 为 true，搜索页面和 MCP 的 `search` 工具会显示为例如 `120+`。只要还有结果，就可以继续翻页。
+
+最后一次精确比较或统计超时时，总数也是下限：每一条语义搜索语句都适用与关键词搜索相同的时间限制。
+
+混合搜索统计其融合列表中的结果，每个列表最多包含 100 条关键词命中和 100 条语义命中。任一列表已满，或者其语义部分如上所述提前停止时，它的总数是下限；这时搜索页面上按类别（工作项、维基页面、评论）显示的数量也会带 `+`，因为它们统计的是相同的列表。
+
+带过滤条件的索引扫描在得到候选之前，要访问比不带过滤条件时更多的索引条目：对于所在项目只占大型实例一小部分的读者，最多 640,000 个。pgvector 还会在内存用量达到 `work_mem` 乘以 `hnsw.scan_mem_multiplier` 时结束扫描；搜索会在自己的事务中调高这个倍数，让条目上限成为结束扫描的条件，范围最大的扫描约占 150 MB。这样的扫描需要几秒钟。
 
 索引需要 pgvector **0.8 或更高版本**，因为要用到它的迭代索引扫描；随附的数据库镜像已经满足。在更旧的 pgvector 上，搜索会比较每一个向量嵌入，并且每个进程记录一次警告日志。
 
 | 变量 | 默认值 | 作用 |
 |---|---|---|
 | `SEARCH_HNSW_EF_SEARCH` | `100` | pgvector 每次索引扫描保留的候选数（`hnsw.ef_search`）。值越高，越能可靠地找到真正最近的分块，但会损失一些速度 |
-| `SEARCH_SEMANTIC_OVERFETCH` | `4` | 去掉不可见分块之前，为每个所需结果读取的最近分块数。如果很多读者只能看到少数几个项目，就调高它 |
+| `SEARCH_SEMANTIC_OVERFETCH` | `4` | 去掉不可见分块之前，为每个所需结果读取的最近分块数。如果很多读者只能看到其所在项目的一部分内容（只能看自己的工作项、看不到私有工作项），就调高它 |
 
 索引查找是近似的：在大型实例上，一个相近的匹配结果的排名可能与精确比较相差一两位。调高 `SEARCH_HNSW_EF_SEARCH` 可以缩小这种差异。
+
+#### 建立索引 {#building-the-index}
+
+模型的索引基于已存储的向量建立一次：在某个模型的首次回填创建其存储时，或者重建丢失的索引时。有两个设置控制建立过程：
+
+| 变量 | 默认值 | 作用 |
+|---|---|---|
+| `VECTOR_INDEX_BUILD_MEMORY` | `256MB` | 建立索引所用的内存（`maintenance_work_mem`，例如 `1GB`，至少 `64MB`）。图能完全放进内存时，建立速度会快好几倍。在我们的测试中，`1GB` 能容纳约 740,000 个 384 维向量的图，因此 100 万个向量约需 1.4 GB |
+| `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` | `0` | 建立索引可以使用的额外进程数（`max_parallel_maintenance_workers`，最多 `64`，仍受服务器 `max_parallel_workers` 的限制）。`0` 表示在一个进程中建立 |
+
+并行建立时，图保存在共享内存中，大小约等于建立所用的内存，位于数据库容器的 `/dev/shm`。Docker 默认只给容器 64 MB 的 `/dev/shm`，所以默认设置不使用并行进程。随附的 `db` 服务根据 `DB_SHM_SIZE`（默认 `1g`）设置 `shm_size`；开启并行进程之前，把它设得比 `VECTOR_INDEX_BUILD_MEMORY` 更大，并确认数据库容器有这么多富余内存。内存放不进 `/dev/shm` 的并行建立会失败，启动它的回填也会随之失败。这些设置由 `api` 容器（seed）和 worker（回填）读取。使用自己的数据库时，在那台服务器上配置 `/dev/shm` 的大小。
+
+搜索读取的是整个嵌入表的查询规划器统计信息。PostgreSQL 的 autovacuum 会维护每个模型分区的统计信息，但从不维护它们所属的表本身，因此一个 worker 任务每天对它执行一次 analyze（`analyze-vector-tables`，UTC 04:00）；如果从未执行过，seed 会在启动时执行一次；每次回填结束后也会执行。
 
 ### 最低相似度 {#minimum-similarity}
 
@@ -121,10 +161,10 @@ Specivo 只读取这两个文件，下载命令也只获取这两个文件。
 
 ### CPU 与内存 {#cpu-and-memory}
 
-- 模型在某个进程首次使用它时加载到内存，之后一直驻留。每个执行嵌入的进程至少要预留模型文件大小的内存：`api` 容器负责嵌入搜索查询，`celery-embeddings` 容器负责嵌入内容。嵌入任务进入单独的队列（`embeddings`），只有 `celery-embeddings` 读取它，并且默认只运行 **1 个进程**，所以无论有多少核，内容嵌入在内存中只保留一份模型。通用的 `celery-worker` 从不加载模型。请在你的主机上实测；小团队符合[概览](index.md)中 2 核 CPU / 2 到 4 GB 内存的建议。
+- 模型在某个进程首次使用它时加载到内存，之后一直驻留。每个执行嵌入的进程至少要预留模型文件大小的内存。这只涉及 `celery-embeddings` 容器：它嵌入内容，也替 `api` 嵌入搜索查询（见[搜索查询在哪里嵌入](configuration.md#query-embedding)），所以 `api` 从不加载模型。嵌入任务进入单独的队列（`embeddings`），只有 `celery-embeddings` 读取它，并且默认只运行 **1 个进程**，所以无论有多少核，内存中只保留一份模型。通用的 `celery-worker` 从不加载模型。请在你的主机上实测；小团队符合[概览](index.md)中 2 核 CPU / 2 到 4 GB 内存的建议。
 - 要在大型主机上加快嵌入，在 `.env` 中设置 `EMBEDDING_WORKER_CONCURRENCY`（默认 `1`）；每多一个进程就多占一份模型的内存。要让通用 worker 执行嵌入而不使用单独的容器，设置 `EMBEDDING_QUEUE=celery` 并停止 `celery-embeddings`。修改其中任何一项后都要重启整套服务。
 - 推理默认使用 **2 个 CPU 线程**。在 `.env` 中设置 `EMBEDDING_ONNX_THREADS` 可以修改：数值越高，索引越快，占用的 CPU 也越多；`0` 表示让模型使用所有核。修改后重启整套服务。
-- 嵌入一次搜索查询只处理一段很短的文本，开销很小。为大型实例建立索引才是重负载（参见[为已有内容建立索引](#index-existing-content)）。
+- 嵌入一次搜索查询只处理一段很短的文本，开销很小：几十毫秒，加上与 worker 往返约 1 毫秒。为大型实例建立索引才是重负载（参见[为已有内容建立索引](#index-existing-content)）。`celery-embeddings` 停止期间，混合搜索的效果与关键词搜索相同。
 
 ## 启用 {#turn-it-on}
 
@@ -151,6 +191,8 @@ Specivo 只读取这两个文件，下载命令也只获取这两个文件。
 1. **分块，立即完成**。工作项、维基页面、评论或附件被创建、编辑或删除时，它的分块会在这次变更所在的同一个数据库事务中写入、替换或删除。关键词搜索马上就能读到。这一步不需要模型，也不需要 worker，开销很小，不会拖慢保存。
 2. **向量嵌入，几秒之后**。变更保存后，Specivo 为 `celery-embeddings` worker 排入一个任务，由它嵌入新的分块。任务执行完后，语义搜索和混合搜索就能找到这些内容，通常只需几秒。连续的快速编辑通常只按最新文本嵌入一次。
 
+编辑只会重写文本有变化的分块。编辑长维基页面中的一个章节，只会替换该章节的分块并重新嵌入；其他分块保留原有的向量嵌入，即使上方新增的章节把它们往下挤了（它们只更新位置）。没有改动的保存不写入任何内容。有两种例外会重写页面的全部分块：重命名页面（每个分块都以标题开头），以及改变了小章节合并方式的编辑（见上表），这可能把它之后的章节移到其他分块中。
+
 这涵盖了内容变更的所有途径：Web 界面、REST API、通过 MCP 接入的智能体、重复任务、把工作项移到另一个项目（它的分块、评论和附件随之移动），以及引用了工作项的提交信息。导入会在运行结束时为它带入的全部内容建立索引。
 
 | 事件 | 关键词搜索 | 语义搜索 |
@@ -173,10 +215,10 @@ Specivo 只读取这两个文件，下载命令也只获取这两个文件。
 回填会遍历每个工作项、维基页面、评论和附件，让它们的分块与内容和当前设置保持一致，并为还没有向量嵌入的分块生成嵌入。它会索引每一个附件，不管有没有描述，也不管附件挂在工作项、评论还是维基页面上。它会删除按当前评论设置应排除的评论的分块，以及已不存在的条目的分块。你可以随时放心地重复运行：文本没有变化的分块会保留原有的向量嵌入。添加模型文件之后要运行一次，修改评论设置之后也要运行一次。日常不需要运行，因为新增和编辑的内容在保存时就会被索引。
 
 ```bash
-docker compose exec api python -m specivo.cli.backfill_embeddings
+docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings
 ```
 
-`make backfill-embeddings` 执行的是同一条命令（用 `make backfill-embeddings ARGS=--reembed` 传递选项）。它在前台运行，打印进度，结束时报告做了什么：
+`make backfill-embeddings` 执行的是同一条命令（用 `make backfill-embeddings ARGS=--reembed` 传递选项）。它在持有模型的 `celery-embeddings` 容器中运行；设置了 `EMBEDDING_QUEUE=celery` 时，加上 `EMBED_SERVICE=celery-worker`。它在前台运行，打印进度，结束时报告做了什么：
 
 ```
 Chunked 1840 sources into 2312 chunks; removed 3 stale sources.
@@ -195,7 +237,9 @@ Embedded 2312 chunks with multilingual-e5-small; 2312 of 2312 chunks now have an
 !!! note "没有模型时只写入关键词分块"
     如果缺少模型文件，回填仍会写入每个分块（关键词搜索只需要这些），但不嵌入任何内容。结束时它会用一条警告说明这一点：*Only keyword-search chunks were written; 0 chunks were embedded and semantic search stays off.*（只写入了关键词搜索分块；嵌入了 0 个分块，语义搜索保持关闭。）要启用语义搜索，添加文件后再运行一次。
 
-管理员也可以通过 `POST /api/v1/admin/embedding-models/{id}/backfill/` 在后台为某个已注册的模型启动回填。它在 `celery-embeddings` worker 上运行，为该模型下还没有嵌入的分块生成嵌入；加上 `?reembed=true` 可重新计算每一个向量嵌入，例如在替换模型文件之后。它不重建分块文本（分块文本在内容保存时就保持最新，上面的命令则会重建它）。如果模型无法在本机运行，例如缺少文件，它会返回 `409`。它需要管理员账号；Web 界面中没有对应的按钮。
+管理员也可以通过 `POST /api/v1/admin/embedding-models/{id}/backfill/` 在后台为某个已注册的模型启动回填。它在 `celery-embeddings` worker 上运行，为该模型下还没有嵌入的分块生成嵌入；加上 `?reembed=true` 可重新计算每一个向量嵌入，例如在替换模型文件之后。它不重建分块文本（分块文本在内容保存时就保持最新，上面的命令则会重建它）。如果模型无法在本机运行（例如缺少文件），或者该模型已有回填正在运行，它会返回 `409`。它需要管理员账号；Web 界面中没有对应的按钮。
+
+后台回填每处理 256 个分块提交一次。如果它中途停止，再次启动会从最后一个已提交的批次之后继续；`?restart=true` 则从第一个分块重新开始。可以通过 `GET /api/v1/admin/embedding-models/{id}/backfill/status/` 跟踪进度，参见[长时间运行的维护任务](configuration.md#maintenance-jobs)。
 
 ## 检查是否生效 {#check-that-it-works}
 
@@ -245,7 +289,9 @@ Embedded 2312 chunks with multilingual-e5-small; 2312 of 2312 chunks now have an
 - 模型是 `embedding_models` 表中的行，搜索使用标记为默认的那一个。seed 命令负责注册本地模型（每次 `api` 容器启动时都会运行）。`/api/v1/admin/embedding-models/` 下的管理员 REST API 可以列出模型、删除模型和启动[回填](#index-existing-content)，但不能注册模型。
 - 数据库最多允许一个默认模型。如果旧版本留下了多个默认模型，升级到 0.9.0（迁移 0039）时会清除多余的默认标记，保留本地模型。
 - 如果默认行指向其他提供商，例如由旧版本注册的提供商，Specivo 会把它当作文件缺失的模型：记录一条警告，不嵌入任何内容，混合搜索返回关键词结果。默认模型不能删除（API 返回 `409`）：先清除它的默认标记（在 `psql` 中执行 `UPDATE embedding_models SET is_default = false WHERE id = <id>;`），通过 API 删除该行，再重启 `api` 容器，让 seed 重新把本地模型设为默认，然后运行回填。
-- 通过 API 删除模型会立即删除它的向量，连同它自己的分区和索引；其他模型的向量不受影响。
+- 通过 API 删除模型（`DELETE /api/v1/admin/embedding-models/{id}/`）会在后台停用它，并返回 `202`。一个 worker 任务在不锁定嵌入表的情况下分离该模型的分区，因此搜索和索引可以照常进行；然后删除这些分区及其向量和索引，再删除模型。可以通过 `GET /api/v1/admin/embedding-models/{id}/retire/status/` 跟踪进度（模型删除后 `job.state` 为 `done`）；在此之前，模型列表把该模型标记为 `retiring`，针对它的回填会被拒绝，seed 也不会动它（不会把它设为默认，也不会重新为它创建存储）。表繁忙时，任务会稍后重试，间隔逐渐拉长（从 30 秒到 30 分钟，总共约三个半小时）；被中断的分离会由下一次尝试完成，其他模型被中断的分离也是如此，因为 PostgreSQL 一次只分离一个表的一个分区。如果仍然失败（`job.state` 为 `failed`），再发送一次 `DELETE`。如果执行任务的 worker 崩溃，任务会被放回队列；如果它仍然丢失了（队列被清空），状态在 45 分钟没有进展后会显示 `stale: true`，再发送一次 `DELETE` 即可重新启动。正在回填的模型要等回填结束后才能删除（`409`）。其他模型的向量不受影响。
+- 每次分离的结束阶段以及随后的删除，都会短暂地阻止对搜索分块和模型表的写入：PostgreSQL 要移动被分离表的外键。分离会等待当时正在保存的内容，最多 3 秒；保存内容也会在它后面等待同样长的时间：每次尝试中，一次保存最多会多花 3 秒。未能及时获得锁的分离会让分区处于半分离状态，由下一次尝试完成。
+- 如果有人在模型停用期间手动把它设为默认模型，它的行会被保留，并重新获得空的存储，任务则以 `embedding_model_made_default` 失败：为它运行一次[回填](#index-existing-content)。停用请求及其结果、回填的启动都记录在[审计日志](audit-log.md#embedding-models)中。
 - 不同模型的向量无法相互比较。每个模型都有自己的[向量索引](#vector-index)，无论向量大小如何；改用另一个模型意味着用它重新嵌入全部内容。如果将来支持这种做法，本页会补充说明。
 
 ## 故障排查 {#troubleshooting}
@@ -264,7 +310,7 @@ Embedded 2312 chunks with multilingual-e5-small; 2312 of 2312 chunks now have an
 *Cannot reach huggingface.co* 表示 `api` 容器无法连接到 Hugging Face。使用代理时，为容器设置 `HTTPS_PROXY`；在防火墙后面时，放行该主机；否则在另一台机器上用 `scripts/download-model.sh` 下载，再把文件复制过来（参见[离线部署](air-gapped.md#semantic-search-offline)）。错误信息会列出两个文件及其 URL 和校验和。*Checksum mismatch* 表示收到的文件不是固定版本的那个文件，例如被代理改动过；该文件已被丢弃，没有替换任何现有文件。下载失败不会留下不完整的文件，再次运行命令时会跳过已经完整的文件。
 
 **索引很慢**。
-嵌入是在 CPU 上逐个分块进行的。回填期间调高 `EMBEDDING_ONNX_THREADS`，并给 `api` 和 `celery-embeddings` 容器分配更多的核；如果内存够再放一份模型，也可以调高 `EMBEDDING_WORKER_CONCURRENCY`。保存不会变慢：内容在保存之后才由 worker 嵌入，所以集中出现大量变更时，只是语义搜索稍晚一点跟上。
+嵌入在 CPU 上运行，每次模型调用处理 32 个分块。回填期间调高 `EMBEDDING_ONNX_THREADS`，并给 `api` 和 `celery-embeddings` 容器分配更多的核；如果内存够再放一份模型，也可以调高 `EMBEDDING_WORKER_CONCURRENCY`。保存不会变慢：内容在保存之后才由 worker 嵌入，所以集中出现大量变更时，只是语义搜索稍晚一点跟上。
 
 **大型实例上搜索很慢**。
 语义搜索从[向量索引](#vector-index)读取最近的分块，所以它的开销随分块数量增长得很慢。检查每个模型的索引是否存在且有效：
@@ -273,7 +319,10 @@ Embedded 2312 chunks with multilingual-e5-small; 2312 of 2312 chunks now have an
       "SELECT m.name, x.indisvalid FROM embedding_models m
          LEFT JOIN pg_index x ON x.indexrelid = to_regclass('ix_chunk_embeddings_m' || m.id || '_hnsw')"
 
-结果应该是 `t`。`indisvalid` 为空表示索引缺失：启动一次[回填](#index-existing-content)，它会建立索引（建立期间内容保存会等待）。`f` 表示索引已损坏；在同一个 `psql` 中执行 `REINDEX INDEX CONCURRENTLY ix_chunk_embeddings_m<id>_hnsw`，可以在不阻塞搜索的情况下重建。还要检查 pgvector 的版本（`SELECT extversion FROM pg_extension WHERE extname = 'vector'`）：0.8 之前的版本不会使用索引。索引就绪之后，慢的情形是读者在大型实例中只能看到少数几个项目，因为搜索会不断扩大候选集，直到凑够他们可以查看的结果；调高 `SEARCH_SEMANTIC_OVERFETCH` 可以用更少的步数达到。混合搜索还会运行一次关键词搜索，这往往占它耗时的大头。
+结果应该是 `t`。`indisvalid` 为空表示索引缺失：启动一次[回填](#index-existing-content)，它会建立索引（建立期间内容保存会等待）。`f` 表示索引已损坏；在同一个 `psql` 中执行 `REINDEX INDEX CONCURRENTLY ix_chunk_embeddings_m<id>_hnsw`，可以在不阻塞搜索的情况下重建。还要检查 pgvector 的版本（`SELECT extversion FROM pg_extension WHERE extname = 'vector'`）：0.8 之前的版本不会使用索引。还要检查向量嵌入是否带有项目索引（`\d chunk_embeddings` 会列出 `ix_chunk_embeddings_project_id`）；没有它，分块很少的读者搜索会很慢。索引就绪之后，慢的情形是读者只能看到其所在项目的一部分内容（例如只能看自己的工作项），因为搜索会不断扩大候选集，直到凑够他们可以查看的结果；调高 `SEARCH_SEMANTIC_OVERFETCH` 可以用更少的步数达到。混合搜索还会运行一次关键词搜索，这往往占它耗时的大头。
 
-**`api` 或 `celery-embeddings` 容器占用大量内存**。
-模型在每个进程首次执行嵌入时加载，之后一直驻留。这是正常现象：仅模型文件就有约 470 MB。`celery-embeddings` 默认运行 1 个进程；如果你调高过 `EMBEDDING_WORKER_CONCURRENCY`，把它调低。如果内存仍然紧张，给容器分配更多内存，或者不放模型文件，只使用关键词搜索。通用的 `celery-worker` 不会加载模型；如果它加载了，检查 `EMBEDDING_QUEUE` 是否被设成了 `celery`。
+**`celery-embeddings` 容器占用大量内存**。
+模型在每个进程首次执行嵌入时加载，之后一直驻留。这是正常现象：仅模型文件就有约 470 MB。`celery-embeddings` 默认运行 1 个进程；如果你调高过 `EMBEDDING_WORKER_CONCURRENCY`，把它调低。如果内存仍然紧张，给容器分配更多内存，或者不放模型文件，只使用关键词搜索。通用的 `celery-worker` 不会加载模型；如果它加载了，检查 `EMBEDDING_QUEUE` 是否被设成了 `celery`。除非设置了 `SEARCH_QUERY_EMBEDDER=local`，`api` 也不会加载模型。出于同样的原因，回填命令在 `celery-embeddings` 中运行；请在那里运行它，而不是在 `api` 中。
+
+**混合搜索只找到关键词匹配，`api` 日志说嵌入 worker 没有回答**。
+`api` 会向 `celery-embeddings` 请求每个新查询的向量。`No embeddings worker answers ...` 表示没有 worker 在运行：检查 `docker compose ps celery-embeddings` 及其日志。`... did not answer a search query embedding within ...` 表示它在运行但太慢：刚启动时它仍在加载模型（就绪后日志会出现 `Answering search query embeddings for the API`），或者在核数较少的主机上很忙。如果经常出现，调高 `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS`。`... gave no vector for a search query (...)` 会给出原因：`unavailable`（该容器中缺少模型文件）、`other_model`（`api` 和 worker 看到的模型不同；更换模型后两者都要重启）。如果 `api` 和 worker 的 `SECRET_KEY` 不同，`api` 日志会出现上面的超时消息，worker 日志会出现 `Dropped a query embedding request this worker cannot read`：请给两者设置相同的 `SECRET_KEY`。worker 无法嵌入时会记录 `Not answering search query embeddings yet: ...`。见[搜索查询在哪里嵌入](configuration.md#query-embedding)。

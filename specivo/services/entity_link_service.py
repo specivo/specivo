@@ -32,7 +32,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, false, func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import (
@@ -43,13 +43,14 @@ from specivo.core.constants import (
     ENTITY_LINKS_MAX_LIMIT,
     ENTITY_LINKS_MAX_PER_SOURCE,
 )
+from specivo.core.error_text import describe_error
 from specivo.core.lock_namespaces import LockNamespace
+from specivo.core.sql_ids import id_in
 from specivo.core.time_window import TimeWindow
 from specivo.models.attachment import Attachment
 from specivo.models.entity_link import (
     KIND_ATTACHMENT_LINK,
     KIND_MENTION,
-    KIND_TYPED_LINK,
     KIND_WIKI_LINK,
     SOURCE_ISSUE,
     SOURCE_JOURNAL,
@@ -62,11 +63,18 @@ from specivo.models.entity_link import (
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.project import Project
-from specivo.models.relation import IssueRelation
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
+from specivo.services import entity_link_digest as link_digest
 from specivo.services.api_key_scope import admin_reaches, is_global_admin
 from specivo.services.entity_link_decisions import DECISION_KINDS, DecisionEdges, frontier_decision_edges
+from specivo.services.entity_link_frontier import frontier_edges
+from specivo.services.entity_link_kinds import (
+    KIND_ATTACHMENT,
+    KIND_SIMILAR,
+    STORED_LINK_KINDS,
+    STRUCTURED_KINDS,
+)
 from specivo.services.entity_link_meetings import (
     MEETING_HUB_KINDS,
     MEETING_ITEM_KINDS,
@@ -80,6 +88,7 @@ from specivo.services.entity_link_model import (
     NodeKey,
     _RawEdge,
 )
+from specivo.services.entity_link_neighbour_cap import NeighbourCap
 from specivo.services.entity_link_nodes import (
     HUB_KINDS,
     HUB_KINDS_OF,
@@ -87,26 +96,20 @@ from specivo.services.entity_link_nodes import (
     HubReader,
     attachment_counts,
     is_hub_ref,
-    item_hub_edges,
     member_kinds,
     resolve_hub_root,
 )
 from specivo.services.entity_link_people import frontier_people_edges
+from specivo.services.entity_link_project_seeds import project_seeds
 from specivo.services.entity_link_store import TextLinkRow as _Row
-from specivo.services.entity_link_store import delete_text_links, resolve_issue_keys, store_text_links, wiki_link_rows
+from specivo.services.entity_link_store import delete_text_links, link_rows, resolve_issue_keys, store_text_links
 from specivo.services.entity_link_types import (
-    ATTACHMENT,
-    COMMIT,
-    DECISION,
     EXPANDING_TYPES,
     ISSUE,
     ITEM_TYPES,
-    MEETING,
-    PULL_REQUEST,
     WIKI_PAGE,
     issue_ref,
     issue_url,
-    item_ref,
     item_type,
     resolve_item_ref,
     wiki_ref,
@@ -129,19 +132,6 @@ _LOCK_NAMESPACE = int(LockNamespace.LINK_TARGET_PROJECT)
 # Values per ``IN (...)`` when resolving targets.
 _RESOLVE_BATCH = 100
 
-# Read-side kinds. Text kinds are stored; structured kinds are read live.
-KIND_RELATION = "relation"
-KIND_PARENT = "parent"
-KIND_CHILD = "child"
-KIND_ATTACHMENT = "attachment"
-KIND_COMMIT = "commit"
-KIND_PULL_REQUEST = "pull_request"
-# A suggested link between two similar items (``link_suggestion_service``): never read unless asked for.
-KIND_SIMILAR = "similar"
-TEXT_LINK_KINDS = frozenset({KIND_WIKI_LINK, KIND_MENTION, KIND_ATTACHMENT_LINK})
-# Kinds stored in ``entity_links``: the text links, and the typed links made by accepting a suggestion.
-STORED_LINK_KINDS = TEXT_LINK_KINDS | {KIND_TYPED_LINK}
-STRUCTURED_KINDS = frozenset({KIND_RELATION, KIND_PARENT, KIND_CHILD, KIND_ATTACHMENT, KIND_COMMIT, KIND_PULL_REQUEST})
 # What the REST API and the web pages read when no kinds are given: links between items (decisions
 # and meetings included, ``entity_link_decisions``, ``entity_link_meetings``), no hubs.
 ITEM_KINDS = STORED_LINK_KINDS | STRUCTURED_KINDS | DECISION_KINDS | MEETING_ITEM_KINDS
@@ -199,13 +189,7 @@ async def _lock_source(session: AsyncSession, source_type: str, source_id: int) 
     await session.execute(select(func.pg_advisory_xact_lock(namespace, source_id)))
 
 
-def _instance_origin() -> str | None:
-    from specivo.core.config import get_settings
-
-    try:
-        return get_settings().app_url
-    except Exception:  # outside a configured environment no URL is this instance's  # noqa: BLE001
-        return None
+_instance_origin = link_digest.instance_origin
 
 
 class EntityLinkService:
@@ -249,12 +233,15 @@ class EntityLinkService:
         source = await self._load_source(session, source_type, source_id)
         if source is None:
             await delete_text_links(session, source_type, source_id)
+            await link_digest.forget(session, source_type, source_id)
             await self._resolve_self(session, source_type, source_id)
             return 0
 
-        rows = await self._resolve(session, source, extract_links(source.text, _instance_origin()))
+        rows, dropped = await self._resolve(session, source, extract_links(source.text, _instance_origin()))
         await _lock_projects(session, [source.project_id, *(r.target_project_id for r in rows)])
         await store_text_links(session, source.source_type, source.source_id, source.project_id, rows)
+        digest = link_digest.text_digest(source.project_id, source.owner, source.text)
+        await link_digest.record(session, source.source_type, source.source_id, digest, dropped=dropped)
         await session.flush()
         await self._resolve_self(session, source_type, source_id)
         return len(rows)
@@ -332,14 +319,16 @@ class EntityLinkService:
     async def rebuild_sources(
         self, session: AsyncSession, keys: Iterable[SourceKey], *, commit_each: bool = False
     ) -> list[tuple[SourceKey, str]]:
-        """Rebuild several sources; return the ones that failed with the reason.
+        """Rebuild several sources; return the ones that failed with the reason (``describe_error``).
 
         Each source is rebuilt in a savepoint, so one that fails leaves the
         others alone. With ``commit_each`` every source is also committed on
-        its own, which releases its locks at once: the queued task, the full
-        rebuild and the CLI do this, so they never hold one source's lock
-        while waiting for another's. The import pipeline cannot (its phase is
-        one transaction) and runs while no queued rebuild touches its rows.
+        its own, which releases its locks at once: the queued task does this,
+        so it never holds one source's lock while waiting for another's. A
+        full rebuild commits a small batch at a time and retries the sources
+        that failed in it one by one (``link_graph_admin_service``). The
+        import pipeline cannot (its phase is one transaction) and runs while
+        no queued rebuild touches its rows.
         """
         failures: list[tuple[SourceKey, str]] = []
         for source_type, source_id in keys:
@@ -348,11 +337,13 @@ class EntityLinkService:
             savepoint = await session.begin_nested()
             try:
                 await self.rebuild_source(session, source_type, source_id)
-            except Exception as exc:  # one bad text must not stop the others  # noqa: BLE001
+            except Exception as exc:  # one bad text must not stop the others
                 if savepoint.is_active:
                     await savepoint.rollback()
-                logger.warning("Could not rebuild links of %s %d: %s", source_type, source_id, exc)
-                failures.append(((source_type, source_id), str(exc)))
+                reason = describe_error(exc)
+                logger.warning("Could not rebuild links of %s %d: %s", source_type, source_id, reason)
+                logger.debug("Link rebuild failure of %s %d", source_type, source_id, exc_info=exc)
+                failures.append(((source_type, source_id), reason))
             else:
                 await savepoint.commit()
             if commit_each:
@@ -467,9 +458,16 @@ class EntityLinkService:
             return _Source(source_type, source_id, page.project_id, text or "", (WIKI_PAGE, source_id), "project")
         raise ValueError(f"Unknown link source type: {source_type!r}")
 
-    async def _resolve(self, session: AsyncSession, source: _Source, found: Sequence[FoundLink]) -> list[_Row]:
-        """Turn what the parse found into rows, resolving each target that exists now."""
+    async def _resolve(
+        self, session: AsyncSession, source: _Source, found: Sequence[FoundLink]
+    ) -> tuple[list[_Row], bool]:
+        """Turn what the parse found into rows, resolving each target that exists now.
+
+        Also whether a candidate stored no row (a key no project has, a missing
+        ``[[Word:Page]]`` own-wiki page): it may resolve once that exists.
+        """
         rows: dict[tuple[str, str, int | None, str], _Row] = {}
+        dropped = False
         project_ids = await self._project_ids_by_key(session, _named_keys(found))
 
         written: set[tuple[str, str, str | None, tuple[str, str] | None]] = set()
@@ -477,29 +475,10 @@ class EntityLinkService:
         try:
             for link in found:
                 _charge(written, link)
-                if link.kind == "wiki":
-                    for row in wiki_link_rows(link, source.project_id, project_ids):
-                        _merge(rows, row)
-                elif link.kind == "issue":
-                    key = link.target.rpartition("-")[0]
-                    project_id = project_ids.get(key)
-                    if project_id is None:
-                        # Not a project key (``UTF-8``, ``SHA-256``): not an issue reference.
-                        continue
-                    _merge(rows, _Row(KIND_MENTION, TARGET_ISSUE, project_id, link.target, _clip(link.label)))
-                elif link.kind == "file":
-                    _merge(
-                        rows,
-                        _Row(
-                            KIND_ATTACHMENT_LINK,
-                            TARGET_ATTACHMENT,
-                            source.project_id,
-                            link.target[:255],
-                            _clip(link.label),
-                        ),
-                    )
-                elif link.kind == "attachment":
-                    _merge(rows, _Row(KIND_MENTION, TARGET_ATTACHMENT, None, link.target, _clip(link.label)))
+                found_rows = link_rows(link, source.project_id, project_ids)
+                dropped = dropped or (not found_rows and link.kind in ("wiki", "issue"))
+                for row in found_rows:
+                    _merge(rows, row)
         except _CapReachedError:
             logger.warning(
                 "Link cap reached (%d): stopped storing links of %s %d",
@@ -514,7 +493,8 @@ class EntityLinkService:
         await self._resolve_attachment_targets(
             session, source, [r for r in result if r.target_type == TARGET_ATTACHMENT]
         )
-        return [r for r in result if _kept(r, source.owner)]
+        kept = [r for r in result if _kept(r, source.owner)]
+        return kept, dropped or any(r.only_if_resolved and r.target_wiki_page_id is None for r in result)
 
     async def _project_ids_by_key(self, session: AsyncSession, keys: set[str]) -> dict[str, int]:
         """The project each key names (a current key, else a retired one), by the key in upper case."""
@@ -668,21 +648,12 @@ class EntityLinkService:
         clock = _clock(session, window, reader)
         wanted = _kinds_in(wanted, window)
         reader.hubs.kinds = wanted
-        model_id = None
-        if KIND_SIMILAR in wanted:
-            from specivo.services.link_suggestion_service import default_model_id
-
-            model_id = await default_model_id(session)
+        model_id = await _similar_model(session, wanted)
         walk = _Walk(root, limit)
+        cap = NeighbourCap(limit + 1, reader.decisions)
         frontier: list[NodeKey] = [root]
         for hop in range(depth):
-            raw: list[_RawEdge] = []
-            for node in frontier:
-                raw.extend(
-                    await self._raw_edges(
-                        session, node, direction, wanted, hubs=reader.hubs, cap=limit + 1, model_id=model_id
-                    )
-                )
+            raw = await frontier_edges(session, frontier, direction, wanted, cap, model_id)
             raw.extend(await reader.batched_edges(frontier, direction, wanted, limit + 1))
             if not suggestions:
                 raw = [e for e in raw if not e.suggested or e.kind == KIND_SIMILAR]
@@ -693,7 +664,7 @@ class EntityLinkService:
                 walk.graph.truncated = True
             frontier = next_frontier
         await reader.describe(walk.graph, root, walk.order, count_attachments=count_attachments)
-        walk.graph.truncated |= reader.hubs.capped
+        walk.graph.truncated |= reader.hubs.capped or cap.hit
         await _finish(clock, walk.graph)
         return walk.graph
 
@@ -734,7 +705,7 @@ class EntityLinkService:
         clock = _clock(session, window, reader)
         wanted = _kinds_in(wanted, window)
         reader.hubs.kinds = wanted
-        seeds = await self._project_seeds(
+        seeds = await project_seeds(
             session, reader, project_id, wanted, min(limit, ENTITY_LINKS_MAX_EXPANDED), window or TimeWindow()
         )
 
@@ -743,337 +714,18 @@ class EntityLinkService:
         walk = _Walk(no_root, limit)
         walk.seen_nodes.update(seeds)
         walk.order.extend(seeds)
-        model_id = None
-        if KIND_SIMILAR in wanted:
-            from specivo.services.link_suggestion_service import default_model_id
-
-            model_id = await default_model_id(session)
-        raw: list[_RawEdge] = []
-        for seed in seeds:
-            raw.extend(
-                await self._raw_edges(session, seed, "out", wanted, hubs=reader.hubs, cap=limit + 1, model_id=model_id)
-            )
+        model_id = await _similar_model(session, wanted)
+        cap = NeighbourCap(limit + 1, reader.decisions)
+        raw = await frontier_edges(session, seeds, "out", wanted, cap, model_id)
         raw.extend(await reader.batched_edges(seeds, "out", wanted, limit + 1))
         walk.take(await _in_window(clock, await reader.filter(raw)), 1, frozenset())
-        # A batched read (people, decisions) that stopped at its cap: some seeds lost edges.
-        walk.graph.truncated |= reader.hubs.capped
+        # A read (a seed's edge family, people, decisions) that stopped at its cap: some seeds lost edges.
+        walk.graph.truncated |= reader.hubs.capped or cap.hit
         # A seed none of whose links the reader may see is left out: the graph shows links, not a list.
         linked = {end for edge, _adjacent in walk.graph.raw_edges for end in (edge.source, edge.target)}
         await reader.describe(walk.graph, no_root, [node for node in walk.order if node in linked])
         await _finish(clock, walk.graph)
         return walk.graph
-
-    async def _project_seeds(
-        self,
-        session: AsyncSession,
-        reader: _Reader,
-        project_id: int,
-        wanted: frozenset[str],
-        count: int,
-        window: TimeWindow,
-    ) -> list[NodeKey]:
-        """The *count* most linked issues and live wiki pages of the project that the reader may see.
-
-        Only links between two items of the project that the reader may see
-        are counted, so what the reader may not see (a private issue, another
-        project, a comment) never decides which items are picked. The seeds
-        come back sorted by type and id, not by their score. With a *window*,
-        only text links and relations made inside it count, and only items
-        that existed at its ``as_of``.
-        """
-        from specivo.services.issue_module_clause import module_visible_issues_clause
-
-        visible = await module_visible_issues_clause(session, reader.user)
-        issue_query = select(Issue.id).where(Issue.project_id == project_id, window.created_clause(Issue.created_at))
-        if visible is not None:
-            issue_query = issue_query.where(visible)
-        issue_ids = issue_query.scalar_subquery()
-        page_query = (
-            select(WikiPage.id)
-            .join(Wiki, Wiki.id == WikiPage.wiki_id)
-            .where(
-                Wiki.project_id == project_id,
-                WikiPage.deleted_at.is_(None),
-                window.created_clause(WikiPage.created_at),
-            )
-        )
-        if not await reader.hubs.wiki_readable(project_id):
-            page_query = page_query.where(false())
-        page_ids = page_query.scalar_subquery()
-
-        issue_parts: list[Any] = []
-        page_parts: list[Any] = []
-        text_kinds = wanted & STORED_LINK_KINDS
-        if text_kinds:
-            # A text link counts for both of its ends when both are visible items of the project.
-            both_ends = and_(
-                EntityLink.kind.in_(text_kinds),
-                window.clause(EntityLink.created_at),
-                or_(EntityLink.source_issue_id.in_(issue_ids), EntityLink.source_wiki_page_id.in_(page_ids)),
-                or_(EntityLink.target_issue_id.in_(issue_ids), EntityLink.target_wiki_page_id.in_(page_ids)),
-            )
-            for column, parts in (
-                (EntityLink.source_issue_id, issue_parts),
-                (EntityLink.target_issue_id, issue_parts),
-                (EntityLink.source_wiki_page_id, page_parts),
-                (EntityLink.target_wiki_page_id, page_parts),
-            ):
-                parts.append(select(column.label("id")).where(both_ends, column.is_not(None)))
-        if KIND_RELATION in wanted:
-            both_issues = and_(
-                IssueRelation.issue_from_id.in_(issue_ids),
-                IssueRelation.issue_to_id.in_(issue_ids),
-                window.clause(IssueRelation.created_at),
-            )
-            for column in (IssueRelation.issue_from_id, IssueRelation.issue_to_id):
-                issue_parts.append(select(column.label("id")).where(both_issues))  # noqa: PERF401
-        if wanted & {KIND_PARENT, KIND_CHILD}:
-            for model, ids, parts in ((Issue, issue_ids, issue_parts), (WikiPage, page_ids, page_parts)):
-                parts.append(select(model.parent_id.label("id")).where(model.id.in_(ids), model.parent_id.in_(ids)))
-                parts.append(select(model.id.label("id")).where(model.id.in_(ids), model.parent_id.in_(ids)))
-
-        ranked: list[tuple[int, NodeKey]] = []
-        for node_type, parts in ((ISSUE, issue_parts), (WIKI_PAGE, page_parts)):
-            if not parts:
-                continue
-            union = parts[0].union_all(*parts[1:]).subquery()
-            rows = await session.execute(
-                select(union.c.id, func.count().label("score"))
-                .group_by(union.c.id)
-                .order_by(func.count().desc(), union.c.id)
-                .limit(count)
-            )
-            ranked.extend((score, (node_type, item_id)) for item_id, score in rows)
-        ranked.sort(key=lambda pair: (-pair[0], pair[1][0], pair[1][1]))
-        nodes = [node for _score, node in ranked][:count]
-
-        if len(nodes) < count and wanted - STORED_LINK_KINDS - {KIND_RELATION, KIND_PARENT, KIND_CHILD, KIND_SIMILAR}:
-            room = count - len(nodes)
-            taken = set(nodes)
-            recent_issues = await session.execute(
-                select(Issue.id)
-                .where(Issue.id.in_(issue_ids))
-                .order_by(Issue.updated_at.desc(), Issue.id.desc())
-                .limit(room)
-            )
-            recent_pages = await session.execute(
-                select(WikiPage.id).where(WikiPage.id.in_(page_ids)).order_by(WikiPage.id.desc()).limit(room)
-            )
-            recent: list[NodeKey] = [(ISSUE, i) for i in recent_issues.scalars()]
-            recent += [(WIKI_PAGE, p) for p in recent_pages.scalars()]
-            for node in recent:
-                if len(nodes) >= count:
-                    break
-                if node not in taken:
-                    nodes.append(node)
-                    taken.add(node)
-
-        # The reader's own checks still decide (the same ones as every edge's ends).
-        await reader.load(nodes)
-        return sorted(node for node in nodes if reader.visible(node))
-
-    async def _raw_edges(
-        self,
-        session: AsyncSession,
-        node: NodeKey,
-        direction: str,
-        kinds: frozenset[str],
-        *,
-        hubs: HubReader | None = None,
-        cap: int = ENTITY_LINKS_MAX_LIMIT + 1,
-        model_id: int | None = None,
-    ) -> list[_RawEdge]:
-        if node[0] in HUB_TYPES:
-            # A hub's members point at it; *hubs* lists only those the reader may see.
-            if direction == "out" or hubs is None:
-                return []
-            return await hubs.member_edges(node, kinds, cap)
-        if node[0] in (DECISION, MEETING):
-            # Their edges are all read in batches (``entity_link_decisions``, ``entity_link_meetings``).
-            return []
-        edges: list[_RawEdge] = []
-        if KIND_SIMILAR in kinds and model_id is not None:
-            # A suggestion has no direction: it is read from either end, whatever *direction*.
-            edges.extend(await _similar_edges(session, node, model_id))
-        text_kinds = kinds & STORED_LINK_KINDS
-        if text_kinds and direction in ("out", "both"):
-            edges.extend(await self._text_edges_out(session, node, text_kinds))
-        if text_kinds and direction in ("in", "both"):
-            edges.extend(await self._text_edges_in(session, node, text_kinds))
-        if direction == "in":
-            edges.extend(await self._structured_edges_in(session, node, kinds))
-            return edges
-        if node[0] == ISSUE:
-            edges.extend(await self._issue_edges_out(session, node, kinds))
-        elif node[0] == WIKI_PAGE:
-            edges.extend(await _hierarchy_edges(session, WikiPage, node, kinds))
-            edges.extend(await _attachment_edges(session, "WikiPage", node, kinds))
-            edges.extend(await item_hub_edges(session, node, kinds))
-        return edges
-
-    @staticmethod
-    async def _issue_edges_out(session: AsyncSession, node: NodeKey, kinds: frozenset[str]) -> list[_RawEdge]:
-        """An issue's relations, parent, children, attachments, commits, pull requests and hubs, in that order."""
-        edges: list[_RawEdge] = []
-        if KIND_RELATION in kinds:
-            edges.extend(await _relation_edges(session, node))
-        edges.extend(await _hierarchy_edges(session, Issue, node, kinds))
-        edges.extend(await _attachment_edges(session, "Issue", node, kinds))
-        if KIND_COMMIT in kinds or KIND_PULL_REQUEST in kinds:
-            from specivo.models.repository import IssueCommitLink, IssuePullRequestLink
-
-            if KIND_COMMIT in kinds:
-                stmt = (
-                    select(IssueCommitLink.commit_id)
-                    .where(IssueCommitLink.issue_id == node[1])
-                    .order_by(IssueCommitLink.commit_id)
-                )
-                edges.extend(
-                    _RawEdge(node, (COMMIT, commit_id), KIND_COMMIT)
-                    for commit_id in (await session.execute(stmt)).scalars()
-                )
-            if KIND_PULL_REQUEST in kinds:
-                stmt = (
-                    select(IssuePullRequestLink.pull_request_id)
-                    .where(IssuePullRequestLink.issue_id == node[1])
-                    .order_by(IssuePullRequestLink.pull_request_id)
-                )
-                edges.extend(
-                    _RawEdge(node, (PULL_REQUEST, pr_id), KIND_PULL_REQUEST)
-                    for pr_id in (await session.execute(stmt)).scalars()
-                )
-        linked = {e.target for e in edges if e.kind == KIND_COMMIT}
-        edges.extend(await item_hub_edges(session, node, kinds, linked_commits=linked))
-        return edges
-
-    async def _structured_edges_in(self, session: AsyncSession, node: NodeKey, kinds: frozenset[str]) -> list[_RawEdge]:
-        """Relations, parent and children of *node*, each drawn as pointing at *node*.
-
-        A relation points at the issue it is stored towards (``A blocks B``
-        points at B); a ``relates`` relation has no direction and points at
-        both ends. The parent and the children are drawn from the other end:
-        the parent with its ``child`` edge, each child with its ``parent`` edge.
-        Attachments, commits and pull requests belong to *node* and only go out.
-        """
-        node_type, node_id = node
-        model: type[Issue] | type[WikiPage]
-        if node_type == ISSUE:
-            model = Issue
-        elif node_type == WIKI_PAGE:
-            model = WikiPage
-        else:
-            return []
-        edges: list[_RawEdge] = []
-        if node_type == ISSUE and KIND_RELATION in kinds:
-            from specivo.services.relation_service import RELATION_TYPES
-
-            symmetric = [name for name, info in RELATION_TYPES.items() if info["sym"] == name]
-            for rel in (
-                await session.execute(
-                    select(IssueRelation)
-                    .where(
-                        or_(
-                            IssueRelation.issue_to_id == node_id,
-                            (IssueRelation.issue_from_id == node_id) & IssueRelation.relation_type.in_(symmetric),
-                        )
-                    )
-                    .order_by(IssueRelation.id)
-                )
-            ).scalars():
-                other = rel.issue_from_id if rel.issue_to_id == node_id else rel.issue_to_id
-                edges.append(
-                    _RawEdge(
-                        (ISSUE, other),
-                        node,
-                        KIND_RELATION,
-                        relation_type=rel.relation_type,
-                        identity=(KIND_RELATION, rel.id),
-                    )
-                )
-        if KIND_CHILD in kinds:
-            parent_id = await session.scalar(select(model.parent_id).where(model.id == node_id))
-            if parent_id is not None:
-                edges.append(_hierarchy_edge(node_type, node_id, parent_id, from_child=False))
-        if KIND_PARENT in kinds:
-            for child_id in (
-                await session.execute(select(model.id).where(model.parent_id == node_id).order_by(model.id))
-            ).scalars():
-                edges.append(_hierarchy_edge(node_type, child_id, node_id, from_child=True))  # noqa: PERF401
-        return edges
-
-    async def _text_edges_out(self, session: AsyncSession, node: NodeKey, kinds: frozenset[str]) -> list[_RawEdge]:
-        node_type, node_id = node
-        if node_type == ISSUE:
-            own = EntityLink.source_issue_id == node_id
-            journals = select(Journal.id).where(Journal.issue_id == node_id)
-        elif node_type == WIKI_PAGE:
-            own = EntityLink.source_wiki_page_id == node_id
-            journals = select(Journal.id).where(Journal.wiki_page_id == node_id)
-        else:
-            return []
-        rows = await session.execute(
-            select(EntityLink)
-            .where(or_(own, EntityLink.source_journal_id.in_(journals)), EntityLink.kind.in_(kinds))
-            .order_by(EntityLink.id)
-        )
-        edges = []
-        for link in rows.scalars():
-            target = _target_node(link)
-            edges.append(
-                _RawEdge(
-                    node,
-                    target,
-                    link.kind,
-                    label=link_label(link),
-                    via_journal_id=link.source_journal_id,
-                    broken_ref=None if target is not None else _broken_ref(link),
-                    broken_project_id=link.target_project_id,
-                    broken_target_type=link.target_type,
-                    identity=("text", link.id),
-                    unless_wiki_of=link.prefix_project_id,
-                )
-            )
-        return edges
-
-    async def _text_edges_in(self, session: AsyncSession, node: NodeKey, kinds: frozenset[str]) -> list[_RawEdge]:
-        node_type, node_id = node
-        column = {ISSUE: EntityLink.target_issue_id, WIKI_PAGE: EntityLink.target_wiki_page_id}.get(node_type)
-        if column is None:
-            return []
-        rows = (
-            await session.execute(
-                select(EntityLink, Journal.issue_id, Journal.wiki_page_id)
-                .outerjoin(Journal, Journal.id == EntityLink.source_journal_id)
-                .where(column == node_id, EntityLink.kind.in_(kinds))
-                .order_by(EntityLink.id)
-            )
-        ).all()
-        edges = []
-        for link, journal_issue_id, journal_page_id in rows:
-            if link.source_issue_id is not None:
-                source: NodeKey = (ISSUE, link.source_issue_id)
-            elif link.source_wiki_page_id is not None:
-                source = (WIKI_PAGE, link.source_wiki_page_id)
-            elif journal_issue_id is not None:
-                source = (ISSUE, journal_issue_id)
-            elif journal_page_id is not None:
-                source = (WIKI_PAGE, journal_page_id)
-            else:
-                continue
-            if source == node:
-                continue
-            edges.append(
-                _RawEdge(
-                    source,
-                    node,
-                    link.kind,
-                    label=link_label(link),
-                    via_journal_id=link.source_journal_id,
-                    identity=("text", link.id),
-                    unless_wiki_of=link.prefix_project_id,
-                )
-            )
-        return edges
 
     # -- wiki graph (GET /projects/{key}/wiki/graph/) -------------------------
 
@@ -1115,7 +767,7 @@ class EntityLinkService:
             )
         ).all()
         # The own-wiki reading of [[KEY:Page]] is left out for a reader of KEY's wiki (they see the cross link).
-        from specivo.services.ref_resolution import readable_wiki_projects
+        from specivo.services.wiki_read_rule import readable_wiki_projects
 
         prefixes = {r.prefix_project_id for r in rows if r.prefix_project_id is not None}
         readable = await readable_wiki_projects(session, reader, prefixes)
@@ -1259,6 +911,15 @@ def _expands(node: NodeKey, explicit: frozenset[str]) -> bool:
     return node[0] in HUB_TYPES and bool(HUB_KINDS_OF[node[0]] & explicit)
 
 
+async def _similar_model(session: AsyncSession, wanted: frozenset[str]) -> int | None:
+    """The embedding model whose ``similar`` suggestions a read with *wanted* kinds shows; None when it shows none."""
+    if KIND_SIMILAR not in wanted:
+        return None
+    from specivo.services.link_suggestion_service import default_model_id
+
+    return await default_model_id(session)
+
+
 def _clock(session: AsyncSession, window: TimeWindow | None, reader: _Reader) -> EdgeClock | None:
     """The edge clock of a read with a *window* (``entity_link_time``); None for a read without times.
 
@@ -1305,117 +966,6 @@ def _first_sighting(seen: set[tuple[Any, ...]], edge: _RawEdge) -> bool:
         return False
     seen.add(edge.identity)
     return True
-
-
-def link_label(link: EntityLink) -> str | None:
-    """The label of a stored link's edge: the text as written, or a typed link's type."""
-    return link.link_type if link.kind == KIND_TYPED_LINK else link.display_text
-
-
-async def _similar_edges(session: AsyncSession, node: NodeKey, model_id: int) -> list[_RawEdge]:
-    """The open suggested links of an issue or page, labelled with their score; the reader filters them."""
-    if node[0] not in (ISSUE, WIKI_PAGE):
-        return []
-    from specivo.services.link_suggestion_service import pending_suggestions
-
-    return [
-        _RawEdge(
-            node,
-            suggestion.other,
-            KIND_SIMILAR,
-            label=f"{suggestion.score:.3f}",
-            identity=(KIND_SIMILAR, suggestion.id),
-            suggested=True,
-        )
-        for suggestion in await pending_suggestions(session, (node[0], int(node[1])), model_id)
-    ]
-
-
-async def _relation_edges(session: AsyncSession, node: NodeKey) -> list[_RawEdge]:
-    """The issue's relations, each labelled as seen from the issue."""
-    from specivo.services.relation_service import RELATION_TYPES
-
-    node_id = node[1]
-    rows = await session.execute(
-        select(IssueRelation)
-        .where(or_(IssueRelation.issue_from_id == node_id, IssueRelation.issue_to_id == node_id))
-        .order_by(IssueRelation.id)
-    )
-    edges: list[_RawEdge] = []
-    for rel in rows.scalars():
-        label: str | None
-        if rel.issue_from_id == node_id:
-            other, label = rel.issue_to_id, rel.relation_type
-        else:
-            other, label = rel.issue_from_id, RELATION_TYPES[rel.relation_type]["sym"]
-        edges.append(
-            _RawEdge(node, (ISSUE, other), KIND_RELATION, relation_type=label, identity=(KIND_RELATION, rel.id))
-        )
-    return edges
-
-
-async def _hierarchy_edges(
-    session: AsyncSession, model: type[Issue] | type[WikiPage], node: NodeKey, kinds: frozenset[str]
-) -> list[_RawEdge]:
-    """The parent, then the children, of an issue or a wiki page (*model*), as *kinds* asks."""
-    node_type, node_id = node
-    edges: list[_RawEdge] = []
-    if KIND_PARENT in kinds:
-        parent_id = await session.scalar(select(model.parent_id).where(model.id == node_id))
-        if parent_id is not None:
-            edges.append(_hierarchy_edge(node_type, node_id, parent_id, from_child=True))
-    if KIND_CHILD in kinds:
-        children = (
-            await session.execute(select(model.id).where(model.parent_id == node_id).order_by(model.id))
-        ).scalars()
-        edges.extend(_hierarchy_edge(node_type, child_id, node_id, from_child=False) for child_id in children)
-    return edges
-
-
-async def _attachment_edges(
-    session: AsyncSession, container_type: str, node: NodeKey, kinds: frozenset[str]
-) -> list[_RawEdge]:
-    """The attachments of the issue or page, when *kinds* asks for them."""
-    if KIND_ATTACHMENT not in kinds:
-        return []
-    stmt = (
-        select(Attachment.id)
-        .where(Attachment.container_type == container_type, Attachment.container_id == node[1])
-        .order_by(Attachment.id)
-    )
-    return [
-        _RawEdge(node, (ATTACHMENT, attachment_id), KIND_ATTACHMENT)
-        for attachment_id in (await session.execute(stmt)).scalars()
-    ]
-
-
-def _hierarchy_edge(node_type: str, child_id: int, parent_id: int, *, from_child: bool) -> _RawEdge:
-    """The parent/child edge between two issues or two pages, read from the child (``parent``) or the parent."""
-    child, parent = (node_type, child_id), (node_type, parent_id)
-    identity = ("hierarchy", node_type, child_id, parent_id)
-    if from_child:
-        return _RawEdge(child, parent, KIND_PARENT, identity=identity)
-    return _RawEdge(parent, child, KIND_CHILD, identity=identity)
-
-
-def _target_node(link: EntityLink) -> NodeKey | None:
-    if link.target_issue_id is not None:
-        return (ISSUE, link.target_issue_id)
-    if link.target_wiki_page_id is not None:
-        return (WIKI_PAGE, link.target_wiki_page_id)
-    if link.target_attachment_id is not None:
-        return (ATTACHMENT, link.target_attachment_id)
-    return None
-
-
-def _broken_ref(link: EntityLink) -> str:
-    if link.target_type == TARGET_ISSUE:
-        return link.target_ref
-    if link.target_type == TARGET_ATTACHMENT:
-        file_link = link.kind == KIND_ATTACHMENT_LINK
-        return f"file:{link.target_ref}" if file_link else item_ref(ATTACHMENT, None, link.target_ref)
-    # A placeholder, not a ref: the key is filled in when the edge is shown.
-    return f"wiki:{{project}}/{link.target_ref}"
 
 
 class _Reader:
@@ -1525,7 +1075,7 @@ class _Reader:
         wanted = {p for p in project_ids if p is not None} - self._scopes_loaded
         if not wanted:
             return
-        projects = list((await self.session.execute(select(Project).where(Project.id.in_(wanted)))).scalars())
+        projects = list((await self.session.execute(select(Project).where(id_in(Project.id, wanted)))).scalars())
         self._issue_projects |= await projects_granting(
             self.session, self.user, projects, Permission.VIEW_ISSUES, module=True
         )
@@ -1570,7 +1120,7 @@ class _Reader:
         private: dict[int, int] = {
             journal_id: project_id
             for journal_id, project_id in await self.session.execute(
-                select(Journal.id, Journal.project_id).where(Journal.id.in_(ids), Journal.is_private.is_(True))
+                select(Journal.id, Journal.project_id).where(id_in(Journal.id, ids), Journal.is_private.is_(True))
             )
         }
         for journal_id in ids:
@@ -1675,7 +1225,7 @@ class _Reader:
             .outerjoin(WikiPage, WikiPage.id == Journal.wiki_page_id)
             .outerjoin(Wiki, Wiki.id == WikiPage.wiki_id)
             .outerjoin(Project, Project.id == Wiki.project_id)
-            .where(Journal.id.in_(wanted))
+            .where(id_in(Journal.id, wanted))
         )
         for journal_id, sequence, issue_project_key, issue_number, project_key, slug in rows:
             if slug is not None:
@@ -1691,7 +1241,7 @@ class _Reader:
             return {}
         return {
             pid: key
-            for pid, key in await self.session.execute(select(Project.id, Project.key).where(Project.id.in_(wanted)))
+            for pid, key in await self.session.execute(select(Project.id, Project.key).where(id_in(Project.id, wanted)))
         }
 
 

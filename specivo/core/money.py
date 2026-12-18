@@ -25,6 +25,7 @@ from functools import lru_cache
 from typing import Any
 
 from specivo.core.currency_data import CURRENCY_CODE_RE, is_known_currency, minor_units_for
+from specivo.core.i18n import LOCALE_ERRORS
 
 
 class MoneyError(ValueError):
@@ -276,7 +277,7 @@ def currency_display_name(code: str, locale: str, fallback: str | None = None) -
 
     try:
         name = str(get_currency_name(code, locale=locale.replace("-", "_")))
-    except Exception:  # noqa: BLE001
+    except LOCALE_ERRORS:
         name = code
     if name == code and fallback:
         return fallback
@@ -289,7 +290,7 @@ def currency_display_symbol(code: str, locale: str) -> str:
 
     try:
         return str(get_currency_symbol(code, locale=locale.replace("-", "_")))
-    except Exception:  # noqa: BLE001
+    except LOCALE_ERRORS:
         return code
 
 
@@ -309,7 +310,7 @@ def _format_money(amount: Decimal, currency: str, minor_units: int | None, local
     rounded = amount.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)
     try:
         loc, base_pattern = _currency_pattern(locale)
-    except Exception:  # noqa: BLE001
+    except LOCALE_ERRORS:
         loc, base_pattern = _currency_pattern("en")
     # Fix the fraction digits to the ISO minor units: Babel's own currency
     # precision comes from CLDR and differs for some codes (IQD, LBP, ...).

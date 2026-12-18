@@ -4,7 +4,7 @@ The MCP twin of the reading part of ``test_own_rule_agent_authorship``
 (world: ``own_visibility_agent_world``, plus ``own_agent``, a service account
 with the ``Own`` role working for ``omar``). Moved to ``nina``, the agent
 no longer finds omar's issue in the issue list, on the issue page or in
-search; an issue assigned to it stays in sight; omar keeps his. The guarded
+search, nor an issue assigned to it that nina cannot see; omar keeps his. The guarded
 writes (thread resolve, files) have no MCP tool.
 """
 
@@ -113,8 +113,10 @@ async def test_a_moved_agent_stops_seeing_the_previous_persons_issue(db_session:
     assert await _sees(db_session, w, "omar", key, "warehouse") == [True, True, True]
 
 
-async def test_a_moved_agent_still_sees_an_issue_assigned_to_it(db_session: AsyncSession, world: World) -> None:
+async def test_a_moved_agent_no_longer_sees_an_issue_assigned_to_it_that_its_person_cannot(
+    db_session: AsyncSession, world: World
+) -> None:
     w = world
     key = await _create(db_session, w, "Freight invoice audit", assigned_to_id=w.user("own_agent").id)
     await _move(db_session, w, "nina")
-    assert await _sees(db_session, w, "own_agent", key, "freight") == [True, True, True]
+    assert await _sees(db_session, w, "own_agent", key, "freight") == [False, False, False]

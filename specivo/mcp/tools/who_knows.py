@@ -28,8 +28,11 @@ async def _who_knows(
     include_assignee: bool = True,
 ) -> str:
     """JSON: the people ranked for *ref* or *query* in the project, names on one line."""
+    from specivo.mcp.tools.search import admit_search
     from specivo.services.who_knows import who_knows
 
+    if query:
+        query = await admit_search(user, query)
     project = await _get_project(session, user, project_key)
     answer = await who_knows(
         session, user, project, ref=ref, query=query, limit=limit, include_assignee=include_assignee

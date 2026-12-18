@@ -78,8 +78,13 @@ docker compose up -d
 | `MEDIA_VALKEY_PASSWORD` | Password of `specivo-media`, the Valkey user of the isolated media worker. Required; `make configure` generates it. See [Recording metadata](#recording-metadata). |
 | `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. `celery` runs them in `celery-worker` instead, only together with `MEDIA_ALLOW_UNISOLATED=true` (then scale `celery-media` to 0). |
 | `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe. Default `false`. |
+| `ATTACHMENT_FILE_SWEEP` | What the nightly attachment sweep (02:40 UTC) does with files in the attachments directory that no attachment row points at and that are over a day old: `delete` moves them to `.sweep-trash/<YYYY-MM-DD>/` inside the attachments directory, `dry_run` only logs each one (path, size, modification time) and touches nothing, `off` leaves them. Default `delete`. Rows whose issue, page, comment or meeting is gone are removed in every mode; their files are then left without a row and go through this sweep like any other. The attachments directory must belong to one Specivo instance: never let two instances share it. See [Attachment sweep trash](#attachment-sweep-trash). |
+| `ATTACHMENT_SWEEP_TRASH_DAYS` | Days a day folder of the sweep trash is kept before the sweep deletes it for good. Default `14`. `0` deletes the files in the same run, with no way back. Old folders are purged only in `delete` mode and only on a night the brake did not stop the sweep. |
+| `ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT` / `ATTACHMENT_FILE_SWEEP_MIN_FILES` / `ATTACHMENT_FILE_SWEEP_MAX_FILES` | The brake on that sweep. It moves nothing and logs an `ERROR` with the counts when the database holds no attachment rows, when no file on disk matches any row, when more than `MAX_FILES` files would go (default `1000`), or when more than `MIN_FILES` would go (default `25`) and they are over `MAX_SHARE_PERCENT` of the attachment files (default `10`; thumbnails are not counted). It catches an empty or wrong database and a large mismatch. It cannot catch a small one, such as a database restored from a dump a few days old: what protects you there is the trash. In `dry_run` the log lists the files (at most 2000 lines) and then says whether the brake would have stopped the run. |
 | `WIKI_TRASH_RETENTION_DAYS` | Days a deleted wiki page stays in the [wiki trash](../wiki/history-linking.md#delete-and-restore) before the worker deletes it for good, once a day, with its history, comments and attachments. Default `90`. `0` keeps the trash forever. |
 | `NOTIFICATION_RETENTION_DAYS` | Days after their last event that read or done [notifications](../notifications/index.md#how-long-notifications-are-kept) are deleted, once a day. Unread ones are kept twice as long. Default `90`. `0` keeps everything. |
+| `AGENT_ACTIVITY_RETENTION_DAYS` | Days the [work activity](../ai-agents/reporting-ai-usage.md#work-activity) that the ai-usage reporter sends is kept, counted by its UTC day; older records are deleted once a day, and the ingest refuses records that old (`expired`). Usage entries, costs, measured time and agent sessions are kept: an older session no longer shows files, lines, tests or the timeline of its work, and loses its subagent rows when it is next rebuilt. Each run that deletes rows is audited as `agent_activity_purged`. Default `400`, the oldest day the ingest accepts anyway. `0` keeps everything; otherwise at least `30` (Specivo does not start with 1 to 29). |
+| `CREDENTIAL_AUDIT_RETENTION_MONTHS` | Whole months of the credential audit trail to keep before the current one: the record of every short-lived credential the credential broker issued to an agent for an external system (GitHub, GitLab) and of every revocation. Older rows are deleted once a day; the credentials themselves are not touched. Counted like `AUDIT_LOG_RETENTION_MONTHS` (in UTC): with `24`, on 18 December 2026 the oldest kept day is 1 December 2024. Each run that deletes rows is audited as `credential_audit_purged`. Default `24`. `0` keeps everything; the shortest other value, `1`, still keeps the current month and the whole month before it. |
 | `TRUSTED_PROXIES` | Address of the reverse proxy allowed to name the client in `X-Forwarded-For`, as a JSON list of addresses or networks. Default `[]` (the connection's address is the client); the bundled stack sets the bundled nginx, `["10.213.47.2/32"]`. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
 | `TRUSTED_PROXY_HOPS` | How many proxies in a row stand in front of Specivo. Default `1`. |
 | `REALTIME_ENABLED` | Live updates in the browser over a WebSocket at `/ws/`. Default `true`. A reverse proxy of your own must let it through. See [Live updates (WebSockets)](#live-updates-websockets). |
@@ -227,7 +232,7 @@ bundled database only. For backups of your own database, see
 ### Versions and extensions
 
 The same PostgreSQL majors apply as for the bundled database: **18** and **19** are tested and
-supported, **15 to 17** may work (Specivo warns at start), and below 15 Specivo refuses to start. See
+supported, and below 18 Specivo refuses to start. See
 [PostgreSQL version](#postgresql-version).
 
 The database needs four extensions:
@@ -335,11 +340,19 @@ every later run until the pooler closes that server connection. (asyncpg's prepa
 themselves work through PgBouncer 1.21 and later with `max_prepared_statements` set; the advisory
 locks are what rule transaction mode out.)
 
-In session mode, size the pool for the app: the `api` container keeps up to 30 connections (10 in
-its pool plus 20 overflow), and each Celery worker process uses one or two while it runs a task.
-`celery-worker` runs one process per CPU, and `celery-embeddings` runs
-`EMBEDDING_WORKER_CONCURRENCY` (1 by default). A pool smaller than the total makes requests wait
-for a free connection.
+The session-level advisory locks are taken by the search index rebuild, the link graph rebuild,
+the embedding backfill, the agent session backfill, the creation and removal of vector index
+partitions, and the daily partition and retention jobs. The request
+[time limits](#statement-timeouts) would work in either mode (they are `SET LOCAL`, which ends with
+the transaction), and so would asyncpg with its statement cache turned off
+(`prepared_statement_cache_size=0` in the URL); the advisory locks are what rule transaction mode
+out.
+
+In session mode, size the pool for the app: the `api` container keeps up to
+`DB_POOL_SIZE` + `DB_MAX_OVERFLOW` connections (10 + 20 by default), and each Celery worker
+process uses one or two while it runs a task. `celery-worker` runs one process per CPU, and
+`celery-embeddings` runs `EMBEDDING_WORKER_CONCURRENCY` (1 by default). A pool smaller than the
+total makes requests wait for a free connection; see [Connection pool](#connection-pool).
 
 ### Managed services
 
@@ -411,11 +424,39 @@ Everything that must survive a container restart lives under `SPECIVO_DATA_DIR` 
 
 Back this directory up alongside a database dump. See [Backup & restore](backup-restore.md).
 
+## Attachment sweep trash {#attachment-sweep-trash}
+
+Each night the worker moves attachment files that no row points at, and that are over a day old,
+into `attachments/.sweep-trash/<YYYY-MM-DD>/` in the data directory, keeping their subfolder
+(`meeting-media/`, `thumbnails/`). The worker log names each file with its size and modification
+time. A day folder is deleted for good after `ATTACHMENT_SWEEP_TRASH_DAYS` (default 14). The
+trash is purged only in `delete` mode: with `dry_run` or `off` it is never purged, and neither on a
+night the brake stops the sweep.
+
+To bring files back, first make sure the database is the right one (or set
+`ATTACHMENT_FILE_SWEEP=off` and restart `celery-worker`), or the next night takes them again. Then
+link the day folder's files back into the attachments directory and remove the folder. Hard links
+(`-l`) take no extra space, and `-n` never overwrites a file that is already there:
+
+```bash
+docker compose exec celery-worker sh -c \
+  'cd data/attachments && cp -al -n .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'
+```
+
+If you changed `ATTACHMENT_UPLOAD_DIR`, `cd` there instead of `data/attachments`.
+
+The trash sits on the same disk as the attachments, so it uses space until it is purged. The
+attachments directory must belong to one Specivo instance: two instances sharing it would each see
+the other's files as left over.
+
 ## PostgreSQL version
 
-Specivo is tested and supported on PostgreSQL **18** and **19**: the full test suite runs on both.
-PostgreSQL 15 to 17 may work but are not tested, and Specivo warns about them at start. Below 15 it
-does not work and does not start (see [Database check](#database-check)).
+Specivo supports PostgreSQL **18** and **19**. The full test suite runs on 19.
+PostgreSQL 18 is covered by the external database smoke test and the upgrade smoke test from 18 to 19.
+Below 18 Specivo does not start (see [Database check](#database-check)): since 0.19.0 its reads of
+the audit log rely on index skip scans, which PostgreSQL 18 added. The bundled database has always
+been 18 or newer; move an older [own database](#external-database-and-redis) to 18 or 19 with your
+provider's major version upgrade first (see [Upgrading an external database](#upgrading-an-external-database)).
 
 The bundled database is PostgreSQL 19 unless you choose otherwise with `SPECIVO_PG_IMAGE`:
 
@@ -434,6 +475,232 @@ existing database to a newer major, run `scripts/pg-upgrade.sh`, as described in
 With your [own database](#external-database-and-redis), the same majors apply, and
 `SPECIVO_PG_IMAGE` does not apply: see [Upgrading an external database](#upgrading-an-external-database).
 
+## PostgreSQL settings profiles {#postgresql-profiles}
+
+The bundled PostgreSQL starts with settings sized for the host's memory, chosen with `DB_PROFILE` in
+`.env`:
+
+```bash
+# .env
+DB_PROFILE=medium
+DB_SHM_SIZE=1g
+```
+
+| Profile | For a host with | `shared_buffers` | `effective_cache_size` | `work_mem` | `maintenance_work_mem` | `max_connections` | Parallel workers (all / per query / per index build) | WAL size (min / max) | `DB_SHM_SIZE` |
+|---|---|---|---|---|---|---|---|---|---|
+| `small` (default) | 2 to 4 GB | 256MB | 1GB | 8MB | 128MB | 100 | 2 / 1 / 1 | 256MB / 1GB | `1g` |
+| `medium` | 8 to 16 GB | 2GB | 6GB | 16MB | 512MB | 200 | 4 / 2 / 2 | 1GB / 4GB | `1g` |
+| `large` | 32 GB and more | 8GB | 24GB | 32MB | 2GB | 300 | 8 / 4 / 4 | 2GB / 16GB | `4g` |
+| `none` | | the image's own settings | | | | | | | |
+
+The memory is the whole host's: the profiles leave room for the `api`, the workers, the embedding
+model (several hundred MB per `celery-embeddings` process) and Valkey. Every profile also assumes SSD
+storage (`random_page_cost = 1.1`, `effective_io_concurrency = 200`), compresses the write-ahead
+log, and vacuums and analyzes busy tables sooner than PostgreSQL's defaults do. The full list of
+each profile is below, as `postgresql.conf` lines.
+
+After you change `DB_PROFILE`, recreate the database container: `docker compose up -d db`. The
+database log names the profile it started with (`docker compose logs db | grep profile`). A value
+other than the four above stops the database with a message.
+
+**Shared memory.** Parallel queries and parallel index builds keep their working memory in the
+container's `/dev/shm`, which is `DB_SHM_SIZE` (default `1g`). It is only used while something
+runs. `small` and `medium` fit in the default; with `large`, set `DB_SHM_SIZE=4g`. When `/dev/shm`
+is smaller than the profile wants, the database still starts and logs a warning that says so.
+
+**Your own settings on top.** Do not edit `docker-compose.yml`, which every upgrade replaces. Give
+single settings in `docker-compose.override.yml`; they win over the profile's:
+
+```yaml
+# docker-compose.override.yml
+services:
+  db:
+    command: postgres -c work_mem=24MB -c max_connections=250
+```
+
+Raising `max_connections` costs memory for each connection the processes open, not for the limit
+itself; see [Connection pool](#connection-pool) for how many Specivo opens.
+
+**`ALTER SYSTEM` and a mounted `postgresql.conf`.** A profile passes its settings on the server's
+command line (`-c`), and PostgreSQL ranks those above `postgresql.conf` and above
+`postgresql.auto.conf`, where `ALTER SYSTEM` writes. A setting the profile names therefore ignores
+both: `ALTER SYSTEM SET work_mem = '64MB'` is stored and reported as pending, but the profile's
+value stays in force. To manage the settings in a file or with `ALTER SYSTEM`, set
+`DB_PROFILE=none`; to change only a few, give them in `command:` as above. When
+`postgresql.auto.conf` holds settings and a profile is on, the database logs a warning at start
+(`docker compose logs db | grep auto.conf`).
+
+### With your own database {#postgresql-profiles-external}
+
+`DB_PROFILE` applies to the bundled `db` service only. For your [own database](#external-database-and-redis),
+put the lines of the profile that fits the database host's memory into its `postgresql.conf` (or a
+file in its `conf.d/` directory), then restart PostgreSQL: `shared_buffers`, `max_connections`,
+`max_worker_processes` and `autovacuum_max_workers` take effect only at a restart. On a managed
+service, set the same values as server parameters. The sizes assume the database shares the host
+with Specivo; on a host of its own, `shared_buffers` can go up to a quarter of the memory and
+`effective_cache_size` to three quarters.
+
+Every profile:
+
+```ini
+random_page_cost = 1.1
+effective_io_concurrency = 200
+wal_compression = on
+checkpoint_completion_target = 0.9
+autovacuum_vacuum_scale_factor = 0.05
+autovacuum_analyze_scale_factor = 0.025
+```
+
+`small` (2 to 4 GB):
+
+```ini
+shared_buffers = 256MB
+effective_cache_size = 1GB
+work_mem = 8MB
+maintenance_work_mem = 128MB
+max_connections = 100
+max_worker_processes = 8
+max_parallel_workers = 2
+max_parallel_workers_per_gather = 1
+max_parallel_maintenance_workers = 1
+min_wal_size = 256MB
+max_wal_size = 1GB
+autovacuum_vacuum_cost_limit = 400
+```
+
+`medium` (8 to 16 GB):
+
+```ini
+shared_buffers = 2GB
+effective_cache_size = 6GB
+work_mem = 16MB
+maintenance_work_mem = 512MB
+max_connections = 200
+max_worker_processes = 8
+max_parallel_workers = 4
+max_parallel_workers_per_gather = 2
+max_parallel_maintenance_workers = 2
+min_wal_size = 1GB
+max_wal_size = 4GB
+autovacuum_max_workers = 4
+autovacuum_vacuum_cost_limit = 1000
+```
+
+`large` (32 GB and more):
+
+```ini
+shared_buffers = 8GB
+effective_cache_size = 24GB
+work_mem = 32MB
+maintenance_work_mem = 2GB
+max_connections = 300
+max_worker_processes = 16
+max_parallel_workers = 8
+max_parallel_workers_per_gather = 4
+max_parallel_maintenance_workers = 4
+min_wal_size = 2GB
+max_wal_size = 16GB
+autovacuum_max_workers = 6
+autovacuum_vacuum_cost_limit = 2000
+```
+
+Check what the server runs with: `SHOW shared_buffers;`, `SHOW max_connections;` and so on in
+`psql`. On a server where these parameters were tuned before, keep the larger of the two values.
+
+## Request time limits {#statement-timeouts}
+
+Every database statement a request runs has a time limit (PostgreSQL's `statement_timeout`), so one
+slow query cannot hold a database connection, and with it everyone else's requests, for minutes.
+The limit depends on what the request does:
+
+| Request class | Which requests | Variable | Default |
+|---|---|---|---|
+| Read | Pages and API calls with `GET` or `HEAD`, live updates (the WebSocket), MCP tools that only read (`readOnlyHint`) | `DB_STATEMENT_TIMEOUT_READ_SECONDS` | `10` |
+| Write | Every other method (`POST`, `PATCH`, `PUT`, `DELETE`), MCP tools that change data | `DB_STATEMENT_TIMEOUT_WRITE_SECONDS` | `30` |
+| Report | AI spend reports, the audit log, sprint analytics, reimbursement claim exports, the admin recomputations and imports, deleting a project or issues in bulk, and the MCP tools `specivo_ai_usage_report`, `specivo_knowledge_report` and `specivo_ai_reimbursement_claims` | `DB_STATEMENT_TIMEOUT_REPORT_SECONDS` | `120` |
+| Health | `/health/` | `DB_STATEMENT_TIMEOUT_HEALTH_SECONDS` | `3` |
+| Anonymous | Reads by a visitor without an account | `DB_STATEMENT_TIMEOUT_ANONYMOUS_SECONDS` | `2` |
+
+The values are seconds, fractions allowed (`2.5`). With `0` Specivo sets no limit for that class
+(not possible for anonymous reads), so the database's own `statement_timeout` applies: none by
+default, or one you set with `ALTER ROLE` or `ALTER DATABASE`. The limit applies to each statement,
+not to the whole request: a page that runs fifty fast queries is not affected. Time a statement
+spends waiting for a row that another change has locked counts toward it. A write is all or nothing: when one of its statements is cut
+off, the whole request is rolled back and nothing of it is saved. A search stops at the lower of its own
+limit (15 seconds) and the request's.
+
+When a statement runs past the limit, PostgreSQL stops it and Specivo answers:
+
+- **in the browser**, a page that says the request took too long, with status `503` (a part of a
+  page loaded in place shows the same message where it would have appeared);
+- **over the REST API**, status `503` with the error code `statement_timeout` and
+  `details.timeout_seconds`, and the header `X-Specivo-Error: statement_timeout`;
+- **over MCP**, a tool error that says the query took too long and how to narrow it (a filter,
+  one project, a smaller `limit`, paging).
+
+The limit named in the message is the one that stopped the statement (for an anonymous visitor,
+the anonymous one). Each one is logged by the `api` as a warning with the route, the request class and the limit:
+`docker compose logs api | grep "Statement timeout"`. If people hit it on a normal page, the
+database is usually short of memory or busy with something else: check the
+[settings profile](#postgresql-profiles) first. To raise a limit, set its variable in `.env` and run
+`docker compose up -d`.
+
+Background tasks, migrations and the command-line tools have no statement limit of their own; they
+have [task time limits](#task-time-limits) instead.
+
+## Background task time limits {#task-time-limits}
+
+Every background task has a soft and a hard time limit. Past the soft limit the task is asked to
+stop: the long [maintenance jobs](#maintenance-jobs) finish the batch in hand, record where they
+are and stop, so the next run resumes there; other tasks stop at once and are retried or run again
+on their schedule. Past the hard limit the worker process is ended. The hard limit is the soft
+limit plus a tenth of it (at least a minute).
+
+The soft limits are set per family of tasks, in seconds:
+
+| Variable | Tasks | Default |
+|---|---|---|
+| `CELERY_SOFT_TIME_LIMIT_INDEXING` | Search index and embeddings of changed content, links and glossary matches of one project, concept extraction | `1800` (30 min) |
+| `CELERY_SOFT_TIME_LIMIT_MAINTENANCE` | Embedding backfills, search index and link graph rebuilds, model deletion, agent session rebuilds, AI cost recomputation, the nightly link suggestions and vector statistics | `21600` (6 h) |
+| `CELERY_SOFT_TIME_LIMIT_REPORTS` | AI spend budget checks, the AI usage summary, agent session refresh | `600` |
+| `CELERY_SOFT_TIME_LIMIT_EMAIL` | Notification mail, outgoing webhooks, repository events | `300` |
+| `CELERY_SOFT_TIME_LIMIT_RETENTION` | Partitions of the audit log and conversations, purges of old notifications, the wiki trash and expired recordings | `3600` |
+| `CELERY_SOFT_TIME_LIMIT_CLEANUP` | Expired tokens, orphaned attachments and conversations | `1800` |
+| `CELERY_SOFT_TIME_LIMIT_DEFAULT` | Recurring issues, exchange rates, AI model prices, and tasks added by plugins | `900` |
+
+A few tasks keep shorter limits of their own (recording metadata, the media worker's report, the
+Valkey memory check, the audit throttle). An embedding backfill that reaches its limit on a large
+instance is retried once and resumes; after that, start it again and it goes on from where it
+stopped. Set the variables in `.env`, which every Specivo container reads (the workers apply
+them), and run `docker compose up -d`.
+
+## Connection pool {#connection-pool}
+
+The `api` keeps a pool of database connections shared by its pages, REST calls and MCP tool calls:
+
+| Variable | Description |
+|---|---|
+| `DB_POOL_SIZE` | Connections kept open. Default `10`. |
+| `DB_MAX_OVERFLOW` | Extra connections opened under load and closed again afterwards. Default `20`. |
+| `DB_POOL_TIMEOUT_SECONDS` | How long a request waits for a free connection before it fails. Default `30`. |
+
+The Celery workers keep no pool: a running task opens its own connection, and one more while it
+holds a job's lock, so count two per worker process. Add it up and keep the sum below the server's
+`max_connections`, with room for administration and backups:
+
+```text
+api processes × (DB_POOL_SIZE + DB_MAX_OVERFLOW)
++ 2 × (celery-worker processes + celery-embeddings processes + 1 for celery-beat)
++ about 10 in reserve (superuser connections, psql, pg_dump)
+< max_connections
+```
+
+With the bundled stack on a 4-core host: 1 × 30 + 2 × (4 + 1 + 1) + 10 = 52, well under the
+`small` profile's 100. `celery-worker` runs one process per CPU, `celery-embeddings` runs
+`EMBEDDING_WORKER_CONCURRENCY`. Several `api` containers behind a load balancer each have their own
+pool. A larger pool does not make a busy database faster: when requests wait for connections, look
+for slow statements first (they are logged, see [Request time limits](#statement-timeouts)).
+
 ## Database check {#database-check}
 
 Before it runs the database migrations, the `api` container checks the database it connects to and
@@ -448,7 +715,7 @@ Database check passed.
 It **stops the start** when Specivo cannot use the database: the container exits, the log says why
 and how to fix it, and Docker restarts the container until the database is fixed. That happens when:
 
-- the server is older than PostgreSQL 15;
+- the server is older than PostgreSQL 18;
 - one of the extensions Specivo needs, `vector` (pgvector **0.8** or later), `pg_trgm`,
   `btree_gist` and `ltree`, is not installed and the database role cannot create it: the server
   does not provide it, provides a pgvector older than 0.8, or refuses the role. The check tries
@@ -458,7 +725,7 @@ and how to fix it, and Docker restarts the container until the database is fixed
 - pgvector is installed but older than 0.8. Install a newer pgvector on the server and run
   `ALTER EXTENSION vector UPDATE;` as a superuser or the extension's owner.
 
-It **warns and starts** on PostgreSQL 15 to 17 and on a major newer than 19: those are not tested.
+It **warns and starts** on a major newer than 19: it is not tested.
 
 **Administration → Admin Dashboard** shows the PostgreSQL and pgvector versions in its
 **Database** card, with the same warnings. The card shows the installed pgvector only.
@@ -475,6 +742,86 @@ docker compose exec -e NEW_DATABASE_URL="$NEW_DATABASE_URL" api \
 ```
 
 Without `--database-url` it checks `DATABASE_URL`.
+
+## Long-running maintenance jobs {#maintenance-jobs}
+
+Three jobs go through a whole table, or a project's share of it:
+
+- the **search index rebuild** (**Reindex now** under **Administration → Settings** or in a
+  project's search settings, `make reindex-fts`);
+- the **link graph rebuild** (**Rebuild link graph** on the project or instance settings,
+  `make rebuild-links`, and the hourly backfill of projects never indexed);
+- the **embedding backfill of a model** (`POST /api/v1/admin/embedding-models/{id}/backfill/`).
+
+A fourth, `audit_issue_ids`, runs once after the upgrade to 0.19.0 and starts by itself: it fills
+the issues each older security audit row names, newest month first, 1,000 rows a batch, and resumes
+after a restart until every row has them.
+
+Each works in small batches in id order and commits every batch on its own: about 1,000 rows of the
+search index, 100 changed link sources, or 256 chunks to embed. No batch keeps a transaction open
+for more than a few seconds, so vacuum keeps up and the database does not pile up write-ahead log
+while a job runs on a large instance.
+
+**Resuming.** Each batch also records where the job stands. If a job stops part-way (a failure, a
+restarted worker or container, Ctrl-C on the command), starting the same job again for the same
+scope continues after the last batch it committed instead of starting over. A new run starts from the
+beginning when:
+
+- the previous run finished;
+- you ask for it: `?restart=true` on the REST call that starts the job, or `--restart` on the
+  command (`make reindex-fts ARGS=--restart`, `make rebuild-links ARGS=--restart`);
+- it was asked differently: an embedding backfill with another `reembed`, a link rebuild with
+  another `force`, or a search index rebuild after a search language changed.
+
+Only one run of a job per scope can be active at a time. Asking for a second one answers `409`, and the
+command line says another run holds the scope.
+
+**Unchanged link sources are skipped.** The link graph rebuild remembers what each issue
+description, comment and wiki page looked like when its links were last built, and skips the ones
+whose text has not changed since. A text is rebuilt anyway when:
+
+- it holds a link to something missing, or names a project key or a `[[Word:Page]]` page that did
+  not exist when it was built: the target may exist by now;
+- something it links to changed after its links were built (a page moved to the trash, renamed or
+  moved, an issue moved or renumbered), it reaches a page through a redirect left by a rename, or a
+  newer file with the name it links to was uploaded;
+- a project was created or a project key changed since it was built: a key may name another
+  project now. The first rebuild after such a change therefore rebuilds every text once.
+
+Changes up to 10 minutes before a text's last build count as after it, so a change that was still
+being saved while the rebuild read the text is never missed. A second rebuild with nothing changed
+otherwise only reads. To rebuild everything anyway, for example when links look wrong, add
+`?force=true` or `--force` (`make rebuild-links ARGS=--force`).
+
+**Progress.** The settings cards show the running count, and a job that stopped part-way shows
+*Stopped after N of about M; the next run resumes there.* Administrators can read the same
+records over the REST API:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" https://specivo.example.com/api/v1/admin/maintenance-jobs/
+```
+
+Each entry names the job (`embedding_backfill`, `embedding_model_retire`, `fts_reindex`, `link_rebuild`) and its scope
+(`instance`, `project:<id>`, `model:<id>`), with `state` (`running`, `done` or `failed`, with the
+`error`: the error's type only, the full error is in the worker log), `processed` out of `total` (an estimate from the database statistics for an instance-wide
+run, flagged by `total_is_estimate`), `percent`, `started_at`, `last_batch_at` and `attempts`
+(1 plus one per resume). A job that still says `running` but whose `last_batch_at` is old lost its
+worker; start it again to resume. The status endpoints of each job carry the same record as `job`:
+`.../search/reindex/status/`, `.../links/rebuild/status/`,
+`/api/v1/admin/embedding-models/{id}/backfill/status/` and, for a model being deleted,
+`/api/v1/admin/embedding-models/{id}/retire/status/`. A model's retire is a background task that
+tries again with growing pauses; its status says `stale: true` when its task was lost, and another
+`DELETE` of the model starts it again (see [Changing the model](semantic-search.md#changing-the-model)).
+
+A project manager who is not an administrator sees a project's search index and link rebuild
+progress (`state`, `processed`, `total`, `resumable`) and source count, but not the job's `cursor`,
+`params` or `task_id`, nor how many link sources were rebuilt or skipped and the per-source errors:
+those depend on links into projects the manager may not see.
+
+A failed embedding backfill is retried once after a minute. Until then it keeps the model's run
+lock, so no other backfill of the model starts in between, and the retry resumes only if the job is
+still the one that failed. A backfill whose model produces no vectors (its files were removed) stops
+with `EmbeddingUnavailableError` rather than finishing with nothing embedded.
 
 ## Email (SMTP)
 
@@ -661,7 +1008,8 @@ pick that text up too. Decide before making a project public and turning indexin
 ## Search rate limits
 
 Every search runs the query through the database, and a hybrid or semantic search also runs the
-[embedding model](#semantic-search-model) on the server's CPU. So searches are limited per client
+[embedding model](#semantic-search-model) on the server's CPU (in the `celery-embeddings` worker,
+see [Where search queries are embedded](#query-embedding)). So searches are limited per client
 address, on the search page and on the REST search endpoint (`GET /api/v1/search/`), in every mode,
 for people with and without an account. People without an account get the same search as everyone
 else, hybrid by default, but only over what they may read without signing in.
@@ -721,6 +1069,14 @@ is in that header. Two settings decide what Specivo believes:
 
 List the proxy's exact address, not a whole private range: anything in a trusted range could name
 any client.
+
+**Both settings are security-relevant.** With `TRUSTED_PROXY_HOPS` higher than the real number of
+proxies, or a trusted range wider than your proxies, a client writes its own address into
+`X-Forwarded-For` and Specivo believes it. It can then step around the per-address rate limits and
+API key IP allowlists, and put any address it likes into the audit log. Per-address audit rows
+(for example a recording played from a second address) are capped per person and hour, so
+choosing addresses cannot flood the audit log, but the addresses in it are only as reliable as
+these two settings.
 
 ### The bundled stack
 
@@ -877,6 +1233,13 @@ Traefik, a load balancer, Cloudflare) stands in front of Specivo, make sure that
   enough; the bundled nginx uses `proxy_read_timeout 24h;`.
 - **uses HTTP/1.1 or later to Specivo** with keep-alive. nginx: `proxy_http_version 1.1;` and
   `proxy_set_header Connection "";`.
+- **accepts request bodies of up to 4 MB.** Specivo refuses a larger MCP request with HTTP 413
+  before reading it, reads no body before the API key is checked, and answers 408 to a body that
+  takes more than 60 seconds to arrive (the largest tool call, a 1 MB transcript import, fits with
+  room to spare). The
+  bundled nginx sets `client_max_body_size 4m;` on `/mcp/` and, like most proxies, takes in a whole
+  body before it passes the request on, so the key check runs after the proxy has the body; a proxy
+  in front may refuse larger bodies earlier, but should not refuse smaller ones.
 
 A proxy that cuts a stream does not end the session: the agent reconnects and carries on.
 
@@ -1171,6 +1534,11 @@ as *Accepted* and outgoing ones as *Pending*, and both are picked up once they r
 | `AI_USAGE_INGEST_RATE_LIMIT_PER_MINUTE` | Batches per minute one account may send to the [AI usage ingest API](../ai-agents/reporting-ai-usage.md) before Specivo answers 429. Default `60`. |
 | `WEBHOOK_TIMEOUT` | Seconds an outgoing webhook may take for each step of a request (connecting, sending, reading the answer). Default `30`; a whole attempt is always cut off after 60 seconds. |
 
+The delivery log of outgoing webhooks keeps succeeded and failed deliveries for 30 days. The hourly
+clean-up deletes older ones 1,000 at a time until none is left or it has run for a minute, which
+keeps up with hundreds of thousands of deliveries an hour; a larger backlog is worked off over the
+next runs. Pending deliveries are never deleted.
+
 ## Single sign-on: getting back in
 
 Identity providers are configured in **Administration → Single sign-on**, and the login page
@@ -1251,8 +1619,8 @@ no bring-your-own-key (BYOK) option and no way to switch to another model (see
 [Changing the model](semantic-search.md#changing-the-model)).
 
 Embeddings are stored as half-precision vectors, in a partition of their own per model with its own
-vector index; a model of up to 4,000 numbers is indexed, and deleting a model drops its vectors at
-once. See
+vector index; a model of up to 4,000 numbers is indexed, and deleting a model drops its vectors in
+the background without locking search. See
 [Vector index](semantic-search.md#vector-index).
 
 | Variable | Purpose / default |
@@ -1260,12 +1628,59 @@ once. See
 | `EMBEDDING_ONNX_THREADS` | CPU threads the model may use. Default `2`; `0` uses every core. |
 | `EMBEDDING_WORKER_CONCURRENCY` | Processes in the `celery-embeddings` container. Default `1`; each one loads its own copy of the model. |
 | `EMBEDDING_QUEUE` | Celery queue for embedding jobs. Default `embeddings`, read by `celery-embeddings`; `celery` runs them in `celery-worker` instead. |
+| `SEARCH_QUERY_EMBEDDER` | Where a search query is embedded: `worker` (default), by the worker that reads `EMBEDDING_QUEUE`, so the `api` never loads the model; `local`, in each `api` process, for a setup with no Celery worker. See [Where search queries are embedded](#query-embedding). |
+| `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` | Seconds a search waits for the worker's query embedding before it falls back to keyword matching. Default `3` (at most `10`). |
 | `SEARCH_INDEX_COMMENTS` | Index comments for search. Default `true`. |
 | `SEARCH_MIN_COMMENT_LENGTH` | Comments shorter than this many characters are not indexed. Default `20`. |
 | `SEARCH_EXCLUDE_BOT_COMMENTS` | Skip comments made through an API key or by a service account. Default `true`. |
 | `SEARCH_HNSW_EF_SEARCH` | Size of pgvector's candidate list for each vector index scan (`hnsw.ef_search`, 10 to 1000). Higher finds the true nearest matches more reliably and is a little slower. Default `100`. |
 | `SEARCH_SEMANTIC_OVERFETCH` | Nearest chunks read from the vector index per wanted result, before results the reader may not see are removed (1 to 50). Default `4`. See [Vector index](semantic-search.md#vector-index). |
+| `VECTOR_INDEX_BUILD_MEMORY` | Memory of a model's vector index build (`maintenance_work_mem`), from `64MB` to `2047GB`, written like `512MB` or `1GB`. Default `256MB`. With parallel workers it must fit in the database container's `/dev/shm` (`DB_SHM_SIZE`), or the build fails. See [Building the index](semantic-search.md#building-the-index). |
+| `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` | Extra processes a vector index build may use (`max_parallel_maintenance_workers`, 0 to 64). Default `0`. Workers need `/dev/shm` larger than the build memory in the database container: raise `DB_SHM_SIZE` first. |
+| `DB_SHM_SIZE` | Shared memory (`shm_size`) of the bundled `db` container, used by parallel index builds and parallel queries. Default `1g`. |
 | `SEARCH_SEMANTIC_MIN_SIMILARITY` | Minimum cosine similarity (-1 to 1) a chunk needs to count as a semantic match; in hybrid search it applies to matches found by meaning alone. Unset by default, which uses the model's own minimum (`0.82` for `multilingual-e5-small`); `-1` turns it off. See [Minimum similarity](semantic-search.md#minimum-similarity). |
+
+### Where search queries are embedded {#query-embedding}
+
+A hybrid or semantic search turns its query into a vector with the same model. The `api` does not
+load the model for that and needs no model files: the `celery-embeddings` worker, which holds the
+model for indexing anyway, embeds the query too and sends the vector back through Valkey. Nothing
+new listens on the network, and the `api` container stays at its size without a model (about
+300 MB). A query seen in the last `SEARCH_QUERY_EMBEDDING_CACHE_SECONDS` is answered from the cache
+and never reaches the worker. Only the first 1,000 characters of a query are embedded.
+
+The worker looks the model up in its own database and embeds a query with the model and prefix of
+the vectors it is compared with (for `multilingual-e5-small`, `query: `); the `api` uses the vector
+only when it comes from that model. When the worker does not answer within
+`SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` (it is stopped, busy, still loading the model after a
+start, or the model's files are missing there), that search falls back to keyword matching, and the
+`api` log says so once: `No embeddings worker answers search query embeddings ...`,
+`The embeddings worker did not answer a search query embedding within ...` or
+`The embeddings worker gave no vector for a search query (...)`. While a search waits for the
+worker, it gives its database connection back to the pool when it can: a read request (a page or
+API `GET`, a read-only MCP tool) whose transaction has nothing to write. An anonymous visitor's
+search runs inside a savepoint and keeps its connection, so it waits at most one second (or the
+timeout, if that is shorter); so does any other request that cannot give its connection back.
+
+**Search text passes through Valkey.** Each request and reply is encrypted and authenticated with a
+key derived from `SECRET_KEY`, so the query text is not stored in the clear in Valkey or in its
+append-only file, and a client of Valkey without `SECRET_KEY` can neither read queries nor answer
+them. The `api` and `celery-embeddings` must therefore have the same `SECRET_KEY` (the bundled
+compose file gives both the one in `.env`). Keep Valkey reachable only from the compose network,
+as the bundled stack does: it publishes no Valkey port. With an external server (`REDIS_URL`), use
+`rediss://` (TLS), and a database number that no other application and no other Specivo instance
+uses. The `api` and the workers compare the request's deadline with their own clocks, so on more
+than one host keep the clocks synchronised.
+
+The worker that reads only the embedding queue (`celery-embeddings`) loads the model when it
+starts and answers once it has. With `EMBEDDING_QUEUE=celery`, the general `celery-worker` reads the
+embedding jobs and answers the queries too; each of its processes then loads the model on its first
+query or embedding job, so budget a copy of the model per `celery-worker` process. Only the
+`prefork` (default) and `solo` Celery pools answer queries; a worker started with another pool
+logs a warning and search falls back to keyword matching.
+
+Without Celery at all (a single process for development), set `SEARCH_QUERY_EMBEDDER=local`: each
+`api` process then loads its own copy of the model on its first semantic search, as before 0.19.0.
 
 See [Semantic search and embeddings](semantic-search.md) for what it is used for, how existing
 content is indexed, how to check it works, and troubleshooting. For an offline host, see

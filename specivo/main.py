@@ -14,6 +14,7 @@ from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -25,9 +26,11 @@ from specivo.core.audit_batch import drain as drain_audit_batches
 from specivo.core.config import get_settings
 from specivo.core.constants import MEETING_MEDIA_SUBDIR
 from specivo.core.database import DB_SESSION, get_engine
+from specivo.core.error_text import describe_error
 from specivo.core.exceptions import (
     AppError,
     app_error_handler,
+    database_error_handler,
     http_exception_handler,
     request_validation_error_handler,
     unhandled_exception_handler,
@@ -46,22 +49,28 @@ from specivo.core.middleware import (
 )
 from specivo.core.plugin_manager import PluginManager, bootstrap
 from specivo.core.redis import close_redis, get_redis
+from specivo.core.statement_timeout import RequestClass, StatementTimeoutMiddleware, set_local_sql, timeout_ms
 from specivo.core.valkey_memory import recent_valkey_memory
 from specivo.hooks.router import hooks_router
 from specivo.schemas.common import HealthResponse
 from specivo.scim.router import scim_error_handler, scim_router
+from specivo.services.conversation_partitions import DEGRADED as PARTITIONS_DEGRADED
 from specivo.services.conversation_partitions import recent_status as recent_partition_status
+from specivo.services.query_embedding_relay import close_relay
 from specivo.services.scim.errors import ScimError
 from specivo.web.assets import load_asset_manifests, warn_if_bundles_missing
 from specivo.web.router import web_router
 
 
 async def _drain_audit_rows() -> None:
-    """Wait (a short grace) for the audit rows of cancelled requests and of finished MCP tool calls."""
+    """Wait (a short grace) for the audit rows of cancelled requests and finished MCP tool calls, and local counts."""
     from specivo.mcp.audit_hold import drain as drain_held_tool_audit
+    from specivo.services.audit_throttle_local import flush_at_shutdown as flush_local_throttle_counts
 
     await drain_audit_batches()
     await drain_held_tool_audit()
+    # Counts of left-out events kept in this process while Valkey was down: to Valkey, or logged as lost.
+    await flush_local_throttle_counts()
 
 
 @asynccontextmanager
@@ -173,6 +182,7 @@ async def lifespan(app: FastAPI):
         await _drain_audit_rows()
         await flush_open_windows()
 
+    await close_relay()
     await close_redis()
     await engine.dispose()
 
@@ -273,6 +283,12 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         allow_headers=["*"],
     )
 
+    # Statement timeout — the request class (read, write, report, health) of each
+    # request, which decides the statement_timeout its transactions get
+    # (specivo.core.statement_timeout). Outside everything below so that sessions
+    # opened after the response (audit rows) and streamed bodies keep it.
+    application.add_middleware(StatementTimeoutMiddleware)
+
     # Request ID and security headers — added LAST so it is the outermost
     # middleware: add_middleware inserts at the front of the stack, so the
     # last one added runs first. Responses made by the middleware inside it
@@ -335,6 +351,8 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     # handler as taking a plain Exception, so the narrower ones need an ignore.
     application.add_exception_handler(RequestValidationError, request_validation_error_handler)  # type: ignore[arg-type]
     application.add_exception_handler(AppError, app_error_handler)  # type: ignore[arg-type]
+    # A statement cut off by the statement timeout; other database errors are re-raised.
+    application.add_exception_handler(DBAPIError, database_error_handler)
     application.add_exception_handler(ScimError, scim_error_handler)
     application.add_exception_handler(StarletteHTTPException, http_exception_handler)  # type: ignore[arg-type]
     application.add_exception_handler(HTTPException, http_exception_handler)  # type: ignore[arg-type]
@@ -429,9 +447,14 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         this route only to internal networks.
         ``partitions``: ``missing`` when a conversation kind in use lacks next
         month's partition (the daily task or a worker start creates it),
-        ``ok``, or ``unknown`` when the database could not be asked.
+        ``blocked`` when a month is pointed into by history rows of another
+        month (kept in the default partition, never dropped: see the admin
+        dashboard; read by the daily partition task and kept in Valkey, so
+        this request does not scan), ``ok``, or ``unknown`` when the database
+        could not be asked or there is no recent reading of the blocked months
+        (deliberately not ``degraded``: a fresh install has no reading yet).
         Overall ``degraded`` when a part fails, the memory is high or a
-        partition is missing; the answer is 200 either way, so the container
+        partition is missing or blocked; the answer is 200 either way, so the container
         health check does not restart anything for it.
         """
         db_status = "ok"
@@ -443,26 +466,32 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         try:
             engine = get_engine()
             async with engine.connect() as conn:
+                # A plain connection, not a request session: its short limit is set here (0: the server's own).
+                if health_ms := timeout_ms(RequestClass.HEALTH):
+                    await conn.execute(text(set_local_sql(health_ms)))
                 await conn.execute(text("SELECT 1"))
                 with suppress(Exception):  # a failed read leaves it unknown; the database itself answered
                     async with AsyncSession(bind=conn) as session:
                         partitions_status = await recent_partition_status(session)
-        except Exception as exc:  # noqa: BLE001
-            logging.getLogger(__name__).error("Health check DB error: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - the health check reports any failure as "error"
+            logging.getLogger(__name__).error("Health check DB error: %s", describe_error(exc))
             db_status = "error"
 
         try:
             r = await get_redis()
             await r.ping()
-        except Exception as exc:  # noqa: BLE001
-            logging.getLogger(__name__).error("Health check Redis error: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - the health check reports any failure as "error"
+            logging.getLogger(__name__).error("Health check Redis error: %s", describe_error(exc))
             redis_status = "error"
         else:
             with suppress(Exception):  # a server that refuses INFO is still up: memory unknown
                 memory_status = (await recent_valkey_memory(r, settings.valkey_memory_warn_mb)).status
 
         healthy = (
-            db_status == "ok" and redis_status == "ok" and memory_status != "high" and partitions_status != "missing"
+            db_status == "ok"
+            and redis_status == "ok"
+            and memory_status != "high"
+            and partitions_status not in PARTITIONS_DEGRADED
         )
         overall = "ok" if healthy else "degraded"
 
@@ -494,7 +523,7 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
 
         try:
             user = await _get_user(request, db_dep)
-        except Exception:  # noqa: BLE001
+        except AppError:  # not signed in or refused: the docs answer 404; any other error fails the request
             return False
         from specivo.services.api_key_scope import is_global_admin
 

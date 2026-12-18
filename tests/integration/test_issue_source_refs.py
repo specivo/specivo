@@ -225,7 +225,7 @@ async def _search(db: AsyncSession, mode: str, query: str, user: User) -> list[S
     if mode == "keyword":
         results, _, _ = await svc.search(db, query, user=user)
     elif mode == "semantic":
-        results, _ = await svc.semantic_search(db, query, user=user)
+        results, _, _ = await svc.semantic_search(db, query, user=user)
     else:
         results, _, _ = await svc.hybrid_search(db, query, user=user)
     return results

@@ -66,6 +66,11 @@ make complexity-diff        # the same, for your change only: run it before the 
 make test-cov && make coverage-diff   # coverage of the lines you changed
 ```
 
+A change to queries on large tables (search, issue lists, links, audit, AI usage) should also hold
+on the scale benchmark: `make bench-up`, `make bench-generate`, `make bench-run`, then `make bench-compare`
+against a run of the release branch. See [bench/README.md](bench/README.md); the benchmark does not run in CI
+(only its small unit test does).
+
 - **Ruff rules.** Besides style, ruff checks complexity (`C901`, functions above 15),
   long functions and signatures (`PLR0911`/`PLR0912`/`PLR0913`/`PLR0915`), likely
   bugs (`B`), security (`S`), blocking calls in async code (`ASYNC`), blind
@@ -77,6 +82,16 @@ make test-cov && make coverage-diff   # coverage of the lines you changed
   (`# noqa: BLE001 - one bad source must not stop the run`). A `noqa` that no
   longer suppresses anything fails the build (`RUF100`), so remove it when you
   fix the line.
+- **Broad `except`.** Catch what the call can raise (for Redis, `REDIS_ERRORS` in
+  `specivo.core.redis`). A broad `except Exception` stays only for a best-effort
+  side effect, a task or plugin boundary, or a check that fails closed, and then
+  logs with ids and `describe_error(exc)` (`specivo.core.error_text`), never the
+  exception text, a password, token, key or session id. A handler in an
+  authentication, authorisation, token, signature or rate-limit check fails
+  closed: an unexpected error refuses or fails the request, never lets it in.
+  Every `# noqa: BLE001` and `# noqa: S110` gives its reason after the codes,
+  separated by ` - ` (a plain hyphen: `# noqa: BLE001 - <why>`);
+  `tests/unit/test_broad_except_reasons.py` fails on a bare one.
 - **Types.** `mypy specivo/` must pass. The same rule applies to
   `# type: ignore[<code>]`: always name the error code, prefer fixing the type,
   give a reason when the ignore stays (`# type: ignore[attr-defined]  # added by

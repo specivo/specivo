@@ -89,7 +89,7 @@ docker compose exec api python -m specivo.cli.admin create \
 3. 为已有内容建立索引：
 
     ```bash
-    docker compose exec api python -m specivo.cli.backfill_embeddings
+    docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings
     ```
 
 Specivo 每次需要这些文件时都会去查找，因此无需重启。它从本地加载文件，在 CPU 上运行模型，不发起任何外部调用。

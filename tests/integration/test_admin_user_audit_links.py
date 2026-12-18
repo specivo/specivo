@@ -23,7 +23,8 @@ from specivo.models.journal import Journal
 from specivo.models.project import EnabledModule
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
-from specivo.services.dashboard_service import activity_groups, load_scope
+from specivo.services.dashboard_activity import activity_groups
+from specivo.services.dashboard_service import load_scope
 from specivo.services.security_audit_service import AuditEvent
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory

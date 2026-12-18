@@ -401,6 +401,7 @@ class MeetingService:
         if not changed:
             return meeting
         readers_before = await reader_ids(session, meeting)
+        moved_by = sent["starts_at"] - meeting.starts_at if "starts_at" in changed else None
         for name in changed:
             setattr(meeting, name, sent[name])
         try:
@@ -408,12 +409,20 @@ class MeetingService:
         except StaleDataError as exc:
             raise ConflictError(_("The meeting was changed by someone else; reload it and try again")) from exc
         await session.refresh(meeting)
-        if "visibility" in changed:
-            await self.sync_conversation_access(session, meeting)
+        await self._follow_in_conversation(session, meeting, changed, moved_by)
         await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
         await self._log(session, AuditEvent.MEETING_UPDATED, meeting, actor, changed)
         await domain_events.meeting_updated(session, meeting, actor, changed, readers_before)
         return meeting
+
+    async def _follow_in_conversation(
+        self, session: AsyncSession, meeting: Meeting, changed: list[str], moved_by: timedelta | None
+    ) -> None:
+        """Keep the conversation in step with an update: the passages' times, the access."""
+        if moved_by:  # a passage's time is the start plus its offset (its id, and so its partition, stay)
+            await conversations.shift_passage_times(session, meeting.conversation_id, moved_by)
+        if "visibility" in changed:
+            await self.sync_conversation_access(session, meeting)
 
     async def replace_participants(
         self, session: AsyncSession, meeting: Meeting, entries: list[ParticipantIn], actor: User

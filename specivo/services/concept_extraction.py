@@ -77,6 +77,7 @@ from specivo.core.constants import (
     CONCEPT_MAX_CONFIDENCE_THRESHOLD,
     CONCEPT_MIN_CONFIDENCE_THRESHOLD,
 )
+from specivo.core.error_text import describe_error
 from specivo.models.ai_provider import ProjectAiProvider
 from specivo.models.concept import (
     CONCEPT_KINDS,
@@ -721,8 +722,8 @@ def dispatch_extract(project_id: int, user_id: int | None = None) -> bool:
         from specivo.tasks.concepts import extract_concepts
 
         extract_concepts.apply_async(kwargs={"project_id": project_id, "user_id": user_id}, retry=False)
-    except Exception as exc:  # a dead broker must not fail the caller  # noqa: BLE001
-        logger.warning("Could not queue concept extraction for project %d: %s", project_id, exc)
+    except Exception as exc:  # noqa: BLE001 - a dead broker must not fail the caller
+        logger.warning("Could not queue concept extraction for project %d: %s", project_id, describe_error(exc))
         return False
     return True
 

@@ -27,6 +27,21 @@ The **Projects** column of the key list shows what each key reaches: **All proje
     The full key value is shown only once, at creation. Specivo stores it hashed and cannot display
     it again. If you lose it, revoke the key and create a new one.
 
+### Creating keys with a key
+
+`POST /api/v1/my/api-keys/` also works with an API key, for the key's own account. The new key can
+never outlive or outreach the key that creates it:
+
+- **Expiry.** Leave `expires_at` out and the new key expires when the calling key does; a later
+  date answers `422` on `expires_at`.
+- **IP allowlist.** Leave `ip_allowlist` out (or empty) and the new key gets the calling key's
+  allowlist; an address or network outside it answers `422` on `ip_allowlist`.
+
+A service account cannot create keys for itself with a key (`403 api_key_not_allowed`): an
+administrator signed in creates them (**Admin > Users**, or `POST /api/v1/admin/users/{id}/api-keys/`).
+A key can switch keys of its account off (`PATCH /api/v1/my/api-keys/{id}/` with
+`"is_active": false`), but not back on: that needs you signed in (`403 api_key_not_allowed`).
+
 ## What a key can reach
 
 Any active key works over both the REST API and the MCP server; there is no separate MCP scope to
@@ -134,6 +149,12 @@ is stored without it.
 Where the person may not log usage for others, the agent gets the same refusal for every other
 login it names in `on_behalf_of`, so it cannot tell which accounts exist.
 
+It also reaches only the projects the person can open. A private project the person is not a member
+of answers **not found** to the agent (404 over the REST API), for the project itself, its members,
+versions, sprints, tags, metadata schemas, saved filters and wiki and every change there, and it is left
+out of the agent's project list, even when the agent's own account is a member. The refusal is
+recorded in the [audit log](../install/audit-log.md#what-is-recorded) as `on_behalf_of_refused`.
+
 The other changes around an issue follow the rule the agent itself is held to, checked for the
 person as well, and the person must always be able to see the issue:
 
@@ -205,6 +226,26 @@ forbid it, the request is refused with 403 `on_behalf_of_not_permitted` and audi
 listing the person's allowed statuses. In a bulk edit such an issue is listed under failed with that
 code, and a date cascade marks it as blocked. The administrator bypass of workflow rules applies only
 when the person is an administrator.
+The statuses offered to the agent (the status picker, `GET /api/v1/issues/{key}/allowed-statuses/`
+and the MCP issue tools) are only those both workflows allow.
+
+### What the agent can read
+
+An agent that works for a person reads only what both of them may see. This covers issues, wiki
+pages, search hits (decisions included), time and AI usage entries, excerpts, and the names of
+users: in autocomplete, on boards and issue pages, in notifications, activity, watchers, the
+calendar and meeting participants. The agent always sees its own name.
+
+Something the person may not see answers as if it did not exist: `404` over the REST API, *not
+found* over MCP, and nothing in lists and search. If the person is deactivated, the agent reads
+nothing, and lists no user but itself. An agent that works for nobody reads what its own roles show
+it.
+
+A file the agent uploads, and time it logs, record the person it worked for. They count as that
+person's own only: after the agent is moved to another person, the new person needs their general
+rights (for example *Edit any time entry*) to change them. Time an agent logs with a commit command
+is stored with the source `commit` (see
+[Log time from a commit](../projects/time-tracking.md#log-time-from-a-commit)).
 
 ### Issues an agent creates for a person
 
@@ -226,8 +267,10 @@ created for:
   them, and whatever its role it no longer sees the private ones. Its new person gets no authorship
   rights on them (resolving threads, adding files) through it. It still sees and works on them in
   every other way its roles allow, for example when they are assigned to it or, for issues that are
-  not private, when its role shows all issues. So when you move an agent, unassign it from the
-  previous person's private issues, or its new person can read them through it;
+  not private, when its role shows all issues. An issue its new person may not see is hidden from
+  the agent too (see [What the agent can read](#what-the-agent-can-read)). The agent's page under
+  **Administration → Users** warns when the agent is assigned to such issues, lists them, and
+  offers **Unassign the agent from them**, which records each change in the issue's history;
 - an agent that works for nobody keeps the issues it created while it worked for nobody;
 - an issue that records no person (created by an agent that worked for nobody, or older than this
   record and not filled in by the upgrade) is nobody's own through the agent: an agent that works
@@ -245,7 +288,8 @@ over (see [Recurring tasks](../projects/recurring-tasks.md#through-an-ai-agent))
 
 A service account that is an administrator keeps its administrator rights only while the person it
 works for is an administrator too. Working for anybody else, it acts with its own roles alone: it
-sees only the projects, issues and saved filters its roles show it. The administration API (roles,
+sees only the projects, issues and saved filters its roles show it (and of those, only what its person
+can open). The administration API (roles,
 workflows, groups, users, settings, anonymous access, search and link graph administration,
 creating, deleting or archiving a project), a project's concept extraction and the administrators'
 AI spend tools over MCP (other people's subscriptions, billing accounts and claims, company plans)
@@ -256,6 +300,9 @@ away from the agent at once. An administrator agent that works for nobody keeps 
 Notifications follow the same rule: such an agent gets none about issues or private notes its
 roles do not show it, and its notification list and unread counts leave out any it got earlier.
 The account's page in **Admin > Users** says so under **Works for** while its rights are held back.
+
+An administrator agent can never approve, reject or mark paid the AI reimbursement claim of the
+person it works for, even when that person is an administrator: another administrator decides it.
 
 To keep the two in step, Specivo refuses to set an administrator agent to work for a person who is
 not an administrator (`422 works_for_admin_agent` from `PUT /api/v1/admin/users/{id}/works-for/`,
@@ -269,7 +316,11 @@ with the code `api_key_not_allowed`, whoever the key belongs to, so an agent can
 For the same reason a key cannot grant rights to its own account: it cannot put its account into a
 group, give its account a project membership or change the roles of one, directly or through a
 group it is in, or change the permissions or visibility of a role its account holds (the
-**Non member** role included). To give up roles, remove the membership instead. Each refusal is recorded in the [audit log](../install/audit-log.md#what-is-recorded) as
+**Non member** role included). To give up roles, remove the membership instead. The same goes for
+the key's person and the other agents of that person (every service account that works for the same person; for a
+person's own key, that person's agents) and for every administrator agent, so two agents cannot
+grant each other rights that would outlive their person's demotion. A key can still give an agent
+of another person a group or a project membership, so provisioning agents keeps working. Each refusal is recorded in the [audit log](../install/audit-log.md#what-is-recorded) as
 an API request with status `403`.
 
 !!! tip "Match the role to the job"
@@ -310,12 +361,18 @@ signed in to Specivo, and a key gets `403` with the code `api_key_not_allowed`:
   `.../reactivate/`, and the **Reactivate** button when called with a key);
 - creating an API key for a user (`POST /api/v1/admin/users/{id}/api-keys/`);
 - changing who a service account works for (`PUT /api/v1/admin/users/{id}/works-for/`);
-- granting rights to the key's own account: adding it to a group
-  (`POST /api/v1/admin/groups/{id}/users/`), or adding or changing a project membership held by
-  the account or by a group it is in (`POST /api/v1/projects/{key}/members/`,
-  `PATCH /api/v1/projects/{key}/members/{type}/{id}/`), or changing the permissions or visibility
-  of a role the account holds (`PATCH /api/v1/admin/roles/{id}/`). The same changes for other
-  accounts and roles, renaming a role, and leaving a group or a project, still work with a key;
+- granting rights to the key's own account, to another agent of the same person or to an
+  administrator agent: adding it to a group (`POST /api/v1/admin/groups/{id}/users/`), or adding
+  or changing a project membership held by it or by a group it is in
+  (`POST /api/v1/projects/{key}/members/`, `PATCH /api/v1/projects/{key}/members/{type}/{id}/`),
+  or changing the permissions or visibility of a role it holds (`PATCH /api/v1/admin/roles/{id}/`).
+  The same changes for other accounts and roles, renaming a role, and leaving a group or a
+  project, still work with a key;
+- opening access to everyone: making a private project public (`PATCH /api/v1/projects/{key}/`
+  with `"is_public": true`), adding to what anonymous visitors may read in a project
+  (`PATCH /api/v1/admin/projects/{key}/anonymous-permissions/`) and turning anonymous access on
+  (`PATCH /api/v1/admin/settings/anonymous-access/`). Making a project private, removing anonymous
+  permissions and turning anonymous access off still work with a key;
 - changing single sign-on: creating, editing or deleting identity providers and their group
   mappings, and saving the authentication settings (see
   [Single sign-on](../install/single-sign-on/index.md#offboarding-people)).
