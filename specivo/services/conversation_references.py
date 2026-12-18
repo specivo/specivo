@@ -22,8 +22,8 @@ waits for it, and the clearing statement, run afterwards, sees its row; if
 the delete got there first, the writer finds the user gone and stores
 nothing.
 
-A delete these listeners cannot see (raw SQL, a core statement executed on a
-bare connection) leaves dangling ids. The readers treat them as deleted and
+A delete these listeners cannot see (raw SQL, a Table-based statement, a core
+statement executed on a bare connection) leaves dangling ids. The readers treat them as deleted and
 the nightly orphan sweep clears them (``conversations.api.sweep_orphans``).
 Imported with the meeting policy, which every process that writes
 conversations loads.

@@ -132,7 +132,9 @@ def downgrade() -> None:
             index = _qualified(f"ix_{table}_{column}")
             if _relkind(table) == "p":
                 op.execute(f"SET lock_timeout = '{_LOCK_TIMEOUT}'")
-                op.execute(f"DROP INDEX IF EXISTS {index}")
-                op.execute("RESET lock_timeout")
+                try:
+                    op.execute(f"DROP INDEX IF EXISTS {index}")
+                finally:
+                    op.execute("RESET lock_timeout")
             else:
                 op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {index}")

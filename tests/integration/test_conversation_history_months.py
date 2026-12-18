@@ -248,6 +248,15 @@ async def test_the_backfill_sets_times_of_a_meeting_rescheduled_before_the_upgra
     kept = await _meeting(client, world, START)
     kept_id = (await meeting_row(db_session, world, kept)).conversation_id
     kept_before = await _passages(db_session, kept_id)
+    # A passage without an offset keeps whatever time it has: nothing proves it came from the start.
+    untimed_at = datetime(2026, 12, 3, 11, 30, tzinfo=UTC)
+    await db_session.execute(
+        text(
+            "UPDATE conv.passages SET start_ms = NULL, end_ms = NULL, occurred_at = :at"
+            " WHERE conversation_id = :c AND number = 3"
+        ),
+        {"at": untimed_at, "c": conversation_id},
+    )
     # As an older version left it: the meeting moved, its passages kept the old times.
     moved_to = datetime(2027, 1, 20, 14, 0, tzinfo=UTC)
     await db_session.execute(
@@ -259,12 +268,8 @@ async def test_the_backfill_sets_times_of_a_meeting_rescheduled_before_the_upgra
     changed = await db_session.run_sync(lambda session: _backfill_module().backfill(session.connection()))
 
     after = await _passages(db_session, conversation_id)
-    assert changed >= 3
-    assert [at for _id, at, _home in after] == [
-        moved_to,
-        moved_to + timedelta(seconds=4),
-        moved_to + timedelta(seconds=8),
-    ]
+    assert changed >= 2
+    assert [at for _id, at, _home in after] == [moved_to, moved_to + timedelta(seconds=4), untimed_at]
     assert [(pid, home) for pid, _at, home in after] == [(pid, home) for pid, _at, home in before]
     assert await _passages(db_session, kept_id) == kept_before  # a meeting never moved: nothing written
     assert await db_session.run_sync(lambda session: _backfill_module().backfill(session.connection())) == 0

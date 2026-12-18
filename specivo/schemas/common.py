@@ -65,6 +65,7 @@ class HealthResponse(BaseModel):
     #: Valkey's memory against VALKEY_MEMORY_WARN_MB: ok, high or unknown (specivo.core.valkey_memory).
     redis_memory: str = "unknown"
     #: Conversation partitions: ok, missing (next month), blocked (a month pointed into from another, as the daily
-    #: task last read it) or unknown (specivo.services.conversation_partitions).
+    #: task last read it) or unknown (specivo.services.conversation_partitions). "unknown" is deliberately not
+    #: degraded: a fresh install, or a worker not yet run since the upgrade, has no reading yet.
     partitions: str = "unknown"
     version: str

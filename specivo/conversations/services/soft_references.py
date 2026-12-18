@@ -14,8 +14,8 @@ No foreign key crosses the schema, so a core delete cannot ``CASCADE`` or
   port answers nothing for it, so a speaker shows its label, a history row
   "via an API key" or nobody; nothing fails on it.
 - **The nightly orphan sweep** (``orphan_sweep``) finds what slipped past (a
-  raw SQL delete, a race with a speaker mapping that the delete refused to
-  wait for), reports it, and runs the same statements for the ids that are
+  raw SQL delete, or a Table-based statement such as ``delete(users_table)``
+  that the ORM listeners do not see), reports it, and runs the same statements for the ids that are
   gone, limited to the conversations it reported them in.
 
 :data:`COLUMNS` lists every column by the core row it names; :data:`ROWS`

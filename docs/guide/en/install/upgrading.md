@@ -653,7 +653,7 @@ The health status reads what the daily partition task found (it shows `unknown` 
 has run once after the upgrade).
 
 Rescheduling a meeting now moves the times of its transcript's passages too. Migration `0159` sets
-the times of meetings rescheduled before the upgrade. Each passage stays in the partition of the
+the times of meetings rescheduled before the upgrade (passages with a time offset; others keep theirs). Each passage stays in the partition of the
 month it was stored in: when a month is dropped, a rescheduled meeting's rows go with the month
 they were stored in, not with the meeting's new date.
 
