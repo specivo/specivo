@@ -47,6 +47,7 @@ async def _seed(db: AsyncSession, owner: tuple[ExternalSystem, User], *moments: 
                 system_id=system.id,
                 system_name=system.name,
                 agent_user_id=agent.id,
+                agent_login=agent.login,
                 action="issued",
                 details={"n": n},
                 created_at=moment,

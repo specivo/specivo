@@ -23,6 +23,7 @@ from specivo.core.redis import get_redis
 from specivo.models.maintenance_job import JOB_DONE
 from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
+from specivo.services.audit_principal import principal_details
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 router = APIRouter(tags=["admin"])
@@ -243,7 +244,7 @@ async def backfill_model(
         user_id=current_user.id,
         resource_type="embedding_model",
         resource_id=model_id,
-        details=details | {"restart": restart} | embedding_model_retire.principal_details(current_user),
+        details=details | {"restart": restart} | principal_details(current_user),
         request=request,
     )
 

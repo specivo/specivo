@@ -9,10 +9,11 @@ Switching it on again restores those that have neither expired nor been
 revoked: deactivation is a reversible pause. To take credentials away for good,
 revoke them (``revoke_credential``, or the kill switch's ``kill_system``).
 
-Secret values of a system's configuration are sealed at rest and masked in
-every response (``specivo.services.external_system_config``). Credentials are
-issued only to active agent accounts (service accounts), for 1 to 1440
-minutes, and stop validating once their agent is no longer active. Issuing and
+A system's secrets are sent apart from its settings, sealed at rest and never
+returned; settings and credential scopes that hold a secret are refused
+(``specivo.services.external_system_config``). Credentials are issued only to
+active agent accounts (service accounts) whose person, if any, is active, for
+1 to 1440 minutes, and stop validating once either is no longer active. Issuing and
 revoking are written to the security audit log with the actor; a revoke
 happens once, and repeating it changes and writes nothing.
 """
@@ -25,9 +26,10 @@ import secrets
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Select, SQLColumnExpression, case, func, select
+from sqlalchemy import Select, SQLColumnExpression, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.selectable import ScalarSelect
 
 from specivo.core.constants import (
@@ -41,7 +43,8 @@ from specivo.core.exceptions import AppError, ConflictError, NotFoundError, Vali
 from specivo.core.utils import utcnow
 from specivo.models.credential import CredentialAuditLog, ExternalSystem, IssuedCredential
 from specivo.models.user import User
-from specivo.services.external_system_config import seal_config, unseal_config
+from specivo.services.audit_principal import principal_details
+from specivo.services.external_system_config import find_secret, seal_secrets, secrets_problem, unseal_secrets
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -95,10 +98,15 @@ async def _log_event(
     actor: User,
     request: Request | None,
 ) -> None:
-    """Write *event* in the caller's transaction, with the actor and, through a key, ``api_key_id``."""
+    """Write *event* in the caller's transaction, with the actor and, through a key, its principal.
+
+    Through a key the row names the key (``api_key_id``), its agent session and
+    the person the agent acted for (``on_behalf_of``) or ``autonomous``.
+    """
+    details.update(principal_details(actor))
     api_key_id = getattr(request.state, "api_key_id", None) if request is not None else None
     if api_key_id is not None:
-        details["api_key_id"] = api_key_id
+        details.setdefault("api_key_id", api_key_id)
     info = _audit.request_info(request)
     await _audit.log_event(
         session,
@@ -126,18 +134,37 @@ def _live_credential_count(system_id: int | SQLColumnExpression[int]) -> ScalarS
 
 
 def _usable_credentials(now: datetime) -> Select[IssuedCredential]:
-    """Credentials that validate at *now*: unexpired, unrevoked, of an active system and an active agent."""
+    """Credentials that validate at *now*.
+
+    Unexpired, unrevoked, of an active system and an active agent whose person
+    (``works_for``), if it has one, is active too.
+    """
+    person = aliased(User)
     return (
         select(IssuedCredential)
         .join(ExternalSystem, ExternalSystem.id == IssuedCredential.system_id)
         .join(User, User.id == IssuedCredential.agent_user_id)
+        .outerjoin(person, person.id == User.works_for_id)
         .where(
             IssuedCredential.expires_at > now,
             IssuedCredential.revoked_at.is_(None),
             ExternalSystem.is_active.is_(True),
             User.status == "active",
+            or_(User.works_for_id.is_(None), person.status == "active"),
         )
     )
+
+
+def _refuse_secret(value: object, root: str, hint: str) -> None:
+    """Raise 422 ``secret_in_config`` naming the path of a secret in *value*; the value is never shown."""
+    path = find_secret(value, root)
+    if path is not None:
+        raise AppError(
+            code="secret_in_config",
+            message=f"{path} looks like a secret; {hint}",
+            status_code=422,
+            field=path,
+        )
 
 
 class ExternalSystemInactiveError(AppError):
@@ -177,20 +204,30 @@ class CredentialBrokerService:
         name: str,
         config: dict,
         *,
+        secrets: dict | None = None,
         actor: User,
         request: Request | None = None,
     ) -> ExternalSystem:
-        """Register a new external system."""
+        """Register a new external system with its settings and, sealed, its secrets.
+
+        *config* holding a secret is refused (422 ``secret_in_config``), and so
+        are malformed or masked *secrets* (422 ``validation_error``).
+        """
+        secrets = secrets or {}
+        _refuse_secret(config, "config", "move it to secrets")
+        problem = secrets_problem(secrets, config)
+        if problem is not None:
+            raise ValidationError(problem, field="secrets")
         existing = await session.execute(select(ExternalSystem).where(ExternalSystem.name == name))
         if existing.scalar_one_or_none() is not None:
             raise ConflictError(f"External system '{name}' already exists")
 
-        masked, sealed = seal_config(config)
         system = ExternalSystem(
             system_type=system_type,
             name=name,
-            config=masked,
-            config_secrets_encrypted=sealed,
+            config=config,
+            config_secrets_encrypted=seal_secrets(secrets),
+            secret_names=sorted(secrets),
             is_active=True,
         )
         try:
@@ -205,11 +242,11 @@ class CredentialBrokerService:
 
     @staticmethod
     def system_config(system: ExternalSystem) -> dict:
-        """The full configuration of *system*, secrets included: for the code that talks to it, never a response.
+        """The settings of *system* with its secrets merged in: for the code that talks to it, never a response.
 
         Raises ``SecretUnreadableError`` when ``SECRET_KEY`` changed since the secrets were stored.
         """
-        return unseal_config(system.config, system.config_secrets_encrypted)
+        return {**system.config, **unseal_secrets(system.config_secrets_encrypted)}
 
     async def list_systems(self, session: AsyncSession) -> list[ExternalSystem]:
         """List all external systems ordered by name."""
@@ -324,7 +361,8 @@ class CredentialBrokerService:
         """Issue a temporary credential to an active agent account.
 
         Returns (IssuedCredential, raw_token). The raw token is shown once
-        and never stored — only the SHA-256 hash is persisted. Audited as
+        and never stored — only the SHA-256 hash is persisted. A *scope*
+        holding a secret is refused (422 ``secret_in_config``). Audited as
         ``credential_issued`` with *actor*.
         """
         if not CREDENTIAL_TTL_MIN_MINUTES <= ttl_minutes <= CREDENTIAL_TTL_MAX_MINUTES:
@@ -332,8 +370,9 @@ class CredentialBrokerService:
                 f"ttl_minutes must be between {CREDENTIAL_TTL_MIN_MINUTES} and {CREDENTIAL_TTL_MAX_MINUTES}",
                 field="ttl_minutes",
             )
+        _refuse_secret(scope, "scope", "a scope names what the credential reaches and holds no secret")
         system = await self._share_lock_active_system(session, system_id)
-        await self._check_agent(session, agent_user_id)
+        agent = await self._check_agent(session, agent_user_id)
 
         raw_token = secrets.token_urlsafe(CREDENTIAL_TOKEN_ENTROPY_BYTES)
         expires_at = utcnow() + timedelta(minutes=ttl_minutes)
@@ -353,6 +392,7 @@ class CredentialBrokerService:
                 system_id=system_id,
                 system_name=system.name,
                 agent_user_id=agent_user_id,
+                agent_login=agent.login,
                 action="issued",
                 details={"scope": scope, "ttl_minutes": ttl_minutes, "issued_by": actor.id},
             )
@@ -396,15 +436,24 @@ class CredentialBrokerService:
         return system
 
     @staticmethod
-    async def _check_agent(session: AsyncSession, agent_user_id: int) -> None:
-        """Refuse a user who is missing (404), not an agent account, or not active (422)."""
-        user = await session.get(User, agent_user_id)
+    async def _check_agent(session: AsyncSession, agent_user_id: int) -> User:
+        """Return the agent; refuse a user who is missing (404), not an agent, or not active (422).
+
+        An agent that works for a person who is not active is refused too, as
+        its keys are (``acting_principal.activate_checked``).
+        """
+        user = await session.get(User, agent_user_id, populate_existing=True)
         if user is None:
             raise NotFoundError(f"User {agent_user_id} not found", field="agent_user_id")
         if not user.is_service_account or user.is_system_principal:
             raise CredentialAgentInvalidError(user, "not an agent account")
         if user.status != "active":
             raise CredentialAgentInvalidError(user, f"the account is {user.status}")
+        if user.works_for_id is not None:
+            person = await session.get(User, user.works_for_id, populate_existing=True)
+            if person is None or person.status != "active":
+                raise CredentialAgentInvalidError(user, "the person it works for is not active")
+        return user
 
     # ------------------------------------------------------------------
     # Revocation
@@ -423,11 +472,14 @@ class CredentialBrokerService:
         The row is locked, so two revokes cannot both write. A credential that
         is already revoked is returned as it is: its ``revoked_at`` stays and
         nothing is written (the same as switching a system off twice).
-        Audited as ``credential_revoked`` with *actor*.
+        Audited as ``credential_revoked`` with *actor*. A validation that read
+        the credential before the revoke committed may still pass that once:
+        the revoke takes effect at its commit.
         """
         stmt = (
-            select(IssuedCredential, ExternalSystem.name)
+            select(IssuedCredential, ExternalSystem.name, User.login)
             .join(ExternalSystem, ExternalSystem.id == IssuedCredential.system_id)
+            .join(User, User.id == IssuedCredential.agent_user_id)
             .where(IssuedCredential.id == credential_id)
             .with_for_update(of=IssuedCredential)
             .execution_options(populate_existing=True)
@@ -435,7 +487,7 @@ class CredentialBrokerService:
         row = (await session.execute(stmt)).one_or_none()
         if row is None:
             raise NotFoundError(f"Credential {credential_id} not found")
-        cred, system_name = row
+        cred, system_name, agent_login = row
         if cred.revoked_at is not None:
             return cred
 
@@ -446,6 +498,7 @@ class CredentialBrokerService:
                 system_id=cred.system_id,
                 system_name=system_name,
                 agent_user_id=cred.agent_user_id,
+                agent_login=agent_login,
                 action="revoked",
                 details={"revoked_by": actor.id},
             )

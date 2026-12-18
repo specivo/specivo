@@ -285,8 +285,9 @@ async def lookups(db_session: AsyncSession) -> SimpleNamespace:
     )
     await db_session.execute(
         text(
-            "INSERT INTO credential_audit_logs (credential_id, system_id, system_name, agent_user_id, action, details) "
-            "SELECT c.id, c.system_id, 'IQP system', c.agent_user_id, 'used', '{}' "
+            "INSERT INTO credential_audit_logs"
+            " (credential_id, system_id, system_name, agent_user_id, agent_login, action, details) "
+            "SELECT c.id, c.system_id, 'IQP system', c.agent_user_id, 'iqp-agent', 'used', '{}' "
             "FROM issued_credentials c, generate_series(1, 40) g WHERE c.system_id = :system"
         ),
         {"system": system_id},

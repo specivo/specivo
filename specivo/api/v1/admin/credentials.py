@@ -2,9 +2,9 @@
 
 Not mounted; not yet tested for release.
 
-No response carries a secret: an external system's ``config`` comes back with
-its secret values masked (they are sealed at rest), and a credential's raw
-token is returned once, by the issue call.
+No response carries a secret: an external system's secrets are sent apart from
+its ``config`` (which is refused when it holds one), sealed at rest and shown
+only by name; a credential's raw token is returned once, by the issue call.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from specivo.schemas.credential import (
     CredentialAuditLogOut,
     CredentialIssueRequest,
     CredentialIssueResponse,
-    ExternalSystemCreate,
+    ExternalSystemIn,
     ExternalSystemOut,
     ExternalSystemReactivated,
     ExternalSystemReactivationPreview,
@@ -44,14 +44,24 @@ _service = CredentialBrokerService()
     status_code=status.HTTP_201_CREATED,
 )
 async def register_system(
-    data: ExternalSystemCreate,
+    data: ExternalSystemIn,
     request: Request,
     current_user: User = Depends(require_admin_api),
     db: AsyncSession = DB_SESSION,
 ) -> ExternalSystemOut:
-    """Register a new external system (admin only)."""
+    """Register a new external system (admin only).
+
+    A secret in ``config`` (by its key's name or its value's shape) is refused
+    with 422 ``secret_in_config``; send it in ``secrets``.
+    """
     system = await _service.register_system(
-        db, system_type=data.system_type, name=data.name, config=data.config, actor=current_user, request=request
+        db,
+        system_type=data.system_type,
+        name=data.name,
+        config=data.config,
+        secrets=data.secrets,
+        actor=current_user,
+        request=request,
     )
     return ExternalSystemOut.model_validate(system)
 

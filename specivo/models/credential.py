@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, func, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base, TimestampMixin
@@ -14,10 +14,10 @@ from specivo.models.base import Base, TimestampMixin
 class ExternalSystem(Base, TimestampMixin):
     """Registered external system (GitHub, GitLab).
 
-    ``config`` holds the configuration with its secret values masked, and
-    ``config_secrets_encrypted`` the secret values as a ``secret_box`` token
-    (``specivo.services.external_system_config``). Only the masked form is
-    ever returned.
+    ``config`` holds the settings that are not secret (checked: no secret
+    may be in it), ``config_secrets_encrypted`` the secrets as one
+    ``secret_box`` token and ``secret_names`` their names, the only part of
+    them a response shows (``specivo.services.external_system_config``).
     """
 
     __tablename__ = "external_systems"
@@ -27,6 +27,9 @@ class ExternalSystem(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     config: Mapped[dict] = mapped_column(JSONB, nullable=False)
     config_secrets_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    secret_names: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default=text("'{}'")
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
 
 
@@ -49,8 +52,8 @@ class IssuedCredential(Base, TimestampMixin):
 class CredentialAuditLog(Base):
     """Immutable audit trail for credential operations.
 
-    Rows outlive their external system: deleting it sets ``system_id`` to NULL,
-    and ``system_name`` keeps naming it.
+    Rows outlive their external system and their agent: deleting either sets
+    its id to NULL, and ``system_name`` / ``agent_login`` keep naming it.
     """
 
     __tablename__ = "credential_audit_logs"
@@ -74,7 +77,8 @@ class CredentialAuditLog(Base):
     )
     system_id: Mapped[int | None] = mapped_column(ForeignKey("external_systems.id", ondelete="SET NULL"), nullable=True)
     system_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    agent_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    agent_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    agent_login: Mapped[str] = mapped_column(String(100), nullable=False)
     action: Mapped[str] = mapped_column(String(30), nullable=False)
     details: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
