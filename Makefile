@@ -294,12 +294,15 @@ test-db-down:
 	$(TEST_COMPOSE) down
 	$(remove-old-test-redis)
 
-# Reset test DB: destroy and recreate (clears all leftover data)
+# Reset test DB: destroy and recreate (clears all leftover data). The migration needs a
+# SECRET_KEY to build its settings, and SECRET_KEY is not exported (above): it gets a fixed
+# test-only key, which a fresh test database never uses (no sealed secrets to rewrite).
+TEST_SECRET_KEY = test-only-key-for-the-throwaway-test-database
 test-db-reset:
 	$(TEST_COMPOSE) down -v
 	$(remove-old-test-redis)
 	$(TEST_COMPOSE) up -d --wait
-	$(RUN) alembic upgrade head
+	SECRET_KEY=$(TEST_SECRET_KEY) $(RUN) alembic upgrade head
 
 # Compose smoke test of scripts/pg-upgrade.sh: builds the image, installs the stack in a
 # scratch directory on PostgreSQL 18, upgrades it to 19 and rolls back. Needs Docker and
