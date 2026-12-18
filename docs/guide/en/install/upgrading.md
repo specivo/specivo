@@ -699,15 +699,26 @@ See [Where search queries are embedded](configuration.md#query-embedding).
 ### Attachment clean-up
 
 A new nightly job (02:40 UTC) removes attachment rows whose issue, page, comment or meeting is gone,
-and files in the attachments directory, over a day old, that no row points at. Its first run after
-the upgrade also removes what earlier versions left behind, such as the files of deleted projects.
-Back up the attachments directory before then.
+then sweeps files in the attachments directory, over a day old, that no row points at. Its first run
+after the upgrade also takes what earlier versions left behind, such as the files of deleted
+projects. Back up the attachments directory before then.
 
-To see first what it would remove, set `ATTACHMENT_FILE_SWEEP=dry_run` in `.env`: the worker log
-lists each file with its size and modification time, and nothing is deleted. Set it back to `delete`
-(the default) when the list looks right, or to `off` to keep all files. The job also stops on its own,
-deleting nothing, when an unusually large share of the files have no row; see
-[Configuration](configuration.md#key-variables) for `ATTACHMENT_FILE_SWEEP` and its limits.
+The sweep does not delete files at once: it moves them to `.sweep-trash/<YYYY-MM-DD>/` inside the
+attachments directory and deletes a day folder after 14 days (`ATTACHMENT_SWEEP_TRASH_DAYS`). To
+undo a night, fix the database first (or set `ATTACHMENT_FILE_SWEEP=off`), then copy the files back,
+for example `docker compose exec celery-worker sh -c 'cd data/attachments && cp -a .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'`.
+
+To see first what it would take, set `ATTACHMENT_FILE_SWEEP=dry_run` in `.env` and restart
+`celery-worker`. The worker log then lists each file with its size and modification time, and no file
+is moved; orphan rows are still removed, but their files stay. Set it back to `delete` (the default)
+when the list looks right, or to `off` to keep every file.
+
+The sweep stops on its own, moving nothing and logging an `ERROR`, when more than 1000 files would go
+or when more than 25 would go and they are over 10% of the files. If the first clean-up after the
+upgrade is that large and the list is right, set `ATTACHMENT_FILE_SWEEP_MAX_FILES` (and if needed
+`ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT`) high enough in `.env` for one night, restart
+`celery-worker`, and remove the line again the next day. The attachments directory must belong to
+one instance only. See [Configuration](configuration.md#key-variables) for these settings.
 
 ## Upgrading to 0.18.0
 

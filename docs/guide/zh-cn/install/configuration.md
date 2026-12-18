@@ -66,8 +66,9 @@ docker compose up -d
 | `MEDIA_VALKEY_PASSWORD` | `specivo-media` 的密码，它是隔离的媒体 worker 使用的 Valkey 用户。必填；`make configure` 会生成它。见[录制文件元数据](#recording-metadata)。 |
 | `MEDIA_QUEUE` | 媒体工具任务的 Celery 队列。默认 `media`，由 `celery-media` 读取。设为 `celery` 则改在 `celery-worker` 中运行，且必须同时设置 `MEDIA_ALLOW_UNISOLATED=true`（此时把 `celery-media` 缩容到 0）。 |
 | `MEDIA_ALLOW_UNISOLATED` | 允许隔离的媒体 worker 之外的 worker 运行 ffprobe。默认 `false`。 |
-| `ATTACHMENT_FILE_SWEEP` | 每晚的附件清理（UTC 02:40）如何处理附件目录中没有任何附件记录指向、且超过一天的文件：`delete` 删除它们，`dry_run` 只在日志中逐个列出将要删除的文件（路径、大小、修改时间），`off` 保留它们。默认 `delete`。所属问题、页面、评论或会议已不存在的附件记录在任何模式下都会连同文件一起删除。 |
-| `ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT` / `ATTACHMENT_FILE_SWEEP_MIN_FILES` / `ATTACHMENT_FILE_SWEEP_MAX_FILES` | 这项清理的制动。以下情况下它不删除任何文件，并记录一条带有计数的 `ERROR` 日志：将要删除的文件超过 `MAX_FILES` 个（默认 `1000`）；将要删除的文件超过 `MIN_FILES` 个（默认 `25`）且超过它所管理文件的 `MAX_SHARE_PERCENT`（默认 `10`）；或者数据库中完全没有附件记录。从较旧的转储恢复的数据库、先于数据库恢复的文件，或指向错误数据库的 `DATABASE_URL`，看起来都是这样。如果这些文件确实是遗留文件，可以临时调高一晚的上限，或手动删除它们。 |
+| `ATTACHMENT_FILE_SWEEP` | 每晚的附件清理（UTC 02:40）如何处理附件目录中没有任何附件记录指向、且超过一天的文件：`delete` 将它们移到附件目录内的 `.sweep-trash/<YYYY-MM-DD>/`，`dry_run` 只在日志中逐个列出（路径、大小、修改时间），不动任何文件，`off` 保留它们。默认 `delete`。所属问题、页面、评论或会议已不存在的附件记录在任何模式下都会被删除；它们的文件随后就没有记录指向，和其他文件一样经过这项清理。附件目录只能属于一个 Specivo 实例：不要让两个实例共用它。见[附件清理回收站](#attachment-sweep-trash)。 |
+| `ATTACHMENT_SWEEP_TRASH_DAYS` | 清理回收站中每个日期文件夹保留的天数，到期后被永久删除。默认 `14`。`0` 表示在同一次运行中直接删除，无法恢复。只有在 `delete` 模式下、且当晚制动没有停止清理时，才会清除旧文件夹。 |
+| `ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT` / `ATTACHMENT_FILE_SWEEP_MIN_FILES` / `ATTACHMENT_FILE_SWEEP_MAX_FILES` | 这项清理的制动。以下情况下它不移动任何文件，并记录一条带有计数的 `ERROR` 日志：数据库中完全没有附件记录；磁盘上没有任何文件与记录匹配；将要移走的文件超过 `MAX_FILES` 个（默认 `1000`）；或者将要移走的文件超过 `MIN_FILES` 个（默认 `25`）且超过附件文件的 `MAX_SHARE_PERCENT`（默认 `10`；缩略图不计入）。它能发现空的或错误的数据库以及大范围的不一致，但发现不了小范围的不一致，例如从几天前的转储恢复的数据库：这时保护你的是回收站。在 `dry_run` 模式下，日志列出这些文件（最多 2000 行），然后说明制动是否会停止这次运行。 |
 | `WIKI_TRASH_RETENTION_DAYS` | 已删除的维基（Wiki）页面在[维基回收站](../wiki/history-linking.md#delete-and-restore)中保留的天数。到期后，worker 每天一次将其连同历史记录、评论和附件永久删除。默认 `90`。`0` 表示回收站永久保留。 |
 | `NOTIFICATION_RETENTION_DAYS` | 已读或已完成的[通知](../notifications/index.md#how-long-notifications-are-kept)在最后一次事件之后保留的天数，到期后每天清理一次。未读通知保留两倍时间。默认 `90`。`0` 表示全部保留。 |
 | `TRUSTED_PROXIES` | 允许在 `X-Forwarded-For` 中指明客户端的反向代理地址，格式为地址或网段的 JSON 列表。默认 `[]`（连接的来源地址即客户端）；内置栈将其设为内置 nginx 的地址 `["10.213.47.2/32"]`。见[代理之后的客户端地址](#client-addresses-behind-a-proxy)。 |
@@ -295,6 +296,23 @@ Specivo 的设置无需任何改动，`SPECIVO_PG_IMAGE` 也不适用于你自�
 - 主题，以及嵌入模型（如果你下载了）
 
 请把这个目录与数据库转储一起备份。见[备份与恢复](backup-restore.md)。
+
+## 附件清理回收站 {#attachment-sweep-trash}
+
+worker 每晚把没有任何记录指向、且超过一天的附件文件移到数据目录中的 `attachments/.sweep-trash/<YYYY-MM-DD>/`，
+并保留它们所在的子文件夹（`meeting-media/`、`thumbnails/`）。worker 日志会写明每个文件及其大小和修改时间。
+日期文件夹在 `ATTACHMENT_SWEEP_TRASH_DAYS`（默认 14）天后被永久删除。
+
+要恢复文件，先确认数据库是正确的（或设置 `ATTACHMENT_FILE_SWEEP=off` 并重启 `celery-worker`），否则下一晚
+又会把它们移走。然后把日期文件夹复制回附件目录并删除它：
+
+```bash
+docker compose exec celery-worker sh -c \
+  'cd data/attachments && cp -a .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'
+```
+
+回收站和附件在同一块磁盘上，所以在清除之前会占用空间。附件目录只能属于一个 Specivo 实例：两个实例共用它时，
+每个实例都会把对方的文件当作遗留文件。
 
 ## PostgreSQL 版本 {#postgresql-version}
 
