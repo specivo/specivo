@@ -94,7 +94,7 @@ class FeedTokenFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             message = record.getMessage()
-        except Exception:  # noqa: BLE001  (a broken record is the formatter's problem, not ours)
+        except Exception:  # noqa: BLE001 - a broken record is the formatter's problem, not ours
             return True
         if _needs_redaction(message):
             record.msg = _redact(message)

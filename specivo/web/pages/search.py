@@ -16,6 +16,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.search_limits import enforce_search_rate_limit
 from specivo.core.security import ANONYMOUS_SEARCH_MAX_LIMIT, ANONYMOUS_SEARCH_MAX_OFFSET
 from specivo.schemas.search import SearchFilters, count_label
+from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.project_service import ProjectService
 from specivo.services.search_keyword import SearchTimeoutError
 from specivo.services.search_service import SearchService
@@ -347,7 +348,7 @@ async def _audit_search(
     type_counts: dict[str, int],
 ) -> None:
     """Record a signed-in user's search in the audit log; a failure never breaks the page."""
-    try:  # noqa: SIM105
+    async with best_effort_audit(db, "search_query"):
         await _audit_svc.log_search_query(
             session=db,
             user_id=user.id,
@@ -358,5 +359,3 @@ async def _audit_search(
             type_counts=type_counts or None,
             request=request,
         )
-    except Exception:  # noqa: BLE001, S110
-        pass

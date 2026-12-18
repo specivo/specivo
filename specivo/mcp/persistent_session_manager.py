@@ -424,10 +424,7 @@ class PersistentStreamableHTTPSessionManager(StreamableHTTPSessionManager):
         headers = dict(scope.get("headers") or [])
         ua = headers.get(b"user-agent")
         if ua:
-            try:  # noqa: SIM105
-                meta["user_agent"] = ua.decode("latin-1")
-            except Exception:  # pragma: no cover  # noqa: BLE001, S110
-                pass
+            meta["user_agent"] = ua.decode("latin-1")  # every byte decodes in latin-1
         return meta
 
     # ------------------------------------------------------------------

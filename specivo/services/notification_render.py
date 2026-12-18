@@ -44,7 +44,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import notification_templates as tpl
-from specivo.core.i18n import get_locale
+from specivo.core.i18n import LOCALE_ERRORS, get_locale
 from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
@@ -170,7 +170,7 @@ def join_names(names: Sequence[str], hidden: int = 0) -> str:
 def _format_list(names: Sequence[str]) -> str:
     try:
         return str(format_list(list(names), locale=get_locale()))
-    except Exception:  # an unknown locale must not break a page  # noqa: BLE001
+    except LOCALE_ERRORS:  # an unknown locale must not break a page
         return ", ".join(names)
 
 

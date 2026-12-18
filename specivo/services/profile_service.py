@@ -67,8 +67,8 @@ class ProfileService:
             Image.open(io.BytesIO(file_content)).verify()  # Verify it's a valid image
             # Re-open after verify (verify() leaves file in unusable state)
             img: Image.Image = Image.open(io.BytesIO(file_content))
-        except Exception:  # noqa: BLE001
-            raise ValidationError("Invalid image file.")  # noqa: B904
+        except Exception:  # noqa: BLE001 - Pillow raises many types on untrusted bytes; all mean "not an image"
+            raise ValidationError("Invalid image file.") from None
 
         # Strip EXIF metadata by re-encoding
         if img.mode in ("RGBA", "LA", "PA"):

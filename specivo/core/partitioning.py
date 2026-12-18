@@ -317,8 +317,8 @@ async def _ensure_levels(session: AsyncSession, group: SiblingGroup, created: li
                 )
                 # After the attach, so the default takes the identity and keys the attach gave the level.
                 await session.execute(text(f"CREATE TABLE {_checked(table.default)} PARTITION OF {parent} DEFAULT"))
-        except Exception as exc:  # the next run tries again  # noqa: BLE001
-            logger.warning("Could not create partition %s: %s", parent, exc)
+        except Exception as exc:  # noqa: BLE001 - the next run tries again
+            logger.warning("Could not create partition %s: %s", parent, _db_error(exc))
             return False
         logger.info("Created partition %s with its default partition", parent)
         created += [parent, table.default]
@@ -392,7 +392,7 @@ async def _ensure_month(session: AsyncSession, group: SiblingGroup, month: date,
         moved = await _attach(session, group, absent, month, plans, commit=commit)
     except PartitionBlockedError as blocked:
         logger.warning("Left %s in the default partition: %s", ", ".join(names), blocked)
-    except Exception as exc:  # one month must not stop the others  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - one month must not stop the others
         logger.warning("Could not create partition %s: %s", ", ".join(names), _db_error(exc))
     if moved is None:
         await _drop_exclusions(session, group, plans[0].exclusions() if plans else [])
@@ -694,7 +694,7 @@ async def _drop_exclusions(session: AsyncSession, group: SiblingGroup, exclusion
             async with _step(session, group):
                 await _drop_constraints(session, await _present_exclusions(session, exclusions))
             return True
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - retried; a constraint left behind is dropped by the next run
             logger.warning(
                 "Could not drop the partition constraints %s (attempt %d): %s", exclusions, attempt, _db_error(exc)
             )

@@ -392,7 +392,7 @@ def dispatch_deliveries(delivery_ids: Iterable[tuple[int, int]]) -> int:
     for delivery_id, attempts in delivery_ids:
         try:
             deliver_webhook.apply_async(args=[delivery_id, attempts], retry=False)
-        except Exception as exc:  # a dead broker must not fail the request  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - a dead broker must not fail the request
             logger.warning(
                 "Could not queue webhook delivery %d (%s); the sweeper will retry it", delivery_id, type(exc).__name__
             )

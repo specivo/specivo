@@ -1572,7 +1572,7 @@ async def _query_vector_literal(
         # run the model again (specivo.services.query_embedding_cache).
         release = connection_release(session) if session is not None else None
         query_vector = await embed_query(emb_service, query, model, before_wait=release)
-    except Exception as exc:  # a broken model turns semantic search off, never a 500  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - a broken model turns semantic search off, never a 500
         _warn_embedding_failure(model, exc)
         return None
     if query_vector is None:

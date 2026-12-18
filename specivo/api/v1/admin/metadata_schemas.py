@@ -23,6 +23,7 @@ from specivo.schemas.metadata_schema import (
     MetadataSchemaUsageOut,
 )
 from specivo.services import agent_read_guard, agent_write_guard
+from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.metadata_schema_service import MetadataSchemaService
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -66,7 +67,7 @@ async def create_metadata_schema(
     """Create a metadata schema for a project (manage_project permission)."""
     project = await _require_project_write(project_key, current_user, db)
     schema = await _schema_service.create(db, project.id, data)
-    try:  # noqa: SIM105
+    async with best_effort_audit(db, "metadata_schema_created", schema_id=schema.id):
         await _audit.log_event(
             session=db,
             event_type=AuditEvent.METADATA_SCHEMA_CREATED,
@@ -83,8 +84,6 @@ async def create_metadata_schema(
             },
             request=request,
         )
-    except Exception:  # noqa: BLE001, S110
-        pass
     return MetadataSchemaOut.model_validate(schema)
 
 
@@ -136,7 +135,7 @@ async def update_metadata_schema(
     schema = await _schema_service.get_by_id(db, schema_id, project.id)
     changed_fields = sorted(data.model_dump(exclude_unset=True).keys())
     updated = await _schema_service.update(db, schema, data)
-    try:  # noqa: SIM105
+    async with best_effort_audit(db, "metadata_schema_updated", schema_id=updated.id):
         await _audit.log_event(
             session=db,
             event_type=AuditEvent.METADATA_SCHEMA_UPDATED,
@@ -153,8 +152,6 @@ async def update_metadata_schema(
             },
             request=request,
         )
-    except Exception:  # noqa: BLE001, S110
-        pass
     return MetadataSchemaOut.model_validate(updated)
 
 
@@ -192,7 +189,7 @@ async def delete_metadata_schema(
     schema_name = schema.name
     schema_tracker_id = schema.tracker_id
     await _schema_service.delete_safe(db, schema)
-    try:  # noqa: SIM105
+    async with best_effort_audit(db, "metadata_schema_deleted", schema_id=schema_id):
         await _audit.log_event(
             session=db,
             event_type=AuditEvent.METADATA_SCHEMA_DELETED,
@@ -208,5 +205,3 @@ async def delete_metadata_schema(
             },
             request=request,
         )
-    except Exception:  # noqa: BLE001, S110
-        pass

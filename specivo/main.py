@@ -26,6 +26,7 @@ from specivo.core.audit_batch import drain as drain_audit_batches
 from specivo.core.config import get_settings
 from specivo.core.constants import MEETING_MEDIA_SUBDIR
 from specivo.core.database import DB_SESSION, get_engine
+from specivo.core.error_text import describe_error
 from specivo.core.exceptions import (
     AppError,
     app_error_handler,
@@ -472,15 +473,15 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
                 with suppress(Exception):  # a failed read leaves it unknown; the database itself answered
                     async with AsyncSession(bind=conn) as session:
                         partitions_status = await recent_partition_status(session)
-        except Exception as exc:  # noqa: BLE001
-            logging.getLogger(__name__).error("Health check DB error: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - the health check reports any failure as "error"
+            logging.getLogger(__name__).error("Health check DB error: %s", describe_error(exc))
             db_status = "error"
 
         try:
             r = await get_redis()
             await r.ping()
-        except Exception as exc:  # noqa: BLE001
-            logging.getLogger(__name__).error("Health check Redis error: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - the health check reports any failure as "error"
+            logging.getLogger(__name__).error("Health check Redis error: %s", describe_error(exc))
             redis_status = "error"
         else:
             with suppress(Exception):  # a server that refuses INFO is still up: memory unknown
@@ -522,7 +523,7 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
 
         try:
             user = await _get_user(request, db_dep)
-        except Exception:  # noqa: BLE001
+        except AppError:  # not signed in or refused: the docs answer 404; any other error fails the request
             return False
         from specivo.services.api_key_scope import is_global_admin
 

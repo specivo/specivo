@@ -5,10 +5,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import NotFoundError
+from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.user import User
@@ -134,9 +135,10 @@ class BulkService:
                     )
                 )
 
-            except Exception as exc:  # noqa: BLE001
-                # Catch any error (workflow denied, validation, etc.) — record and continue
-                code = getattr(exc, "code", "internal_error")
+            except (AppError, PydanticValidationError) as exc:
+                # A refusal (workflow, validation, conflict) is recorded and the next issue goes on.
+                # Anything else (the database, a bug) fails the whole request.
+                code = getattr(exc, "code", "validation_error")
                 message = str(exc)
                 failed.append(
                     BulkResultItem(
@@ -167,6 +169,7 @@ class BulkService:
         ordered = sorted(issue_ids, key=lambda i: lft_by_id.get(i) or 0, reverse=True)
 
         for issue_id in ordered:
+            display_key = f"#{issue_id}"
             try:
                 issue = await self._load_visible(session, issue_id, user)
                 if issue is None:
@@ -204,19 +207,14 @@ class BulkService:
                     )
                 )
 
-            except Exception as exc:  # noqa: BLE001
-                code = getattr(exc, "code", "internal_error")
+            except AppError as exc:
+                # A refusal is recorded and the next issue goes on; anything else fails the request.
+                code = exc.code
                 message = str(exc)
-                display_key_fallback = f"#{issue_id}"
-                try:  # noqa: SIM105
-                    display_key_fallback = issue.display_key  # type: ignore[union-attr]
-                except Exception:  # noqa: BLE001, S110
-                    pass
-
                 failed.append(
                     BulkResultItem(
                         id=issue_id,
-                        key=display_key_fallback,
+                        key=display_key,
                         success=False,
                         error={"code": code, "message": message},
                     )

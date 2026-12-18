@@ -16,6 +16,8 @@ from specivo.core.exceptions import AppError
 #: ``RedisError``), a socket error and a timeout. A handler that degrades
 #: without Redis catches these and lets anything else (a bug) propagate.
 REDIS_ERRORS: tuple[type[Exception], ...] = (RedisError, OSError, TimeoutError)
+#: A cached value that cannot be read: Redis unreachable, or JSON in a shape the reader does not expect.
+CACHE_READ_ERRORS: tuple[type[Exception], ...] = (*REDIS_ERRORS, ValueError, TypeError, KeyError)
 
 #: The shared pool: at most this many connections per process, and a caller
 #: waits this many seconds for a free one before :class:`MaxConnectionsError`.

@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 
 from specivo.core.constants import CELERY_MAX_RETRIES, CELERY_RETRY_DELAY_LINK_GRAPH
+from specivo.core.error_text import describe_error
 from specivo.core.locks import beat_lock
 from specivo.tasks import celery_app
 from specivo.tasks._async import raise_named, run_async
@@ -71,9 +72,9 @@ async def _match_glossary(session, sources: list[tuple[str, int]]) -> list[tuple
     try:
         await match_items(session, items)
         await session.commit()
-    except Exception as exc:  # the links are rebuilt; the task retries the matching  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - the links are rebuilt; the task retries the matching
         await session.rollback()
-        logger.warning("Could not match the glossary terms of %d source(s): %s", len(items), exc)
+        logger.warning("Could not match the glossary terms of %d source(s): %s", len(items), describe_error(exc))
         return items
     return []
 

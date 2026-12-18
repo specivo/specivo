@@ -25,7 +25,8 @@ import re
 
 from specivo.core.config import get_settings
 from specivo.core.constants import MAX_QUERY_CHARS
-from specivo.core.redis import get_redis
+from specivo.core.error_text import describe_error
+from specivo.core.redis import REDIS_ERRORS, get_redis
 from specivo.models.search import EmbeddingModel
 from specivo.services import query_embedding_relay
 from specivo.services.embedding_service import EmbeddingService
@@ -86,8 +87,8 @@ async def embed_query(
     try:
         redis = await get_redis()
         cached = await redis.get(key)
-    except Exception as exc:  # the cache is optional  # noqa: BLE001
-        logger.debug("Query embedding cache unavailable (%s)", exc)
+    except REDIS_ERRORS as exc:  # the cache is optional
+        logger.debug("Query embedding cache unavailable (%s)", describe_error(exc))
         cached = None
     if cached:
         vector = unpack_vector(cached, model.dimensions)
@@ -98,6 +99,6 @@ async def embed_query(
     if vector is not None and redis is not None:
         try:
             await redis.set(key, pack_vector(vector), ex=ttl)
-        except Exception as exc:  # the cache is optional  # noqa: BLE001
-            logger.debug("Could not store a query embedding (%s)", exc)
+        except REDIS_ERRORS as exc:  # the cache is optional
+            logger.debug("Could not store a query embedding (%s)", describe_error(exc))
     return vector

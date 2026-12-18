@@ -12,9 +12,10 @@ from sqlalchemy import delete, exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.error_text import describe_error
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
-from specivo.core.redis import get_redis
+from specivo.core.redis import CACHE_READ_ERRORS, REDIS_ERRORS, get_redis
 from specivo.models.issue import Issue
 from specivo.models.user import User
 from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
@@ -169,8 +170,8 @@ class WorkflowService:
             cached = await redis.get(cache_key)
             if cached is not None:
                 return list(json.loads(cached))
-        except Exception:  # noqa: BLE001, S110
-            pass  # Redis unavailable — fall through to DB
+        except CACHE_READ_ERRORS as exc:  # no or unreadable cache: read the database
+            logger.debug("Workflow cache unavailable: %s", describe_error(exc))
 
         stmt = select(WorkflowTransition.new_status_id).where(
             WorkflowTransition.tracker_id == tracker_id,
@@ -184,8 +185,8 @@ class WorkflowService:
         try:
             redis = await get_redis()
             await redis.set(cache_key, json.dumps(allowed), ex=self.cache_ttl)
-        except Exception:  # noqa: BLE001, S110
-            pass
+        except REDIS_ERRORS as exc:  # not cached: the next check reads the database again
+            logger.debug("Workflow cache not written: %s", describe_error(exc))
 
         return allowed
 
@@ -589,8 +590,10 @@ class WorkflowService:
                 keys.append(key)  # noqa: PERF401
             if keys:
                 await redis.delete(*keys)
-        except Exception:  # noqa: BLE001, S110
-            pass  # Redis unavailable — cache will expire naturally
+        except REDIS_ERRORS as exc:
+            # The cached transitions stay until their TTL: a removed transition may be
+            # allowed that long. Logged, so an operator sees why.
+            logger.warning("Workflow cache not invalidated (entries expire on their own): %s", describe_error(exc))
 
     # ------------------------------------------------------------------
     # Admin CRUD — Transitions

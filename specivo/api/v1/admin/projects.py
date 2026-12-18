@@ -19,6 +19,7 @@ from specivo.schemas.project import (
     ProjectRenameRequest,
 )
 from specivo.services.anonymous_access_service import set_anonymous_permissions
+from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.project_service import ProjectService
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
@@ -53,7 +54,7 @@ async def rename_project(
     )
 
     # Audit log
-    try:
+    async with best_effort_audit(db, "project_key_renamed", project_id=project.id):
         details: dict = {"issues_rekeyed": issues_rekeyed}
         if data.new_key and data.new_key != old_key:
             details["old_key"] = old_key
@@ -71,8 +72,6 @@ async def rename_project(
             details=details,
             request=request,
         )
-    except Exception:  # noqa: BLE001, S110
-        pass
 
     parent_key = await _service.get_parent_key(db, project)
     out = ProjectRenameOut.model_validate(project)

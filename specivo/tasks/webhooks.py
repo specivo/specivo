@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 
+from specivo.core.error_text import describe_error
 from specivo.tasks import celery_app
 from specivo.tasks._async import run_async, task_session
 
@@ -32,8 +33,8 @@ def deliver_webhook(delivery_id: int, attempts: int = 0) -> None:
         return
     try:
         deliver_webhook.apply_async(args=[delivery_id, outcome.attempts], countdown=outcome.retry_in, retry=False)
-    except Exception as exc:  # the sweeper re-queues the row when it is due  # noqa: BLE001
-        logger.warning("Could not queue retry of webhook delivery %d: %s", delivery_id, type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - the sweeper re-queues the row when it is due
+        logger.warning("Could not queue retry of webhook delivery %d: %s", delivery_id, describe_error(exc))
 
 
 @celery_app.task(ignore_result=True)

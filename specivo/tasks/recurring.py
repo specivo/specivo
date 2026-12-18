@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 
 from specivo.core.constants import CELERY_MAX_RETRIES, CELERY_RETRY_DELAY_RECURRING
+from specivo.core.error_text import describe_error
 from specivo.core.locks import beat_lock
 from specivo.tasks import celery_app
 from specivo.tasks._async import run_async
@@ -41,9 +42,9 @@ def generate_recurring_tasks(self) -> None:
     """
     try:
         run_async(_generate_recurring_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Recurring task generation failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Recurring task generation failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _generate_recurring_async() -> None:

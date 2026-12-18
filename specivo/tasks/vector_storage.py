@@ -52,7 +52,7 @@ def retire_embedding_model(self, model_id: int) -> None:
         run_async(_retire_async(model_id, self.request.id))
     except JobTakenOverError:
         logger.info("Retire of embedding model %d was taken over by a newer request", model_id)
-    except Exception as exc:  # every failure is retried, then recorded on the job  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - every failure is retried, then recorded on the job
         # Our own messages name tables only; a database error's message may quote row content.
         reason = str(exc) if isinstance(exc, VectorStorageError) else describe_error(exc)
         if retries >= embedding_model_retire.MAX_RETRIES:

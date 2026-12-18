@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 
+from specivo.core.error_text import describe_error
 from specivo.core.locks import beat_lock
 from specivo.tasks import celery_app
 from specivo.tasks._async import run_async
@@ -40,9 +41,9 @@ def expire_meeting_media(self) -> None:
     """Delete meeting recordings past their project's retention; the transcripts stay."""
     try:
         run_async(_expire_meeting_media_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Meeting media retention failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Meeting media retention failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _expire_meeting_media_async() -> int:

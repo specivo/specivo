@@ -31,6 +31,7 @@ from datetime import timedelta
 
 from celery.signals import worker_ready
 
+from specivo.core.error_text import describe_error
 from specivo.core.locks import beat_lock
 from specivo.tasks import MEDIA_WORKER, celery_app
 from specivo.tasks._async import run_async
@@ -64,9 +65,9 @@ def sweep_orphan_attachments(self) -> None:
     """Clean up attachment rows and files left behind by deletes or failed uploads."""
     try:
         run_async(_sweep_orphan_attachments_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Attachment orphan sweep failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Attachment orphan sweep failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _sweep_orphan_attachments_async() -> None:
@@ -94,9 +95,9 @@ def cleanup_expired_tokens(self) -> None:
     """
     try:
         run_async(_cleanup_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Token cleanup failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Token cleanup failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _cleanup_async() -> None:
@@ -186,9 +187,9 @@ def ensure_audit_partitions(self) -> None:
     """
     try:
         run_async(_ensure_audit_partitions_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Audit partition maintenance failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Audit partition maintenance failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _ensure_audit_partitions_async() -> None:
@@ -217,8 +218,8 @@ def drop_partition_exclusions(self) -> None:  # noqa: ARG001
     """Drop the attach constraints a failed partition run left; see the module docstring."""
     try:
         dropped = run_async(_drop_partition_exclusions_async())
-    except Exception as exc:  # the next run tries again  # noqa: BLE001
-        logger.warning("Partition constraint clean-up failed: %s", type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - the next run tries again
+        logger.warning("Partition constraint clean-up failed: %s", describe_error(exc))
         return
     if dropped:
         logger.warning("Dropped partition attach constraints left by a failed run: %s", dropped)
@@ -254,8 +255,8 @@ def _ensure_audit_partitions_at_start(**_kwargs) -> None:
     try:
         run_async(_ensure_audit_partitions_async())
         logger.info("Audit log partitions checked at worker start")
-    except Exception as exc:  # a start-up check must not stop the worker  # noqa: BLE001
-        logger.warning("Audit partition check at worker start failed: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - a start-up check must not stop the worker
+        logger.warning("Audit partition check at worker start failed: %s", describe_error(exc))
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
@@ -263,9 +264,9 @@ def purge_wiki_trash(self) -> None:
     """Delete wiki pages in the trash longer than ``WIKI_TRASH_RETENTION_DAYS`` (default 90, ``0`` keeps them)."""
     try:
         run_async(_purge_wiki_trash_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Wiki trash purge failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Wiki trash purge failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _purge_wiki_trash_async() -> None:
@@ -306,9 +307,9 @@ def purge_old_notifications(self) -> None:
     """Delete notifications past ``NOTIFICATION_RETENTION_DAYS`` (default 90; unread: twice that; ``0`` keeps them)."""
     try:
         run_async(_purge_old_notifications_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Notification purge failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Notification purge failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _purge_old_notifications_async() -> int:
@@ -336,9 +337,9 @@ def purge_agent_work_activities(self) -> None:
     """Delete agent work activity past ``AGENT_ACTIVITY_RETENTION_DAYS`` (default 400, ``0`` keeps it)."""
     try:
         run_async(_purge_agent_work_activities_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Agent activity purge failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Agent activity purge failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _purge_agent_work_activities_async() -> int:
@@ -366,9 +367,9 @@ def purge_credential_audit_logs(self) -> None:
     """Delete credential audit rows past ``CREDENTIAL_AUDIT_RETENTION_MONTHS`` (default 24, ``0`` keeps them)."""
     try:
         run_async(_purge_credential_audit_logs_async())
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Credential audit purge failed: %s", exc)
-        raise self.retry(exc=exc)  # noqa: B904
+    except Exception as exc:
+        logger.warning("Credential audit purge failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
 
 
 async def _purge_credential_audit_logs_async() -> int:

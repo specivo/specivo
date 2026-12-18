@@ -279,7 +279,10 @@ async def test_aof_check_tolerates_redis_errors(
 ) -> None:
     class _Broken:
         async def config_get(self, _param: str) -> dict[str, str]:
-            raise RuntimeError("boom")
+            # A managed Redis that refuses CONFIG answers with a ResponseError.
+            from redis.exceptions import ResponseError
+
+            raise ResponseError("unknown command 'CONFIG'")
 
     # Silently returns True — we do not want to cry wolf about
     # persistence when the underlying call itself failed.

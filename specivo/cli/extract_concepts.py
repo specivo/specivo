@@ -21,6 +21,8 @@ import json
 import logging
 import sys
 
+from specivo.core.error_text import describe_error
+
 logger = logging.getLogger("specivo.cli.extract_concepts")
 
 
@@ -57,8 +59,8 @@ def main() -> None:
         parser.error("--limit must be at least 1")
     try:
         sys.exit(asyncio.run(_main(args.project, args.limit)))
-    except Exception as exc:  # pragma: no cover - CLI surface  # noqa: BLE001
-        logger.error("Concept extraction failed: %s", exc)
+    except Exception as exc:  # pragma: no cover  # noqa: BLE001 - CLI boundary: report and exit non-zero
+        logger.error("Concept extraction failed: %s", describe_error(exc))
         sys.exit(1)
 
 
