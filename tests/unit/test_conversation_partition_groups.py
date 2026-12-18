@@ -239,3 +239,21 @@ async def test_concurrent_health_requests_share_one_reading(monkeypatch: pytest.
         assert (results, calls) == (["ok"] * 5, 1)
     finally:
         conversation_partitions.forget_status()
+
+
+async def test_the_clean_up_reports_no_constraint_whose_drop_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    leftover = [("conv.passages_chat_default", "ck_attach_2031_09")]
+
+    async def locked(*_: Any) -> bool:
+        return True
+
+    async def found(*_: Any) -> list[tuple[str, str]]:
+        return leftover
+
+    async def failed(*_: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(partitioning, "_locked", locked)
+    monkeypatch.setattr(partitioning, "_leftover_exclusions", found)
+    monkeypatch.setattr(partitioning, "_drop_exclusions", failed)
+    assert await partitioning.drop_leftover_exclusions(None, _chat()) == []  # type: ignore[arg-type]

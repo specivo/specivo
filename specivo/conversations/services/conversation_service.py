@@ -23,7 +23,7 @@ from collections.abc import Mapping
 from datetime import timedelta
 from typing import cast
 
-from sqlalchemy import CursorResult, delete, func, select, update
+from sqlalchemy import CursorResult, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
@@ -31,6 +31,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from specivo.conversations import ports
 from specivo.conversations.models.conversation import (
     ACCESS_PROJECT,
+    SCHEMA,
     Conversation,
     ConversationMember,
     ProjectCounter,
@@ -82,7 +83,15 @@ async def get(session: AsyncSession, conversation_id: int) -> Conversation:
 
 
 async def lock(session: AsyncSession, conversation: Conversation) -> Conversation:
-    """Take the conversation's row lock and reload it (its passage sequence is then current); 404 when gone."""
+    """Take the conversation's row lock and reload it (its passage sequence is then current); 404 when gone.
+
+    First ``ROW EXCLUSIVE`` on ``conv.conversations`` (a table lock no other
+    writer waits for): it conflicts with the ``SHARE ROW EXCLUSIVE`` a
+    partition step takes before the passage tables, so a writer and a step
+    always meet on this table first and never deadlock on the passages
+    (``specivo.core.partitioning``, "Locks first").
+    """
+    await announce_write(session)
     locked = await session.scalar(
         select(Conversation)
         .where(Conversation.id == conversation.id)
@@ -92,6 +101,11 @@ async def lock(session: AsyncSession, conversation: Conversation) -> Conversatio
     if locked is None:
         raise NotFoundError("Conversation not found")
     return locked
+
+
+async def announce_write(session: AsyncSession) -> None:
+    """``ROW EXCLUSIVE`` on ``conv.conversations``: what a writer of passages takes before anything else."""
+    await session.execute(text(f"LOCK TABLE {SCHEMA}.conversations IN ROW EXCLUSIVE MODE"))
 
 
 async def take_numbers(session: AsyncSession, conversation: Conversation, count: int) -> int:
@@ -156,6 +170,10 @@ async def replace_members(
     locked first (``People.lock_users``): one deleted meanwhile gets no row, and a delete that comes
     after waits and then removes it.
     """
+    # Users first, then conv rows: the order a user's delete takes too (its row, then its after_delete in conv).
+    if roles:
+        alive = await ports.people().lock_users(session, roles)
+        roles = {uid: role for uid, role in roles.items() if uid in alive}
     await session.execute(
         update(Conversation)
         .where(Conversation.id == conversation_id, Conversation.access != access)
@@ -168,9 +186,6 @@ async def replace_members(
     if roles:
         stale = stale.where(ConversationMember.user_id.not_in(list(roles)))
     await session.execute(stale)
-    if roles:
-        alive = await ports.people().lock_users(session, roles)
-        roles = {uid: role for uid, role in roles.items() if uid in alive}
     if not roles:
         return
     rows = [
@@ -198,12 +213,15 @@ async def shift_passage_times(session: AsyncSession, conversation_id: int, delta
     decides per partition by that stored month. History rows carry no time
     of their own (only offsets in ms), so nothing else changes. The caller
     holds the owner's row lock, which every writer of the passages takes
-    first; the conversation's row lock comes next, as for every other
-    writer (owner, conversation, passages), so the order never inverts.
-    Passages loaded in the session get their new time (``fetch``).
+    first; then ``ROW EXCLUSIVE`` on ``conv.conversations`` and the
+    conversation's row lock, as for every other writer (owner, conversation,
+    passages; see :func:`lock`), so the order never inverts, also against a
+    partition step. Passages loaded in the session get their new time
+    (``fetch``).
     """
     if not delta:
         return 0
+    await announce_write(session)
     kind = await session.scalar(select(Conversation.kind).where(Conversation.id == conversation_id).with_for_update())
     if kind is None:
         return 0

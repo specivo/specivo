@@ -100,3 +100,28 @@ async def test_a_member_of_a_user_deleted_first_is_not_stored(db_engine: AsyncEn
     finally:
         async with db_engine.begin() as conn:
             await conn.execute(text("DELETE FROM conv.conversations WHERE project_id = :p"), {"p": _PROJECT})
+
+
+async def test_a_writer_takes_row_exclusive_on_conversations_before_any_passage(db_engine: AsyncEngine) -> None:
+    """The table lock a partition step's SHARE ROW EXCLUSIVE conflicts with: writer and step meet there first."""
+    async with AsyncSession(db_engine, expire_on_commit=False) as setup:
+        conversation = await conversations.create(
+            setup, project_id=_PROJECT, kind=conversations.KIND_MEETING, number=3, title="Lock order"
+        )
+        await setup.commit()
+    try:
+        async with AsyncSession(db_engine) as writer:
+            await conversations.lock(writer, conversation)
+            modes = set(
+                await writer.scalars(
+                    text(
+                        "SELECT mode FROM pg_locks WHERE pid = pg_backend_pid()"
+                        " AND relation = 'conv.conversations'::regclass AND granted"
+                    )
+                )
+            )
+            await writer.rollback()
+        assert "RowExclusiveLock" in modes
+    finally:
+        async with db_engine.begin() as conn:
+            await conn.execute(text("DELETE FROM conv.conversations WHERE project_id = :p"), {"p": _PROJECT})

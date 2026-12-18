@@ -183,6 +183,13 @@ def _reference_findings(conversation: Conversation, gone: dict[str, set[int]]) -
     return findings
 
 
+async def _lock_expected_users(session: AsyncSession, policy: Any, conversation: Conversation) -> None:
+    """Owner, then users, then the conversation: the order of the owner's own writers and of a user's delete."""
+    early = await policy.expected_access(session, conversation)
+    if early is not None and early.roles:
+        await ports.people().lock_users(session, early.roles)
+
+
 async def _check_access(session: AsyncSession, conversation: Conversation) -> Finding | None:
     try:
         policy = policy_for(conversation.kind)
@@ -196,6 +203,7 @@ async def _check_access(session: AsyncSession, conversation: Conversation) -> Fi
     # Drift, or a change under way: decide again under the owner's and the conversation's locks.
     try:
         await policy.lock_owner(session, conversation)
+        await _lock_expected_users(session, policy, conversation)
         conversation = await lock(session, conversation)
     except NotFoundError:
         return _finding(OWNER_GONE, conversation)

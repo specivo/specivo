@@ -9,7 +9,10 @@ Tasks:
 - drop_partition_exclusions: every 15 minutes, drop the ``ck_attach_*``
   constraints a failed or stopped partition run left on a default partition
   (they refuse writes of their month until they go;
-  ``specivo.core.partitioning.drop_leftover_exclusions``).
+  ``specivo.core.partitioning.drop_leftover_exclusions``), then attach the
+  current month or months waiting in a default when any is missing
+  (``partitioning.catch_up``: a step that timed out at the daily run is
+  tried again within minutes).
 - purge_wiki_trash: Delete wiki pages that have been in the trash longer than
   ``WIKI_TRASH_RETENTION_DAYS``, with their attachments and files.
 - purge_old_notifications: Delete read or done notifications older than
@@ -222,7 +225,7 @@ def drop_partition_exclusions(self) -> None:  # noqa: ARG001
 
 
 async def _drop_partition_exclusions_async() -> list[tuple[str, str]]:
-    from specivo.core.partitioning import drop_leftover_exclusions
+    from specivo.core.partitioning import catch_up, drop_leftover_exclusions
     from specivo.tasks._async import task_session
     from specivo.tasks.partition_management import registry
 
@@ -231,6 +234,10 @@ async def _drop_partition_exclusions_async() -> list[tuple[str, str]]:
         for group in registry():
             dropped += await drop_leftover_exclusions(session, group)
             await session.commit()  # each group's lock and drops end here
+            created = await catch_up(session, group, commit=True)
+            await session.commit()
+            if created:
+                logger.info("Partitions created by the periodic catch-up: %s", created)
     return dropped
 
 

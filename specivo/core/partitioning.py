@@ -27,8 +27,16 @@ Safe on a live database:
   point at and the tables that point at it (``SHARE ROW EXCLUSIVE``). A
   step takes the group's ``locks_first`` tables (the containers the
   application writes before the partitioned tables) and then the
-  partitioned tables in a fixed order up front, so it waits once, and never
-  holds a lock a writer needs while waiting for one that writer holds.
+  partitioned tables in a fixed order up front, so it waits once. That
+  only orders writers too if they take a *table* lock that conflicts with
+  ``SHARE ROW EXCLUSIVE`` on the ``locks_first`` table before they touch a
+  partitioned one: a ``SELECT ... FOR UPDATE`` alone is ``ROW SHARE``,
+  which does not. So the conversation writers' lock
+  (``conversation_service.lock``) runs ``LOCK TABLE conv.conversations IN
+  ROW EXCLUSIVE MODE`` before its row lock: a writer either holds it (the
+  step waits for the writer, at most its ``lock_timeout``) or waits for the
+  step before it takes any passage lock. Neither holds a lock the other
+  needs while waiting.
 - **Create, then attach, without scanning the default under its exclusive
   lock.** A month is created standalone (``CREATE TABLE ... (LIKE parent
   INCLUDING DEFAULTS INCLUDING CONSTRAINTS)``) and attached with ``ATTACH
@@ -642,28 +650,55 @@ async def drop_leftover_exclusions(session: AsyncSession, group: SiblingGroup) -
 
     For the periodic clean-up: such a constraint refuses writes of its month
     into the default until it goes. Nothing is done while a run holds the
-    group's lock (it drops its own). The caller commits.
+    group's lock (it drops its own). Nothing is reported when the drop failed.
+    The caller commits.
+
+    A benign race: a run commits step 1 and gives up the group's lock until
+    it takes it again for step 2; if this clean-up takes the lock in between
+    it drops that fresh constraint, and step 2 then attaches with a scan of
+    the default (or the run stops and the next one tries again).
     """
     if not await _locked(session, group):
         return []
     leftover = await _leftover_exclusions(session, group)
-    await _drop_exclusions(session, group, leftover)
-    return leftover
+    return leftover if await _drop_exclusions(session, group, leftover) else []
 
 
-async def _drop_exclusions(session: AsyncSession, group: SiblingGroup, exclusions: list[tuple[str, str]]) -> None:
-    """Drop *exclusions* that still exist, in a step of their own; a failure is logged (the next run drops them)."""
+async def catch_up(session: AsyncSession, group: SiblingGroup, *, commit: bool = False) -> list[str]:
+    """The current month and the months waiting in a default, when any is missing; the partitions created.
+
+    For the periodic clean-up, so a month that has begun, or rows that wait
+    (a step that timed out at the daily run), are attached within minutes,
+    not a day later. Bounded: only when the current month lacks a partition
+    or a default holds rows of a month, each step with the group's short
+    ``lock_timeout``, nothing while another run holds the group's lock, and
+    nothing for a group whose list level does not exist yet (a kind not in
+    use). A blocked month stays in the default and is tried again each run.
+    """
+    for table in group.tables:
+        if table.level is not None and not await exists(session, table.parent):
+            return []
+    month = _current_month()
+    begun = [month] if await missing(session, [t.name(month) for t in group.tables]) else []
+    if not begun and not await _waiting_months(session, group):
+        return []
+    return await ensure(session, group, begun, commit=commit)
+
+
+async def _drop_exclusions(session: AsyncSession, group: SiblingGroup, exclusions: list[tuple[str, str]]) -> bool:
+    """Drop *exclusions* that still exist, in a step of their own; False when every try failed (logged)."""
     if not exclusions:
-        return
+        return True
     for attempt in range(1, _DROP_ATTEMPTS + 1):
         try:
             async with _step(session, group):
                 await _drop_constraints(session, await _present_exclusions(session, exclusions))
-            return
+            return True
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "Could not drop the partition constraints %s (attempt %d): %s", exclusions, attempt, _db_error(exc)
             )
+    return False
 
 
 async def _drop_constraints(session: AsyncSession, constraints: list[tuple[str, str]]) -> None:
