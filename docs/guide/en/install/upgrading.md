@@ -662,6 +662,34 @@ external participants in transcripts, so deleting one of them no longer scans th
 history. It builds them while Specivo keeps writing (`CREATE INDEX CONCURRENTLY`, one partition at a
 time); on a large instance it takes a few minutes. The upgrade needs nothing from you.
 
+### Search queries are embedded by `celery-embeddings`; the `api` stays small
+
+The `api` no longer loads the embedding model. Until now each `api` process loaded it on its first
+hybrid or semantic search after a start, which took the container from about 300 MB to about
+1 GB, and a container with a 1 GB memory limit was stopped by the kernel on that search. Now the
+`celery-embeddings` worker, which holds the model for indexing anyway, also embeds search queries
+and sends the vectors back through Valkey. Results are the same: the same model and the same
+`query: ` prefix as before, and the query cache still answers repeated queries.
+
+**The bundled compose file needs no change**, and no `.env` change: `celery-embeddings` already
+runs, and `SEARCH_QUERY_EMBEDDER=worker` is the default. After the upgrade:
+
+- The `api` container needs about 300 MB. If you raised its memory limit for the model, you can
+  lower it again (1 GB leaves plenty of room). `celery-embeddings` keeps needing about 1 GB.
+- While `celery-embeddings` is stopped, or for the few seconds it loads the model after a start,
+  hybrid search returns keyword matches, and the `api` log says that the embeddings worker did not
+  answer. Searches wait at most `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` (default 3) for it.
+- **A compose file of your own without `celery-embeddings`:** with `EMBEDDING_QUEUE=celery`, the
+  general worker answers the queries and nothing changes. With no Celery worker at all, set
+  `SEARCH_QUERY_EMBEDDER=local` in `.env` to embed in the `api` as before.
+- The backfill command (`specivo.cli.backfill_embeddings`, `make backfill-embeddings`) still loads
+  the model in the container it runs in. If you lower the `api` limit, run it in
+  `celery-embeddings` instead:
+  `docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings`. A backfill
+  started from the admin API runs there already.
+
+See [Where search queries are embedded](configuration.md#query-embedding).
+
 ## Upgrading to 0.18.0
 
 ### Relation history shows each side again

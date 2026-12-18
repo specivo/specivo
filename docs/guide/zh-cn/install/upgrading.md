@@ -170,6 +170,19 @@ PostgreSQL 18 新增的 B-tree 索引跳跃扫描，因此迁移 `0156` 删除�
 历史。索引在 Specivo 继续写入时创建（`CREATE INDEX CONCURRENTLY`，逐个分区）；在大型实例上需要几分钟。
 升级无需您做任何操作。
 
+### 搜索查询由 `celery-embeddings` 嵌入，`api` 保持精简 {#search-queries-are-embedded-by-celery-embeddings-the-api-stays-small}
+
+`api` 不再加载嵌入模型。此前，每个 `api` 进程在启动后的第一次混合搜索或语义搜索时加载模型，容器内存从约 300 MB 涨到约 1 GB；内存上限为 1 GB 的容器会在这次搜索时被内核终止。现在，本来就为建立索引持有模型的 `celery-embeddings` worker 同时嵌入搜索查询，并通过 Valkey 返回向量。结果不变：模型和 `query: ` 前缀与之前相同，查询缓存仍然回答重复的查询。
+
+**内置的 Compose 文件无需修改**，`.env` 也无需修改：`celery-embeddings` 本来就在运行，`SEARCH_QUERY_EMBEDDER=worker` 是默认值。升级之后：
+
+- `api` 容器约需 300 MB。如果你曾为模型调高它的内存上限，可以调回去（1 GB 绰绰有余）。`celery-embeddings` 仍需约 1 GB。
+- `celery-embeddings` 停止期间，或启动后加载模型的几秒内，混合搜索返回关键词匹配，`api` 日志会说明嵌入 worker 没有回答。搜索最多等待 `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` 秒（默认 3）。
+- **自己的 Compose 文件中没有 `celery-embeddings`：** 设置了 `EMBEDDING_QUEUE=celery` 时，由通用 worker 回答查询，无需改动。完全没有 Celery worker 时，在 `.env` 中设置 `SEARCH_QUERY_EMBEDDER=local`，像以前一样在 `api` 中嵌入。
+- 回填命令（`specivo.cli.backfill_embeddings`、`make backfill-embeddings`）仍会在其运行的容器中加载模型。如果你调低了 `api` 的上限，请改在 `celery-embeddings` 中运行：`docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings`。通过管理 API 启动的回填本来就在那里运行。
+
+见[搜索查询在哪里嵌入](configuration.md#query-embedding)。
+
 ## 升级到 0.18.0 {#upgrading-to-0180}
 
 ### 关联历史重新按各自一侧显示 {#relation-history-shows-each-side-again}

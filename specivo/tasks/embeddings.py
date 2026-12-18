@@ -6,7 +6,9 @@ Tasks:
 - backfill_model_embeddings: Embed every chunk that has no embedding for a model, or re-embed them all.
 
 Both run on the ``EMBEDDING_QUEUE`` queue (see ``specivo.tasks``), so only the
-worker that consumes it loads the model.
+worker that consumes it loads the model. Each process of that worker also
+answers search query embeddings for the API, from threads of its own
+(:mod:`specivo.services.query_embedding_server`), with the same model copy.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from celery.signals import worker_ready
+from celery.signals import worker_init, worker_process_init, worker_process_shutdown, worker_ready
 
 from specivo.core.constants import CELERY_MAX_RETRIES, CELERY_RETRY_DELAY_EMBEDDING
 from specivo.tasks import EMBEDDING_QUEUE, celery_app
@@ -328,3 +330,70 @@ async def _backfill_locked(model_id: int, reembed: bool, restart: bool, task_id:
 
         for project_id in await projects_with_vectors_or_embeddings(session, model_id):
             dispatch_compute(project_id=project_id)
+
+
+# ---------------------------------------------------------------------------
+# Query embedding server (specivo.services.query_embedding_relay)
+# ---------------------------------------------------------------------------
+
+#: Set in the worker's main process when it consumes the embedding queue; the
+#: pool's processes inherit it (prefork) or are that process (solo).
+_serves_query_embeddings = False
+_query_server = None
+
+
+def _worker_queue_names(worker: object) -> set[str] | None:
+    """Names of the queues a starting worker consumes, or None when unknown."""
+    try:
+        return set(worker.app.amqp.queues.consume_from)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - only decides whether to serve queries
+        return None
+
+
+@worker_init.connect
+def _note_query_embedding_role(sender: object = None, **_kwargs) -> None:
+    """Whether this worker answers query embeddings: the one that consumes the embedding queue does."""
+    global _serves_query_embeddings
+    names = _worker_queue_names(sender)
+    _serves_query_embeddings = names is not None and EMBEDDING_QUEUE in names
+
+
+@worker_process_init.connect
+def _start_query_embedding_server(**_kwargs) -> None:
+    """In each process of the embedding worker, start the threads that answer query embeddings."""
+    global _query_server
+    if not _serves_query_embeddings or _query_server is not None:
+        return
+    from specivo.core.config import get_settings
+    from specivo.services.embedding_service import EmbeddingService
+    from specivo.services.query_embedding_server import QueryEmbeddingServer
+
+    _query_server = QueryEmbeddingServer(
+        get_settings().redis_url, EmbeddingService().embed_sync, warm_up=_warm_up_default_model
+    )
+    _query_server.start()
+
+
+@worker_process_shutdown.connect
+def _stop_query_embedding_server(**_kwargs) -> None:
+    global _query_server
+    if _query_server is not None:
+        _query_server.stop(timeout=1.0)
+        _query_server = None
+
+
+def _warm_up_default_model() -> None:
+    """Load the default local model, so the first query does not wait for it (runs in a server thread)."""
+    from specivo.services.embedding_service import EmbeddingService
+
+    service = EmbeddingService()
+    model = asyncio.run(_default_model())
+    if model is not None and model.provider == "local" and service.is_model_usable(model):
+        service.embed_sync("warm-up", model, intent="query")
+
+
+async def _default_model():
+    from specivo.services.embedding_service import EmbeddingService
+
+    async with task_session() as session:
+        return await EmbeddingService().get_default_model(session)

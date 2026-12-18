@@ -5,6 +5,7 @@ import re
 from datetime import UTC, datetime
 from functools import lru_cache
 from importlib.metadata import version as _pkg_version
+from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -537,6 +538,16 @@ class Settings(BaseSettings):
     # Seconds a query's embedding is kept in Redis, so a repeated or paged
     # query does not run the model again. 0 turns the cache off.
     search_query_embedding_cache_seconds: int = Field(default=300, ge=0)
+    # Where a search query is embedded when the cache has no vector for it.
+    # "worker": by the process that already holds the model for indexing (the
+    # celery-embeddings service, or whichever worker consumes EMBEDDING_QUEUE),
+    # asked through Valkey, so the API never loads a model. "local": in the API
+    # process itself, for a setup with no Celery worker; each API process then
+    # loads its own copy of the model. When the worker does not answer within
+    # the timeout (down, busy or still loading), search falls back to keyword
+    # matching (specivo.services.query_embedding_relay).
+    search_query_embedder: Literal["worker", "local"] = "worker"
+    search_query_embedding_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
     # AI usage charts and spend reports per minute one user may load (the My
     # AI usage page, the report pages, the report API and CSV, the MCP report
     # tool; specivo.core.ai_report_limits). Each one groups and converts a

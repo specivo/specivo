@@ -980,7 +980,8 @@ pick that text up too. Decide before making a project public and turning indexin
 ## Search rate limits
 
 Every search runs the query through the database, and a hybrid or semantic search also runs the
-[embedding model](#semantic-search-model) on the server's CPU. So searches are limited per client
+[embedding model](#semantic-search-model) on the server's CPU (in the `celery-embeddings` worker,
+see [Where search queries are embedded](#query-embedding)). So searches are limited per client
 address, on the search page and on the REST search endpoint (`GET /api/v1/search/`), in every mode,
 for people with and without an account. People without an account get the same search as everyone
 else, hybrid by default, but only over what they may read without signing in.
@@ -1599,6 +1600,8 @@ the background without locking search. See
 | `EMBEDDING_ONNX_THREADS` | CPU threads the model may use. Default `2`; `0` uses every core. |
 | `EMBEDDING_WORKER_CONCURRENCY` | Processes in the `celery-embeddings` container. Default `1`; each one loads its own copy of the model. |
 | `EMBEDDING_QUEUE` | Celery queue for embedding jobs. Default `embeddings`, read by `celery-embeddings`; `celery` runs them in `celery-worker` instead. |
+| `SEARCH_QUERY_EMBEDDER` | Where a search query is embedded: `worker` (default), by the worker that reads `EMBEDDING_QUEUE`, so the `api` never loads the model; `local`, in each `api` process, for a setup with no Celery worker. See [Where search queries are embedded](#query-embedding). |
+| `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` | Seconds a search waits for the worker's query embedding before it falls back to keyword matching. Default `3` (at most `30`). |
 | `SEARCH_INDEX_COMMENTS` | Index comments for search. Default `true`. |
 | `SEARCH_MIN_COMMENT_LENGTH` | Comments shorter than this many characters are not indexed. Default `20`. |
 | `SEARCH_EXCLUDE_BOT_COMMENTS` | Skip comments made through an API key or by a service account. Default `true`. |
@@ -1608,6 +1611,27 @@ the background without locking search. See
 | `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` | Extra processes a vector index build may use (`max_parallel_maintenance_workers`, 0 to 64). Default `0`. Workers need `/dev/shm` larger than the build memory in the database container: raise `DB_SHM_SIZE` first. |
 | `DB_SHM_SIZE` | Shared memory (`shm_size`) of the bundled `db` container, used by parallel index builds and parallel queries. Default `1g`. |
 | `SEARCH_SEMANTIC_MIN_SIMILARITY` | Minimum cosine similarity (-1 to 1) a chunk needs to count as a semantic match; in hybrid search it applies to matches found by meaning alone. Unset by default, which uses the model's own minimum (`0.82` for `multilingual-e5-small`); `-1` turns it off. See [Minimum similarity](semantic-search.md#minimum-similarity). |
+
+### Where search queries are embedded {#query-embedding}
+
+A hybrid or semantic search turns its query into a vector with the same model. The `api` does not
+load the model for that: the `celery-embeddings` worker, which holds it for indexing anyway, embeds
+the query too and sends the vector back through Valkey. Nothing new listens on the network, and the
+`api` container stays at its size without a model (about 300 MB). A query seen in the last
+`SEARCH_QUERY_EMBEDDING_CACHE_SECONDS` is answered from the cache and never reaches the worker.
+
+The worker embeds a query with the model and prefix of the vectors it is compared with (for
+`multilingual-e5-small`, `query: `), and the `api` uses the vector only when it comes from that
+model. When the worker does not answer within `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` (it is
+stopped, busy, or still loading the model after a start), that search falls back to keyword
+matching, and the `api` log says so once:
+`No embeddings worker answers search query embeddings ...` or
+`The embeddings worker did not answer a search query embedding within ...`.
+
+Without Celery at all (a single process for development), set `SEARCH_QUERY_EMBEDDER=local`: each
+`api` process then loads its own copy of the model on its first semantic search, as before 0.19.0.
+With `EMBEDDING_QUEUE=celery`, the general `celery-worker` reads the embedding jobs and answers the
+queries; nothing else changes.
 
 See [Semantic search and embeddings](semantic-search.md) for what it is used for, how existing
 content is indexed, how to check it works, and troubleshooting. For an offline host, see
