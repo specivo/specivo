@@ -149,15 +149,20 @@ def _item_of(mention: ConceptMention) -> SourceKey:
 
 
 async def source_texts(session: AsyncSession, project_id: int, items: Iterable[Item]) -> dict[Item, str]:
-    """The text of each of *items* that is a live issue or wiki page of *project_id* (see ``glossary_text``)."""
+    """The text of each of *items* that is a live issue or wiki page of *project_id* (see ``glossary_text``).
+
+    In id order, issues first (and ``hits_by_concept`` gives each source's concepts in the order of
+    their first match): the order new rule mentions are inserted in, so their ids (which break the
+    ties between equal confidences in every concept read) never depend on the query plan.
+    """
     issue_ids = sorted({i for t, i in items if t == "issue"})
     page_ids = sorted({i for t, i in items if t == "wiki_page"})
     out: dict[Item, str] = {}
     if issue_ids:
         rows = await session.execute(
-            select(Issue.id, Issue.subject, Issue.description).where(
-                id_in(Issue.id, issue_ids), Issue.project_id == project_id
-            )
+            select(Issue.id, Issue.subject, Issue.description)
+            .where(id_in(Issue.id, issue_ids), Issue.project_id == project_id)
+            .order_by(Issue.id)
         )
         for issue_id, subject, description in rows:
             out[("issue", issue_id)] = issue_text(subject, description)
@@ -174,6 +179,7 @@ async def source_texts(session: AsyncSession, project_id: int, items: Iterable[I
             .outerjoin(latest, latest.c.page_id == WikiPage.id)
             .outerjoin(WikiContent, and_(WikiContent.page_id == WikiPage.id, WikiContent.version == latest.c.version))
             .where(id_in(WikiPage.id, page_ids), Wiki.project_id == project_id, WikiPage.deleted_at.is_(None))
+            .order_by(WikiPage.id)
         )
         for page_id, title, text in rows:
             out[("wiki_page", page_id)] = page_text(title, text)
