@@ -697,6 +697,9 @@ async def test_a_model_made_the_default_during_its_retire_keeps_its_row_and_gets
         await engine.dispose()
 
 
+# Serial: it drops the bundled model's partitions, which other workers write and read, with the
+# blocking test-only retire (ACCESS EXCLUSIVE until the test ends), and deadlocks beside them.
+@pytest.mark.serial
 async def test_the_seed_leaves_a_retiring_bundled_model_alone(db_session: AsyncSession, world: World) -> None:
     """Neither made the default nor given storage back while an administrator's retire of it runs."""
     from specivo.cli.seed import seed_embedding_model
