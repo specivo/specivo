@@ -157,9 +157,21 @@ jobs:
 
       # Serial tests share instance-wide state (settings, advisory locks) and
       # cannot run beside other xdist workers, so they get a pass of their own,
-      # as in `make test`. Coverage from both passes is combined.
-      - name: Run tests
-        run: uv run pytest -m 'not serial and not e2e' --cov=specivo --cov-report=
+      # as in `make test`. Coverage from all passes is combined.
+      #
+      # The parallel tests run in three passes, each with fresh xdist workers: a
+      # worker's memory grows over the run (about 3 GB each by the end of one
+      # pass over everything), and four of them plus PostgreSQL overran the
+      # runner's 16 GB, which then lost contact and was cancelled near the end.
+      # The passes split by file, so `--dist loadfile` grouping is unchanged.
+      - name: Run tests (unit and services)
+        run: uv run pytest -m 'not serial and not e2e' --cov=specivo --cov-report= tests/unit tests/services
+
+      - name: Run tests (integration, a to l and subfolders)
+        run: uv run pytest -m 'not serial and not e2e' --cov=specivo --cov-append --cov-report= tests/integration --ignore-glob='*/integration/test_[m-z]*'
+
+      - name: Run tests (integration, m to z)
+        run: uv run pytest -m 'not serial and not e2e' --cov=specivo --cov-append --cov-report= tests/integration/test_[m-z]*.py
 
       - name: Run serial tests
         run: uv run pytest -m 'serial and not e2e' -n 0 --cov=specivo --cov-append --cov-report=term --cov-report=xml:coverage.xml --cov-fail-under=0
