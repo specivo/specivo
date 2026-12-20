@@ -71,27 +71,33 @@ The example below uses fictional identifiers and is for format validation only.
    requires review. Drop expired statements from the publication and scanner
    input until a maintainer reapproves them.
 
-Use review records under `security/vex/` when the first statement is proposed.
-Keep the assessment and its review history together, and generate the public
-document from those approved records. When CI starts consuming the reviewed
-VEX, keep those image decisions out of `.trivyignore`. For corrections,
-retain the document ID, increment the document version, update the timestamp,
-and publish the replacement for the same subject. Preserve the history.
+Keep unpublished findings and raw security evidence in a restricted review
+record. Commit approved, public-safe summaries under `security/vex/` when
+the first statement is proposed. Generate the public document from those
+records. When CI starts consuming the reviewed VEX, remove duplicate image
+decisions from `.trivyignore`. For corrections, retain the document ID and
+issuance timestamp, increment the version, set `last_updated`, and publish
+the replacement for the same subject. Preserve the history.
 
 ## Release handoff
 
 The release owner approves the publication and verifies matching in both
 scanners before any statement can change the release gate.
 
-- Assemble `specivo-X.Y.Z.openvex.json` against the manifests reported by
-  `build-layout`. Validate against the
+- Assemble `specivo-X.Y.Z.openvex.json` for the platform manifest digests in
+  the verified OCI index from `build-layout`. The current gates scan amd64.
+  Assess and verify matching on arm64 separately before covering it. Validate against the
   [OpenVEX schema](https://github.com/openvex/spec/blob/main/openvex_json_schema.json)
   and compare scans with and without VEX on the same platform, digest, scanner
   version and advisory database. Only the reviewed records should move to the
   suppressed results. An unrelated finding and a different digest should
   remain visible. Check layout input separately because it may identify the
   image differently from the pushed digest.
-- Use the existing [release identity](../deployment.md#software-bill-of-materials-and-signatures)
+- Pass the reviewed local file, its SHA-256, and the assessed digests through
+  the gates to signing. Check the file against the recorded hash in every job
+  that uses it. Gate scans use the reviewed file by path. Reserve registry
+  discovery for consumers that verify the expected attestation before use.
+  Use the existing [release identity](../deployment.md#software-bill-of-materials-and-signatures)
   to sign the public document as a blob and verify it before publishing.
   Attach an OpenVEX attestation to the matching immutable image subjects on
   Docker Hub and GHCR. Verify the attestation identity, predicate type and
@@ -99,8 +105,9 @@ scanners before any statement can change the release gate.
   responsible for those operations.
 - Publish the document and its Sigstore bundle alongside the SBOM in the GitHub
   Release assets and include the same files in the offline bundle before
-  signing the bundle. Check that the signed document, its attestation
-  predicate and the bundled copy contain the same statements.
+  signing the bundle. Include the statement review-by dates in the signed
+  release metadata and in the bundle. Check that the signed document, its
+  attestation predicate and the bundled copy contain the same statements.
 - Keep unfiltered SARIF for triage. Enable filtering in the blocking Trivy
   checks only after the release owner has verified exact-digest matching in
   the pre-push layout and the post-push scan. Missing, invalid, expired or
@@ -120,9 +127,13 @@ grype "$IMAGE_BY_DIGEST" --vex specivo-X.Y.Z.openvex.json --show-suppressed
 The VEX applies to the assessed Specivo image and components. Scan external
 databases, container hosts, and images you rebuild or extend separately.
 For a disagreement, include the image digest, platform, advisory ID, package
-URL, document version and scanner version in the report. Use GitHub's private
-vulnerability reporting if the repository offers it and the report includes
-unpublished security details.
+URL, document version and scanner version in the report. Send unpublished
+security details through GitHub private vulnerability reporting or contact a
+maintainer privately if that option is unavailable.
+
+Check the latest signed revision and review-by dates before relying on a
+downloaded or bundled copy. Keep the unfiltered scanner results when the
+review date has passed or the signed review metadata is unavailable.
 
 Scanner references are available for [Trivy](https://trivy.dev/docs/latest/guide/supply-chain/vex/)
 and [Grype](https://oss.anchore.com/docs/guides/vulnerability/filter-results/#use-vex-documents).
