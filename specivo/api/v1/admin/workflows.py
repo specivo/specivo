@@ -1,9 +1,11 @@
 """Admin workflow API — CRUD for transitions and field rules.
 
 An API key cannot widen the workflow of a role its own account, an agent of its
-person or an administrator agent holds: adding a transition and deleting a field
-rule answer 403 ``api_key_not_allowed`` (``key_self_grant``). Deleting a
-transition and adding a field rule narrow the role and stay key-accessible.
+person or an administrator agent holds: adding a transition and adding or
+deleting a field rule answer 403 ``api_key_not_allowed`` (``key_self_grant``).
+Deleting a transition narrows the role and stays key-accessible, except the
+last transition of the instance: with none left every transition is allowed to
+everyone (``key_access_widening``).
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from specivo.schemas.workflow import (
     TransitionCreate,
     TransitionOut,
 )
+from specivo.services.key_access_widening import refuse_key_widening_access
 from specivo.services.key_self_grant import refuse_key_widening_role_workflow
 from specivo.services.workflow_service import WorkflowService
 
@@ -80,7 +83,8 @@ async def delete_transition(
     current_user: User = Depends(require_admin_api),
     db: AsyncSession = DB_SESSION,
 ) -> None:
-    """Delete a workflow transition (admin only)."""
+    """Delete a workflow transition (admin only; a key may not delete the last one of the instance)."""
+    refuse_key_widening_access(current_user, widening=await _service.delete_empties_workflow(db, transition_id))
     await _service.delete_transition(db, transition_id)
 
 
@@ -99,6 +103,8 @@ async def bulk_replace_transitions(
     """Replace all transitions for tracker+role (admin only; a key may only remove from a role it holds)."""
     if await _service.adds_transitions(db, tracker_id, role_id, data.transitions):
         await _refuse_key_widening(request, db, current_user, role_id)
+    empties = await _service.bulk_empties_workflow(db, tracker_id, role_id, data.transitions)
+    refuse_key_widening_access(current_user, widening=empties)
     transitions = await _service.bulk_replace_transitions(db, tracker_id, role_id, data.transitions)
     return [TransitionOut.model_validate(t) for t in transitions]
 
@@ -129,11 +135,13 @@ async def list_field_rules(
     status_code=status.HTTP_201_CREATED,
 )
 async def create_field_rule(
+    request: Request,
     data: FieldRuleCreate,
     current_user: User = Depends(require_admin_api),
     db: AsyncSession = DB_SESSION,
 ) -> FieldRuleOut:
-    """Create a workflow field rule (admin only)."""
+    """Create a workflow field rule (admin only; a key may not write one on a role it holds)."""
+    await _refuse_key_widening(request, db, current_user, data.role_id)
     rule = await _service.create_field_rule(db, data)
     return FieldRuleOut.model_validate(rule)
 

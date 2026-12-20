@@ -658,6 +658,37 @@ class WorkflowService:
         wanted = {(t.get("old_status_id"), t.get("new_status_id")) for t in transitions}
         return not wanted <= current
 
+    async def _transitions_left_outside(
+        self,
+        session: AsyncSession,
+        *,
+        tracker_id: int | None = None,
+        role_id: int | None = None,
+        but: int | None = None,
+    ) -> bool:
+        """Whether a transition other than tracker+role's (or than transition *but*) exists."""
+        stmt = select(WorkflowTransition.id)
+        if but is not None:
+            stmt = stmt.where(WorkflowTransition.id != but)
+        if tracker_id is not None and role_id is not None:
+            stmt = stmt.where(
+                ~((WorkflowTransition.tracker_id == tracker_id) & (WorkflowTransition.role_id == role_id))
+            )
+        return (await session.scalar(stmt.limit(1))) is not None
+
+    async def bulk_empties_workflow(
+        self, session: AsyncSession, tracker_id: int, role_id: int, transitions: list[dict]
+    ) -> bool:
+        """Whether the bulk replace leaves no transition at all, which lets everyone make every transition."""
+        if transitions:
+            return False
+        return not await self._transitions_left_outside(session, tracker_id=tracker_id, role_id=role_id)
+
+    async def delete_empties_workflow(self, session: AsyncSession, transition_id: int) -> bool:
+        """Whether deleting *transition_id* removes the last transition, which lets everyone make every transition."""
+        found = await session.scalar(select(WorkflowTransition.id).where(WorkflowTransition.id == transition_id))
+        return found is not None and not await self._transitions_left_outside(session, but=transition_id)
+
     async def field_rule_role_id(self, session: AsyncSession, rule_id: int) -> int:
         """The role a field rule applies to, else ``NotFoundError``."""
         role_id = await session.scalar(select(WorkflowFieldRule.role_id).where(WorkflowFieldRule.id == rule_id))

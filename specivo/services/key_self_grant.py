@@ -5,8 +5,9 @@ group, give a protected account a project membership, change the roles a
 protected account's membership holds, directly or through a user group a
 protected account is in, change the permissions or visibility of a role a
 protected account holds (the Non member role included, which every signed-in
-account holds on a public project), or widen that role's workflow (add a status
-transition, delete a field rule).
+account holds on a public project), or change that role's workflow in a way
+that can widen it (add a status transition; add or delete a field rule, since
+a ``required`` rule outranks another role's ``readonly``).
 
 The protected accounts of a key's account are:
 
@@ -26,7 +27,7 @@ put A into it) would get the same through each other.
 
 Changes that name another account, a service account of another person
 included (agent provisioning), or that take access away (leaving a group,
-removing a membership, deleting a transition, adding a field rule), stay
+removing a membership, deleting a transition that is not the last one), stay
 key-accessible, so automation keeps working. To
 give up roles of its own membership, a key removes the membership. The
 refusal is 403 ``api_key_not_allowed``, like the session-only admin routes
@@ -157,9 +158,12 @@ async def refuse_key_widening_role_workflow(
 ) -> None:
     """Raise 403 ``api_key_not_allowed`` when a key widens the workflow of a role a protected account holds.
 
-    A workflow widens a role when it gains a status transition or loses a
-    field rule (a rule only makes a field required or read-only). The caller
-    calls this only for such a change; narrowing stays key-accessible.
+    The caller calls this for a change that can widen what the role's holders
+    may do: a new status transition, and any field rule written or deleted
+    (deleting lifts a rule; a ``required`` rule outranks the ``readonly`` of
+    another role the account holds, see ``WorkflowService.get_field_rules``).
+    Deleting transitions stays key-accessible, except the last one of the
+    instance (``key_access_widening``: an empty table allows every transition).
     """
     if api_key_id is None:
         return
