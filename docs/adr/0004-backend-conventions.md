@@ -59,6 +59,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-13 — recorded MCP call admission (caps per key, user and process) and how held audit rows of a tool call are queued and written (§4).
 **Revised:** 2026-12-17 — recorded the statement timeout per request class and its middleware (§8, §12), the configurable pool (§12) and the Celery time limits per task family (§14).
 **Revised:** 2026-12-18 — recorded that broad exception handlers on auth paths fail closed, the best-effort audit write, the reason format of `BLE001`/`S110` suppressions (§3) and that the rate limiter fails open only on a Redis outage, never on a full connection pool (§9).
+**Revised:** 2026-12-20 — recorded the audit event id and schema version, the export feed, who acted, and MCP permission refusals (§18).
 **Status:** Accepted
 **Deciders:** Maintainers
 
@@ -1225,6 +1226,22 @@ await audit.log_member_change(session=db, action="added", ...)
   `details.query` 500 characters. A new write path goes through them, never `SecurityAuditLog(...)` directly.
 - `log_event` fills `ip_address`, `request_id` and `user_agent` from `request`, or from the bound audit
   context, when not given.
+
+**Event identity and export.** Every row carries `event_id` (a UUIDv7, set by `_bounded` / `record_event`
+before the row is buffered, so a retried flush keeps it; the column default `specivo_uuid7(clock_timestamp())`
+covers other inserts) and `schema_version` (`schema_version_of(event_type)`; raise an entry of
+`EVENT_SCHEMA_VERSIONS` when the meaning of an event's details changes, never reuse a key with a new meaning).
+The admin-only export feed (`specivo.services.audit_export`, `GET /api/v1/admin/audit/export/`) reads in
+`(created_at, id)` order after an opaque cursor, never by OFFSET; it serves no row newer than the lag or than the
+start of the oldest open writing transaction, so a row that commits late is never skipped. The `security`
+profile drops `TEXT_KEYS` at any depth: a new detail key that can hold typed text, a name or an email address
+goes into `TEXT_KEYS`. Each page that served other events writes `AUDIT_EXPORT_READ`.
+
+**Who acted.** `specivo.services.audit_actor.resolve_actors` derives the actor (user, agent, identity provider,
+anonymous, system), its channel, the agent client, the person a service account works for (as it is now) and the
+provider; nothing extra is stored on the row. A user-less row is the identity provider's only for the event types
+in `_PROVIDER_EVENTS`, with `details.provider`. An MCP call refused a project permission
+(`_require_permission`) writes a throttled `ACCESS_DENIED` with `source: mcp`, its agent session and key.
 
 **Scope.** Security and administrative events, and everything agents do through MCP or through the REST API with a key or token.
 People's ordinary edits to issues and wiki pages in the browser are not audit events: they live in issue and wiki history.

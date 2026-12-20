@@ -30,7 +30,7 @@ from specivo.services.security_audit_service import (
     AuditEvent,
     SecurityAuditService,
     bind_audit_context,
-    reset_audit_context,
+    release_audit_context,
 )
 from tests.factories.project import ProjectFactory
 from tests.factories.user import ServiceAccountFactory, UserFactory
@@ -100,6 +100,17 @@ async def test_sso_row_without_a_user_is_the_provider_over_sso(db_session: Async
 
     assert actor.type is ActorType.IDENTITY_PROVIDER
     assert actor.channel is Channel.SSO
+
+
+async def test_a_failed_browser_sign_in_and_a_config_change_are_not_the_provider(db_session: AsyncSession) -> None:
+    provider = await _provider(db_session, "Okta")
+    browser = _log(AuditEvent.SSO_LOGIN_FAILURE, details={"provider": provider.slug}, ip_address="192.0.2.17")
+    command = _log(AuditEvent.SSO_PROVIDER_UPDATED, details={"provider": provider.slug})
+
+    actors = await resolve_actors(db_session, [browser, command])
+
+    assert [a.type for a in actors] == [ActorType.ANONYMOUS, ActorType.SYSTEM]
+    assert all(a.provider is None for a in actors)
 
 
 async def test_deleted_provider_keeps_its_slug(db_session: AsyncSession) -> None:
@@ -240,7 +251,7 @@ async def test_page_shows_provider_client_works_for_and_quick_filters(
     assert resp.status_code == 200, resp.text
     html = resp.text
     assert "Keycloak" in html and "(SCIM)" in html
-    assert 'data-testid="audit-client">claude-code<' in html
+    assert 'data-testid="audit-client"' in html and ">claude-code</span>" in html
     assert f"works for {person.login}" in html
     assert 'data-testid="audit-quick-agents"' in html
     assert f"/admin/audit-log/sessions/{session.id}/" in html
@@ -315,22 +326,28 @@ async def test_refused_mcp_permission_writes_access_denied_with_the_agent_sessio
     clear_role_cache(db_session)
 
     events: list[dict[str, Any]] = []
-    token = bind_audit_context(events, ip_address="192.0.2.44")
+    token = bind_audit_context(events, ip_address="192.0.2.44", hold_throttled=True)
     session_token = agent_session_id_var.set(session.id)
     try:
-        with pytest.raises(PermissionDeniedError):
-            await _require_permission(db_session, agent, project.id, "edit_issues")
+        for _ in range(3):  # an agent retrying: one row, the repeats counted
+            with pytest.raises(PermissionDeniedError):
+                await _require_permission(db_session, agent, project.id, "edit_issues")
     finally:
         agent_session_id_var.reset(session_token)
-        reset_audit_context(token)
+        held = release_audit_context(token)
         clear_role_cache(db_session)
 
-    [event] = [e for e in events if e["event_type"] == AuditEvent.ACCESS_DENIED.value]
+    assert events == []
+    from specivo.services import audit_throttle
+
+    written = [admission.row for admission in await audit_throttle.admit_held(held)]
+    [event] = [e for e in written if e["event_type"] == AuditEvent.ACCESS_DENIED.value]
     assert event["user_id"] == agent.id
     assert event["project_id"] == project.id
     assert event["permission"] == "edit_issues"
     assert event["agent_session_id"] == session.id
     assert event["details"]["source"] == "mcp"
+    assert "api_key_id" in event["details"]
     assert event["ip_address"] == "192.0.2.44"
 
 

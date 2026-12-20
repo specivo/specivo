@@ -62,7 +62,7 @@ async def _columns() -> set[str]:
 async def test_existing_rows_are_filled_and_the_downgrade_drops_the_columns() -> None:
     marker = f"migration-0167-{uuid.uuid4().hex[:8]}"
     old = datetime(2004, 3, 5, 6, 7, 8, 123000, tzinfo=UTC)
-    _alembic("downgrade", "0163")
+    _alembic("downgrade", "0165")
     try:
         assert await _columns() == set()
         assert await _execute("SELECT to_regproc('specivo_uuid7')") == [(None,)]
@@ -101,7 +101,7 @@ async def test_existing_rows_are_filled_and_the_downgrade_drops_the_columns() ->
         )
         assert missing == 0
 
-        _alembic("downgrade", "0163")
+        _alembic("downgrade", "0165")
         assert await _columns() == set()
         assert await _execute("SELECT to_regproc('specivo_uuid7')") == [(None,)]
     finally:

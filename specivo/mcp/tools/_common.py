@@ -8,10 +8,10 @@ session, then call them.
 
 from __future__ import annotations
 
-import logging
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,14 +35,12 @@ from specivo.services.project_service import ProjectService
 from specivo.services.recurring_pattern_service import RecurringPatternService
 from specivo.services.relation_service import RelationService
 from specivo.services.search_service import SearchService
-from specivo.services.security_audit_service import AuditEvent, bounded_log, current_request_info, record_event
+from specivo.services.security_audit_service import AuditEvent, bounded_log, current_request_info
 from specivo.services.sprint_service import SprintService
 from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import TimeEntryService
 from specivo.services.version_service import VersionService
 from specivo.services.wiki_service import WikiService
-
-logger = logging.getLogger(__name__)
 
 _issue_svc = IssueService()
 _link_svc = EntityLinkService()
@@ -211,27 +209,33 @@ async def _require_permission(
         # backstop, so it names no key at all.
         raise NotFoundError("Project not found") from None
     if not await check_permission(user, project_id, permission, session):
-        _record_denied(user, project_id, str(permission))
+        await _record_denied(session, user, project_id, str(permission))
         raise PermissionDeniedError(f"Permission '{permission}' denied for this project")
 
 
-def _record_denied(user: User, project_id: int, permission: str) -> None:
-    """Buffer an ``access_denied`` row for a refused tool call, naming its agent session.
+async def _record_denied(session: AsyncSession, user: User, project_id: int, permission: str) -> None:
+    """Audit a refused tool call as ``access_denied``, naming its agent session and key; throttled.
 
-    The call's audit context (``specivo.mcp.audit_hold``) writes it after the call, also when the
-    call raises; outside one (a direct call in a script) nothing is written. Never raises.
+    Through ``audit_throttle`` (one row a minute per account, key, project and permission, repeats
+    counted), so an agent retrying in a loop cannot flood the log. Never raises.
     """
-    try:
-        record_event(
-            AuditEvent.ACCESS_DENIED,
-            user_id=user.id,
-            project_id=project_id,
-            permission=permission,
-            agent_session_id=agent_session_id_var.get(),
-            details={"source": "mcp", "permission": permission},
-        )
-    except Exception:
-        logger.warning("Security audit of a refused MCP call failed", exc_info=True)
+    from specivo.services import acting_principal, audit_throttle
+
+    principal = acting_principal.principal_for(user.id)
+    key_id = principal.api_key_id if principal is not None else None
+    details: dict[str, Any] = {"source": "mcp", "permission": permission, "api_key_id": key_id}
+    if principal is not None and principal.acts_for_someone_else:
+        details["on_behalf_of"] = principal.on_behalf_of_id
+    await audit_throttle.write(
+        session,
+        f"{AuditEvent.ACCESS_DENIED}:mcp:{user.id}:{key_id or '-'}:{project_id}:{permission}",
+        AuditEvent.ACCESS_DENIED,
+        user_id=user.id,
+        project_id=project_id,
+        permission=permission,
+        agent_session_id=agent_session_id_var.get(),
+        details=details,
+    )
 
 
 async def _require_read_permission(session: AsyncSession, user: User, project_id: int, permission: Permission) -> None:

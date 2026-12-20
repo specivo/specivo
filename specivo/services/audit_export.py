@@ -39,17 +39,16 @@ import base64
 import binascii
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import select, tuple_
+from sqlalchemy import select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.exceptions import ValidationError
-from specivo.core.utils import utcnow
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.audit_actor import AuditActor, resolve_actors
 from specivo.services.security_audit_service import (
@@ -89,6 +88,14 @@ TEXT_KEYS = frozenset(
         "body",
         "content",
         "snippet",
+        "email",
+        "old_email",
+        "new_email",
+        "name",
+        "old_name",
+        "new_name",
+        "display_name",
+        "term",
     }
 )
 
@@ -170,11 +177,27 @@ def _iso(moment: datetime) -> str:
 
 
 def project_details(details: dict[str, Any] | None, profile: Profile) -> dict[str, Any]:
-    """*details* as *profile* lets them leave the instance (top-level keys only; values are kept whole)."""
+    """*details* as *profile* lets them leave the instance: ``security`` drops :data:`TEXT_KEYS` at any depth.
+
+    A change diff such as ``{"changes": {"title": {"old": ..., "new": ...}}}`` loses its ``title``
+    entry the same way as a top-level ``title``.
+    """
     data = details if isinstance(details, dict) else {}
     if profile is Profile.FULL:
         return dict(data)
-    return {key: value for key, value in data.items() if key not in TEXT_KEYS}
+    return _without_text(data)
+
+
+def _without_text(data: dict[str, Any]) -> dict[str, Any]:
+    return {key: _strip(value) for key, value in data.items() if key not in TEXT_KEYS}
+
+
+def _strip(value: Any) -> Any:
+    if isinstance(value, dict):
+        return _without_text(value)
+    if isinstance(value, list):
+        return [_strip(item) for item in value]
+    return value
 
 
 def envelope(log: SecurityAuditLog, actor: AuditActor, project_key: str | None, profile: Profile) -> dict[str, Any]:
@@ -208,16 +231,41 @@ def _start(request: ExportRequest) -> tuple[Cursor | None, datetime | None]:
     return None, request.since
 
 
+#: The newest ``created_at`` a page may serve, on the database's clock (the one ``created_at`` uses):
+#: the lag before now, and no later than the start of the oldest other open transaction that wrote.
+_HORIZON = text(
+    "SELECT least(statement_timestamp() - make_interval(secs => :lag),"
+    " (SELECT min(xact_start) FROM pg_stat_activity"
+    " WHERE datname = current_database() AND backend_xid IS NOT NULL AND pid <> pg_backend_pid()))"
+)
+
+
+async def _horizon(session: AsyncSession) -> datetime:
+    """The newest ``created_at`` a page may serve.
+
+    ``created_at`` is the start of the transaction that wrote the row, so a row of a transaction
+    still open could later appear behind a cursor already handed out. No row is served from after
+    the start of the oldest open writing transaction: a long one holds the feed back until it ends,
+    and nothing is skipped. ``least`` ignores the NULL when no other transaction writes.
+    """
+    horizon = await session.scalar(_HORIZON, {"lag": get_settings().audit_export_lag_seconds})
+    if not isinstance(horizon, datetime):  # pragma: no cover - statement_timestamp() is never NULL
+        raise TypeError("no export horizon")
+    return horizon
+
+
 async def read_page(session: AsyncSession, request: ExportRequest) -> ExportPage:
     """One page of the feed, oldest first, after the cursor (or from *since*, or from the oldest row kept)."""
     if not 1 <= request.limit <= MAX_LIMIT:
         raise ValidationError(f"limit must be between 1 and {MAX_LIMIT}", field="limit")
     cursor, since = _start(request)
-    horizon = utcnow() - timedelta(seconds=get_settings().audit_export_lag_seconds)
+    horizon = await _horizon(session)
     stmt = select(SecurityAuditLog).where(SecurityAuditLog.created_at < horizon)
     if cursor is not None:
         stmt = stmt.where(
-            tuple_(SecurityAuditLog.created_at, SecurityAuditLog.id) > tuple_(cursor.created_at, cursor.id)
+            # The plain bound lets the planner skip the months before the cursor; the tuple orders within it.
+            SecurityAuditLog.created_at >= cursor.created_at,
+            tuple_(SecurityAuditLog.created_at, SecurityAuditLog.id) > tuple_(cursor.created_at, cursor.id),
         )
     elif since is not None:
         stmt = stmt.where(SecurityAuditLog.created_at >= since)

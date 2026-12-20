@@ -85,8 +85,24 @@ DENIED_EVENTS: tuple[AuditEvent, ...] = (
     AuditEvent.HERMES_EVENT_REJECTED,
 )
 
-#: The event types whose user-less rows the identity provider causes (SSO and SCIM, whatever their category).
-_PROVIDER_EVENT_PREFIXES = ("sso_", "scim_")
+#: The event types the identity provider itself causes (its SCIM calls, its back-channel messages, the
+#: sessions and group claims it sends). A user-less ``sso_login_failure`` or ``sso_logout`` comes from a
+#: browser, and a provider's configuration change from an administrator or the command line: not these.
+_PROVIDER_EVENTS = frozenset(
+    event.value
+    for event in (
+        AuditEvent.SSO_BACKCHANNEL_LOGOUT,
+        AuditEvent.SSO_SESSION_REJECTED,
+        AuditEvent.SSO_GROUPS_OVERAGE,
+        AuditEvent.SCIM_USER_CREATED,
+        AuditEvent.SCIM_USER_UPDATED,
+        AuditEvent.SCIM_USER_DEPROVISIONED,
+        AuditEvent.SCIM_GROUP_CREATED,
+        AuditEvent.SCIM_GROUP_UPDATED,
+        AuditEvent.SCIM_GROUP_DELETED,
+        AuditEvent.SCIM_REQUEST_REFUSED,
+    )
+)
 _API_EVENTS = frozenset({AuditEvent.API_REQUEST.value, AuditEvent.API_KEY_USED.value})
 
 
@@ -165,8 +181,8 @@ def _int_or_none(value: object) -> int | None:
 
 
 def _provider_slug(log: SecurityAuditLog) -> str | None:
-    """The identity provider a user-less SSO or SCIM row names (``details.provider``), else None."""
-    if log.user_id is not None or not log.event_type.startswith(_PROVIDER_EVENT_PREFIXES):
+    """The identity provider a user-less row it caused names (``details.provider``), else None."""
+    if log.user_id is not None or log.event_type not in _PROVIDER_EVENTS:
         return None
     slug = _details(log).get("provider")
     return slug if isinstance(slug, str) and slug else None

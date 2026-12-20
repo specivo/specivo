@@ -123,6 +123,20 @@ async def test_rows_younger_than_the_lag_wait(admin_client: AsyncClient, db_sess
     assert trailer["lag_seconds"] == 30
 
 
+async def test_an_open_writing_transaction_holds_the_horizon_back(db_session: AsyncSession, db_engine) -> None:
+    """A row of a transaction still open may carry an older created_at: nothing after its start is served."""
+    from sqlalchemy import text
+
+    from specivo.services.audit_export import _horizon
+
+    async with db_engine.connect() as writer:
+        await writer.begin()
+        started = await writer.scalar(text("SELECT now()"))
+        await writer.scalar(text("SELECT pg_current_xact_id()"))  # holds a transaction id, like a write
+        assert await _horizon(db_session) <= started
+        await writer.rollback()
+
+
 async def test_security_profile_leaves_text_out_and_full_keeps_it(
     admin_client: AsyncClient, db_session: AsyncSession
 ) -> None:

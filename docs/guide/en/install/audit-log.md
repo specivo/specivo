@@ -101,11 +101,14 @@ id and the user agent, then the raw details. A user or project that has been del
 The **User** column shows who really acted, not only the account:
 
 - **Identity provider.** A change the identity provider made over SCIM, or a single sign-on event it
-  caused (a back-channel logout, a session it refused), shows the provider's name, for example
+  caused (a back-channel logout, a session or group claim it sent), shows the provider's name, for example
   **Keycloak (SCIM)**, instead of a dash. The account the change was about shows in the
-  **Resource** column and as **Affected user** under **Show**.
+  **Resource** column and as **Affected user** under **Show**. A failed sign-in in the browser stays
+  anonymous, and a change to a provider's settings names the administrator (or **System** for the
+  command line).
 - **Agents.** A row an agent wrote shows the account its key belongs to with the agent client as a
-  badge (`claude-code`, `codex`, `hermes`: the client that opened the agent session), and, for a
+  badge (`claude-code`, `codex`, `hermes`: the name the client gave when it opened the agent session;
+  the client chooses it, so trust the account, not the badge), and, for a
   service account that works for a person, **works for** and that person's login. "Works for" is
   read from the account as it is now; changes to it are themselves in the log.
 - **System.** A job of the instance itself (retention, maintenance) shows **System**.
@@ -124,9 +127,11 @@ one click and keep the other filters:
 | Agents only | Service accounts, and any account acting through MCP or in an agent session. |
 | Denied | Refusals and failures: `access_denied`, `auth_failure`, `login_failure`, `sso_login_failure`, `sso_session_rejected`, `scim_request_refused`, `on_behalf_of_refused`, `recurring_author_refused`, `hermes_event_rejected`. |
 
-The address carries it as `who=people`, `who=agents` or `who=denied`. A permission an agent's MCP
-call is refused writes `access_denied` with the call's agent session, so it shows under **Agents
-only** and **Denied** alike.
+The address carries it as `who=people`, `who=agents` or `who=denied`. An MCP call refused a
+project permission writes `access_denied` with the call's agent session and key (`api_key_id`,
+and `on_behalf_of` for an agent working for a person), so it shows under **Agents only** and
+**Denied** alike; repeats are counted into one row a minute per account, key, project and
+permission. Refusals of the administrator-only MCP tools are not recorded yet.
 
 ![The audit log filter bar with Category, Event type, User, Project, From, To and IP address](../../assets/img/audit-log.webp)
 
@@ -228,9 +233,12 @@ time with a time zone, for example `since=2026-12-01T00:00:00Z`) if you give one
 repeats the cursor you sent (`null` when you sent none): wait and ask again. To replay, send an
 older cursor, or `since`; the feed goes back as far as [retention](#retention) keeps rows.
 
-**Late rows.** Audit rows are written just after the request they record, in batches, so a row
-can commit a moment after a newer one. The feed therefore serves only rows older than 30 seconds
-(`lag_seconds` on the last line), and never skips a row that commits late. Set
+**Late rows.** A row's time is the start of the transaction that wrote it, and audit rows are
+written just after the request they record, in batches, so a row can commit after a newer one. The
+feed therefore serves only rows older than 30 seconds (`lag_seconds` on the last line), and none
+newer than the start of the oldest transaction still open that writes to the database: a long
+one (a large import, a long report) holds the feed back until it ends. So it never skips a row
+that commits late. Set
 `AUDIT_EXPORT_LAG_SECONDS` (0 to 3600) to change it; a shipper that polls every 10 to 60 seconds
 is fine with the default.
 
@@ -239,9 +247,12 @@ time order from an index, so a call costs the same at the start and the end of a
 a page is full (`count` equals `limit`), ask again at once; otherwise wait before the next call.
 
 **Profiles.** `profile=security` (the default) leaves out the details keys that can hold text
-people or clients wrote: `query`, `q`, `search`, `title`, `old_title`, `new_title`, `subject`,
+people or clients wrote, or names and email addresses, at any depth (a change list's `title`
+entry goes too): `query`, `q`, `search`, `title`, `old_title`, `new_title`, `subject`,
 `old_subject`, `new_subject`, `comment`, `text`, `message`, `description`, `filename`, `label`,
-`note`, `notes`, `body`, `content` and `snippet`. Ids, types, results and reasons stay.
+`note`, `notes`, `body`, `content`, `snippet`, `email`, `old_email`, `new_email`, `name`,
+`old_name`, `new_name`, `display_name` and `term`. Ids, types, results and reasons stay. The
+envelope (account login, `ip_address`, `user_agent`, project key) is the same in both profiles.
 `profile=full` sends the details as stored. Secrets, tokens and password material are never in
 audit rows, whatever the profile.
 

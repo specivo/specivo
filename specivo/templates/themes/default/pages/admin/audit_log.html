@@ -125,7 +125,7 @@
             {% elif row.user_id is not none %}<span class="sp-audit-missing">#{{ row.user_id }}</span>
             {% elif row.actor.is_system %}<span class="sp-audit-missing">{% trans %}System{% endtrans %}</span>
             {% else %}<span class="sp-audit-missing">&mdash;</span>{% endif %}
-            {% if row.actor.client %}<span class="sp-badge-info" data-testid="audit-client">{{ row.actor.client }}</span>{% endif %}
+            {% if row.actor.client %}<span class="sp-badge-info" data-testid="audit-client" title="{{ _('Client name as the agent reported it') }}">{{ row.actor.client }}</span>{% endif %}
             {% if row.actor.works_for_id is not none %}<div class="sp-audit-sub">{% trans %}works for{% endtrans %} {{ row.actor.works_for_login or ('#' ~ row.actor.works_for_id) }}</div>{% endif %}
           </td>
           <td>

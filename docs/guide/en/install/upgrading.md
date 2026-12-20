@@ -244,10 +244,19 @@ checks, and the warning for majors outside continuous testing.
 ### Audit events get an event id (migration `0167`)
 
 Every security audit row gets a stable `event_id` and a `schema_version`, for the new
-[export feed](audit-log.md#export-feed). The migration fills the rows already there, one monthly
-partition at a time, so it rewrites the whole audit log once: allow about a minute per million
-rows, and the disk space of one more copy of the largest month until autovacuum reclaims it.
-Nothing to do by hand.
+[export feed](audit-log.md#export-feed). The migration fills the rows already there, so it
+rewrites the whole audit log once, in one transaction: allow about a minute per million rows. The
+audit log is locked until it ends (requests wait, so upgrade with the stack stopped as usual), and
+it needs **free disk space about the size of the whole audit log with its indexes**, freed again
+by autovacuum afterwards. Check the size before you upgrade:
+
+```bash
+docker compose exec db psql -U specivo -d specivo -c \
+  "SELECT pg_size_pretty(sum(pg_total_relation_size(inhrelid))) FROM pg_inherits WHERE inhparent = 'security_audit_logs'::regclass"
+```
+
+If the disk is short, lower `AUDIT_LOG_RETENTION_MONTHS` and let the daily job drop old months
+before upgrading, or add space.
 
 ## Upgrading to 0.19.0
 
