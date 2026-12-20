@@ -27,6 +27,9 @@ from specivo.models.user import User
 from specivo.schemas.time_entry import TimeEntryCreate
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.time_entry_service import TimeEntryOrigin
+from specivo.services.time_entry_timers import TimeEntryTimerService
+
+_timer_service = TimeEntryTimerService()
 
 
 def _mcp_origin() -> TimeEntryOrigin:
@@ -134,7 +137,7 @@ async def _timer(
         raise ValidationError(message=f"Invalid op '{op}'. Must be one of: {', '.join(_TIMER_OPS)}", field="op")
 
     if op == "get":
-        summary = await _time_entry_svc.timer_summary(session, user)
+        summary = await _timer_service.timer_summary(session, user)
         await _log_tool(session, user, AuditEvent.RESOURCE_ACCESS, "timer", {"op": op})
         if summary is None:
             return "No timer is running."
@@ -149,7 +152,7 @@ async def _timer(
         if not issue_ref:
             raise ValidationError(message="op='start' needs issue_ref", field="issue_ref")
         issue = await _issue_svc.get_by_display_key(session, issue_ref, user=user)
-        timer, replaced = await _time_entry_svc.start_timer_replacing(
+        timer, replaced = await _timer_service.start_timer_replacing(
             session, user, issue.project_id, issue.id, comments, origin=_mcp_origin()
         )
         await record_working_issue(session, user, issue)
@@ -177,10 +180,10 @@ async def _timer(
         return result
 
     if op == "stop":
-        if await _time_entry_svc.get_current_timer(session, user) is None:
+        if await _timer_service.get_current_timer(session, user) is None:
             raise NotFoundError("No active timer")
         activity_id = await _resolve_activity(session, activity)
-        entry = await _time_entry_svc.stop_timer(session, user, activity_id, comments, origin=_mcp_origin())
+        entry = await _timer_service.stop_timer(session, user, activity_id, comments, origin=_mcp_origin())
         issue_label = ""
         if entry.issue_id is not None:
             issue_label = f" on {(await _issue_svc.get_by_id(session, entry.issue_id)).display_key}"
@@ -196,7 +199,7 @@ async def _timer(
         )
         return f"Logged {entry.hours}h{issue_label} in {project_key}.\nEntry ID: {entry.id}\n{_source_line(entry)}"
 
-    timer = await _time_entry_svc.discard_timer(session, user)
+    timer = await _timer_service.discard_timer(session, user)
     elapsed = int((utcnow() - timer.started_at).total_seconds())
     await _log_tool(
         session,

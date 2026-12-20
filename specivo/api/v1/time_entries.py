@@ -32,11 +32,13 @@ from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.time_entry_service import TimeEntryOrigin, TimeEntryService
+from specivo.services.time_entry_timers import TimeEntryTimerService
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["time-entries"])
 _service = TimeEntryService()
+_timer_service = TimeEntryTimerService()
 _project_service = ProjectService()
 _audit = SecurityAuditService()
 
@@ -250,7 +252,7 @@ async def get_timer(
     db: AsyncSession = DB_SESSION,
 ) -> TimerOut | None:
     """Get the current active timer for the authenticated user."""
-    timer = await _service.get_current_timer(db, current_user)
+    timer = await _timer_service.get_current_timer(db, current_user)
     if timer is None:
         return None
     return _timer_out(timer)
@@ -275,7 +277,7 @@ async def start_timer(
     caller may no longer log time where it ran; ``replaced`` says which
     (``None`` when no timer was running).
     """
-    timer, replaced = await _service.start_timer_replacing(
+    timer, replaced = await _timer_service.start_timer_replacing(
         db,
         current_user,
         project_id=data.project_id,
@@ -314,7 +316,7 @@ async def stop_timer(
     Permissions are checked again: a timer the caller may no longer log is
     discarded and the request refused (404 or 403).
     """
-    entry = await _service.stop_timer(
+    entry = await _timer_service.stop_timer(
         db, current_user, data.activity_id, data.comments, request=request, origin=TimeEntryOrigin.from_request(request)
     )
     entry = await _service.get_by_id(db, entry.id)
@@ -336,7 +338,7 @@ async def discard_timer(
     Only the caller's own timer is ever touched. The discard is recorded in
     the security audit log.
     """
-    timer = await _service.discard_timer(db, current_user)
+    timer = await _timer_service.discard_timer(db, current_user)
     elapsed = int((utcnow() - timer.started_at).total_seconds())
     try:
         await _audit.log_event(
