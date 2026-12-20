@@ -425,7 +425,7 @@ async def _hidden_parents(
         if value and value.isascii() and value.isdecimal()
     }
     resolved = await _resolve_issue_keys(db, set(keys)) if keys else {}
-    numeric_ids = {int(value) for value in parent_ids if len(value) <= 10}
+    numeric_ids = {issue_id for value in parent_ids if len(value) <= 10 and (issue_id := int(value)) < 2**31}
     ids = numeric_ids | set(resolved.values())
     visible = await _visible_issue_keys(db, user, ids)
     hidden = {value: "" for key, values in keys.items() if resolved.get(key) not in visible for value in values}

@@ -49,6 +49,7 @@
        projectKey: {{ project.key | tojson }},
        parentKey: {{ parent_key | default("") | tojson }},
        parentErrorText: {{ _("Choose an issue from this project as the parent.") | tojson }},
+       parentLookupFailedText: {{ _("Could not look up the parent issue. Try again.") | tojson }},
        displayKey: {{ (issue.display_key if issue else "") | tojson }},
        lockVersion: {{ issue.lock_version if issue else 0 }},
        saveFailedText: {{ _("The issue could not be saved.") | tojson }},
