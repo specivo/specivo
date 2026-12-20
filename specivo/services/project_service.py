@@ -510,7 +510,8 @@ class ProjectService:
         When ``parent_id`` is present in the request payload (detected via
         ``model_fields_set``), the project is reparented.  A value of ``None``
         moves the project to root; an integer value sets a new parent. The new
-        parent is checked before anything changes.
+        parent is checked before anything changes. Moving under another root
+        narrows versions shared up the tree (``version_sharing_move``).
         """
         # Before anything changes: an API key may not let agents confirm links, nor make the graph name people.
         refuse_key_privilege_settings(actor, project, data)
@@ -561,8 +562,14 @@ class ProjectService:
             )
 
         if "parent_id" in data.model_fields_set:
+            from specivo.services import version_sharing_move
+
+            old_root = version_sharing_move.root_label(project.path)
             project = await self._reparent(session, project, data.parent_id)
-            return project  # noqa: RET504
+            if actor is not None:
+                # Versions shared up the old tree must not reach the new one unasked.
+                await version_sharing_move.narrow_after_move(session, project, old_root, actor, request)
+            return project
 
         session.add(project)
         await session.flush()

@@ -6,7 +6,9 @@ child, so only ``lee`` may set them there; ``descendants`` and ``none`` stay
 open to ``kim``, and keeping a value already set is allowed. Creating,
 updating and deleting a version over REST writes ``version_created``,
 ``version_updated`` (with the sharing change) and ``version_deleted`` (with how
-many issues, in other projects too, lost the version).
+many issues, in other projects too, lost the version). Moving the child under
+another root narrows its ``tree`` versions to ``descendants`` unless the mover
+manages versions in the new root.
 """
 
 from __future__ import annotations
@@ -119,3 +121,57 @@ async def test_rest_version_writes_are_audited(
     assert {r.project_id for r in rows} == {child.id}
     assert rows[1].details["sharing_from"] == "none" and rows[1].details["sharing_to"] == "descendants"
     assert rows[2].details["issues_cleared"] == 0 and rows[2].details["other_projects_issues_cleared"] == 0
+
+
+async def _mover(db: AsyncSession, login: str, permissions: dict[Project, list[str]]) -> None:
+    user = UserFactory.build(login=login, status="active")
+    db.add(user)
+    await db.flush()
+    for project, perms in permissions.items():
+        role = Role(name=f"VSR {login} {project.key}", permissions=perms, builtin=0)
+        member = Member(user_id=user.id, project_id=project.id)
+        db.add_all([role, member])
+        await db.flush()
+        db.add(MemberRole(member_id=member.id, role_id=role.id))
+
+
+@pytest.mark.parametrize(("may_share_there", "expected"), [(False, "descendants"), (True, "tree")])
+async def test_moving_a_project_under_another_root_narrows_its_tree_shared_versions(
+    client: AsyncClient, db_session: AsyncSession, tree: tuple[Project, Project], may_share_there: bool, expected: str
+) -> None:
+    """Root-reaching sharing is not carried into a tree whose version managers never allowed it."""
+    _root, child = tree
+    other = ProjectFactory.build(key="VSX", identifier="vsx", path="vsx", is_public=False)
+    db_session.add(other)
+    await db_session.flush()
+    there = ["view_issues", "manage_project"] + (["manage_versions"] if may_share_there else [])
+    await _mover(db_session, "vsr_mover", {child: ["view_issues", "manage_project"], other: there})
+    version = VersionFactory.build(project_id=child.id, name="4.0", sharing="tree")
+    db_session.add(version)
+    await db_session.commit()
+    clear_role_cache(db_session)
+    version_id = version.id
+
+    resp = await client.patch(
+        "/api/v1/projects/VSC/", json={"parent_id": other.id}, headers=await token_headers(client, "vsr_mover")
+    )
+    assert resp.status_code == 200, resp.text
+    stored = await db_session.scalar(
+        select(Version).where(Version.id == version_id).execution_options(populate_existing=True)
+    )
+    assert stored is not None and stored.sharing == expected
+    rows = list(
+        await db_session.scalars(
+            only_own_audit_rows(
+                select(SecurityAuditLog).where(
+                    SecurityAuditLog.resource_type == "version", SecurityAuditLog.resource_id == version_id
+                )
+            )
+        )
+    )
+    if may_share_there:
+        assert rows == []
+    else:
+        assert [(r.event_type, r.details["reason"], r.details["sharing_from"]) for r in rows] == [
+            ("version_updated", "project_moved", "tree")
+        ]

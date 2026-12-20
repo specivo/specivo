@@ -24,6 +24,7 @@ from specivo.services import acting_principal
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.issue_service import IssueService
 from specivo.services.markdown_budget import check_markdown_length
+from specivo.services.version_sharing_move import ROOT_REACHING, root_of
 
 logger = logging.getLogger(__name__)
 
@@ -143,21 +144,6 @@ async def _require_system_sharing(session: AsyncSession, actor: User, sharing: s
     )
 
 
-#: Sharing values that reach above the version's project, to the root of its tree.
-_ROOT_REACHING = frozenset({"tree", "hierarchy"})
-
-
-async def _root_of(session: AsyncSession, project: Project) -> Project:
-    """The root of *project*'s tree (*project* itself for a root); a tree is a few levels deep."""
-    root = project
-    while root.parent_id is not None:
-        parent = await session.get(Project, root.parent_id)
-        if parent is None:
-            break
-        root = parent
-    return root
-
-
 async def _require_sharing_reach(session: AsyncSession, actor: User, project: Project, sharing: str | None) -> None:
     """Refuse ``tree`` or ``hierarchy`` sharing unless *actor* manages versions in the root of the tree too.
 
@@ -168,9 +154,9 @@ async def _require_sharing_reach(session: AsyncSession, actor: User, project: Pr
     """
     from specivo.services.permission_service import Permission, check_permission
 
-    if sharing not in _ROOT_REACHING or project.parent_id is None:
+    if sharing not in ROOT_REACHING or project.parent_id is None:
         return
-    root = await _root_of(session, project)
+    root = await root_of(session, project)
     if not await check_permission(actor, root.id, Permission.MANAGE_VERSIONS, session):
         raise PermissionDeniedError(
             _("Sharing a version up the project tree requires Manage versions in the root project"), field="sharing"

@@ -25,7 +25,9 @@ hidden from you. Only an instance administrator can start sharing a version at *
 A project version manager can edit an existing system-shared version or narrow its sharing scope.
 Sharing with the **whole project tree** or the **hierarchy** reaches the projects above yours, so in
 a sub-project it needs **Manage versions** in the tree's root project too. Keeping the scope a version
-already has, or narrowing it, needs only your own project. Creating, changing and deleting a version
+already has, or narrowing it, needs only your own project. When a project moves under another root
+project, its versions shared with the whole tree or the hierarchy are narrowed to sub-projects, unless
+the person moving it has **Manage versions** in the new root. Creating, changing and deleting a version
 is recorded in the [audit log](../install/audit-log.md), with the old and new sharing scope; deleting
 a shared version also records how many issues, in other projects too, lost it.
 
