@@ -111,8 +111,8 @@ def _ops() -> list[tuple[Tool, dict[str, Any]]]:
         (specivo_edit_passage, {**link, "op": "split", "at": 5}),
         (specivo_edit_passage, {**link, "op": "merge", "force": True}),
         (specivo_edit_passage, {**link, "op": "delete"}),
-        (specivo_link_passage, {**link, "op": "link", "target_ref": "MPA-1"}),
-        (specivo_link_passage, {**link, "op": "unlink", "target_ref": "MPA-1"}),
+        (specivo_link_passage, {**link, "op": "link", "other_ref": "MPA-1"}),
+        (specivo_link_passage, {**link, "op": "unlink", "other_ref": "MPA-1"}),
         (specivo_link_passage, {**link, "op": "create_issue", "subject": "Leaked plan", "tracker": "MPA Task"}),
         (specivo_link_passage, {**link, "op": "decision", "title": "Ship", "statement": "We ship."}),
         (specivo_link_passage, {**link, "op": "action_item", "text": "Write it up"}),
@@ -191,7 +191,7 @@ async def test_an_agent_for_a_participant_writes_on_their_behalf(world: World, d
     agent_id, deleter_id = world.user("agent_for_deleter").id, world.user("deleter").id
     await call(world, "agent_for_deleter", specivo_edit_passage, ref=REF, number=2, op="edit", text="Agreed, Monday.")
     linked = await call(
-        world, "agent_for_deleter", specivo_link_passage, ref=REF, number=2, op="link", target_ref="MPA-1"
+        world, "agent_for_deleter", specivo_link_passage, ref=REF, number=2, op="link", other_ref="MPA-1"
     )
     assert linked.startswith(f"Linked p2 of {REF}.")
     created = await call(

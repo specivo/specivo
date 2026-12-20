@@ -192,6 +192,55 @@ credentials, and switch its Hermes receivers off.
 - **What to do:** delete the `KILL_TOKEN=` line from `.env` if you have one. A value left there is
   ignored, so it does not stop the upgrade.
 
+### MCP tools: renamed parameters and shorter answers
+
+Parameters that name an item now follow one scheme: `ref` for an item of any kind, `issue_ref` for an
+issue, `other_ref` for the second end of a pairing. The old names are gone (no aliases):
+
+| Tool | Old parameter | New parameter |
+|---|---|---|
+| `specivo_add_relation` | `issue_to_key` | `other_ref` |
+| `specivo_metadata` | `target_ref` | `ref` |
+| `specivo_tag` | `target_ref` | `ref` |
+| `specivo_dismiss_finding` | `subject_ref` | `ref` |
+| `specivo_decisions` | `target_ref` (link, unlink) | `other_ref` |
+| `specivo_decisions` | `item_ref` (list filter) | `ref` |
+| `specivo_link_passage` | `target_ref` | `other_ref` |
+
+The REST API keeps its field names (`issue_to_key` on `POST /api/v1/issues/{key}/relations/`).
+
+What the tools print changed too:
+
+- `specivo_show_issue` and `specivo_read_wiki` no longer print `Lock version:` (no issue or wiki tool needs
+  it from the agent). `Created:` and `Updated:` read `2026-12-20 17:25 Asia/Bangkok`: to the minute, in the
+  key owner's time zone, named.
+- Their `Links to:`, `Linked from:`, `Related:` and `Decisions:` lines list at most 8 items, titles cut
+  at 60 characters, then `+N more: specivo_get_links`.
+- `Possibly related (suggested, not linked):` lists up to 3 items without scores, and is left out with
+  `metadata_only=true`. `specivo_get_links(ref, include_suggestions=true)` has the scores.
+- Tool descriptions in `tools/list` no longer end with `Details: specivo_setup_guide(tool=...)`.
+- `specivo_setup_guide()` is about 15 KB instead of 57 KB: concepts, toolsets and workflows. Per-tool
+  detail is in each tool's full help (`specivo_setup_guide(tool="<name>")`).
+
+- **What to do:** update agent skills, prompts and scripts that call these tools with the old names.
+  A call with an old or unknown parameter name fails with the tool's parameter list, so an agent can
+  correct it.
+
+### External PostgreSQL 15 to 17 (migration `0163`)
+
+External PostgreSQL 15–17 can start Specivo again. If you are upgrading directly from 0.18.0,
+take a [backup](backup-restore.md) and stop the whole Specivo stack before starting the 0.20.0
+image against your existing supported external database. The image applies the intervening
+migrations. The [0.19.0 upgrade steps](#upgrade-steps-0190) describe the other preparation for
+those migrations. For a direct upgrade to 0.20.0, the server can be PostgreSQL 15 or newer.
+
+If you are moving a 0.19.0 database to PostgreSQL 15 or 16, upgrade Specivo to 0.20.0
+on the original server before taking the dump. Migration `0163` replaces an AI usage
+constraint whose original expression requires PostgreSQL 17 or newer. A downgrade
+across that migration needs PostgreSQL 17 or newer.
+The [database check](configuration.md#database-check) shows the server version, extension
+checks, and the warning for majors outside continuous testing.
+
 ## Upgrading to 0.19.0
 
 Specivo 0.19.0 is built for large instances. It runs 23 migrations (`0138` to `0160`), puts time

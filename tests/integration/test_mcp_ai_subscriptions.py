@@ -28,6 +28,7 @@ from specivo.mcp.ai_subscription_tools import SubscriptionPeriod
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.docs import generate_setup_guide
 from specivo.mcp.register.ai_spend import specivo_ai_subscriptions
+from specivo.mcp.server import mcp as mcp_server
 from specivo.models.ai_subscription import AiSubscription
 from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
@@ -153,12 +154,12 @@ INVOICES = (
 async def test_the_tool_is_registered_and_documented() -> None:
     tools = {tool.name: tool for tool in await server.mcp.list_tools()}
     assert "specivo_ai_subscriptions" in tools
-    description = server.mcp.tool_help("specivo_ai_subscriptions") or ""
+    description = mcp_server.tool_help("specivo_ai_subscriptions") or ""
     for word in ("list", "presets", "add", "update", "end", "delete", "all or nothing", "project-limited"):
         assert word in description
-    guide = generate_setup_guide()
-    assert "`specivo_ai_subscriptions`" in guide
-    assert "Register AI subscriptions from invoices" in guide
+    assert "Subscriptions" in generate_setup_guide()
+    help_text = mcp_server.tool_help("specivo_ai_subscriptions") or ""
+    assert "presets" in help_text and "invoice" in help_text
 
 
 # ---------------------------------------------------------------------------

@@ -49,7 +49,7 @@ dev = [
     "mypy>=1.13",
     "import-linter>=2.16",
     "diff-cover>=11.0.1",
-    "radon>=6.0.1",
+    "complexipy>=9.0.0",
     "pre-commit>=4.7.0",
 ]
 

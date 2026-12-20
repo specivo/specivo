@@ -71,7 +71,7 @@ async def test_dismiss_then_the_report_leaves_it_out(world: World) -> None:
         specivo_dismiss_finding,
         project_key=world.prefix,
         rule="resolved_without_docs",
-        subject_ref=feature,
+        ref=feature,
     )
     assert "permission" in denied.lower()
     done = await call(
@@ -80,7 +80,7 @@ async def test_dismiss_then_the_report_leaves_it_out(world: World) -> None:
         specivo_dismiss_finding,
         project_key=world.prefix,
         rule="resolved_without_docs",
-        subject_ref=feature,
+        ref=feature,
         reason="Internal tool",
     )
     assert done.startswith(f"Dismissed resolved_without_docs for {feature} (dismissal #")
@@ -97,6 +97,6 @@ async def test_a_project_limited_key_cannot_reach_another_project(world: World) 
         specivo_dismiss_finding,
         project_key=world.prefix,
         rule="orphan_page",
-        subject_ref="wiki:KHM/lonely",
+        ref="wiki:KHM/lonely",
     )
     assert "not found" in error.lower()

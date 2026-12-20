@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
+from datetime import UTC
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -80,11 +83,39 @@ async def test_inline_lines_are_capped(db_session, world, monkeypatch):
         await page(db_session, world, world.home, f"Spoke {i}", "")
     await rebuild(db_session, root)
     read = await _read_wiki(db_session, world.reader, world.home.key, "hub", metadata_only=True)
-    assert "; ... and 2 more" in read
+    assert "; +2 more: specivo_get_links" in read
+
+
+async def test_reads_print_minutes_in_the_reader_zone_and_no_lock_version(db_session, world):
+    await page(db_session, world, world.home, "Runbook", "")
+    root = await issue(db_session, world, world.home, "Root")
+    world.reader.timezone = "Asia/Bangkok"
+    shown = await _show_issue(db_session, world.reader, root.display_key, metadata_only=True)
+    for label in ("Created", "Updated"):
+        line = next(li for li in shown.splitlines() if li.startswith(f"{label}: "))
+        assert re.fullmatch(rf"{label}: \d{{4}}-\d{{2}}-\d{{2}} \d{{2}}:\d{{2}} Asia/Bangkok", line), line
+    local = root.created_at.astimezone(ZoneInfo("Asia/Bangkok")).strftime("%Y-%m-%d %H:%M")
+    assert f"Created: {local} Asia/Bangkok" in shown
+    world.reader.timezone = "Not/AZone"
+    utc_view = await _show_issue(db_session, world.reader, root.display_key, metadata_only=True)
+    assert f"Created: {root.created_at.astimezone(UTC).strftime('%Y-%m-%d %H:%M')} UTC" in utc_view
+    read = await _read_wiki(db_session, world.reader, world.home.key, "runbook", metadata_only=True)
+    assert "Lock version" not in shown and "Lock version" not in read
+
+
+async def test_inline_titles_are_cut(db_session, world):
+    long_title = "Spoke with a title far longer than an inline list should ever repeat in full"
+    root = await page(db_session, world, world.home, "Hub", f"[[{long_title}]]")
+    await page(db_session, world, world.home, long_title, "")
+    await rebuild(db_session, root)
+    read = await _read_wiki(db_session, world.reader, world.home.key, "hub", metadata_only=True)
+    line = next(li for li in read.splitlines() if li.startswith("Links to:"))
+    assert long_title not in line
+    assert long_title[:50] in line and line.endswith("…")
 
 
 def test_the_tool_is_registered_and_announced():
-    guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
+    guide = generate_setup_guide(fmt="generic")
     assert "specivo_get_links" in guide
     assert specivo_get_links.__doc__ and "backlinks" in specivo_get_links.__doc__
 
@@ -175,8 +206,9 @@ async def test_get_links_from_a_version_with_its_assignees_and_tags(db_session, 
 
 
 def test_the_tool_documents_structured_nodes():
-    guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
-    assert "version:ACME/<name>" in guide
+    guide = generate_setup_guide(fmt="generic")
+    assert "version:ACME/" in guide
+    assert "version:ACME/<name>" in (server.mcp.tool_help("specivo_get_links") or "")
     doc = specivo_get_links.__doc__ or ""
     assert "degree" in doc and "attachments" in doc
 
@@ -263,9 +295,12 @@ async def test_search_expand_lists_the_links_of_the_top_hits(db_session, world):
 
 
 def test_the_tools_document_expand_paths_filters_and_compact():
-    guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
-    for needle in ("expand=1", 'to="wiki:ACME/<slug>"', "filter=", 'format="compact"', "depth=3"):
+    guide = generate_setup_guide(fmt="generic")
+    for needle in ("expand=1", "`to=`", 'format="compact"'):
         assert needle in guide
+    help_text = server.mcp.tool_help("specivo_get_links") or ""
+    for needle in ("filter", "up to 3", "to=<ref>"):
+        assert needle in help_text
     doc = specivo_get_links.__doc__ or ""
     assert "to=<ref>" in doc and "no_path_within_4_hops" in doc and "compact" in doc
     assert "expand=1" in (specivo_search.__doc__ or "")
@@ -301,7 +336,7 @@ async def test_read_wiki_and_get_links_show_cross_project_wiki_links(db_session,
 
 
 def test_the_guide_and_the_wiki_help_name_the_cross_project_syntax():
-    guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
+    guide = generate_setup_guide(fmt="generic")
     assert "[[KEY:Page title]]" in guide and "wiki:KEY/slug" in guide
     from specivo.mcp.register.wiki import specivo_create_wiki, specivo_read_wiki
 

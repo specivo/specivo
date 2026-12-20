@@ -25,6 +25,7 @@ from specivo.mcp.ai_subscription_tools import SubscriptionPeriod
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.docs import generate_setup_guide
 from specivo.mcp.register.ai_spend import specivo_ai_billing_accounts, specivo_ai_subscriptions
+from specivo.mcp.server import mcp as mcp_server
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
@@ -237,4 +238,6 @@ async def test_subscription_tool_shows_the_account_link(db_session: AsyncSession
 
 def test_setup_guide_lists_the_tool() -> None:
     guide = generate_setup_guide(fmt="generic")
-    assert "specivo_ai_billing_accounts" in guide and "ai_billing_accounts_changed" in guide
+    assert "billing accounts" in guide
+    help_text = mcp_server.tool_help("specivo_ai_billing_accounts") or ""
+    assert "deactivate" in help_text and "route_patterns" in help_text

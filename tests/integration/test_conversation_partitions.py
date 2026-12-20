@@ -69,8 +69,15 @@ async def _conversation(session: AsyncSession, kind: str = "chat") -> int:
     )
 
 
-async def _passage(session: AsyncSession, conversation_id: int, at: datetime, kind: str = "chat") -> uuid.UUID:
-    passage_id = uuid7_at(at)
+async def _passage(
+    session: AsyncSession,
+    conversation_id: int,
+    at: datetime,
+    kind: str = "chat",
+    *,
+    passage_id: uuid.UUID | None = None,
+) -> uuid.UUID:
+    passage_id = passage_id or uuid7_at(at)
     await session.execute(
         text(
             "INSERT INTO conv.passages (kind, id, conversation_id, project_id, number, position, occurred_at,"
@@ -227,14 +234,21 @@ async def test_a_kind_without_a_conversation_gets_its_empty_list_partitions_but_
     email = await _conversation(session, "email")
     passage = await _passage(session, email, datetime(2031, 5, 20, tzinfo=UTC), kind="email")
     assert await _home(session, "passages", "id", passage) == "conv.passages_email_default"
-    # The level's default takes the identity of passage_revisions.seq (created after the attach).
-    await session.execute(
+    # PostgreSQL 17 added identity inheritance for direct partition inserts.
+    # Older majors generate the sequence value when the insert names the root,
+    # which is the way the application writes revisions.
+    server_version = await session.scalar(text("SELECT current_setting('server_version_num')::integer"))
+    target = "conv.passage_revisions_email_default" if server_version >= 170000 else "conv.passage_revisions"
+    result = await session.execute(
         text(
-            "INSERT INTO conv.passage_revisions_email_default (kind, id, conversation_id, action)"
-            " VALUES ('email', :id, :c, 'import')"
+            f"INSERT INTO {target} (kind, id, conversation_id, action)"
+            " VALUES ('email', :id, :c, 'import') RETURNING seq, tableoid::regclass::text"
         ),
         {"id": uuid7_at(datetime(2031, 5, 20, tzinfo=UTC)), "c": email},
     )
+    seq, relation = result.one()
+    assert seq > 0
+    assert relation == "conv.passage_revisions_email_default"
 
 
 async def test_a_lock_timeout_skips_that_month_and_creates_the_others(
@@ -525,6 +539,16 @@ async def test_waiting_months_are_found_in_utc_whatever_the_session_time_zone(se
 
     assert created["chat"] == [f"conv.{table}_chat_2026_05" for table in TABLES]
     assert await _home(session, "passages", "id", first_instant) == "conv.passages_chat_2026_05"
+
+
+async def test_non_v7_ids_do_not_create_a_waiting_month(session: AsyncSession) -> None:
+    chat = await _conversation(session)
+    await conversations.ensure_partitions(session, today=TODAY)
+    passage_id = uuid.UUID("0196c18c-6e00-4000-8000-000000000001")
+    await _passage(session, chat, OLD, passage_id=passage_id)
+
+    assert await ensure_conversation_partitions(session, today=TODAY) == {}
+    assert await _home(session, "passages", "id", passage_id) == "conv.passages_chat_default"
 
 
 async def _cross_month_redaction(session: AsyncSession, chat: int) -> tuple[uuid.UUID, uuid.UUID]:

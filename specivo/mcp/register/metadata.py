@@ -186,21 +186,16 @@ async def specivo_delete_metadata_schema(
         "view_issues, the rest edit_issues."
     ),
     params={
-        "target_ref": "'issue:ACME-12' (or 'ACME-12') or 'wiki:ACME/slug'.",
+        "ref": "'ACME-12' (or 'issue:ACME-12') or 'wiki:ACME/slug'.",
         "key": "Metadata key.",
         "op": "",
         "value": "set: any JSON; append/remove: a value or list.",
     },
 )
 async def specivo_metadata(
-    target_ref: Annotated[
+    ref: Annotated[
         str,
-        Field(
-            description=(
-                "Scheme-prefixed entity reference, e.g. 'issue:ACME-12'. "
-                "Bare issue refs like 'ACME-12' are accepted for backward compatibility."
-            ),
-        ),
+        Field(description="The issue ('ACME-12' or 'issue:ACME-12') or wiki page ('wiki:ACME/slug')."),
     ],
     key: Annotated[str, Field(description="Metadata key to mutate.")],
     op: Annotated[
@@ -239,4 +234,4 @@ async def specivo_metadata(
     checked, so old values under other keys never block the call.
     """
     async with _get_session_and_user() as (session, user):
-        return await _metadata(session, user, target_ref, key, op, value)
+        return await _metadata(session, user, ref, key, op, value)

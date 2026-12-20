@@ -240,12 +240,13 @@ async def test_notifications_pass_untouched() -> None:
 
 
 def test_the_setup_guide_explains_toolsets() -> None:
-    guide = generate_setup_guide(fmt="generic", mcp_server=mcp)
+    guide = generate_setup_guide(fmt="generic")
     assert "## Toolsets" in guide
     assert "?toolsets=core,ai-spend" in guide
     for name in TOOLSETS:
         assert f"**{name}**" in guide
-    assert "`specivo_create_sprint`" in guide.split("## Toolsets", 1)[1].split("## Standard workflows", 1)[0]
+    # One line per toolset: the tool names are in tools/list and each tool's help, not here.
+    assert "`specivo_create_sprint`" not in guide.split("## Toolsets", 1)[1].split("## Standard workflows", 1)[0]
 
 
 def test_read_only_keeps_the_tools_marked_read_only() -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.mcp.docs import generate_setup_guide
+from specivo.mcp.server import mcp as mcp_server
 from specivo.mcp.tools import _show_issue
 from specivo.models.issue_source_ref import IssueSourceRef
 from tests.factories.issue import IssueFactory
@@ -54,4 +54,4 @@ async def test_mcp_show_issue_without_a_number_says_nothing(db_session: AsyncSes
 
 
 def test_the_setup_guide_mentions_it() -> None:
-    assert "Imported from: RT #123" in generate_setup_guide()
+    assert "Imported from: RT #123" in (mcp_server.tool_help("specivo_show_issue") or "")

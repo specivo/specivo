@@ -59,7 +59,7 @@ LINK_OPS: tuple[str, ...] = ("link", "unlink", "create_issue", "decision", "acti
 class PassageLinkIn:
     """The arguments of ``specivo_link_passage`` past the ref, op and selection."""
 
-    target_ref: str | None = None
+    other_ref: str | None = None
     link_type: str | None = None
     subject: str | None = None
     tracker: str | None = None
@@ -138,11 +138,11 @@ async def _link_out(session: AsyncSession, link: Any, user: User) -> PassageLink
     return out
 
 
-def _target_ref(data: PassageLinkIn, op: str) -> str:
-    value = (data.target_ref or "").strip()
+def _other_ref(data: PassageLinkIn, op: str) -> str:
+    value = (data.other_ref or "").strip()
     if not value:
         raise ValidationError(
-            message=f"op='{op}' needs target_ref: an issue key (ACME-41) or a page (wiki:ACME/slug)", field="target_ref"
+            message=f"op='{op}' needs other_ref: an issue key (ACME-41) or a page (wiki:ACME/slug)", field="other_ref"
         )
     return value
 
@@ -184,7 +184,7 @@ async def _assignee_id(session: AsyncSession, user: User, assignee: str | None) 
 async def _link(
     session: AsyncSession, user: User, target: _Target, sel: Selection, data: PassageLinkIn
 ) -> tuple[str, str]:
-    to = _target_ref(data, "link")
+    to = _other_ref(data, "link")
     body = validated(PassageLinkCreate, {"target": to, "link_type": data.link_type or "discussed", **sel.body()})
     try:
         link = await _links.link(session, target.meeting, body, user)
@@ -200,7 +200,7 @@ async def _link(
 async def _unlink(
     session: AsyncSession, user: User, target: _Target, sel: Selection, data: PassageLinkIn
 ) -> tuple[str, str]:
-    to = _target_ref(data, "unlink")
+    to = _other_ref(data, "unlink")
     if data.link_type is not None and data.link_type not in LINK_TYPES:
         raise ValidationError(message=f"link_type must be one of: {', '.join(LINK_TYPES)}", field="link_type")
     number = int(sel.number or 0)
@@ -322,6 +322,6 @@ def _audit_details(op: str, outcome: str, sel: Selection, data: PassageLinkIn) -
         extra["excerpt_id"] = sel.excerpt_id
     if sel.parts is not None:
         extra["parts"] = len(sel.parts)
-    if data.target_ref and op in ("link", "unlink"):
-        extra["target_ref"] = one_line(data.target_ref.strip())[:300]
+    if data.other_ref and op in ("link", "unlink"):
+        extra["target_ref"] = one_line(data.other_ref.strip())[:300]
     return extra

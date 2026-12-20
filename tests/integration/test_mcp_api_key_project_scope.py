@@ -124,7 +124,7 @@ async def test_writes_outside_the_limit_are_refused_and_inside_succeed(
     assert "not found" in await _refused(specivo_log_time(project_key=b_key, hours=1.0, activity_id=w.activity_id))
     assert "not found" in await _refused(specivo_create_wiki(project_key=b_key, title="Injected", text="nope"))
     assert "not found" in await _refused(
-        specivo_add_relation(issue_ref=w.a_issue["key"], issue_to_key=w.b_issue["key"], relation_type="relates")
+        specivo_add_relation(issue_ref=w.a_issue["key"], other_ref=w.b_issue["key"], relation_type="relates")
     )
     assert "not found" in await _refused(specivo_move_issue(issue_ref=w.a_issue["key"], target_project_key=b_key))
 

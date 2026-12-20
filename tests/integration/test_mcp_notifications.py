@@ -507,7 +507,7 @@ async def test_validation_raises_instead_of_returning_an_error_string(db_session
 async def test_the_tool_is_in_core_with_a_short_description_and_full_help() -> None:
     tools = {tool.name: tool for tool in await server.mcp.list_tools()}
     tool = tools["specivo_notifications"]
-    assert "Details: specivo_setup_guide(tool='specivo_notifications')" in (tool.description or "")
+    assert "specivo_setup_guide(tool=" not in (tool.description or "")
     assert tool.annotations is not None
     assert (tool.annotations.read_only_hint, tool.annotations.idempotent_hint) == (False, True)
     assert (tool.annotations.destructive_hint, tool.annotations.open_world_hint) == (False, False)

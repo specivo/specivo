@@ -1,7 +1,7 @@
 """Record recurring skips when the template status is no longer allowed.
 
 Revision ID: 0164
-Revises: 0162
+Revises: 0163
 
 Downgrading preserves the skipped occurrences and clears the new reason,
 so those occurrences cannot be created later in a burst.
@@ -10,7 +10,7 @@ so those occurrences cannot be created later in a burst.
 from alembic import op
 
 revision = "0164"
-down_revision = "0162"
+down_revision = "0163"
 branch_labels = None
 depends_on = None
 

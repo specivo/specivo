@@ -33,9 +33,8 @@ async def _read_wiki(
         f"Wiki: {one_line(page.title)}",
         f"Slug: {page.slug}",
         f"Version: {content.version}",
-        f"Lock version: {page.lock_version}",
     ]
-    lines.extend(await _link_lines(session, user, ("wiki_page", page.id)))
+    lines.extend(await _link_lines(session, user, ("wiki_page", page.id), suggestions=not metadata_only))
     if not metadata_only:
         lines.extend(_page_lines(content.text or "", search))
     await _log_tool(

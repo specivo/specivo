@@ -61,8 +61,8 @@ CI runs these checks on every pull request to `main` or a `release/*` branch. Ru
 uv run pre-commit install   # once: ruff, formatting, layer and ESLint checks on every commit
 make lint                   # ruff check, ruff format --check, import-linter, mypy
 make lint-js                # ESLint on the frontend sources (frontend/js)
-make complexity             # informational complexity report (radon)
-make complexity-diff        # the same, for your change only: run it before the tests and fix what grows
+make complexity             # informational cognitive complexity report (complexipy)
+make complexity-diff        # structure check for your change only: run it before the tests
 make test-cov && make coverage-diff   # coverage of the lines you changed
 ```
 

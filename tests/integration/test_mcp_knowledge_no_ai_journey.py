@@ -106,7 +106,7 @@ async def test_the_journey_with_no_ai(world: World, db_session: AsyncSession, no
         op="link",
         number=1,
         link_type="implemented_by",
-        target_ref=migrate_ref,
+        other_ref=migrate_ref,
     )
     assert migrate_ref in linked
 

@@ -307,7 +307,7 @@ async def _metadata(  # noqa: C901, PLR0912, PLR0915
     target = registry.get(scheme)
     if target is None:
         known = ", ".join(registry.schemes()) or "(none)"
-        raise ValidationError(f"unknown metadata target scheme '{scheme}'. Known schemes: {known}", field="target_ref")
+        raise ValidationError(f"unknown metadata target scheme '{scheme}'. Known schemes: {known}", field="ref")
 
     if not key:
         raise ValidationError("key must be a non-empty string", field="key")

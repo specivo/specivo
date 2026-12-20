@@ -150,13 +150,19 @@ test-unit:
 	$(RUN) pytest -m unit
 
 test-integration:
-	$(RUN) pytest -m integration
+	@status=0; \
+	$(RUN) pytest -m 'integration and not serial and not e2e' || status=$$?; \
+	$(RUN) pytest -m 'integration and (serial or e2e)' -n 0 || status=$$?; \
+	exit $$status
 
 test-service:
 	$(RUN) pytest -m service
 
 test-cov:
-	$(RUN) pytest --cov=specivo --cov-report=html --cov-report=term --cov-report=xml
+	@status=0; \
+	$(RUN) pytest -m 'not serial and not e2e' --cov=specivo --cov-report= || status=$$?; \
+	$(RUN) pytest -m 'serial or e2e' -n 0 --cov=specivo --cov-append --cov-report=html --cov-report=term --cov-report=xml || status=$$?; \
+	exit $$status
 
 # E2E (Playwright) — requires test DB running (make test-db-up) and built
 # frontend bundles, which every e2e target builds first.
@@ -224,18 +230,16 @@ lint-js:
 			sh -c "npm ci --prefer-offline --no-audit --no-fund && npm run lint"; \
 	fi
 
-# Complexity report (informational): functions graded D or worse, and modules
-# with a maintainability index of B or worse.
+# Informational report of functions above cognitive complexity 15.
 complexity:
-	$(RUN) radon cc specivo -n D -s --total-average
-	$(RUN) radon mi specivo -n B -s
+	$(RUN) complexipy specivo --max-complexity-allowed 15 --failed --ignore-complexity --no-ignore --plain
 
 # The release branch this branch was cut from (newest local release/*).
 BASE ?= $(shell git for-each-ref --sort=-committerdate --format='%(refname:short)' 'refs/heads/release/*' | head -1)
 
 # Structure check of the current change only (committed or not) against BASE:
-# functions graded C or worse that are new or more complex, maintainability
-# drops, new complexity noqa, modules over 800 lines that grew. Run it once the
+# functions above cognitive complexity 15 that are new or more complex,
+# new complexity noqa, and modules over 800 lines that grew. Run it once the
 # code and its tests are written, before the first test run. Never fails.
 complexity-diff:
 	$(RUN) python scripts/complexity_diff.py --base "$(BASE)"
@@ -325,7 +329,8 @@ smoke-external-db:
 test-ci:
 	$(remove-old-test-redis)
 	$(TEST_COMPOSE) up -d --wait
-	$(RUN) pytest -m 'not e2e' || ($(TEST_COMPOSE) down; exit 1)
+	$(RUN) pytest -m 'not serial and not e2e' || ($(TEST_COMPOSE) down; exit 1)
+	$(RUN) pytest -m 'serial and not e2e' -n 0 || ($(TEST_COMPOSE) down; exit 1)
 	$(TEST_COMPOSE) down
 
 # -----------------------------------------------------------------------------

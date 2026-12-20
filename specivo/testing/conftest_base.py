@@ -188,8 +188,13 @@ async def db_engine(request: pytest.FixtureRequest) -> AsyncGenerator[AsyncEngin
     try:
         yield engine
     finally:
-        await audit_rows.delete(engine)
-    await engine.dispose()
+        try:
+            await audit_rows.delete(engine)
+        finally:
+            # Disposing the pool leaves compiled statements on the engine, which
+            # can outlive the test through SQLAlchemy's event and execution objects.
+            engine.clear_compiled_cache()
+            await engine.dispose()
     if crossed:
         pytest.fail(cross_schema_guard.report(crossed), pytrace=False)
 

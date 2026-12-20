@@ -58,7 +58,7 @@ async def test_tag_writes_are_refused_when_the_person_may_not(db_session: AsyncS
     hidden = who != "for_dana"
     for op, value in (("add", "new"), ("remove", "kept"), ("set", ["other"])):
         with pytest.raises(ToolError) as exc:
-            await _call(w, who, target_ref=w.seed_key, op=op, value=value)
+            await _call(w, who, ref=w.seed_key, op=op, value=value)
         assert ("not found" if hidden else "may not make this change") in str(exc.value), exc.value
         assert "Seed" not in str(exc.value)
     assert await _tag_names(db_session, w.seed_id) == ["kept"]
@@ -73,13 +73,13 @@ async def test_tag_writes_work_for_an_agent_of_a_member_and_an_autonomous_one(
     db_session: AsyncSession, world: World, who: str
 ) -> None:
     w = world
-    await _call(w, who, target_ref=w.seed_key, op="add", value="new")
-    await _call(w, who, target_ref=w.seed_key, op="remove", value="kept")
+    await _call(w, who, ref=w.seed_key, op="add", value="new")
+    await _call(w, who, ref=w.seed_key, op="remove", value="kept")
     assert await _tag_names(db_session, w.seed_id) == ["new"]
-    await _call(w, who, target_ref=w.seed_key, op="set", value=["set", "more"])
+    await _call(w, who, ref=w.seed_key, op="set", value=["set", "more"])
     assert await _tag_names(db_session, w.seed_id) == ["more", "set"]
 
 
 async def test_reading_tags_is_not_a_write(world: World) -> None:
     """``dana`` may read the issue: her agent lists its tags."""
-    assert "kept" in await _call(world, "for_dana", target_ref=world.seed_key, op="get")
+    assert "kept" in await _call(world, "for_dana", ref=world.seed_key, op="get")

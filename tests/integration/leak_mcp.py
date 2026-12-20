@@ -185,7 +185,7 @@ MCP_WRITES: tuple[McpWrite, ...] = (
     McpWrite(
         "link_passage.link",
         "specivo_link_passage",
-        lambda cw: {"ref": _ref(cw), "op": "link", "number": 3, "target_ref": cw.issue2_ref, "link_type": "action_for"},
+        lambda cw: {"ref": _ref(cw), "op": "link", "number": 3, "other_ref": cw.issue2_ref, "link_type": "action_for"},
     ),
     McpWrite(
         "link_passage.decision",
@@ -215,7 +215,7 @@ MCP_WRITES: tuple[McpWrite, ...] = (
         lambda cw: {
             "project_key": cw.key,
             "rule": "action_item_without_issue",
-            "subject_ref": f"action_item:{cw.key}/{cw.action_item_id}",
+            "ref": f"action_item:{cw.key}/{cw.action_item_id}",
         },
     ),
     McpWrite(
