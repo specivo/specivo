@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from specivo.api.v1.router import api_router
+from specivo.core.ai_usage_partitions import ready as ai_usage_partitions_ready
 from specivo.core.api_audit import ApiRequestAuditMiddleware, flush_open_windows
 from specivo.core.app_url import base_path
 from specivo.core.audit_batch import AuditBatchMiddleware
@@ -198,6 +199,13 @@ def get_plugin_manager() -> PluginManager:
     if _plugin_manager is None:
         raise RuntimeError("PluginManager is not initialized — create_app() has not been called")
     return _plugin_manager
+
+
+async def _system_partition_status(session: AsyncSession) -> str:
+    status = await recent_partition_status(session)
+    if status not in PARTITIONS_DEGRADED and not await ai_usage_partitions_ready(session):
+        return "missing"
+    return status
 
 
 def create_app() -> FastAPI:  # noqa: C901, PLR0915
@@ -445,8 +453,8 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
         (``redis_memory``: ``ok``, ``high`` past ``VALKEY_MEMORY_WARN_MB``, or
         ``unknown``), never the version or numbers. The bundled nginx serves
         this route only to internal networks.
-        ``partitions``: ``missing`` when a conversation kind in use lacks next
-        month's partition (the daily task or a worker start creates it),
+        ``partitions``: ``missing`` when a conversation kind in use or AI usage
+        lacks a required monthly partition (a worker creates it),
         ``blocked`` when a month is pointed into by history rows of another
         month (kept in the default partition, never dropped: see the admin
         dashboard; read by the daily partition task and kept in Valkey, so
@@ -472,7 +480,7 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
                 await conn.execute(text("SELECT 1"))
                 with suppress(Exception):  # a failed read leaves it unknown; the database itself answered
                     async with AsyncSession(bind=conn) as session:
-                        partitions_status = await recent_partition_status(session)
+                        partitions_status = await _system_partition_status(session)
         except Exception as exc:  # noqa: BLE001 - the health check reports any failure as "error"
             logging.getLogger(__name__).error("Health check DB error: %s", describe_error(exc))
             db_status = "error"

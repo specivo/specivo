@@ -115,7 +115,7 @@ class AgentWorkActivity(Base, TimestampMixin):
 
     # -- anchor ----------------------------------------------------------------
     usage_entry_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("ai_usage_entries.id", ondelete="CASCADE"), nullable=False
+        BigInteger, ForeignKey("ai_usage_entry_keys.id", ondelete="CASCADE"), nullable=False
     )
 
     # -- group -----------------------------------------------------------------
