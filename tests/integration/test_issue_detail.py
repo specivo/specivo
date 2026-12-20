@@ -798,6 +798,20 @@ async def test_activity_names_categories_projects_and_former_assignees(
     version = VersionFactory.build(project_id=_project.id, name="Detail 2.0")
     db_session.add_all([category, version])
     await db_session.flush()
+    # The parent must be a real issue: history hides keys that name no issue, from administrators too.
+    parent = await _issue_svc.create(
+        db_session,
+        _project,
+        IssueCreate(
+            project_key=_project.key,
+            tracker_id=_issue.tracker_id,
+            subject="Detail parent issue",
+            status_id=_issue.status_id,
+            priority_id=_issue.priority_id,
+        ),
+        admin_client.state.user,
+    )
+    await db_session.flush()
     journal = Journal(issue_id=_issue.id, project_id=_project.id, user_id=former.id, sequence=50)
     db_session.add(journal)
     await db_session.flush()
@@ -806,7 +820,7 @@ async def test_activity_names_categories_projects_and_former_assignees(
         ("project_id", str(other.id), str(_project.id)),
         ("assigned_to_id", str(former.id), None),
         ("fixed_version_id", "Sprint 4", str(version.id)),
-        ("parent_id", None, "DET-9"),
+        ("parent_id", None, parent.display_key),
     ]
     db_session.add_all(
         JournalDetail(journal_id=journal.id, property="attr", prop_key=key, old_value=old, new_value=new)
@@ -824,7 +838,7 @@ async def test_activity_names_categories_projects_and_former_assignees(
             ("Detail Old Home", _project.name),
             ("detail_former", "(none)"),
             ("Sprint 4", "Detail 2.0"),
-            ("(none)", "DET-9"),
+            ("(none)", parent.display_key),
         ):
             expected = (
                 f'changed from <span class="sp-change-old">{old}</span> to <span class="sp-change-new">{new}</span>'
