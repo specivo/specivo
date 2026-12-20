@@ -602,10 +602,14 @@ async def test_a_key_cannot_add_a_transition_to_a_role_its_person_s_agents_hold(
     resp = await _as(client, w, "session", "POST", "/admin/workflows/transitions/", json=body)
     assert resp.status_code == 201, resp.text
     transition_id = resp.json()["id"]
+    # Another transition stays, so the table never empties (an empty table allows every transition).
+    kept = {**body, "old_status_id": f.new, "new_status_id": f.other}
+    resp = await _as(client, w, "session", "POST", "/admin/workflows/transitions/", json=kept)
+    assert resp.status_code == 201, resp.text
     # Taking the transition away narrows the role: a key may.
     resp = await _as(client, w, "agent_a", "DELETE", f"/admin/workflows/transitions/{transition_id}/")
     assert resp.status_code == 204, resp.text
-    assert await _transitions(db_session, f, role_id) == set()
+    assert await _transitions(db_session, f, role_id) == {(f.new, f.other)}
 
 
 async def test_a_key_may_only_shrink_the_transitions_of_a_held_role_in_bulk(
