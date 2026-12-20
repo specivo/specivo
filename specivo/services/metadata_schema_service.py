@@ -295,9 +295,11 @@ class MetadataSchemaService:
         ``manage_project``. With *tracker_id*, the project-wide schemas and
         that tracker's.
         """
+        from specivo.services import acting_principal
         from specivo.services.permission_service import Permission, check_permission
 
         if not await check_permission(user, project_id, Permission.VIEW_ISSUES, session):
+            await acting_principal.refuse_held_back_admin(session, user)
             raise PermissionDeniedError(_("You do not have permission to view issues in this project"))
         schemas = await self.list_for_project(session, project_id, content_type=content_type)
         if tracker_id is not None:
