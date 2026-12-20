@@ -363,3 +363,17 @@ async def test_the_backfill_queues_projects_whose_glossary_changed(db_session, w
     await run_rematch(db_session, world.home.id)
     assert world.home.id not in await glossary_rematch.stale_project_ids(db_session)
     assert world.home.id not in await glossary_tasks._backfill_async()
+
+
+async def test_rematch_inserts_more_mentions_than_fit_in_one_statement(db_session, world):
+    concepts = [await _curate(db_session, world, f"Component {n}") for n in range(30)]
+    description = ", ".join(concept.name for concept in concepts)
+    sources = [await issue(db_session, world, world.home, f"Inventory {n}", description) for n in range(100)]
+
+    summary = await match_sources(db_session, world.home.id, [("issue", source.id) for source in reversed(sources)])
+    await db_session.commit()
+
+    assert summary.inserted == 3000
+    assert [row.source_issue_id for row in await _rows(db_session)] == [
+        source.id for source in sources for _ in concepts
+    ]

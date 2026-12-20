@@ -1,4 +1,4 @@
-"""Drop the audit log's BRIN index on created_at: PostgreSQL 18 is now the minimum.
+"""Drop the audit log's BRIN index on created_at.
 
 Create Date: 2026-12-18
 Revision ID: 0156
@@ -6,12 +6,10 @@ Revises: 0155
 
 ``idx_security_audit_created_at_brin`` served the reads of a stretch of the
 audit log with no other filter (the audit throttle sweep, the admin list
-filtered only by date) on PostgreSQL before 18, which cannot skip-scan a
-composite index. Specivo now needs PostgreSQL 18
-(``specivo.core.postgres_support.MIN_SUPPORTED_PG_MAJOR``), where those reads
-use the time B-tree ``ix_security_audit_created_at_id`` or a skip scan of a
-composite ending in ``created_at``; every audit insert stops paying for the
-BRIN.
+filtered only by date). The time B-tree ``ix_security_audit_created_at_id``
+covers those reads on all supported majors. PostgreSQL 18 and newer can also
+skip-scan a composite ending in ``created_at``. Audit inserts maintain one
+fewer index after the drop.
 
 The index is partitioned, and PostgreSQL cannot drop a partitioned index
 concurrently. ``DROP INDEX`` is a catalog change: it takes ``ACCESS

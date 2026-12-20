@@ -21,6 +21,7 @@ write path, so an oversized ``X-Request-ID`` or ``User-Agent`` loses no event.
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar, Token
@@ -251,6 +252,10 @@ class AuditEvent(StrEnum):
     # The admin generated, rotated or revoked a provider's SCIM token, or switched SCIM.
     SCIM_CONFIG_CHANGED = "scim_config_changed"
     SESSIONS_REVOKED = "sessions_revoked"
+    # An administrator's log shipper read a page of the audit export feed (details: ``after``, the
+    # cursor it read from, or ``since``; ``next_cursor``; ``count``; ``profile``). Written only for a page
+    # that held other events, so polling an idle instance adds nothing.
+    AUDIT_EXPORT_READ = "audit_export_read"
     # Money. A currency switched on or off for pickers (details: ``code``,
     # ``is_active``); the instance or a project reporting currency changed
     # (``scope`` instance/project, ``project_key``, ``old``, ``new``; a
@@ -440,6 +445,18 @@ class AuditEvent(StrEnum):
     # An administrator started a background embedding backfill of a model: ``model_id``, ``model_name``,
     # ``task_id``, ``reembed``, ``restart`` and the key's principal as above.
     EMBEDDING_BACKFILL_STARTED = "embedding_backfill_started"
+    # Someone asked for a full-text reindex or a link graph rebuild (``job`` fts_reindex or link_rebuild,
+    # ``scope`` instance or project:<id>, ``task_id``, ``restart``, ``force`` for a rebuild, and the key's
+    # principal as above). The job row records the same person (``maintenance_jobs.requested_by_id``).
+    MAINTENANCE_RUN_REQUESTED = "maintenance_run_requested"
+    # The audit log's own retention (``specivo.services.audit_retention``), written as the system: a month
+    # dropped (``partition``, ``bounds``, ``rows_estimate``, ``retention_months``, ``cutoff``), old rows
+    # deleted from the default partition (``rows``, ``cutoff``), a run that failed something (``failures``
+    # with each target's error class and SQLSTATE, ``consecutive_failures``), and the first clean run after.
+    AUDIT_PARTITION_DROPPED = "audit_partition_dropped"
+    AUDIT_ROWS_PRUNED = "audit_rows_pruned"
+    AUDIT_RETENTION_FAILED = "audit_retention_failed"
+    AUDIT_RETENTION_RECOVERED = "audit_retention_recovered"
     # The nightly conversations orphan sweep (``specivo.tasks.conversations``).
     CONVERSATION_ORPHAN_FOUND = "conversation_orphan_found"
     CONVERSATION_ACCESS_REPAIRED = "conversation_access_repaired"
@@ -814,6 +831,12 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.EMBEDDING_MODEL_RETIRED,
             AuditEvent.EMBEDDING_MODEL_RETIRE_FAILED,
             AuditEvent.EMBEDDING_BACKFILL_STARTED,
+            AuditEvent.MAINTENANCE_RUN_REQUESTED,
+            AuditEvent.AUDIT_PARTITION_DROPPED,
+            AuditEvent.AUDIT_ROWS_PRUNED,
+            AuditEvent.AUDIT_RETENTION_FAILED,
+            AuditEvent.AUDIT_RETENTION_RECOVERED,
+            AuditEvent.AUDIT_EXPORT_READ,
         ],
         AuditCategory.ADMINISTRATION,
     ),
@@ -906,6 +929,17 @@ def matching_events(query: str = "", category: AuditCategory | None = None) -> l
     )
 
 
+#: The version of each event type's ``details`` shape, for the export feed's ``schema_version``. Every
+#: type starts at 1 (not listed); raise a type's number when its details change in a way a receiver
+#: must know about (a key renamed, removed or given another meaning), and say so in the guide.
+EVENT_SCHEMA_VERSIONS: dict[AuditEvent, int] = {}
+
+
+def schema_version_of(event_type: str) -> int:
+    """The ``details`` schema version of *event_type* (1 unless :data:`EVENT_SCHEMA_VERSIONS` says otherwise)."""
+    return EVENT_SCHEMA_VERSIONS.get(AuditEvent(event_type), 1) if event_type in _VALID_EVENTS else 1
+
+
 #: Widths of the ``security_audit_logs`` columns a client's headers end up in.
 _REQUEST_ID_MAX = 36
 _USER_AGENT_MAX = 512
@@ -941,6 +975,9 @@ def _bounded(event: dict[str, Any]) -> dict[str, Any]:
         details = {**details, "query": query[:SEARCH_QUERY_MAX]}
     return {
         **event,
+        # Made when the event is recorded (the first time it passes here), kept on later passes.
+        "event_id": event.get("event_id") or uuid.uuid7(),
+        "schema_version": event.get("schema_version") or schema_version_of(str(event.get("event_type") or "")),
         "request_id": _cut(event.get("request_id"), _REQUEST_ID_MAX),
         "user_agent": _cut(event.get("user_agent"), _USER_AGENT_MAX),
         "ip_address": _cut(event.get("ip_address"), _IP_ADDRESS_MAX),
@@ -1050,6 +1087,9 @@ def record_event(
     details: dict[str, Any] | None = None,
     resource_type: str | None = None,
     resource_id: int | None = None,
+    project_id: int | None = None,
+    permission: str | None = None,
+    agent_session_id: int | None = None,
 ) -> bool:
     """Append an event to the bound audit buffer; ``True`` when it was buffered.
 
@@ -1064,12 +1104,14 @@ def record_event(
         return False
     context.events.append(
         {
+            "event_id": uuid.uuid7(),
             "event_type": str(event_type),
             "user_id": user_id,
             "resource_type": resource_type,
             "resource_id": resource_id,
-            "project_id": None,
-            "permission": None,
+            "project_id": project_id,
+            "permission": permission,
+            "agent_session_id": agent_session_id,
             "ip_address": context.ip_address,
             "request_id": context.request_id,
             "user_agent": context.user_agent,

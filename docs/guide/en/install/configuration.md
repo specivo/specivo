@@ -230,8 +230,8 @@ bundled database only. For backups of your own database, see
 
 ### Versions and extensions
 
-The same PostgreSQL majors apply as for the bundled database: **18** and **19** are tested and
-supported, and below 18 Specivo refuses to start. See
+External PostgreSQL is supported from **15**. The external database smoke test runs on **15**,
+**18**, and **19**. Specivo refuses to start on older majors. See
 [PostgreSQL version](#postgresql-version).
 
 The database needs four extensions:
@@ -250,7 +250,7 @@ iterative index scans, and compares every embedding on older releases (the bundl
 ### The database role and its privileges {#database-role}
 
 Specivo does not need a superuser. The migrations run as the role in `DATABASE_URL`, and the app
-uses the same role. Two setups work; both were tested on PostgreSQL 18 and 19.
+uses the same role. Choose one of the following privilege setups.
 
 **The role owns the database (simplest).** A superuser (or your cloud's admin role) runs, once:
 
@@ -262,9 +262,8 @@ CREATE EXTENSION vector;
 ```
 
 The migrations then create `pg_trgm`, `ltree` and `btree_gist` themselves: they are trusted
-extensions, which the owner of a database may create. pgvector is not a trusted extension on
-PostgreSQL 18 or 19, so the superuser creates it. As the owner, the role also has `CREATE` on the
-`public` schema, where Specivo keeps its tables.
+extensions, which the owner of a database may create. pgvector needs a superuser to create it.
+As the owner, the role also has `CREATE` on the `public` schema, where Specivo keeps its tables.
 
 **Someone else owns the database.** Then the role needs `USAGE` and `CREATE` on the `public` schema
 (PostgreSQL 15 and later no longer grant `CREATE` there to everyone), and either `CREATE` on the
@@ -450,12 +449,10 @@ the other's files as left over.
 
 ## PostgreSQL version
 
-Specivo supports PostgreSQL **18** and **19**. The full test suite runs on 19.
-PostgreSQL 18 is covered by the external database smoke test and the upgrade smoke test from 18 to 19.
-Below 18 Specivo does not start (see [Database check](#database-check)): since 0.19.0 its reads of
-the audit log rely on index skip scans, which PostgreSQL 18 added. The bundled database has always
-been 18 or newer; move an older [own database](#external-database-and-redis) to 18 or 19 with your
-provider's major version upgrade first (see [Upgrading an external database](#upgrading-an-external-database)).
+Specivo supports an [external PostgreSQL server](#external-database-and-redis) from **15**.
+The full test suite runs on 19. CI runs external database smoke tests on 15, 18, and 19,
+and tests the bundled upgrade from 18 to 19. [Database check](#database-check) warns on 15–17
+because they are outside the primary test range. PostgreSQL 15 is required for `NULLS NOT DISTINCT` unique constraints.
 
 The bundled database is PostgreSQL 19 unless you choose otherwise with `SPECIVO_PG_IMAGE`:
 
@@ -471,8 +468,8 @@ refuses to start and says so. To move an
 existing database to a newer major, run `scripts/pg-upgrade.sh`, as described in
 [Upgrading PostgreSQL](upgrading.md#upgrading-postgresql).
 
-With your [own database](#external-database-and-redis), the same majors apply, and
-`SPECIVO_PG_IMAGE` does not apply: see [Upgrading an external database](#upgrading-an-external-database).
+Use your provider's major version upgrade process to move an external server to a newer major.
+See [Upgrading an external database](#upgrading-an-external-database).
 
 ## PostgreSQL settings profiles {#postgresql-profiles}
 
@@ -714,7 +711,7 @@ Database check passed.
 It **stops the start** when Specivo cannot use the database: the container exits, the log says why
 and how to fix it, and Docker restarts the container until the database is fixed. That happens when:
 
-- the server is older than PostgreSQL 18;
+- the server is older than PostgreSQL 15;
 - one of the extensions Specivo needs, `vector` (pgvector **0.8** or later), `pg_trgm`,
   `btree_gist` and `ltree`, is not installed and the database role cannot create it: the server
   does not provide it, provides a pgvector older than 0.8, or refuses the role. The check tries
@@ -724,7 +721,7 @@ and how to fix it, and Docker restarts the container until the database is fixed
 - pgvector is installed but older than 0.8. Install a newer pgvector on the server and run
   `ALTER EXTENSION vector UPDATE;` as a superuser or the extension's owner.
 
-It **warns and starts** on a major newer than 19: it is not tested.
+It **warns and starts** on PostgreSQL 15–17 or on a major newer than 19.
 
 **Administration → Admin Dashboard** shows the PostgreSQL and pgvector versions in its
 **Database** card, with the same warnings. The card shows the installed pgvector only.
@@ -804,7 +801,11 @@ Each entry names the job (`embedding_backfill`, `embedding_model_retire`, `fts_r
 (`instance`, `project:<id>`, `model:<id>`), with `state` (`running`, `done` or `failed`, with the
 `error`: the error's type only, the full error is in the worker log), `processed` out of `total` (an estimate from the database statistics for an instance-wide
 run, flagged by `total_is_estimate`), `percent`, `started_at`, `last_batch_at` and `attempts`
-(1 plus one per resume). A job that still says `running` but whose `last_batch_at` is old lost its
+(1 plus one per resume). `requested_by_id` and `requested_by_login` name who started the current
+run, a resume included, and `run_options` how (`restart`, and `force` for a link rebuild); both
+are empty for a run the instance started itself (the hourly link backfill, the backfill after an
+upgrade, a command-line run). Asking for a run also writes `maintenance_run_requested` to the
+[audit log](audit-log.md#embedding-models). A job that still says `running` but whose `last_batch_at` is old lost its
 worker; start it again to resume. The status endpoints of each job carry the same record as `job`:
 `.../search/reindex/status/`, `.../links/rebuild/status/`,
 `/api/v1/admin/embedding-models/{id}/backfill/status/` and, for a model being deleted,
@@ -814,7 +815,7 @@ tries again with growing pauses; its status says `stale: true` when its task was
 
 A project manager who is not an administrator sees a project's search index and link rebuild
 progress (`state`, `processed`, `total`, `resumable`) and source count, but not the job's `cursor`,
-`params` or `task_id`, nor how many link sources were rebuilt or skipped and the per-source errors:
+`params`, `task_id` or who started it, nor how many link sources were rebuilt or skipped and the per-source errors:
 those depend on links into projects the manager may not see.
 
 A failed embedding backfill is retried once after a minute. Until then it keeps the model's run

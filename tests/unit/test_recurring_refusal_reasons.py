@@ -47,6 +47,7 @@ def test_a_last_writers_missing_permission_is_kept() -> None:
         ([GENERIC_REASON], False),
         ([None, "author_not_permitted"], True),
         (["last_writer_reassigned"], True),
+        (["template_status_not_allowed"], True),
         (["on_behalf_of_inactive"], True),
     ],
 )

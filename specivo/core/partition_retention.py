@@ -52,7 +52,8 @@ async def blocked_months(session: AsyncSession, group: SiblingGroup) -> list[dat
         rows = await session.scalars(
             text(
                 f"SELECT DISTINCT {target} FROM {_checked(child.parent)} c"  # noqa: S608
-                f" JOIN {_checked(parent.parent)} p ON {_join_on(ref)} WHERE {target} <> {source}"
+                f" JOIN {_checked(parent.parent)} p ON {_join_on(ref)}"
+                f" WHERE {target} IS NOT NULL AND {target} IS DISTINCT FROM {source}"
             )
         )
         months.update(rows.all())

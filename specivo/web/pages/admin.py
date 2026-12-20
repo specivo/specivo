@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
-from typing import Annotated, Any
+from datetime import datetime
+from typing import Annotated
 from urllib.parse import urlencode
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Form, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -16,12 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.app_url import prefixed
 from specivo.core.config import get_settings
-from specivo.core.constants import AUDIT_LOG_DEFAULT_DAYS
 from specivo.core.database import DB_SESSION
 from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.models.user import User as UserModel
-from specivo.services import conversation_partitions
+from specivo.services import audit_retention, conversation_partitions
 from specivo.services.acting_principal import account_holds_admin
 from specivo.services.ai_usage_rollup import rollup_status
 from specivo.services.api_key_scope import is_global_admin, project_keys_by_api_key
@@ -29,20 +28,12 @@ from specivo.services.api_key_service import ApiKeyService
 from specivo.services.db_preflight import PreflightReport, run_preflight
 from specivo.services.media_tools_status import media_tools_status
 from specivo.services.meeting_media_probe import recent_rejections, rejection_alarm
-from specivo.services.security_audit_service import (
-    EVENT_CATEGORIES,
-    AuditCategory,
-    SecurityAuditService,
-    events_in,
-    is_audit_event,
-    matching_events,
-)
+from specivo.services.security_audit_service import AuditCategory
 from specivo.services.settings_service import SettingsService
 from specivo.services.version_service import VersionService
 from specivo.services.workflow_service import WorkflowService
 from specivo.web.deps import get_current_user_optional, get_templates, redirect_to
-from specivo.web.pages.admin_audit_view import audit_range, audit_row, split_bound
-from specivo.web.pagination import LIST_PAGING, Paging
+from specivo.web.pages.admin_audit_view import user_audit_link, viewer_zone
 
 router = APIRouter(tags=["web-admin"], include_in_schema=False)
 logger = logging.getLogger(__name__)
@@ -51,7 +42,6 @@ _settings_svc = SettingsService()
 _version_svc = VersionService()
 _workflow_svc = WorkflowService()
 _api_key_svc = ApiKeyService()
-_audit_svc = SecurityAuditService()
 
 
 # ---------------------------------------------------------------------------
@@ -125,6 +115,7 @@ async def admin_dashboard(
     rejections = await recent_rejections(db, utcnow())
     partitions = await conversation_partitions.overview(db)
     usage_rollup = await rollup_status(db)
+    retention_failures = await audit_retention.failure_streak(db)
     now = utcnow()
     templates = get_templates()
     return templates.TemplateResponse(
@@ -142,6 +133,7 @@ async def admin_dashboard(
             "usage_rollup": usage_rollup,
             "usage_rollup_age_minutes": usage_rollup.age_minutes(now) if usage_rollup else None,
             "usage_rollup_stale": usage_rollup is not None and usage_rollup.stale(now),
+            "audit_retention_failures": retention_failures if retention_failures >= audit_retention.WARN_AFTER else 0,
         },
     )
 
@@ -1174,79 +1166,8 @@ async def admin_metadata_presets(
 
 
 # ---------------------------------------------------------------------------
-# Audit log
+# Account helpers (the audit log page itself is in ``admin_audit``)
 # ---------------------------------------------------------------------------
-
-#: Without a "from" date the viewer shows ``AUDIT_LOG_DEFAULT_DAYS`` days (a prefilled From
-#: date), which also lets PostgreSQL skip older partitions.
-
-
-def audit_category_labels() -> dict[AuditCategory, str]:
-    """The translated label of each audit category, in the order the filter lists them."""
-    from specivo.core.i18n import gettext as _
-
-    return {
-        AuditCategory.SIGN_IN: _("Sign-in"),
-        AuditCategory.ACCESS: _("Access"),
-        AuditCategory.AGENTS: _("Agents"),
-        AuditCategory.ISSUES_AND_WIKI: _("Issues and wiki"),
-        AuditCategory.ADMINISTRATION: _("Administration"),
-        AuditCategory.SSO: _("Single sign-on"),
-        AuditCategory.PROVISIONING: _("Provisioning"),
-        AuditCategory.SESSIONS: _("Sessions"),
-        AuditCategory.AI_USAGE: _("AI usage"),
-        AuditCategory.API_REQUESTS: _("API requests"),
-    }
-
-
-def _viewer_zone(user: User) -> ZoneInfo:
-    try:
-        return ZoneInfo(user.timezone or "UTC")
-    except ZoneInfoNotFoundError, ValueError:
-        return ZoneInfo("UTC")
-
-
-#: The audit log filter parameters, in the order the form and its links list them.
-_AUDIT_FILTER_KEYS = (
-    "category",
-    "event_type",
-    "login",
-    "project",
-    "date_from",
-    "time_from",
-    "date_to",
-    "time_to",
-    "ip",
-)
-
-
-def _audit_query(filters: dict[str, str], paging: Paging, *, without: str = "") -> str:
-    """The query string of the audit log with *filters*, leaving out *without*.
-
-    An empty ``date_from`` is kept: it means "no lower bound", unlike a missing one.
-    """
-    params = {k: filters[k] for k in _AUDIT_FILTER_KEYS if k != without and (filters[k] or k == "date_from")}
-    if paging.per_page != paging.default_per_page:
-        params["per_page"] = str(paging.per_page)
-    return urlencode(params)
-
-
-def user_audit_link(target: User, at: datetime, viewer: User, *, category: AuditCategory | None) -> str:
-    """The audit log link of an account's last sign-in or API call.
-
-    Filtered by the account's login and *category* (none: every event of the account), from an
-    hour before *at* in the viewer's timezone, so the entry is in view when the page opens.
-    Built from ``_AUDIT_FILTER_KEYS`` like every link of the viewer.
-    """
-    # Subtract in UTC, then show in the viewer's zone: a DST change must not shift the hour.
-    start = (at - timedelta(hours=1)).astimezone(_viewer_zone(viewer))
-    filters = dict.fromkeys(_AUDIT_FILTER_KEYS, "") | {
-        "login": target.login,
-        "category": category.value if category is not None else "",
-        "date_from": start.date().isoformat(),
-        "time_from": start.strftime("%H:%M:%S"),
-    }
-    return prefixed("/admin/audit-log/?" + _audit_query(filters, Paging()))
 
 
 def user_activity_link(target: User) -> str:
@@ -1257,210 +1178,7 @@ def user_activity_link(target: User) -> str:
 
 def _timestamp_title(at: datetime, viewer: User) -> str:
     """Full time of *at* in the viewer's timezone, with the zone name and the UTC time."""
-    zone = _viewer_zone(viewer)
+    zone = viewer_zone(viewer)
     local = at.astimezone(zone)
     utc = at.astimezone(ZoneInfo("UTC"))
     return f"{local:%Y-%m-%d %H:%M:%S} {zone.key} ({utc:%H:%M:%S} UTC)"
-
-
-@router.get("/admin/audit-log/event-types/")
-async def admin_audit_event_types(
-    user: Annotated[User, Depends(require_admin)],
-    q: str = Query("", max_length=100),
-    category: str = Query("", max_length=50),
-    offset: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=100),
-) -> list[dict[str, str]]:
-    """Search the audit event types for the event type filter: ``[{value, category}]``.
-
-    With a known *category* only its types are suggested.
-    """
-    labels = audit_category_labels()
-    chosen = AuditCategory(category) if category in AuditCategory.__members__.values() else None
-    events = matching_events(q, chosen)[offset : offset + limit]
-    return [{"value": event.value, "category": labels[EVENT_CATEGORIES[event]]} for event in events]
-
-
-@router.get("/admin/audit-log/", response_class=HTMLResponse)
-async def admin_audit_log(  # noqa: C901, PLR0912, PLR0913, PLR0915
-    request: Request,
-    user: Annotated[User, Depends(require_admin)],
-    db: AsyncSession = DB_SESSION,
-    category: str = "",
-    event_type: str = "",
-    login: str = "",
-    project: str = "",
-    date_from: str | None = None,
-    time_from: str = "",
-    date_to: str = "",
-    time_to: str = "",
-    ip: str = "",
-    paging: Paging = Depends(LIST_PAGING),
-) -> Response:
-    """Render the security audit log with its filters (a plain GET form).
-
-    From and To are a day with an optional time of day (seconds included) in
-    the viewer's timezone, given as ``date_from`` plus ``time_from`` or as one
-    ``date_from=YYYY-MM-DDTHH:MM:SS``. A day alone runs from 00:00:00 (From)
-    to the end of the day (To); a time is exact, and To includes its whole
-    second. Without ``date_from`` in the query the last ``AUDIT_LOG_DEFAULT_DAYS``
-    days are shown (the From date is prefilled); an empty ``date_from`` (the
-    field cleared) means no lower bound. The count stops past
-    ``AUDIT_LOG_COUNT_CAP`` rows and then reads ``1000+``.
-
-    ``login`` and ``project`` are the readable login and key, so links stay
-    shareable. A login no user has any more finds the rows that name it; a
-    key no project has any more finds the rows of the projects that had it
-    before they were deleted or renamed.
-    """
-    from specivo.core.i18n import gettext as _
-
-    zone = _viewer_zone(user)
-    labels = audit_category_labels()
-    default_range = date_from is None and not time_from.strip()
-    if date_from is None:
-        # A From time needs its own date; it never applies to the default day.
-        date_from = (
-            ""
-            if time_from.strip()
-            else (datetime.now(zone).date() - timedelta(days=AUDIT_LOG_DEFAULT_DAYS)).isoformat()
-        )
-    from_day, from_time = split_bound(date_from.strip(), time_from.strip())
-    to_day, to_time = split_bound(date_to.strip(), time_to.strip())
-    filters = {
-        "category": category.strip(),
-        "event_type": event_type.strip(),
-        "login": login.strip(),
-        "project": project.strip(),
-        "date_from": from_day,
-        "time_from": from_time,
-        "date_to": to_day,
-        "time_to": to_time,
-        "ip": ip.strip(),
-    }
-
-    errors: list[str] = []
-    field_errors: list[str] = []
-    notices: list[str] = []
-    event_types: list[str] | None = None
-    if filters["category"]:
-        if filters["category"] in AuditCategory.__members__.values():
-            event_types = events_in(AuditCategory(filters["category"]))
-        else:
-            errors.append(_("Unknown category."))
-    if filters["event_type"] and not is_audit_event(filters["event_type"]):
-        errors.append(_("Unknown event type."))
-
-    user_id: int | None = None
-    user_ids: list[int] | None = None
-    names_login: str | None = None
-    user_chip: dict[str, Any] | None = None
-    unmatched_login = ""
-    if filters["login"]:
-        person = await _audit_svc.user_for_login(db, filters["login"])
-        if person is not None:
-            user_id = person.id
-            user_chip = {
-                "value": person.login,
-                "label": person.display_name or person.login,
-                "login": person.login,
-                "display_name": person.display_name,
-                "avatar_url": person.avatar_url,
-                "avatar_color": str((person.preferences or {}).get("avatar_color") or ""),
-            }
-        elif await _audit_svc.login_is_named(db, filters["login"]):
-            names_login = filters["login"]
-            user_ids = await _audit_svc.former_user_ids(db, filters["login"])
-            notices.append(_("No user has this login now. Showing the events that name it."))
-            user_chip = {"value": filters["login"], "label": filters["login"]}
-        else:
-            # Shown under the field (unmatched_login), not as a flash message.
-            field_errors.append(_("No user has this login."))
-            unmatched_login = filters["login"]
-        if user_chip is not None:
-            user_chip["clear_url"] = "/admin/audit-log/?" + _audit_query(filters, paging, without="login")
-
-    project_id: int | None = None
-    project_ids: list[int] | None = None
-    project_chip: dict[str, Any] | None = None
-    unmatched_project = ""
-    if filters["project"]:
-        found = await _audit_svc.project_for_key(db, filters["project"])
-        if found is not None:
-            project_id = found.id
-            project_chip = {"value": found.key, "label": f"{found.name} ({found.key})"}
-        else:
-            project_ids = await _audit_svc.former_project_ids(db, filters["project"])
-            if project_ids:
-                notices.append(_("No project has this key now. Showing the events of the project that had it."))
-                project_chip = {"value": filters["project"], "label": filters["project"].upper()}
-            else:
-                field_errors.append(_("No project has this key."))
-                unmatched_project = filters["project"]
-        if project_chip is not None:
-            project_chip["clear_url"] = "/admin/audit-log/?" + _audit_query(filters, paging, without="project")
-
-    event_chip: dict[str, Any] | None = None
-    if filters["event_type"] and is_audit_event(filters["event_type"]):
-        event_chip = {
-            "value": filters["event_type"],
-            "label": filters["event_type"],
-            "clear_url": "/admin/audit-log/?" + _audit_query(filters, paging, without="event_type"),
-        }
-
-    after, before = audit_range(filters, zone, errors)
-    if len(filters["ip"]) > 45:
-        errors.append(_("The IP address is too long."))
-
-    rows: list[dict[str, Any]] = []
-    total = 0
-    total_label = ""
-    if not errors and not field_errors:
-        page = await _audit_svc.list_events(
-            db,
-            event_type=filters["event_type"] or None,
-            event_types=event_types,
-            user_id=user_id,
-            user_ids=user_ids,
-            project_id=project_id,
-            project_ids=project_ids,
-            names_login=names_login,
-            ip_address=filters["ip"] or None,
-            after=after,
-            before=before,
-            offset=paging.offset,
-            limit=paging.limit,
-        )
-        items, total = page.items, page.total
-        if page.total_is_lower_bound:
-            # The count is one row past its limit, so the pagination offers the next page; the label says "N+".
-            total_label = f"{page.total - 1}+"
-        logins, keys = await _audit_svc.names_for(db, items)
-        rows = [audit_row(item, logins, keys, labels) for item in items]
-
-    templates = get_templates()
-    return templates.TemplateResponse(
-        request,
-        "pages/admin/audit_log.html",
-        context={
-            "user": user,
-            "active_page": "admin",
-            "filters": filters,
-            "errors": errors,
-            "field_errors": field_errors,
-            "notices": notices,
-            "categories": list(labels.items()),
-            "event_chip": event_chip,
-            "user_chip": user_chip,
-            "project_chip": project_chip,
-            "unmatched_project": unmatched_project,
-            "unmatched_login": unmatched_login,
-            "rows": rows,
-            "total": total,
-            "total_label": total_label or None,
-            "default_days": AUDIT_LOG_DEFAULT_DAYS if default_range else None,
-            "paging": paging,
-            "zone": zone.key,
-            "page_query": urlencode({k: filters[k] for k in _AUDIT_FILTER_KEYS if filters[k] or k == "date_from"}),
-        },
-    )

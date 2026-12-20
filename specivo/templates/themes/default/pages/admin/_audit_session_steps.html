@@ -1,0 +1,18 @@
+{# The newest audit rows of one agent session, loaded under an expanded agent row of the audit log. #}
+<div class="sp-audit-steps-body" data-testid="audit-session-steps">
+  <div class="sp-audit-sub">{% trans id=session_id %}Agent session #%(id)s, newest steps{% endtrans %}</div>
+  {% if steps %}
+  <ol class="sp-audit-steps-list">
+    {% for step in steps %}
+    <li>
+      <time datetime="{{ step.created_at.isoformat() }}" class="sp-audit-time">{{ step.created_at | localtime(user.timezone, seconds=true) }}</time>
+      <code class="sp-audit-code">{{ step.event_type }}</code>
+      {% if step.project_key %}<span class="sp-audit-code">{{ step.project_key }}</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <div class="sp-audit-sub">{% trans %}No other rows of this session are left in the audit log.{% endtrans %}</div>
+  {% endif %}
+  {% if session_url %}<a href="{{ base }}{{ session_url }}" class="sp-audit-sub">{% if more %}{% trans %}All steps on the session page{% endtrans %}{% else %}{% trans %}Open the session page{% endtrans %}{% endif %}</a>{% endif %}
+</div>

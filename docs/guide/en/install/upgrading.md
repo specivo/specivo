@@ -226,6 +226,47 @@ What the tools print changed too:
   A call with an old or unknown parameter name fails with the tool's parameter list, so an agent can
   correct it.
 
+### External PostgreSQL 15 to 17 (migration `0163`)
+
+External PostgreSQL 15–17 can start Specivo again. If you are upgrading directly from 0.18.0,
+take a [backup](backup-restore.md) and stop the whole Specivo stack before starting the 0.20.0
+image against your existing supported external database. The image applies the intervening
+migrations. The [0.19.0 upgrade steps](#upgrade-steps-0190) describe the other preparation for
+those migrations. For a direct upgrade to 0.20.0, the server can be PostgreSQL 15 or newer.
+
+If you are moving a 0.19.0 database to PostgreSQL 15 or 16, upgrade Specivo to 0.20.0
+on the original server before taking the dump. Migration `0163` replaces an AI usage
+constraint whose original expression requires PostgreSQL 17 or newer. A downgrade
+across that migration needs PostgreSQL 17 or newer.
+The [database check](configuration.md#database-check) shows the server version, extension
+checks, and the warning for majors outside continuous testing.
+
+### Audit events get an event id (migration `0166`)
+
+Every security audit row gets a stable `event_id` and a `schema_version`, for the new
+[export feed](audit-log.md#export-feed). The migration fills the rows already there, so it
+rewrites the whole audit log once, in one transaction: allow about a minute per million rows. The
+audit log is locked until it ends (requests wait, so upgrade with the stack stopped as usual), and
+it needs **free disk space about the size of the whole audit log with its indexes**, freed again
+by autovacuum afterwards. Check the size before you upgrade:
+
+```bash
+docker compose exec db psql -U specivo -d specivo -c \
+  "SELECT pg_size_pretty(sum(pg_total_relation_size(inhrelid))) FROM pg_inherits WHERE inhparent = 'security_audit_logs'::regclass"
+```
+
+If the disk is short, lower `AUDIT_LOG_RETENTION_MONTHS` and let the daily job drop old months
+before upgrading, or add space.
+
+### Maintenance runs record who started them (migration `0167`)
+
+The search index rebuild, the link graph rebuild and the embedding backfill now record who asked
+for the current run (`requested_by_id`, `run_options` in the
+[job records](configuration.md#maintenance-jobs)), and asking for a reindex or a rebuild writes
+`maintenance_run_requested` to the audit log. The audit log's own retention writes a row for each
+month it drops and for repeated failures (see [Retention](audit-log.md#retention)). Runs from
+before the upgrade name nobody. Nothing to do by hand.
+
 ## Upgrading to 0.19.0
 
 Specivo 0.19.0 is built for large instances. It runs 23 migrations (`0138` to `0160`), puts time

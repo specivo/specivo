@@ -169,10 +169,11 @@ class _FunctionScores(ast.NodeVisitor):
     def __init__(self, source: str) -> None:
         self.lines = io.StringIO(source, newline=None).readlines()
         self.native_scores = {
-            (function.name.replace("::", "."), function.line_end): function.complexity
+            (function.name.replace("::", "."), function.line_end): function
             for function in code_complexity(source, no_ignore=True, with_plans=False).functions
         }
         self.scope: list[str] = []
+        self.child_ranges: list[list[tuple[int, int]]] = [[]]
         self.scores: dict[str, tuple[int, int]] = {}
 
     def _visit_scope(self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> None:
@@ -183,19 +184,37 @@ class _FunctionScores(ast.NodeVisitor):
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self._visit_scope(node)
 
-    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
-        name = ".".join([*self.scope, node.name])
-        score = self.native_scores.get((name, node.end_lineno))
-        if score is None:
+    def _local_score(
+        self, name: str, node: ast.FunctionDef | ast.AsyncFunctionDef, children: list[tuple[int, int]]
+    ) -> int:
+        function = self.native_scores.get((name, node.end_lineno))
+        offset = 0
+        if function is None:
             # Wrap an indented definition without rewriting its control flow
             # or stripping indentation from multiline strings.
             local = "".join(self.lines[node.lineno - 1 : node.end_lineno])
-            source = f"if True:\n{local}" if local[0].isspace() else local
-            score = code_complexity(source, no_ignore=True, with_plans=False).functions[0].complexity
+            wrapped = local[0].isspace()
+            source = f"if True:\n{local}" if wrapped else local
+            function = code_complexity(source, no_ignore=True, with_plans=False).functions[0]
+            offset = node.lineno - 1 - int(wrapped)
+        # Subtract each direct child's contribution as scored in this function.
+        # Its standalone score can be lower because the nesting depth resets.
+        child_score = sum(
+            part.complexity
+            for part in function.line_complexities
+            if any(start <= part.line + offset <= end for start, end in children)
+        )
+        return function.complexity - child_score
+
+    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        name = ".".join([*self.scope, node.name])
+        self.child_ranges.append([])
+        self._visit_scope(node)
+        score = self._local_score(name, node, self.child_ranges.pop())
+        self.child_ranges[-1].append((node.lineno, node.end_lineno or node.lineno))
         previous = self.scores.get(name)
         if previous is None or score > previous[0]:
             self.scores[name] = (score, node.lineno)
-        self._visit_scope(node)
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
         self.visit_FunctionDef(node)
