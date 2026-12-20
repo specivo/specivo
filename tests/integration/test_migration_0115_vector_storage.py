@@ -167,7 +167,7 @@ async def _new_ranking(model_id: int, query: str) -> list[tuple[int, float]]:
     engine = create_async_engine(os.environ["DATABASE_URL"])
     try:
         async with AsyncSession(engine) as session:
-            # At head only an active model may be the default (migration 0170).
+            # At head only an active model may be the default (migration 0169).
             await session.execute(
                 text(
                     "UPDATE embedding_models SET is_default = (id = :m),"

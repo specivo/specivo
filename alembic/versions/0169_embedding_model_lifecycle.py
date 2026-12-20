@@ -1,7 +1,7 @@
 """Embedding model lifecycle: states, file fingerprint, and the drop job's new name.
 
-Revision ID: 0170
-Revises: 0167
+Revision ID: 0169
+Revises: 0168
 
 - ``embedding_models.state`` (``building``, ``active``, ``retired``),
   ``fingerprint`` (hex SHA-256 of the model's files), ``activated_at`` and
@@ -28,8 +28,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0170"
-down_revision = "0167"
+revision = "0169"
+down_revision = "0168"
 branch_labels = None
 depends_on = None
 

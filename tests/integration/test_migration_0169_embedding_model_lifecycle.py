@@ -1,6 +1,6 @@
-"""Migration 0170: embedding model states and fingerprint, the drop job's name, no project_embedding_configs.
+"""Migration 0169: embedding model states and fingerprint, the drop job's name, no project_embedding_configs.
 
-Seeded at 0167: a default model, a second model, a retire job row and an
+Seeded at 0168: a default model, a second model, a retire job row and an
 interrupted backfill job row. Upgrade makes the default ``active`` (activated
 when it was registered) and the other ``retired`` with no ``retired_at`` (so
 the grace-period drop never takes it), renames the job row to
@@ -59,7 +59,7 @@ async def _cleanup() -> None:
 
 
 async def test_states_job_names_and_the_dropped_table_upgrade_and_downgrade() -> None:
-    _alembic("downgrade", "0167")
+    _alembic("downgrade", "0168")
     previous_default = await _execute("SELECT id FROM embedding_models WHERE is_default")
     try:
         await _execute("UPDATE embedding_models SET is_default = false")
@@ -83,7 +83,7 @@ async def test_states_job_names_and_the_dropped_table_upgrade_and_downgrade() ->
             s=f"model:{default_id}",
         )
 
-        _alembic("upgrade", "0170")
+        _alembic("upgrade", "0169")
 
         states = await _execute(
             "SELECT name, state, activated_at IS NOT NULL, retired_at, fingerprint FROM embedding_models"
@@ -100,7 +100,7 @@ async def test_states_job_names_and_the_dropped_table_upgrade_and_downgrade() ->
         with pytest.raises(Exception, match="ck_embedding_models_default_is_active"):
             await _execute("UPDATE embedding_models SET is_default = true, state = 'retired' WHERE id = :i", i=other_id)
 
-        _alembic("downgrade", "0167")
+        _alembic("downgrade", "0168")
 
         assert await _execute("SELECT to_regclass('project_embedding_configs')::text") == [
             ("project_embedding_configs",)

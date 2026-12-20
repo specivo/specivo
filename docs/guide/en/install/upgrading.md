@@ -277,7 +277,7 @@ for the current run (`requested_by_id`, `run_options` in the
 month it drops and for repeated failures (see [Retention](audit-log.md#retention)). Runs from
 before the upgrade name nobody. Nothing to do by hand.
 
-### Replacing the embedding model (migration `0170`)
+### Replacing the embedding model (migration `0169`)
 
 Embedding models now have a state (`building`, `active`, `retired`) and a fingerprint of their
 files, and a new model can be built next to the current one and switched to in one step (see
