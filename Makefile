@@ -150,13 +150,19 @@ test-unit:
 	$(RUN) pytest -m unit
 
 test-integration:
-	$(RUN) pytest -m integration
+	@status=0; \
+	$(RUN) pytest -m 'integration and not serial and not e2e' || status=$$?; \
+	$(RUN) pytest -m 'integration and (serial or e2e)' -n 0 || status=$$?; \
+	exit $$status
 
 test-service:
 	$(RUN) pytest -m service
 
 test-cov:
-	$(RUN) pytest --cov=specivo --cov-report=html --cov-report=term --cov-report=xml
+	@status=0; \
+	$(RUN) pytest -m 'not serial and not e2e' --cov=specivo --cov-report= || status=$$?; \
+	$(RUN) pytest -m 'serial or e2e' -n 0 --cov=specivo --cov-append --cov-report=html --cov-report=term --cov-report=xml || status=$$?; \
+	exit $$status
 
 # E2E (Playwright) — requires test DB running (make test-db-up) and built
 # frontend bundles, which every e2e target builds first.
@@ -325,7 +331,8 @@ smoke-external-db:
 test-ci:
 	$(remove-old-test-redis)
 	$(TEST_COMPOSE) up -d --wait
-	$(RUN) pytest -m 'not e2e' || ($(TEST_COMPOSE) down; exit 1)
+	$(RUN) pytest -m 'not serial and not e2e' || ($(TEST_COMPOSE) down; exit 1)
+	$(RUN) pytest -m 'serial and not e2e' -n 0 || ($(TEST_COMPOSE) down; exit 1)
 	$(TEST_COMPOSE) down
 
 # -----------------------------------------------------------------------------
