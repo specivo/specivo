@@ -228,9 +228,10 @@ async def restore_wiki_page(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> WikiPageOut:
-    """Restore a soft-deleted wiki page."""
+    """Restore a soft-deleted wiki page: ``view_wiki`` and ``delete_wiki_pages``, as for the trash it comes from."""
     project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _require_wiki_module(project.id, db)
+    await _require_view_wiki(current_user, project.id, db)
     await _require_delete_wiki(current_user, project.id, db)
     # The person first: a refusal must not tell a slug in the trash from a missing one.
     await agent_write_guard.wiki_page_restore(db, current_user, project.id)

@@ -187,6 +187,8 @@ async def _restore_wiki(
 
     project = await _get_project(session, user, project_key)
     await _wiki_svc.require_module_enabled(session, project.id)
+    # As for the trash the page comes from: it shows the page.
+    await _require_permission(session, user, project.id, "view_wiki")
     await _require_permission(session, user, project.id, "delete_wiki_pages")
     # The person first: a refusal must not tell a slug in the trash from a missing one.
     await agent_write_guard.wiki_page_restore(session, user, project.id)

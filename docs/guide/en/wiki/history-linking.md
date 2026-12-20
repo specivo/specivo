@@ -29,7 +29,8 @@ glance. See [Creating & editing pages](editing.md#every-save-is-a-new-version).
 Deleting a wiki page is a **soft delete** — the page moves to the wiki's **trash** rather than being
 destroyed, and you can **restore** it from there with its history intact. Both need the
 **Delete wiki pages** permission (see [Roles](../install/roles.md)); without it, the page shows no
-**Delete** button and the wiki shows no **Trash** link.
+**Delete** button and the wiki shows no **Trash** link. The trash and restoring from it also need
+**View wiki**, over the API and MCP too.
 
 To delete a page, open it, click **Delete** and confirm. You land on the list of all pages. The Home
 page has no **Delete** button: every wiki keeps one.

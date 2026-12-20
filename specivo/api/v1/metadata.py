@@ -33,9 +33,8 @@ async def discover_schemas(
     When ``tracker_id`` is provided, returns both project-wide schemas
     (tracker_id=NULL) and tracker-specific schemas. Agents use this to
     discover what metadata fields are available before creating issues.
+    Needs ``view_issues`` (403 without it), as the MCP tool does.
     """
     project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
-    schemas = await _schema_service.list_for_project(db, project.id)
-    if tracker_id is not None:
-        schemas = [s for s in schemas if s.tracker_id is None or s.tracker_id == tracker_id]
+    schemas = await _schema_service.discover(db, current_user, project.id, tracker_id=tracker_id)
     return [MetadataSchemaOut.model_validate(s) for s in schemas]
