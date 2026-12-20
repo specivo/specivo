@@ -302,7 +302,9 @@ class _FrontierRead:
                 )
             )
         items = [(t, int(i)) for t, i in self.items]
-        found = await pending_suggestions_of(self.session, items, model_id, (ends_ok[0], ends_ok[1]))
+        found = await pending_suggestions_of(
+            self.session, items, model_id, (ends_ok[0], ends_ok[1]), note_ok=self.cap.note_ok()
+        )
         return {
             node: [
                 _RawEdge(

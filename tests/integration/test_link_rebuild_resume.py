@@ -91,6 +91,18 @@ class TestDigests:
         await db_session.commit()
         assert await sources_to_rebuild(db_session, "issue", [first.id]) == [first.id]
 
+    async def test_rebuild_replaces_digests_after_secret_rotation(self, db_session, world, monkeypatch):
+        source = await issue(db_session, world, world.home, "Source", "Unchanged description.")
+        await rebuild(db_session, source)
+        assert await sources_to_rebuild(db_session, "issue", [source.id]) == []
+
+        monkeypatch.setattr(link_digest.get_settings(), "secret_key", "rotated-link-source-test-key-sufficient-length")
+        assert await sources_to_rebuild(db_session, "issue", [source.id]) == [source.id]
+
+        await admin.run_full_rebuild(_factory(db_session), world.home.id, triggered_by="test")
+
+        assert await sources_to_rebuild(db_session, "issue", [source.id]) == []
+
     async def test_a_source_with_an_unresolved_link_is_always_rebuilt(self, db_session, world):
         guide, setup, first, second, note = await _content(db_session, world)
         await rebuild(db_session, guide, setup, first, second, note)
@@ -361,6 +373,34 @@ class TestResume:
         summary = await admin.run_full_rebuild(_factory(db_session), world.home.id)
         assert attempts == [1, 1]
         assert (summary["failed"], summary["rebuilt"], summary["status"]) == (0, 5, "success")
+
+    async def test_resume_retries_a_failed_source_after_the_batch_commits(self, db_session, world, monkeypatch):
+        _guide, _setup, first, _second, _note = await _content(db_session, world)
+        original = EntityLinkService.rebuild_source
+        attempts = 0
+
+        async def flaky(self, session, source_type, source_id):
+            nonlocal attempts
+            if (source_type, source_id) == ("issue", first.id):
+                attempts += 1
+                if attempts == 1:
+                    raise RuntimeError("deadlock detected")
+            return await original(self, session, source_type, source_id)
+
+        async def interrupted(*args, **kwargs):
+            raise RuntimeError("worker lost before retry")
+
+        factory = _factory(db_session)
+        monkeypatch.setattr(EntityLinkService, "rebuild_source", flaky)
+        with monkeypatch.context() as patch:
+            patch.setattr(admin, "_retry_alone", interrupted)
+            with pytest.raises(RuntimeError, match="worker lost before retry"):
+                await admin.run_full_rebuild(factory, world.home.id)
+
+        summary = await admin.run_full_rebuild(factory, world.home.id)
+
+        assert attempts == 2
+        assert (summary["sources"], summary["failed"], summary["rebuilt"], summary["status"]) == (5, 0, 5, "success")
 
     async def test_a_source_that_keeps_failing_is_reported_without_the_message(self, db_session, world, monkeypatch):
         _guide, _setup, first, _second, _note = await _content(db_session, world)
