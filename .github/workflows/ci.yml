@@ -89,7 +89,7 @@ jobs:
     needs: lint
     services:
       postgres:
-        # The bundled default. Both full suites use this image.
+        # The bundled default for the backend and browser suites.
         image: &test_postgres_image pgvector/pgvector:pg19
         env:
           POSTGRES_DB: specivo_test
@@ -315,12 +315,12 @@ jobs:
         run: tests/compose/pg_upgrade_smoke.sh
 
   # Runs the stack on a PostgreSQL of its own compose project (TLS only, a role that
-  # is not a superuser, the bundled db turned off), on both supported majors.
+  # is not a superuser, the bundled db turned off), on both majors in the CI support range.
   compose-external-db:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        postgres: [pg18, pg19]
+        postgres: [pg15, pg18, pg19]
     name: compose-external-db (${{ matrix.postgres }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
