@@ -663,10 +663,12 @@ class ProjectService:
                 # Matched by ltree labels, not LIKE: a label may hold "_" (``specivo.core.ltree``).
                 text(
                     "UPDATE projects "
-                    "SET path = :new_prefix || substring(path FROM length(:prefix) + 1) "
-                    "WHERE CAST(path AS ltree) <@ CAST(:prefix AS ltree) AND path <> :prefix"
+                    "SET path = :new_prefix || substring(path FROM length(:old_text) + 1) "
+                    "WHERE CAST(path AS ltree) <@ CAST(:prefix AS ltree) "
+                    "AND CAST(path AS ltree) <> CAST(:prefix AS ltree)"
                 ),
-                {"new_prefix": new_path, "prefix": old_path},
+                # Two names for the old path: one cast to ltree, one used as text (a parameter has one type).
+                {"new_prefix": new_path, "prefix": old_path, "old_text": old_path},
             )
 
         project.parent_id = new_parent_id
@@ -745,10 +747,10 @@ class ProjectService:
             # Update the project and its descendants, matched by ltree labels (``specivo.core.ltree``).
             await session.execute(
                 text(
-                    "UPDATE projects SET path = :new_prefix || substring(path FROM length(:prefix) + 1) "
+                    "UPDATE projects SET path = :new_prefix || substring(path FROM length(:old_text) + 1) "
                     "WHERE CAST(path AS ltree) <@ CAST(:prefix AS ltree)"
                 ),
-                {"new_prefix": new_path, "prefix": old_path},
+                {"new_prefix": new_path, "prefix": old_path, "old_text": old_path},
             )
 
             project.identifier = new_identifier
