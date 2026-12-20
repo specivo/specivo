@@ -21,7 +21,9 @@ pattern last, when it is not the author, are ``last_writer_not_permitted``,
 ``last_writer_inactive`` and ``last_writer_reassigned``. With
 a ``*_not_permitted`` reason, ``missing_permission`` names the permission that
 was lacking (``add_issues`` or ``set_issues_private``); a skip or override a
-person or agent saves has neither.
+person or agent saves has neither. A template status refused by the author's
+workflow or their person's workflow records ``template_status_not_allowed``
+without a missing permission.
 
 Once an (overridden) instance is materialised, ``materialized_issue_id`` records it, so
 the table doubles as the dedupe ledger for overrides.
@@ -61,11 +63,14 @@ REASON_LAST_WRITER_REASSIGNED = "last_writer_reassigned"
 #: The generator's skip reason when the project's issue tracking module is off: nobody could see the issue.
 REASON_ISSUE_TRACKING_OFF = "issue_tracking_off"
 
-#: A reason is a refusal code, and only on a skip (migration 0162 holds a copy).
+#: The generator's skip reason when the author or their person cannot create in the template status.
+REASON_TEMPLATE_STATUS_NOT_ALLOWED = "template_status_not_allowed"
+
+#: A reason is a refusal code, and only on a skip (migration 0164 holds a copy).
 REASON_CHECK_SQL = (
     "reason IS NULL OR (kind = 'skip' AND reason IN ('on_behalf_of_not_permitted', 'on_behalf_of_inactive',"
     " 'on_behalf_of_reassigned', 'author_not_permitted', 'author_inactive', 'last_writer_not_permitted',"
-    " 'last_writer_inactive', 'last_writer_reassigned', 'issue_tracking_off'))"
+    " 'last_writer_inactive', 'last_writer_reassigned', 'issue_tracking_off', 'template_status_not_allowed'))"
 )
 
 

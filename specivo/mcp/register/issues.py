@@ -398,6 +398,7 @@ async def specivo_create_issue(  # noqa: PLR0913
     ),
     params={
         "parent_ref": "New parent key; '' makes it top-level; omit to keep.",
+        "tracker_id": "New tracker ID from list_lookups.",
         "description": "Full replacement; prefer specivo_edit_description.",
         "estimated_hours": "Decimal hours, e.g. 1.5; 0 clears. The same for the other two estimates.",
         "original_estimate_hours": "",
@@ -444,10 +445,12 @@ async def specivo_update_issue(  # noqa: PLR0913
         str | None, Field(description="Start date, ISO YYYY-MM-DD; '' clears it; omit to keep.")
     ] = None,
     due_date: Annotated[str | None, Field(description="Due date, ISO YYYY-MM-DD; '' clears it; omit to keep.")] = None,
+    tracker_id: Annotated[int | None, Field(description="New tracker ID.")] = None,
 ) -> str:
     """Update an issue. Lock version is handled automatically.
 
     Only pass fields you want to change; others remain unchanged.
+    The destination workflow must use the retained status or allow the requested transition.
     For description patches, prefer specivo_edit_description instead.
     parent_ref re-parents the issue (its children move with it). An unknown
     parent or one you may not see, a parent that is the issue itself or one
@@ -487,6 +490,7 @@ async def specivo_update_issue(  # noqa: PLR0913
             remaining_estimate_hours,
             start_date=start_date,
             due_date=due_date,
+            tracker_id=tracker_id,
         )
 
 
