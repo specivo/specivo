@@ -46,7 +46,7 @@ is `meeting:ACME/12#p34` (numbers never change, so cite them).
    `specivo_meeting_speakers(ref, op="map", label="SPEAKER_01", user="alex")`.
 5. Correct and link: `specivo_edit_passage(ref, number=34, op="edit", text="...")` (or
    `op="split", at=18`, `op="merge"`, `op="delete"`); `at` counts characters of the stored text.
-   Then `specivo_link_passage(ref, op="link", number=34, target_ref="ACME-41")`, or cite several
+   Then `specivo_link_passage(ref, op="link", number=34, other_ref="ACME-41")`, or cite several
    ranges as one quote: `parts=[{"from": 12, "to": 15}, {"from": 31, "to": 33, "end_offset": 40}]`
    (sorted by time, overlapping or touching parts merged; reuse the printed `excerpt_id` to cite
    the same passages again). Also `op="create_issue", subject="...", tracker="Task"` (the quote is

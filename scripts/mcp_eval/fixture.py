@@ -151,7 +151,7 @@ SETUP_CALLS: list[tuple[str, dict[str, Any]]] = [
             "fixed_version_id": "@version_1",
         },
     ),
-    ("specivo_add_relation", {"issue_ref": "{P}-1", "issue_to_key": "{P}-5", "relation_type": "relates"}),
+    ("specivo_add_relation", {"issue_ref": "{P}-1", "other_ref": "{P}-5", "relation_type": "relates"}),
     ("specivo_add_comment", {"issue_ref": "{P}-2", "notes": "The export should include custom metadata."}),
     (
         "specivo_create_wiki",

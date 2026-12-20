@@ -39,7 +39,7 @@ async def _add_relation(
     session: AsyncSession,
     user: User,
     issue_ref: str,
-    issue_to_key: str,
+    other_ref: str,
     relation_type: str,
     delay: int | None = None,
 ) -> str:
@@ -53,7 +53,7 @@ async def _add_relation(
 
     issue_from = await _issue_svc.get_by_display_key(session, issue_ref, user=user)
     await _require_permission(session, user, issue_from.project_id, "manage_issue_relations")
-    issue_to = await _issue_svc.get_by_display_key(session, issue_to_key, user=user)
+    issue_to = await _issue_svc.get_by_display_key(session, other_ref, user=user)
 
     relation = await _relation_svc.create(
         session=session,
@@ -69,7 +69,7 @@ async def _add_relation(
         user,
         AuditEvent.RELATION_ADDED,
         "add_relation",
-        {"issue_ref": issue_ref, "issue_to_key": issue_to_key, "relation_type": relation_type},
+        {"issue_ref": issue_ref, "issue_to_key": other_ref, "relation_type": relation_type},
         project_id=issue_from.project_id,
     )
     return f"Created relation #{relation.id}: {issue_from.display_key} {relation_type} {issue_to.display_key}"

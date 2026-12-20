@@ -41,7 +41,7 @@ CALLS: dict[str, tuple[str, dict[str, Any]]] = {
     "lookups": ("specivo_whoami", {}),
     "meeting_passages": ("specivo_edit_passage", {"ref": "meeting:NOPE/1", "number": 1, "op": "delete"}),
     "meetings": ("specivo_list_meetings", {"project_key": "NOPE"}),
-    "metadata": ("specivo_metadata", {"target_ref": "NOPE-1", "key": "commits", "op": "get"}),
+    "metadata": ("specivo_metadata", {"ref": "NOPE-1", "key": "commits", "op": "get"}),
     "notifications": ("specivo_notifications", {"op": "list"}),
     "recurring": ("specivo_list_recurring_patterns", {"project_key": "NOPE"}),
     "relations": ("specivo_list_relations", {"issue_ref": "NOPE-1"}),

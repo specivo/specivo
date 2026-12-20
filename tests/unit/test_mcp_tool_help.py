@@ -169,7 +169,7 @@ async def test_a_missing_argument_teaches_the_parameters() -> None:
 
 async def test_a_value_outside_the_enum_teaches_the_choices() -> None:
     async with Client(mcp) as client:
-        result = await client.call_tool("specivo_metadata", {"target_ref": "ACME-1", "key": "k", "op": "frobnicate"})
+        result = await client.call_tool("specivo_metadata", {"ref": "ACME-1", "key": "k", "op": "frobnicate"})
     assert result.is_error is True
     text = result.content[0].text  # type: ignore[union-attr]
     assert "Parameters of specivo_metadata:" in text

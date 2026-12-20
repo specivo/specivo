@@ -61,6 +61,23 @@ COMMON_PARAMS: dict[str, str] = {
     "limit": "",
 }
 
+#: The one naming scheme for parameters that name an item (``tests/unit/test_mcp_ref_names.py``
+#: rejects a ``*_ref``/``*_key`` parameter outside it):
+#:
+#: - ``ref``: the item the tool acts on when it may be of any kind (an issue ``ACME-12``,
+#:   ``wiki:ACME/slug``, ``meeting:ACME/3``, ``decision:ACME/3``); a bare key is an issue.
+#: - ``issue_ref``: the item when it must be an issue.
+#: - ``other_ref``: the second end of a pairing (a relation, a typed link, a passage or
+#:   decision link).
+#: - ``parent_ref``: an issue's parent; ``refs``: a list of refs.
+#: - ``*_key`` names a project (``project_key``, ``target_project_key``) or is a plain key
+#:   that is not an item (metadata ``key``, ``plan_key``, ``idempotency_key``).
+#:
+#: Numbers shown inside a ref (``p34`` of a meeting, ``decision:ACME/12``) are ``number``;
+#: an edge from ``specivo_get_links`` (``link:12``) is ``edge``, as in the REST API.
+REF_PARAM_NAMES: frozenset[str] = frozenset({"ref", "issue_ref", "other_ref", "parent_ref", "refs"})
+KEY_PARAM_NAMES: frozenset[str] = frozenset({"project_key", "target_project_key", "key", "plan_key", "idempotency_key"})
+
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s")
 
 

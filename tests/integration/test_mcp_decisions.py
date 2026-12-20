@@ -84,10 +84,10 @@ async def test_supersede_link_and_unlink(world: World) -> None:
     cycle = await refused(world, "recorder", specivo_decisions, project_key="DLM", op="supersede", number=2, by=1)
     assert "superseded by this one" in cycle
 
-    linked = await _op(world, "recorder", "link", number=2, link_type="implemented_by", target_ref=world.ref("open"))
+    linked = await _op(world, "recorder", "link", number=2, link_type="implemented_by", other_ref=world.ref("open"))
     assert f"implemented_by {world.ref('open')}" in linked
-    await _op(world, "recorder", "link", number=2, link_type="relates", target_ref=world.page_ref)
-    removed = await _op(world, "recorder", "unlink", number=2, target_ref=world.page_ref)
+    await _op(world, "recorder", "link", number=2, link_type="relates", other_ref=world.page_ref)
+    removed = await _op(world, "recorder", "unlink", number=2, other_ref=world.page_ref)
     assert removed.startswith("Removed link #")
     assert world.page_ref not in removed.split("\n", 1)[1]
 

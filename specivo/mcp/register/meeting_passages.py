@@ -124,7 +124,7 @@ class PartArg(BaseModel):
         "number": "One passage (p34 is 34).",
         "parts": "[{from, to, start_offset, end_offset}].",
         "excerpt_id": "An excerpt of the meeting.",
-        "target_ref": "ACME-41 or wiki:ACME/slug.",
+        "other_ref": "ACME-41 or wiki:ACME/slug.",
         "link_type": "",
         "subject": "",
         "tracker": "Name or id.",
@@ -168,7 +168,7 @@ async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's
     excerpt_id: Annotated[
         int | None, Field(description="An excerpt of this meeting (as printed by a link or the excerpts API).", gt=0)
     ] = None,
-    target_ref: Annotated[
+    other_ref: Annotated[
         str | None, Field(description="For link and unlink: an issue key (ACME-41) or a wiki page (wiki:ACME/slug).")
     ] = None,
     link_type: Annotated[
@@ -211,9 +211,9 @@ async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's
     The passages are a selection: number (one passage), parts (one or more
     ranges, offsets optional; stored sorted by time, overlapping or touching
     parts merged), or excerpt_id (an excerpt of the meeting made before).
-    op='link' links the selection to target_ref (needs manage_meetings, and
+    op='link' links the selection to other_ref (needs manage_meetings, and
     edit_issues or manage_wiki on the target); a repeat answers "already
-    linked" and changes nothing. op='unlink' removes the links to target_ref
+    linked" and changes nothing. op='unlink' removes the links to other_ref
     (of link_type, or all) whose passages take in passage number; a repeat
     answers "not linked". op='create_issue' creates an issue from the
     selection (needs add_issues where it goes) with a created_from link and
@@ -232,7 +232,7 @@ async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's
     and for whom. Audited.
     """
     data = PassageLinkIn(
-        target_ref,
+        other_ref,
         link_type,
         subject,
         tracker,
