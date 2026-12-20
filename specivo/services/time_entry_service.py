@@ -321,10 +321,11 @@ class TimeEntryService:
         async def rule(reader: User) -> ColumnElement[bool] | None:
             owned = _own_entries(reader, user)
             clause = await self._visible_entries_clause_any(session, reader, owned)
-            if clause is None:
-                return None
+            # Administrators too: an entry on an issue of a project with issue tracking off stays hidden.
             issues = await IssueService().visible_issues_clause(session, reader, bind=False)
             visible = self._issue_visible_clause(reader, issues, owned)
+            if clause is None:
+                return visible
             return clause if visible is None else and_(clause, visible)
 
         clause = await issue_read_rule.for_both(session, user, rule)

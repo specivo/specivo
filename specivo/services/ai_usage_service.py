@@ -513,10 +513,16 @@ class AiUsageService:
 
     @staticmethod
     def _issue_visible(issues: ColumnElement[bool] | None) -> ColumnElement[bool] | None:
-        """Entries without an issue or on an issue matching *issues* (None: every issue)."""
+        """Entries without an issue or on an issue matching *issues* (None: every issue).
+
+        The issue is looked up per entry (``EXISTS``), as for time entries: an
+        ``IN`` over every visible issue is a subplan PostgreSQL hashes only
+        while it fits ``work_mem`` (an administrator's covers nearly all issues).
+        """
         if issues is None:
             return None
-        return or_(AiUsageEntry.issue_id.is_(None), AiUsageEntry.issue_id.in_(select(Issue.id).where(issues)))
+        on_issue = select(Issue.id).where(Issue.id == AiUsageEntry.issue_id, issues).correlate_except(Issue).exists()
+        return or_(AiUsageEntry.issue_id.is_(None), on_issue)
 
     async def visible_entries_clause(
         self, session: AsyncSession, user: User, project: Project
@@ -545,15 +551,16 @@ class AiUsageService:
         from specivo.services.issue_service import IssueService
         from specivo.services.permission_service import ai_usage_visibility
 
-        if admin_reaches(user, project.id):
-            return None
         own = AiUsageEntry.user_id.in_(own_ids)
-        visibility = await ai_usage_visibility(session, user, project)
         issues = await IssueService().project_visible_issues_clause(session, user, project, bind=False)
         if issues is not None:
             issues = and_(Issue.project_id == project.id, issues)
         issue_ok = self._issue_visible(issues)
-        if visibility == AI_USAGE_VISIBILITY_ALL:
+        # An administrator reads every entry but those on issues it cannot see (issue tracking off).
+        if (
+            admin_reaches(user, project.id)
+            or await ai_usage_visibility(session, user, project) == AI_USAGE_VISIBILITY_ALL
+        ):
             if issue_ok is None:
                 return None
             return or_(own, issue_ok)
@@ -570,7 +577,9 @@ class AiUsageService:
         from specivo.services.permission_service import Permission, entry_visibility_projects
 
         if acts_as_admin(user):
-            return None
+            # Every entry but those on issues it cannot see (a project with issue tracking off).
+            issue_ok = self._issue_visible(await IssueService().visible_issues_clause(session, user, bind=False))
+            return None if issue_ok is None else or_(AiUsageEntry.user_id.in_(own_ids), issue_ok)
         projects = await entry_visibility_projects(session, user, Permission.VIEW_AI_USAGE, "ai_usage_visibility")
         others: ColumnElement[bool] = or_(
             AiUsageEntry.reporter_user_id.in_(own_ids), projects.clause(AiUsageEntry.project_id)
