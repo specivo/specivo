@@ -14,7 +14,7 @@ import json
 import uuid
 
 from celery.result import AsyncResult
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -174,11 +174,15 @@ async def _take_run_lock(redis: Redis, project_id: int | None, task_id: str) -> 
     return "PENDING_INSTANCE"
 
 
-async def _dispatch_reindex(db: AsyncSession, project_id: int | None, restart: bool = False) -> dict:
+async def _dispatch_reindex(
+    db: AsyncSession, project_id: int | None, user: User, request: Request, restart: bool = False
+) -> dict:
     """Queue one reindex of the scope (see ``_take_run_lock``); 409 when refused, 503 without Redis.
 
     The run lock is taken atomically (``SET NX EX`` holding the new task id)
-    before anything is queued, so two requests at once queue one task.
+    before anything is queued, so two requests at once queue one task. The
+    job row records *user* as the requester, and the request is audited
+    (``maintenance_run_requested``).
     """
     task_id = str(uuid.uuid4())
     try:
@@ -191,7 +195,9 @@ async def _dispatch_reindex(db: AsyncSession, project_id: int | None, restart: b
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         ) from exc
     try:
-        reindex_fts_task.apply_async(args=[project_id], kwargs={"restart": restart}, task_id=task_id)
+        reindex_fts_task.apply_async(
+            args=[project_id], kwargs={"restart": restart, "requested_by_id": user.id}, task_id=task_id
+        )
     except Exception as exc:
         await TokenLock(redis, fts_lock_key(project_id)).release(task_id)
         await TokenLock(redis, FTS_INSTANCE_PENDING_KEY).release(task_id)
@@ -201,6 +207,18 @@ async def _dispatch_reindex(db: AsyncSession, project_id: int | None, restart: b
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         ) from exc
     await _settings.set_many(db, {running_task_key(project_id): task_id})
+    await maintenance_jobs.audit_request(
+        db,
+        user,
+        maintenance_jobs.RunAsked(
+            maintenance_jobs.JOB_FTS_REINDEX,
+            maintenance_jobs.project_scope(project_id),
+            task_id,
+            restart,
+            project_id=project_id,
+        ),
+        request,
+    )
     await db.commit()
     return {"task_id": task_id, "state": state}
 
@@ -272,12 +290,13 @@ _RESTART = Query(
 
 @router.post("/admin/search/reindex/", status_code=status.HTTP_202_ACCEPTED)
 async def reindex_instance(
+    request: Request,
     restart: bool = _RESTART,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> dict:
     await require_global_admin(db, current_user, "Administrator access required")
-    return await _dispatch_reindex(db, None, restart)
+    return await _dispatch_reindex(db, None, current_user, request, restart)
 
 
 @router.get("/admin/search/reindex/status/")
@@ -329,13 +348,14 @@ async def set_project_fts(
 
 @router.post("/projects/{project_key}/search/reindex/", status_code=status.HTTP_202_ACCEPTED)
 async def reindex_project(
+    request: Request,
     project_key: str,
     restart: bool = _RESTART,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> dict:
     project = await _require_project_write(project_key, current_user, db)
-    return await _dispatch_reindex(db, project.id, restart)
+    return await _dispatch_reindex(db, project.id, current_user, request, restart)
 
 
 @router.get("/projects/{project_key}/search/reindex/status/")

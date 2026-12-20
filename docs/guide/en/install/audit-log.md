@@ -312,6 +312,20 @@ dates) is what makes it wait. A month that stays busy is logged as an error by t
 month left detached but not dropped (a run that stopped half-way) is dropped by the next run. The
 log is part of the database, so the [backup](backup-restore.md) includes it.
 
+Retention leaves a trail in the log itself, written with no account (the worker):
+
+| Event | Details |
+|---|---|
+| `audit_partition_dropped` | one row per month dropped: `partition` (the table), `bounds` (its date range), `rows_estimate` (PostgreSQL's row estimate; counting would read the whole month), `retention_months`, `cutoff` (the first day kept) |
+| `audit_rows_pruned` | old rows deleted from the default partition: `rows`, `cutoff` |
+| `audit_retention_failed` | a run that could not drop a month or delete the old default rows, or that failed as a whole (`target` `run`): `failures` (each with `target`, the error's class and `sqlstate`, never its message), `failed_days` (days in a row, UTC, with a failed run; several failed runs on one day count once), `retention_months`, `cutoff` |
+| `audit_retention_recovered` | the first run without failures after failed ones, also with retention turned off: `failed_days` (the streak it ends) |
+
+A run that changes nothing writes no row. After **3** days in a row with a failed run the admin
+dashboard shows a warning until a run succeeds. `sqlstate` `55P03` (lock not available) means a long read
+of the log kept the job from its lock; find it in `pg_stat_activity` and end it, and the next run
+catches up.
+
 ## What the details hold
 
 Ids, keys, slugs, names and titles of objects (file names, page titles, sprint names), codes,
@@ -573,7 +587,7 @@ See [Hermes events](../ai-agents/hermes-events.md) and [Agent sessions](../ai-ag
 | `on_behalf_of_refused` on a `recurring_pattern` | the agent that authored or last saved the pattern (the generator ran, nobody signed in) | the pattern, its project, the `reason` (`on_behalf_of_inactive`, `on_behalf_of_not_permitted` with the permission, or `on_behalf_of_reassigned`), `author_id`, and `via`: `author` when the agent authored the pattern, `last_writer` when it saved someone else's pattern last. Throttled per agent and pattern |
 | `on_behalf_of_refused` with `reason` `on_behalf_of_reassigned` | the agent that authored or last saved the pattern (the generator ran, nobody signed in) | its project, `on_behalf_of` (the person the agent saved the pattern for) and `works_for` (the person it works for now, or none). Written by a generation run that skipped something while the agent works for somebody else, throttled like the agent's other `on_behalf_of_refused` rows; see [Recurring tasks](../projects/recurring-tasks.md#through-an-ai-agent) |
 
-### Embedding models
+### Embedding models and maintenance runs {#embedding-models}
 
 | Event | Account | Details |
 |---|---|---|
@@ -581,6 +595,12 @@ See [Hermes events](../ai-agents/hermes-events.md) and [Agent sessions](../ai-ag
 | `embedding_model_retired` | none (the worker task) | `model_id`, `task_id`, `requested_by` (the administrator's id), `dropped` (the tables whose partition was dropped), `autonomous` |
 | `embedding_model_retire_failed` | none (the worker task) | `model_id`, `task_id`, `requested_by`, `error` (the error's name and code only), `autonomous`; written when the last try fails, and when the model is, or was made, the default |
 | `embedding_backfill_started` | the administrator who started it | `model_id`, `model_name`, `task_id`, `reembed`, `restart`, and the key's principal as above |
+| `maintenance_run_requested` | the person who asked for a full-text reindex or a link graph rebuild | `job` (`fts_reindex` or `link_rebuild`), `scope` (`instance` or `project:<id>`), `task_id`, `restart`, `force` (rebuilds only), and the key's principal as above |
+
+The progress of these runs (`GET` on the job's status) also says who started the current run,
+fresh or resumed: `requested_by_id`, `requested_by_login` and `run_options` (`restart`, and
+`force` for a rebuild). A run the instance started itself (the backfill after an upgrade, a
+command-line run) names nobody.
 
 The rows name the model (`embedding_model` and its id). See
 [Changing the model](semantic-search.md#changing-the-model) and

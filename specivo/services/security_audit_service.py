@@ -445,6 +445,18 @@ class AuditEvent(StrEnum):
     # An administrator started a background embedding backfill of a model: ``model_id``, ``model_name``,
     # ``task_id``, ``reembed``, ``restart`` and the key's principal as above.
     EMBEDDING_BACKFILL_STARTED = "embedding_backfill_started"
+    # Someone asked for a full-text reindex or a link graph rebuild (``job`` fts_reindex or link_rebuild,
+    # ``scope`` instance or project:<id>, ``task_id``, ``restart``, ``force`` for a rebuild, and the key's
+    # principal as above). The job row records the same person (``maintenance_jobs.requested_by_id``).
+    MAINTENANCE_RUN_REQUESTED = "maintenance_run_requested"
+    # The audit log's own retention (``specivo.services.audit_retention``), written as the system: a month
+    # dropped (``partition``, ``bounds``, ``rows_estimate``, ``retention_months``, ``cutoff``), old rows
+    # deleted from the default partition (``rows``, ``cutoff``), a run that failed something (``failures``
+    # with each target's error class and SQLSTATE, ``consecutive_failures``), and the first clean run after.
+    AUDIT_PARTITION_DROPPED = "audit_partition_dropped"
+    AUDIT_ROWS_PRUNED = "audit_rows_pruned"
+    AUDIT_RETENTION_FAILED = "audit_retention_failed"
+    AUDIT_RETENTION_RECOVERED = "audit_retention_recovered"
     # The nightly conversations orphan sweep (``specivo.tasks.conversations``).
     CONVERSATION_ORPHAN_FOUND = "conversation_orphan_found"
     CONVERSATION_ACCESS_REPAIRED = "conversation_access_repaired"
@@ -819,6 +831,11 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.EMBEDDING_MODEL_RETIRED,
             AuditEvent.EMBEDDING_MODEL_RETIRE_FAILED,
             AuditEvent.EMBEDDING_BACKFILL_STARTED,
+            AuditEvent.MAINTENANCE_RUN_REQUESTED,
+            AuditEvent.AUDIT_PARTITION_DROPPED,
+            AuditEvent.AUDIT_ROWS_PRUNED,
+            AuditEvent.AUDIT_RETENTION_FAILED,
+            AuditEvent.AUDIT_RETENTION_RECOVERED,
             AuditEvent.AUDIT_EXPORT_READ,
         ],
         AuditCategory.ADMINISTRATION,

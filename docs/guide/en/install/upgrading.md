@@ -258,6 +258,15 @@ docker compose exec db psql -U specivo -d specivo -c \
 If the disk is short, lower `AUDIT_LOG_RETENTION_MONTHS` and let the daily job drop old months
 before upgrading, or add space.
 
+### Maintenance runs record who started them (migration `0168`)
+
+The search index rebuild, the link graph rebuild and the embedding backfill now record who asked
+for the current run (`requested_by_id`, `run_options` in the
+[job records](configuration.md#maintenance-jobs)), and asking for a reindex or a rebuild writes
+`maintenance_run_requested` to the audit log. The audit log's own retention writes a row for each
+month it drops and for repeated failures (see [Retention](audit-log.md#retention)). Runs from
+before the upgrade name nobody. Nothing to do by hand.
+
 ## Upgrading to 0.19.0
 
 Specivo 0.19.0 is built for large instances. It runs 23 migrations (`0138` to `0160`), puts time

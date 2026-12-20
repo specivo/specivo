@@ -59,7 +59,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-13 — recorded MCP call admission (caps per key, user and process) and how held audit rows of a tool call are queued and written (§4).
 **Revised:** 2026-12-17 — recorded the statement timeout per request class and its middleware (§8, §12), the configurable pool (§12) and the Celery time limits per task family (§14).
 **Revised:** 2026-12-18 — recorded that broad exception handlers on auth paths fail closed, the best-effort audit write, the reason format of `BLE001`/`S110` suppressions (§3) and that the rate limiter fails open only on a Redis outage, never on a full connection pool (§9).
-**Revised:** 2026-12-20 — recorded the audit event id and schema version, the export feed, who acted, and MCP permission refusals (§18).
+**Revised:** 2026-12-20 — recorded the audit event id and schema version, the export feed, who acted, MCP permission refusals, maintenance run requests and the retention trail (§18).
 **Status:** Accepted
 **Deciders:** Maintainers
 
@@ -1242,6 +1242,13 @@ anonymous, system), its channel, the agent client, the person a service account 
 provider; nothing extra is stored on the row. A user-less row is the identity provider's only for the event types
 in `_PROVIDER_EVENTS`, with `details.provider`. An MCP call refused a project permission
 (`_require_permission`) writes a throttled `ACCESS_DENIED` with `source: mcp`, its agent session and key.
+
+**Maintenance and retention.** Asking for a full-text reindex or a link graph rebuild writes
+`MAINTENANCE_RUN_REQUESTED` (job, scope, task id, restart, force), and every start of a resumable job records the
+requester on `maintenance_jobs.requested_by_id` and its choices on `run_options`. The audit retention writes, as
+the system, `AUDIT_PARTITION_DROPPED` per month, `AUDIT_ROWS_PRUNED` for the default partition, and
+`AUDIT_RETENTION_FAILED` / `AUDIT_RETENTION_RECOVERED` (error class and SQLSTATE only, never the message); the
+streak counts days (UTC) with a failed run, read from the newest of the last two (`specivo.services.audit_retention`); a crash of the whole run is recorded too.
 
 **Scope.** Security and administrative events, and everything agents do through MCP or through the REST API with a key or token.
 People's ordinary edits to issues and wiki pages in the browser are not audit events: they live in issue and wiki history.

@@ -801,7 +801,11 @@ Each entry names the job (`embedding_backfill`, `embedding_model_retire`, `fts_r
 (`instance`, `project:<id>`, `model:<id>`), with `state` (`running`, `done` or `failed`, with the
 `error`: the error's type only, the full error is in the worker log), `processed` out of `total` (an estimate from the database statistics for an instance-wide
 run, flagged by `total_is_estimate`), `percent`, `started_at`, `last_batch_at` and `attempts`
-(1 plus one per resume). A job that still says `running` but whose `last_batch_at` is old lost its
+(1 plus one per resume). `requested_by_id` and `requested_by_login` name who started the current
+run, a resume included, and `run_options` how (`restart`, and `force` for a link rebuild); both
+are empty for a run the instance started itself (the hourly link backfill, the backfill after an
+upgrade, a command-line run). Asking for a run also writes `maintenance_run_requested` to the
+[audit log](audit-log.md#embedding-models). A job that still says `running` but whose `last_batch_at` is old lost its
 worker; start it again to resume. The status endpoints of each job carry the same record as `job`:
 `.../search/reindex/status/`, `.../links/rebuild/status/`,
 `/api/v1/admin/embedding-models/{id}/backfill/status/` and, for a model being deleted,
@@ -811,7 +815,7 @@ tries again with growing pauses; its status says `stale: true` when its task was
 
 A project manager who is not an administrator sees a project's search index and link rebuild
 progress (`state`, `processed`, `total`, `resumable`) and source count, but not the job's `cursor`,
-`params` or `task_id`, nor how many link sources were rebuilt or skipped and the per-source errors:
+`params`, `task_id` or who started it, nor how many link sources were rebuilt or skipped and the per-source errors:
 those depend on links into projects the manager may not see.
 
 A failed embedding backfill is retried once after a minute. Until then it keeps the model's run

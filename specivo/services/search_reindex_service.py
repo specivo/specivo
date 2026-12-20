@@ -56,6 +56,7 @@ async def reindex_fts(
     progress_cb: ProgressCb | None = None,
     restart: bool = False,
     task_id: str | None = None,
+    requested_by_id: int | None = None,
 ) -> dict[str, int]:
     """Rebuild ``search_vector`` for issues, wiki_contents and search_chunks.
 
@@ -78,6 +79,7 @@ async def reindex_fts(
         restart=restart,
         task_id=task_id,
         total=lambda: _expected_rows(session, project_id),
+        requested=jobs.Requested(by_id=requested_by_id),
     )
     await session.commit()
     counts: dict[str, int] = {key: int(run.stats.get(key, 0)) for key, _, _, _ in _TARGETS}

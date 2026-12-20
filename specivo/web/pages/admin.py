@@ -20,7 +20,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.models.user import User as UserModel
-from specivo.services import conversation_partitions
+from specivo.services import audit_retention, conversation_partitions
 from specivo.services.acting_principal import account_holds_admin
 from specivo.services.ai_usage_rollup import rollup_status
 from specivo.services.api_key_scope import is_global_admin, project_keys_by_api_key
@@ -115,6 +115,7 @@ async def admin_dashboard(
     rejections = await recent_rejections(db, utcnow())
     partitions = await conversation_partitions.overview(db)
     usage_rollup = await rollup_status(db)
+    retention_failures = await audit_retention.failure_streak(db)
     now = utcnow()
     templates = get_templates()
     return templates.TemplateResponse(
@@ -132,6 +133,7 @@ async def admin_dashboard(
             "usage_rollup": usage_rollup,
             "usage_rollup_age_minutes": usage_rollup.age_minutes(now) if usage_rollup else None,
             "usage_rollup_stale": usage_rollup is not None and usage_rollup.stale(now),
+            "audit_retention_failures": retention_failures if retention_failures >= audit_retention.WARN_AFTER else 0,
         },
     )
 
