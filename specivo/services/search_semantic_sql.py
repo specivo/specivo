@@ -23,6 +23,7 @@ from typing import NamedTuple
 from specivo.core.constants import SEARCH_SNIPPET_MAX_CHARS
 from specivo.schemas.search import SearchResultType, SearchSourceType
 from specivo.search.vectors import PROJECTS_PARAM
+from specivo.services import search_attachment_gate as attachment_sql
 from specivo.services import search_decisions
 
 __all__ = ["Prefilter", "SemanticWhere", "ranked_sql"]
@@ -94,6 +95,15 @@ def _entity_arm(entities: str, alias: str, source_type: str, condition: str, pro
                 WHERE true {condition} {project}"""  # noqa: S608 - fragments built by the search service
 
 
+def attachment_project_filter(params: dict[str, object]) -> str:
+    """Apply the scope to the live attachment owner as well as the indexed source."""
+    if "project_ids" in params:
+        return "AND att_p.id = ANY(:project_ids)"
+    if "project_id" in params:
+        return "AND att_p.id = :project_id"
+    return ""
+
+
 def ranked_sql(project_filter: str, score_filter: str, sem_where_or: str) -> str:
     """The query ranking the visible ``nearest`` chunks: the best chunk per entity, at most ``:needed`` rows.
 
@@ -120,12 +130,7 @@ def ranked_sql(project_filter: str, score_filter: str, sem_where_or: str) -> str
                         WHEN ss.source_type = '{_SST_JOURNAL}' THEN
                             cmt_iss.project_key || '-' || cmt_iss.sequence_number
                         WHEN ss.source_type = '{_SST_ATTACHMENT}' THEN
-                            CASE
-                                WHEN att.container_type = 'Issue' THEN
-                                    att_iss.project_key || '-' || CAST(att_iss.sequence_number AS text)
-                                WHEN att.container_type = 'WikiPage' THEN att_wp.title
-                                ELSE CAST(att.container_id AS text)
-                            END
+                            {attachment_sql.TITLE}
                         {search_decisions.SEMANTIC_TITLE}
                         ELSE CAST(ss.entity_id AS text)
                     END as title,
@@ -151,7 +156,7 @@ def ranked_sql(project_filter: str, score_filter: str, sem_where_or: str) -> str
                         WHEN ss.source_type = '{_SST_JOURNAL}' THEN
                             cmt_iss.project_key
                         WHEN ss.source_type = '{_SST_ATTACHMENT}' THEN
-                            COALESCE(att_iss_p.key, att_wp_p.key)
+                            att_p.key
                         {search_decisions.SEMANTIC_PROJECT_KEY}
                         ELSE ''
                     END as project_key
@@ -165,11 +170,8 @@ def ranked_sql(project_filter: str, score_filter: str, sem_where_or: str) -> str
                 LEFT JOIN journals cmt_j ON ss.source_type = '{_SST_JOURNAL}' AND cmt_j.id = ss.entity_id
                 LEFT JOIN issues cmt_iss ON cmt_iss.id = cmt_j.issue_id
                 LEFT JOIN attachments att ON ss.source_type = '{_SST_ATTACHMENT}' AND att.id = ss.entity_id
-                LEFT JOIN issues att_iss ON att.container_type = 'Issue' AND att_iss.id = att.container_id
-                LEFT JOIN projects att_iss_p ON att_iss_p.id = att_iss.project_id
-                LEFT JOIN wiki_pages att_wp ON att.container_type = 'WikiPage' AND att_wp.id = att.container_id
-                LEFT JOIN wikis att_w ON att_w.id = att_wp.wiki_id
-                LEFT JOIN projects att_wp_p ON att_wp_p.id = att_w.project_id
+                {attachment_sql.CONTAINER_JOINS}
+                LEFT JOIN projects att_p ON att_p.id = {attachment_sql.PROJECT_ID}
                 {search_decisions.SEMANTIC_JOINS}
                 WHERE 1=1
                 {project_filter}

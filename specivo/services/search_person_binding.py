@@ -1,13 +1,9 @@
 """Search for an agent working for a person: the person's visibility, in SQL next to the agent's.
 
-Raw search SQL decides visibility with one CTE of the caller's projects
-(``search_service``, ``user_visibility``). An agent working for a person
-reads only what both may see (``acting_principal.read_binding``), so for
-such an agent the search adds a second CTE, ``person_visibility``, built from
-the same SQL with the person in place of the caller, and every issue, comment,
-wiki, attachment and decision predicate also asks it. A person who is an
-administrator sees everything (nothing is added); one who is not active
-sees nothing.
+Search computes one row per reachable project in ``user_visibility``.
+For a bound agent, it intersects both readers' projects there, including
+the check that the person is active. It keeps both issue visibility levels:
+an issue can belong to one reader without belonging to the other.
 
 Only the principal is read here (synchronously): its ``person_is_admin`` is
 set when the agent's key authenticates (``acting_principal.activate_checked``).
@@ -41,14 +37,23 @@ def params(user: User) -> dict[str, Any]:
     return {} if person_id is None else {PERSON_PARAM: person_id, "person_is_anonymous": False}
 
 
-def person_cte(user: User, body: str) -> str:
-    """``, person_visibility AS (...)``: the caller's CTE *body* for the person; empty when *user* is not bound."""
+def visibility_cte(user: User, body: str) -> str:
+    """Build the visibility CTE, intersecting project reach once for bound agents."""
     if bound_person_id(user) is None:
-        return ""
+        return f"WITH user_visibility AS ({body})"
     person_body = body.replace(":current_user_id", f":{PERSON_PARAM}").replace(
         ":viewer_is_anonymous", ":person_is_anonymous"
     )
-    return f", person_visibility AS ({person_body})"
+    return f"""WITH actor_visibility AS ({body}),
+            person_visibility AS ({person_body}),
+            user_visibility AS MATERIALIZED (
+                SELECT av.project_id, av.visibility_level,
+                       pv.visibility_level AS person_level,
+                       av.can_view_wiki AND pv.can_view_wiki AS can_view_wiki
+                FROM actor_visibility av
+                JOIN person_visibility pv ON pv.project_id = av.project_id
+                WHERE {_ACTIVE}
+            )"""  # noqa: S608
 
 
 def issue_sql(user: User, alias: str) -> str:
@@ -60,23 +65,24 @@ def issue_sql(user: User, alias: str) -> str:
         f"({alias}.assigned_to_id = :{PERSON_PARAM} OR {alias}.on_behalf_of_id = :{PERSON_PARAM}"
         f" OR {alias}.author_id = :{PERSON_PARAM})"
     )
-    return f""" AND {_ACTIVE} AND EXISTS (SELECT 1 FROM person_visibility pv
-                    WHERE pv.project_id = {alias}.project_id
-                    AND ((pv.visibility_level >= 2 AND ({alias}.is_private = false OR {own}))
-                         OR (pv.visibility_level = 1 AND {own})))"""  # noqa: S608
+    return f" AND {issue_level_sql(alias, own, 'person_level')}"
 
 
-def project_sql(user: User, project_id_column: str, condition: str) -> str:
-    """`` AND ...`` admitting *project_id_column* when the person's ``pv`` row meets *condition*; empty when
-    *user* is not bound."""
+def issue_level_sql(alias: str, own: str, level: str = "visibility_level") -> str:
+    """Issue visibility against a reader's project levels and independent ownership rule.
+
+    The project sets are uncorrelated so PostgreSQL can hash them once per
+    statement. Only the private flag and ownership need the candidate row.
+    """
+    project = f"{alias}.project_id"
+    return f"""(({alias}.is_private = false
+                 AND {project} IN (SELECT project_id FROM user_visibility WHERE {level} >= 2))
+                OR ({own}
+                    AND {project} IN (SELECT project_id FROM user_visibility WHERE {level} > 0)))"""  # noqa: S608
+
+
+def decision_issue_condition(user: User) -> str:
+    """The project-level issue permission a decision needs from both readers."""
     if bound_person_id(user) is None:
-        return ""
-    return (
-        f" AND {_ACTIVE} AND EXISTS (SELECT 1 FROM person_visibility pv"  # noqa: S608
-        f" WHERE pv.project_id = {project_id_column} AND {condition})"
-    )
-
-
-def wiki_sql(user: User, project_id_column: str) -> str:
-    """`` AND ...`` admitting the wiki of *project_id_column* for the person too; empty when *user* is not bound."""
-    return project_sql(user, project_id_column, "pv.can_view_wiki")
+        return "visibility_level > 0"
+    return "visibility_level > 0 AND person_level > 0"

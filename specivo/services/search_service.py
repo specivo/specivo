@@ -48,7 +48,6 @@ from specivo.services import search_semantic_scan as semantic_scan
 from specivo.services import search_semantic_sql as semantic_sql
 from specivo.services.api_key_scope import acts_as_admin, scope_project_ids
 from specivo.services.permission_service import Permission
-from specivo.services.search_attachment_gate import admin_comment_file_sql
 from specivo.services.search_hybrid import Fused, HybridPage
 from specivo.services.search_hybrid import empty_type_counts as _empty_type_counts
 from specivo.services.search_keyword import run_bounded
@@ -72,9 +71,6 @@ _SST_ISSUE = SearchSourceType.ISSUE.value
 _SST_WIKI_PAGE = SearchSourceType.WIKI_PAGE.value
 _SST_JOURNAL = SearchSourceType.JOURNAL.value
 _SST_ATTACHMENT = SearchSourceType.ATTACHMENT.value
-#: The attachment containers an administrator's search reaches (an allow-list: never a meeting's recording).
-_ADMIN_ATTACHMENT_CONTAINERS = "'Issue', 'Journal', 'WikiPage'"
-
 logger = logging.getLogger(__name__)
 
 # Which branches of the semantic query each search scope keeps.
@@ -447,7 +443,7 @@ class SearchService:
                                   WHERE {_principal_match("m")} AND m.project_id = p.id)
         """  # noqa: S608
         # An agent working for a person reads through the person's projects too.
-        return f"WITH user_visibility AS ({body}){search_person_binding.person_cte(user, body)}"
+        return search_person_binding.visibility_cte(user, body)
 
     @staticmethod
     def _issue_visible_sql(alias: str, user: User) -> str:
@@ -461,12 +457,7 @@ class SearchService:
         the person's visibility too (``search_person_binding``).
         """
         own = issue_ownership.own_sql(alias)
-        return f"""EXISTS (SELECT 1 FROM user_visibility uv
-                    WHERE uv.project_id = {alias}.project_id
-                    AND ((uv.visibility_level >= 2 AND ({alias}.is_private = false OR {own}))
-                         OR (uv.visibility_level = 1 AND {own})))""" + search_person_binding.issue_sql(  # noqa: S608
-            user, alias
-        )
+        return search_person_binding.issue_level_sql(alias, own) + search_person_binding.issue_sql(user, alias)
 
     @staticmethod
     def _wiki_visible_sql(user: User, project_id_column: str) -> str:
@@ -479,8 +470,8 @@ class SearchService:
         if acts_as_admin(user):
             return gate
         return (
-            f"EXISTS (SELECT 1 FROM user_visibility uv WHERE uv.project_id = {project_id_column} AND uv.can_view_wiki)"  # noqa: S608
-            f" AND {gate}{search_person_binding.wiki_sql(user, project_id_column)}"
+            f"{project_id_column} IN (SELECT project_id FROM user_visibility WHERE can_view_wiki)"  # noqa: S608
+            f" AND {gate}"
         )
 
     def _issue_visibility_cte_clause(self, user: User, alias: str = "i") -> str:
@@ -512,50 +503,22 @@ class SearchService:
     # Attachment visibility
     # ------------------------------------------------------------------
 
-    def _attachment_visibility_sql(self, user: User, attachment: str, issue: str, wiki_page: str, wiki: str) -> str:
-        """SQL AND clause for attachments, judged by their container. Needs the CTE prefix.
-
-        *attachment* aliases ``attachments``; *issue*, *wiki_page* and *wiki*
-        alias the LEFT JOINed container rows. The anonymous user never sees
-        attachments. An attachment on a wiki page in the trash, or in a project
-        whose wiki module is off, is hidden from everyone, administrators
-        included, like the page itself; so is one on a comment of such a page,
-        or on a comment of an issue whose project has issue tracking off. Administrators get the attachments of
-        issues, comments and pages only: a meeting's recording is never a hit
-        (its file is served by the meeting alone, to its readers), and a
-        container type added later stays out until it is listed here.
-        """
-        if acts_as_admin(user):
-            wiki_visible = self._wiki_visible_sql(user, f"{wiki}.project_id")
-            live_wiki_page = f"({wiki_page}.deleted_at IS NULL AND {wiki_visible})"
-            return (
-                f"AND {attachment}.container_type IN ({_ADMIN_ATTACHMENT_CONTAINERS})"
-                f" AND ({attachment}.container_type <> 'WikiPage' OR {live_wiki_page})"
-                f" AND ({issue}.id IS NULL OR {_ISSUE_GATE.sql(f'{issue}.project_id')})"
-                f" AND ({attachment}.container_type <> 'Journal' OR {admin_comment_file_sql(attachment)})"
-            )
-        if user.is_anonymous:
-            return "AND 1=0"
-
-        return f"""
-            AND (
-                ({attachment}.container_type = 'Issue' AND {issue}.id IS NOT NULL
-                 AND {_ISSUE_GATE.sql(f"{issue}.project_id")}
-                 AND {self._issue_visible_sql(issue, user)})
-                OR
-                ({attachment}.container_type = 'WikiPage' AND {wiki_page}.id IS NOT NULL
-                 AND {wiki_page}.deleted_at IS NULL
-                 AND {self._wiki_visible_sql(user, f"{wiki}.project_id")})
-            )
-        """
-
     def _attachment_visibility_cte_clause(self, user: User) -> str:
-        """Attachment visibility for keyword search (aliases ``att``, ``ai``, ``awp``, ``aw``)."""
-        return self._attachment_visibility_sql(user, "att", "ai", "awp", "aw")
+        """Attachment visibility for either search mode, using the shared container joins.
 
-    def _attachment_semantic_vis(self, user: User) -> str:
-        """Attachment visibility for semantic search (aliases ``att``, ``att_iss``, ``att_wp``, ``att_w``)."""
-        return self._attachment_visibility_sql(user, "att", "att_iss", "att_wp", "att_w")
+        Issue tracking and wiki module gates bind all readers. Only admins
+        see comment files, and a trashed page cannot contribute a hit.
+        """
+        if user.is_anonymous:
+            return "AND false"
+        issues = self._issue_visibility_cte_clause(user, alias="ai")
+        wiki = self._wiki_visibility_cte_clause(user, alias="aw")
+        if acts_as_admin(user):
+            return f"AND ((ai.id IS NOT NULL {issues}) OR (awp.deleted_at IS NULL {wiki}))"
+        return f"""AND (
+                (att.container_type = 'Issue' AND ai.id IS NOT NULL {issues})
+                OR (att.container_type = 'WikiPage' AND awp.deleted_at IS NULL {wiki})
+            )"""
 
     # ------------------------------------------------------------------
     # Metadata filter builder
@@ -973,11 +936,12 @@ class SearchService:
     ) -> search_keyword.FtsQuery:
         """The SQL fragments every keyword-search part shares; binds the project and issue filter parameters."""
         if scope_ids is not None:
-            params["project_ids"] = scope_ids
+            params["project_ids"] = list(dict.fromkeys(scope_ids))
         return search_keyword.FtsQuery(
             user=user,
             parsed=parsed,
             scoped=scope_ids is not None,
+            walk_projects=scope_ids is not None and len(scope_ids) > 1,
             issue_visibility=self._issue_visibility_cte_clause(user, alias="i"),
             wiki_visibility=self._wiki_visibility_cte_clause(user, alias="w"),
             comment_visibility=self._comment_visibility_clause(user, journal_alias="j", issue_alias="ci"),
@@ -1381,7 +1345,8 @@ class SearchService:
         #
         # Comment support: joins to journals + issues for metadata and
         # inherits parent issue visibility.
-        att_sem_vis = self._attachment_semantic_vis(user)
+        att_sem_vis = self._attachment_visibility_cte_clause(user)
+        live_attachment_project = semantic_sql.attachment_project_filter(params)
 
         # Real-tag AND filter (hybrid parity with the keyword path). When active,
         # only tagged issues and wiki pages survive; comments/attachments drop out.
@@ -1416,7 +1381,7 @@ class SearchService:
                         {comment_vis}
                     ))"""  # noqa: S608
         att_branch = f"""(ss.source_type = '{_SST_ATTACHMENT}' AND att.id IS NOT NULL
-                     {att_sem_vis})"""
+                     {att_sem_vis} {live_attachment_project})"""
 
         in_scope = _SEMANTIC_SCOPES.get(scope, _SEMANTIC_SCOPES["all"])
         branches = {"issue": issue_branch, "wiki": wiki_branch}
