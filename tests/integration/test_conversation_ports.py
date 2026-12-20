@@ -119,7 +119,7 @@ async def test_granted_projects_on_behalf_of(db_session: AsyncSession, setup: _S
     # Autonomous: the agent's own reach.
     with acting_principal.autonomous():
         assert await access.granted_project_ids(db_session, agent, KIND_MEETING) == {north}
-        assert access.is_signed_in(agent) is False
+        assert access.in_browser(agent) is False
 
     # A project-limited key narrows any answer.
     with bound_scope(ProjectScope(project_ids=frozenset({south}))):

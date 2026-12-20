@@ -46,14 +46,17 @@ Operations
     ``meeting_transcript_unverified``.
 ``redact``
     Hides a span of the passage's text, or all of it, and the text of its
-    history, from everyone but signed-in administrators; a number that is no
-    passage any more hides its history only. A signed-in person's act, like
-    verify (403 ``api_key_not_allowed`` for any key). It does not unverify
+    history, from everyone but administrators in a browser; a number that is no
+    passage any more hides its history only. An act of a person in a browser
+    session: any API key and a login token sent as ``Authorization: Bearer``
+    get 403 ``api_key_not_allowed`` (verify, an act of attribution, accepts a
+    login token). It does not unverify
     the transcript. The rules are in :mod:`specivo.conversations.services.transcript_redaction`.
 ``purge_redaction``
     Deletes what a redaction hid, for good, administrators included. Only a
-    signed-in global or project administrator (403 ``api_key_not_allowed``
-    for any key, 403 ``permission_denied`` for anyone else), with
+    global or project administrator in a browser session (403
+    ``api_key_not_allowed`` for any key and a login token, 403
+    ``permission_denied`` for anyone else), with
     ``confirm`` (422 ``confirmation_required``). A second purge writes
     nothing. The rules are in :mod:`specivo.conversations.services.transcript_redaction`.
 
@@ -568,8 +571,10 @@ class TranscriptReviewService:
         self, session: AsyncSession, conversation: Conversation, number: int, data: PassageRedactIn, actor: User
     ) -> TranscriptChangeOut:
         """Hide a span of passage *number*, or all of it, and its history; see the module docstring."""
-        if not ports.access().is_signed_in(actor):
-            raise _api_key_not_allowed(_("Only a person signed in can redact a transcript; API keys cannot."))
+        if not ports.access().in_browser(actor):
+            raise _api_key_not_allowed(
+                _("Only a person signed in in a browser can redact a transcript; API keys and login tokens cannot.")
+            )
         write = await self._begin(session, conversation, actor)
         passage = await self._redaction_target(session, conversation, number, data)
         span = self._span(passage, data) if passage is not None else None
@@ -593,8 +598,10 @@ class TranscriptReviewService:
         actor: User,
     ) -> PassageRedactionOut:
         """Delete what redaction *redaction_id* hid, for good; see the module docstring."""
-        if not ports.access().is_signed_in(actor):
-            raise _api_key_not_allowed(_("Only a person signed in can purge redacted text; API keys cannot."))
+        if not ports.access().in_browser(actor):
+            raise _api_key_not_allowed(
+                _("Only a person signed in in a browser can purge redacted text; API keys and login tokens cannot.")
+            )
         write = await self._begin(session, conversation, actor)
         if not await transcript_redaction.can_see_redacted(session, actor, conversation.project_id):
             raise PermissionDeniedError(_("Only a global or project administrator can purge redacted text."))
