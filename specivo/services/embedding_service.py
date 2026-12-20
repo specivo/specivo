@@ -88,7 +88,14 @@ async def write_targets(session: AsyncSession) -> list[EmbeddingModel]:
         .where(or_(EmbeddingModel.is_default.is_(True), EmbeddingModel.state == MODEL_BUILDING))
         .order_by(EmbeddingModel.id)
     )
-    return list((await session.execute(stmt)).scalars())
+    models = list((await session.execute(stmt)).scalars())
+    if not any(model.state == MODEL_BUILDING for model in models):
+        return models
+    # A model being built whose drop was asked loses its partitions any moment: write it no more.
+    from specivo.services.embedding_model_drop import dropping_ids
+
+    dropping = await dropping_ids(session)
+    return [model for model in models if model.is_default or model.id not in dropping]
 
 
 def backfill_lock_key(model_id: int) -> str:

@@ -119,17 +119,23 @@ def drop_retired_embedding_models() -> None:
 
 async def _drop_retired_async() -> None:
     from specivo.core.error_text import describe_error
+    from specivo.models.search import EmbeddingModel
     from specivo.services import embedding_model_drop
     from specivo.services.embedding_model_lifecycle import drops_due
 
     async with task_session() as session:
-        for model in await drops_due(session):
+        # A rollback expires loaded rows: keep plain ids and names, and load each row afresh.
+        due = [(model.id, model.name) for model in await drops_due(session)]
+        for model_id, name in due:
+            model = await session.get(EmbeddingModel, model_id)
+            if model is None:
+                continue
             try:
                 await embedding_model_drop.request_drop(
                     session, model, None, reason=embedding_model_drop.REASON_GRACE_PERIOD
                 )
             except Exception as exc:  # noqa: BLE001 - the next day's run tries again
                 await session.rollback()
-                logger.warning("Could not start the drop of retired model %s: %s", model.name, describe_error(exc))
+                logger.warning("Could not start the drop of retired model %s: %s", name, describe_error(exc))
                 continue
-            logger.info("Started the drop of retired embedding model %s (grace period over)", model.name)
+            logger.info("Started the drop of retired embedding model %s (grace period over)", name)

@@ -220,6 +220,17 @@ async def test_activation_switches_search_retires_the_old_model_and_keeps_dismis
             status="dismissed",
         )
     )
+    # The new model already suggests the pair (e.g. it was the default before): the dismissal wins.
+    db_session.add(
+        EntitySuggestion(
+            project_id=world.project.id,
+            model_id=pair.new.id,
+            source_issue_id=pair.a,
+            target_issue_id=pair.b,
+            score=0.8,
+            status="suggested",
+        )
+    )
     await _fill_missing(db_session, pair.new)
     assert (await lifecycle.check(db_session, pair.new)).ready
 
@@ -451,8 +462,18 @@ async def test_rebuild_and_drop_refuse_what_they_must(
 
     pair.new.state = "retired"
     await db_session.flush()
+    with pytest.raises(AppError) as unknown_files:
+        await lifecycle.rebuild(db_session, retired.id, world.admin)
+    assert unknown_files.value.code == "embedding_model_unfingerprinted"
+    retired.fingerprint = embedding_fingerprint.compute_for(retired)
+    await db_session.flush()
     rebuilt = await lifecycle.rebuild(db_session, retired.id, world.admin)
     assert (rebuilt.state, rebuilt.retired_at) == ("building", None)
+    # Its indexes are gone until a backfill has refreshed its document vectors and built them again.
+    assert await vectors.model_indexes_valid(db_session, retired.id) == {
+        "chunk_embeddings": False,
+        "entity_vectors": False,
+    }
     assert await _audit(db_session, AuditEvent.EMBEDDING_MODEL_REBUILT, retired.id) != []
 
     queued: list[int] = []
@@ -625,3 +646,55 @@ async def test_build_activate_and_drop_the_retired_model_on_committed_data() -> 
             await session.execute(update(EmbeddingModel).where(EmbeddingModel.id.in_(defaults)).values(is_default=True))
             await session.commit()
         await engine.dispose()
+
+
+async def test_a_registration_whose_storage_fails_leaves_no_write_target(
+    db_session: AsyncSession, world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("specivo.services.local_embedder._DEFAULT_MODEL_DIR", tmp_path)
+    current = await _model(db_session, "eml-stays", default=True)
+    _files(tmp_path, "eml-busy-files")
+
+    async def busy(_session: AsyncSession, _model: EmbeddingModel) -> None:
+        raise vectors.VectorStorageBusyError("tables busy")
+
+    monkeypatch.setattr(lifecycle, "create_storage", busy)
+    reg = lifecycle.Registration(name="eml-busy", model_name="eml-busy-files", dimensions=DIMS)
+
+    with pytest.raises(vectors.VectorStorageBusyError):
+        await lifecycle.register_with_storage(db_session, reg, world.admin)
+
+    assert await db_session.scalar(select(EmbeddingModel.id).where(EmbeddingModel.name == "eml-busy")) is None
+    assert [m.id for m in await write_targets(db_session)] == [current.id]
+
+
+async def test_the_nightly_drop_goes_on_after_one_model_fails(
+    db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import asynccontextmanager
+
+    from specivo.tasks import vector_storage
+
+    first = await _model(db_session, "eml-night-a", state="retired")
+    second = await _model(db_session, "eml-night-b", state="retired")
+    first.retired_at = second.retired_at = datetime.now(UTC) - timedelta(days=30)
+    await db_session.commit()
+
+    @asynccontextmanager
+    async def session() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
+    asked: list[str] = []
+
+    async def request_drop(_session: AsyncSession, model: EmbeddingModel, _actor: Any, **_kw: Any) -> dict:
+        asked.append(model.name)
+        if model.name == "eml-night-a":
+            raise RuntimeError("queue down")
+        return {}
+
+    monkeypatch.setattr(vector_storage, "task_session", session)
+    monkeypatch.setattr(embedding_model_drop, "request_drop", request_drop)
+
+    await vector_storage._drop_retired_async()
+
+    assert [name for name in asked if name.startswith("eml-night")] == ["eml-night-a", "eml-night-b"]

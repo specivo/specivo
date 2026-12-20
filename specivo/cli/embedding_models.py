@@ -65,9 +65,7 @@ async def _register(factory: Any, args: argparse.Namespace, log: Callable[[str],
         query_prefix=args.query_prefix,
     )
     async with factory() as session:
-        model = await lifecycle.register(session, reg, None)
-        await session.commit()
-        await lifecycle.create_storage(session, model)
+        model = await lifecycle.register_with_storage(session, reg, None)
     log(f"Registered embedding model {model.name} (id {model.id}), building. Next: backfill {model.id}")
     return 0
 

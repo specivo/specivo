@@ -516,8 +516,11 @@ administrator, there is no screen for them, and each change is in the
    link suggestions are carried over; new suggestions are computed with the new model in the
    background.
 
-To go back during the grace period, `rebuild <old id>` makes the retired model `building` again;
-run its backfill (only the content written since the switch is embedded) and activate it.
+To go back during the grace period, `rebuild <old id>` makes the retired model `building` again
+and drops its vector indexes; run its backfill (it embeds only the content written since the switch,
+then refreshes its document vectors and builds the indexes again) and activate it. A model the
+0.20.0 upgrade retired has no fingerprint and cannot be rebuilt (`embedding_model_unfingerprinted`):
+register its files as a new model instead.
 
 ### Dropping a model
 

@@ -39,7 +39,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from specivo.core.config import get_settings
@@ -132,6 +133,28 @@ async def get_model(session: AsyncSession, model_id: int, *, for_update: bool = 
     return model
 
 
+#: The unique indexes a concurrent registration or rebuild can hit after the checks passed, and their 409 code.
+_UNIQUE_CODES = {
+    "uq_embedding_models_single_building": "embedding_model_building_exists",
+    "embedding_models_name_key": "embedding_model_name_taken",
+}
+
+
+async def _flush_or_conflict(session: AsyncSession) -> None:
+    """Flush; a concurrent registration or rebuild that won the race becomes the same 409 the checks give."""
+    try:
+        async with session.begin_nested():
+            await session.flush()
+    except IntegrityError as exc:
+        text_ = str(exc.orig)
+        code = next((code for name, code in _UNIQUE_CODES.items() if name in text_), None)
+        if code is None:
+            raise
+        raise _conflict(
+            code, "Another registration or rebuild changed the models at the same time; try again"
+        ) from None
+
+
 async def _building_model(session: AsyncSession) -> EmbeddingModel | None:
     return await session.scalar(select(EmbeddingModel).where(EmbeddingModel.state == MODEL_BUILDING))
 
@@ -155,7 +178,7 @@ async def _validate_registration(session: AsyncSession, reg: Registration) -> st
             "embedding_model_building_exists",
             f"Embedding model {building.name} is already being built; activate or drop it first",
         )
-    fingerprint = embedding_fingerprint.compute(reg.provider, reg.model_name, reg.dimensions)
+    fingerprint = await embedding_fingerprint.compute_async(reg.provider, reg.model_name, reg.dimensions)
     if fingerprint is None:
         raise _conflict(
             "embedding_model_files_missing",
@@ -191,7 +214,7 @@ async def register(session: AsyncSession, reg: Registration, actor: User | None)
         fingerprint=fingerprint,
     )
     session.add(model)
-    await session.flush()
+    await _flush_or_conflict(session)
     await _log(session, AuditEvent.EMBEDDING_MODEL_REGISTERED, model, actor, dimensions=reg.dimensions)
     return model
 
@@ -202,6 +225,26 @@ async def create_storage(session: AsyncSession, model: EmbeddingModel) -> None:
     await session.commit()
 
 
+async def register_with_storage(session: AsyncSession, reg: Registration, actor: User | None) -> EmbeddingModel:
+    """:func:`register`, commit, then :func:`create_storage`; commits.
+
+    A building model is a write target, so one left without storage would
+    break indexing for every model. When the storage cannot be created (the
+    tables stayed busy, the request was cancelled) the row is deleted again
+    and the error raised: register again later.
+    """
+    model = await register(session, reg, actor)
+    await session.commit()
+    try:
+        await create_storage(session, model)
+    except BaseException:
+        await session.rollback()
+        await session.execute(delete(EmbeddingModel).where(EmbeddingModel.id == model.id))
+        await session.commit()
+        raise
+    return model
+
+
 async def chunks_missing(session: AsyncSession, model_id: int) -> int:
     """How many chunks have no embedding for *model_id*."""
     stmt = select(func.count()).select_from(SearchChunk).where(vectors.lacks_embedding(model_id))
@@ -210,7 +253,7 @@ async def chunks_missing(session: AsyncSession, model_id: int) -> int:
 
 async def check(session: AsyncSession, model: EmbeddingModel) -> BuildCheck:
     """Whether *model* may be activated: being built, its files its own, both indexes valid, every chunk embedded."""
-    files = embedding_fingerprint.files_state(model)
+    files = await embedding_fingerprint.files_state_async(model)
     indexes = await vectors.model_indexes_valid(session, model.id)
     total = int(await session.scalar(select(func.count()).select_from(SearchChunk)) or 0)
     missing = await chunks_missing(session, model.id)
@@ -241,7 +284,11 @@ async def _copy_decided_suggestions(session: AsyncSession, old_id: int, new_id: 
             " target_wiki_page_id, score, status, decided_by_id, decided_at, decided_via_api_key_id,"
             " decided_on_behalf_of_id, created_at FROM entity_suggestions"
             " WHERE model_id = :old_id AND status <> 'suggested'"
-            " ON CONFLICT DO NOTHING"
+            " ON CONFLICT (model_id, source_issue_id, source_wiki_page_id, target_issue_id, target_wiki_page_id)"
+            " DO UPDATE SET status = EXCLUDED.status, decided_by_id = EXCLUDED.decided_by_id,"
+            " decided_at = EXCLUDED.decided_at, decided_via_api_key_id = EXCLUDED.decided_via_api_key_id,"
+            " decided_on_behalf_of_id = EXCLUDED.decided_on_behalf_of_id"
+            " WHERE entity_suggestions.status = 'suggested'"
         ),
         {"old_id": old_id, "new_id": new_id},
     )
@@ -334,12 +381,21 @@ async def rebuild(session: AsyncSession, model_id: int, actor: User | None) -> E
             "embedding_model_building_exists",
             f"Embedding model {building.name} is already being built; activate or drop it first",
         )
-    files = embedding_fingerprint.files_state(model)
+    if model.fingerprint is None:
+        raise _conflict(
+            "embedding_model_unfingerprinted",
+            f"Embedding model {model.name} has no fingerprint, so its vectors cannot be matched to its files;"
+            " register the files as a new model instead",
+        )
+    files = await embedding_fingerprint.files_state_async(model)
     if files is not FilesState.OK:
         raise _conflict(f"embedding_model_files_{files.value}", f"The files of {model.name} are {files.value}")
     model.state = MODEL_BUILDING
     model.retired_at = None
-    await session.flush()
+    await _flush_or_conflict(session)
+    # Its document vectors are stale: without its indexes the check fails until a backfill has
+    # refreshed them and built the indexes again.
+    await vectors.drop_model_indexes(session, model.id)
     await _log(session, AuditEvent.EMBEDDING_MODEL_REBUILT, model, actor)
     return model
 

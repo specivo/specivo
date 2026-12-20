@@ -65,9 +65,10 @@ class EmbeddingModelRegister(BaseModel):
     query_prefix: str | None = Field(default=None, max_length=500)
 
 
-def _out(model: EmbeddingModel, dropping: set[int]) -> EmbeddingModelOut:
+async def _out(model: EmbeddingModel, dropping: set[int]) -> EmbeddingModelOut:
+    files = await embedding_fingerprint.files_state_async(model)
     return EmbeddingModelOut.model_validate(model).model_copy(
-        update={"files": embedding_fingerprint.files_state(model).value, "dropping": model.id in dropping}
+        update={"files": files.value, "dropping": model.id in dropping}
     )
 
 
@@ -84,7 +85,7 @@ async def list_embedding_models(
     """List the embedding models with their state, whether their files match, and whether they are being dropped."""
     result = await db.execute(select(EmbeddingModel).order_by(EmbeddingModel.id))
     dropping = await embedding_model_drop.dropping_ids(db)
-    return [_out(model, dropping) for model in result.scalars().all()]
+    return [await _out(model, dropping) for model in result.scalars().all()]
 
 
 @router.post("/admin/embedding-models/", response_model=EmbeddingModelOut, status_code=201)
@@ -101,10 +102,8 @@ async def register_embedding_model(
     pgvector cannot index. Audited (``embedding_model_registered``).
     """
     reg = lifecycle.Registration(**body.model_dump())
-    model = await lifecycle.register(db, reg, current_user)
-    await db.commit()
-    await lifecycle.create_storage(db, model)
-    return _out(model, set())
+    model = await lifecycle.register_with_storage(db, reg, current_user)
+    return await _out(model, set())
 
 
 @router.get("/admin/embedding-models/{model_id}/check/")
@@ -132,7 +131,7 @@ async def activate_embedding_model(
     model, _previous = await lifecycle.activate(db, model_id, current_user)
     await db.commit()
     await lifecycle.after_activate(db, model.id)
-    return _out(model, set())
+    return await _out(model, set())
 
 
 @router.post("/admin/embedding-models/{model_id}/rebuild/", response_model=EmbeddingModelOut)
@@ -144,7 +143,7 @@ async def rebuild_embedding_model(
     """Make a retired model ``building`` again, to roll a replacement back (then backfill and activate it)."""
     model = await lifecycle.rebuild(db, model_id, current_user)
     await db.commit()
-    return _out(model, set())
+    return await _out(model, set())
 
 
 @router.delete("/admin/embedding-models/{model_id}/", status_code=202)

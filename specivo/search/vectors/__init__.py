@@ -87,6 +87,7 @@ __all__ = [
     "analyze",
     "best_chunk_ranking",
     "build_model_indexes",
+    "drop_model_indexes",
     "centred_to_root",
     "chunk_mean_ranking",
     "count_embeddings",
@@ -171,6 +172,12 @@ async def build_model_indexes(engine: AsyncEngine, model: EmbeddingModel) -> lis
     return [
         table.parent for table in _TABLES if await build_index_concurrently(engine, table, model.id, model.dimensions)
     ]
+
+
+async def drop_model_indexes(session: AsyncSession, model_id: int) -> None:
+    """Drop *model_id*'s HNSW indexes in the caller's transaction (a model nobody searches; rebuild)."""
+    for table in _TABLES:
+        await session.execute(text(f"DROP INDEX IF EXISTS {table.qualified_index(model_id)}"))
 
 
 async def model_indexes_valid(session: AsyncSession, model_id: int) -> dict[str, bool]:

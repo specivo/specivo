@@ -214,9 +214,12 @@ async def request_drop(
     failed one, or a running one whose task was lost, it starts it again. 503
     ``queue_unavailable`` when the task cannot be queued (the job is marked failed).
     """
-    from specivo.services.embedding_model_lifecycle import backfill_status
+    from specivo.services.embedding_model_lifecycle import backfill_status, get_model
     from specivo.tasks.vector_storage import drop_embedding_model
 
+    # Queued behind an activation or a rebuild of the same row (they lock it too), then judged on what they committed.
+    model = await get_model(session, model.id, for_update=True)
+    await session.refresh(model)
     refuse_active(model)
     if (await backfill_status(session, model.id))["running"]:
         raise AppError(

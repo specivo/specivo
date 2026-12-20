@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import select, text, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.member import Member, MemberRole
@@ -28,6 +28,7 @@ from specivo.models.search import EmbeddingModel, SearchChunk
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.search import vectors
+from specivo.services import embedding_fingerprint
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.embedding_service import EmbeddingService
 from specivo.services.search_service import SearchService
@@ -91,6 +92,10 @@ async def world(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> As
     await db_session.flush()
     db_session.add(MemberRole(member_id=membership.id, role_id=role.id))
     await db_session.flush()
+    # The administrator's own key, limited to one project: no instance administration through it.
+    _row, w.keys["limited_admin"] = await ApiKeyService().create_key(
+        db_session, admin.id, "emla-limited", scopes={"projects": [project.key]}, check_scope_access=False
+    )
 
     async def fixed(self: Any, text_: str, model_: EmbeddingModel, intent: str = "passage") -> list[float]:
         return FILLER
@@ -108,6 +113,7 @@ async def _model(db: AsyncSession, name: str, *, state: str, default: bool = Fal
     model = EmbeddingModel(
         name=name, provider="mock", model_name=f"{name}-{DIMS}", dimensions=DIMS, is_default=default, state=state
     )
+    model.fingerprint = embedding_fingerprint.compute_for(model)
     db.add(model)
     await db.flush()
     await vectors.ensure_model_storage(db, model)
@@ -132,7 +138,7 @@ async def _details(db: AsyncSession, event: AuditEvent, model_id: int) -> list[d
 
 
 async def test_people_and_agents_without_instance_admin_rights_get_403_everywhere(
-    admin_client: AsyncClient, db_session: AsyncSession, world: World
+    admin_client: AsyncClient, db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     current = await _model(db_session, "emla-current", state="active", default=True)
     building = await _model(db_session, "emla-building", state="building")
@@ -144,8 +150,15 @@ async def test_people_and_agents_without_instance_admin_rights_get_403_everywher
         ("POST", f"{BASE}{building.id}/rebuild/"),
         ("POST", f"{BASE}{building.id}/backfill/"),
         ("DELETE", f"{BASE}{building.id}/"),
+        ("GET", f"{BASE}{building.id}/drop/status/"),
+        ("GET", f"{BASE}{building.id}/backfill/status/"),
     ]
-    for who in ("member", "manager", "for_member"):
+    backfills: list[int] = []
+    monkeypatch.setattr(
+        "specivo.tasks.embeddings.backfill_model_embeddings.apply_async",
+        lambda args, **_kw: backfills.append(args[0]),
+    )
+    for who in ("member", "manager", "for_member", "limited_admin"):
         for method, path, *extra in routes:
             resp = await _as(admin_client, world, who, method, path, **(extra[0] if extra else {}))
             assert resp.status_code == 403, (who, method, path, resp.text)
@@ -153,7 +166,14 @@ async def test_people_and_agents_without_instance_admin_rights_get_403_everywher
     assert "on_behalf_of_not_permitted" in refusal.text
     await db_session.refresh(current)
     await db_session.refresh(building)
-    assert (current.is_default, building.state, world.queued) == (True, "building", [])
+    assert (current.is_default, building.state, world.queued, backfills) == (True, "building", [], [])
+    assert await db_session.scalar(select(EmbeddingModel.id).where(EmbeddingModel.name == "emla-x")) is None
+    changes = await db_session.scalar(
+        select(func.count())
+        .select_from(SecurityAuditLog)
+        .where(SecurityAuditLog.event_type.like("embedding_%"), SecurityAuditLog.resource_id == building.id)
+    )
+    assert changes == 0
 
 
 async def test_admins_activate_and_drop_through_keys_and_agents_and_are_audited(
@@ -170,6 +190,9 @@ async def test_admins_activate_and_drop_through_keys_and_agents_and_are_audited(
 
     rebuilt = await _as(admin_client, world, "for_admin", "POST", f"{BASE}{first.id}/rebuild/")
     assert rebuilt.status_code == 200, rebuilt.text
+    check = (await _as(admin_client, world, "for_admin", "GET", f"{BASE}{first.id}/check/")).json()
+    assert check["problems"] == ["index_missing"], check  # a rebuilt model needs its backfill again
+    await vectors.ensure_model_storage(db_session, (await db_session.get(EmbeddingModel, first.id)))  # what it does
     check = (await _as(admin_client, world, "for_admin", "GET", f"{BASE}{first.id}/check/")).json()
     assert check["ready"] is True, check
     back = await _as(admin_client, world, "for_admin", "POST", f"{BASE}{first.id}/activate/")
