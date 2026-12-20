@@ -1,7 +1,8 @@
 """An open MCP event stream checks its key again and closes once it is unusable (``specivo.mcp.stream_key_watch``).
 
 A check that fails for another reason (the database unreachable) keeps the
-stream open until the next check; nothing raises out of the watch.
+stream open until the next check, up to ``MAX_FAILED_CHECKS`` in a row;
+nothing raises out of the watch.
 """
 
 from __future__ import annotations
@@ -62,3 +63,27 @@ async def test_a_failed_check_keeps_the_stream_and_checks_again(caplog: pytest.L
     assert (checks.calls, closed) == (2, [True])
     assert any("ConnectionRefusedError" in r.getMessage() for r in caplog.records)
     assert not any("database gone" in r.getMessage() for r in caplog.records)
+
+
+async def test_too_many_failed_checks_in_a_row_close_the_stream() -> None:
+    failures = [ConnectionRefusedError()] * stream_key_watch.MAX_FAILED_CHECKS
+    checks, closed = _Checks(*failures), []
+
+    async def close() -> None:
+        closed.append(True)
+
+    with anyio.fail_after(2):
+        await close_when_key_unusable(checks, close)
+    assert (checks.calls, closed) == (stream_key_watch.MAX_FAILED_CHECKS, [True])
+
+
+async def test_a_good_check_resets_the_count_of_failed_ones() -> None:
+    almost = [ConnectionRefusedError()] * (stream_key_watch.MAX_FAILED_CHECKS - 1)
+    checks, closed = _Checks(*almost, (1, 2), *almost, None), []
+
+    async def close() -> None:
+        closed.append(True)
+
+    with anyio.fail_after(2):
+        await close_when_key_unusable(checks, close)
+    assert (checks.calls, closed) == (2 * len(almost) + 2, [True])

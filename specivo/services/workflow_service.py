@@ -368,8 +368,9 @@ class WorkflowService:
         author: User,
         *,
         checked: bool = True,
+        field: str = "status_id",
     ) -> int:
-        """A new issue's status: *status_id* (422 if unknown), else its tracker's default, judged unless not *checked*.
+        """New issue's status: *status_id* (422 on *field* if unknown), else the tracker's default; judged if *checked*.
 
         The judgement (:meth:`creation`, :meth:`check_write`): a transition
         from the default status, and the required field rules of the status
@@ -377,7 +378,7 @@ class WorkflowService:
         judged by its status only); for an agent, its person too.
         """
         if status_id is not None:
-            await require_status(session, status_id)
+            await require_status(session, status_id, field=field)
             if not checked:
                 return status_id
         default_status_id = await self.default_status_id(session, tracker_id)
@@ -398,8 +399,9 @@ class WorkflowService:
         rules judge its later edits.
         """
         if status_id is not None:
-            await require_status(session, status_id, field="template_status_id")
-            await self.initial_status(session, project_id, tracker_id, status_id, None, actor)
+            await self.initial_status(
+                session, project_id, tracker_id, status_id, None, actor, field="template_status_id"
+            )
 
     @staticmethod
     def creation(

@@ -101,30 +101,44 @@ async def test_sse_an_open_stream_closes_once_its_key_is_deactivated(db_engine: 
             tg.cancel_scope.cancel()
 
 
-async def test_sse_a_tool_call_refused_when_it_runs_is_audited_with_its_posts_address_and_request(
-    db_engine: AsyncEngine,
-) -> None:
-    ip = "198.51.100.213"
-    async with committed_keys(db_engine, "streamkey_sse_row", {}) as [(raw, key_id)], mcp_app(db_engine) as app:
+async def test_sse_an_ended_stream_returns_while_its_key_is_still_usable(db_engine: AsyncEngine) -> None:
+    """The key watch (every minute) does not keep the GET alive once the client has gone."""
+    ip = "198.51.100.216"
+    async with committed_keys(db_engine, "streamkey_sse_end", {}) as [(raw, _key_id)], mcp_app(db_engine) as app:
         async with anyio.create_task_group() as tg:
             sse = SseStream(app, tg, raw)
             await sse.connect(ip)
-            await _sse_handshake(sse, ip)
+            sse.stream.hang_up()
+            with anyio.fail_after(5):
+                await sse.closed.wait()
+
+
+async def test_sse_a_tool_call_refused_when_it_runs_is_audited_with_its_posts_address_and_request(
+    db_engine: AsyncEngine,
+) -> None:
+    opening, calling = "198.51.100.213", "198.51.100.217"
+    async with committed_keys(db_engine, "streamkey_sse_row", {}) as [(raw, key_id)], mcp_app(db_engine) as app:
+        async with anyio.create_task_group() as tg:
+            sse = SseStream(app, tg, raw)
+            await sse.connect(opening)
+            await _sse_handshake(sse, opening)
             call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": _WHOAMI}
-            assert (await sse.call(call, ip=ip, request_id="streamkey-call-ok"))["result"]["isError"] is False
+            # A call from the second address puts the key in the transport's cache for that address too.
+            assert (await sse.call(call, ip=calling, request_id="streamkey-call-ok"))["result"]["isError"] is False
 
             await _deactivate(db_engine, key_id)
             # The transport passes the key from its cache; the tool call itself refuses it.
-            reply = await sse.call({**call, "id": 3}, ip=ip, request_id="streamkey-call-refused")
+            reply = await sse.call({**call, "id": 3}, ip=calling, request_id="streamkey-call-refused")
             assert reply["result"]["isError"] is True
             tg.cancel_scope.cancel()
 
     from specivo.mcp import audit_hold
 
     await audit_hold.drain()
-    [row] = await _refusals(db_engine, ip)
+    assert await _refusals(db_engine, opening) == []
+    [row] = await _refusals(db_engine, calling)
     assert row.details == {"reason": "api_key_inactive", "source": "mcp", "api_key_id": key_id}
-    assert (row.ip_address, row.request_id) == (ip, "streamkey-call-refused")
+    assert (row.ip_address, row.request_id) == (calling, "streamkey-call-refused")
 
 
 # ---------------------------------------------------------------------------

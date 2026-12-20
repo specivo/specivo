@@ -232,11 +232,14 @@ class ApiKeyService:
         session: AsyncSession,
         raw_key: str,
         client_ip: str | None = None,
+        *,
+        touch: bool = True,
     ) -> tuple[User, ApiKey]:
         """Authenticate by raw API key. Returns (User, ApiKey).
 
         Checks: is_active, expires_at, ip_allowlist, user status.
-        Updates last_used_at with a 60-second debounce.
+        Updates last_used_at with a 60-second debounce, unless not *touch*
+        (a check that is not a use of the key, such as an open stream's recheck).
         Raises AppError(401) on any auth failure.
 
         Uses a single JOIN query to load both ApiKey and User in one
@@ -278,7 +281,7 @@ class ApiKeyService:
 
         # Debounced last_used_at update: skip if updated within the last 60s
         now = utcnow()
-        if key.last_used_at is None or (now - key.last_used_at).total_seconds() >= _DEBOUNCE_SECONDS:
+        if touch and (key.last_used_at is None or (now - key.last_used_at).total_seconds() >= _DEBOUNCE_SECONDS):
             key.last_used_at = now
             # Also update user-level timestamp (shown as "Last API call" for service accounts)
             user.last_login_at = now

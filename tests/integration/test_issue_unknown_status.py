@@ -61,8 +61,8 @@ async def _create(client: AsyncClient, project: Project, tracker: Tracker, **fie
     return await client.post(f"/api/v1/projects/{project.key}/issues/", json=body)
 
 
-async def _issues_in(session: AsyncSession, project: Project) -> int:
-    return int(await session.scalar(select(func.count()).select_from(Issue).where(Issue.project_id == project.id)))
+async def _issues_in(session: AsyncSession, project_id: int) -> int:
+    return int(await session.scalar(select(func.count()).select_from(Issue).where(Issue.project_id == project_id)))
 
 
 async def test_rest_create_refuses_an_unknown_status_and_stores_nothing(
@@ -72,7 +72,7 @@ async def test_rest_create_refuses_an_unknown_status_and_stores_nothing(
         resp = await _create(admin_client, project, tracker, status_id=_UNKNOWN)
     assert resp.status_code == 422, resp.text
     assert resp.json()["errors"][0]["field"] == "status_id"
-    assert await _issues_in(db_session, project) == 0
+    assert await _issues_in(db_session, project.id) == 0
     assert not [r for r in caplog.records if r.exc_info], "no traceback is logged"
 
 
@@ -138,13 +138,14 @@ async def mcp_world(db_session: AsyncSession, use_test_session: None):
 async def test_mcp_create_refuses_an_unknown_status_with_a_validation_error(
     mcp_world, db_session: AsyncSession, caplog: pytest.LogCaptureFixture
 ) -> None:
+    project_id = mcp_world.home.id  # read before the refused call rolls the session back
     with caplog.at_level(logging.WARNING), pytest.raises(ToolError) as refused:
         await specivo_create_issue(
             project_key=mcp_world.home.key, tracker_id=mcp_world.tracker_id, subject="Feed the fish", status_id=_UNKNOWN
         )
     assert "Internal error" not in str(refused.value)
     assert "status" in str(refused.value).lower()
-    assert await _issues_in(db_session, mcp_world.home) == 0
+    assert await _issues_in(db_session, project_id) == 0
     assert not [r for r in caplog.records if r.exc_info], "no traceback is logged"
 
 

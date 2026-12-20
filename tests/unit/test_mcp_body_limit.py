@@ -259,3 +259,16 @@ async def test_a_post_that_fails_for_another_reason_is_still_logged(caplog: pyte
     with caplog.at_level(logging.DEBUG):
         await BodyLimit(_SdkPostHandler(fail=True))(_scope(), client.receive, client.send)
     assert [r.getMessage() for r in _sdk_post_records(caplog)] == ["Error handling POST request"]
+
+
+def test_the_filtered_record_is_the_one_the_sdk_logs() -> None:
+    """The filter matches the SDK's own message and logger; a change in the SDK shows up here."""
+    import inspect
+
+    from mcp.server import streamable_http
+
+    from specivo.mcp import body_limit
+
+    assert streamable_http.logger.name == body_limit._SDK_POST_LOGGER
+    source = inspect.getsource(streamable_http.StreamableHTTPServerTransport)
+    assert f'logger.exception("{body_limit._SDK_POST_FAILED}")' in source

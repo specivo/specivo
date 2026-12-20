@@ -151,7 +151,7 @@ the shared Redis client, which is created during app startup — after the
 session manager itself is constructed in ``mount_mcp``.
 """
 
-OwnerResolver = Callable[[str], Awaitable["tuple[int, int] | None"]]
+OwnerResolver = Callable[..., Awaitable["tuple[int, int] | None"]]
 """Async callable mapping a raw API key to ``(api_key_id, user_id)``.
 
 Returns ``None`` when the key is unknown, revoked, expired or its user is
@@ -568,7 +568,9 @@ class PersistentStreamableHTTPSessionManager(StreamableHTTPSessionManager):
         may have passed the key from its short cache, and a stream has no tool
         call to check it again.
         """
-        if self._owner_resolver is not None and await self._resolve_owner(scope) is None:
+        resolver, token = self._owner_resolver, _bearer_token(scope)
+        # Not ``_resolve_owner``: a check that fails (the database unreachable) is an error, not a bad key.
+        if resolver is not None and (token is None or await resolver(token) is None):
             await _session_unauthorized()(scope, receive, send)
             return
         if GET_STREAM_KEY in transport._request_streams:
@@ -587,12 +589,13 @@ class PersistentStreamableHTTPSessionManager(StreamableHTTPSessionManager):
         done = anyio.Event()
         self._standalone_streams[session_id] = done
         try:
-            async with anyio.create_task_group() as tasks:
-                resolver, token = self._owner_resolver, _bearer_token(scope)
-                if resolver is not None and token is not None:
-                    tasks.start_soon(self._close_stream_when_key_unusable, resolver, token, transport)
+            watch = anyio.CancelScope()
+            if resolver is not None and token is not None and self._task_group is not None:
+                self._task_group.start_soon(self._close_stream_when_key_unusable, resolver, token, transport, watch)
+            try:
                 await transport.handle_request(scope, receive, send)
-                tasks.cancel_scope.cancel()
+            finally:
+                watch.cancel()
         finally:
             done.set()
             if self._standalone_streams.get(session_id) is done:
@@ -600,12 +603,13 @@ class PersistentStreamableHTTPSessionManager(StreamableHTTPSessionManager):
 
     @staticmethod
     async def _close_stream_when_key_unusable(
-        resolver: OwnerResolver, token: str, transport: StreamableHTTPServerTransport
+        resolver: OwnerResolver, token: str, transport: StreamableHTTPServerTransport, watch: anyio.CancelScope
     ) -> None:
         async def close() -> None:
-            await transport._clean_up_memory_streams(GET_STREAM_KEY)
+            transport.close_standalone_sse_stream()
 
-        await close_when_key_unusable(lambda: resolver(token), close)
+        with watch:  # cancelled when the stream ends
+            await close_when_key_unusable(lambda: resolver(token, touch=False), close)
 
     async def _owns_persisted_session(
         self,

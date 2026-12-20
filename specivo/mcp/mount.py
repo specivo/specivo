@@ -119,12 +119,12 @@ def _with_toolsets_in_endpoint(send: Send, toolsets: str) -> Send:
     return send_with_toolsets
 
 
-def _stream_key_check() -> KeyCheck:
+def _stream_key_check(*, touch: bool = True) -> KeyCheck:
     """A fresh check of the key the transport's key check stashed for this request (no cache)."""
     raw_key = mcp_raw_key_var.get()
 
     async def check() -> tuple[int, int] | None:
-        return await resolve_key_owner(raw_key) if raw_key else None
+        return await resolve_key_owner(raw_key, touch=touch) if raw_key else None
 
     return check
 
@@ -252,8 +252,7 @@ def mount_mcp(app: FastAPI, *, prefix: str = "/mcp") -> None:
         # The transport's key check may have passed the key from its short cache: a stream
         # has no tool call to check it again, so it is checked afresh before the stream
         # opens, and again while it stays open (``specivo.mcp.stream_key_watch``).
-        check = _stream_key_check()
-        if not await key_usable(check):
+        if not await key_usable(_stream_key_check()):
             return _stream_unauthorized()
         # The SDK mints a new session id on every GET. A client whose stream
         # dropped reconnects, adopts the new endpoint and goes on sending
@@ -287,8 +286,15 @@ def mount_mcp(app: FastAPI, *, prefix: str = "/mcp") -> None:
                     async def close() -> None:
                         tasks.cancel_scope.cancel()
 
-                    tasks.start_soon(serve)
-                    tasks.start_soon(close_when_key_unusable, check, close)
+                    async def serve_then_stop_watching() -> None:
+                        # The client went away (the stream ended): the key watch has nothing left to close.
+                        try:
+                            await serve()
+                        finally:
+                            tasks.cancel_scope.cancel()
+
+                    tasks.start_soon(serve_then_stop_watching)
+                    tasks.start_soon(close_when_key_unusable, _stream_key_check(touch=False), close)
             finally:
                 await write_stream.aclose()
         return Response()
