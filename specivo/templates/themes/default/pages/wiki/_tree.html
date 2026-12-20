@@ -8,7 +8,7 @@
             :class="{ 'open': expanded[{{ p.id }}] }"
             :aria-expanded="expanded[{{ p.id }}] ? 'true' : 'false'"
             aria-controls="wiki-children-{{ p.id }}"
-            aria-label="{{ _('Toggle subpages of %(title)s', title=p.title) }}">
+            aria-label="{{ _('Toggle subpages of %(title)s') | format(title=p.title) }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
     </button>
     {% endif %}
