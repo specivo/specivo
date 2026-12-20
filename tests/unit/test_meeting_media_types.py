@@ -13,20 +13,19 @@ pytestmark = pytest.mark.unit
 @pytest.mark.parametrize(
     ("content", "declared", "expected"),
     [
-        (samples.mp3(), "audio/mpeg", "audio/mpeg"),
-        (samples.mp3(id3=False), None, "audio/mpeg"),
-        (samples.mp4(b"M4A "), "audio/mp4", "audio/mp4"),
-        (samples.mp4(b"M4A "), "video/mp4", "audio/mp4"),
-        (samples.mp4(b"isom"), "video/mp4", "video/mp4"),
-        (samples.mp4(b"mp42"), None, "video/mp4"),
-        (samples.mp4(b"isom"), "audio/mp4", "audio/mp4"),
-        (samples.ogg(), "audio/ogg", "audio/ogg"),
-        (samples.wav(), "audio/x-wav", "audio/wav"),
-        (samples.ebml(b"webm"), "video/webm", "video/webm"),
-        (samples.ebml(b"webm"), "audio/webm; codecs=opus", "audio/webm"),
-        (samples.mp3_html_polyglot(), "text/html", "audio/mpeg"),
+        pytest.param(samples.mp3(), "audio/mpeg", "audio/mpeg", id="mp3-id3"),
+        pytest.param(samples.mp3(id3=False), None, "audio/mpeg", id="mp3-frames"),
+        pytest.param(samples.mp4(b"M4A "), "audio/mp4", "audio/mp4", id="m4a-audio-header"),
+        pytest.param(samples.mp4(b"M4A "), "video/mp4", "audio/mp4", id="m4a-video-header"),
+        pytest.param(samples.mp4(b"isom"), "video/mp4", "video/mp4", id="isom-video-header"),
+        pytest.param(samples.mp4(b"mp42"), None, "video/mp4", id="mp42-no-header"),
+        pytest.param(samples.mp4(b"isom"), "audio/mp4", "audio/mp4", id="isom-audio-header"),
+        pytest.param(samples.ogg(), "audio/ogg", "audio/ogg", id="ogg"),
+        pytest.param(samples.wav(), "audio/x-wav", "audio/wav", id="wav"),
+        pytest.param(samples.ebml(b"webm"), "video/webm", "video/webm", id="webm-video"),
+        pytest.param(samples.ebml(b"webm"), "audio/webm; codecs=opus", "audio/webm", id="webm-opus"),
+        pytest.param(samples.mp3_html_polyglot(), "text/html", "audio/mpeg", id="mp3-html-header"),
     ],
-    ids=lambda value: value if isinstance(value, str) else None,
 )
 def test_each_allowed_container_is_recognised(content: bytes, declared: str | None, expected: str) -> None:
     assert sniff(content, declared) == expected
