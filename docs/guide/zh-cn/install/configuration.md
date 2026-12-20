@@ -324,7 +324,7 @@ docker compose exec celery-worker sh -c \
 
 ## PostgreSQL 版本 {#postgresql-version}
 
-Specivo 支持 PostgreSQL **18** 和 **19**。完整的测试套件在 19 上运行。PostgreSQL 18 由外部数据库冒烟测试和从 18 升级到 19 的冒烟测试覆盖。低于 18 时 Specivo 不会启动（见[数据库检查](#database-check)）：从 0.19.0 起，审计日志的读取依赖 PostgreSQL 18 新增的索引跳跃扫描（skip scan）。内置数据库一直是 18 或更新的版本；如果[自己的数据库](#external-database-and-redis)版本更旧，请先用服务商的主版本升级方式把它升级到 18 或 19（见[升级外部数据库](#upgrading-an-external-database)）。
+Specivo 支持 PostgreSQL **15** 及以上版本的[外部数据库](#external-database-and-redis)。完整的测试套件在 19 上运行，CI 也在 18 上运行外部数据库和主版本升级的冒烟测试。15–17 不在持续测试范围内，[数据库检查](#database-check)会提示警告。数据库中的 `NULLS NOT DISTINCT` 唯一约束要求 PostgreSQL 15 或更高版本。
 
 内置数据库是 PostgreSQL 19，除非你用 `SPECIVO_PG_IMAGE` 另行选择：
 
@@ -335,7 +335,7 @@ SPECIVO_PG_IMAGE=pgvector/pgvector:pg18
 
 请在 **首次启动之前** 设置它。镜像把每个主版本的文件放在各自的子目录中（`<SPECIVO_DATA_DIR>/postgresql/18`、`.../19`），所以在已有数据的安装上，只手动修改 `SPECIVO_PG_IMAGE` 是不够的：新的主版本没有自己的数据时，数据库会拒绝启动并说明原因。要把现有数据库迁移到更新的主版本，请运行 `scripts/pg-upgrade.sh`，详见[升级 PostgreSQL](upgrading.md#upgrading-postgresql)。
 
-使用[自己的数据库](#external-database-and-redis)时，对主版本的要求相同，而 `SPECIVO_PG_IMAGE` 不适用：见[升级外部数据库](#upgrading-an-external-database)。
+如需升级外部数据库的主版本，请使用服务商提供的升级流程。参见[升级外部数据库](#upgrading-an-external-database)。
 
 ## PostgreSQL 设置档位 {#postgresql-profiles}
 
@@ -518,11 +518,11 @@ Database check passed.
 
 Specivo 无法使用该数据库时，检查会 **阻止启动**：容器退出，日志说明原因和修复方法，Docker 会不断重启容器，直到数据库修好。以下情况会触发：
 
-- 服务器版本低于 PostgreSQL 18；
+- 服务器版本低于 PostgreSQL 15；
 - Specivo 需要的扩展 `vector`（pgvector **0.8** 或更高版本）、`pg_trgm`、`btree_gist` 和 `ltree` 中有一个未安装，且数据库角色无法创建它：服务器不提供该扩展、提供的 pgvector 低于 0.8，或拒绝了该角色。检查会在一个随后回滚的事务中尝试创建每个缺失的扩展，所以得到的是服务器自己的答复。pgvector 不是受信任的扩展：在自有数据库上，除非已经安装，否则需要由超级用户（或云服务的管理角色）执行一次 `CREATE EXTENSION vector;` 来创建；
 - pgvector 已安装但低于 0.8。在服务器上安装更新的 pgvector，然后以超级用户或扩展所有者身份执行 `ALTER EXTENSION vector UPDATE;`。
 
-在高于 19 的主版本上，检查会 **发出警告并继续启动**：这些版本未经测试。
+当主版本为 PostgreSQL 15–17 或高于 19 时，检查会 **发出警告并继续启动**。
 
 **管理 → 管理控制台** 的 **数据库** 卡片显示 PostgreSQL 和 pgvector 的版本，并附带同样的警告。卡片只显示已安装的 pgvector。
 

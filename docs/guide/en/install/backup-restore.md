@@ -133,6 +133,16 @@ docker run --rm -i -e PGPASSWORD -e PGSSLMODE=verify-full -e PGSSLROOTCERT=/ca.c
 docker compose up -d
 ```
 
+With PostgreSQL 15 or 16, use the matching client and omit `--exclude-extension=vector` when you dump.
+Generate an archive list, remove the two vector extension entries, and pass the list to
+`pg_restore` with `--use-list`. With a client container, mount `restore.list` into that container and
+pass its container path. Keep the other restore flags from the command above.
+
+```bash
+pg_restore --list specivo.dump |
+  sed -E '/ EXTENSION - vector[[:space:]]*$/d; / COMMENT - EXTENSION vector([[:space:]]|$)/d' > restore.list
+```
+
 `--no-owner --no-acl` gives every restored object to the role that restores it. The restore
 creates `pg_trgm`, `ltree` and `btree_gist` as that role. When you restore onto another PostgreSQL
 major, rebuild the search index afterwards (`docker compose exec api python -m specivo.cli.reindex_fts`).

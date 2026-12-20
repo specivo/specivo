@@ -180,6 +180,14 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 After that there is no way back except your backup.
 
+## Upgrading to 0.20.0
+
+External PostgreSQL 15–17 can start Specivo again. If you are upgrading directly from 0.18.0,
+take a [backup](backup-restore.md) and run the 0.20.0 image against your existing supported
+external database. The image applies the intervening migrations. Run
+[`specivo db check`](configuration.md#database-check) to see the server version, extension
+checks, and the warning for majors outside continuous testing.
+
 ## Upgrading to 0.19.0
 
 Specivo 0.19.0 is built for large instances. It runs 23 migrations (`0138` to `0160`), puts time

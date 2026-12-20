@@ -451,12 +451,10 @@ the other's files as left over.
 
 ## PostgreSQL version
 
-Specivo supports PostgreSQL **18** and **19**. The full test suite runs on 19.
-PostgreSQL 18 is covered by the external database smoke test and the upgrade smoke test from 18 to 19.
-Below 18 Specivo does not start (see [Database check](#database-check)): since 0.19.0 its reads of
-the audit log rely on index skip scans, which PostgreSQL 18 added. The bundled database has always
-been 18 or newer; move an older [own database](#external-database-and-redis) to 18 or 19 with your
-provider's major version upgrade first (see [Upgrading an external database](#upgrading-an-external-database)).
+Specivo supports an [external PostgreSQL server](#external-database-and-redis) from **15**.
+The full test suite runs on 19, and CI covers 18 with the external database and PostgreSQL upgrade
+smoke tests. [Database check](#database-check) warns for 15–17 because they are outside the continuous
+test range. PostgreSQL 15 is required for `NULLS NOT DISTINCT` unique constraints.
 
 The bundled database is PostgreSQL 19 unless you choose otherwise with `SPECIVO_PG_IMAGE`:
 
@@ -472,8 +470,8 @@ refuses to start and says so. To move an
 existing database to a newer major, run `scripts/pg-upgrade.sh`, as described in
 [Upgrading PostgreSQL](upgrading.md#upgrading-postgresql).
 
-With your [own database](#external-database-and-redis), the same majors apply, and
-`SPECIVO_PG_IMAGE` does not apply: see [Upgrading an external database](#upgrading-an-external-database).
+Use your provider's major version upgrade process to move an external server to a newer major.
+See [Upgrading an external database](#upgrading-an-external-database).
 
 ## PostgreSQL settings profiles {#postgresql-profiles}
 
@@ -715,7 +713,7 @@ Database check passed.
 It **stops the start** when Specivo cannot use the database: the container exits, the log says why
 and how to fix it, and Docker restarts the container until the database is fixed. That happens when:
 
-- the server is older than PostgreSQL 18;
+- the server is older than PostgreSQL 15;
 - one of the extensions Specivo needs, `vector` (pgvector **0.8** or later), `pg_trgm`,
   `btree_gist` and `ltree`, is not installed and the database role cannot create it: the server
   does not provide it, provides a pgvector older than 0.8, or refuses the role. The check tries
@@ -725,7 +723,7 @@ and how to fix it, and Docker restarts the container until the database is fixed
 - pgvector is installed but older than 0.8. Install a newer pgvector on the server and run
   `ALTER EXTENSION vector UPDATE;` as a superuser or the extension's owner.
 
-It **warns and starts** on a major newer than 19: it is not tested.
+It **warns and starts** on PostgreSQL 15–17 or on a major newer than 19.
 
 **Administration → Admin Dashboard** shows the PostgreSQL and pgvector versions in its
 **Database** card, with the same warnings. The card shows the installed pgvector only.

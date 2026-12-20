@@ -73,8 +73,10 @@ FIXED_PARTITIONED_TABLES: tuple[str, ...] = (f"{SCHEMA}.message_keys",)
 #: Months created ahead of the current one.
 MONTHS_AHEAD = 3
 #: The first day of the UTC month of a UUID v7 column.
-#: ``AT TIME ZONE 'UTC'`` first: a timestamptz cast to date would be read in the session's time zone.
-_MONTH_OF_KEY = "(date_trunc('month', uuid_extract_timestamp({key}) AT TIME ZONE 'UTC'))::date"
+#: Its first 48 bits are Unix milliseconds. PostgreSQL added UUID v7 support to
+#: ``uuid_extract_timestamp`` in 18, so decode those bits on every supported major.
+_UUID7_MS = "('x' || left(replace({key}::text, '-', ''), 12))::bit(48)::bigint"
+_MONTH_OF_KEY = f"(date_trunc('month', to_timestamp(({_UUID7_MS}) / 1000.0) AT TIME ZONE 'UTC'))::date"
 #: What the foreign keys of the passage tables point at outside the group, in the order writers lock them.
 _LOCKS_FIRST = (f"{SCHEMA}.conversations", f"{SCHEMA}.speakers")
 #: A short wait: readers queue behind a lock request, so a step gives up fast and the next run tries again.
