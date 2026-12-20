@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import delete, exists, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -676,18 +676,40 @@ class WorkflowService:
             )
         return (await session.scalar(stmt.limit(1))) is not None
 
+    @staticmethod
+    async def _lock_transitions(session: AsyncSession) -> None:
+        """Hold off other transition writes until this transaction ends, so the "last one" answer stays true.
+
+        Without it two deletes at once could each see the other's row and both
+        pass, leaving the table empty. Workflow edits are rare admin writes.
+        """
+        await session.execute(text("LOCK TABLE workflow_transitions IN SHARE ROW EXCLUSIVE MODE"))
+
     async def bulk_empties_workflow(
         self, session: AsyncSession, tracker_id: int, role_id: int, transitions: list[dict]
     ) -> bool:
         """Whether the bulk replace leaves no transition at all, which lets everyone make every transition."""
         if transitions:
             return False
+        await self._lock_transitions(session)
         return not await self._transitions_left_outside(session, tracker_id=tracker_id, role_id=role_id)
 
     async def delete_empties_workflow(self, session: AsyncSession, transition_id: int) -> bool:
         """Whether deleting *transition_id* removes the last transition, which lets everyone make every transition."""
+        await self._lock_transitions(session)
         found = await session.scalar(select(WorkflowTransition.id).where(WorkflowTransition.id == transition_id))
         return found is not None and not await self._transitions_left_outside(session, but=transition_id)
+
+    async def role_delete_empties_workflow(self, session: AsyncSession, role_id: int) -> bool:
+        """Whether deleting role *role_id* (its transitions cascade) leaves no transition at all."""
+        await self._lock_transitions(session)
+        found = await session.scalar(
+            select(WorkflowTransition.id).where(WorkflowTransition.role_id == role_id).limit(1)
+        )
+        if found is None:
+            return False
+        other = select(WorkflowTransition.id).where(WorkflowTransition.role_id != role_id).limit(1)
+        return await session.scalar(other) is None
 
     async def field_rule_role_id(self, session: AsyncSession, rule_id: int) -> int:
         """The role a field rule applies to, else ``NotFoundError``."""

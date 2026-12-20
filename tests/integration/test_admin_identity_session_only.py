@@ -699,6 +699,32 @@ async def test_a_key_cannot_remove_the_last_transition_of_the_instance(
     assert await _transitions(db_session, f, role_id) == set()
 
 
+async def test_a_key_cannot_empty_the_workflow_by_deleting_a_role(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """A role nobody holds goes with its transitions: when they are the last ones, a key may not delete it."""
+    from specivo.models.workflow import WorkflowTransition
+
+    w = world
+    f = await _flow(db_session)
+    assert await db_session.scalar(select(WorkflowTransition.id).limit(1)) is None, "the test needs an empty workflow"
+    role_id = await _reader_role(db_session, "Flow doomed")
+    body = {"tracker_id": f.tracker_id, "role_id": role_id, "old_status_id": f.old, "new_status_id": f.new}
+    resp = await _as(client, w, "agent_a", "POST", "/admin/workflows/transitions/", json=body)
+    assert resp.status_code == 201, resp.text
+
+    resp = await _as(client, w, "agent_a", "DELETE", f"/admin/roles/{role_id}/")
+    await _refused(db_session, w, resp, "agent_a", "/api/v1/admin/roles/{role_id}/")
+    assert await _transitions(db_session, f, role_id) == {(f.old, f.new)}
+
+    # With another role's transition left, the delete narrows nothing: a key may.
+    other = await _reader_role(db_session, "Flow survivor")
+    resp = await _as(client, w, "session", "POST", "/admin/workflows/transitions/", json={**body, "role_id": other})
+    assert resp.status_code == 201, resp.text
+    resp = await _as(client, w, "agent_a", "DELETE", f"/admin/roles/{role_id}/")
+    assert resp.status_code == 204, resp.text
+
+
 async def test_a_key_still_edits_the_workflow_of_roles_no_protected_account_holds(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
