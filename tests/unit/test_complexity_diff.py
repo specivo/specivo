@@ -51,6 +51,25 @@ class TestFunctionFindings:
         found = cd.function_findings("m.py", base, head, max_complexity=2)
         assert _messages(found) == ["m.py:1: route - 3, was 2"]
 
+    def test_else_with_nested_if_retains_its_lexical_nesting(self) -> None:
+        base = _branchy("route", 15)
+        head = _branchy("route", 12).removesuffix("    return -1\n")
+        head += "    if x > 0:\n        return 1\n    else:\n        if x < 0:\n            return 0\n"
+        assert _messages(cd.function_findings("m.py", base, head)) == ["m.py:1: route - 16, was 15"]
+
+    def test_local_definition_retains_its_lexical_nesting(self) -> None:
+        head = (
+            "def outer():\n"
+            "    def inner(x):\n"
+            "        if x > 0:\n"
+            "            return 1\n"
+            "        else:\n"
+            "            if x < 0:\n"
+            "                return 0\n"
+            "    return inner\n"
+        )
+        assert "m.py:2: outer.inner - 4, new" in _messages(cd.function_findings("m.py", None, head, max_complexity=3))
+
     def test_old_debt_that_did_not_grow_is_left_alone(self) -> None:
         source = _branchy("route", 25)
         assert cd.function_findings("m.py", source, source) == []

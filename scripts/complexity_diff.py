@@ -165,7 +165,12 @@ EMPTY_BASELINE = Baseline({}, frozenset())
 class _FunctionScores(ast.NodeVisitor):
     """Score each definition, including local functions that complexipy folds into their parent."""
 
-    def __init__(self) -> None:
+    def __init__(self, source: str) -> None:
+        self.lines = source.splitlines(keepends=True)
+        self.native_scores = {
+            (function.name.replace("::", "."), function.line_end): function.complexity
+            for function in code_complexity(source, no_ignore=True, with_plans=False).functions
+        }
         self.scope: list[str] = []
         self.scores: dict[str, tuple[int, int]] = {}
 
@@ -178,11 +183,17 @@ class _FunctionScores(ast.NodeVisitor):
         self._visit_scope(node)
 
     def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
-        definition = code_complexity(ast.unparse(node), no_ignore=True, with_plans=False).functions[0]
         name = ".".join([*self.scope, node.name])
+        score = self.native_scores.get((name, node.end_lineno))
+        if score is None:
+            # Wrap an indented definition without rewriting its control flow
+            # or stripping indentation from multiline strings.
+            local = "".join(self.lines[node.lineno - 1 : node.end_lineno])
+            source = f"if True:\n{local}" if local[0].isspace() else local
+            score = code_complexity(source, no_ignore=True, with_plans=False).functions[0].complexity
         previous = self.scores.get(name)
-        if previous is None or definition.complexity > previous[0]:
-            self.scores[name] = (definition.complexity, node.lineno)
+        if previous is None or score > previous[0]:
+            self.scores[name] = (score, node.lineno)
         self._visit_scope(node)
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
@@ -196,7 +207,7 @@ def _complexities(source: str) -> dict[str, tuple[int, int]]:
     except SyntaxError:
         # Ruff reports the syntax error.
         return {}
-    visitor = _FunctionScores()
+    visitor = _FunctionScores(source)
     visitor.visit(tree)
     return visitor.scores
 

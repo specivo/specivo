@@ -226,7 +226,7 @@ lint-js:
 
 # Informational report of functions above cognitive complexity 15.
 complexity:
-	$(RUN) complexipy specivo --max-complexity-allowed 15 --failed --ignore-complexity --plain
+	$(RUN) complexipy specivo --max-complexity-allowed 15 --failed --ignore-complexity --no-ignore --plain
 
 # The release branch this branch was cut from (newest local release/*).
 BASE ?= $(shell git for-each-ref --sort=-committerdate --format='%(refname:short)' 'refs/heads/release/*' | head -1)
