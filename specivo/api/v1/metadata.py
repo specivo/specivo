@@ -34,8 +34,7 @@ async def discover_schemas(
     (tracker_id=NULL) and tracker-specific schemas. Agents use this to
     discover what metadata fields are available before creating issues.
     """
-    project = await _project_service.get_by_key(db, project_key.upper())
-    await _project_service.require_project_access(db, project, current_user)
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     schemas = await _schema_service.list_for_project(db, project.id)
     if tracker_id is not None:
         schemas = [s for s in schemas if s.tracker_id is None or s.tracker_id == tracker_id]

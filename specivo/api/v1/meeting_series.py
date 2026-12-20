@@ -63,8 +63,7 @@ async def _project(
     db: AsyncSession, project_key: str, user: User, request: Request, permission: Permission = Permission.VIEW_MEETINGS
 ) -> Project:
     """The project, if the caller may reach it and read its meetings (404), and holds *permission* (403)."""
-    project = await _projects.get_by_key(db, project_key.upper())
-    await _projects.require_project_access(db, project, user)
+    project = await _projects.get_readable_by_key(db, project_key.upper(), user)
     await require_access(db, user, project, request=request)
     if permission is not Permission.VIEW_MEETINGS:
         await require_access(db, user, project, permission, request=request)

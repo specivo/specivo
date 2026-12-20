@@ -395,7 +395,10 @@ class ProjectService:
 
         Signed-in users are unaffected and keep the ADR-0004 rule: 404 for a
         project that does not exist, and 404 for a private one they hold no
-        membership on.
+        membership on. Both name the key as the caller wrote it: the stored
+        key would tell a hidden project apart from a missing one (a retired
+        key answers with the current one, a key in other case with its stored
+        case).
         """
         try:
             project = await self.get_by_key(session, key)
@@ -403,7 +406,10 @@ class ProjectService:
             if user.is_anonymous:
                 raise AnonymousAccessDeniedError() from None
             raise
-        await self.require_project_access(session, project, user)
+        try:
+            await self.require_project_access(session, project, user)
+        except NotFoundError:
+            raise NotFoundError(f"Project '{key}' not found") from None
         return project
 
     async def get_permitted_by_key(
@@ -419,10 +425,7 @@ class ProjectService:
         non-member can never tell a private project from a missing one
         (ADR-0004).
         """
-        try:
-            project = await self.get_readable_by_key(session, key, user)
-        except NotFoundError:
-            raise NotFoundError(f"Project '{key}' not found") from None
+        project = await self.get_readable_by_key(session, key, user)
         if not await check_permission(user, project.id, permission, session):
             raise PermissionDeniedError(f"You do not have the '{permission}' permission in this project")
         return project

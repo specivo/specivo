@@ -33,8 +33,7 @@ _BASE = "/projects/{project_key}/external-participants"
 
 
 async def _project(db: AsyncSession, project_key: str, user: User, permission: Permission, request: Request) -> Project:
-    project = await _projects.get_by_key(db, project_key.upper())
-    await _projects.require_project_access(db, project, user)
+    project = await _projects.get_readable_by_key(db, project_key.upper(), user)
     await require_access(db, user, project, permission, request=request)
     if permission is not Permission.VIEW_MEETINGS:
         await guard(db, user, permission, project.id)

@@ -163,8 +163,7 @@ async def create_issue(
     db: AsyncSession = DB_SESSION,
 ) -> IssueOut:
     """Create a new issue in the given project."""
-    project = await _project_service.get_by_key(db, project_key.upper())
-    await _project_service.require_project_access(db, project, current_user)
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     if not await check_permission(current_user, project.id, "add_issues", db, request=request):
         raise PermissionDeniedError("You do not have permission to create issues in this project")
     # Override project_key in body to match path param
@@ -407,8 +406,7 @@ async def similar_issues(
     request.state.rate_limit_user_id = current_user.id
     await enforce_rate_limit(request, response, *_SIMILAR_ISSUES_RATE_LIMIT)
 
-    project = await _project_service.get_by_key(db, project_key.upper())
-    await _project_service.require_project_access(db, project, current_user)
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     if not await check_permission(current_user, project.id, Permission.ADD_ISSUES, db, request=request):
         raise PermissionDeniedError("You do not have permission to create issues in this project")
     if not await _similar_service.is_enabled(db, project):
@@ -687,8 +685,7 @@ async def move_issue(
     issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
     if not await check_permission(current_user, issue.project_id, "edit_issues", db):
         raise PermissionDeniedError("You do not have permission to move this issue")
-    target = await _project_service.get_by_key(db, data.target_project_key.upper())
-    await _project_service.require_project_access(db, target, current_user)
+    target = await _project_service.get_readable_by_key(db, data.target_project_key.upper(), current_user)
     if not await check_permission(current_user, target.id, "add_issues", db):
         raise PermissionDeniedError("You do not have permission to create issues in the target project")
     issue = await _service.move(db, issue, target, current_user, notes=data.notes)

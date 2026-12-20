@@ -157,8 +157,7 @@ async def list_time_entries(  # noqa: PLR0913
     it has ``time_entries_visibility = 'own'``, the list holds only the
     caller's own entries.
     """
-    project = await _project_service.get_by_key(db, project_key.upper())
-    await _project_service.require_project_access(db, project, current_user)
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     if not await check_permission(current_user, project.id, Permission.VIEW_TIME_ENTRIES, db, request=request):
         raise PermissionDeniedError("You do not have permission to view time entries in this project")
     entries, total = await _service.list_for_project(
