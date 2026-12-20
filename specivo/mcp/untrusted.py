@@ -78,8 +78,10 @@ _ESCAPE = "\\"
 #: Hex digits of the tag; doubled in the rare case the text holds the tag.
 _TAG_LENGTH = 8
 
-#: The purpose the tag key is derived for (``secret_box.derive_key``): no other key shares it.
-TAG_KEY_PURPOSE = "mcp-content-tag"
+#: The purpose the tag key is derived for (``secret_box.derive_key``): no other key shares it. The version
+#: suffix lets a later change of the tag scheme take a new key without a new ``SECRET_KEY``. Tags are made
+#: per answer and never stored or checked later, so a new purpose invalidates nothing.
+TAG_KEY_PURPOSE = "mcp-content-tag-v1"
 
 #: Format characters kept: the zero-width joiner, which emoji sequences need.
 _KEPT_FORMAT = frozenset({"‍"})
