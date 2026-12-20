@@ -82,8 +82,9 @@ a new issue: they protect a value once the issue has one. Issues made from a mee
 transcript passage start in the default status and need its required fields too.
 
 A recurring pattern's template status is checked the same way when the pattern is saved, taken over, or
-its status or tracker changes, and for anyone but its author who edits it or overrides an occurrence. Its generated issues are then created in that status without a new check,
-so a workflow changed later doesn't stop the series.
+its status or tracker changes, and for anyone but its author who edits it or overrides an occurrence.
+The generator checks the template status again for the author and, for an agent, the person it
+works for. If the workflow refuses it, the generator [skips due occurrences](../projects/recurring-tasks.md#when-the-author-leaves).
 
 ### Other changes to an issue
 

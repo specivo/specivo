@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
@@ -32,11 +32,14 @@ from specivo.core.exceptions import AppError
 from specivo.models.issue import Issue
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule, Project
+from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.role import Role, RoleBuiltin
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.sprint import Sprint
 from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
 from specivo.schemas.issue import IssueCreate, IssueUpdate
 from specivo.schemas.recurring_pattern import RecurringPatternCreate
+from specivo.services import acting_principal
 from specivo.services.api_key_scope import ProjectScope, bound_scope
 from specivo.services.auth_service import _make_access_token
 from specivo.services.issue_service import IssueService
@@ -289,31 +292,76 @@ async def test_a_pattern_whose_template_status_the_author_may_not_create_in_is_r
     assert pattern.template_status_id is None
 
 
-async def test_a_saved_template_status_is_not_judged_again_at_generation(
-    db_session: AsyncSession, world: WorkflowWorld
+@pytest.mark.parametrize(
+    ("author", "restricted", "event_type"),
+    [
+        ("mona", "mona", "recurring_author_refused"),
+        ("for_rita", "rita", "on_behalf_of_refused"),
+    ],
+)
+async def test_a_revoked_template_transition_skips_due_occurrences(
+    db_session: AsyncSession, world: WorkflowWorld, author: str, restricted: str, event_type: str
 ) -> None:
     w = world
     service = RecurringPatternService()
-    pattern = await service.create(db_session, w.project, _pattern(w, w.closed.id), w.user("mona"))
-    await db_session.commit()
-    # The workflow changes after the save (Manager loses Open -> Closed, another rule stays): the series keeps going.
-    reporter = await db_session.scalar(select(Role).where(Role.name == "WEW Reporter"))
-    assert reporter is not None
+    workflow = WorkflowService()
+    [role] = await workflow.role_ids(db_session, w.user(restricted), w.project.id)
+    transition = dict(tracker_id=w.tracker.id, role_id=role, old_status_id=w.open.id, new_status_id=w.closed.id)
+    if author != restricted:
+        reporter = await db_session.get(Role, role)
+        assert reporter is not None
+        reporter.permissions = [*reporter.permissions, "manage_recurring_tasks"]
+        db_session.add(WorkflowTransition(**transition))
     db_session.add(
-        WorkflowTransition(
-            tracker_id=w.tracker.id, role_id=reporter.id, old_status_id=w.closed.id, new_status_id=w.open.id
+        WorkflowTransition(tracker_id=w.tracker.id, role_id=role, old_status_id=w.closed.id, new_status_id=w.open.id)
+    )
+    await db_session.flush()
+    clear_role_cache(db_session)
+    actor = w.user(author)
+    data = _pattern(w, w.closed.id).model_copy(update={"creation_lead_time_days": 1})
+    with acting_principal.as_saved_account(actor, actor.works_for_id):
+        pattern = await service.create(db_session, w.project, data, actor)
+    await db_session.commit()
+
+    await db_session.execute(delete(WorkflowTransition).filter_by(**transition))
+    await db_session.commit()
+    await workflow.invalidate_cache(w.tracker.id)
+    now = datetime(2026, 12, 2, 10, tzinfo=UTC)
+
+    assert await service.materialize(db_session, pattern, now) == []
+    assert await service.materialize(db_session, pattern, now) == []
+    skips = list(
+        await db_session.scalars(
+            select(RecurrenceException)
+            .where(RecurrenceException.recurring_pattern_id == pattern.id)
+            .order_by(RecurrenceException.occurrence_at)
         )
     )
-    manager_moves = select(WorkflowTransition).where(
-        WorkflowTransition.tracker_id == w.tracker.id, WorkflowTransition.old_status_id == w.open.id
+    assert [(skip.occurrence_at.day, skip.reason, skip.missing_permission) for skip in skips] == [
+        (1, "template_status_not_allowed", None),
+        (2, "template_status_not_allowed", None),
+    ]
+    [audit] = list(
+        await db_session.scalars(
+            select(SecurityAuditLog).where(
+                SecurityAuditLog.user_id == actor.id,
+                SecurityAuditLog.resource_type == "recurring_pattern",
+                SecurityAuditLog.resource_id == pattern.id,
+                SecurityAuditLog.event_type == event_type,
+            )
+        )
     )
-    for row in await db_session.scalars(manager_moves):
-        await db_session.delete(row)
+    assert audit.details["reason"] == "template_status_not_allowed"
+    assert audit.permission is None
+    if author != restricted:
+        assert audit.details["on_behalf_of"] == w.user(restricted).id
+
+    db_session.add(WorkflowTransition(**transition))
     await db_session.commit()
-    await WorkflowService().invalidate_cache(w.tracker.id)
-    created = await service.materialize(db_session, pattern, datetime(2026, 12, 2, 10, tzinfo=UTC))
-    assert created
-    assert {issue.status_id for issue in created} == {w.closed.id}
+    await workflow.invalidate_cache(w.tracker.id)
+    [created] = await service.materialize(db_session, pattern, now)
+    assert created.original_occurrence_at == datetime(2026, 12, 3, 9, tzinfo=UTC)
+    assert created.status_id == w.closed.id
 
 
 # ---------------------------------------------------------------------------

@@ -296,9 +296,16 @@ class WorkflowService:
         rules judge its later edits.
         """
         if status_id is not None:
-            await self.initial_status(
-                session, project_id, tracker_id, status_id, None, actor, field="template_status_id"
-            )
+            await require_status(session, status_id, field="template_status_id")
+            write = await self.template_write(session, project_id, tracker_id, status_id)
+            await self.check_write(session, write, actor, Permission.ADD_ISSUES)
+
+    async def template_write(
+        self, session: AsyncSession, project_id: int, tracker_id: int, status_id: int
+    ) -> WorkflowWrite:
+        """Judge a saved template's status as a transition, without field rules."""
+        default_status_id = await self.default_status_id(session, tracker_id)
+        return self.creation(project_id, tracker_id, default_status_id, status_id, None)
 
     @staticmethod
     def creation(

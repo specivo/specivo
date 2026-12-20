@@ -119,3 +119,28 @@ async def test_issue_tracking_off_is_a_skip_reason_and_the_downgrade_keeps_the_s
     finally:
         _alembic("upgrade", "head")
         await _cleanup()
+
+
+async def test_a_template_status_refusal_survives_downgrade_as_a_skip() -> None:
+    await _cleanup()
+    try:
+        _alembic("downgrade", "0164")
+        _alembic("downgrade", "-1")
+        await _seed()
+        await _skip(2, "issue_tracking_off")
+        with pytest.raises(IntegrityError, match="ck_recurrence_exceptions_reason"):
+            await _skip(3, "template_status_not_allowed")
+
+        _alembic("upgrade", "0164")
+        await _skip(3, "template_status_not_allowed")
+        assert (await _skips())[3] == ("skip", "template_status_not_allowed")
+
+        _alembic("downgrade", "-1")
+        assert await _skips() == {
+            1: ("skip", "author_inactive"),
+            2: ("skip", "issue_tracking_off"),
+            3: ("skip", None),
+        }
+    finally:
+        _alembic("upgrade", "head")
+        await _cleanup()
