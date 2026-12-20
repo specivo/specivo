@@ -187,6 +187,11 @@ take a [backup](backup-restore.md) and stop the whole Specivo stack before start
 image against your existing supported external database. The image applies the intervening
 migrations. The [0.19.0 upgrade steps](#upgrade-steps-0190) describe the other preparation for
 those migrations. For a direct upgrade to 0.20.0, the server can be PostgreSQL 15 or newer.
+
+If you are moving a 0.19.0 database to PostgreSQL 15 or 16, upgrade Specivo to 0.20.0
+on the original server before taking the dump. Migration `0163` replaces an AI usage
+constraint whose original expression requires PostgreSQL 17 or newer. A downgrade
+across that migration needs PostgreSQL 17 or newer.
 The [database check](configuration.md#database-check) shows the server version, extension
 checks, and the warning for majors outside continuous testing.
 

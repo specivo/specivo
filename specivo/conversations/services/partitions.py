@@ -76,7 +76,10 @@ MONTHS_AHEAD = 3
 #: Its first 48 bits are Unix milliseconds. PostgreSQL added UUID v7 support to
 #: ``uuid_extract_timestamp`` in 18, so decode those bits on every supported major.
 _UUID7_MS = "('x' || left(replace({key}::text, '-', ''), 12))::bit(48)::bigint"
-_MONTH_OF_KEY = f"(date_trunc('month', to_timestamp(({_UUID7_MS}) / 1000.0) AT TIME ZONE 'UTC'))::date"
+_MONTH_OF_KEY = (
+    "CASE WHEN substr({key}::text, 15, 1) = '7' THEN "
+    f"(date_trunc('month', to_timestamp(({_UUID7_MS}) / 1000.0) AT TIME ZONE 'UTC'))::date END"
+)
 #: What the foreign keys of the passage tables point at outside the group, in the order writers lock them.
 _LOCKS_FIRST = (f"{SCHEMA}.conversations", f"{SCHEMA}.speakers")
 #: A short wait: readers queue behind a lock request, so a step gives up fast and the next run tries again.

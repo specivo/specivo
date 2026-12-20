@@ -231,8 +231,8 @@ bundled database only. For backups of your own database, see
 
 ### Versions and extensions
 
-The same PostgreSQL majors apply as for the bundled database: **18** and **19** are tested and
-supported, and below 18 Specivo refuses to start. See
+External PostgreSQL is supported from **15**. The external database smoke test runs on **15**,
+**18**, and **19**. Specivo refuses to start on older majors. See
 [PostgreSQL version](#postgresql-version).
 
 The database needs four extensions:
@@ -251,7 +251,7 @@ iterative index scans, and compares every embedding on older releases (the bundl
 ### The database role and its privileges {#database-role}
 
 Specivo does not need a superuser. The migrations run as the role in `DATABASE_URL`, and the app
-uses the same role. Two setups work; both were tested on PostgreSQL 18 and 19.
+uses the same role. Choose one of the following privilege setups.
 
 **The role owns the database (simplest).** A superuser (or your cloud's admin role) runs, once:
 
@@ -263,9 +263,8 @@ CREATE EXTENSION vector;
 ```
 
 The migrations then create `pg_trgm`, `ltree` and `btree_gist` themselves: they are trusted
-extensions, which the owner of a database may create. pgvector is not a trusted extension on
-PostgreSQL 18 or 19, so the superuser creates it. As the owner, the role also has `CREATE` on the
-`public` schema, where Specivo keeps its tables.
+extensions, which the owner of a database may create. pgvector needs a superuser to create it.
+As the owner, the role also has `CREATE` on the `public` schema, where Specivo keeps its tables.
 
 **Someone else owns the database.** Then the role needs `USAGE` and `CREATE` on the `public` schema
 (PostgreSQL 15 and later no longer grant `CREATE` there to everyone), and either `CREATE` on the
@@ -452,9 +451,9 @@ the other's files as left over.
 ## PostgreSQL version
 
 Specivo supports an [external PostgreSQL server](#external-database-and-redis) from **15**.
-The full test suite runs on 19, and CI covers 18 with the external database and PostgreSQL upgrade
-smoke tests. [Database check](#database-check) warns for 15–17 because they are outside the continuous
-test range. PostgreSQL 15 is required for `NULLS NOT DISTINCT` unique constraints.
+The full test suite runs on 19. CI runs external database smoke tests on 15, 18, and 19,
+and tests the bundled upgrade from 18 to 19. [Database check](#database-check) warns on 15–17
+because they are outside the primary test range. PostgreSQL 15 is required for `NULLS NOT DISTINCT` unique constraints.
 
 The bundled database is PostgreSQL 19 unless you choose otherwise with `SPECIVO_PG_IMAGE`:
 

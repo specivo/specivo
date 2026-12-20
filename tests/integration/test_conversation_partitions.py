@@ -69,8 +69,15 @@ async def _conversation(session: AsyncSession, kind: str = "chat") -> int:
     )
 
 
-async def _passage(session: AsyncSession, conversation_id: int, at: datetime, kind: str = "chat") -> uuid.UUID:
-    passage_id = uuid7_at(at)
+async def _passage(
+    session: AsyncSession,
+    conversation_id: int,
+    at: datetime,
+    kind: str = "chat",
+    *,
+    passage_id: uuid.UUID | None = None,
+) -> uuid.UUID:
+    passage_id = passage_id or uuid7_at(at)
     await session.execute(
         text(
             "INSERT INTO conv.passages (kind, id, conversation_id, project_id, number, position, occurred_at,"
@@ -532,6 +539,16 @@ async def test_waiting_months_are_found_in_utc_whatever_the_session_time_zone(se
 
     assert created["chat"] == [f"conv.{table}_chat_2026_05" for table in TABLES]
     assert await _home(session, "passages", "id", first_instant) == "conv.passages_chat_2026_05"
+
+
+async def test_non_v7_ids_do_not_create_a_waiting_month(session: AsyncSession) -> None:
+    chat = await _conversation(session)
+    await conversations.ensure_partitions(session, today=TODAY)
+    passage_id = uuid.UUID("0196c18c-6e00-4000-8000-000000000001")
+    await _passage(session, chat, OLD, passage_id=passage_id)
+
+    assert await ensure_conversation_partitions(session, today=TODAY) == {}
+    assert await _home(session, "passages", "id", passage_id) == "conv.passages_chat_default"
 
 
 async def _cross_month_redaction(session: AsyncSession, chat: int) -> tuple[uuid.UUID, uuid.UUID]:
