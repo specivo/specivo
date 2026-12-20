@@ -65,7 +65,7 @@ async def test_get_readable_by_key_names_the_key_as_written(
 async def test_logging_time_in_a_hidden_project_names_the_key_as_written(
     auth_client: AsyncClient, hidden: None
 ) -> None:
-    body = {"hours": 1, "spent_on": "2026-12-01"}
+    body = {"hours": 1, "spent_on": "2026-12-01", "activity_id": 1}
     for key in ("HPOLD", "hpnew", "HPNONE"):
         resp = await auth_client.post(f"/api/v1/projects/{key}/time-entries/", json=body)
         assert _message(resp) == f"Project '{key.upper()}' not found", key
