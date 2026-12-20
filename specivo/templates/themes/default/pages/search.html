@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import breadcrumbs, pagination %}
+{% from "components/filter_combobox.html" import filter_combobox, pick_combobox %}
 
 {% block title %}{% trans %}Search{% endtrans %}{% if query %} - {{ query }}{% endif %} - {{ brand_name }}{% endblock %}
 
@@ -13,16 +14,31 @@
   <h1>{% trans %}Search{% endtrans %}</h1>
 </div>
 
-{# Search box #}
-<form method="get" action="{{ base }}/search/" id="search-form" x-data="{ submitting: false }" @submit="submitting = true">
+{% set ns = namespace(params=[("q", query), ("mode", mode), ("scope", scope)]) %}
+{% if mf %}{% set ns.params = ns.params + [("mf", mf), ("mv", mv), ("ma", ma)] %}{% endif %}
+{% for t in tags %}{% set ns.params = ns.params + [("tag", t.name)] %}{% endfor %}
+
+<div id="sp-search-content" hx-target="#sp-search-content" hx-select="#sp-search-content"
+     hx-swap="outerHTML show:none" hx-history="false">
+<form method="get" action="{{ base }}/search/" id="search-form" x-data="searchForm"
+      hx-get="{{ base }}/search/" hx-push-url="true" hx-sync="this:replace"
+      @sp-search-project-picked="addProject" @sp-search-tags-changed="setTags">
   <input type="hidden" name="mode" value="{{ mode }}" x-ref="modeInput">
   <input type="hidden" name="scope" value="{{ scope }}" x-ref="scopeInput">
-  {% if project_key %}<input type="hidden" name="project_key" value="{{ project_key }}">{% endif %}
+  {% if mf %}
+  <input type="hidden" name="mf" value="{{ mf }}">
+  <input type="hidden" name="mv" value="{{ mv }}">
+  <input type="hidden" name="ma" value="{{ ma }}">
+  {% endif %}
+  {% if paging.per_page != 25 %}<input type="hidden" name="per_page" value="{{ paging.per_page }}">{% endif %}
+  <div x-ref="tagInputs" hidden>
+    {% for tag in tags %}<input type="hidden" name="tag" value="{{ tag.name }}">{% endfor %}
+  </div>
 
   <div class="search-box">
     <svg class="search-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-    <input type="text" name="q" value="{{ query }}" placeholder="{{ _('Search everything...') }}" autofocus>
-    <button type="submit" class="search-submit-btn" :disabled="submitting">{% trans %}Search{% endtrans %}</button>
+    <input type="text" name="q" value="{{ query }}" aria-label="{{ _('Search') }}" placeholder="{{ _('Search everything...') }}" autofocus>
+    <button type="submit" class="search-submit-btn">{% trans %}Search{% endtrans %}</button>
   </div>
 
   <div class="search-controls">
@@ -31,8 +47,8 @@
     <div class="mode-toggle">
       {% set mode_labels = {'hybrid': _('Hybrid'), 'keyword': _('Keyword')} %}
       {% for m in ['hybrid', 'keyword'] %}
-      <button type="button" class="mode-toggle-btn{{ ' active' if mode == m else '' }}" :disabled="submitting"
-              @click="$refs.modeInput.value = '{{ m }}'; submitting = true; $el.closest('form').submit()">{{ mode_labels[m] }}</button>
+      <button type="button" class="mode-toggle-btn{{ ' active' if mode == m else '' }}" data-value="{{ m }}"
+              aria-pressed="{{ 'true' if mode == m else 'false' }}" @click="selectMode">{{ mode_labels[m] }}</button>
       {% endfor %}
     </div>
 
@@ -56,43 +72,46 @@
         'decisions': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M5 7h14M5 7l-3 7a4 4 0 006 0L5 7zM19 7l-3 7a4 4 0 006 0l-3-7zM8 21h8"/></svg>'
       } %}
       {% for s_val, s_label, s_count in tab_defs %}
-      <button type="button" class="scope-tab{{ ' active' if scope == s_val else '' }}" :disabled="submitting"
-              @click="$refs.scopeInput.value = '{{ s_val }}'; submitting = true; $el.closest('form').submit()">
+      <button type="button" class="scope-tab{{ ' active' if scope == s_val else '' }}" data-value="{{ s_val }}"
+              aria-pressed="{{ 'true' if scope == s_val else 'false' }}" @click="selectScope">
         <span class="scope-tab-icon">{{ tab_icons[s_val] | safe }}</span>
         {{ s_label }}{% if (query or mf or tags) and s_count is not none and s_count != '' %} ({{ count_labels.get(s_val, s_count) if count_labels is defined else s_count }}){% endif %}
       </button>
       {% endfor %}
     </div>
 
-    {% if project_key %}
-    <span class="search-project-label">{% trans key=project_key %}Project: %(key)s{% endtrans %}</span>
-    {% endif %}
   </div>
-</form>
 
-{# Tag filter — real tags across accessible projects (issues + wiki, AND logic).
-   Lives outside the GET form: selecting/removing a tag reloads with updated
-   repeated `tag=` params via the tagFilter Alpine component.
+  <div class="sp-search-filters">
+    <div class="sp-form-field sp-search-projects">
+      <label class="filter-label" for="sp-search-project-picker">{% trans %}Filter by projects{% endtrans %}</label>
+      {% if projects %}
+      <div class="sp-search-project-chips" hx-boost="true">
+        {% for project in projects %}
+        {% set chip_params = namespace(items=ns.params) %}
+        {% for other in projects if other.id != project.id %}
+          {% set chip_params.items = chip_params.items + [("project_keys", other.key)] %}
+        {% endfor %}
+        {% if paging.per_page != 25 %}{% set chip_params.items = chip_params.items + [("per_page", paging.per_page)] %}{% endif %}
+        {% set chip = {"value": project.key, "label": project.name ~ " (" ~ project.key ~ ")",
+                       "clear_url": base ~ "/search/?" ~ (chip_params.items | urlencode)} %}
+        {{ filter_combobox("project_keys", project.name, "", "", "project", chip=chip) }}
+        {% endfor %}
+      </div>
+      {% endif %}
+      {{ pick_combobox("sp-search-project-picker", _("Filter by projects"), _("Search projects…"),
+                       base ~ "/api/v1/projects/", "project", "sp-search-project-picked", input_class="filter-input") }}
+    </div>
 
-   Absent for a visitor without an account: it is driven by the tag search
-   endpoint, which is not on the anonymous API allowlist, so the field could
-   only ever come back empty. #}
 {% if not anonymous %}
-<div class="search-tag-filter sp-tag-field"
+<div class="sp-form-field sp-tag-field"
      x-data='tagFilter({
-       endpoint: "{{ base }}/api/v1/tags/search/",
-       tags: {{ (tags if tags is defined else []) | tojson }},
+       endpoint: {{ (base ~ "/api/v1/tags/search/") | tojson }},
+       tags: {{ tags | tojson }},
        placeholder: {{ _("Filter by tag...") | tojson }},
-       placeholderMore: {{ _("Add tag...") | tojson }},
-       baseParams: {
-         q: {{ query | tojson }},
-         mode: {{ mode | tojson }},
-         scope: {{ scope | tojson }},
-         project_key: {{ project_key | tojson }},
-         per_page: {{ paging.per_page | tojson }}
-       }
+       placeholderMore: {{ _("Add tag...") | tojson }}
      })'>
-  <span class="search-tag-label">{% trans %}Filter by tags{% endtrans %}</span>
+  <label class="filter-label" for="sp-search-tag-picker">{% trans %}Filter by tags{% endtrans %}</label>
   <div class="sp-meta-tags" @click="$refs.tagFilterInput.focus()">
     <template x-for="(tag, i) in tags" :key="i">
       <span class="sp-meta-tag">
@@ -103,7 +122,7 @@
         </span>
       </span>
     </template>
-    <input type="text" x-ref="tagFilterInput"
+    <input type="text" id="sp-search-tag-picker" x-ref="tagFilterInput"
            x-model="query"
            @focus="onFocus()"
            @blur="onBlur()"
@@ -133,6 +152,11 @@
   </div>
 </div>
 {% endif %}
+  </div>
+</form>
+
+{% for project in projects %}{% set ns.params = ns.params + [("project_keys", project.key)] %}{% endfor %}
+
 
 {# Applied metadata filter — collapsed by default, only shown when a filter is active #}
 {% if mf %}
@@ -169,12 +193,6 @@
 {% set icon_decision = '<svg class="result-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M5 7h14M5 7l-3 7a4 4 0 006 0L5 7zM19 7l-3 7a4 4 0 006 0l-3-7zM8 21h8"/></svg>' %}
 {% set icon_attachment = '<svg class="result-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>' %}
 
-{# Pagination. Every parameter goes through urlencode as a (name, value) pair,
-   so a query with &, #, +, spaces or non-Latin text survives the trip to the next page. #}
-{% set ns = namespace(params=[("q", query), ("mode", mode), ("scope", scope)]) %}
-{% if project_key %}{% set ns.params = ns.params + [("project_key", project_key)] %}{% endif %}
-{% if mf %}{% set ns.params = ns.params + [("mf", mf), ("mv", mv), ("ma", ma)] %}{% endif %}
-{% for t in tags or [] %}{% set ns.params = ns.params + [("tag", t.name)] %}{% endfor %}
 {% if results %}
 <div class="search-results">
   {% for r in results %}
@@ -323,4 +341,5 @@
   {% trans %}Enter a search query to find issues, wiki pages, comments and decisions.{% endtrans %}
 </div>
 {% endif %}
+</div>
 {% endblock %}

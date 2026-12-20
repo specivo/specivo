@@ -41,6 +41,7 @@ import { markdownEditor } from './components/markdown-editor';
 import { descriptionEditor } from './components/description-editor';
 import { issueSidebar } from './components/issue-sidebar';
 import { tagField } from './components/tag-field';
+import { searchForm } from './components/search-form';
 import { tagFilter } from './components/tag-filter';
 import { filterCombobox } from './components/filter-combobox';
 import { calendarGrid } from './components/calendar-grid';
@@ -132,6 +133,7 @@ document.addEventListener('alpine:init', function () {
   Alpine.data('descriptionEditor', descriptionEditor);
   Alpine.data('issueSidebar', issueSidebar);
   Alpine.data('tagField', tagField);
+  Alpine.data('searchForm', searchForm);
   Alpine.data('tagFilter', tagFilter);
   Alpine.data('filterCombobox', filterCombobox);
   Alpine.data('calendarGrid', calendarGrid);

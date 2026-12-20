@@ -2,7 +2,6 @@ export function tagFilter(initial) {
         return {
             endpoint: initial.endpoint || spUrl('/api/v1/tags/search/'),
             tags: initial.tags || [],
-            baseParams: initial.baseParams || {},
             /* Input placeholders, translated in the template. */
             placeholder: initial.placeholder || 'Filter by tag...',
             placeholderMore: initial.placeholderMore || 'Add tag...',
@@ -125,17 +124,7 @@ export function tagFilter(initial) {
             },
 
             navigate() {
-                var b = this.baseParams || {};
-                var p = new URLSearchParams();
-                if (b.q) p.set('q', b.q);
-                p.set('mode', b.mode || 'hybrid');
-                // Tags cover issues + wiki; non-taggable scopes fall back to "all".
-                var scope = (b.scope === 'issues' || b.scope === 'wiki') ? b.scope : 'all';
-                p.set('scope', scope);
-                if (b.project_key) p.set('project_key', b.project_key);
-                if (b.per_page && String(b.per_page) !== '25') p.set('per_page', String(b.per_page));
-                this.tags.forEach(function (t) { p.append('tag', t.name); });
-                window.location.assign(spUrl('/search/?' + p.toString()));
+                this.$dispatch('sp-search-tags-changed', this.tags.map(tag => tag.name));
             }
         };
     }

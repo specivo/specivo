@@ -15,12 +15,10 @@ from specivo.mcp.untrusted import UserText
 @mcp.tool(
     user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_search"],
-    summary=(
-        "Search issues, comments, wiki pages and decisions (hybrid full-text + semantic by default). An issue key "
-        "such as ACME-42 finds the issue first. expand=1 adds each top hit's links."
-    ),
+    summary="Search issues, comments, wiki, attachments and decisions. expand=1 adds links to top hits.",
     params={
         "project_key": "Limit to this project, e.g. ACME.",
+        "project_keys": "Limit to these project keys.",
         "mode": "'hybrid' (default), 'keyword' (exact), 'semantic' (conceptual).",
         "expand": "1 adds the link-graph neighbours of the top 5 hits.",
         "scope": "",
@@ -57,6 +55,9 @@ async def specivo_search(
             le=1,
         ),
     ] = 0,
+    project_keys: Annotated[
+        list[str] | None, Field(description="Project keys to search, e.g. ['ACME', 'OPS']. Overrides project_key.")
+    ] = None,
 ) -> str:
     """Search across issues, comments, wiki pages, attachments and decisions.
 
@@ -73,11 +74,13 @@ async def specivo_search(
     of matches (keyword search stops counting at 1000 and says ``1000+``); a decision hit is
     ``decision:KEY/N``, its title and its status. scope='decisions' finds
     decisions only.
-    Use project_key to narrow results to a single project.
+    Use project_key for one project or project_keys for a list of project keys.
+    When supplied, project_keys takes precedence; an empty list searches all
+    readable projects. A project you cannot reach is refused like a missing key.
     To see what a hit is connected to (links, backlinks, relations, parent
     and children), pass expand=1: the top 5 issue and wiki page hits each get
     up to 10 neighbours from the link graph, as ``SRC -kind-> DST "title"``
     lines, only what you may see. Follow it further with specivo_get_links.
     """
     async with _get_session_and_user() as (session, user):
-        return await _search(session, user, query, project_key, scope, limit, mode, expand)
+        return await _search(session, user, query, project_key, scope, limit, mode, expand, project_keys=project_keys)
