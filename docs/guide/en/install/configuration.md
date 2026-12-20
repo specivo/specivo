@@ -1239,6 +1239,16 @@ Traefik, a load balancer, Cloudflare) stands in front of Specivo, make sure that
   bundled nginx sets `client_max_body_size 4m;` on `/mcp/` and, like most proxies, takes in a whole
   body before it passes the request on, so the key check runs after the proxy has the body; a proxy
   in front may refuse larger bodies earlier, but should not refuse smaller ones.
+- **allows enough open connections per client.** The bundled nginx allows 64 open `/mcp/`
+  connections per client address and answers HTTP 429 past that (`limit_conn specivo_mcp 64;`).
+  An agent holds one event stream plus one connection per tool call running, and Specivo runs at
+  most 64 tool calls at once, so this only stops one address from holding many bodies open. Behind
+  a proxy that does not pass the client's address on to nginx, every client shares the proxy's
+  address and this one limit: raise it there, or apply a per-client limit at that proxy instead.
+
+An agent's event stream stays open only while its API key is usable: a stream opens only for a key
+that is valid right now, and an open one is closed within a minute of its key being revoked or
+expiring (or its owner being deactivated). Every tool call checks the key as well.
 
 A proxy that cuts a stream does not end the session: the agent reconnects and carries on.
 
