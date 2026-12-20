@@ -272,7 +272,8 @@ once. For each one it answers:
   agent that works for a person sees only the meetings that person may open). A file, commit or pull
   request is visible through what it belongs to: a file through its issue, comment or wiki page (a
   meeting recording never), a commit or pull request through an issue it is linked to, and a commit
-  SHA also through an issue whose `commits` field holds it;
+  SHA also through an issue whose `commits` field holds it. Use a longer prefix or the full SHA
+  when several visible commits share a prefix. A check for that shared prefix returns `visible: false`;
 - `url` and `updated_at`, and with `since` (an ISO date or time) `changed`: whether it changed after
   that time. A meeting also counts as changed when its transcript was edited. A commit never changes:
   a SHA known only from an issue's `commits` field has no `updated_at`, and `changed` is false. The

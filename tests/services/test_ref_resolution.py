@@ -550,6 +550,43 @@ async def test_leaves_are_visible_through_their_item(db_session: AsyncSession, c
     assert answers[8].url == "https://forge.example.com/acme/pull/41" and answers[8].updated_at is not None
 
 
+async def test_commit_prefix_needs_one_distinct_visible_sha(db_session: AsyncSession, cast: Cast, leaves: Leaves):
+    second_sha = "a1b2000000000000000000000000000000000000"
+    cast.open_issue.issue_metadata = {"commits": [SHA_OPEN.upper(), SHA_TYPED_OPEN]}
+    cast.private_issue.issue_metadata = {"commits": second_sha}
+    await db_session.commit()
+    prefix = f"commit:{SHA_OPEN[:4]}"
+
+    member = await _one(db_session, cast.world.user("member"), prefix)
+    author = await _one(db_session, cast.world.user("author"), prefix)
+    exact = await _one(db_session, cast.world.user("author"), f"commit:{second_sha}")
+
+    assert member.visible and member.url == f"https://forge.example.com/acme/commit/{SHA_OPEN}"
+    assert _shape(author) == NOTHING
+    assert exact.visible and exact.url == f"/issue/{P}-2/"
+
+
+async def test_comment_files_skip_unneeded_wiki_queries(db_session: AsyncSession, cast: Cast, leaves: Leaves):
+    from specivo.services.attachment_service import AttachmentService
+    from specivo.services.entity_link_service import _Reader
+
+    admin = cast.world.user("admin")
+    author = cast.world.user("author")
+    attachment = ("attachment", leaves.on_comment.id)
+    reader = _Reader(db_session, admin)
+
+    with recorded_statements(db_session) as graph_sql:
+        await reader.load([attachment])
+    assert reader.visible(attachment)
+    assert not any("wiki_pages" in statement.lower() for statement in graph_sql)
+
+    with recorded_statements(db_session) as download_sql:
+        assert not await AttachmentService().can_view_container(
+            db_session, author, "Journal", leaves.on_wiki_comment.container_id
+        )
+    assert not any("wiki_pages" in statement.lower() for statement in download_sql)
+
+
 @pytest.mark.parametrize(
     ("reader", "hidden", "missing"),
     [
