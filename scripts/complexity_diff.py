@@ -5,10 +5,7 @@ debt. This script compares the Python files under ``specivo/`` that changed
 since the merge base with ``BASE`` (committed, staged, unstaged and untracked
 work alike) against their version on the base, and lists:
 
-  * functions graded C (cyclomatic complexity 11+) or worse that are new or
-    got more complex;
-  * modules whose maintainability index grade dropped, or new modules graded
-    B or worse;
+  * functions above cognitive complexity 15 that are new or got more complex;
   * added ``# noqa`` markers for the complexity rules (C901, PLR09xx);
   * modules over the line limit that grew.
 
@@ -24,19 +21,18 @@ Usage: ``uv run python scripts/complexity_diff.py [--base release/x.y.z]``
 from __future__ import annotations
 
 import argparse
+import ast
 import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from dataclasses import dataclass
 
-from radon.complexity import cc_rank, cc_visit
-from radon.metrics import mi_rank, mi_visit
-from radon.visitors import Class, Function
+from complexipy import code_complexity
 
 PACKAGE = "specivo"
-DEFAULT_MIN_RANK = "C"
+DEFAULT_MAX_COMPLEXITY = 15
 DEFAULT_MAX_LINES = 800
 _NOQA_COMPLEXITY = re.compile(r"#\s*noqa\b[^#]*\b(C901|PLR09\d\d)\b")
 
@@ -166,84 +162,67 @@ class Baseline:
 EMPTY_BASELINE = Baseline({}, frozenset())
 
 
-def _blocks(source: str) -> Iterator[Function]:
-    """Every function, method, nested function and nested-class method, with dotted names."""
+class _FunctionScores(ast.NodeVisitor):
+    """Score each definition, including local functions that complexipy folds into their parent."""
 
-    def walk(block: Function, name: str) -> Iterator[Function]:
-        yield block._replace(name=name, classname=None)
-        for closure in block.closures:
-            yield from walk(closure, f"{name}.{closure.name}")
+    def __init__(self) -> None:
+        self.scope: list[str] = []
+        self.scores: dict[str, tuple[int, int]] = {}
 
-    def inner(cls: Class, prefix: str) -> Iterator[Function]:
-        # Radon lists the methods of top-level classes itself, not those of nested ones.
-        for nested in cls.inner_classes:
-            for method in nested.methods:
-                yield from walk(method, f"{prefix}.{nested.name}.{method.name}")
-            yield from inner(nested, f"{prefix}.{nested.name}")
+    def _visit_scope(self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        self.scope.append(node.name)
+        self.generic_visit(node)
+        self.scope.pop()
 
-    for block in cc_visit(source):
-        if isinstance(block, Class):
-            yield from inner(block, block.name)
-        else:
-            yield from walk(block, block.fullname)
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        self._visit_scope(node)
+
+    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        definition = code_complexity(ast.unparse(node), no_ignore=True, with_plans=False).functions[0]
+        name = ".".join([*self.scope, node.name])
+        previous = self.scores.get(name)
+        if previous is None or definition.complexity > previous[0]:
+            self.scores[name] = (definition.complexity, node.lineno)
+        self._visit_scope(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self.visit_FunctionDef(node)
 
 
 def _complexities(source: str) -> dict[str, tuple[int, int]]:
-    """Function name -> (complexity, line). Duplicate names keep the worst.
-
-    A file that does not parse yields nothing: ruff reports the syntax error.
-    """
-    found: dict[str, tuple[int, int]] = {}
+    """Function name -> (complexity, line). Duplicate names keep the worst."""
     try:
-        blocks = list(_blocks(source))
+        tree = ast.parse(source)
     except SyntaxError:
-        return found
-    for block in blocks:
-        if block.name not in found or block.complexity > found[block.name][0]:
-            found[block.name] = (block.complexity, block.lineno)
-    return found
+        # Ruff reports the syntax error.
+        return {}
+    visitor = _FunctionScores()
+    visitor.visit(tree)
+    return visitor.scores
 
 
 def function_findings(
     path: str,
     base: str | None,
     head: str,
-    min_rank: str = DEFAULT_MIN_RANK,
+    max_complexity: int = DEFAULT_MAX_COMPLEXITY,
     baseline: Baseline = EMPTY_BASELINE,
 ) -> list[Finding]:
-    """Functions at ``min_rank`` or worse that are new or got more complex."""
+    """Functions above the allowed cognitive complexity that are new or got more complex."""
     before = {name: score for name, (score, _line) in _complexities(base).items()} if base else {}
     findings = []
     for name, (score, line) in sorted(_complexities(head).items(), key=lambda kv: kv[1][1]):
-        rank = cc_rank(score)
-        if rank < min_rank:
+        if score <= max_complexity:
             continue
         old = before.get(name, baseline.complexities.get(name))
         if old is None:
             change = "new"
         elif score > old:
-            change = f"was {cc_rank(old)} ({old})"
+            change = f"was {old}"
         else:
             continue
-        findings.append(Finding(path, f"{name} - {rank} ({score}), {change}", line))
+        findings.append(Finding(path, f"{name} - {score}, {change}", line))
     return findings
-
-
-def maintainability_finding(path: str, base: str | None, head: str) -> Finding | None:
-    """A module whose grade dropped, or a new module graded B or worse."""
-    try:
-        score = mi_visit(head, multi=True)
-        old = mi_visit(base, multi=True) if base is not None else None
-    except SyntaxError:
-        return None
-    rank = mi_rank(score)
-    if old is None:
-        if rank == "A":
-            return None
-        return Finding(path, f"new module, maintainability {rank} ({score:.1f})")
-    if rank <= mi_rank(old):
-        return None
-    return Finding(path, f"maintainability {mi_rank(old)} ({old:.1f}) -> {rank} ({score:.1f})")
 
 
 def noqa_findings(path: str, base: str | None, head: str, baseline: Baseline = EMPTY_BASELINE) -> list[Finding]:
@@ -274,35 +253,31 @@ def _section(title: str, findings: Iterable[Finding]) -> int:
 
 
 def collect(
-    bases: dict[str, str | None], baseline: Baseline, min_rank: str, max_lines: int
-) -> tuple[list[Finding], list[Finding], list[Finding], list[Finding]]:
-    """Check each changed file against its base: functions, modules, noqa, sizes."""
+    bases: dict[str, str | None], baseline: Baseline, max_complexity: int, max_lines: int
+) -> tuple[list[Finding], list[Finding], list[Finding]]:
+    """Check each changed file against its base: functions, noqa, and sizes."""
     functions: list[Finding] = []
-    modules: list[Finding] = []
     noqa: list[Finding] = []
     sizes: list[Finding] = []
     for path, base in sorted(bases.items()):
         head = head_source(path)
         if head is None:
             continue
-        functions += function_findings(path, base, head, min_rank, baseline)
-        if finding := maintainability_finding(path, base, head):
-            modules.append(finding)
+        functions += function_findings(path, base, head, max_complexity, baseline)
         noqa += noqa_findings(path, base, head, baseline)
         if finding := size_finding(path, base, head, max_lines):
             sizes.append(finding)
-    return functions, modules, noqa, sizes
+    return functions, noqa, sizes
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     parser.add_argument("--base", default="", help="base branch (default: newest release/*)")
     parser.add_argument(
-        "--min-rank",
-        default=DEFAULT_MIN_RANK,
-        type=str.upper,
-        choices=list("ABCDEF"),
-        help="lowest radon grade to list",
+        "--max-complexity",
+        type=int,
+        default=DEFAULT_MAX_COMPLEXITY,
+        help="highest cognitive complexity to leave unreported (default: %(default)s)",
     )
     parser.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES)
     args = parser.parse_args(argv)
@@ -326,10 +301,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(f"Structure check against {base_ref} ({merge_base[:10]}): {len(changes.files)} changed module(s)\n")
 
-    functions, modules, noqa, sizes = collect(bases, baseline, args.min_rank, args.max_lines)
+    functions, noqa, sizes = collect(bases, baseline, args.max_complexity, args.max_lines)
 
-    total = _section(f"Functions graded {args.min_rank}+ that are new or more complex", functions)
-    total += _section("Modules with a lower maintainability grade", modules)
+    total = _section(
+        f"Functions above cognitive complexity {args.max_complexity} that are new or more complex", functions
+    )
     total += _section("New complexity noqa (not allowed in new code)", noqa)
     total += _section(f"Modules over {args.max_lines} lines that grew", sizes)
     print(

@@ -24,7 +24,7 @@ _spec.loader.exec_module(cd)
 
 
 def _branchy(name: str, branches: int, indent: str = "") -> str:
-    """A function with cyclomatic complexity ``branches + 1``."""
+    """A function with one cognitive complexity point per flat conditional."""
     body = "".join(f"{indent}    if x == {i}:\n{indent}        return {i}\n" for i in range(branches))
     return f"{indent}def {name}(x):\n{body}{indent}    return -1\n"
 
@@ -34,49 +34,58 @@ def _messages(findings: list) -> list[str]:
 
 
 class TestFunctionFindings:
-    def test_new_function_at_grade_c_is_listed(self) -> None:
-        head = _branchy("route", 11)
-        assert _messages(cd.function_findings("m.py", None, head)) == ["m.py:1: route - C (12), new"]
+    def test_new_function_above_the_threshold_is_listed(self) -> None:
+        head = _branchy("route", 16)
+        assert _messages(cd.function_findings("m.py", None, head)) == ["m.py:1: route - 16, new"]
 
-    def test_new_function_below_the_grade_is_not_listed(self) -> None:
-        assert cd.function_findings("m.py", None, _branchy("route", 9)) == []
+    def test_new_function_at_the_threshold_is_not_listed(self) -> None:
+        assert cd.function_findings("m.py", None, _branchy("route", 15)) == []
 
-    def test_function_that_got_worse_is_listed_with_its_old_grade(self) -> None:
-        found = cd.function_findings("m.py", _branchy("route", 8), _branchy("route", 12))
-        assert _messages(found) == ["m.py:1: route - C (13), was B (9)"]
+    def test_function_that_got_worse_is_listed_with_its_old_score(self) -> None:
+        found = cd.function_findings("m.py", _branchy("route", 15), _branchy("route", 16))
+        assert _messages(found) == ["m.py:1: route - 16, was 15"]
+
+    def test_nested_control_flow_costs_more_than_separate_checks(self) -> None:
+        base = _branchy("route", 2)
+        head = "def route(x):\n    if x > 0:\n        if x < 5:\n            return 1\n    return -1\n"
+        found = cd.function_findings("m.py", base, head, max_complexity=2)
+        assert _messages(found) == ["m.py:1: route - 3, was 2"]
 
     def test_old_debt_that_did_not_grow_is_left_alone(self) -> None:
         source = _branchy("route", 25)
         assert cd.function_findings("m.py", source, source) == []
 
     def test_method_and_closure_names_are_dotted(self) -> None:
-        head = "class Service:\n" + _branchy("run", 11, "    ")
-        head += "def outer():\n" + _branchy("inner", 11, "    ") + "    return inner\n"
-        names = [f.message.split(" - ")[0] for f in cd.function_findings("m.py", None, head)]
-        assert names == ["Service.run", "outer.inner"]
+        head = "class Service:\n" + _branchy("run", 16, "    ")
+        head += "def outer():\n" + _branchy("inner", 16, "    ") + "    return inner\n"
+        assert _messages(cd.function_findings("m.py", None, head)) == [
+            "m.py:2: Service.run - 16, new",
+            "m.py:36: outer - 16, new",
+            "m.py:37: outer.inner - 16, new",
+        ]
 
     def test_function_moved_from_another_touched_file_is_not_new(self) -> None:
-        baseline = cd.Baseline.of([(_branchy("route", 12), "")])
-        assert cd.function_findings("new.py", None, _branchy("route", 12), baseline=baseline) == []
+        baseline = cd.Baseline.of([(_branchy("route", 16), "")])
+        assert cd.function_findings("new.py", None, _branchy("route", 16), baseline=baseline) == []
 
     def test_same_name_still_in_its_own_file_does_not_hide_a_new_function(self) -> None:
-        other = _branchy("route", 15)
+        other = _branchy("route", 17)
         baseline = cd.Baseline.of([(other, other + "\nX = 1\n")])
-        found = cd.function_findings("api.py", None, _branchy("route", 14), baseline=baseline)
-        assert _messages(found) == ["api.py:1: route - C (15), new"]
+        found = cd.function_findings("api.py", None, _branchy("route", 16), baseline=baseline)
+        assert _messages(found) == ["api.py:1: route - 16, new"]
 
-    def test_methods_of_nested_classes_are_checked(self) -> None:
-        head = "class Outer:\n    class Inner:\n" + _branchy("run", 11, "        ")
-        names = [f.message.split(" - ")[0] for f in cd.function_findings("m.py", None, head)]
-        assert names == ["Outer.Inner.run"]
+    def test_decorated_async_methods_of_nested_classes_are_checked(self) -> None:
+        head = "class Outer:\n    class Inner:\n        @decorator\n"
+        head += _branchy("run", 16, "        ").replace("def run", "async def run", 1)
+        assert _messages(cd.function_findings("m.py", None, head)) == ["m.py:4: Outer.Inner.run - 16, new"]
 
     def test_moved_function_that_also_grew_is_listed(self) -> None:
-        baseline = cd.Baseline.of([(_branchy("route", 11), None)])
-        found = cd.function_findings("new.py", None, _branchy("route", 14), baseline=baseline)
-        assert _messages(found) == ["new.py:1: route - C (15), was C (12)"]
+        baseline = cd.Baseline.of([(_branchy("route", 16), None)])
+        found = cd.function_findings("new.py", None, _branchy("route", 18), baseline=baseline)
+        assert _messages(found) == ["new.py:1: route - 18, was 16"]
 
-    def test_min_rank_widens_the_list(self) -> None:
-        assert len(cd.function_findings("m.py", None, _branchy("route", 6), min_rank="B")) == 1
+    def test_lowering_the_threshold_widens_the_list(self) -> None:
+        assert len(cd.function_findings("m.py", None, _branchy("route", 6), max_complexity=5)) == 1
 
 
 class TestNoqaFindings:
@@ -101,7 +110,6 @@ class TestNoqaFindings:
         broken = "def f(:\n"
         assert cd.Baseline.of([(broken, None)]).complexities == {}
         assert cd.function_findings("m.py", broken, broken) == []
-        assert cd.maintainability_finding("m.py", broken, broken) is None
 
 
 class TestSizeFinding:
@@ -115,15 +123,6 @@ class TestSizeFinding:
 
     def test_module_under_the_limit_is_left_alone(self) -> None:
         assert cd.size_finding("m.py", None, "x\n" * 100, max_lines=800) is None
-
-
-class TestMaintainability:
-    def test_simple_new_module_is_not_listed(self) -> None:
-        assert cd.maintainability_finding("m.py", None, "X = 1\n") is None
-
-    def test_unchanged_module_is_not_listed(self) -> None:
-        source = _branchy("route", 30)
-        assert cd.maintainability_finding("m.py", source, source) is None
 
 
 class TestParseNameStatus:
@@ -164,7 +163,7 @@ class TestMain:
         _git(tmp_path, "config", "user.email", "dev@example.com")
         _git(tmp_path, "config", "user.name", "Dev")
         (tmp_path / "specivo").mkdir()
-        (tmp_path / "specivo" / "old.py").write_text(_branchy("kept", 12))
+        (tmp_path / "specivo" / "old.py").write_text(_branchy("kept", 16))
         _git(tmp_path, "add", ".")
         _git(tmp_path, "commit", "-q", "-m", "base")
         _git(tmp_path, "branch", "release/9.9.9")
@@ -173,11 +172,11 @@ class TestMain:
     def test_reports_uncommitted_work_when_run_from_a_subdirectory(
         self, repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        (repo / "specivo" / "new.py").write_text(_branchy("route", 11))
+        (repo / "specivo" / "new.py").write_text(_branchy("route", 16))
         monkeypatch.chdir(repo / "specivo")
-        assert cd.main(["--base", "release/9.9.9", "--min-rank", "c"]) == 0
+        assert cd.main(["--base", "release/9.9.9", "--max-complexity", "15"]) == 0
         out = capsys.readouterr().out
-        assert "specivo/new.py:1: route - C (12), new" in out
+        assert "specivo/new.py:1: route - 16, new" in out
         assert "kept" not in out
 
     def test_unknown_base_exits_2_without_a_traceback(
