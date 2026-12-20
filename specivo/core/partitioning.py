@@ -145,6 +145,8 @@ class MonthTable:
     #: A new month starts where the month before it ends, and ends where the month after it starts, when
     #: those partitions exist: months created before the bounds were written another way stay as they are.
     adjoins: bool = False
+    #: Moving existing rows must bypass parent statement triggers for this table.
+    reinsert_into_child: bool = False
 
     @property
     def root(self) -> str:
@@ -601,9 +603,10 @@ async def _reinsert(session: AsyncSession, held: list[_Held], month: date) -> di
     """Insert the held rows through their parents (referenced tables first), then drop the holding tables."""
     moved: dict[str, int] = {}
     for item in reversed(held):
+        target = item.table.name(month) if item.table.reinsert_into_child else item.table.parent
         result = await session.execute(
             text(
-                f"INSERT INTO {_checked(item.table.parent)} ({item.columns}) OVERRIDING SYSTEM VALUE"  # noqa: S608
+                f"INSERT INTO {_checked(target)} ({item.columns}) OVERRIDING SYSTEM VALUE"  # noqa: S608
                 f" SELECT {item.columns} FROM {item.holding}"
             )
         )

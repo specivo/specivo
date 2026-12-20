@@ -265,7 +265,7 @@ async def evaluate(
         if model_id is None:
             result.error = "no embedding model"
             continue
-        linked = await linked_pairs(session, items=[("issue", issue.id)])
+        linked = await linked_pairs(session, items=[("issue", issue.id)], note_ok=None)
         result.already_linked = sorted(
             ref for item, ref in refs.items() if pair_key(("issue", issue.id), item) in linked
         )

@@ -45,6 +45,10 @@ def test_daily_task_creates_and_prunes_with_the_retention_setting(monkeypatch: p
         calls.append(("ensure", months_ahead))
         return []
 
+    async def ensure_usage(_session: Any) -> list[str]:
+        calls.append(("ensure_usage", None))
+        return []
+
     from sqlalchemy.ext.asyncio import create_async_engine
 
     engine = create_async_engine("postgresql+asyncpg://nobody@localhost/none")  # never connects
@@ -70,14 +74,21 @@ def test_daily_task_creates_and_prunes_with_the_retention_setting(monkeypatch: p
     import specivo.tasks._async as async_module
 
     monkeypatch.setattr(pm, "ensure_partitions", ensure)
+    monkeypatch.setattr(pm, "ensure_ai_usage_partitions", ensure_usage)
     monkeypatch.setattr(pm, "prune_partitions", prune)
     monkeypatch.setattr(async_module, "task_session", lambda: _Factory())
     monkeypatch.setattr(get_settings(), "audit_log_retention_months", 7)
 
     cleanup.run_async(cleanup._ensure_audit_partitions_async())
 
-    # Retention runs after the commit, in autocommit on the session's engine; its audit rows are committed after.
-    assert calls == [("ensure", 3), ("commit", None), ("prune", 7), ("commit", None)]
+    assert calls == [
+        ("ensure", 3),
+        ("commit", None),
+        ("prune", 7),
+        ("commit", None),
+        ("ensure_usage", None),
+        ("commit", None),
+    ]
 
 
 def test_partitions_are_checked_when_a_worker_starts(monkeypatch: pytest.MonkeyPatch) -> None:
