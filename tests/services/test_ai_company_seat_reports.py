@@ -30,7 +30,7 @@ from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_subscription import AiSubscription
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services.ai_billing_account_service import set_employer_tax_default
+from specivo.services.ai_billing_account_service import AiBillingAccountService
 from specivo.services.ai_spend_report_service import ReportFilters, SpendReport
 from specivo.services.ai_subscription_service import AiSubscriptionService, SubscriptionInput
 from specivo.services.permission_service import clear_role_cache
@@ -149,7 +149,7 @@ async def test_each_member_carries_one_seat_and_the_vacant_seats_are_nobodys(
 
 async def test_company_seats_deduct_recoverable_tax_on_allocated_and_vacant_seats(db_session, s):
     s.plan.tax_amount = Decimal(60)
-    await set_employer_tax_default(db_session, "0.5")
+    await AiBillingAccountService().set_employer_tax_default(db_session, "0.5", actor=s.admin)
     report = await run(db_session, s.admin, group_by=["user"])
     assert _seat(_rows(report, user=s.alice.id), "seat_allocated") == Decimal(27)
     assert _seat(_rows(report, user=None), "seat_unallocated") == Decimal(216)
