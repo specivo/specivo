@@ -95,8 +95,9 @@ scanners before any statement can change the release gate.
   image differently from the pushed digest.
 - Pass the reviewed local file, its SHA-256, and the assessed digests through
   the gates to signing. Check the file against the recorded hash in every job
-  that uses it. Gate scans use the reviewed file by path. Reserve registry
-  discovery for consumers that verify the expected attestation before use.
+  that uses it. Gate scans use the reviewed file by path. For a registry
+  attestation, extract the predicate from the verified attestation and pass
+  that exact file to the scanner.
   Use the existing [release identity](../deployment.md#software-bill-of-materials-and-signatures)
   to sign the public document as a blob and verify it before publishing.
   Attach an OpenVEX attestation to the matching immutable image subjects on
@@ -105,9 +106,10 @@ scanners before any statement can change the release gate.
   responsible for those operations.
 - Publish the document and its Sigstore bundle alongside the SBOM in the GitHub
   Release assets and include the same files in the offline bundle before
-  signing the bundle. Include the statement review-by dates in the signed
-  release metadata and in the bundle. Check that the signed document, its
-  attestation predicate and the bundled copy contain the same statements.
+  signing the bundle. Include the statement review-by dates in signed
+  metadata bound to the document ID, version, and SHA-256. Carry that metadata
+  in the offline bundle. Check that the signed document, its attestation
+  predicate and the bundled copy contain the same statements.
 - Keep unfiltered SARIF for triage. Enable filtering in the blocking Trivy
   checks only after the release owner has verified exact-digest matching in
   the pre-push layout and the post-push scan. Missing, invalid, expired or
