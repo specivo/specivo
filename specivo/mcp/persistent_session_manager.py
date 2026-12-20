@@ -131,6 +131,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from specivo.core.request_state import forget_request_state
+from specivo.mcp.stream_key_watch import close_when_key_unusable
 
 if TYPE_CHECKING:
     from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
@@ -560,7 +561,16 @@ class PersistentStreamableHTTPSessionManager(StreamableHTTPSessionManager):
         receive: Receive,
         send: Send,
     ) -> None:
-        """Serve a GET stream, replacing a stale one left by a client that vanished."""
+        """Serve a GET stream, replacing a stale one left by a client that vanished.
+
+        The stream opens only for a key usable now, and closes once its key no
+        longer is (``specivo.mcp.stream_key_watch``): the transport's key check
+        may have passed the key from its short cache, and a stream has no tool
+        call to check it again.
+        """
+        if self._owner_resolver is not None and await self._resolve_owner(scope) is None:
+            await _session_unauthorized()(scope, receive, send)
+            return
         if GET_STREAM_KEY in transport._request_streams:
             # A client only opens a second GET when it believes the first one
             # is gone: typically it slept, and the old TCP connection is
@@ -577,11 +587,25 @@ class PersistentStreamableHTTPSessionManager(StreamableHTTPSessionManager):
         done = anyio.Event()
         self._standalone_streams[session_id] = done
         try:
-            await transport.handle_request(scope, receive, send)
+            async with anyio.create_task_group() as tasks:
+                resolver, token = self._owner_resolver, _bearer_token(scope)
+                if resolver is not None and token is not None:
+                    tasks.start_soon(self._close_stream_when_key_unusable, resolver, token, transport)
+                await transport.handle_request(scope, receive, send)
+                tasks.cancel_scope.cancel()
         finally:
             done.set()
             if self._standalone_streams.get(session_id) is done:
                 del self._standalone_streams[session_id]
+
+    @staticmethod
+    async def _close_stream_when_key_unusable(
+        resolver: OwnerResolver, token: str, transport: StreamableHTTPServerTransport
+    ) -> None:
+        async def close() -> None:
+            await transport._clean_up_memory_streams(GET_STREAM_KEY)
+
+        await close_when_key_unusable(lambda: resolver(token), close)
 
     async def _owns_persisted_session(
         self,

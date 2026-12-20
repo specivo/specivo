@@ -47,13 +47,14 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from specivo.core.config import get_settings
 from specivo.core.request_state import forget_request_state
-from specivo.mcp.auth import SpvTokenVerifier, resolve_key_owner
+from specivo.mcp.auth import SpvTokenVerifier, mcp_raw_key_var, resolve_key_owner
 from specivo.mcp.body_limit import BodyLimit
 from specivo.mcp.persistent_session_manager import (
     PersistentStreamableHTTPSessionManager,
     serve_initialized_connection,
 )
 from specivo.mcp.server import mcp
+from specivo.mcp.stream_key_watch import KeyCheck, close_when_key_unusable, key_usable
 from specivo.mcp.toolsets import TOOLSETS_PARAM, UnknownToolsetError, format_toolsets, parse_toolsets
 
 logger = logging.getLogger(__name__)
@@ -116,6 +117,24 @@ def _with_toolsets_in_endpoint(send: Send, toolsets: str) -> Send:
         await send(message)
 
     return send_with_toolsets
+
+
+def _stream_key_check() -> KeyCheck:
+    """A fresh check of the key the transport's key check stashed for this request (no cache)."""
+    raw_key = mcp_raw_key_var.get()
+
+    async def check() -> tuple[int, int] | None:
+        return await resolve_key_owner(raw_key) if raw_key else None
+
+    return check
+
+
+def _stream_unauthorized() -> Response:
+    """The 401 of a stream whose key is no longer usable: the transport's own answer to an invalid key."""
+    return JSONResponse(
+        {"error": "invalid_token", "error_description": "Authentication required"},
+        status_code=401,
+    )
 
 
 _session_manager: StreamableHTTPSessionManager | None = None
@@ -230,6 +249,12 @@ def mount_mcp(app: FastAPI, *, prefix: str = "/mcp") -> None:
         return await _serve_sse(request, send)
 
     async def _serve_sse(request: Request, send: Send) -> Response:
+        # The transport's key check may have passed the key from its short cache: a stream
+        # has no tool call to check it again, so it is checked afresh before the stream
+        # opens, and again while it stays open (``specivo.mcp.stream_key_watch``).
+        check = _stream_key_check()
+        if not await key_usable(check):
+            return _stream_unauthorized()
         # The SDK mints a new session id on every GET. A client whose stream
         # dropped reconnects, adopts the new endpoint and goes on sending
         # requests without repeating ``initialize`` (its protocol layer is
@@ -258,7 +283,12 @@ def mount_mcp(app: FastAPI, *, prefix: str = "/mcp") -> None:
 
             try:
                 async with anyio.create_task_group() as tasks:
+
+                    async def close() -> None:
+                        tasks.cancel_scope.cancel()
+
                     tasks.start_soon(serve)
+                    tasks.start_soon(close_when_key_unusable, check, close)
             finally:
                 await write_stream.aclose()
         return Response()
