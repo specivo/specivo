@@ -44,6 +44,7 @@ from specivo.services.permission_service import clear_role_cache
 from specivo.services.recurring_pattern_service import RecurringPatternService
 from specivo.services.sprint_service import SprintService
 from specivo.services.workflow_service import WorkflowService
+from tests.factories.lookups import TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import UserFactory
 from tests.integration.on_behalf_workflow_world import (
@@ -104,6 +105,71 @@ async def _issue_count(db: AsyncSession, w: WorkflowWorld) -> int:
 # ---------------------------------------------------------------------------
 # A new issue
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("change_status", [False, True])
+async def test_tracker_edit_requires_the_destination_transition(
+    client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld, change_status: bool
+) -> None:
+    w = world
+    destination = TrackerFactory.build(name="Destination tracker", default_status_id=w.open.id)
+    db_session.add(destination)
+    await db_session.flush()
+    seed = await stored_seed(db_session, w)
+    target_status = w.closed if change_status else w.open
+    data = {"tracker_id": destination.id, "status_id": target_status.id, "lock_version": seed.lock_version}
+
+    denied = await _send(client, w, "mona", "PATCH", f"/issues/{w.seed_key}/", data)
+
+    assert denied.status_code == 422, denied.text
+    assert _error_code(denied) == "workflow_transition_denied"
+    assert destination.name in denied.text and target_status.name in denied.text
+    assert (await stored_seed(db_session, w)).tracker_id == w.tracker.id
+
+
+async def test_tracker_edit_in_bulk_checks_the_destination_transition(
+    client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld
+) -> None:
+    w = world
+    destination = TrackerFactory.build(name="Bulk destination", default_status_id=w.open.id)
+    db_session.add(destination)
+    await db_session.flush()
+    data = {"issue_ids": [w.seed_id], "updates": {"tracker_id": destination.id}}
+
+    result = await _send(client, w, "mona", "POST", "/issues/bulk-update/", data)
+
+    assert result.status_code == 200, result.text
+    assert result.json()["succeeded"] == []
+    [failed] = result.json()["failed"]
+    assert failed["error"]["code"] == "workflow_transition_denied"
+    assert destination.name in failed["error"]["message"]
+    assert (await stored_seed(db_session, w)).tracker_id == w.tracker.id
+
+
+@pytest.mark.parametrize("who", ["rita", "ada"])
+async def test_tracker_edit_accepts_the_destination_transition_or_admin_bypass(
+    client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld, who: str
+) -> None:
+    w = world
+    destination = TrackerFactory.build(name="New tracker", default_status_id=w.open.id)
+    db_session.add(destination)
+    await db_session.flush()
+    if who == "rita":
+        [role_id] = await WorkflowService().role_ids(db_session, w.user(who), w.project.id)
+        db_session.add(
+            WorkflowTransition(
+                tracker_id=destination.id, role_id=role_id, old_status_id=w.open.id, new_status_id=w.closed.id
+            )
+        )
+        await db_session.flush()
+    seed = await stored_seed(db_session, w)
+    data = {"tracker_id": destination.id, "status_id": w.closed.id, "lock_version": seed.lock_version}
+
+    allowed = await _send(client, w, who, "PATCH", f"/issues/{w.seed_key}/", data)
+
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["tracker"]["id"] == destination.id
+    assert allowed.json()["status"]["id"] == w.closed.id
 
 
 async def test_create_in_a_status_the_creator_may_not_reach_is_refused(

@@ -16,12 +16,15 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.auth import mcp_raw_key_var
-from specivo.mcp.register.issues import specivo_create_issue, specivo_move_issue
+from specivo.mcp.register.issues import specivo_create_issue, specivo_move_issue, specivo_update_issue
 from specivo.models.issue import Issue
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role
+from specivo.models.workflow import WorkflowTransition
 from specivo.services.permission_service import clear_role_cache
+from specivo.services.workflow_service import WorkflowService
+from tests.factories.lookups import TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 from tests.integration.on_behalf_workflow_world import (
@@ -146,3 +149,29 @@ async def test_a_move_the_person_may_make(db_session: AsyncSession, world: Workf
     assert "MWET-" in out, out
     seed = await stored_seed(db_session, w)
     assert (seed.project_id, seed.fixed_version_id) == (target_id, None)
+
+
+async def test_tracker_edit_requires_the_transition_for_the_agent_and_its_person(
+    db_session: AsyncSession, world: WorkflowWorld
+) -> None:
+    w = world
+    destination = TrackerFactory.build(name="MCP destination", default_status_id=w.open.id)
+    db_session.add(destination)
+    await db_session.flush()
+    [manager] = await WorkflowService().role_ids(db_session, w.user("mona"), w.project.id)
+    db_session.add(
+        WorkflowTransition(tracker_id=destination.id, role_id=manager, old_status_id=w.open.id, new_status_id=w.open.id)
+    )
+    key, tracker_id, agent_id = w.seed_key, destination.id, w.user("for_rita").id
+    original_tracker = w.tracker.id
+    await db_session.commit()
+
+    with pytest.raises(ToolError, match="may not make this change"):
+        await _as(w, "for_rita", specivo_update_issue, issue_ref=key, tracker_id=tracker_id)
+    assert (await stored_seed(db_session, w)).tracker_id == original_tracker
+    rows = await refusals(db_session, agent_id)
+    assert rows and {r.permission for r in rows} == {"edit_issues"}
+
+    result = await _as(w, "for_mona", specivo_update_issue, issue_ref=key, tracker_id=tracker_id)
+    assert result.startswith(f"Updated issue {key}")
+    assert (await stored_seed(db_session, w)).tracker_id == tracker_id

@@ -610,6 +610,7 @@ async def _update_issue(  # noqa: PLR0913
     *,
     start_date: str | None = None,
     due_date: str | None = None,
+    tracker_id: int | None = None,
 ) -> str:
     issue = await _issue_svc.get_by_display_key(session, issue_ref, user=user)
     await _require_permission(session, user, issue.project_id, "edit_issues")
@@ -634,23 +635,18 @@ async def _update_issue(  # noqa: PLR0913
     # service layer uses that set to distinguish "not provided" from
     # "explicitly cleared" for fixed_version_id / sprint_id. Including None
     # for an omitted field would otherwise wipe it.
-    supplied: dict[str, Any] = {}
-    if subject is not None:
-        supplied["subject"] = subject
-    if description is not None:
-        supplied["description"] = description
-    if status_id is not None:
-        supplied["status_id"] = status_id
-    if priority_id is not None:
-        supplied["priority_id"] = priority_id
-    if assigned_to_id is not None:
-        supplied["assigned_to_id"] = assigned_to_id
-    if done_ratio is not None:
-        supplied["done_ratio"] = done_ratio
-    if fixed_version_id is not None:
-        supplied["fixed_version_id"] = fixed_version_id
-    if sprint_id is not None:
-        supplied["sprint_id"] = sprint_id
+    fields = {
+        "subject": subject,
+        "description": description,
+        "tracker_id": tracker_id,
+        "status_id": status_id,
+        "priority_id": priority_id,
+        "assigned_to_id": assigned_to_id,
+        "done_ratio": done_ratio,
+        "fixed_version_id": fixed_version_id,
+        "sprint_id": sprint_id,
+    }
+    supplied: dict[str, Any] = {name: value for name, value in fields.items() if value is not None}
     if parent_ref is not None:
         # The service takes 0 for "move to root".
         supplied["parent_id"] = parent.id if parent is not None else 0

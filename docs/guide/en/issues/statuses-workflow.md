@@ -87,6 +87,11 @@ so a workflow changed later doesn't stop the series.
 
 ### Other changes to an issue
 
+- **Changing an issue's tracker** needs a transition from its current status to the status it will
+  have in the new tracker. On a configured workflow, this also applies if the status stays the same.
+  The save names the tracker and status if the transition is refused. Required fields in the
+  destination and read-only fields protected by the source tracker still apply. Administrators
+  bypass the workflow where they have administrative access.
 - **Moving an issue** to another project clears its target version, sprint and category, and the
   assignee when they can't be assigned there. The move is judged like a save that clears those fields,
   by the rules of the issue's status where it is now: a field it clears that is read-only, or required,
