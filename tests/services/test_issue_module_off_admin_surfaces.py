@@ -148,13 +148,27 @@ async def test_ai_usage_on_such_an_issue_is_hidden_from_an_administrator(
     stmt = select(AiUsageEntry.id).where(AiUsageEntry.id.in_(world.usage.values()), any_clause)
     assert _names(world.usage, set(await db_session.scalars(stmt))) == {"on", "none"}
 
-    for project, expected in ((world.off, {"none"}), (world.on, {"on"})):
-        clause = await service.visible_entries_clause(db_session, world.admin, project)
-        assert clause is not None
-        stmt = select(AiUsageEntry.id).where(
-            AiUsageEntry.id.in_(world.usage.values()), AiUsageEntry.project_id == project.id, clause
-        )
-        assert _names(world.usage, set(await db_session.scalars(stmt))) == expected, project.key
+    off_clause = await service.visible_entries_clause(db_session, world.admin, world.off)
+    assert off_clause is not None
+    stmt = select(AiUsageEntry.id).where(
+        AiUsageEntry.id.in_(world.usage.values()), AiUsageEntry.project_id == world.off.id, off_clause
+    )
+    assert _names(world.usage, set(await db_session.scalars(stmt))) == {"none"}
+    # In MOA, whose module is on, nothing is hidden: no clause, so reports keep the daily rollup.
+    assert await service.visible_entries_clause(db_session, world.admin, world.on) is None
+
+
+async def test_with_no_project_s_issue_tracking_off_an_administrator_gets_no_clause(
+    db_session: AsyncSession, world: World
+) -> None:
+    """No clause means the spend reports and budgets read the daily rollup (0.19.0), not the raw entries."""
+    from specivo.models.project import EnabledModule
+
+    db_session.add(EnabledModule(project_id=world.off.id, name="issue_tracking"))
+    await db_session.flush()
+    service = AiUsageService()
+    assert await service.visible_entries_clause_any(db_session, world.admin) is None
+    assert await service.visible_entries_clause(db_session, world.admin, world.off) is None
 
 
 async def test_project_counts_files_and_the_dashboard_leave_such_an_issue_out(
