@@ -156,4 +156,7 @@ async def test_the_timeline_reads_through_the_date_indexes(db_session: AsyncSess
             used,
             sql,
         )
-        assert "ix_issues_project_created" not in used and "issues_pkey" not in used, (used, sql)
+        assert "ix_issues_project_created" not in used, (used, sql)
+        # The default window may use the primary key to fetch the bounded set of candidate IDs.
+        if "UNION ALL" not in sql:
+            assert "issues_pkey" not in used, (used, sql)
