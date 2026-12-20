@@ -550,6 +550,24 @@ async def test_leaves_are_visible_through_their_item(db_session: AsyncSession, c
     assert answers[8].url == "https://forge.example.com/acme/pull/41" and answers[8].updated_at is not None
 
 
+@pytest.mark.parametrize(
+    ("short", "long", "path"),
+    [
+        (SHA_OPEN[:7], SHA_OPEN[:8], f"https://forge.example.com/acme/commit/{SHA_OPEN}"),
+        (SHA_TYPED_OPEN[:7], SHA_TYPED_OPEN[:8], f"/issue/{P}-1/"),
+    ],
+)
+async def test_commit_prefix_folds_abbreviations(
+    db_session: AsyncSession, cast: Cast, leaves: Leaves, short: str, long: str, path: str
+) -> None:
+    cast.open_issue.issue_metadata = {"commits": [short, long]}
+    await db_session.commit()
+
+    result = await _one(db_session, cast.world.user("member"), f"commit:{short}")
+
+    assert result.visible and result.url == path
+
+
 async def test_commit_prefix_needs_one_distinct_visible_sha(db_session: AsyncSession, cast: Cast, leaves: Leaves):
     second_sha = "a1b2000000000000000000000000000000000000"
     cast.open_issue.issue_metadata = {"commits": [SHA_OPEN.upper(), SHA_TYPED_OPEN]}

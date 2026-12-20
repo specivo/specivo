@@ -174,9 +174,9 @@ def _ids(items: Iterable[Item], item_type: str) -> list[int]:
 async def linked_pairs(
     session: AsyncSession,
     *,
+    note_ok: ColumnElement[bool] | None,
     project_id: int | None = None,
     items: Iterable[Item] | None = None,
-    note_ok: ColumnElement[bool] | None = None,
 ) -> set[Pair]:
     """Pairs of issues and pages joined by a stored link or a structured edge, touching the project or *items*.
 

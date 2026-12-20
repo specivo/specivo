@@ -525,10 +525,17 @@ def _matching_metadata_shas(prefixes: list[str]) -> Any:
     )
 
 
+def _unambiguous_sha(matches: dict[str, _Found]) -> _Found | None:
+    longest = max(matches, key=len)
+    if all(longest.startswith(sha) for sha in matches):
+        return matches[longest]
+    return None
+
+
 async def _commits(
     session: AsyncSession, reader: User, refs: list[ItemRef], _keys: dict[str, KeyedProject]
 ) -> dict[ItemRef, _Found]:
-    """Resolve a prefix when exactly one distinct visible SHA matches it.
+    """Resolve a prefix when the visible matches are all forms of the same SHA.
 
     A repository result takes precedence over metadata for the same SHA.
     Multiple links to that SHA still count as one match.
@@ -571,7 +578,7 @@ async def _commits(
         if ok:
             page = url or issue_url(f"{project_key}-{sequence}")
             found.setdefault(prefix, {}).setdefault(sha, _Found(ItemRef(COMMIT, None, prefix), page, at, issue_id, 0))
-    unique = {prefix: next(iter(matches.values())) for prefix, matches in found.items() if len(matches) == 1}
+    unique = {prefix: match for prefix, matches in found.items() if (match := _unambiguous_sha(matches)) is not None}
     return {ref: unique[str(ref.key)] for ref in refs if str(ref.key) in unique}
 
 
