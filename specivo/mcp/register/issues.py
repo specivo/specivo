@@ -398,7 +398,7 @@ async def specivo_create_issue(  # noqa: PLR0913
     ),
     params={
         "parent_ref": "New parent key; '' makes it top-level; omit to keep.",
-        "tracker_id": "Tracker ID from list_lookups; its workflow must allow the change.",
+        "tracker_id": "New tracker ID from list_lookups.",
         "description": "Full replacement; prefer specivo_edit_description.",
         "estimated_hours": "Decimal hours, e.g. 1.5; 0 clears. The same for the other two estimates.",
         "original_estimate_hours": "",
