@@ -649,16 +649,13 @@ class ProjectService:
         # Bulk-update descendants first (before changing project.path)
         if old_path != new_path:
             await session.execute(
+                # Matched by ltree labels, not LIKE: a label may hold "_" (``specivo.core.ltree``).
                 text(
                     "UPDATE projects "
-                    "SET path = :new_prefix || substring(path FROM length(:old_prefix) + 1) "
-                    "WHERE path::text LIKE :old_prefix_dot"
+                    "SET path = :new_prefix || substring(path FROM length(:prefix) + 1) "
+                    "WHERE CAST(path AS ltree) <@ CAST(:prefix AS ltree) AND path <> :prefix"
                 ),
-                {
-                    "new_prefix": new_path,
-                    "old_prefix": old_path,
-                    "old_prefix_dot": f"{old_path}.%",
-                },
+                {"new_prefix": new_path, "prefix": old_path},
             )
 
         project.parent_id = new_parent_id
@@ -734,17 +731,13 @@ class ProjectService:
             parts = old_path.rsplit(".", 1)
             new_path = f"{parts[0]}.{new_label}" if len(parts) > 1 else new_label
 
-            # Update descendants
+            # Update the project and its descendants, matched by ltree labels (``specivo.core.ltree``).
             await session.execute(
                 text(
-                    "UPDATE projects SET path = :new_prefix || substring(path FROM length(:old_prefix) + 1) "
-                    "WHERE path::text = :old_prefix OR path::text LIKE :old_prefix_dot"
+                    "UPDATE projects SET path = :new_prefix || substring(path FROM length(:prefix) + 1) "
+                    "WHERE CAST(path AS ltree) <@ CAST(:prefix AS ltree)"
                 ),
-                {
-                    "new_prefix": new_path,
-                    "old_prefix": old_path,
-                    "old_prefix_dot": f"{old_path}.%",
-                },
+                {"new_prefix": new_path, "prefix": old_path},
             )
 
             project.identifier = new_identifier

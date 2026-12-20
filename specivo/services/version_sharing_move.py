@@ -15,8 +15,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import String, cast, or_, select
+from sqlalchemy import select
 
+from specivo.core.ltree import in_subtree
 from specivo.models.project import Project
 from specivo.models.version import Version
 from specivo.services import acting_principal
@@ -66,11 +67,10 @@ async def narrow_after_move(
     root = await root_of(session, project)
     if await _manages_versions(session, actor, root.id):
         return []
-    in_subtree = or_(Project.id == project.id, cast(Project.path, String).like(f"{project.path}.%"))
     stmt = (
         select(Version, Project.key)
         .join(Project, Project.id == Version.project_id)
-        .where(in_subtree, Version.sharing.in_(ROOT_REACHING))
+        .where(in_subtree(Project.path, project.path), Version.sharing.in_(ROOT_REACHING))
         .with_for_update(of=Version)
     )
     changed: list[int] = []

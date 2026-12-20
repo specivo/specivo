@@ -175,3 +175,51 @@ async def test_moving_a_project_under_another_root_narrows_its_tree_shared_versi
         assert [(r.event_type, r.details["reason"], r.details["sharing_from"]) for r in rows] == [
             ("version_updated", "project_moved", "tree")
         ]
+
+
+async def test_a_move_or_rename_touches_only_its_own_subtree_when_labels_hold_underscores(
+    client: AsyncClient, db_session: AsyncSession, tree: tuple[Project, Project]
+) -> None:
+    """``vsu_one`` moves and is renamed; ``vsuxone.kid`` (which ``LIKE 'vsu_one.%'`` would match) is left alone."""
+    from specivo.services.project_service import ProjectService
+
+    _root, _child = tree
+    moved = ProjectFactory.build(key="VSU", identifier="vsu-one", path="vsu_one", is_public=False)
+    lookalike = ProjectFactory.build(key="VSL", identifier="vsuxone", path="vsuxone", is_public=False)
+    target = ProjectFactory.build(key="VST", identifier="vst", path="vst", is_public=False)
+    db_session.add_all([moved, lookalike, target])
+    await db_session.flush()
+    kid = ProjectFactory.build(key="VSK", identifier="kid", path="vsuxone.kid", parent_id=lookalike.id, is_public=False)
+    db_session.add(kid)
+    await db_session.flush()
+    await _mover(
+        db_session, "vsu_mover", {moved: ["view_issues", "manage_project"], target: ["view_issues", "manage_project"]}
+    )
+    version = VersionFactory.build(project_id=kid.id, name="5.0", sharing="tree")
+    db_session.add(version)
+    await db_session.commit()
+    clear_role_cache(db_session)
+    kid_id, version_id, moved_id = kid.id, version.id, moved.id
+
+    async def fresh(model: type, ident: int):
+        return await db_session.scalar(select(model).where(model.id == ident).execution_options(populate_existing=True))
+
+    # Renaming rewrites the project's own subtree only.
+    admin = UserFactory.build(login="vsu_admin", status="active", is_admin=True)
+    db_session.add(admin)
+    await db_session.flush()
+    await ProjectService().rename(db_session, await fresh(Project, moved_id), None, "vsu-two", admin)
+    await db_session.commit()
+    assert (await fresh(Project, moved_id)).path == "vsu_two"
+    assert (await fresh(Project, kid_id)).path == "vsuxone.kid"
+    await ProjectService().rename(db_session, await fresh(Project, moved_id), None, "vsu-one", admin)
+    await db_session.commit()
+
+    # Moving rewrites its own subtree only, and narrows only its own versions.
+    resp = await client.patch(
+        "/api/v1/projects/VSU/", json={"parent_id": target.id}, headers=await token_headers(client, "vsu_mover")
+    )
+    assert resp.status_code == 200, resp.text
+    assert (await fresh(Project, moved_id)).path == "vst.vsu_one"
+    assert (await fresh(Project, kid_id)).path == "vsuxone.kid"
+    assert (await fresh(Version, version_id)).sharing == "tree"
