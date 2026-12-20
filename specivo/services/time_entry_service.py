@@ -300,7 +300,7 @@ class TimeEntryService:
         return or_(*visible)
 
     async def visible_entries_clause_any(self, session: AsyncSession, user: User) -> ColumnElement[bool] | None:
-        """Return the cross-project form of ``visible_entries_clause``, or None for no limit (admins).
+        """Return the cross-project form of ``visible_entries_clause`` (admins too get the issue-visibility part).
 
         Mirrors ``get_user_roles`` + ``best_time_entries_visibility`` in SQL,
         the way ``IssueService.visible_issues_clause`` does for issues: only
