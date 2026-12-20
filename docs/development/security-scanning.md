@@ -125,6 +125,12 @@ make sbom                                   # specivo/specivo:<VERSION> (or IMAG
 Local Trivy may be a different version from `TRIVY_VERSION`; run the release's
 version when you need the output to match CI.
 
+## Vulnerability assessments
+
+The [release VEX process](vex.md) defines how to assess individual findings,
+bind the result to an image digest, and verify scanner matching before a
+reviewed statement is used in the release gate.
+
 ## Reading the weekly report
 
 Findings from `trivy.yml` appear under Security → Code scanning. They don't

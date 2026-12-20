@@ -110,7 +110,7 @@ ai-usage hooks install --tool all
 
 **单点登录**：通过 OpenID Connect 对接 Keycloak、authentik、Microsoft Entra ID 或任何 OIDC 提供商，实现单点登录（SSO）。可同时配置多个提供商，首次登录时自动创建账户，支持用户组和管理员映射、在提供商处退出登录和后端通道登出（back-channel logout），并留有应急登录入口。
 
-**安全**：每个版本都附带签名的 SBOM 和 VEX 声明；智能体通过经过权限检查、留有审计记录的工具和限定项目的 API 密钥来操作。
+**安全**：每个版本都附带签名的 SBOM。智能体通过经过权限检查、留有审计记录的工具和限定项目的 API 密钥来操作。参见[发布 VEX 的流程](docs/development/vex.md)。
 
 **国际化**：内置英语、俄语、中文、法语、西班牙语和泰语。可按用户设置语言，也可设置工作区默认语言。可通过 `.po` 文件扩展。
 
