@@ -1,7 +1,7 @@
 """Partition raw AI usage by UTC usage date.
 
-Revision ID: 0165
-Revises: 0163
+Revision ID: 0168
+Revises: 0167
 
 Both directions rewrite the table under an exclusive lock. Keep room for
 the old and new copies, their indexes, and the WAL. Copy before installing
@@ -12,15 +12,17 @@ existing global entry IDs and reporter keys, and is the foreign-key target
 for reimbursement snapshots and the agent-work activity read model.
 """
 
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from alembic import op
 
-revision = "0165"
-down_revision = "0163"
+revision = "0168"
+down_revision = "0167"
 branch_labels = None
 depends_on = None
 
@@ -29,10 +31,6 @@ _OLD = "public.ai_usage_entries_before_partition"
 _KEYS = "public.ai_usage_entry_keys"
 _PK = "ai_usage_entries_pkey"
 _DEDUP = "uq_ai_usage_entries_user_key"
-_DEPENDENTS = (
-    ("public.agent_work_activities", "agent_work_activities_usage_entry_id_fkey", "usage_entry_id", "CASCADE"),
-    ("public.ai_reimbursement_claim_entries", "ai_reimbursement_claim_entries_entry_id_fkey", "entry_id", "SET NULL"),
-)
 _KEY_TRIGGER = "ai_usage_entry_keys_"
 _KEY_FUNCTION = "public.sync_ai_usage_entry_keys"
 
@@ -106,13 +104,49 @@ def _copy_rows() -> None:
     op.execute(f"INSERT INTO {_TABLE} ({names}) SELECT {names} FROM {_OLD}")  # noqa: S608
 
 
-def _repoint_dependents(table: str) -> None:
-    for dependent, name, column, on_delete in _DEPENDENTS:
-        op.execute(f"ALTER TABLE {dependent} DROP CONSTRAINT {name}")
-        op.execute(
-            f"ALTER TABLE {dependent} ADD CONSTRAINT {name} FOREIGN KEY ({column})"
-            f" REFERENCES {table} (id) ON DELETE {on_delete}"
+@dataclass(frozen=True)
+class _ForeignKey:
+    table: str
+    name: str
+    definition: str
+
+
+def _lock(table: str) -> None:
+    try:
+        op.execute(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE")
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "55P03":
+            raise RuntimeError(f"another session holds a lock on {table}; retry when idle") from exc
+        raise
+
+
+def _dependent_keys(source: str, target: str) -> list[_ForeignKey]:
+    conn = op.get_bind()
+    rows = conn.execute(
+        text(
+            "SELECT format('%I.%I', ns.nspname, rel.relname), quote_ident(fk.conname),"
+            " pg_get_constraintdef(fk.oid), fk.confrelid::regclass::text"
+            " FROM pg_constraint fk JOIN pg_class rel ON rel.oid = fk.conrelid"
+            " JOIN pg_namespace ns ON ns.oid = rel.relnamespace"
+            " WHERE fk.confrelid = CAST(:source AS regclass) AND fk.contype = 'f' AND fk.conparentid = 0"
+            " ORDER BY ns.nspname, rel.relname, fk.conname"
+        ),
+        {"source": source},
+    )
+    return [
+        _ForeignKey(
+            table,
+            name,
+            definition.replace(f" REFERENCES {referenced}(", f" REFERENCES {target}(", 1).removesuffix(" NOT VALID"),
         )
+        for table, name, definition, referenced in rows
+    ]
+
+
+def _repoint_dependents(keys: list[_ForeignKey]) -> None:
+    for key in keys:
+        op.execute(f"ALTER TABLE {key.table} DROP CONSTRAINT {key.name}")
+        op.execute(f"ALTER TABLE {key.table} ADD CONSTRAINT {key.name} {key.definition} NOT VALID")
 
 
 def _create_keys() -> None:
@@ -164,25 +198,32 @@ def _install_key_triggers() -> None:
 
 
 def _swap(*, partitioned: bool) -> None:
+    op.execute("SET LOCAL lock_timeout = '30s'")
     conn = op.get_bind()
-    op.execute(f"LOCK TABLE {_TABLE} IN ACCESS EXCLUSIVE MODE")
+    _lock(_TABLE)
+    if not partitioned:
+        _lock(_KEYS)
+    source, target = (_TABLE, _KEYS) if partitioned else (_KEYS, _TABLE)
+    keys = _dependent_keys(source, target)
+    for table in sorted({key.table for key in keys} - {_TABLE, _KEYS}):
+        _lock(table)
     fks, indexes, triggers = _capture_schema()
     op.execute(f"ALTER TABLE {_TABLE} RENAME TO ai_usage_entries_before_partition")
     partition = "PARTITION BY RANGE (usage_date)" if partitioned else ""
-    op.execute(f"CREATE TABLE {_TABLE} (LIKE {_OLD} INCLUDING DEFAULTS INCLUDING CONSTRAINTS) {partition}")
+    op.execute(
+        f"CREATE TABLE {_TABLE} (LIKE {_OLD} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING COMMENTS) {partition}"
+    )
     if partitioned:
         _create_partitions()
         _create_keys()
     _copy_rows()
     # The copied default still points to this sequence, including its high-water mark.
     op.execute(f"ALTER SEQUENCE public.ai_usage_entries_id_seq OWNED BY {_TABLE}.id")
-    if partitioned:
-        _repoint_dependents(_KEYS)
-    else:
+    if not partitioned:
         # The old partitioned table still owns the index name until it is dropped.
         op.execute(f"ALTER INDEX public.{_PK} RENAME TO ai_usage_entries_before_partition_pkey")
         op.execute(f"ALTER TABLE {_TABLE} ADD CONSTRAINT {_PK} PRIMARY KEY (id)")
-        _repoint_dependents(_TABLE)
+    _repoint_dependents(keys)
 
     op.execute(f"DROP TABLE {_OLD}")
     if partitioned:
@@ -197,6 +238,8 @@ def _swap(*, partitioned: bool) -> None:
     for name, definition in triggers:
         if not name.startswith(_KEY_TRIGGER):
             op.execute(definition)
+    for key in keys:
+        op.execute(f"ALTER TABLE {key.table} VALIDATE CONSTRAINT {key.name}")
 
 
 def upgrade() -> None:

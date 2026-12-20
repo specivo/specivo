@@ -53,6 +53,7 @@ from specivo.conversations import api as conversations
 from specivo.core import partitioning
 from specivo.core.ai_usage_partitions import AI_USAGE
 from specivo.core.partitioning import ADVISORY_NAMESPACE, MonthTable, SiblingGroup
+from specivo.core.redis import REDIS_ERRORS, get_redis
 from specivo.search import vectors
 
 logger = logging.getLogger(__name__)
@@ -119,9 +120,22 @@ async def ensure_ai_usage_partitions(session: AsyncSession, *, today: date | Non
     """Create this month's usage partition and the next three, with no raw-data retention."""
     first = _add_months(today or _this_month(), 0)
     created = await partitioning.ensure(session, AI_USAGE, [_add_months(first, n) for n in range(4)], commit=True)
-    if await session.scalar(text("SELECT EXISTS (SELECT FROM ai_usage_entries_default)")):
-        logger.warning("The default AI usage partition still holds rows after partition maintenance")
+    await _warn_on_default_usage(session, datetime.now(UTC).date())
     return created
+
+
+async def _warn_on_default_usage(session: AsyncSession, day: date) -> None:
+    if not await session.scalar(text("SELECT EXISTS (SELECT FROM ai_usage_entries_default)")):
+        return
+    try:
+        redis = await get_redis()
+        first = await redis.set(f"specivo:ai-usage:default-partition-warning:{day.isoformat()}", "1", nx=True, ex=86400)
+    except REDIS_ERRORS as exc:
+        logger.debug("Could not reserve the daily AI usage partition warning: %s", type(exc).__name__)
+        return
+    if first:
+        count = await session.scalar(text("SELECT count(*) FROM ai_usage_entries_default"))
+        logger.warning("The default AI usage partition still holds %d rows after partition maintenance", count)
 
 
 def registry() -> list[SiblingGroup]:
