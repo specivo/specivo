@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import ConflictError, NotFoundError
-from specivo.services import decision_detail
+from specivo.services import decision_detail, wiki_sidebar
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.entity_link_types import WIKI_PAGE
 from specivo.services.issue_service import IssueService
@@ -284,6 +284,7 @@ async def wiki_show(
     slug: str,
     request: Request,
     reader: object | None = Depends(get_web_reader, scope="function"),
+    tree_children: bool = Query(False),
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """Render a wiki page with its content.
@@ -321,39 +322,30 @@ async def wiki_show(
         if anonymous:
             return refuse_anonymous_web(request)
         # Only an editor gets a missing Home page created; a reader's GET never writes.
-        if slug == "home" and await check_permission(user, project.id, Permission.MANAGE_WIKI, db):
+        if (
+            not tree_children
+            and slug == "home"
+            and await check_permission(user, project.id, Permission.MANAGE_WIKI, db)
+        ):
             await _wiki_svc.ensure_home_page(db, project.id, user)
             page, content = await _wiki_svc.get_page(db, project.id, slug)
         else:
             raise HTTPException(status_code=404, detail="Wiki page not found")  # noqa: B904
 
-    all_pages = await _wiki_svc.list_pages(db, project.id)
     can_manage = False if anonymous else await check_permission(user, project.id, "manage_wiki", db)
+    if tree_children:
+        return get_templates().TemplateResponse(
+            request,
+            "pages/wiki/_tree_children.html",
+            context={
+                "project": project,
+                "tree_pages": await wiki_sidebar.children(db, page),
+                "can_manage_wiki": can_manage,
+            },
+        )
+
     can_delete = False if anonymous else await check_permission(user, project.id, "delete_wiki_pages", db)
-
-    # Build tree structure for sidebar
-    page_tree = _wiki_svc.build_page_tree(all_pages)
-    parent_map: dict[int, int | None] = {p.id: p.parent_id for p in all_pages}
-
-    # Compute ancestor IDs for auto-expanding the tree to the current page
-    expanded_ids: set[int] = set()
-    cursor = page.parent_id
-    while cursor is not None:
-        expanded_ids.add(cursor)
-        cursor = parent_map.get(cursor)
-    # Also expand the current page itself if it has children
-    if page.id in page_tree:
-        expanded_ids.add(page.id)
-
-    # For the delete dialog: how many pages sit below this one, and where its
-    # direct children go when only the page itself is deleted (its parent).
-    descendant_count = 0
-    frontier = [page.id]
-    while frontier:
-        children = [c.id for parent_id in frontier for c in page_tree.get(parent_id, [])]
-        descendant_count += len(children)
-        frontier = children
-    parent_title = next((p.title for p in all_pages if p.id == page.parent_id), None)
+    sidebar = await wiki_sidebar.sidebar(db, page, count_descendants=can_delete and page.slug != "home")
 
     if anonymous:
         # Attachments are outside the anonymous scope altogether — the API
@@ -413,15 +405,15 @@ async def wiki_show(
             "project": project,
             "wiki_page": page,
             "content": content,
-            "pages": all_pages,
-            "page_tree": page_tree,
-            "expanded_ids": expanded_ids,
+            "page_tree": sidebar.branches,
+            "expanded_ids": sidebar.expanded_ids,
+            "page_count": sidebar.page_count,
             "can_manage_wiki": can_manage,
             # The Home page cannot be deleted, so it offers no Delete action.
             "can_delete_page": can_delete and page.slug != "home",
             "can_delete_wiki": can_delete,
-            "descendant_count": descendant_count,
-            "parent_title": parent_title,
+            "descendant_count": sidebar.descendant_count,
+            "parent_title": sidebar.parent_title,
             "attachments": attachments_json,
             "attachment_map": attachment_map,
             "wiki_tags": wiki_tags,
