@@ -20,7 +20,15 @@
   {% trans zone=zone %}Times are shown in your timezone (%(zone)s).{% endtrans %}
 </p>
 
+<nav class="view-toggle sp-audit-quick" aria-label="{% trans %}Quick filters{% endtrans %}" data-testid="audit-quick-filters">
+  <a href="{{ base }}{{ quick_all_url }}" class="view-toggle-btn{{ ' active' if not filters.who }}"{% if not filters.who %} aria-current="page"{% endif %}>{% trans %}Everyone{% endtrans %}</a>
+  {% for quick in quick_links %}
+  <a href="{{ base }}{{ quick.url }}" class="view-toggle-btn{{ ' active' if quick.active }}"{% if quick.active %} aria-current="page"{% endif %} data-testid="audit-quick-{{ quick.value }}">{{ quick.label }}</a>
+  {% endfor %}
+</nav>
+
 <form method="get" action="{{ base }}/admin/audit-log/" class="card sp-audit-filters" data-testid="audit-filters">
+  {% if filters.who %}<input type="hidden" name="who" value="{{ filters.who }}">{% endif %}
   <div class="sp-form-field">
     <label class="filter-label" for="sp-audit-category">{% trans %}Category{% endtrans %}</label>
     <select id="sp-audit-category" name="category" class="filter-select">
@@ -111,10 +119,14 @@
             {% if row.from_api %}<span class="sp-badge-info">API</span>{% endif %}
             {% if row.category %}<div class="sp-audit-sub">{{ row.category }}</div>{% endif %}
           </td>
-          <td>
-            {% if row.user_login %}{{ row.user_login }}
+          <td class="sp-audit-actor" data-testid="audit-actor">
+            {% if row.actor.is_provider %}{{ row.actor.provider_label }} <span class="sp-audit-sub">({{ row.actor.channel_label }})</span>
+            {% elif row.user_login %}{{ row.user_login }}
             {% elif row.user_id is not none %}<span class="sp-audit-missing">#{{ row.user_id }}</span>
+            {% elif row.actor.is_system %}<span class="sp-audit-missing">{% trans %}System{% endtrans %}</span>
             {% else %}<span class="sp-audit-missing">&mdash;</span>{% endif %}
+            {% if row.actor.client %}<span class="sp-badge-info" data-testid="audit-client" title="{{ _('Client name as the agent reported it') }}">{{ row.actor.client }}</span>{% endif %}
+            {% if row.actor.works_for_id is not none %}<div class="sp-audit-sub">{% trans %}works for{% endtrans %} {{ row.actor.works_for_login or ('#' ~ row.actor.works_for_id) }}</div>{% endif %}
           </td>
           <td>
             {% if row.project_key %}<a href="{{ base }}/projects/{{ row.project_key }}/" class="sp-audit-code">{{ row.project_key }}</a>
@@ -122,7 +134,8 @@
             {% else %}<span class="sp-audit-missing">&mdash;</span>{% endif %}
           </td>
           <td>
-            {% if row.api_route %}<code class="sp-audit-code">{{ row.api_route }}</code>
+            {% if row.actor.subject_id is not none and not row.resource_type %}{% trans %}user{% endtrans %} {{ row.actor.subject_login or ('#' ~ row.actor.subject_id) }}
+            {% elif row.api_route %}<code class="sp-audit-code">{{ row.api_route }}</code>
             {% elif row.resource_type %}{{ row.resource_type }}{% if row.resource_id is not none %} #{{ row.resource_id }}{% endif %}
             {% elif row.permission %}{{ row.permission }}
             {% else %}<span class="sp-audit-missing">&mdash;</span>{% endif %}
@@ -131,9 +144,27 @@
           <td class="sp-audit-details">
             <details>
               <summary>{% trans %}Show{% endtrans %}</summary>
+              <dl class="sp-audit-facts" data-testid="audit-facts">
+                <dt>{% trans %}Who{% endtrans %}</dt>
+                <dd>{% if row.actor.is_provider %}{{ row.actor.provider_label }}{% elif row.user_login %}{{ row.user_login }}{% elif row.user_id is not none %}#{{ row.user_id }}{% elif row.actor.is_system %}{% trans %}System{% endtrans %}{% else %}&mdash;{% endif %}{% if row.actor.client %} ({{ row.actor.client }}){% endif %}</dd>
+                {% if row.actor.works_for_id is not none %}<dt>{% trans %}Works for{% endtrans %}</dt><dd>{{ row.actor.works_for_login or ('#' ~ row.actor.works_for_id) }}</dd>{% endif %}
+                {% if row.actor.subject_id is not none %}<dt>{% trans %}Affected user{% endtrans %}</dt><dd>{{ row.actor.subject_login or ('#' ~ row.actor.subject_id) }}</dd>{% endif %}
+                <dt>{% trans %}Channel{% endtrans %}</dt><dd>{{ row.actor.channel_label }}</dd>
+                {% if row.project_key %}<dt>{% trans %}Project{% endtrans %}</dt><dd>{{ row.project_key }}</dd>{% endif %}
+                {% if row.agent_session_id is not none %}<dt>{% trans %}Agent session{% endtrans %}</dt><dd>#{{ row.agent_session_id }}</dd>{% endif %}
+                {% if row.ip_address %}<dt>{% trans %}IP address{% endtrans %}</dt><dd><code>{{ row.ip_address }}</code></dd>{% endif %}
+                {% if row.request_id %}<dt>{% trans %}Request{% endtrans %}</dt><dd><code>{{ row.request_id }}</code></dd>{% endif %}
+                {% if row.user_agent %}<dt>{% trans %}User agent{% endtrans %}</dt><dd>{{ row.user_agent }}</dd>{% endif %}
+              </dl>
               <pre class="sp-audit-json">{{ row.details_json }}</pre>
-              {% if row.request_id %}<div class="sp-audit-sub">{% trans %}Request{% endtrans %}: <code>{{ row.request_id }}</code></div>{% endif %}
-              {% if row.user_agent %}<div class="sp-audit-sub">{% trans %}User agent{% endtrans %}: {{ row.user_agent }}</div>{% endif %}
+              {% if row.agent_session_id is not none %}
+              <div class="sp-audit-steps"
+                   hx-get="{{ base }}/admin/audit-log/sessions/{{ row.agent_session_id }}/{% if row.project_key %}?project={{ row.project_key | urlencode }}{% endif %}"
+                   hx-trigger="toggle from:closest details once"
+                   hx-swap="innerHTML">
+                <div class="sp-audit-sub">{% trans %}Loading the session's steps…{% endtrans %}</div>
+              </div>
+              {% endif %}
             </details>
           </td>
         </tr>

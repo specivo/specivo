@@ -4,134 +4,35 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from typing import Any, Literal
+from collections.abc import Mapping
+from typing import Any
 
-from sqlalchemy import delete, exists, func, select, text
+from sqlalchemy import delete, exists, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.error_text import describe_error
-from specivo.core.exceptions import AppError, NotFoundError
+from specivo.core.exceptions import AppError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.redis import CACHE_READ_ERRORS, REDIS_ERRORS, get_redis
 from specivo.models.issue import Issue
+from specivo.models.lookups import IssueStatus, Tracker
 from specivo.models.user import User
 from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
-from specivo.schemas.issue import ISSUE_DATE_FIELDS, ISSUE_ESTIMATE_FIELDS
 from specivo.schemas.workflow import FieldRuleCreate, TransitionCreate
 from specivo.services.api_key_scope import admin_reaches
 from specivo.services.issue_statuses import require_status
 from specivo.services.permission_service import Permission
+from specivo.services.workflow_write import WorkflowWrite as WorkflowWrite
+from specivo.services.workflow_write import _requested_value as _requested_value
+from specivo.services.workflow_write import check_field_changes
 
 logger = logging.getLogger(__name__)
-
-# Fields an update can clear by sending null; the others ignore a null.
-_CLEARABLE_FIELDS = frozenset({"fixed_version_id", "sprint_id", *ISSUE_ESTIMATE_FIELDS, *ISSUE_DATE_FIELDS})
-
-#: What a write does to an issue, for the field rules: ``edit`` judges the change of an existing issue
-#: (an update, a move), ``create`` the first values of a new one, ``template`` only the status a recurring
-#: pattern's issues are created in (their values are known per occurrence).
-WriteKind = Literal["edit", "create", "template"]
 
 #: The workflow refusals (422). An agent's person refused the same way gets 403 ``on_behalf_of_not_permitted``.
 WORKFLOW_CODES = frozenset(
     {"workflow_transition_denied", "workflow_field_required", "workflow_field_readonly", "workflow_no_project_role"}
 )
-
-
-@dataclass(frozen=True, slots=True)
-class WorkflowWrite:
-    """One write of an issue, as the workflow judges it.
-
-    *issue* is the issue as it stands; for a new issue, a transient stand-in
-    in its tracker's default status with no field set
-    (:meth:`WorkflowService.creation`). *data* is what the write requests: an
-    ``IssueUpdate`` (see :func:`_requested_value`) or a mapping of field to
-    the value the write stores (a move's cleared fields, a new issue's values).
-    *target_status_id* is the status the issue ends up in.
-    """
-
-    issue: Issue
-    data: Any
-    target_status_id: int
-    kind: WriteKind = "edit"
-
-    @property
-    def changes_status(self) -> bool:
-        return self.target_status_id != self.issue.status_id
-
-
-def _requested_value(update_data: Any, field_name: str) -> tuple[bool, Any]:
-    """Return whether *update_data* sets *field_name*, and the value it would store.
-
-    A mapping sets exactly its keys. An ``IssueUpdate`` follows
-    ``IssueService.update_with_journal``: ``fixed_version_id``,
-    ``sprint_id``, the estimates and the dates count as set when present in
-    ``model_fields_set`` (null clears them); ``parent_id`` 0 means no parent; any other null means
-    "leave unchanged".
-    """
-    if isinstance(update_data, Mapping):
-        return field_name in update_data, update_data.get(field_name)
-    value = getattr(update_data, field_name, None)
-    if field_name in _CLEARABLE_FIELDS:
-        return field_name in getattr(update_data, "model_fields_set", set()), value
-    if field_name == "parent_id" and value == 0:
-        return True, None
-    return value is not None, value
-
-
-def _is_empty(value: Any) -> bool:
-    return value is None or (isinstance(value, str) and not value.strip())
-
-
-@dataclass(frozen=True, slots=True)
-class _FieldChange:
-    """What a write does to one rule-governed field."""
-
-    requested: bool
-    new: Any
-    current: Any
-    #: The issue enters the rule's status with this write (a status change, a new issue).
-    entering: bool
-
-    @property
-    def after(self) -> Any:
-        return self.new if self.requested else self.current
-
-
-def _edit_breaks_required(change: _FieldChange) -> bool:
-    """Entering the status needs a value afterwards; staying in it refuses only clearing one."""
-    if change.entering:
-        return _is_empty(change.after)
-    return change.requested and _is_empty(change.new) and not _is_empty(change.current)
-
-
-#: Whether a write of kind ``WriteKind`` breaks a rule, by (kind, rule). A pair not listed never refuses:
-#: a read-only rule protects a value an issue already has, so it binds a new issue's later edits, not its
-#: first values; a recurring template is judged by its status only.
-_RULE_BROKEN: dict[tuple[WriteKind, str], Callable[[_FieldChange], bool]] = {
-    ("edit", "required"): _edit_breaks_required,
-    ("edit", "readonly"): lambda change: change.requested and change.new != change.current,
-    ("create", "required"): lambda change: _is_empty(change.after),
-}
-
-
-def _rule_error(rule: str, field_name: str) -> AppError:
-    if rule == "required":
-        return AppError(
-            code="workflow_field_required",
-            message=_("Field '{field}' is required for this status").format(field=field_name),
-            status_code=422,
-            field=field_name,
-        )
-    return AppError(
-        code="workflow_field_readonly",
-        message=_("Field '{field}' is read-only for this status").format(field=field_name),
-        status_code=422,
-        field=field_name,
-    )
 
 
 class WorkflowService:
@@ -228,8 +129,6 @@ class WorkflowService:
     async def _allowed_for(self, session: AsyncSession, user: User, issue: Issue) -> list[int]:
         """:meth:`allowed_status_ids` for *user*'s own roles."""
         if self.bypasses(user, issue.project_id) or not await self._has_any_transitions(session):
-            from specivo.models.lookups import IssueStatus
-
             return list((await session.execute(select(IssueStatus.id).order_by(IssueStatus.position))).scalars())
         role_ids = await self.role_ids(session, user, issue.project_id)
         if not role_ids:
@@ -319,9 +218,7 @@ class WorkflowService:
 
     async def _has_any_transitions(self, session: AsyncSession) -> bool:
         """Check if the workflow_transitions table has any rows."""
-        stmt = select(func.count()).select_from(WorkflowTransition)
-        result = await session.execute(stmt)
-        return (result.scalar() or 0) > 0
+        return bool(await session.scalar(select(exists().select_from(WorkflowTransition))))
 
     async def role_ids(self, session: AsyncSession, user: User, project_id: int) -> list[int]:
         """The ids of the roles *user* holds in *project_id* (``permission_service.get_user_roles``).
@@ -339,24 +236,24 @@ class WorkflowService:
             return []
         return sorted({role.id for role in await get_user_roles(session, user, project) if role.id is not None})
 
-    async def default_status_id(self, session: AsyncSession, tracker_id: int) -> int:
-        """Return the tracker's default_status_id, or the first status by position: where a new issue starts."""
-        from specivo.models.lookups import IssueStatus, Tracker
-
-        tracker = await session.scalar(select(Tracker).where(Tracker.id == tracker_id))
+    @staticmethod
+    async def _tracker_default_status_id(session: AsyncSession, tracker_id: int) -> int | None:
+        tracker = await session.get(Tracker, tracker_id)
         if tracker is None:
             raise NotFoundError(f"Tracker {tracker_id} not found")
-        if tracker.default_status_id is not None:
-            return tracker.default_status_id
-        # Fall back to first status ordered by position
-        status = await session.scalar(select(IssueStatus).order_by(IssueStatus.position).limit(1))
+        return tracker.default_status_id
+
+    @staticmethod
+    async def _first_status_id(session: AsyncSession) -> int:
+        """Use the first status for a create with neither an explicit status nor a tracker default."""
+        status = await session.scalar(select(IssueStatus.id).order_by(IssueStatus.position).limit(1))
         if status is None:
             raise AppError(
                 code="validation_error",
                 message=_("No issue statuses found; run seed data first"),
                 status_code=422,
             )
-        return status.id
+        return status
 
     async def initial_status(
         self,
@@ -372,20 +269,24 @@ class WorkflowService:
     ) -> int:
         """New issue's status: *status_id* (422 on *field* if unknown), else the tracker's default; judged if *checked*.
 
-        The judgement (:meth:`creation`, :meth:`check_write`): a transition
-        from the default status, and the required field rules of the status
-        with *values* (the values as stored; None for a recurring template,
-        judged by its status only); for an agent, its person too.
+        Check the transition from the default to the requested status, or check
+        that the requested status starts a transition when no default is set.
+        Check required fields with *values* (None for a recurring template).
+        An agent's person must also pass these checks.
         """
         if status_id is not None:
             await require_status(session, status_id, field=field)
             if not checked:
                 return status_id
-        default_status_id = await self.default_status_id(session, tracker_id)
+        default_status_id = await self._tracker_default_status_id(session, tracker_id)
+        if status_id is None:
+            if default_status_id is None:
+                default_status_id = await self._first_status_id(session)
+            status_id = default_status_id
         if checked:
             write = self.creation(project_id, tracker_id, default_status_id, status_id, values)
             await self.check_write(session, write, author, Permission.ADD_ISSUES)
-        return status_id if status_id is not None else default_status_id
+        return status_id
 
     async def check_template_status(
         self, session: AsyncSession, project_id: int, tracker_id: int, status_id: int | None, actor: User
@@ -393,35 +294,41 @@ class WorkflowService:
         """Refuse a recurring template status the workflow forbids *actor* to create an issue in.
 
         Judged as a new issue's status (:meth:`creation` with no values): a
-        transition from the tracker's default status, for an agent's person
-        too (403). None (the default) always passes. Field rules are not
+        transition from the tracker's default or an allowed starting status,
+        for an agent's person too (403). None (the default) always passes. Field rules are not
         judged: a generated issue's values are known per occurrence, and the
         rules judge its later edits.
         """
         if status_id is not None:
-            await self.initial_status(
-                session, project_id, tracker_id, status_id, None, actor, field="template_status_id"
-            )
+            await require_status(session, status_id, field="template_status_id")
+            write = await self.template_write(session, project_id, tracker_id, status_id)
+            await self.check_write(session, write, actor, Permission.ADD_ISSUES)
+
+    async def template_write(
+        self, session: AsyncSession, project_id: int, tracker_id: int, status_id: int
+    ) -> WorkflowWrite:
+        """Judge a saved template's starting status without field rules."""
+        default_status_id = await self._tracker_default_status_id(session, tracker_id)
+        return self.creation(project_id, tracker_id, default_status_id, status_id, None)
 
     @staticmethod
     def creation(
         project_id: int,
         tracker_id: int,
-        default_status_id: int,
-        status_id: int | None,
+        default_status_id: int | None,
+        status_id: int,
         values: Mapping[str, Any] | None,
     ) -> WorkflowWrite:
-        """The write of a new issue: a transition from the tracker's *default_status_id* to *status_id*.
-
-        *status_id* None means the default. *values* are the new issue's
-        values as they will be stored (the default priority resolved); None
-        for a recurring pattern's template, judged by its status only.
-        """
-        stand_in = Issue(project_id=project_id, tracker_id=tracker_id, status_id=default_status_id)
-        target = status_id if status_id is not None else default_status_id
-        if values is None:
-            return WorkflowWrite(issue=stand_in, data={}, target_status_id=target, kind="template")
-        return WorkflowWrite(issue=stand_in, data=values, target_status_id=target, kind="create")
+        """Build a new issue's workflow write, with only a status check for templates."""
+        original_status_id = status_id if default_status_id is None else default_status_id
+        stand_in = Issue(project_id=project_id, tracker_id=tracker_id, status_id=original_status_id)
+        return WorkflowWrite(
+            issue=stand_in,
+            data=values if values is not None else {},
+            target_status_id=status_id,
+            kind="template" if values is None else "create",
+            checks_starting_status=default_status_id is None,
+        )
 
     @staticmethod
     def move(issue: Issue, new_assignee_id: int | None) -> WorkflowWrite:
@@ -446,6 +353,8 @@ class WorkflowService:
         """
         from specivo.services import agent_write_guard
 
+        if write.changes_tracker and await session.get(Tracker, write.target_tracker_id) is None:
+            raise ValidationError(_("Unknown tracker"), field="tracker_id")
         await self.check(session, write, actor)
         await agent_write_guard.issue_workflow(session, actor, write, permission)
 
@@ -453,10 +362,9 @@ class WorkflowService:
         """Raise (422) when *user*'s workflow forbids *write*: its transition, then the field rules of its status."""
         if self.bypasses(user, write.issue.project_id):
             return
-        if write.changes_status:
-            await self._check_transition(session, write.issue, write.target_status_id, user)
+        role_ids = await self._check_transition(session, write, user) if write.requires_status_check else None
         if write.kind != "template":  # a template is judged by its status only
-            await self._check_field_rules(session, write, user)
+            await self._check_field_rules(session, write, user, role_ids)
 
     async def validate_transition(
         self,
@@ -471,33 +379,62 @@ class WorkflowService:
         all (empty table), allow any transition (backward compat).
         """
         if not self.bypasses(user, issue.project_id):
-            await self._check_transition(session, issue, new_status_id, user)
+            await self._check_transition(session, WorkflowWrite(issue, {}, new_status_id), user)
 
-    async def _check_transition(self, session: AsyncSession, issue: Issue, new_status_id: int, user: User) -> None:
-        if not await self._has_any_transitions(session):
-            return
-
-        role_ids = await self.role_ids(session, user, issue.project_id)
-        if not role_ids:
-            # No roles in project — cannot determine allowed transitions
+    async def _check_transition(self, session: AsyncSession, write: WorkflowWrite, user: User) -> list[int] | None:
+        """Check the transition and return the roles used to judge it."""
+        # The legacy empty-table bypass applies to ordinary status changes.
+        needs_configured_status = write.checks_starting_status or write.retains_status_on_tracker_change
+        if not needs_configured_status and not await self._has_any_transitions(session):
+            return None
+        role_ids = await self.role_ids(session, user, write.issue.project_id)
+        allowed = await self._status_choices(session, write, role_ids) if role_ids else []
+        if write.target_status_id not in allowed:
             raise AppError(
                 code="workflow_transition_denied",
-                message=_("No project roles found for user"),
+                message=await self._transition_denial(session, write, has_roles=bool(role_ids)),
                 status_code=422,
-                details={"allowed_status_ids": []},
-            )
-
-        allowed = await self.get_allowed_statuses(session, issue.tracker_id, role_ids, issue.status_id)
-
-        if new_status_id not in allowed:
-            raise AppError(
-                code="workflow_transition_denied",
-                message=_("Transition from status {old} to {new} is not allowed").format(
-                    old=issue.status_id, new=new_status_id
-                ),
-                status_code=422,
+                field="tracker_id" if write.changes_tracker else None,
                 details={"allowed_status_ids": allowed},
             )
+        return role_ids
+
+    async def _status_choices(self, session: AsyncSession, write: WorkflowWrite, role_ids: list[int]) -> list[int]:
+        tracker_id = write.target_tracker_id
+        if not (write.checks_starting_status or write.retains_status_on_tracker_change):
+            return await self.get_allowed_statuses(session, tracker_id, role_ids, write.issue.status_id)
+
+        transition = WorkflowTransition
+        scope = (transition.tracker_id == tracker_id, transition.role_id.in_(role_ids))
+        if write.checks_starting_status:
+            starts = select(transition.old_status_id).where(*scope).distinct().order_by(transition.old_status_id)
+            return list(await session.scalars(starts))
+
+        status_id = write.target_status_id
+        uses_status = exists().where(
+            *scope, or_(transition.old_status_id == status_id, transition.new_status_id == status_id)
+        )
+        return [status_id] if await session.scalar(select(uses_status)) else []
+
+    @staticmethod
+    async def _transition_denial(session: AsyncSession, write: WorkflowWrite, *, has_roles: bool) -> str:
+        if not has_roles:
+            return _("No project roles found for user")
+        if write.changes_tracker or write.checks_starting_status:
+            tracker = await session.get(Tracker, write.target_tracker_id)
+            status = await session.get(IssueStatus, write.target_status_id)
+            tracker_name = tracker.name if tracker is not None else write.target_tracker_id
+            status_name = status.name if status is not None else write.target_status_id
+            if write.checks_starting_status:
+                return _("Status '{status}' is not an allowed starting status for tracker '{tracker}'.").format(
+                    status=status_name, tracker=tracker_name
+                )
+            return _("Moving to tracker '{tracker}' in status '{status}' is not allowed by its workflow.").format(
+                tracker=tracker_name, status=status_name
+            )
+        return _("Transition from status {old} to {new} is not allowed").format(
+            old=write.issue.status_id, new=write.target_status_id
+        )
 
     async def _has_field_rules(self, session: AsyncSession, tracker_id: int) -> bool:
         """Whether any field rule exists for *tracker_id*: one small query."""
@@ -532,29 +469,30 @@ class WorkflowService:
         if not self.bypasses(user, issue.project_id):
             await self._check_field_rules(session, WorkflowWrite(issue, update_data, target_status_id), user)
 
-    async def _check_field_rules(self, session: AsyncSession, write: WorkflowWrite, user: User) -> None:
-        rules = await self._governing_rules(session, write, user)
-        for field_name, rule in sorted(rules.items()):
-            broken = _RULE_BROKEN.get((write.kind, rule))
-            if broken is not None and broken(self._field_change(write, field_name)):
-                raise _rule_error(rule, field_name)
+    async def _check_field_rules(
+        self, session: AsyncSession, write: WorkflowWrite, user: User, role_ids: list[int] | None = None
+    ) -> None:
+        rules = await self._governing_rules(session, write, user, role_ids)
+        check_field_changes(write, rules)
 
-    async def _governing_rules(self, session: AsyncSession, write: WorkflowWrite, user: User) -> dict[str, str]:
+    async def _governing_rules(
+        self, session: AsyncSession, write: WorkflowWrite, user: User, role_ids: list[int] | None
+    ) -> list[tuple[str, str]]:
         """The field rules *user*'s roles give the status *write* ends in: one query when the tracker has none.
 
         A tracker change in the same write keeps the current tracker's
         read-only rules too; a user with no role is refused (fails closed).
         """
         issue = write.issue
-        _set, requested_tracker = _requested_value(write.data, "tracker_id")
-        tracker_id = requested_tracker or issue.tracker_id
-        leaving_tracker = issue.tracker_id if tracker_id != issue.tracker_id else None
+        tracker_id = write.target_tracker_id
+        leaving_tracker = issue.tracker_id if write.changes_tracker else None
         if not await self._has_field_rules(session, tracker_id) and not (
             leaving_tracker is not None and await self._has_field_rules(session, leaving_tracker)
         ):
-            return {}
+            return []
 
-        role_ids = await self.role_ids(session, user, issue.project_id)
+        if role_ids is None:
+            role_ids = await self.role_ids(session, user, issue.project_id)
         if not role_ids:
             raise AppError(
                 code="workflow_no_project_role",
@@ -562,22 +500,12 @@ class WorkflowService:
                 status_code=422,
             )
 
-        rules = dict(await self.get_field_rules(session, tracker_id, role_ids, write.target_status_id))
+        rules = list((await self.get_field_rules(session, tracker_id, role_ids, write.target_status_id)).items())
         if leaving_tracker is not None:
             # What the current tracker protects can't be escaped by changing the tracker in the same request.
-            current = await self.get_field_rules(session, leaving_tracker, role_ids, write.target_status_id)
-            rules.update({name: rule for name, rule in current.items() if rule == "readonly"})
+            current = await self.get_field_rules(session, leaving_tracker, role_ids, issue.status_id)
+            rules.extend((name, rule) for name, rule in current.items() if rule == "readonly")
         return rules
-
-    @staticmethod
-    def _field_change(write: WorkflowWrite, field_name: str) -> _FieldChange:
-        requested, new_val = _requested_value(write.data, field_name)
-        current_val = getattr(write.issue, field_name, None)
-        if field_name == "estimated_hours":
-            # Zero estimated hours reads as none, stored or sent.
-            new_val, current_val = new_val or None, current_val or None
-        entering = write.changes_status or write.kind != "edit"
-        return _FieldChange(requested=requested, new=new_val, current=current_val, entering=entering)
 
     # ------------------------------------------------------------------
     # Cache invalidation

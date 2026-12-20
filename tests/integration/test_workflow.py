@@ -781,6 +781,11 @@ async def test_read_only_rule_of_the_current_tracker_stops_a_tracker_change(
     other = TrackerFactory.build(default_status_id=new_status.id)
     db_session.add(other)
     await db_session.flush()
+    db_session.add(
+        WorkflowTransition(
+            tracker_id=other.id, role_id=developer_role.id, old_status_id=new_status.id, new_status_id=new_status.id
+        )
+    )
     db_session.add(_rule(tracker, developer_role, new_status, "tracker_id", "readonly"))
     await db_session.commit()
     token = await _login(client, dev_user.login)

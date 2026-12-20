@@ -118,6 +118,7 @@ async def _admin_search_admits(db: AsyncSession, files: WikiFiles) -> set[str]:
     """Which of the comments' files the attachment search clause admits for an administrator."""
     from sqlalchemy import text
 
+    from specivo.services.search_attachment_gate import CONTAINER_JOINS
     from specivo.services.search_service import SearchService
 
     service, admin = SearchService(), files.world.user("admin")
@@ -125,13 +126,7 @@ async def _admin_search_admits(db: AsyncSession, files: WikiFiles) -> set[str]:
     params = await service._visibility_params(db, admin)
     ids = {files.file_id(name): name for name in ("on_comment", "on_wiki_comment")}
     rows = await db.execute(
-        text(
-            "SELECT att.id FROM attachments att"
-            " LEFT JOIN issues ai ON att.container_type = 'Issue' AND ai.id = att.container_id"
-            " LEFT JOIN wiki_pages awp ON att.container_type = 'WikiPage' AND awp.id = att.container_id"
-            " LEFT JOIN wikis aw ON aw.id = awp.wiki_id"
-            f" WHERE att.id = ANY(:wanted) {clause}"
-        ),
+        text(f"SELECT att.id FROM attachments att {CONTAINER_JOINS} WHERE att.id = ANY(:wanted) {clause}"),
         {**params, "wanted": list(ids)},
     )
     return {ids[att_id] for att_id in rows.scalars()}

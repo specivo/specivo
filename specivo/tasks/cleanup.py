@@ -214,22 +214,16 @@ def ensure_audit_partitions(self) -> None:
 
 
 async def _ensure_audit_partitions_async() -> None:
-    from sqlalchemy.ext.asyncio import AsyncEngine
-
     from specivo.core.config import get_settings
+    from specivo.services import audit_retention
     from specivo.tasks._async import task_session
-    from specivo.tasks.partition_management import ensure_ai_usage_partitions, ensure_partitions, prune_partitions
+    from specivo.tasks.partition_management import ensure_ai_usage_partitions
 
     async with task_session() as session:
-        await ensure_partitions(session)
-        await session.commit()
+        # Retention records the audit partition changes and any failures.
+        await audit_retention.run(session, get_settings().audit_log_retention_months)
         await ensure_ai_usage_partitions(session)
         await session.commit()
-        # Retention runs in autocommit on a connection of its own (no lock outlives its statement).
-        engine = session.bind
-        if not isinstance(engine, AsyncEngine):
-            raise TypeError("task_session is bound to an engine")
-        await prune_partitions(engine, get_settings().audit_log_retention_months)
     # Rows written before ``issue_ids`` existed: their backfill runs until it has finished.
     from specivo.tasks.audit_issue_ids import queue_if_unfinished
 

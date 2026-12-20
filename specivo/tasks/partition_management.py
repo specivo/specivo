@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 
 from sqlalchemy import text
@@ -161,12 +161,53 @@ async def ensure_partitions(
     return await partitioning.ensure(session, AUDIT_LOG, [_add_months(first, n) for n in range(months_ahead + 1)])
 
 
+@dataclass(frozen=True, slots=True)
+class DroppedMonth:
+    """A monthly audit table retention dropped: its name, its bounds and its rows by the planner's estimate."""
+
+    name: str
+    bounds: str | None
+    rows_estimate: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class RetentionFailure:
+    """What retention could not do this run (a month it could not drop, the default partition's delete)."""
+
+    target: str
+    error: str
+    sqlstate: str | None
+
+
+@dataclass(slots=True)
+class RetentionResult:
+    """What one retention run did: the months dropped, the old rows deleted from the default partition, failures."""
+
+    cutoff: date | None = None
+    dropped: list[DroppedMonth] = field(default_factory=list)
+    default_deleted: int = 0
+    failures: list[RetentionFailure] = field(default_factory=list)
+    skipped: bool = False
+
+    @property
+    def names(self) -> list[str]:
+        """The names of the tables dropped."""
+        return [month.name for month in self.dropped]
+
+
+def failure_of(target: str, exc: BaseException) -> RetentionFailure:
+    """*exc* as a retention failure: the error's class and SQLSTATE, never its text (it can quote values)."""
+    original = getattr(exc, "orig", None)
+    sqlstate = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
+    return RetentionFailure(target, type(original or exc).__name__, str(sqlstate) if sqlstate else None)
+
+
 async def prune_partitions(
     engine: AsyncEngine,
     months: int,
     *,
     today: date | None = None,
-) -> list[str]:
+) -> RetentionResult:
     """Drop audit data older than *months* whole months before the current one.
 
     The cutoff is the first day of the current month minus *months* months:
@@ -174,7 +215,8 @@ async def prune_partitions(
     partition goes when its upper bound is at or before the cutoff, and so
     does a monthly table left detached (a run that stopped between detach and
     drop); rows older than the cutoff in the default partition are deleted.
-    ``0`` keeps everything. Returns the names of the tables dropped.
+    ``0`` keeps everything. Returns what was dropped, deleted and could not
+    be done (the caller audits it: ``specivo.services.audit_retention``).
 
     Runs on a connection of its own in autocommit, so every statement is a
     transaction of its own and no lock outlives it. It holds the audit
@@ -185,26 +227,27 @@ async def prune_partitions(
     logged as an error and tried again by the next daily run.
     """
     if months <= 0:
-        return []
+        return RetentionResult()
     cutoff = _add_months(today or _this_month(), -months)
-    dropped: list[str] = []
+    result = RetentionResult(cutoff=cutoff)
     lock = {"namespace": ADVISORY_NAMESPACE, "key": AUDIT_LOG.key}
     async with engine.connect() as connection:
         conn = await connection.execution_options(isolation_level="AUTOCOMMIT")
         if not await conn.scalar(text("SELECT pg_try_advisory_lock(:namespace, hashtext(:key))"), lock):
             logger.info("Audit partitions: another run holds the lock; retention skipped")
-            return []
+            result.skipped = True
+            return result
         await _set_lock_timeout(conn, DETACH_LOCK_TIMEOUT)
         try:
             for table in await _expired_tables(conn, cutoff):
-                if await _detach_and_drop(conn, table):
-                    dropped.append(table.name)
-                    logger.info("Dropped audit partition %s (retention %d months)", table.name, months)
-            await _prune_default(conn, cutoff)
+                await _drop_one(conn, table, result)
+            await _prune_default(conn, cutoff, result)
         finally:
             await conn.execute(text("RESET lock_timeout"))
             await conn.execute(text("SELECT pg_advisory_unlock(:namespace, hashtext(:key))"), lock)
-    return dropped
+    for month in result.dropped:
+        logger.info("Dropped audit partition %s (retention %d months)", month.name, months)
+    return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,13 +257,17 @@ class _MonthTable:
     name: str
     attached: bool
     pending: bool
+    bounds: str | None = None
+    rows_estimate: int | None = None
 
 
 async def _expired_tables(conn: AsyncConnection, cutoff: date) -> list[_MonthTable]:
     """The monthly audit tables that end at or before *cutoff*: partitions, and plain tables left detached."""
     rows = await conn.execute(
         text(
-            "SELECT c.relname, i.inhrelid IS NOT NULL AS attached, coalesce(i.inhdetachpending, false) AS pending"
+            "SELECT c.relname, i.inhrelid IS NOT NULL AS attached, coalesce(i.inhdetachpending, false) AS pending,"
+            " pg_get_expr(c.relpartbound, c.oid) AS bounds,"
+            " CASE WHEN c.reltuples >= 0 THEN c.reltuples::bigint END AS rows_estimate"
             " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
             " LEFT JOIN pg_inherits i ON i.inhrelid = c.oid AND i.inhparent = to_regclass(:parent)"
             " WHERE n.nspname = current_schema() AND c.relkind = 'r' AND c.relname LIKE :prefix"
@@ -230,10 +277,18 @@ async def _expired_tables(conn: AsyncConnection, cutoff: date) -> list[_MonthTab
         {"parent": PARENT_TABLE, "prefix": f"{PARENT_TABLE}\\_%"},
     )
     expired: list[_MonthTable] = []
-    for name, attached, pending in rows:
+    for name, attached, pending, bounds, rows_estimate in rows:
         match = _MONTHLY_PARTITION.fullmatch(name)
         if match is not None and _add_months(date(int(match[1]), int(match[2]), 1), 1) <= cutoff:
-            expired.append(_MonthTable(str(name), bool(attached), bool(pending)))
+            expired.append(
+                _MonthTable(
+                    str(name),
+                    bool(attached),
+                    bool(pending),
+                    str(bounds) if bounds else None,
+                    int(rows_estimate) if rows_estimate is not None else None,
+                )
+            )
     return expired
 
 
@@ -273,28 +328,30 @@ async def _set_lock_timeout(conn: AsyncConnection, value: str) -> None:
     await conn.execute(text("SELECT set_config('lock_timeout', :value, false)"), {"value": value})
 
 
-async def _detach_and_drop(conn: AsyncConnection, table: _MonthTable) -> bool:
-    """Detach (when attached) and drop *table*; False when it stayed busy (logged, retried by the next run)."""
+async def _drop_one(conn: AsyncConnection, table: _MonthTable, result: RetentionResult) -> None:
+    """Detach (when attached) and drop *table*; a table that stays busy is a failure, retried by the next run."""
     try:
         if table.attached:
             await _detach(conn, table)
         await conn.execute(text(f"DROP TABLE {_ident(table.name)}"))
     except DBAPIError as exc:
         logger.error("Could not drop audit partition %s, will retry tomorrow: %s", table.name, exc)
-        return False
-    return True
+        result.failures.append(failure_of(table.name, exc))
+        return
+    result.dropped.append(DroppedMonth(table.name, table.bounds, table.rows_estimate))
 
 
-async def _prune_default(conn: AsyncConnection, cutoff: date) -> None:
+async def _prune_default(conn: AsyncConnection, cutoff: date, result: RetentionResult) -> None:
     """Delete the rows older than *cutoff* (midnight UTC) from the default partition (*conn* is in autocommit)."""
     try:
-        result = await conn.execute(
+        deleted = await conn.execute(
             text(f"DELETE FROM {_ident(DEFAULT_PARTITION)} WHERE created_at < :cutoff"),  # noqa: S608
             {"cutoff": datetime.combine(cutoff, time.min, tzinfo=UTC)},
         )
     except DBAPIError as exc:
         logger.error("Could not prune the default audit partition, will retry tomorrow: %s", exc)
+        result.failures.append(failure_of(DEFAULT_PARTITION, exc))
         return
-    deleted = getattr(result, "rowcount", 0) or 0
-    if deleted:
-        logger.info("Deleted %d audit rows older than %s from the default partition", deleted, cutoff)
+    result.default_deleted = getattr(deleted, "rowcount", 0) or 0
+    if result.default_deleted:
+        logger.info("Deleted %d audit rows older than %s from the default partition", result.default_deleted, cutoff)

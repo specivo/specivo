@@ -109,6 +109,9 @@ surface an issue you wrote about the "login sequence". It searches across:
 - comments
 - attachment descriptions
 
+Administrators can also find files attached to issue comments under **Attachments**.
+The hit shows the filename and the parent issue's project.
+
 !!! tip "Search by issue key"
     Type an issue key such as `ACME-42` (in any case) to put that issue at the top of the results, in
     any search mode. A key the issue had before it was [moved](updating.md#move-an-issue-to-another-project) to another project, or

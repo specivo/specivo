@@ -86,6 +86,8 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
         # Autocomplete matches subjects with ILIKE '%q%' (3 characters or more);
         # pg_trgm's operator class serves it without a table scan (migration 0146).
         Index("ix_issues_subject_trgm", "subject", postgresql_using="gin", postgresql_ops={"subject": "gin_trgm_ops"}),
+        # Keyword search can walk one project's issues newest first.
+        Index("ix_issues_project_id_id", "project_id", "id"),
         Index("ix_issues_project_created", "project_id", "created_at"),
         # The timeline, the calendar and the agenda read a project's issues by
         # date range; partial, as most issues have no date (migration 0151).

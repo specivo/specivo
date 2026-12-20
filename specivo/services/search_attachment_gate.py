@@ -1,34 +1,17 @@
-"""Search's gate for an administrator's hits among comment files: the search form of ``attachment_view_rules``.
+"""Shared attachment container joins for keyword and semantic search.
 
-A file on a comment reaches an administrator's search results only when the
-comment's issue is in a project with issue tracking on, or when the
-comment's wiki page is live (not in the trash) in a project with the wiki on
-(``wiki_read_rule``). Without it every comment file was a hit for an
-administrator, whatever the module switches and the trash said.
+Only issues, live wiki pages and their comments supply an owning project.
+Meeting recordings and other container types cannot match these joins.
 """
 
-from __future__ import annotations
+CONTAINER_JOINS = """
+    LEFT JOIN journals aj ON att.container_type = 'Journal' AND aj.id = att.container_id
+    LEFT JOIN issues ai ON ai.id = CASE att.container_type
+        WHEN 'Issue' THEN att.container_id WHEN 'Journal' THEN aj.issue_id END
+    LEFT JOIN wiki_pages awp ON awp.id = CASE att.container_type
+        WHEN 'WikiPage' THEN att.container_id WHEN 'Journal' THEN aj.wiki_page_id END
+    LEFT JOIN wikis aw ON aw.id = awp.wiki_id
+"""
 
-from specivo.services.search_decisions import ISSUE_GATE
-from specivo.services.search_module_gate import WIKI_GATE
-
-
-def admin_comment_file_sql(attachment: str) -> str:
-    """A predicate over the ``attachments`` row aliased *attachment* (a comment's file), for an administrator.
-
-    The subquery's aliases are derived from *attachment*, so the predicate can
-    sit in several branches of one statement.
-    """
-    j, ji, jp, jw = (f"{attachment}_{suffix}" for suffix in ("j", "ji", "jp", "jw"))
-    return (
-        f"EXISTS (SELECT 1 FROM journals {j}"  # noqa: S608 - aliases and gates built here, no user input
-        f" LEFT JOIN issues {ji} ON {ji}.id = {j}.issue_id"
-        f" LEFT JOIN wiki_pages {jp} ON {jp}.id = {j}.wiki_page_id AND {jp}.deleted_at IS NULL"
-        f" LEFT JOIN wikis {jw} ON {jw}.id = {jp}.wiki_id"
-        f" WHERE {j}.id = {attachment}.container_id"
-        f" AND (({ji}.id IS NOT NULL AND {ISSUE_GATE.sql(f'{ji}.project_id')})"
-        f" OR ({jw}.id IS NOT NULL AND {WIKI_GATE.sql(f'{jw}.project_id')})))"
-    )
-
-
-__all__ = ["admin_comment_file_sql"]
+PROJECT_ID = "COALESCE(ai.project_id, aw.project_id)"
+TITLE = "COALESCE(ai.project_key || '-' || ai.sequence_number, awp.title)"

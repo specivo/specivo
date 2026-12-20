@@ -53,10 +53,10 @@ def test_daily_task_creates_and_prunes_with_the_retention_setting(monkeypatch: p
 
     engine = create_async_engine("postgresql+asyncpg://nobody@localhost/none")  # never connects
 
-    async def prune(bind: Any, months: int, **_: Any) -> list[str]:
+    async def prune(bind: Any, months: int, **_: Any) -> pm.RetentionResult:
         assert bind is engine
         calls.append(("prune", months))
-        return []
+        return pm.RetentionResult(skipped=True)
 
     class _Session:
         bind = engine
@@ -81,13 +81,13 @@ def test_daily_task_creates_and_prunes_with_the_retention_setting(monkeypatch: p
 
     cleanup.run_async(cleanup._ensure_audit_partitions_async())
 
-    # Retention runs after the commit, in autocommit on the session's engine.
     assert calls == [
         ("ensure", 3),
         ("commit", None),
+        ("prune", 7),
+        ("commit", None),
         ("ensure_usage", None),
         ("commit", None),
-        ("prune", 7),
     ]
 
 
