@@ -66,20 +66,15 @@ jobs:
       # Every remote action in every workflow must be pinned by commit SHA.
       - name: Pinned actions
         run: sh scripts/check-action-pins.sh
-      # Informational: lists the functions above complexity grade C and the
-      # modules with a low maintainability index. It never fails the build.
-      - name: Complexity report (radon)
+      # Informational report of functions above cognitive complexity 15.
+      - name: Complexity report (complexipy)
         if: always()
         run: |
           {
             echo "## Complexity report"
-            echo '### Functions with cyclomatic complexity grade D or worse'
+            echo '### Functions above cognitive complexity 15'
             echo '```'
-            uv run radon cc specivo -n D -s --total-average
-            echo '```'
-            echo '### Modules with maintainability index grade B or worse'
-            echo '```'
-            uv run radon mi specivo -n B -s
+            make -s complexity
             echo '```'
           } | tee complexity-report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload complexity report
