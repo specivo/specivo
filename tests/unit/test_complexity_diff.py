@@ -84,8 +84,16 @@ class TestFunctionFindings:
         head += "def outer():\n" + _branchy("inner", 16, "    ") + "    return inner\n"
         assert _messages(cd.function_findings("m.py", None, head)) == [
             "m.py:2: Service.run - 16, new",
-            "m.py:36: outer - 16, new",
             "m.py:37: outer.inner - 16, new",
+        ]
+
+    def test_nested_function_scores_are_subtracted_once(self) -> None:
+        head = "class Service:\n" + _branchy("run", 2, "    ")
+        head += _branchy("outer", 2, "        ") + _branchy("inner", 2, "            ")
+        assert _messages(cd.function_findings("m.py", None, head, max_complexity=1)) == [
+            "m.py:2: Service.run - 2, new",
+            "m.py:8: Service.run.outer - 2, new",
+            "m.py:14: Service.run.outer.inner - 2, new",
         ]
 
     def test_function_moved_from_another_touched_file_is_not_new(self) -> None:
