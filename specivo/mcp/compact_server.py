@@ -241,7 +241,7 @@ class SpecivoMCPServer(MCPServer):
             listed.append(
                 tool.model_copy(
                     update={
-                        "description": short_description(tool.name, doc),
+                        "description": short_description(doc),
                         "input_schema": lean_input_schema(schema, doc),
                     }
                 )

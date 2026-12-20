@@ -5,14 +5,15 @@ model's prompt on every turn, so ``tools/list`` advertises a short form:
 
 - **The tool description** is the tool's *summary* (``ToolDoc.summary``,
   given as ``summary=`` on ``@mcp.tool`` next to the tool): what it does,
-  what to call first, and its hard constraints, ending with a pointer to the
-  full help.
+  what to call first, and its hard constraints. It carries no pointer to the
+  full help: the server instructions say once how to get it.
 - **Parameter descriptions** are a few words: an explicit override
   (``params=`` on ``@mcp.tool``), else the shared text of a common parameter
   (``COMMON_PARAMS``, so ``project_key`` is described the same short way
   everywhere), else the full text when it is short enough, else its first
-  sentence. ``tests/unit/test_mcp_tools_list_budget.py`` fails when a long
-  description would need an override.
+  sentence. Fields of nested definitions (``$defs``) get the same rule.
+  ``tests/unit/test_mcp_tools_list_budget.py`` fails when a long description
+  would need an override.
 
 The full docstring (or ``description=``) and the full ``Field`` descriptions
 stay the source of truth. They are what ``full_help`` renders, and agents
@@ -45,8 +46,8 @@ FULL: ToolListing = "full"
 #: Which listing this connection gets; the default is ``LEAN``.
 tool_listing_var: contextvars.ContextVar[ToolListing] = contextvars.ContextVar("mcp_tool_listing", default=LEAN)
 
-#: Longest advertised tool description (summary plus the help pointer).
-TOOL_DESCRIPTION_MAX = 360
+#: Longest advertised tool description (the summary).
+TOOL_DESCRIPTION_MAX = 320
 #: Longest advertised parameter description.
 PARAM_DESCRIPTION_MAX = 90
 
@@ -59,6 +60,18 @@ COMMON_PARAMS: dict[str, str] = {
     "slug": "Wiki page slug or title, e.g. 'Release Process'.",
     "offset": "",
     "limit": "",
+    "date_from": "First day, YYYY-MM-DD.",
+    "date_to": "Last day, YYYY-MM-DD (included).",
+    "user_login": "",
+    "input_tokens": "",
+    "output_tokens": "",
+    "cache_write_tokens": "5-minute cache.",
+    "cache_write_1h_tokens": "1-hour cache.",
+    "cache_read_tokens": "",
+    "reasoning_tokens": "",
+    "request_count": "",
+    "currency": "ISO code, e.g. USD.",
+    "cost_currency": "ISO code of cost_amount, e.g. USD.",
 }
 
 #: The one naming scheme for parameters that name an item (``tests/unit/test_mcp_ref_names.py``
@@ -89,14 +102,14 @@ class ToolDoc:
     params: Mapping[str, str] = field(default_factory=dict)
 
 
-def help_pointer(name: str) -> str:
-    """The pointer that ends a short description."""
-    return f"Details: specivo_setup_guide(tool='{name}')"
+def short_description(doc: ToolDoc) -> str:
+    """The advertised description of a tool: its summary.
 
-
-def short_description(name: str, doc: ToolDoc) -> str:
-    """The advertised description of tool *name*: its summary and the help pointer."""
-    return f"{doc.summary.strip()} {help_pointer(name)}"
+    No per-tool pointer to the full help: the server instructions say once that
+    ``specivo_setup_guide(tool=...)`` returns it, and a call whose arguments fail
+    validation gets the full parameter docs in its error.
+    """
+    return doc.summary.strip()
 
 
 def _first_sentence(text: str) -> str:
@@ -133,23 +146,45 @@ def needs_override(name: str, full: str | None, overrides: Mapping[str, str]) ->
     return len(full) > PARAM_DESCRIPTION_MAX and len(_first_sentence(full)) > PARAM_DESCRIPTION_MAX
 
 
-def lean_input_schema(schema: dict[str, Any], doc: ToolDoc) -> dict[str, Any]:
-    """A copy of a (compacted) input schema with short parameter descriptions.
-
-    Only the top-level properties change; nested definitions keep their text.
-    """
-    properties = schema.get("properties")
-    if not isinstance(properties, dict):
-        return schema
+def _lean_properties(properties: dict[str, Any], overrides: Mapping[str, str]) -> dict[str, Any]:
     lean: dict[str, Any] = {}
     for name, prop in properties.items():
         if not isinstance(prop, dict):
             lean[name] = prop
             continue
-        short = short_param_description(name, prop.get("description"), doc.params)
+        short = short_param_description(name, prop.get("description"), overrides)
         rest = {key: value for key, value in prop.items() if key != "description"}
         lean[name] = {**rest, "description": short} if short else rest
-    return {**schema, "properties": lean}
+    return lean
+
+
+def nested_overrides(definition: str, overrides: Mapping[str, str]) -> dict[str, str]:
+    """The overrides of the fields of nested definition *definition*: ``params`` keys ``Definition.field``."""
+    prefix = f"{definition}."
+    return {key.removeprefix(prefix): text for key, text in overrides.items() if key.startswith(prefix)}
+
+
+def lean_input_schema(schema: dict[str, Any], doc: ToolDoc) -> dict[str, Any]:
+    """A copy of a (compacted) input schema with short parameter descriptions.
+
+    The top-level properties and the fields of nested definitions (``$defs``)
+    get the same short rule; a nested field's override is keyed
+    ``Definition.field`` in ``params``, so a top-level parameter of the same
+    name keeps its own text.
+    """
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return schema
+    lean = {**schema, "properties": _lean_properties(properties, doc.params)}
+    definitions = schema.get("$defs")
+    if isinstance(definitions, dict):
+        lean["$defs"] = {
+            name: {**sub, "properties": _lean_properties(sub["properties"], nested_overrides(name, doc.params))}
+            if isinstance(sub, dict) and isinstance(sub.get("properties"), dict)
+            else sub
+            for name, sub in definitions.items()
+        }
+    return lean
 
 
 # ---------------------------------------------------------------------------
