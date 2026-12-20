@@ -277,6 +277,27 @@ for the current run (`requested_by_id`, `run_options` in the
 month it drops and for repeated failures (see [Retention](audit-log.md#retention)). Runs from
 before the upgrade name nobody. Nothing to do by hand.
 
+### Replacing the embedding model (migration `0169`)
+
+Embedding models now have a state (`building`, `active`, `retired`) and a fingerprint of their
+files, and a new model can be built next to the current one and switched to in one step (see
+[Changing the model](semantic-search.md#changing-the-model)). The migration makes the default model
+`active` and any other registered model `retired` (with no retire date, so the automatic drop
+leaves it alone; drop it yourself if you do not need it). The worker fills in the fingerprint of
+the active model when it starts. The unused `project_embedding_configs` table is dropped.
+
+- **Renamed:** deleting a model is now called a drop. Its status moved from
+  `.../embedding-models/{id}/retire/status/` to `.../{id}/drop/status/`, the model list says
+  `dropping` instead of `retiring`, the job is `embedding_model_drop`, and the audit events are
+  `embedding_model_drop_requested`, `embedding_model_dropped`, `embedding_model_drop_failed`.
+  `embedding_model_retired` now means a model was replaced; older rows keep their old meaning.
+- **Removed:** `--reembed` of `backfill_embeddings` and `?reembed=true` of the background backfill.
+  To use new model files, register them as a new model instead of writing them over the old ones;
+  changed files under a registered model are refused (`embedding_model_files_changed`).
+- **New setting:** `EMBEDDING_RETIRED_DROP_AFTER_DAYS` (default `7`).
+- **What to do:** nothing for the upgrade itself. Scripts that call `retire/status/` or pass
+  `reembed` need the new names.
+
 ## Upgrading to 0.19.0
 
 Specivo 0.19.0 is built for large instances. It runs 23 migrations (`0138` to `0160`), puts time

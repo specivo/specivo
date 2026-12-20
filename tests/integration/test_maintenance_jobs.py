@@ -100,10 +100,10 @@ class TestResume:
         assert row is not None and (row["processed"], row["attempts"], row["last_batch_at"]) == (0, 1, None)
 
     async def test_other_parameters_start_over(self, db_session):
-        run = await _started(db_session, params={"reembed": False})
+        run = await _started(db_session, params={"mode": "a"})
         await jobs.advance(db_session, run, {"last_id": 5}, 5)
         await db_session.commit()
-        again = await _started(db_session, params={"reembed": True})
+        again = await _started(db_session, params={"mode": "b"})
         assert not again.resumed and again.cursor == {}
 
     async def test_scopes_are_kept_apart(self, db_session):

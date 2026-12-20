@@ -167,7 +167,14 @@ async def _new_ranking(model_id: int, query: str) -> list[tuple[int, float]]:
     engine = create_async_engine(os.environ["DATABASE_URL"])
     try:
         async with AsyncSession(engine) as session:
-            await session.execute(text("UPDATE embedding_models SET is_default = (id = :m)"), {"m": model_id})
+            # At head only an active model may be the default (migration 0169).
+            await session.execute(
+                text(
+                    "UPDATE embedding_models SET is_default = (id = :m),"
+                    " state = CASE WHEN id = :m THEN 'active' ELSE state END"
+                ),
+                {"m": model_id},
+            )
             await session.execute(text("SET LOCAL enable_seqscan = off"))
             user = (await session.execute(text("SELECT id FROM users WHERE login = 'm115_admin'"))).scalar_one()
             admin = await session.get(User, user)
@@ -304,12 +311,14 @@ async def test_upgrade_downgrade_upgrade_keeps_the_rows_and_the_ranking() -> Non
             try:
                 async with AsyncSession(engine) as session:
                     for model_id in (await session.execute(text(_MODELS))).all():
-                        await vectors.retire_model_storage(session, model_id[1])
+                        await vectors.drop_model_storage(session, model_id[1])
                     await session.commit()
             finally:
                 await engine.dispose()
             for statement in _CLEANUP[1:]:
                 await _execute(statement)
             await _execute(
-                "UPDATE embedding_models SET is_default = (id = ANY(:ids))", ids=[row[0] for row in defaults]
+                "UPDATE embedding_models SET is_default = (id = ANY(:ids)),"
+                " state = CASE WHEN id = ANY(:ids) THEN 'active' ELSE state END",
+                ids=[row[0] for row in defaults],
             )

@@ -533,6 +533,11 @@ class Settings(BaseSettings):
     # matching (specivo.services.query_embedding_relay).
     search_query_embedder: Literal["worker", "local"] = "worker"
     search_query_embedding_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
+    # Days a replaced (retired) embedding model keeps its vectors before a daily
+    # task drops them with the model, so the replacement can be rolled back
+    # meanwhile (specivo.services.embedding_model_lifecycle). 0 never drops one
+    # on its own; an administrator drops it.
+    embedding_retired_drop_after_days: int = Field(default=7, ge=0)
     # AI usage charts and spend reports per minute one user may load (the My
     # AI usage page, the report pages, the report API and CSV, the MCP report
     # tool; specivo.core.ai_report_limits). Each one groups and converts a

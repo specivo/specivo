@@ -34,6 +34,11 @@ functions here create and drop them:
   cannot deadlock with a writer. Those locks stop content writes until the
   caller's transaction ends: keep it short. Each waits at most
   :data:`LOCK_TIMEOUT` and then raises :class:`VectorStorageBusyError`.
+- :func:`build_index_concurrently` builds a partition's index with ``CREATE
+  INDEX CONCURRENTLY`` after a bulk load (a model being built is backfilled
+  into a partition without an index, which is several times faster than
+  inserting into a live graph); :func:`index_validity` says whether the index
+  is there and valid.
 - :func:`hnsw_index_sql` is the ``CREATE INDEX`` statement alone, with an
   optional predicate, for tables whose models share a partition (one partial
   index per model, ``WHERE model_id = N``).
@@ -221,7 +226,13 @@ async def _set_index_memory(session: AsyncSession) -> None:
 
 
 async def ensure_partition(
-    session: AsyncSession, table: ModelVectorTable, model_id: int, dimensions: int, *, build_index: bool = True
+    session: AsyncSession,
+    table: ModelVectorTable,
+    model_id: int,
+    dimensions: int,
+    *,
+    build_index: bool = True,
+    defer_index: bool = False,
 ) -> bool:
     """Create the partition of *model_id* and its index where missing; True when anything was created.
 
@@ -229,13 +240,15 @@ async def ensure_partition(
     it commits. Raises :class:`VectorStorageError` for a size pgvector cannot
     index, before anything is created. With *build_index* False, an index
     missing on an existing partition is only logged: building it over the rows
-    blocks writes to the partition for as long as the build takes. The caller
-    must not have written to the ``locks_first`` tables earlier in its
+    blocks writes to the partition for as long as the build takes. With
+    *defer_index* no index is built at all, not even on a new partition: a
+    model being built gets it after its backfill (:func:`build_index_concurrently`).
+    The caller must not have written to the ``locks_first`` tables earlier in its
     transaction, or the lock order no longer prevents a deadlock.
     """
     check_dimensions(dimensions)
     partition, index = table.partition(model_id), table.qualified_index(model_id)
-    if await _exists(session, partition) and await _exists(session, index):
+    if await _exists(session, partition) and (defer_index or await _exists(session, index)):
         return False
     await _lock(session, table, model_id)
     created = False
@@ -253,7 +266,7 @@ async def ensure_partition(
                 )
             )
         created = True
-    if not await _exists(session, index):
+    if not defer_index and not await _exists(session, index):
         if not (created or build_index):
             logger.warning("Vector index %s is missing; a backfill of the model builds it", index)
             return False
@@ -277,6 +290,67 @@ async def drop_partition(session: AsyncSession, table: ModelVectorTable, model_i
         await session.execute(text(f"ALTER TABLE {_checked(table.parent)} DETACH PARTITION {partition}"))
         await session.execute(text(f"DROP TABLE {partition}"))
     logger.info("Dropped vector storage %s", partition)
+    return True
+
+
+async def index_validity(conn: AsyncConnection | AsyncSession, table: ModelVectorTable, model_id: int) -> bool | None:
+    """Whether *model_id*'s index on *table* is valid: None when it does not exist, False when a build failed."""
+    schema, bare = _schema_and_name(table.qualified_index(model_id))
+    valid = await conn.scalar(
+        text(
+            "SELECT x.indisvalid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " JOIN pg_index x ON x.indexrelid = c.oid"
+            " WHERE c.relname = :name AND n.nspname = coalesce(:schema, current_schema())"
+        ),
+        {"name": bare, "schema": schema},
+    )
+    return None if valid is None else bool(valid)
+
+
+async def build_index_concurrently(
+    engine: AsyncEngine, table: ModelVectorTable, model_id: int, dimensions: int
+) -> bool:
+    """Build *model_id*'s HNSW index on its partition without blocking writes; True when it built one.
+
+    ``CREATE INDEX CONCURRENTLY`` on a connection of its own, in autocommit,
+    with the build memory of :mod:`specivo.core.vector_settings`. An invalid
+    index left by an interrupted build is dropped first. Holds the session
+    advisory lock of the table and model, so a drop of the partition waits.
+    Raises :class:`VectorStorageError` when the partition is not attached.
+    """
+    check_dimensions(dimensions)
+    partition = table.partition(model_id)
+    settings = get_vector_index_settings()
+    key = {"namespace": ADVISORY_NAMESPACE, "key": f"{table.parent}:{int(model_id)}"}
+    async with engine.connect() as connection:
+        conn = await connection.execution_options(isolation_level="AUTOCOMMIT")
+        await conn.execute(text("SELECT pg_advisory_lock(:namespace, hashtext(:key))"), key)
+        try:
+            if await partition_state(conn, table, model_id) is not PartitionState.ATTACHED:
+                raise VectorStorageError(f"{partition} is not an attached partition; its index cannot be built")
+            validity = await index_validity(conn, table, model_id)
+            if validity:
+                return False
+            if validity is False:
+                logger.warning("Dropping the invalid index %s left by an interrupted build", table.index(model_id))
+                await conn.execute(text(f"DROP INDEX CONCURRENTLY IF EXISTS {table.qualified_index(model_id)}"))
+            await conn.execute(
+                text(
+                    "SELECT set_config('maintenance_work_mem', :memory, false),"
+                    " set_config('max_parallel_maintenance_workers', :workers, false)"
+                ),
+                {
+                    "memory": settings.vector_index_build_memory,
+                    "workers": str(settings.vector_index_build_parallel_workers),
+                },
+            )
+            statement = table.index_sql(model_id, dimensions).replace("CREATE INDEX ", "CREATE INDEX CONCURRENTLY ", 1)
+            await conn.execute(text(statement))
+        finally:
+            await conn.execute(text("RESET maintenance_work_mem"))
+            await conn.execute(text("RESET max_parallel_maintenance_workers"))
+            await conn.execute(text("SELECT pg_advisory_unlock(:namespace, hashtext(:key))"), key)
+    logger.info("Built vector index %s on %s", table.index(model_id), partition)
     return True
 
 

@@ -208,6 +208,11 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.vector_storage.analyze_vector_tables",
                 "schedule": crontab(minute=0, hour=4),
             },
+            # Retired embedding models past EMBEDDING_RETIRED_DROP_AFTER_DAYS: their vectors and rows dropped.
+            "drop-retired-embedding-models": {
+                "task": "specivo.tasks.vector_storage.drop_retired_embedding_models",
+                "schedule": crontab(minute=5, hour=4),
+            },
             # Concept extraction with each project's own AI provider: only projects that switched
             # it on, and only their changed issues and pages, up to each project's run limit.
             "sweep-concept-extraction": {

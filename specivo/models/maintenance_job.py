@@ -37,7 +37,7 @@ class MaintenanceJob(Base):
     job: Mapped[str] = mapped_column(String(40), primary_key=True)
     scope: Mapped[str] = mapped_column(String(40), primary_key=True)
     state: Mapped[str] = mapped_column(String(16), nullable=False)
-    # What the run was started with (``reembed``, ``force``, a language fingerprint):
+    # What the run was started with (``force``, a language fingerprint):
     # a run asked with other parameters starts over instead of resuming.
     params: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     # Where the last committed batch ended, for example ``{"phase": "journal", "last_id": 1234}``.
