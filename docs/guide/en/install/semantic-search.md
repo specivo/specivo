@@ -366,8 +366,8 @@ saved.
 docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings
 ```
 
-`make backfill-embeddings` runs the same command (`make backfill-embeddings ARGS=--reembed` passes
-options). It runs in `celery-embeddings`, the container that holds the model; with
+`make backfill-embeddings` runs the same command (`make backfill-embeddings ARGS=--require-model`
+passes options). It runs in `celery-embeddings`, the container that holds the model; with
 `EMBEDDING_QUEUE=celery`, add `EMBED_SERVICE=celery-worker`. It runs in the foreground, prints progress, and ends with what it did:
 
 ```
@@ -382,7 +382,6 @@ spare.
 
 | Option | Effect |
 |---|---|
-| `--reembed` | Recompute the embedding of every chunk, not only of chunks that have none. Use it after replacing the model files. Old embeddings are replaced one by one, so semantic search keeps working meanwhile |
 | `--require-model` | Stop with exit status 2, without doing anything, when no model can run. Useful in scripts that expect semantic search to be on |
 
 The exit status is 0 when the run succeeded, with or without a model, and 1 when some items could
@@ -396,11 +395,10 @@ not be indexed (the log names each one).
 
 An administrator can also start a backfill for one registered model in the background with
 `POST /api/v1/admin/embedding-models/{id}/backfill/`. It runs on the `celery-embeddings` worker and
-embeds the chunks that have none for that model; add `?reembed=true` to recompute every embedding,
-for example after replacing the model files. It does not rebuild chunk text (that is kept current
+embeds the chunks that have none for that model. It does not rebuild chunk text (that is kept current
 as content is saved, and the command above rebuilds it). It answers `409` when the model cannot run
-here, for example because its files are missing, and when a backfill of that model is already
-running. It needs an administrator account; there is no button for it in the web UI.
+here, for example because its files are missing or changed, when a backfill of that model is
+already running, and for a retired model or one being dropped. It needs an administrator account; there is no button for it in the web UI.
 
 The background backfill commits every 256 chunks. If it stops part-way, starting it again resumes
 after the last committed batch; `?restart=true` starts from the first chunk. Follow it at
@@ -457,48 +455,98 @@ after the last committed batch; `?restart=true` starts from the first chunk. Fol
 
 ## Changing the model
 
-**Only the bundled local model, `multilingual-e5-small`, is supported.** Hosted embedding providers
-and bring-your-own-key (BYOK) setups are not available, and switching to a different model is not
-supported either. There is no setting for it and no screen for it.
+Search uses one model at a time: the **active** one, marked as default. To move to another model,
+you build the new one next to it while search carries on with the old one, check it, and switch in
+one step. The old model is kept for a grace period, so you can switch back.
 
-- Models are rows in the `embedding_models` table, and search uses the one marked as default. The
-  seed command registers the local model (it runs each time the `api` container starts). The
-  administrator REST API under `/api/v1/admin/embedding-models/` can list models, delete one and
-  start a [backfill](#index-existing-content), but it cannot register a model.
-- The database allows at most one default model. Upgrading to 0.9.0 (migration 0039) clears the
-  extra defaults if an older release left more than one, keeping the local model.
-- If the default row names any other provider, for example one registered by an older release,
-  Specivo treats it like a model whose files are missing: it logs one warning, embeds nothing, and
-  hybrid search returns keyword results. The default model cannot be deleted (the API answers
-  `409`): clear its flag first (`UPDATE embedding_models SET is_default = false WHERE id = <id>;` in
-  `psql`), delete the row through the API, and restart the `api` container so the seed makes the local
-  model the default again, then run the backfill.
-- Deleting a model through the API (`DELETE /api/v1/admin/embedding-models/{id}/`) retires it in the
-  background and answers `202`. A worker task detaches the model's partitions without locking the
-  embeddings table, so searches and indexing carry on, then drops them with their vectors and index
-  and deletes the model. Follow it at `GET /api/v1/admin/embedding-models/{id}/retire/status/`
-  (`job.state` is `done` once the model is gone); the model list marks the model `retiring` until
-  then, a backfill of it is refused, and the seed leaves it alone (it does not make it the default
-  or give it storage again). When the tables are busy the task tries again later, with growing
+**Only local ONNX models can be registered.** Hosted embedding providers and bring-your-own-key
+(BYOK) setups are not available. The bundled model, `multilingual-e5-small`, is registered by the
+seed command on a fresh install; any other model is yours to download and register.
+
+### States
+
+| State | Search | New content | Meaning |
+|---|---|---|---|
+| `building` | not used | embedded by it too | Being filled; at most one model is building at a time |
+| `active` | used (the default) | embedded | The model search ranks with |
+| `retired` | not used | not embedded | Replaced; kept `EMBEDDING_RETIRED_DROP_AFTER_DAYS` days, then dropped |
+
+Each model stores a fingerprint of its files (a SHA-256 over the ONNX and `tokenizer.json`). If the
+files under a registered model change, for example a different download put over them, Specivo
+refuses to embed with it (`embedding_model_files_changed`, logged once a minute) rather than mix
+vectors of two models, and keeps the vectors already stored. Put the original files back, or
+register the new files as a new model.
+
+### Replace the model
+
+Run the steps in the `celery-embeddings` container, where the model files are, with
+`python -m specivo.cli.embedding_models` (`make embedding-models ARGS='...'` runs the same). The
+administrator REST API under `/api/v1/admin/embedding-models/` has the same steps; both need an
+administrator, there is no screen for them, and each change is in the
+[audit log](audit-log.md#embedding-models).
+
+1. **Put the files in place.** Each model has its own folder:
+   `data/models/<model-name>/<model-name>.onnx` and `data/models/<model-name>/tokenizer.json`.
+2. **Register it.** It starts as `building`, with its fingerprint and empty storage; its vector
+   index is built later, once it is full.
+
+    ```bash
+    python -m specivo.cli.embedding_models register e5-base --model-name multilingual-e5-base --dimensions 768
+    ```
+
+    API: `POST /api/v1/admin/embedding-models/` with `name`, `model_name`, `dimensions` (and
+    optional `passage_prefix`, `query_prefix`). It is refused when a model is already building, when
+    the name is taken, when the files are missing, and when the same files are already registered.
+3. **Fill it.** From now on, new and edited content is embedded by both models. The backfill embeds
+   everything older, then builds the new model's vector indexes without locking the tables, and
+   analyses them. It resumes where it stopped if interrupted.
+
+    ```bash
+    python -m specivo.cli.embedding_models backfill <id>
+    ```
+
+    API: `POST /api/v1/admin/embedding-models/{id}/backfill/` runs it on the worker; follow it at
+    `GET .../backfill/status/`.
+4. **Check it.** `check <id>` (API `GET .../{id}/check/`) says whether it may be activated, and lists
+   what is missing otherwise: `chunks_missing` (with how many chunks still lack a vector),
+   `index_missing`, `files_missing`, `files_changed`, `dropping`, `not_building`.
+5. **Activate it.** `activate <id>` (API `POST .../{id}/activate/`) is refused until the check
+   passes. In one transaction it makes the new model the active one and retires the old one, so
+   every search after it ranks with the new model only, never with a mix. Dismissed and accepted
+   link suggestions are carried over; new suggestions are computed with the new model in the
+   background.
+
+To go back during the grace period, `rebuild <old id>` makes the retired model `building` again;
+run its backfill (only the content written since the switch is embedded) and activate it.
+
+### Dropping a model
+
+A retired model is dropped automatically once `EMBEDDING_RETIRED_DROP_AFTER_DAYS` (default `7`)
+have passed since it was retired; `0` turns the automatic drop off. To drop one sooner, or a model
+being built that you no longer want: `drop <id>`, or `DELETE /api/v1/admin/embedding-models/{id}/`,
+which answers `202`. The active model cannot be dropped (`409`), nor one being backfilled.
+
+- A worker task detaches the model's partitions without locking the embeddings table, so searches
+  and indexing carry on, then drops them with their vectors and index and deletes the model.
+  Follow it at `GET /api/v1/admin/embedding-models/{id}/drop/status/` (`job.state` is `done` once
+  the model is gone); the model list shows `dropping: true` until then, a backfill of it is refused,
+  and the seed leaves it alone. When the tables are busy the task tries again later, with growing
   pauses (from 30 seconds up to 30 minutes, for about three and a half hours); a detach that was
   interrupted is finished by the next try, and so is another model's interrupted detach, since
   PostgreSQL detaches one partition of a table at a time. If it still fails (`job.state` is
   `failed`), send the `DELETE` again. The task is given back to the queue if its worker dies; if it
   is lost anyway (the queue was flushed), the status shows `stale: true` once it has not moved for
-  45 minutes, and another `DELETE` starts it again. A model that is being backfilled cannot be
-  deleted until the backfill ends (`409`). The vectors of the other models are not touched.
+  45 minutes, and another `DELETE` starts it again. The vectors of the other models are not touched.
 - The end of each detach, and the drop after it, lock the search chunks and the models table
   against writes for a moment: PostgreSQL moves the foreign keys of the detached table. A detach
   waits for content being saved at that moment, at most 3 seconds, and saving content waits
   behind it as long: a save can take up to 3 seconds longer, once per try. A detach that cannot
   get the lock in time leaves the partition half-detached, and the next try finishes it.
-- If someone makes a model the default by hand while it is being retired, its row is kept, it gets
+- If someone makes a model the default by hand while it is being dropped, its row is kept, it gets
   empty storage again, and the job fails with `embedding_model_made_default`: run a
-  [backfill](#index-existing-content) of it. Retire requests and their outcomes, and backfill
-  starts, are in the [audit log](audit-log.md#embedding-models).
-- Vectors from different models cannot be compared. Each model has its own
-  [vector index](#vector-index), whatever its size; moving to another model means embedding all
-  content again with it, and this page will describe it if that becomes supported.
+  [backfill](#index-existing-content) of it.
+- Vectors from different models cannot be compared, so each model has its own
+  [vector index](#vector-index), whatever its size, and search never mixes two models.
 
 ## Troubleshooting
 

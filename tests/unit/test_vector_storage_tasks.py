@@ -1,6 +1,6 @@
 """Vector store maintenance: the retire task's retries, the daily statistics task, the index build settings.
 
-- ``retire_embedding_model`` retries a busy table (or any failure) after a
+- ``drop_embedding_model`` retries a busy table (or any failure) after a
   growing delay, marks the job failed on its last try, stops at once when a
   newer retire took the job over, and is acknowledged late; a running retire
   whose task is gone is stale;
@@ -24,7 +24,7 @@ from pydantic import ValidationError
 from specivo.core import vector_partitions
 from specivo.core.vector_partitions import VectorStorageBusyError
 from specivo.core.vector_settings import VectorIndexSettings
-from specivo.services import embedding_model_retire
+from specivo.services import embedding_model_drop
 from specivo.tasks import vector_storage
 
 pytestmark = pytest.mark.unit
@@ -36,14 +36,14 @@ pytestmark = pytest.mark.unit
 
 
 def test_the_retry_delay_doubles_up_to_half_an_hour() -> None:
-    delays = [embedding_model_retire.retry_delay(n) for n in range(embedding_model_retire.MAX_RETRIES)]
+    delays = [embedding_model_drop.retry_delay(n) for n in range(embedding_model_drop.MAX_RETRIES)]
     assert delays[:4] == [30, 60, 120, 240]
-    assert max(delays) == embedding_model_retire.MAX_RETRY_SECONDS == 1800
+    assert max(delays) == embedding_model_drop.MAX_RETRY_SECONDS == 1800
     assert delays == sorted(delays)
 
 
 def test_the_retire_task_is_acknowledged_late_and_given_back_when_its_worker_dies() -> None:
-    task = vector_storage.retire_embedding_model
+    task = vector_storage.drop_embedding_model
     assert task.acks_late is True
     assert task.reject_on_worker_lost is True
 
@@ -77,7 +77,7 @@ def _job(state: str, moved_minutes_ago: float | None, *, started_minutes_ago: fl
 def test_a_running_retire_is_stale_once_its_task_is_gone_for_longer_than_the_longest_wait(
     job: dict[str, Any] | None, task_state: str, stale: bool
 ) -> None:
-    assert embedding_model_retire.is_stale(job, task_state) is stale
+    assert embedding_model_drop.is_stale(job, task_state) is stale
 
 
 class _Retry(Exception):  # noqa: N818 - stands for celery's Retry
@@ -100,18 +100,18 @@ def task(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     def retry(*, countdown: int, exc: BaseException) -> _Retry:
         return _Retry(countdown)
 
-    monkeypatch.setattr(vector_storage, "_retire_async", retire)
+    monkeypatch.setattr(vector_storage, "_drop_async", retire)
     monkeypatch.setattr(vector_storage, "_fail_async", fail)
-    monkeypatch.setattr(vector_storage.retire_embedding_model, "retry", retry)
+    monkeypatch.setattr(vector_storage.drop_embedding_model, "retry", retry)
     return seen
 
 
 def _call(retries: int = 0) -> None:
-    vector_storage.retire_embedding_model.push_request(id="retire-task", retries=retries)
+    vector_storage.drop_embedding_model.push_request(id="retire-task", retries=retries)
     try:
-        vector_storage.retire_embedding_model.run(7)
+        vector_storage.drop_embedding_model.run(7)
     finally:
-        vector_storage.retire_embedding_model.pop_request()
+        vector_storage.drop_embedding_model.pop_request()
 
 
 def test_a_busy_table_is_retried_after_a_growing_delay(task: dict[str, Any]) -> None:
@@ -127,7 +127,7 @@ def test_a_busy_table_is_retried_after_a_growing_delay(task: dict[str, Any]) -> 
 def test_the_last_try_marks_the_job_failed(task: dict[str, Any]) -> None:
     task["error"] = VectorStorageBusyError("busy")
     with pytest.raises(RuntimeError, match="busy"):
-        _call(retries=embedding_model_retire.MAX_RETRIES)
+        _call(retries=embedding_model_drop.MAX_RETRIES)
     assert task["failed"] == [(7, "VectorStorageBusyError")]
 
 
@@ -164,8 +164,8 @@ def test_the_vector_tables_are_analyzed_daily_by_a_registered_task() -> None:
 def test_the_retire_task_runs_on_the_default_queue() -> None:
     from specivo.tasks import celery_app
 
-    assert "specivo.tasks.vector_storage.retire_embedding_model" in celery_app.tasks
-    assert "specivo.tasks.vector_storage.retire_embedding_model" not in celery_app.conf.task_routes
+    assert "specivo.tasks.vector_storage.drop_embedding_model" in celery_app.tasks
+    assert "specivo.tasks.vector_storage.drop_embedding_model" not in celery_app.conf.task_routes
 
 
 # ---------------------------------------------------------------------------

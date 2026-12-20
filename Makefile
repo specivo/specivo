@@ -3,7 +3,7 @@
        migrate migrate-gen migrate-merge seed \
        lint-js test-db-up test-db-down test-db-reset test-ci \
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
-       install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage ai-usage-rollup issue-trees reindex-fts import-data \
+       install sync lock help download-model backfill-embeddings embedding-models rebuild-links rebuild-agent-sessions attribute-unattended-usage ai-usage-rollup issue-trees reindex-fts import-data \
        build bundle bundle-check sbom frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
        sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso \
        bench-up bench-generate bench-run bench-concurrency bench-compare bench-reset bench-down
@@ -399,8 +399,11 @@ EMBED_SERVICE ?= celery-embeddings
 download-model:  ## Download the embedding model (~487 MB, checksum-verified) into the data dir (ARGS=--force)
 	$(APP_COMPOSE) exec api python -m specivo.cli.download_model $(ARGS)
 
-backfill-embeddings:  ## Rebuild search chunks and embed them (ARGS='--reembed --require-model')
+backfill-embeddings:  ## Rebuild search chunks and embed them (ARGS='--require-model')
 	$(APP_COMPOSE) exec $(EMBED_SERVICE) python -m specivo.cli.backfill_embeddings $(ARGS)
+
+embedding-models:  ## Replace the embedding model: list, register, backfill, check, activate, rebuild, drop (ARGS='list')
+	$(APP_COMPOSE) exec $(EMBED_SERVICE) python -m specivo.cli.embedding_models $(ARGS)
 
 rebuild-links:  ## Rebuild the stored links of issues, comments and wiki pages (optionally PROJECT=KEY, ARGS='--restart --force')
 	$(APP_COMPOSE) exec api python -m specivo.cli.rebuild_links $(if $(PROJECT),--project $(PROJECT),) $(ARGS)

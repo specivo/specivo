@@ -151,20 +151,17 @@ async def test_progress_is_reported_after_each_batch(db_session, model, encoder)
     assert job["total"] is not None and job["total_is_estimate"] is True and job["started_at"]
 
 
-async def test_restart_reembeds_from_the_first_chunk(db_session, model, encoder):
+async def test_restart_starts_from_the_first_chunk(db_session, model, encoder):
     await _chunks(db_session, 12)
-    await EmbeddingService().backfill_model(db_session, model.id, batch_size=5, reembed=True)
-    encoder.calls.clear()
-
-    # A finished run is followed by a fresh one anyway; restart also drops an unfinished one.
     encoder.fail_on_call = 2
     with pytest.raises(RuntimeError):
-        await EmbeddingService().backfill_model(db_session, model.id, batch_size=5, reembed=True)
+        await EmbeddingService().backfill_model(db_session, model.id, batch_size=5)
     encoder.fail_on_call = None
     encoder.calls.clear()
 
-    assert await EmbeddingService().backfill_model(db_session, model.id, batch_size=5, reembed=True, restart=True) == 12
-    assert len(encoder.texts) == 12
+    # Restart drops the unfinished run's cursor; only chunks still lacking an embedding are encoded.
+    assert await EmbeddingService().backfill_model(db_session, model.id, batch_size=5, restart=True) == 7
+    assert len(encoder.texts) == 7
     assert (await _job(db_session, model))["attempts"] == 1
 
 
@@ -176,6 +173,22 @@ async def test_nothing_left_to_embed_finishes_at_once(db_session, model, encoder
     assert encoder.calls == []
 
 
+@pytest.fixture
+def stub_lifecycle(monkeypatch):
+    """The task's steps around the backfill (storage, indexes) for model ids that have no row."""
+    from specivo.services import embedding_model_lifecycle
+
+    async def prepared(_session, _model_id):
+        return True
+
+    async def finished(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(embedding_model_lifecycle, "prepare_backfill", prepared)
+    monkeypatch.setattr(embedding_model_lifecycle, "finish_backfill", finished)
+
+
+@pytest.mark.usefixtures("stub_lifecycle")
 class TestTaskLocking:
     async def test_a_second_run_of_the_same_model_does_nothing(self, monkeypatch):
         from specivo.tasks.embeddings import _backfill_async
@@ -210,10 +223,10 @@ class TestTaskLocking:
         lock = TokenLock(await get_redis(), backfill_lock_key(987_302))
         assert await lock.acquire("ebr-run", 300)
 
-        await _backfill_async("ebr-run", 987_302, reembed=True, restart=True)
+        await _backfill_async("ebr-run", 987_302, restart=True)
 
         [call] = seen
-        assert (call["model_id"], call["reembed"], call["restart"], call["task_id"]) == (987_302, True, True, "ebr-run")
+        assert (call["model_id"], call["restart"], call["task_id"]) == (987_302, True, "ebr-run")
         assert await lock.holder() is None
 
 
@@ -261,6 +274,7 @@ async def test_a_model_that_yields_no_vectors_fails_the_run(db_session, model, e
     assert (job["state"], job["processed"], job["error"]) == ("failed", 0, "EmbeddingUnavailableError")
 
 
+@pytest.mark.usefixtures("stub_lifecycle")
 class TestRetry:
     async def test_a_failed_attempt_keeps_the_run_lock_for_its_retry(self, monkeypatch):
         from specivo.tasks.embeddings import _backfill_async

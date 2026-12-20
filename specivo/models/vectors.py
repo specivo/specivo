@@ -8,7 +8,7 @@ metadata, without re-exporting the classes.
 Both tables are ``PARTITION BY LIST (model_id)``. The partitions, and the
 HNSW index of each (on the vector cast to the model's size), are created by
 ``specivo.search.vectors.ensure_model_storage`` and dropped by
-``retire_model_storage``; Alembic does not compare them. Vectors are untyped
+``drop_model_storage``; Alembic does not compare them. Vectors are untyped
 ``halfvec``: half the size of ``vector``, any size per model.
 
 The primary keys lead with the row's own id (the chunk, the search source), so

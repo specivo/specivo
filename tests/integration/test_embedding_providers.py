@@ -76,13 +76,18 @@ async def test_admin_api_cannot_register_a_hosted_model(admin_client: AsyncClien
             "api_key_encrypted": "sk-test",
         },
     )
-    assert resp.status_code == 405, resp.text
+    assert resp.status_code == 422, resp.text
+    assert "embedding_provider_unsupported" in resp.text
     found = await db_session.execute(select(EmbeddingModel).where(EmbeddingModel.name == "hosted-model"))
     assert found.scalar_one_or_none() is None
 
 
 @pytest.mark.asyncio
-async def test_admin_api_cannot_register_a_second_default(admin_client: AsyncClient, db_session: AsyncSession):
+async def test_admin_api_cannot_register_a_second_default(
+    admin_client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+):
+    """A registered model is ``building``, never the default, whatever the request says."""
+    monkeypatch.setattr("specivo.services.embedding_fingerprint.compute", lambda *_args: "f" * 64)
     await _only_default(
         db_session, name="prov-local", provider="local", model_name="multilingual-e5-small", dimensions=384
     )
@@ -96,7 +101,8 @@ async def test_admin_api_cannot_register_a_second_default(admin_client: AsyncCli
             "is_default": True,
         },
     )
-    assert resp.status_code == 405, resp.text
+    assert resp.status_code == 201, resp.text
+    assert (resp.json()["state"], resp.json()["is_default"]) == ("building", False)
     defaults = await db_session.execute(select(EmbeddingModel.name).where(EmbeddingModel.is_default.is_(True)))
     assert defaults.scalars().all() == ["prov-local"]
 
@@ -297,9 +303,9 @@ async def test_embed_task_per_source_failure_logs_no_exception_text(
     async def _session():  # type: ignore[no-untyped-def]
         yield session
 
-    model = EmbeddingModel(id=1, name="prov-mock", provider="mock", model_name="mock-8", dimensions=8)
+    model = EmbeddingModel(id=1, name="prov-mock", provider="mock", model_name="mock-8", dimensions=8, is_default=True)
     monkeypatch.setattr(embeddings, "task_session", _session)
-    monkeypatch.setattr(EmbeddingService, "get_default_model", AsyncMock(return_value=model))
+    monkeypatch.setattr(EmbeddingService, "usable_targets", AsyncMock(return_value=[model]))
     monkeypatch.setattr(EmbeddingService, "embed_pending", AsyncMock(side_effect=RuntimeError(f"bad row {SECRET}")))
 
     with caplog.at_level(logging.WARNING, logger="specivo.tasks.embeddings"):

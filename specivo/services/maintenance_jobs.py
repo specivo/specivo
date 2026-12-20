@@ -44,8 +44,8 @@ logger = logging.getLogger(__name__)
 JOB_EMBEDDING_BACKFILL = "embedding_backfill"
 JOB_FTS_REINDEX = "fts_reindex"
 JOB_LINK_REBUILD = "link_rebuild"
-#: Retiring an embedding model: its vector partitions detached and dropped, then its row deleted.
-JOB_MODEL_RETIRE = "embedding_model_retire"
+#: Dropping an embedding model: its vector partitions detached and dropped, then its row deleted.
+JOB_MODEL_DROP = "embedding_model_drop"
 
 #: Longest error text kept on a failed job.
 _ERROR_MAX = 1000

@@ -87,15 +87,57 @@ async def test_does_not_overwrite_admin_changes(db_session: AsyncSession) -> Non
     assert (model.provider, model.dimensions) == ("ollama", 512)
 
 
-async def test_new_model_is_not_default_when_another_row_is(db_session: AsyncSession) -> None:
+async def test_the_bundled_model_is_not_registered_when_another_model_replaced_it(db_session: AsyncSession) -> None:
+    """An administrator replaced and dropped the bundled model: the next start must not bring it back."""
     db_session.add(EmbeddingModel(name="other", provider="ollama", model_name="other", dimensions=768, is_default=True))
     await db_session.flush()
 
     await seed_embedding_model(db_session)
 
-    by_name = {m.name: m for m in await _all(db_session)}
-    assert by_name[_NAME].is_default is False
-    assert by_name["other"].is_default is True
+    assert [m.name for m in await _all(db_session)] == ["other"]
+
+
+async def test_a_fresh_install_registers_it_active(db_session: AsyncSession) -> None:
+    await seed_embedding_model(db_session)
+
+    (model,) = await _all(db_session)
+    assert (model.state, model.activated_at is not None, model.retired_at) == ("active", True, None)
+
+
+async def test_a_retired_bundled_model_is_left_alone(db_session: AsyncSession) -> None:
+    """Replaced, in its grace period: neither made the default again nor given storage."""
+    db_session.add(
+        EmbeddingModel(
+            name=_NAME, provider="local", model_name=_NAME, dimensions=384, is_default=False, state="retired"
+        )
+    )
+    await db_session.flush()
+
+    await seed_embedding_model(db_session)
+
+    (model,) = await _all(db_session)
+    assert (model.is_default, model.state) == (False, "retired")
+    found = await db_session.scalar(text("SELECT to_regclass(:c)::text"), {"c": vectors.CHUNKS.partition(model.id)})
+    assert found is None
+
+
+async def test_a_bundled_model_being_built_gets_partitions_without_indexes(db_session: AsyncSession) -> None:
+    """Its backfill loads the partition first and builds the index after (several times faster)."""
+    db_session.add(
+        EmbeddingModel(
+            name=_NAME, provider="local", model_name=_NAME, dimensions=384, is_default=False, state="building"
+        )
+    )
+    await db_session.flush()
+
+    await seed_embedding_model(db_session)
+
+    (model,) = await _all(db_session)
+    partitions = await db_session.execute(
+        text("SELECT to_regclass(:c)::text, to_regclass(:i)::text"),
+        {"c": vectors.CHUNKS.partition(model.id), "i": vectors.CHUNKS.index(model.id)},
+    )
+    assert partitions.one() == (f"chunk_embeddings_m{model.id}", None)
 
 
 async def test_existing_model_becomes_default_when_none_is(db_session: AsyncSession) -> None:

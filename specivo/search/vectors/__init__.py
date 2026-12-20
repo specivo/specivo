@@ -16,8 +16,12 @@ Storage:
   :func:`ensure_model_storage_with_retries` (tried again while a table lock is
   busy), the test fixtures directly: a fresh install has no model row when the
   migrations run. Idempotent and safe when two calls run at once.
-- :func:`retire_model_storage_concurrently` detaches them without blocking
-  searches and drops them (the retire task); :func:`retire_model_storage`
+- A model being built gets its partitions without indexes
+  (``defer_index``), is backfilled, then :func:`build_model_indexes` builds
+  them concurrently; :func:`model_indexes_valid` is part of the check before
+  it is activated.
+- :func:`drop_model_storage_concurrently` detaches them without blocking
+  searches and drops them (the drop task); :func:`drop_model_storage`
   does it in the caller's transaction. One statement per table, never a
   row-by-row delete.
 
@@ -61,9 +65,11 @@ from specivo.core.vector_partitions import (
     ModelVectorTable,
     VectorStorageBusyError,
     VectorStorageError,
+    build_index_concurrently,
     check_dimensions,
     drop_partition,
     ensure_partition,
+    index_validity,
     retire_partition,
     vector_cast,
 )
@@ -80,6 +86,7 @@ __all__ = [
     "VectorStorageError",
     "analyze",
     "best_chunk_ranking",
+    "build_model_indexes",
     "centred_to_root",
     "chunk_mean_ranking",
     "count_embeddings",
@@ -93,13 +100,14 @@ __all__ = [
     "entity_neighbours",
     "largest_entity_kind",
     "lacks_embedding",
+    "model_indexes_valid",
     "nearest",
     "nearest_sql",
     "prepare_index_scan",
     "refresh_entity_vectors",
     "rescope_entity_vectors",
-    "retire_model_storage",
-    "retire_model_storage_concurrently",
+    "drop_model_storage",
+    "drop_model_storage_concurrently",
     "scored_sql",
     "source_has_embedding",
     "upsert",
@@ -136,20 +144,38 @@ _iterative_scan: bool | None = None
 # ---------------------------------------------------------------------------
 
 
-async def ensure_model_storage(session: AsyncSession, model: EmbeddingModel, *, build_index: bool = True) -> bool:
+async def ensure_model_storage(
+    session: AsyncSession, model: EmbeddingModel, *, build_index: bool = True, defer_index: bool = False
+) -> bool:
     """Create *model*'s partition and HNSW index in both vector tables where missing; True when any was created.
 
     Raises :class:`VectorStorageError` for a model pgvector cannot index
     (more than 4,000 dimensions), before anything is created: such a model
     would otherwise be searched by an exact scan of every vector. With
     *build_index* False (the seed, at every start), an index missing over
-    existing rows is logged instead of built.
+    existing rows is logged instead of built. With *defer_index* (a model
+    being built) no index is built: :func:`build_model_indexes` does it after
+    the backfill.
     """
     check_dimensions(model.dimensions)
     created = False
     for table in _TABLES:
-        created |= await ensure_partition(session, table, model.id, model.dimensions, build_index=build_index)
+        created |= await ensure_partition(
+            session, table, model.id, model.dimensions, build_index=build_index, defer_index=defer_index
+        )
     return created
+
+
+async def build_model_indexes(engine: AsyncEngine, model: EmbeddingModel) -> list[str]:
+    """Build *model*'s missing or invalid HNSW indexes concurrently (after a bulk load); the parents it built one on."""
+    return [
+        table.parent for table in _TABLES if await build_index_concurrently(engine, table, model.id, model.dimensions)
+    ]
+
+
+async def model_indexes_valid(session: AsyncSession, model_id: int) -> dict[str, bool]:
+    """Per vector table, whether *model_id*'s index exists and is valid."""
+    return {table.parent: bool(await index_validity(session, table, model_id)) for table in _TABLES}
 
 
 #: How often :func:`ensure_model_storage_with_retries` tries, and its first pause (doubled after each try).
@@ -159,7 +185,7 @@ _sleep = asyncio.sleep
 
 
 async def ensure_model_storage_with_retries(
-    session: AsyncSession, model: EmbeddingModel, *, build_index: bool = True
+    session: AsyncSession, model: EmbeddingModel, *, build_index: bool = True, defer_index: bool = False
 ) -> bool:
     """:func:`ensure_model_storage`, tried again with growing pauses while a table lock stays busy.
 
@@ -174,7 +200,7 @@ async def ensure_model_storage_with_retries(
     for attempt in range(1, STORAGE_ATTEMPTS + 1):
         try:
             async with session.begin_nested():
-                return await ensure_model_storage(session, model, build_index=build_index)
+                return await ensure_model_storage(session, model, build_index=build_index, defer_index=defer_index)
         except VectorStorageBusyError:
             if attempt == STORAGE_ATTEMPTS:
                 raise
@@ -190,12 +216,12 @@ async def ensure_model_storage_with_retries(
     raise AssertionError("unreachable")  # pragma: no cover
 
 
-async def retire_model_storage(session: AsyncSession, model_id: int) -> bool:
+async def drop_model_storage(session: AsyncSession, model_id: int) -> bool:
     """Detach and drop the partitions holding *model_id*'s vectors in the caller's transaction; True when any existed.
 
     Takes ``ACCESS EXCLUSIVE`` on each parent until the transaction ends, so
     searches queue behind it: for tests and for a database nobody else uses.
-    A model is retired with :func:`retire_model_storage_concurrently`.
+    A model is dropped with :func:`drop_model_storage_concurrently`.
     """
     dropped = False
     for table in _TABLES:
@@ -203,7 +229,7 @@ async def retire_model_storage(session: AsyncSession, model_id: int) -> bool:
     return dropped
 
 
-async def retire_model_storage_concurrently(engine: AsyncEngine, model_id: int) -> list[str]:
+async def drop_model_storage_concurrently(engine: AsyncEngine, model_id: int) -> list[str]:
     """Detach concurrently and drop the partitions holding *model_id*'s vectors; the parents it dropped one of.
 
     Outside any transaction, on connections of *engine*
