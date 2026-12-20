@@ -37,7 +37,7 @@ The example below uses fictional identifiers and is for format validation only.
       "vulnerability": { "name": "CVE-2099-0001" },
       "products": [
         {
-          "@id": "pkg:oci/example@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef?repository_url=registry.example.com/example",
+          "@id": "pkg:oci/example@sha256%3A0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef?repository_url=registry.example.com/example",
           "subcomponents": [
             { "@id": "pkg:deb/debian/example@1.2.3?arch=amd64&distro=debian-13" }
           ]
@@ -75,8 +75,8 @@ Keep unpublished findings and raw security evidence in a restricted review
 record. Commit approved, public-safe summaries under `security/vex/` when
 the first statement is proposed. Generate the public document from those
 records. When CI starts consuming the reviewed VEX, remove duplicate image
-decisions from `.trivyignore`. For corrections, retain the document ID and
-issuance timestamp, increment the version, set `last_updated`, and publish
+decisions from `.trivyignore` if present. For corrections, retain the document ID
+and issuance timestamp, increment the version, set `last_updated`, and publish
 the replacement for the same subject. Preserve the history.
 
 ## Release handoff
