@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, status
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
@@ -15,11 +17,13 @@ from specivo.services import agent_write_guard
 from specivo.services.api_key_scope import admin_reaches
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
+from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.version_service import VersionService
 
 router = APIRouter(tags=["versions"])
 _project_service = ProjectService()
 _version_service = VersionService()
+_audit = SecurityAuditService()
 
 _SORT_HELP = (
     "Order as '<field>:<direction>': version (natural name, 0.2.0 < 0.10.0), due "
@@ -63,6 +67,22 @@ def _version_out(version, project_key: str) -> VersionOut:
     )
 
 
+async def _log_version(
+    db: AsyncSession, request: Request, event: AuditEvent, user: User, project: Project, version_id: int, **details: Any
+) -> None:
+    """The audit row of a version write, as the MCP tools write it (sharing changes leave a trail)."""
+    await _audit.log_event(
+        session=db,
+        event_type=event,
+        user_id=user.id,
+        project_id=project.id,
+        resource_type="version",
+        resource_id=version_id,
+        details={"project_key": project.key, "version_id": version_id, **details},
+        request=request,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -91,12 +111,23 @@ async def list_versions(
 async def create_version(
     project_key: str,
     data: VersionCreate,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> VersionOut:
     project = await _get_project(project_key, current_user, db)
     await _require_manage_versions(project, current_user, db)
     version = await _version_service.create(db, project, data, actor=current_user)
+    await _log_version(
+        db,
+        request,
+        AuditEvent.VERSION_CREATED,
+        current_user,
+        project,
+        version.id,
+        name=version.name,
+        sharing=version.sharing,
+    )
     return _version_out(version, project.key)
 
 
@@ -180,6 +211,7 @@ async def update_version(
     project_key: str,
     version_id: int,
     data: VersionUpdate,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> VersionOut:
@@ -188,7 +220,13 @@ async def update_version(
     version = await _version_service.get_by_id(db, version_id)
     if version.project_id != project.id:
         raise NotFoundError(f"Version {version_id} not found in project '{project.key}'")
+    before = version.sharing
     version = await _version_service.update(db, version, data, actor=current_user)
+    changed = sorted(data.model_dump(exclude_unset=True))
+    sharing = {"sharing_from": before, "sharing_to": version.sharing} if version.sharing != before else {}
+    await _log_version(
+        db, request, AuditEvent.VERSION_UPDATED, current_user, project, version.id, fields=changed, **sharing
+    )
     return _version_out(version, project.key)
 
 
@@ -199,15 +237,29 @@ async def update_version(
 async def delete_version(
     project_key: str,
     version_id: int,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> None:
+    """Delete a version; its issues lose it in every project it was shared with (counted in the audit row)."""
     project = await _get_project(project_key, current_user, db)
     await _require_manage_versions(project, current_user, db)
     version = await _version_service.get_by_id(db, version_id)
     if version.project_id != project.id:
         raise NotFoundError(f"Version {version_id} not found in project '{project.key}'")
-    await _version_service.delete(db, version)
+    name, sharing = version.name, version.sharing
+    cleared = await _version_service.delete(db, version)
+    await _log_version(
+        db,
+        request,
+        AuditEvent.VERSION_DELETED,
+        current_user,
+        project,
+        version_id,
+        name=name,
+        sharing=sharing,
+        **cleared,
+    )
 
 
 @router.get(

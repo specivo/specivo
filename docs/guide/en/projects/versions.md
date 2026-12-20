@@ -23,6 +23,11 @@ Sharing decides which projects a version is offered in. It never shows a version
 can't open the project that owns it: a shared version of a private project you don't belong to stays
 hidden from you. Only an instance administrator can start sharing a version at **System** scope.
 A project version manager can edit an existing system-shared version or narrow its sharing scope.
+Sharing with the **whole project tree** or the **hierarchy** reaches the projects above yours, so in
+a sub-project it needs **Manage versions** in the tree's root project too. Keeping the scope a version
+already has, or narrowing it, needs only your own project. Creating, changing and deleting a version
+is recorded in the [audit log](../install/audit-log.md), with the old and new sharing scope; deleting
+a shared version also records how many issues, in other projects too, lost it.
 
 The optional **wiki page** link is a good place to keep release notes: write the page once, link it
 from the version, and everyone reaching the roadmap can find the notes.

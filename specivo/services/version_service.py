@@ -143,6 +143,46 @@ async def _require_system_sharing(session: AsyncSession, actor: User, sharing: s
     )
 
 
+#: Sharing values that reach above the version's project, to the root of its tree.
+_ROOT_REACHING = frozenset({"tree", "hierarchy"})
+
+
+async def _root_of(session: AsyncSession, project: Project) -> Project:
+    """The root of *project*'s tree (*project* itself for a root); a tree is a few levels deep."""
+    root = project
+    while root.parent_id is not None:
+        parent = await session.get(Project, root.parent_id)
+        if parent is None:
+            break
+        root = parent
+    return root
+
+
+async def _require_sharing_reach(session: AsyncSession, actor: User, project: Project, sharing: str | None) -> None:
+    """Refuse ``tree`` or ``hierarchy`` sharing unless *actor* manages versions in the root of the tree too.
+
+    ``tree`` reaches the root and every project under it, ``hierarchy`` every
+    ancestor up to the root: both put the version's name in projects above
+    the one the actor manages. An agent's person must manage versions there
+    as well (``acting_principal.require``).
+    """
+    from specivo.services.permission_service import Permission, check_permission
+
+    if sharing not in _ROOT_REACHING or project.parent_id is None:
+        return
+    root = await _root_of(session, project)
+    if not await check_permission(actor, root.id, Permission.MANAGE_VERSIONS, session):
+        raise PermissionDeniedError(
+            _("Sharing a version up the project tree requires Manage versions in the root project"), field="sharing"
+        )
+    await acting_principal.require(session, actor, Permission.MANAGE_VERSIONS, root.id, ())
+
+
+async def _check_sharing(session: AsyncSession, actor: User, project: Project, sharing: str | None) -> None:
+    await _require_system_sharing(session, actor, sharing)
+    await _require_sharing_reach(session, actor, project, sharing)
+
+
 class VersionService:
     """Service layer for Version operations."""
 
@@ -158,9 +198,13 @@ class VersionService:
         *,
         actor: User | None,
     ) -> Version:
-        """Create a version for an authenticated actor or a trusted offline import."""
+        """Create a version for an authenticated actor or a trusted offline import.
+
+        ``system`` sharing needs an instance administrator; ``tree`` and
+        ``hierarchy`` need ``manage_versions`` in the root project as well.
+        """
         if actor is not None:
-            await _require_system_sharing(session, actor, data.sharing)
+            await _check_sharing(session, actor, project, data.sharing)
         check_markdown_length(data.description, "description")
         version = Version(
             project_id=project.id,
@@ -280,11 +324,13 @@ class VersionService:
         *,
         actor: User,
     ) -> Version:
-        """Apply a partial update to *version*."""
+        """Apply a partial update to *version*; a new sharing value is checked as on create, the current one is kept."""
         # Check changes to sharing against the latest committed version under the write lock.
         version = await self.get_by_id(session, version.id, for_update=True)
-        if version.sharing != "system":
-            await _require_system_sharing(session, actor, data.sharing)
+        if data.sharing is not None and data.sharing != version.sharing:
+            project = await session.get(Project, version.project_id)
+            if project is not None:
+                await _check_sharing(session, actor, project, data.sharing)
         check_markdown_length(data.description, "description")
         if data.name is not None:
             version.name = data.name
@@ -306,10 +352,20 @@ class VersionService:
         self,
         session: AsyncSession,
         version: Version,
-    ) -> None:
-        """Delete *version* (issues are SET NULL on fixed_version_id)."""
+    ) -> dict[str, int]:
+        """Delete *version* (issues are SET NULL on fixed_version_id); how many issues lost it, for the audit row.
+
+        ``issues_cleared`` counts them all, ``other_projects_issues_cleared``
+        those outside the version's project (a shared version), which the
+        actor may not see: only counts, never which issues.
+        """
+        stmt = select(func.count(), func.count().filter(Issue.project_id != version.project_id)).where(
+            Issue.fixed_version_id == version.id
+        )
+        total, other = (await session.execute(stmt)).one()
         await session.delete(version)
         await session.flush()
+        return {"issues_cleared": int(total), "other_projects_issues_cleared": int(other)}
 
     # -----------------------------------------------------------------------
     # Admin: cross-project listing
