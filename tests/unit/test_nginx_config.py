@@ -121,3 +121,13 @@ def test_the_mcp_location_has_the_apps_body_limit():
     assert match, "no client_max_body_size on /mcp/"
     assert int(match.group(1)) * 1024 * 1024 == MCP_MAX_BODY_BYTES
     assert "proxy_buffering off;" in body
+
+
+def test_the_mcp_location_caps_open_connections_per_address():
+    """Defence in depth for the body nginx takes in before the app checks the key: 64 connections per address."""
+    from specivo.mcp.call_admission import MAX_CALLS
+
+    body = _location("${STEALTH_PREFIX}/mcp/")
+    directives = {" ".join(line.split()) for line in body.splitlines() if line.strip().endswith(";")}
+    assert {f"limit_conn specivo_mcp {MAX_CALLS};", "limit_conn_status 429;"} <= directives
+    assert "limit_conn_zone $binary_remote_addr zone=specivo_mcp:10m;" in _CONF.read_text()

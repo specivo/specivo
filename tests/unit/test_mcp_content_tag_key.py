@@ -53,6 +53,12 @@ def test_the_tag_is_an_hmac_under_the_key_derived_for_its_own_purpose() -> None:
         assert derive_key(secret, other) != derive_key(secret, TAG_KEY_PURPOSE)
 
 
+def test_the_purpose_is_versioned_so_the_tag_scheme_can_take_a_new_key() -> None:
+    assert TAG_KEY_PURPOSE == "mcp-content-tag-v1"
+    secret = get_settings().secret_key
+    assert derive_key(secret, TAG_KEY_PURPOSE) != derive_key(secret, "mcp-content-tag")
+
+
 def test_rotating_the_secret_key_changes_the_tag(monkeypatch: pytest.MonkeyPatch) -> None:
     before = content("Quartz text", "issue description")[0]
 

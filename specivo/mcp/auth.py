@@ -101,12 +101,13 @@ async def _audit_refused_key(reason: str, api_key_id: int | None = None) -> None
         logger.warning("Security audit logging failed for a refused MCP key", exc_info=True)
 
 
-async def _authenticate(session: AsyncSession, raw_key: str) -> tuple[User, ApiKey]:
+async def _authenticate(session: AsyncSession, raw_key: str, *, touch: bool = True) -> tuple[User, ApiKey]:
     """Check *raw_key* from the address of the current request; audit and re-raise a refusal."""
     from specivo.services.security_audit_service import current_request_info
 
+    client_ip = current_request_info()["ip_address"]
     try:
-        return await _api_key_svc.authenticate(session, raw_key, client_ip=current_request_info()["ip_address"])
+        return await _api_key_svc.authenticate(session, raw_key, client_ip=client_ip, touch=touch)
     except AppError as exc:
         await _audit_refused_key(exc.code, refused_api_key_id(exc))
         raise
@@ -168,19 +169,20 @@ async def _usable_at_transport(raw_key: str) -> int | None:
     return resolved[1]
 
 
-async def resolve_key_owner(raw_key: str) -> tuple[int, int] | None:
+async def resolve_key_owner(raw_key: str, *, touch: bool = True) -> tuple[int, int] | None:
     """Return ``(api_key_id, user_id)`` for a usable key, else ``None``.
 
     Runs the full DB check (revoked, expired, deactivated user), so a
     session bound to a key that is no longer valid cannot be resumed.
     Used by the transport's key check, when an MCP session is opened and
-    when one is rehydrated after a restart.
+    when one is rehydrated after a restart. Without *touch* the check does
+    not count as use of the key (an open stream's periodic recheck).
     """
     from specivo.core.database import get_session_factory
 
     async with get_session_factory()() as session:
         try:
-            user, api_key = await _authenticate(session, raw_key)
+            user, api_key = await _authenticate(session, raw_key, touch=touch)
         except AppError:
             return None
         await session.commit()
