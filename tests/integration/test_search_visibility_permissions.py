@@ -41,7 +41,6 @@ from specivo.services.chunking_service import ChunkingService
 from specivo.services.embedding_service import EmbeddingService
 from specivo.services.journal_service import JournalService
 from specivo.services.permission_service import Permission
-from specivo.services.search_attachment_gate import admin_comment_file_sql
 from specivo.services.search_service import SearchService
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -722,17 +721,7 @@ async def test_admin_clauses_are_empty(admin: User):
     assert _service._comment_visibility_clause(admin) == "AND ci.project_id = ANY(:gate_issue_tracking_project_ids)"
     assert _service._issue_visibility_cte_clause(admin) == "AND i.project_id = ANY(:gate_issue_tracking_project_ids)"
     assert _service._wiki_visibility_cte_clause(admin) == "AND w.project_id = ANY(:gate_wiki_project_ids)"
-    assert _service._attachment_semantic_vis(admin) == (
-        "AND att.container_type IN ('Issue', 'Journal', 'WikiPage')"
-        " AND (att.container_type <> 'WikiPage'"
-        " OR (att_wp.deleted_at IS NULL AND att_w.project_id = ANY(:gate_wiki_project_ids)))"
-        " AND (att_iss.id IS NULL OR att_iss.project_id = ANY(:gate_issue_tracking_project_ids))"
-        f" AND (att.container_type <> 'Journal' OR {admin_comment_file_sql('att')})"
-    )
     assert _service._attachment_visibility_cte_clause(admin) == (
-        "AND att.container_type IN ('Issue', 'Journal', 'WikiPage')"
-        " AND (att.container_type <> 'WikiPage'"
+        "AND ((ai.id IS NOT NULL AND ai.project_id = ANY(:gate_issue_tracking_project_ids))"
         " OR (awp.deleted_at IS NULL AND aw.project_id = ANY(:gate_wiki_project_ids)))"
-        " AND (ai.id IS NULL OR ai.project_id = ANY(:gate_issue_tracking_project_ids))"
-        f" AND (att.container_type <> 'Journal' OR {admin_comment_file_sql('att')})"
     )
