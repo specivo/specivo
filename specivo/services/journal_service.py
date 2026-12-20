@@ -46,6 +46,7 @@ _JOURNALIZED_ATTRS: list[tuple[str, str]] = [
     ("description", "description"),
     ("assigned_to_id", "assigned_to_id"),
     ("category_id", "category_id"),
+    ("parent_id", "parent_id"),
     ("start_date", "start_date"),
     ("due_date", "due_date"),
     ("estimated_hours", "estimated_hours"),

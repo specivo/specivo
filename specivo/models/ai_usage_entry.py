@@ -60,6 +60,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -113,6 +114,17 @@ ACTIVE_TIME_CHECK = (
 
 def _in(column: str, values: tuple[str, ...]) -> str:
     return f"{column} IN ({', '.join(repr(v) for v in values)})"
+
+
+class AiUsageEntryKey(Base):
+    """The globally unique identity and idempotency key of an AI usage row."""
+
+    __tablename__ = "ai_usage_entry_keys"
+    __table_args__ = (UniqueConstraint("user_id", "idempotency_key", name="uq_ai_usage_entry_keys_user_key"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    user_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
 class AiUsageEntry(Base, TimestampMixin):
@@ -173,6 +185,7 @@ class AiUsageEntry(Base, TimestampMixin):
             "uq_ai_usage_entries_user_key",
             "user_id",
             "idempotency_key",
+            "usage_date",
             unique=True,
             postgresql_where=text("idempotency_key IS NOT NULL"),
         ),
@@ -206,9 +219,10 @@ class AiUsageEntry(Base, TimestampMixin):
             "external_session_id",
             postgresql_where=text("external_session_id IS NOT NULL"),
         ),
+        {"postgresql_partition_by": "RANGE (usage_date)"},
     )
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
 
     # -- attribution ---------------------------------------------------------
     project_id: Mapped[int | None] = mapped_column(
@@ -227,7 +241,9 @@ class AiUsageEntry(Base, TimestampMixin):
     tool_slug: Mapped[str] = mapped_column(String(50), ForeignKey("ai_tools.slug", ondelete="RESTRICT"), nullable=False)
     provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
     model: Mapped[str] = mapped_column(String(200), nullable=False)
-    usage_date: Mapped[date] = mapped_column(Date, nullable=False)
+    usage_date: Mapped[date] = mapped_column(Date, primary_key=True, nullable=False)
+    # The key table enforces global id uniqueness, including across day edits.
+    __mapper_args__ = {"primary_key": [id]}
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     request_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

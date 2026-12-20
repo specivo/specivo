@@ -1,7 +1,7 @@
 """The timer in the web UI: the header context, discarding, and the stop comment.
 
 - Every signed-in page gets the user's running timer as ``active_timer``
-  (``TimeEntryService.timer_summary``, loaded once per request): the issue
+  (``TimeEntryTimerService.timer_summary``, loaded once per request): the issue
   key, the subject only while the user can still see the issue, and the start
   time. Without a timer, or for a visitor without an account, there is none.
 - ``POST /api/v1/timer/discard/`` drops the caller's timer without writing a
@@ -30,7 +30,7 @@ from specivo.models.time_entry import ActiveTimer, TimeEntry, TimeEntryActivity
 from specivo.models.user import User
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
-from specivo.services.time_entry_service import TimeEntryService
+from specivo.services.time_entry_timers import TimeEntryTimerService
 from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -40,7 +40,7 @@ from tests.factories.user import TEST_PASSWORD, UserFactory
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
-_svc = TimeEntryService()
+_svc = TimeEntryTimerService()
 
 
 # ---------------------------------------------------------------------------

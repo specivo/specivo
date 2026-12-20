@@ -149,8 +149,9 @@ nobody made on purpose only.
 when the text first linked it (editing the text later does not move it); for a relation, a tag, an
 attachment, a commit or pull request, when it was added; for a version, sprint, assignee or metadata
 value, the last change that set the value the issue has now (or the issue's creation when there was
-none); for a parent, the child's creation unless imported history records the change. Links that
-Specivo rebuilt, imported or restored from the trash carry the time they were written again.
+none). A parent link uses the latest visible history change that set the current parent, or the
+child's creation if there is no such change. A change away from a parent you cannot open is hidden
+from history and does not date the link. Links that Specivo rebuilt, imported or restored from the trash carry the time they were written again.
 
 - `since` and `until` keep the links made in that period: `since` from that time on, `until` up to
   that time (not included). Either may be left out.
@@ -272,7 +273,9 @@ once. For each one it answers:
   agent that works for a person sees only the meetings that person may open). A file, commit or pull
   request is visible through what it belongs to: a file through its issue, comment or wiki page (a
   meeting recording never), a commit or pull request through an issue it is linked to, and a commit
-  SHA also through an issue whose `commits` field holds it;
+  SHA also through an issue whose `commits` field holds it. An abbreviated SHA in that field
+  and a visible full SHA it matches count as one commit. Use a longer prefix or the full SHA
+  when several visible commits share a prefix. A check for that shared prefix returns `visible: false`;
 - `url` and `updated_at`, and with `since` (an ISO date or time) `changed`: whether it changed after
   that time. A meeting also counts as changed when its transcript was edited. A commit never changes:
   a SHA known only from an issue's `commits` field has no `updated_at`, and `changed` is false. The

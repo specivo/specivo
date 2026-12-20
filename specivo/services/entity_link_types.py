@@ -372,16 +372,9 @@ class AttachmentType(ItemType):
 
     @override
     async def load_visible(self, reader: VisibilityReader, ids: set[Any]) -> set[Any]:
-        """As for downloads (``AttachmentService.can_view_container``): a file follows its container.
-
-        An issue's file follows the issue; an issue comment's too, a private
-        note's for admins only (an admin's project-limited key reaches only
-        its projects). A wiki page's or wiki comment's file follows
-        ``wiki_read_rule`` (live page, readable wiki, binding admins too; a
-        wiki comment's file for admins only).
-        """
+        """Apply the download rules: issue files follow their issues and wiki files follow live pages."""
         from specivo.services.attachment_view_rules import issue_comment_parents
-        from specivo.services.wiki_read_rule import readable_wiki_containers
+        from specivo.services.wiki_read_rule import COMMENT_CONTAINER, PAGE_CONTAINER, readable_wiki_containers
 
         if reader.user.is_anonymous:
             # The API leaves attachments out of every anonymous response.
@@ -399,7 +392,9 @@ class AttachmentType(ItemType):
             [(ISSUE, cid) for _, ctype, cid in rows if ctype == "Issue"]
             + [(ISSUE, issue_id) for issue_id, _, _ in comments.values()]
         )
-        wiki = await readable_wiki_containers(session, reader.user, [(ctype, cid) for _, ctype, cid in rows])
+        wiki_keys = [(ctype, cid) for _, ctype, cid in rows if ctype == PAGE_CONTAINER]
+        wiki_keys.extend((ctype, cid) for _, ctype, cid in rows if ctype == COMMENT_CONTAINER and cid not in comments)
+        wiki = await readable_wiki_containers(session, reader.user, wiki_keys)
 
         def issue_comment(cid: int) -> bool:
             issue_id, project_id, is_private = comments[cid]

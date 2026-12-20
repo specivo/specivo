@@ -319,7 +319,9 @@ async def _delete_rows(session: AsyncSession, ids: list[int]) -> int:
         return 0
     result = await session.execute(
         delete(ConceptMention)
-        .where(ConceptMention.id.in_(ids), ConceptMention.origin == ORIGIN_RULE, ConceptMention.rejected_at.is_(None))
+        .where(
+            id_in(ConceptMention.id, ids), ConceptMention.origin == ORIGIN_RULE, ConceptMention.rejected_at.is_(None)
+        )
         .execution_options(synchronize_session=False)
     )
     return int(getattr(result, "rowcount", 0) or 0)

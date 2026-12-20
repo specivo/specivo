@@ -135,8 +135,8 @@ window.spAnchorMenu = function (root, menu) {
     var spaceBelow = window.innerHeight - rect.bottom - gap - margin;
     var spaceAbove = rect.top - gap - margin;
     if (menuHeight > spaceBelow && spaceAbove > spaceBelow) {
-        // Flip above the trigger.
-        menu.style.top = '';
+        // Override the CSS fallback top offset when opening above the trigger.
+        menu.style.top = 'auto';
         menu.style.bottom = (window.innerHeight - rect.top + gap) + 'px';
         menu.style.maxHeight = Math.max(0, spaceAbove) + 'px';
     } else {

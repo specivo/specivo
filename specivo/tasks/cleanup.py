@@ -217,10 +217,13 @@ async def _ensure_audit_partitions_async() -> None:
     from specivo.core.config import get_settings
     from specivo.services import audit_retention
     from specivo.tasks._async import task_session
+    from specivo.tasks.partition_management import ensure_ai_usage_partitions
 
     async with task_session() as session:
-        # Months ahead, then retention; each month dropped and any failure leave an audit row of their own.
+        # Retention records the audit partition changes and any failures.
         await audit_retention.run(session, get_settings().audit_log_retention_months)
+        await ensure_ai_usage_partitions(session)
+        await session.commit()
     # Rows written before ``issue_ids`` existed: their backfill runs until it has finished.
     from specivo.tasks.audit_issue_ids import queue_if_unfinished
 

@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.issue import Issue
@@ -111,7 +112,7 @@ async def build_history(db: AsyncSession, reader: User, prefix: str = "JDN") -> 
         ("attr", "fixed_version_id", their_version.id, own_version.id),
         ("attr", "assigned_to_id", stranger.id, reader.id),
         ("attr", "parent_id", own_parent.display_key, None),
-        ("attr", "parent_id", None, their_parent.display_key),
+        ("attr", "parent_id", None, their_parent.id),
         (CF_USER, "reviewer", stranger.id, reader.id),
         (CF_VERSION, "found_in", their_version.id, own_version.id),
         ("attr", "subject", "Old", "New"),
@@ -222,6 +223,27 @@ async def test_a_key_limited_to_some_projects_is_named_nothing_from_the_others(
     ]
     assert world["their_version"].name not in text
     assert world["their_parent"].display_key not in text
+
+
+async def test_admin_history_hides_deleted_and_module_off_parents(admin_client, db_session):
+    world = await build_history(db_session, admin_client.state.user, prefix="JDM")
+    details, _ = await _details(admin_client, world["issue"])
+    assert {d["new_name"] for d in details[("attr", "parent_id")]} == {None, world["their_parent"].display_key}
+
+    await db_session.execute(
+        delete(EnabledModule).where(
+            EnabledModule.project_id == world["theirs"].id, EnabledModule.name == "issue_tracking"
+        )
+    )
+    await db_session.commit()
+    details, _ = await _details(admin_client, world["issue"])
+    assert [d["old_value"] for d in details[("attr", "parent_id")]] == [world["own_parent"].display_key]
+
+    await db_session.delete(world["their_parent"])
+    db_session.add(EnabledModule(project_id=world["theirs"].id, name="issue_tracking"))
+    await db_session.commit()
+    details, _ = await _details(admin_client, world["issue"])
+    assert [d["old_value"] for d in details[("attr", "parent_id")]] == [world["own_parent"].display_key]
 
 
 async def test_a_visitor_without_an_account_follows_the_anonymous_rules(client: AsyncClient, db_session: AsyncSession):

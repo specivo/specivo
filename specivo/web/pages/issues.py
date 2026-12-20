@@ -843,6 +843,15 @@ async def issue_edit_form(
 
     issue_tags = _tags_to_dicts(await _tag_svc.tags_for_issue(db, issue.id))
 
+    parent_key = ""
+    if issue.parent_id is not None:
+        try:
+            parent = await _issue_svc.get_by_id(db, issue.parent_id, user=user)
+        except NotFoundError:
+            pass
+        else:
+            parent_key = parent.display_key
+
     templates = get_templates()
     return templates.TemplateResponse(
         request,
@@ -854,6 +863,7 @@ async def issue_edit_form(
             "project": project,
             "issue": issue,
             "mode": "edit",
+            "parent_key": parent_key,
             "can_manage_relations": can_manage_relations,
             "can_set_private": can_set_private,
             "members": members,

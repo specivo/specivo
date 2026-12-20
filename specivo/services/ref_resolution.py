@@ -505,22 +505,50 @@ def _metadata_shas() -> Any:
     return func.jsonb_array_elements(as_list).table_valued("value").lateral("sha")
 
 
+def _matching_metadata_shas(prefixes: list[str]) -> Any:
+    """Expand each metadata entry once and keep only SHAs starting with a requested prefix."""
+    shas = _metadata_shas()
+    sha = func.lower(shas.c.value.op("#>>")(literal_column("'{}'::text[]")))
+    # The ref parser accepts only hexadecimal prefixes; this is a bound POSIX pattern.
+    pattern = "^(" + "|".join(prefixes) + ")"
+    return (
+        select(Issue.id.label("issue_id"), sha.label("sha"))
+        .select_from(Issue)
+        .join(shas, true())
+        .where(
+            Issue.issue_metadata.has_key("commits"),
+            func.jsonb_typeof(shas.c.value) == "string",
+            sha.op("~")(pattern),
+        )
+        .cte("matching_metadata_shas")
+        .prefix_with("MATERIALIZED", dialect="postgresql")
+    )
+
+
+def _unambiguous_sha(matches: dict[str, _Found]) -> _Found | None:
+    longest = max(matches, key=len)
+    if all(longest.startswith(sha) for sha in matches):
+        return matches[longest]
+    return None
+
+
 async def _commits(
     session: AsyncSession, reader: User, refs: list[ItemRef], _keys: dict[str, KeyedProject]
 ) -> dict[ItemRef, _Found]:
-    """Commits by SHA prefix: a repository commit linked to a visible issue, or a SHA in a visible issue's metadata.
+    """Resolve a prefix when the visible matches are all forms of the same SHA.
 
-    One statement: every candidate with whether the reader may see its issue;
-    the first visible one decides (a repository commit before a metadata SHA,
-    then the newest), so a hidden one never shadows a visible one.
+    A repository result takes precedence over metadata for the same SHA.
+    Multiple links to that SHA still count as one match.
     """
     from specivo.models.repository import IssueCommitLink, RepositoryCommit
 
-    asked = values(column("prefix", String), name="asked").data([(str(ref.key),) for ref in refs])
-    shas = _metadata_shas()
+    prefixes = sorted({str(ref.key) for ref in refs})
+    asked = values(column("prefix", String), name="asked").data([(prefix,) for prefix in prefixes])
+    metadata = _matching_metadata_shas(prefixes)
     candidates = union_all(
         select(
             asked.c.prefix.label("prefix"),
+            func.lower(RepositoryCommit.sha).label("sha"),
             IssueCommitLink.issue_id.label("issue_id"),
             RepositoryCommit.url.label("url"),
             func.coalesce(RepositoryCommit.committed_at, RepositoryCommit.created_at).label("at"),
@@ -529,26 +557,29 @@ async def _commits(
         .select_from(asked)
         .join(RepositoryCommit, RepositoryCommit.sha.startswith(asked.c.prefix))
         .join(IssueCommitLink, IssueCommitLink.commit_id == RepositoryCommit.id),
-        select(asked.c.prefix, Issue.id, literal(""), null().cast(DateTime(timezone=True)), literal(1))
+        select(
+            asked.c.prefix,
+            metadata.c.sha,
+            metadata.c.issue_id,
+            literal(""),
+            null().cast(DateTime(timezone=True)),
+            literal(1),
+        )
         .select_from(asked)
-        .join(Issue, Issue.issue_metadata.has_key("commits"))
-        .join(shas, true())
-        .where(
-            func.jsonb_typeof(shas.c.value) == "string",
-            func.lower(shas.c.value.op("#>>")(literal_column("'{}'::text[]"))).startswith(asked.c.prefix),
-        ),
+        .join(metadata, metadata.c.sha.startswith(asked.c.prefix)),
     ).subquery()
     rows = await session.execute(
         select(candidates, Issue.project_key, Issue.sequence_number, await _issue_visible_column(session, reader))
         .join(Issue, Issue.id == candidates.c.issue_id)
         .order_by(candidates.c.prefix, candidates.c.rank, candidates.c.at.desc().nulls_last(), Issue.id)
     )
-    found: dict[str, _Found] = {}
-    for prefix, issue_id, url, at, _rank, project_key, sequence, ok in rows:
-        if prefix not in found and ok:
+    found: dict[str, dict[str, _Found]] = {}
+    for prefix, sha, issue_id, url, at, _rank, project_key, sequence, ok in rows:
+        if ok:
             page = url or issue_url(f"{project_key}-{sequence}")
-            found[prefix] = _Found(ItemRef(COMMIT, None, prefix), page, at, issue_id, 0)
-    return {ref: found[str(ref.key)] for ref in refs if str(ref.key) in found}
+            found.setdefault(prefix, {}).setdefault(sha, _Found(ItemRef(COMMIT, None, prefix), page, at, issue_id, 0))
+    unique = {prefix: match for prefix, matches in found.items() if (match := _unambiguous_sha(matches)) is not None}
+    return {ref: unique[str(ref.key)] for ref in refs if str(ref.key) in unique}
 
 
 async def _pull_requests(

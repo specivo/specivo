@@ -22,7 +22,7 @@ from specivo.models.journal import Journal, JournalDetail
 from specivo.models.project import Project
 from specivo.models.time_entry import TimeEntry
 from specivo.models.user import User
-from specivo.services.activity_lookups import _hidden_parents
+from specivo.services.activity_lookups import activity_lookup_maps
 from specivo.services.ai_usage_service import AiUsageService
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.dashboard_service import load_scope
@@ -126,8 +126,8 @@ async def test_history_hides_the_key_of_an_issue_in_a_project_with_issue_trackin
     journal = Journal(
         details=[JournalDetail(property="relation", prop_key="relates", new_value=v) for v in ("MOA-1", "MOB-1")]
     )
-    hidden = await _hidden_parents(db_session, world.admin, [journal])
-    assert set(hidden) == {"MOB-1"}
+    names = await activity_lookup_maps(db_session, world.admin, [journal])
+    assert [names.hides(detail, anonymous=False) for detail in journal.details] == [False, True]
 
 
 async def test_time_entries_on_such_an_issue_are_hidden_from_an_administrator(
