@@ -139,8 +139,9 @@ Generate an archive list, remove the two vector extension entries, and pass the 
 pass its container path. Keep the other restore flags from the command above.
 
 ```bash
-pg_restore --list specivo.dump |
-  sed -E '/ EXTENSION - vector[[:space:]]*$/d; / COMMENT - EXTENSION vector([[:space:]]|$)/d' > restore.list
+docker run --rm -i pgvector/pgvector:pg15 pg_restore --list < specivo.dump > archive.list &&
+  sed -E '/ EXTENSION - vector[[:space:]]*$/d; / COMMENT - EXTENSION vector([[:space:]]|$)/d' archive.list > restore.list &&
+  test -s restore.list
 ```
 
 `--no-owner --no-acl` gives every restored object to the role that restores it. The restore
