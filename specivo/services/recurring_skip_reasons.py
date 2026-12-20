@@ -39,6 +39,7 @@ from specivo.models.recurrence_exception import (
     REASON_LAST_WRITER_NOT_PERMITTED,
     REASON_LAST_WRITER_REASSIGNED,
     REASON_ON_BEHALF_OF_REASSIGNED,
+    REASON_TEMPLATE_STATUS_NOT_ALLOWED,
 )
 from specivo.services import agent_read_guard
 from specivo.services.acting_principal import CODE_INACTIVE, CODE_NOT_PERMITTED
@@ -83,6 +84,9 @@ _LABELS: dict[tuple[str, str | None], LazyString] = {
     (REASON_AUTHOR_NOT_PERMITTED, "add_issues"): _l("The pattern's author may not add issues"),
     (REASON_AUTHOR_NOT_PERMITTED, "set_issues_private"): _l("The pattern's author may not make issues private"),
     (REASON_AUTHOR_NOT_PERMITTED, None): _l("The pattern's author lacks a permission"),
+    (REASON_TEMPLATE_STATUS_NOT_ALLOWED, None): _l(
+        "The workflow no longer allows the author or the person they work for to create issues in the template status"
+    ),
     (REASON_ISSUE_TRACKING_OFF, None): _l("Issue tracking is off in the project"),
 }
 

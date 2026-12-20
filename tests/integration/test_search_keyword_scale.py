@@ -520,3 +520,19 @@ async def test_a_project_limited_key_follows_a_moved_comment(
     assert await _rest_comment_ids(client, w, "scoped", "papaya") == []
     found, _total, _counts = await _search(db_session, w, "admin", "papaya", scope="comments", project_id=w.other.id)
     assert found == []
+
+
+@pytest.mark.parametrize("role", ["scoped", "agent_for_reader", "admin"])
+async def test_project_walk_matches_global_candidate_order(db_session, running, monkeypatch, role):
+    w = running
+    params = {"project_ids": [w.project.id, w.other.id, w.other.id], "limit": 2}
+    expected = await _search(db_session, w, role, "running", **params)
+    original = SearchService._fts_query
+
+    def without_project_walk(self, *args, **kwargs):
+        query = original(self, *args, **kwargs)
+        query.walk_projects = False
+        return query
+
+    monkeypatch.setattr(SearchService, "_fts_query", without_project_walk)
+    assert await _search(db_session, w, role, "running", **params) == expected

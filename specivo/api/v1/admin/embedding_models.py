@@ -229,7 +229,9 @@ async def backfill_model(
             details=await _backfill_status(db, model_id),
         )
     try:
-        backfill_model_embeddings.apply_async(args=[model_id, reembed, restart], task_id=task_id)
+        backfill_model_embeddings.apply_async(
+            args=[model_id, reembed, restart], kwargs={"requested_by_id": current_user.id}, task_id=task_id
+        )
     except Exception as exc:
         await lock.release(task_id)
         raise AppError(

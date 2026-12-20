@@ -20,7 +20,7 @@ def test_every_category_is_used_and_the_categories_split_the_events() -> None:
 
 
 def test_every_category_has_a_translatable_label() -> None:
-    from specivo.web.pages.admin import audit_category_labels
+    from specivo.web.pages.admin_audit_view import audit_category_labels
 
     labels = audit_category_labels()
     assert set(labels) == set(AuditCategory)

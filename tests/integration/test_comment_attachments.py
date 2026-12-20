@@ -702,3 +702,40 @@ async def test_files_cannot_be_added_to_a_private_note_by_its_author(
 
     page = await client.get(f"/issue/{issue.display_key}/", headers=headers)
     assert "Files cannot be added to a private note." in page.text
+
+
+@pytest.mark.parametrize("project_filter", [False, True])
+@pytest.mark.parametrize("mode", ["keyword", pytest.param("semantic", marks=pytest.mark.vector_storage)])
+async def test_admin_search_finds_issue_comment_file(
+    admin_client: AsyncClient, db_session: AsyncSession, issue: Issue, project_filter: bool, mode: str
+) -> None:
+    created = await _post(admin_client, issue, "Supporting file.", [_pdf("calibration.pdf")])
+    assert created.status_code == 201, created.text
+
+    if mode == "semantic":
+        from specivo.services.embedding_service import EmbeddingService
+        from tests.integration.link_suggestion_helpers import default_model
+
+        attachment = await db_session.scalar(
+            select(Attachment).where(
+                Attachment.container_type == "Journal", Attachment.container_id == created.json()["id"]
+            )
+        )
+        assert attachment is not None
+        model = await default_model(db_session, "comment-file-search")
+        await EmbeddingService().embed_source(
+            db_session, "attachment", attachment.id, issue.project_id, ["calibration.pdf"], model.id
+        )
+        await db_session.commit()
+
+    params = {"q": "calibration", "scope": "attachments", "mode": mode}
+    if project_filter:
+        params["project_key"] = issue.project_key
+    response = await admin_client.get("/api/v1/search/", params=params)
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["total_count"] == 1
+    assert [(row["title"], row["subtitle"], row["project_key"]) for row in result["items"]] == [
+        (issue.display_key, "calibration.pdf", issue.project_key)
+    ]

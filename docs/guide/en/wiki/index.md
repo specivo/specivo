@@ -54,7 +54,9 @@ just like any other.
 
 A page can have a **parent**, so you can build a hierarchy instead of one flat list — for example a
 top-level `Onboarding` page with `Onboarding / Dev Setup` and `Onboarding / Accounts` beneath it.
-Nesting is organizational; it keeps related pages grouped and easier to browse.
+Nesting keeps related pages grouped. On a wiki page, open **Pages** to see
+the top level and the path to the page you are reading. Use a page's expand
+button to load its subpages.
 
 ## Protected pages
 

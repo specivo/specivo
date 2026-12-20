@@ -437,6 +437,10 @@ class Settings(BaseSettings):
     # setting on purpose, not an admin setting: how long security evidence is
     # kept must not be changeable from an admin session or key.
     audit_log_retention_months: int = Field(default=12, ge=0)
+    # The audit export feed (``GET /api/v1/admin/audit/export/``) serves only rows at least this many
+    # seconds old: rows are written after the response and in batches, so a newer row can still commit
+    # below one already served. Raise it if a receiver reports gaps; 0 turns the guard off.
+    audit_export_lag_seconds: int = Field(default=30, ge=0, le=3600)
 
     # Credential audit trail (``credential_audit_logs``: credentials the broker issued to agents
     # for external systems, and revocations): whole months kept, like the audit log; older rows are

@@ -38,3 +38,18 @@
   .sp-audit-filters > .sp-form-field { flex: 1 1 calc(50% - var(--sp-space-sm)); }
   .sp-audit-filters > .sp-audit-when { flex: 1 1 100%; }
 }
+
+/* Quick filters (Everyone, People only, Agents only, Denied): links drawn as the segmented .view-toggle. */
+.sp-audit-quick { display: inline-flex; margin: 0 0 var(--sp-space-md); flex-wrap: wrap; }
+.sp-audit-quick .view-toggle-btn { text-decoration: none; }
+
+/* Who acted: the agent client badge and "works for" sit under the account. */
+.sp-audit-actor .sp-badge-info { margin-left: 4px; }
+
+/* The expanded row: readable facts above the raw JSON, then the agent session's newest steps. */
+.sp-audit-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px var(--sp-space-sm); margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-xs); }
+.sp-audit-facts dt { color: var(--sp-text-muted); font-weight: normal; }
+.sp-audit-facts dd { margin: 0; overflow-wrap: anywhere; }
+.sp-audit-steps { margin-top: var(--sp-space-sm); }
+.sp-audit-steps-list { margin: var(--sp-space-xs) 0; padding-left: 1.25rem; font-size: var(--sp-font-size-xs); }
+.sp-audit-steps-list li { margin-bottom: 2px; }

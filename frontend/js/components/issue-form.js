@@ -56,7 +56,9 @@ function formContext(initial) {
         savedStart: initial.start_date || '',
         savedDue: initial.due_date || '',
         staleText: initial.staleText || '',
-        staleNotice: ''
+        staleNotice: '',
+        saveError: '',
+        saveFailedText: initial.saveFailedText || ''
     };
 }
 
@@ -361,6 +363,7 @@ export function issueForm(initial) {
 
             async _submitEdit(payload, tagNames) {
                 this.staleNotice = '';
+                this.saveError = '';
                 if (!(await this._rescheduleBeforeEdit(payload))) return;
                 payload.lock_version = this.lockVersion;
                 var res = await spFetch('/api/v1/issues/' + this.displayKey + '/', {
@@ -368,8 +371,15 @@ export function issueForm(initial) {
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify(payload)
                 });
-                if (res.status === 409) this.staleNotice = this.staleText;
-                if (!res.ok) return;
+                if (!res.ok) {
+                    if (res.status === 409) {
+                        this.staleNotice = this.staleText;
+                    } else {
+                        var body = await res.json().catch(function () { return {}; });
+                        this.saveError = body.errors?.[0]?.message || this.saveFailedText;
+                    }
+                    return;
+                }
                 /* Files chosen in the form are recorded with the edit */
                 var updated = await res.json();
                 await this._uploadFiles(updated.id, updated.journal_id);

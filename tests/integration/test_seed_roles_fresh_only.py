@@ -20,9 +20,15 @@ from specivo.cli.seed import (
     seed_trackers,
     seed_workflow_transitions,
 )
+from specivo.models.issue import Issue
+from specivo.models.lookups import IssueStatus, Tracker
+from specivo.models.member import Member, MemberRole
 from specivo.models.role import Role, RoleBuiltin
 from specivo.models.workflow import WorkflowTransition
+from specivo.services.permission_service import clear_role_cache
 from specivo.services.role_service import RoleService
+from specivo.services.workflow_service import WorkflowService, WorkflowWrite
+from tests.integration.on_behalf_workflow_world import build_workflow_world
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
@@ -66,6 +72,24 @@ async def test_fresh_database_gets_the_defaults(db_session: AsyncSession) -> Non
     for name in ("Manager", "Reporter", "Agent"):
         assert await _role(db_session, name) is not None
     assert await _transitions(db_session, developer.id) == 21
+
+    world = await build_workflow_world(db_session, "SSD")
+    # Use only the seeded Developer role in this check.
+    member = (
+        await db_session.scalars(
+            select(Member).where(Member.user_id == world.user("mona").id, Member.project_id == world.project.id)
+        )
+    ).one()
+    await db_session.execute(delete(MemberRole).where(MemberRole.member_id == member.id))
+    db_session.add(MemberRole(member_id=member.id, role_id=developer.id))
+    await db_session.flush()
+    clear_role_cache(db_session)
+    bug = (await db_session.scalars(select(Tracker).where(Tracker.name == "Bug"))).one()
+    task = (await db_session.scalars(select(Tracker).where(Tracker.name == "Task"))).one()
+    new = (await db_session.scalars(select(IssueStatus).where(IssueStatus.name == "New"))).one()
+    issue = Issue(project_id=world.project.id, tracker_id=bug.id, status_id=new.id)
+    service = WorkflowService()
+    await service.check_write(db_session, WorkflowWrite(issue, {"tracker_id": task.id}, new.id), world.user("mona"))
 
 
 async def test_reseeding_never_changes_roles_or_workflows(db_session: AsyncSession) -> None:

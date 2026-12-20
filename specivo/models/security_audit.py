@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, FetchedValue, Index, Integer, String, func, text
+from sqlalchemy import BigInteger, DateTime, FetchedValue, Index, Integer, SmallInteger, String, Uuid, func, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -66,6 +67,14 @@ class SecurityAuditLog(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # The event's stable id across systems (a UUIDv7, made when the event is recorded): what an export
+    # receiver removes duplicates by. ``id`` stays internal. The server default (migration 0166) covers
+    # inserts that do not go through the ORM.
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, nullable=False, default=uuid.uuid7, server_default=text("specivo_uuid7(clock_timestamp())")
+    )
+    # The version of this event type's ``details`` shape (``security_audit_service.EVENT_SCHEMA_VERSIONS``).
+    schema_version: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1, server_default=text("1"))
     event_type: Mapped[str] = mapped_column(String(50), nullable=False)
     user_id: Mapped[int | None] = mapped_column(
         Integer,

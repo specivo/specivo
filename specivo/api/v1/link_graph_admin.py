@@ -12,7 +12,7 @@ import uuid
 from typing import Any
 
 from celery.result import AsyncResult
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.v1.admin import require_global_admin
@@ -86,8 +86,15 @@ async def _status_payload(db: AsyncSession, project_id: int | None, user: User) 
 
 
 async def _dispatch(
-    db: AsyncSession, project_id: int | None, user: User, *, restart: bool = False, force: bool = False
+    db: AsyncSession,
+    project_id: int | None,
+    user: User,
+    request: Request,
+    *,
+    restart: bool = False,
+    force: bool = False,
 ) -> dict[str, Any]:
+    """Queue one rebuild of the scope under its run lock; record *user* as the requester and audit the request."""
     from specivo.tasks.entity_links import rebuild_link_graph_task
 
     task_id = str(uuid.uuid4())
@@ -109,7 +116,9 @@ async def _dispatch(
         )
     try:
         rebuild_link_graph_task.apply_async(
-            args=[project_id, user.login], kwargs={"restart": restart, "force": force}, task_id=task_id
+            args=[project_id, user.login],
+            kwargs={"restart": restart, "force": force, "requested_by_id": user.id},
+            task_id=task_id,
         )
     except Exception as exc:
         await lock.release(task_id)
@@ -118,6 +127,19 @@ async def _dispatch(
             message="Cannot start a rebuild right now: the task queue is unavailable.",
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         ) from exc
+    await maintenance_jobs.audit_request(
+        db,
+        user,
+        maintenance_jobs.RunAsked(
+            maintenance_jobs.JOB_LINK_REBUILD,
+            maintenance_jobs.project_scope(project_id),
+            task_id,
+            restart,
+            force=force,
+            project_id=project_id,
+        ),
+        request,
+    )
     return {"task_id": task_id, "state": "PENDING", "running": True}
 
 
@@ -140,6 +162,7 @@ _FORCE = Query(
 
 @router.post("/projects/{project_key}/links/rebuild/", status_code=status.HTTP_202_ACCEPTED)
 async def rebuild_project_links(
+    request: Request,
     project_key: str,
     restart: bool = _RESTART,
     force: bool = _FORCE,
@@ -148,7 +171,7 @@ async def rebuild_project_links(
 ) -> dict:
     """Start rebuilding every stored link of the project (issue descriptions, comments, wiki pages)."""
     project = await _require_project_write(project_key, current_user, db)
-    return await _dispatch(db, project.id, current_user, restart=restart, force=force)
+    return await _dispatch(db, project.id, current_user, request, restart=restart, force=force)
 
 
 @router.get("/projects/{project_key}/links/rebuild/status/")
@@ -182,6 +205,7 @@ async def project_link_stats(
 
 @router.post("/admin/links/rebuild/", status_code=status.HTTP_202_ACCEPTED)
 async def rebuild_instance_links(
+    request: Request,
     restart: bool = _RESTART,
     force: bool = _FORCE,
     current_user: User = Depends(get_current_user),
@@ -189,7 +213,7 @@ async def rebuild_instance_links(
 ) -> dict:
     """Start rebuilding every stored link of the instance."""
     await require_global_admin(db, current_user, "Administrator access required")
-    return await _dispatch(db, None, current_user, restart=restart, force=force)
+    return await _dispatch(db, None, current_user, request, restart=restart, force=force)
 
 
 @router.get("/admin/links/rebuild/status/")
