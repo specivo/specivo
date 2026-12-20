@@ -53,6 +53,7 @@ from specivo.services.issue_list_paging import (
 )
 from specivo.services.issue_metadata_filter import metadata_conditions
 from specivo.services.issue_priorities import require_priority
+from specivo.services.issue_statuses import require_status
 from specivo.services.journal_service import _JOURNALIZED_ATTRS, JournalService
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
@@ -1369,6 +1370,8 @@ class IssueService:
         # Workflow validation — before applying changes: the transition, and the
         # field rules of the status the issue ends up in, on every update.
         target_status_id = data.status_id if data.status_id is not None else issue.status_id
+        if target_status_id != issue.status_id:
+            await require_status(session, target_status_id)
         await self.workflow_service.check_write(session, WorkflowWrite(issue, data, target_status_id), user)
         await issue_privacy.check_change(session, issue, data.is_private, user)
         # Only a change is checked, for the priority as for the assignee: one

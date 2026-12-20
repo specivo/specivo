@@ -22,6 +22,7 @@ from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
 from specivo.schemas.issue import ISSUE_DATE_FIELDS, ISSUE_ESTIMATE_FIELDS
 from specivo.schemas.workflow import FieldRuleCreate, TransitionCreate
 from specivo.services.api_key_scope import admin_reaches
+from specivo.services.issue_statuses import require_status
 from specivo.services.permission_service import Permission
 
 logger = logging.getLogger(__name__)
@@ -368,15 +369,17 @@ class WorkflowService:
         *,
         checked: bool = True,
     ) -> int:
-        """A new issue's status: *status_id*, else its tracker's default, judged for *author* unless not *checked*.
+        """A new issue's status: *status_id* (422 if unknown), else its tracker's default, judged unless not *checked*.
 
         The judgement (:meth:`creation`, :meth:`check_write`): a transition
         from the default status, and the required field rules of the status
         with *values* (the values as stored; None for a recurring template,
         judged by its status only); for an agent, its person too.
         """
-        if status_id is not None and not checked:
-            return status_id
+        if status_id is not None:
+            await require_status(session, status_id)
+            if not checked:
+                return status_id
         default_status_id = await self.default_status_id(session, tracker_id)
         if checked:
             write = self.creation(project_id, tracker_id, default_status_id, status_id, values)
@@ -395,6 +398,7 @@ class WorkflowService:
         rules judge its later edits.
         """
         if status_id is not None:
+            await require_status(session, status_id, field="template_status_id")
             await self.initial_status(session, project_id, tracker_id, status_id, None, actor)
 
     @staticmethod
