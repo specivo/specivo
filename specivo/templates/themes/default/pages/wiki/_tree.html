@@ -1,0 +1,33 @@
+{% macro render_tree(entries, branches, current_id=None) %}
+{% for p in entries %}
+<li>
+  <div class="wiki-tree-row{% if p.id == current_id %} active{% endif %}">
+    {% if p.has_children %}
+    <button type="button" class="wiki-tree-toggle" id="wiki-expand-{{ p.id }}"
+            @click="expanded[{{ p.id }}] = !expanded[{{ p.id }}]"
+            :class="{ 'open': expanded[{{ p.id }}] }"
+            :aria-expanded="expanded[{{ p.id }}] ? 'true' : 'false'"
+            aria-controls="wiki-children-{{ p.id }}"
+            aria-label="{{ _('Toggle subpages of %(title)s', title=p.title) }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+    {% endif %}
+    <a href="{{ base }}/projects/{{ project.key }}/wiki/{{ p.slug }}/"{% if p.id == current_id %} class="active" aria-current="page"{% endif %}>{{ p.title }}</a>
+    {% if can_manage_wiki %}
+    <a href="{{ base }}/projects/{{ project.key }}/wiki/new/?parent={{ p.id }}" class="wiki-tree-add" aria-label="{{ _('Add child page') }}" title="{{ _('Add child page') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </a>
+    {% endif %}
+  </div>
+  {% if p.has_children %}
+  <ul id="wiki-children-{{ p.id }}" x-show="expanded[{{ p.id }}]"
+      {% if p.id not in branches %}
+      hx-get="{{ base }}/projects/{{ project.key }}/wiki/{{ p.slug }}/?tree_children=true"
+      hx-trigger="click from:#wiki-expand-{{ p.id }} once" hx-swap="innerHTML"
+      {% endif %}>
+    {{ render_tree(branches.get(p.id, []), branches, current_id) }}
+  </ul>
+  {% endif %}
+</li>
+{% endfor %}
+{% endmacro %}

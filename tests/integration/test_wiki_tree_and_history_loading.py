@@ -104,10 +104,24 @@ async def test_project_without_a_wiki_lists_nothing(db_session: AsyncSession) ->
     assert await _wiki.list_pages(db_session, project.id) == []
 
 
-async def test_page_views_show_the_live_tree(admin_client: AsyncClient, mixed_wiki) -> None:
+async def test_page_view_loads_other_live_branches_on_demand(admin_client: AsyncClient, mixed_wiki) -> None:
     project, _pages = mixed_wiki
-    for path in ("ladders/", "pages/", "ladders/edit/", "new/"):
-        resp = await admin_client.get(f"/projects/{project.key}/wiki/{path}")
+    base = f"/projects/{project.key}/wiki/"
+    page = await admin_client.get(f"{base}ladders/")
+    assert page.status_code == 200
+    assert f"{base}archive/?tree_children=true" in page.text
+    assert f"{base}safety/" in page.text and f"{base}ladders/" in page.text
+    assert 'aria-current="page"' in page.text
+    assert f"{base}old-rota/" not in page.text
+
+    children = await admin_client.get(f"{base}archive/?tree_children=true")
+    assert children.status_code == 200
+    assert f"{base}old-rota/" in children.text
+    assert f"{base}safety/" not in children.text
+    assert (await admin_client.get(f"{base}trashed-notes/?tree_children=true")).status_code == 404
+
+    for path in ("pages/", "ladders/edit/", "new/"):
+        resp = await admin_client.get(f"{base}{path}")
         assert resp.status_code == 200, path
         assert "/wiki/old-rota/" in resp.text, path
         assert "Trashed Notes" not in resp.text and "Trashed Child" not in resp.text, path
@@ -122,9 +136,10 @@ async def test_tree_is_refused_when_the_module_is_off(
         EnabledModule.__table__.delete().where(EnabledModule.project_id == project.id, EnabledModule.name == "wiki")
     )
     await db_session.commit()
-    resp = await admin_client.get(f"/projects/{project.key}/wiki/pages/")
-    assert resp.status_code in (403, 404)
-    assert "Old Rota" not in resp.text
+    for path in ("pages/", "archive/?tree_children=true"):
+        resp = await admin_client.get(f"/projects/{project.key}/wiki/{path}")
+        assert resp.status_code in (403, 404)
+        assert "Old Rota" not in resp.text
 
 
 class TestHistory:
