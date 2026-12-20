@@ -141,7 +141,7 @@ class AiReimbursementClaimEntry(Base):
         Integer, ForeignKey("ai_reimbursement_claims.id", ondelete="CASCADE"), nullable=False
     )
     entry_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("ai_usage_entries.id", ondelete="SET NULL"), nullable=True
+        BigInteger, ForeignKey("ai_usage_entry_keys.id", ondelete="SET NULL"), nullable=True
     )
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)

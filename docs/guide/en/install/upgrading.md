@@ -44,6 +44,15 @@ docker compose logs -f api
 
 When the `api` service reports healthy, the upgrade is done.
 
+### AI usage storage in 0.20.0
+
+This release copies existing AI usage into monthly database partitions.
+On installations with substantial usage history, allow time for the copy and
+index builds. The migration holds an exclusive lock on the usage table and
+needs disk space for both copies and the database write-ahead log. A downgrade
+copies the rows back into one table. The usual backup and maintenance window
+apply in both directions.
+
 ## Rolling back
 
 If the new version misbehaves, roll back by pinning the previous tag and restarting:

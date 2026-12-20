@@ -218,10 +218,12 @@ async def _ensure_audit_partitions_async() -> None:
 
     from specivo.core.config import get_settings
     from specivo.tasks._async import task_session
-    from specivo.tasks.partition_management import ensure_partitions, prune_partitions
+    from specivo.tasks.partition_management import ensure_ai_usage_partitions, ensure_partitions, prune_partitions
 
     async with task_session() as session:
         await ensure_partitions(session)
+        await session.commit()
+        await ensure_ai_usage_partitions(session)
         await session.commit()
         # Retention runs in autocommit on a connection of its own (no lock outlives its statement).
         engine = session.bind
