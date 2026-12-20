@@ -48,6 +48,7 @@ def _local_model() -> SimpleNamespace:
         dimensions=2,
         query_prefix=None,
         passage_prefix=None,
+        fingerprint=None,
     )
 
 
