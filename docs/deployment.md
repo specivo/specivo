@@ -309,7 +309,6 @@ All configuration is via environment variables. Set them in `.env` (gitignored; 
 | `SMTP_HOST` | No | `localhost` | Email server |
 | `SMTP_PORT` | No | `587` | Email server port |
 | `SMTP_FROM` | No | `noreply@specivo.dev` | Sender address |
-| `KILL_TOKEN` | No | — | Emergency kill switch token. Unset: the token path is off. When set it must be at least 32 bytes and not a placeholder, or Specivo does not start |
 | `EMBEDDING_ONNX_THREADS` | No | `2` | CPU threads for the embedding model (`0` = all cores) |
 | `EMBEDDING_WORKER_CONCURRENCY` | No | `1` | Processes in `celery-embeddings`; each loads its own copy of the model |
 | `EMBEDDING_QUEUE` | No | `embeddings` | Celery queue for embedding jobs; `celery` runs them in `celery-worker` instead |

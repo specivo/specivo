@@ -566,9 +566,7 @@ unmapped events answer 200 `ignored`. Sessions are found or opened only among th
 the id, parents through `set_external`), so an id another account uses never attaches; a new row takes the issue
 `issue_for_external` finds while the account may still log there (`AgentSessionService.can_log_on`, i.e.
 `AiUsageService.require_can_log`, checked on every event; otherwise the session names no issue and its rows no
-project), which puts its events on that project's timeline. The kill switch stops receivers with
-`hermes_receivers.killed_at` (set by `kill_agent` / `kill_all`, cleared by `unkill_agent`), kept apart from the owner's
-`is_active` so an unkill never turns on a receiver its owner switched off. `end_session` sets `ended_at`. The receiver
+project), which puts its events on that project's timeline. `end_session` sets `ended_at`. The receiver
 never writes AI usage or cost.
 
 **MCP transport sessions** are a different thing from agent sessions: the `Mcp-Session-Id` of a Streamable HTTP
@@ -790,10 +788,12 @@ class ProjectService:
 # In IssueService
 _workflow_service: Any = None
 
+
 @property
 def workflow_service(self) -> Any:
     if self._workflow_service is None:
         from specivo.services.workflow_service import WorkflowService
+
         self._workflow_service = WorkflowService()
     return self._workflow_service
 ```
@@ -1003,6 +1003,7 @@ Everything ships in Specivo itself; there are no editions and no feature flags. 
 class PluginConfig(Protocol):
     name: str
     version: str
+
     def get_models(self) -> list: ...
     def get_routers(self, prefix: str) -> list: ...
     def get_services(self, registry: Any) -> None: ...
@@ -1033,9 +1034,9 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    database_url: str       # No default -- must be set
-    redis_url: str          # No default -- must be set
-    secret_key: str         # No default -- must be set, validated >= 32 bytes
+    database_url: str  # No default -- must be set
+    redis_url: str  # No default -- must be set
+    secret_key: str  # No default -- must be set, validated >= 32 bytes
     debug: bool = False
     stealth_prefix: str = ""  # Secret URL prefix for all routes
     # ...
@@ -1043,7 +1044,7 @@ class Settings(BaseSettings):
 
 Accessed via `get_settings()` which is `@lru_cache`-decorated (singleton). Tests call `get_settings.cache_clear()` after overriding env vars.
 
-Validation rules are strict: `secret_key` must be at least 32 bytes and not a placeholder or a key published in the source (`ALLOW_INSECURE_SECRET_KEY=true`, set by the dev overlay and the test suites only, lets only the shipped development and CI keys through); settings live in one `.env` file (there is no `.env.local`); no secret has a fixed default: Compose requires `POSTGRES_PASSWORD` and `VALKEY_PASSWORD` and builds `DATABASE_URL` and `REDIS_URL` from them (a URL you set wins), a URL that names the bundled `db` or `valkey` host with no, a published or a short (under 16 characters) password is refused (the same flag allows only the dev overlay's two), and a `KILL_TOKEN` that is set must be at least 32 bytes and not a placeholder; `cors_origins` with `"*"` and `cors_allow_credentials=True` is rejected; `search_fts_language` is validated against a frozen set of allowed PostgreSQL FTS languages.
+Validation rules are strict: `secret_key` must be at least 32 bytes and not a placeholder or a key published in the source (`ALLOW_INSECURE_SECRET_KEY=true`, set by the dev overlay and the test suites only, lets only the shipped development and CI keys through); settings live in one `.env` file (there is no `.env.local`); no secret has a fixed default: Compose requires `POSTGRES_PASSWORD` and `VALKEY_PASSWORD` and builds `DATABASE_URL` and `REDIS_URL` from them (a URL you set wins), a URL that names the bundled `db` or `valkey` host with no, a published or a short (under 16 characters) password is refused (the same flag allows only the dev overlay's two),; `cors_origins` with `"*"` and `cors_allow_credentials=True` is rejected; `search_fts_language` is validated against a frozen set of allowed PostgreSQL FTS languages.
 
 Comma-separated list fields (`cors_origins`, `allowed_hosts`) have `mode="before"` validators that split strings.
 
@@ -1138,9 +1139,11 @@ Template rendering uses `Jinja2Templates` with a `ChoiceLoader` for theme suppor
 ```python
 _TEST_PASSWORD_HASH = hash_password("testpassword")  # Computed once
 
+
 class UserFactory(factory.Factory):
     class Meta:
         model = User
+
     login = factory.Sequence(lambda n: f"user{n}")
     password_hash = _TEST_PASSWORD_HASH
 ```
@@ -1525,7 +1528,7 @@ that changes nothing writes nothing. While a system is off, `issue_credential` r
 and `validate_credential` rejects its credentials, because it reads the system's flag with the credential. Issuing
 reads the system `FOR SHARE`, so it waits for a deactivation under way (`FOR UPDATE`). Deactivation
 revokes nothing: reactivation brings back the credentials that have neither expired nor been revoked. To take them
-away for good, revoke them (`revoke_credential`, or the kill switch's `kill_system`). Deactivating takes access away,
+away for good, revoke them (`revoke_credential`). Deactivating takes access away,
 so an admin API key may do it; reactivating re-enables credentials and needs a session (`require_admin_session_api`).
 The reactivation preview reports how many credentials are restorable at read time. Reactivation returns
 the number restored by the action, which is zero if the system was already active.

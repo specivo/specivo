@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
-from sqlalchemy import inspect, select, text
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,7 +35,6 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.credential_broker_service import CredentialBrokerService
 from specivo.services.external_system_config import SECRET_MASK
-from specivo.services.kill_switch_service import KillSwitchService
 from specivo.services.security_audit_service import AuditEvent
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import AdminUserFactory, ServiceAccountFactory, UserFactory
@@ -410,7 +409,7 @@ async def test_audit_log_is_paged_newest_first(admin_http: AsyncClient, admin: U
 
 
 # ---------------------------------------------------------------------------
-# The agent's person, the key's principal, the kill switch, a deleted agent
+# The agent's person, the key's principal, a deleted agent
 # ---------------------------------------------------------------------------
 
 
@@ -475,46 +474,6 @@ async def test_a_revoke_through_an_agents_key_says_whom_it_acted_for(
     assert row.user_id == admin_agent.id
     assert row.details["on_behalf_of"] == admin.id
     assert isinstance(row.details["api_key_id"], int)
-
-
-@pytest.mark.parametrize("level", ["agent", "system", "all"])
-async def test_kill_switch_revocations_write_the_credential_history(
-    admin: User, db_session: AsyncSession, level: str
-) -> None:
-    agent = await _user(db_session, ServiceAccountFactory, "extsys_agent_killed")
-    system = await _system(db_session, "extsys-killed")
-    creds = [(await _broker.issue_credential(db_session, system.id, agent.id, scope={}, actor=admin))[0] for _ in "ab"]
-    await _broker.revoke_credential(db_session, creds[0].id, actor=admin)
-    await db_session.flush()
-
-    ids = [cred.id for cred in creds]
-    kill = KillSwitchService()
-    if level == "agent":
-        await kill.kill_agent(db_session, agent.id, triggered_by="extsys-test", reason="drill", actor=admin)
-    elif level == "system":
-        await kill.kill_system(db_session, system.id, triggered_by="extsys-test", reason="drill", actor=admin)
-    else:
-        await kill.kill_all(db_session, triggered_by="extsys-test", reason="drill", actor=admin)
-    # The credentials loaded before the kill are expired, so their next read loads the revoke.
-    assert all(inspect(cred).expired for cred in creds)
-    await db_session.refresh(creds[1])
-    assert creds[1].revoked_at is not None
-
-    rows = (
-        await db_session.scalars(
-            select(CredentialAuditLog)
-            .where(CredentialAuditLog.action == "revoked", CredentialAuditLog.system_id == system.id)
-            .order_by(CredentialAuditLog.id)
-        )
-    ).all()
-    # The credential revoked before keeps its one row; the other gets one from the kill switch.
-    assert [(r.credential_id, r.details.get("kill_switch")) for r in rows] == [
-        (ids[0], None),
-        (ids[1], level),
-    ]
-    assert rows[1].system_name == "extsys-killed" and rows[1].agent_login == "extsys_agent_killed"
-    assert rows[1].details["triggered_by"] == "extsys-test"
-    assert rows[1].details["actor_id"] == admin.id
 
 
 async def test_deleting_an_agent_keeps_its_credential_history(admin: User, db_session: AsyncSession) -> None:

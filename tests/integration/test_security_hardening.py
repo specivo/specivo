@@ -508,20 +508,6 @@ class TestMediumSecurityFixes:
                 assert "secret-host" not in db_status, "Health endpoint must not leak internal error details"
                 assert "Connection refused" not in db_status, "Health endpoint must not leak exception messages"
 
-    async def test_kill_token_uses_timing_safe_comparison(self):
-        """Kill switch token comparison must use hmac.compare_digest, not '=='."""
-        import inspect
-
-        from specivo.api.v1.admin.kill_switch import _resolve_kill_actor
-
-        source = inspect.getsource(_resolve_kill_actor)
-        assert "compare_digest" in source or "hmac" in source, (
-            "_resolve_kill_actor must use hmac.compare_digest for kill token comparison"
-        )
-        assert "x_kill_token == settings.kill_token" not in source, (
-            "Direct == comparison for secrets is a timing side-channel"
-        )
-
     async def test_attachment_rejects_invalid_container_type(self, client: AsyncClient, db_session: AsyncSession):
         """container_type must be validated against an allowlist (Issue, WikiPage, Journal).
 

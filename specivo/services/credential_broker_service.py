@@ -7,7 +7,7 @@ an administrator, both written to the security audit log. While it is off, no
 credential is issued for it and the credentials issued earlier do not validate.
 Switching it on again restores those that have neither expired nor been
 revoked: deactivation is a reversible pause. To take credentials away for good,
-revoke them (``revoke_credential``, or the kill switch's ``kill_system``).
+revoke them (``revoke_credential``).
 
 A system's secrets are sent apart from its settings, sealed at rest and never
 returned; settings and credential scopes that hold a secret are refused
