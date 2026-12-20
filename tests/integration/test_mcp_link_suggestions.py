@@ -67,26 +67,34 @@ async def test_show_issue_and_read_wiki_list_possibly_related(db_session, world,
     hidden_twin = await issue(db_session, world, world.home, "Hidden twin", private=True)
     await _suggest(db_session, world, (root, A), (near, NEAR_A), (hidden_twin, A))
 
-    shown = await _show_issue(db_session, world.reader, root.display_key, metadata_only=True)
+    shown = await _show_issue(db_session, world.reader, root.display_key)
     line = next(li for li in shown.splitlines() if li.startswith("Possibly related"))
-    assert (
-        line
-        == f"Possibly related (suggested, not linked): {wiki_ref(world.home, 'near-page')} Near page (score {SCORE})"
-    )
+    # Keys and titles only: the scores are in specivo_get_links(include_suggestions=true).
+    assert line == f"Possibly related (suggested, not linked): {wiki_ref(world.home, 'near-page')} Near page"
     assert "Hidden twin" not in shown
 
-    read = await _read_wiki(db_session, world.reader, world.home.key, "near-page", metadata_only=True)
+    read = await _read_wiki(db_session, world.reader, world.home.key, "near-page")
     assert f"Possibly related (suggested, not linked): {root.display_key} Root" in read
 
     monkeypatch.setattr("specivo.core.constants.SIMILAR_LINKS_INLINE_LIMIT", 1)
-    admin_view = await _show_issue(db_session, world.admin, root.display_key, metadata_only=True)
+    admin_view = await _show_issue(db_session, world.admin, root.display_key)
     line = next(li for li in admin_view.splitlines() if li.startswith("Possibly related"))
-    assert line.count("(score ") == 1
+    assert line.count(";") == 0
+
+
+async def test_metadata_only_reads_leave_the_suggestions_out(db_session, world):
+    root = await issue(db_session, world, world.home, "Root")
+    near = await page(db_session, world, world.home, "Near page")
+    await _suggest(db_session, world, (root, A), (near, NEAR_A))
+
+    shown = await _show_issue(db_session, world.reader, root.display_key, metadata_only=True)
+    read = await _read_wiki(db_session, world.reader, world.home.key, "near-page", metadata_only=True)
+    assert "Possibly related" not in shown and "Possibly related" not in read
 
 
 async def test_show_issue_has_no_line_without_suggestions(db_session, world):
     root = await issue(db_session, world, world.home, "Lonely")
-    shown = await _show_issue(db_session, world.reader, root.display_key, metadata_only=True)
+    shown = await _show_issue(db_session, world.reader, root.display_key)
     assert "Possibly related" not in shown
 
 

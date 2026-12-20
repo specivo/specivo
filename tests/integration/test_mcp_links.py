@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -80,7 +81,30 @@ async def test_inline_lines_are_capped(db_session, world, monkeypatch):
         await page(db_session, world, world.home, f"Spoke {i}", "")
     await rebuild(db_session, root)
     read = await _read_wiki(db_session, world.reader, world.home.key, "hub", metadata_only=True)
-    assert "; ... and 2 more" in read
+    assert "; +2 more: specivo_get_links" in read
+
+
+async def test_reads_print_minutes_in_the_reader_zone_and_no_lock_version(db_session, world):
+    await page(db_session, world, world.home, "Runbook", "")
+    root = await issue(db_session, world, world.home, "Root")
+    world.reader.timezone = "Asia/Bangkok"
+    shown = await _show_issue(db_session, world.reader, root.display_key, metadata_only=True)
+    for label in ("Created", "Updated"):
+        line = next(li for li in shown.splitlines() if li.startswith(f"{label}: "))
+        assert re.fullmatch(rf"{label}: \d{{4}}-\d{{2}}-\d{{2}} \d{{2}}:\d{{2}} Asia/Bangkok", line), line
+    read = await _read_wiki(db_session, world.reader, world.home.key, "runbook", metadata_only=True)
+    assert "Lock version" not in shown and "Lock version" not in read
+
+
+async def test_inline_titles_are_cut(db_session, world):
+    long_title = "Spoke with a title far longer than an inline list should ever repeat in full"
+    root = await page(db_session, world, world.home, "Hub", f"[[{long_title}]]")
+    await page(db_session, world, world.home, long_title, "")
+    await rebuild(db_session, root)
+    read = await _read_wiki(db_session, world.reader, world.home.key, "hub", metadata_only=True)
+    line = next(li for li in read.splitlines() if li.startswith("Links to:"))
+    assert long_title not in line
+    assert long_title[:50] in line and line.endswith("…")
 
 
 def test_the_tool_is_registered_and_announced():

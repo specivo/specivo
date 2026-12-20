@@ -184,9 +184,12 @@ async def specivo_show_issue(
     attachments the issue's description and comments link to and the issues,
     comments and wiki pages that link to it; ``Related:`` lists its relations
     and ``Broken links:`` targets that do not exist. Only items you may see are
-    listed, at most 20 per line. These lines are the issue's neighbours in the
-    link graph; specivo_get_links is the link graph tool for more, a second
-    hop or filters.
+    listed, at most 8 per line (then ``+N more: specivo_get_links``), titles
+    cut at 60 characters. These lines are the issue's neighbours in the link
+    graph; specivo_get_links is the link graph tool for more, a second hop or
+    filters. ``Possibly related (suggested, not linked):`` lists up to three
+    suggested links without scores, and is left out with metadata_only=true.
+    ``Created:`` and ``Updated:`` are to the minute in your time zone (named).
     A ``Development:`` line then sums up reviews, CI, deployments and releases
     when there are any; use specivo_issue_development for the details.
     ``Agent time: 54 min wall clock, 1 h 12 min summed (measured)`` gives the

@@ -17,15 +17,26 @@ from specivo.services.entity_link_refs import canonical_ref
 from specivo.services.security_audit_service import AuditEvent
 
 
+def _short_title(title: str | None) -> str:
+    """*title* on one line, cut at ``INLINE_TITLE_MAX`` characters (the full one is in ``specivo_get_links``)."""
+    from specivo.core.constants import INLINE_TITLE_MAX
+
+    text = one_line(title)
+    return text if len(text) <= INLINE_TITLE_MAX else text[: INLINE_TITLE_MAX - 1].rstrip() + "…"
+
+
 def _link_item(node: Any) -> str:
-    text = f"{one_line(node.ref)} {one_line(node.title)}".strip()
+    text = f"{one_line(node.ref)} {_short_title(node.title)}".strip()
     if node.status:
         text += f" [{one_line(node.status)}]"
     return text
 
 
 def _capped(label: str, items: list[str]) -> list[str]:
-    """``Label: a; b; ...`` capped at ``ENTITY_LINKS_INLINE_LIMIT`` items, or nothing when empty."""
+    """``Label: a; b; ...`` capped at ``ENTITY_LINKS_INLINE_LIMIT`` items, or nothing when empty.
+
+    A longer list ends with ``+N more: specivo_get_links``, which lists them all.
+    """
     from specivo.core.constants import ENTITY_LINKS_INLINE_LIMIT
 
     if not items:
@@ -33,11 +44,13 @@ def _capped(label: str, items: list[str]) -> list[str]:
     shown = items[:ENTITY_LINKS_INLINE_LIMIT]
     line = f"{label}: " + "; ".join(shown)
     if len(items) > len(shown):
-        line += f"; ... and {len(items) - len(shown)} more"
+        line += f"; +{len(items) - len(shown)} more: specivo_get_links"
     return [line]
 
 
-async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) -> list[str]:
+async def _link_lines(
+    session: AsyncSession, user: User, root: tuple[str, int], *, suggestions: bool = True
+) -> list[str]:
     """``Links to:``, ``Linked from:``, ``Related:``, ``Broken links:``, ``Decisions:``, ``Meetings:`` (with
     their quotes in a content block) and ``Possibly related:``.
 
@@ -45,9 +58,12 @@ async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) 
     pull requests have lines of their own), filtered for *user* like
     ``specivo_get_links``. Tags, versions, sprints, metadata values and the
     assignee are never listed here: the issue and page output already shows
-    them, and a hub would only repeat itself on every item. ``Possibly
-    related:`` lists at most ``SIMILAR_LINKS_INLINE_LIMIT`` suggested links
-    (similar content, not linked), each with its score.
+    them, and a hub would only repeat itself on every item. Each list holds
+    at most ``ENTITY_LINKS_INLINE_LIMIT`` items, titles cut at
+    ``INLINE_TITLE_MAX`` characters. ``Possibly related:`` lists at most
+    ``SIMILAR_LINKS_INLINE_LIMIT`` suggested links (similar content, not
+    linked), without their scores (``specivo_get_links(include_suggestions=true)``
+    has them), and only when *suggestions* is true.
     """
     from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
     from specivo.models.entity_link import KIND_TYPED_LINK
@@ -92,7 +108,8 @@ async def _link_lines(session: AsyncSession, user: User, root: tuple[str, int]) 
     lines += _capped("Related", related) + _capped("Broken links", broken)
     lines += _decision_lines(graph)
     lines += await meeting_lines(session, user, root)
-    lines += await _suggestion_lines(session, user, root)
+    if suggestions:
+        lines += await _suggestion_lines(session, user, root)
     return lines
 
 
@@ -176,11 +193,7 @@ async def _suggestion_lines(session: AsyncSession, user: User, root: tuple[str, 
         session, user, root, direction="both", kinds=[KIND_SIMILAR], limit=SIMILAR_LINKS_INLINE_LIMIT
     )
     nodes = {n.ref: n for n in graph.nodes}
-    items = [
-        f"{_link_item(nodes[edge.target])} (score {one_line(edge.label)})"
-        for edge in graph.edges
-        if edge.suggested and edge.target in nodes
-    ]
+    items = [_link_item(nodes[edge.target]) for edge in graph.edges if edge.suggested and edge.target in nodes]
     if not items:
         return []
     return ["Possibly related (suggested, not linked): " + "; ".join(items[:SIMILAR_LINKS_INLINE_LIMIT])]
