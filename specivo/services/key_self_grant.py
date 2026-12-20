@@ -3,9 +3,10 @@
 A key, whoever it belongs to, cannot put a *protected account* into a user
 group, give a protected account a project membership, change the roles a
 protected account's membership holds, directly or through a user group a
-protected account is in, or change the permissions or visibility of a role a
+protected account is in, change the permissions or visibility of a role a
 protected account holds (the Non member role included, which every signed-in
-account holds on a public project).
+account holds on a public project), or widen that role's workflow (add a status
+transition, delete a field rule).
 
 The protected accounts of a key's account are:
 
@@ -25,7 +26,8 @@ put A into it) would get the same through each other.
 
 Changes that name another account, a service account of another person
 included (agent provisioning), or that take access away (leaving a group,
-removing a membership), stay key-accessible, so automation keeps working. To
+removing a membership, deleting a transition, adding a field rule), stay
+key-accessible, so automation keeps working. To
 give up roles of its own membership, a key removes the membership. The
 refusal is 403 ``api_key_not_allowed``, like the session-only admin routes
 (``specivo.api.v1.admin.require_admin_session_api``); the REST request audit
@@ -141,6 +143,25 @@ async def refuse_key_editing_held_role(
     *fields* are the fields the request sets; only :data:`RIGHTS_FIELDS` count.
     """
     if api_key_id is None or not RIGHTS_FIELDS.intersection(fields):
+        return
+    if await _protected_hold_role(db, caller, role_id):
+        raise _refusal()
+
+
+async def refuse_key_widening_role_workflow(
+    db: AsyncSession,
+    *,
+    api_key_id: int | None,
+    caller: User,
+    role_id: int,
+) -> None:
+    """Raise 403 ``api_key_not_allowed`` when a key widens the workflow of a role a protected account holds.
+
+    A workflow widens a role when it gains a status transition or loses a
+    field rule (a rule only makes a field required or read-only). The caller
+    calls this only for such a change; narrowing stays key-accessible.
+    """
+    if api_key_id is None:
         return
     if await _protected_hold_role(db, caller, role_id):
         raise _refusal()

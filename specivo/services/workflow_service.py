@@ -647,6 +647,24 @@ class WorkflowService:
         await session.flush()
         await self.invalidate_cache(tracker_id)
 
+    async def adds_transitions(
+        self, session: AsyncSession, tracker_id: int, role_id: int, transitions: list[dict]
+    ) -> bool:
+        """Whether replacing tracker+role's transitions with *transitions* adds one it does not have."""
+        stmt = select(WorkflowTransition.old_status_id, WorkflowTransition.new_status_id).where(
+            WorkflowTransition.tracker_id == tracker_id, WorkflowTransition.role_id == role_id
+        )
+        current = {tuple(row) for row in (await session.execute(stmt)).all()}
+        wanted = {(t.get("old_status_id"), t.get("new_status_id")) for t in transitions}
+        return not wanted <= current
+
+    async def field_rule_role_id(self, session: AsyncSession, rule_id: int) -> int:
+        """The role a field rule applies to, else ``NotFoundError``."""
+        role_id = await session.scalar(select(WorkflowFieldRule.role_id).where(WorkflowFieldRule.id == rule_id))
+        if role_id is None:
+            raise NotFoundError(_("Workflow field rule not found"))
+        return role_id
+
     async def bulk_replace_transitions(
         self,
         session: AsyncSession,
