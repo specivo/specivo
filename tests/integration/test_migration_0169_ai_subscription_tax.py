@@ -12,7 +12,7 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 
 
 async def test_tax_migration_preserves_existing_data_in_both_directions():
-    upgrade = ScriptDirectory.from_config(Config("alembic.ini")).get_revision("0168")
+    upgrade = ScriptDirectory.from_config(Config("alembic.ini")).get_revision("0169")
     assert upgrade is not None and isinstance(upgrade.down_revision, str)
     predecessor = upgrade.down_revision
     account_id = subscription_id = None

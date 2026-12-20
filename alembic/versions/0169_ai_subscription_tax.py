@@ -1,15 +1,15 @@
 """Record invoice tax and the recoverable share on AI billing accounts.
 
-Revision ID: 0168
-Revises: 0163
+Revision ID: 0169
+Revises: 0168
 """
 
 import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0168"
-down_revision = "0163"
+revision = "0169"
+down_revision = "0168"
 branch_labels = None
 depends_on = None
 
