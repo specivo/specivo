@@ -10,7 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
-from specivo.mcp import server
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.docs import generate_setup_guide
 from specivo.mcp.register.links import specivo_get_links, specivo_link_suggestion
@@ -217,7 +216,7 @@ async def test_the_tool_is_registered_hinted_and_documented():
     assert specivo_link_suggestion.__doc__
     hints = TOOL_ANNOTATIONS["specivo_link_suggestion"]
     assert hints.read_only_hint is False and hints.destructive_hint is False
-    guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
+    guide = generate_setup_guide(fmt="generic")
     assert "specivo_link_suggestion" in guide
     assert "Possibly related" in guide
     assert "include_suggestions" in (specivo_get_links.__doc__ or "")

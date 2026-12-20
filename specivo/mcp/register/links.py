@@ -226,6 +226,12 @@ async def specivo_get_links(  # noqa: PLR0913 - one parameter per tool argument
     are in your time zone; the answer's ``window`` gives the exact bounds.
     ``to=`` follows only edges inside the window too.
 
+    A user you may not see in the user list is ``a person`` in ``by``,
+    ``on_behalf_of`` and ``confirmed_*``. Concepts people curate in the
+    glossary (specivo_glossary, any alias names the concept) are shown to
+    every reader of the project; an item whose text holds one of their terms
+    mentions it by rule (``{rule:glossary}``, label ``1.00``).
+
     Suggested links (kind ``similar``) are left out unless ``types`` names
     ``similar`` or ``include_suggestions`` is true. They are not links: they
     pair items whose content is close (same project, same embedding model)

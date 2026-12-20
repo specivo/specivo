@@ -173,8 +173,9 @@ path uses only the links in the window. The REST API takes the same three parame
 and `GET /api/v1/projects/{key}/links/`.
 
 **Suggested links.** `specivo_show_issue` and `specivo_read_wiki` end with a line `Possibly related
-(suggested, not linked):` listing up to five issues or pages of the same project whose content is
-close (with a score from 0 to 1) and that nothing links yet. `specivo_get_links` returns them only
+(suggested, not linked):` listing up to three issues or pages of the same project whose content is
+close and that nothing links yet (the line is left out with `metadata_only=true`; the scores, from 0
+to 1, come from `specivo_get_links`). `specivo_get_links` returns them only
 when asked: `include_suggestions=true` or `types=["similar"]` adds edges of kind `similar`, with
 `suggested: true` and the score in `label`. They are hints from the embeddings, not links.
 `specivo_link_suggestion(op="accept", ref, other_ref, link_type)` makes one a real link: a relation

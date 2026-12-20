@@ -17,14 +17,12 @@ from specivo.mcp.untrusted import UserText
     "specivo://docs/agent-setup",
     name="agent-setup",
     title="Specivo Agent Setup Guide",
-    description=(
-        "Dynamic setup guide for AI agents: key concepts, tool overview, standard workflows, and anti-patterns."
-    ),
+    description=("Setup guide for AI agents: key concepts, toolsets, standard workflows and anti-patterns."),
     mime_type="text/markdown",
 )
 async def agent_setup_resource() -> str:
     """Return the agent setup guide as an MCP resource."""
-    return generate_setup_guide(fmt="generic", mcp_server=mcp)
+    return generate_setup_guide(fmt="generic")
 
 
 def _tool_help_or_error(name: str) -> str:
@@ -52,8 +50,8 @@ async def tool_help_resource(name: str) -> str:
     user_text=UserText.NONE,
     annotations=TOOL_ANNOTATIONS["specivo_setup_guide"],
     summary=(
-        "The Specivo agent guide (concepts, workflows, toolsets) as CLAUDE.md, .cursorrules or plain Markdown. "
-        "tool='specivo_x' returns one tool's full description and parameter docs instead."
+        "The Specivo agent guide (concepts, toolsets, workflows); read once per session. tool='specivo_x' returns "
+        "one tool's full description and parameter docs instead."
     ),
     params={
         "tool": "A tool name: return its full help.",
@@ -77,8 +75,11 @@ async def specivo_setup_guide(
 ) -> str:
     """Return the AI agent setup guide for Specivo, or the full help of one tool.
 
-    Generates configuration content with key concepts, tool overview,
-    standard workflows, and anti-patterns. Call once, then save to your project.
+    The guide holds the key concepts, the toolsets, the standard workflows
+    as short steps and the anti-patterns; ``format`` changes only its header
+    and (for 'claude') adds the connection snippets. Read it once per
+    session; do not paste it into always-on instructions: per-tool detail is
+    in each tool's full help.
 
     ``tools/list`` carries short descriptions; pass ``tool=`` for a tool's full
     description and parameter docs (the same text as the resource
@@ -88,4 +89,4 @@ async def specivo_setup_guide(
     """
     if tool is not None:
         return _tool_help_or_error(tool)
-    return generate_setup_guide(fmt=format, mcp_server=mcp)
+    return generate_setup_guide(fmt=format)

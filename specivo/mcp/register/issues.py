@@ -203,6 +203,8 @@ async def specivo_show_issue(
     the issue page's "Time logged": people's time entries on the issue that
     you may read, without agent-logged entries or measured agent time; shown
     only with the view_time_entries permission.
+    ``Imported from: RT #123`` names the source of an imported issue
+    (specivo_search finds it by that number).
     Use metadata_only=true to skip the description body and save tokens
     (tags, commits, pull requests and links are still included).
     Use search= to extract only the section containing specific text.

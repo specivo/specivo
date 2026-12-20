@@ -108,7 +108,7 @@ async def test_inline_titles_are_cut(db_session, world):
 
 
 def test_the_tool_is_registered_and_announced():
-    guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
+    guide = generate_setup_guide(fmt="generic")
     assert "specivo_get_links" in guide
     assert specivo_get_links.__doc__ and "backlinks" in specivo_get_links.__doc__
 
@@ -199,8 +199,9 @@ async def test_get_links_from_a_version_with_its_assignees_and_tags(db_session, 
 
 
 def test_the_tool_documents_structured_nodes():
-    guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
-    assert "version:ACME/<name>" in guide
+    guide = generate_setup_guide(fmt="generic")
+    assert "version:ACME/" in guide
+    assert "version:ACME/<name>" in (server.mcp.tool_help("specivo_get_links") or "")
     doc = specivo_get_links.__doc__ or ""
     assert "degree" in doc and "attachments" in doc
 
@@ -287,7 +288,7 @@ async def test_search_expand_lists_the_links_of_the_top_hits(db_session, world):
 
 
 def test_the_tools_document_expand_paths_filters_and_compact():
-    guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
+    guide = generate_setup_guide(fmt="generic")
     for needle in ("expand=1", 'to="wiki:ACME/<slug>"', "filter=", 'format="compact"', "depth=3"):
         assert needle in guide
     doc = specivo_get_links.__doc__ or ""
@@ -325,7 +326,7 @@ async def test_read_wiki_and_get_links_show_cross_project_wiki_links(db_session,
 
 
 def test_the_guide_and_the_wiki_help_name_the_cross_project_syntax():
-    guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
+    guide = generate_setup_guide(fmt="generic")
     assert "[[KEY:Page title]]" in guide and "wiki:KEY/slug" in guide
     from specivo.mcp.register.wiki import specivo_create_wiki, specivo_read_wiki
 

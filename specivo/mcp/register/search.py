@@ -65,7 +65,9 @@ async def specivo_search(
     Use mode='keyword' for exact-text queries or mode='semantic' for conceptual
     lookups. Issue references such as ACME-42 work in every mode: the issue
     itself is listed first (also under a reference it had before a move), and
-    issues, comments and wiki pages mentioning it follow.
+    issues, comments and wiki pages mentioning it follow. An imported issue is
+    found by its source number too (``RT #123``, ``#123``, or a key such as
+    ``PROJ-7``).
 
     Returns results with type, title, subtitle, and snippet, after the number
     of matches (keyword search stops counting at 1000 and says ``1000+``); a decision hit is
