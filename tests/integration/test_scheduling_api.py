@@ -22,11 +22,14 @@ from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
+from specivo.models.workflow import WorkflowFieldRule
 from specivo.schemas.issue import IssueCreate
 from specivo.services import scheduling_service
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.auth_service import _make_access_token
 from specivo.services.issue_service import IssueService
+from specivo.services.workflow_service import WorkflowService
+from tests.factories.lookups import TrackerFactory
 from tests.factories.user import UserFactory
 from tests.integration.link_graph_helpers import World, build_world, grant
 
@@ -426,6 +429,40 @@ class TestPermissions:
         assert outsider.status_code == 404
         assert error(outsider)["code"] == "not_found"
         assert await reread(db_session, a, b, c) == [(dec(1), dec(5)), (dec(6), dec(10)), (dec(11), dec(12))]
+
+    async def test_a_read_only_due_date_blocks_a_cascade(self, client: AsyncClient, db_session, cast):
+        lead, follower, last = await chain(db_session, cast)
+        tracker = TrackerFactory.build(default_status_id=follower.status_id)
+        db_session.add(tracker)
+        await db_session.flush()
+        follower.tracker_id = tracker.id
+        [role] = await WorkflowService().role_ids(db_session, cast.alex, follower.project_id)
+        db_session.add(
+            WorkflowFieldRule(
+                tracker_id=tracker.id,
+                role_id=role,
+                status_id=follower.status_id,
+                field_name="due_date",
+                rule="readonly",
+            )
+        )
+        await db_session.commit()
+        preview = await client.post("/api/v1/scheduling/preview/", json=body(lead), headers=auth(cast.alex))
+        assert preview.status_code == 200, preview.text
+        plan = preview.json()
+        assert [(item["issue"], item["reason"]) for item in plan["blocked"]] == [
+            (follower.display_key, "workflow_rule")
+        ]
+        applied = await client.post(
+            "/api/v1/scheduling/apply/", json=body(lead, plan_token=plan["plan_token"]), headers=auth(cast.alex)
+        )
+        assert applied.status_code == 403, applied.text
+        assert error(applied)["code"] == "cascade_blocked"
+        assert await reread(db_session, lead, follower, last) == [
+            (dec(1), dec(5)),
+            (dec(6), dec(10)),
+            (dec(11), dec(12)),
+        ]
 
     async def test_a_private_successor_is_only_flagged_and_blocks_apply(self, client: AsyncClient, db_session, cast):
         a = await dated(db_session, cast, "Design", dec(1), dec(5))

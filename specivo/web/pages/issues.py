@@ -1102,12 +1102,11 @@ async def move_issue_form(
 
     try:
         moved = await _issue_svc.move(db, issue, target, user, notes=notes or None)
-    except ValidationError as exc:
-        raise HTTPException(status_code=400, detail=exc.message) from exc
     except AppError as exc:
-        # A field rule of the issue's status protects a field the move would clear.
-        if exc.code not in WORKFLOW_CODES:
-            raise
-        raise HTTPException(status_code=422, detail=exc.message) from exc
+        if isinstance(exc, ValidationError):
+            raise HTTPException(status_code=400, detail=exc.message) from exc
+        if exc.code in WORKFLOW_CODES:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        raise
 
     return redirect_to(f"/issue/{moved.display_key}/", status_code=302)

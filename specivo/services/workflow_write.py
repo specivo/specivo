@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -136,8 +136,8 @@ def _field_change(write: WorkflowWrite, field_name: str) -> _FieldChange:
     return _FieldChange(requested=requested, new=new_val, current=current_val, entering=entering)
 
 
-def check_field_changes(write: WorkflowWrite, rules: Mapping[str, str]) -> None:
-    for field_name, rule in sorted(rules.items()):
+def check_field_changes(write: WorkflowWrite, rules: Iterable[tuple[str, str]]) -> None:
+    for field_name, rule in sorted(rules):
         broken = _RULE_BROKEN.get((write.kind, rule))
         if broken is not None and broken(_field_change(write, field_name)):
             raise _rule_error(rule, field_name)

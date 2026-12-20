@@ -7,7 +7,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from sqlalchemy import delete, exists, func, select, text
+from sqlalchemy import delete, exists, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -218,9 +218,7 @@ class WorkflowService:
 
     async def _has_any_transitions(self, session: AsyncSession) -> bool:
         """Check if the workflow_transitions table has any rows."""
-        stmt = select(func.count()).select_from(WorkflowTransition)
-        result = await session.execute(stmt)
-        return (result.scalar() or 0) > 0
+        return bool(await session.scalar(select(exists().select_from(WorkflowTransition))))
 
     async def role_ids(self, session: AsyncSession, user: User, project_id: int) -> list[int]:
         """The ids of the roles *user* holds in *project_id* (``permission_service.get_user_roles``).
@@ -240,7 +238,7 @@ class WorkflowService:
 
     async def default_status_id(self, session: AsyncSession, tracker_id: int) -> int:
         """Return the tracker's default_status_id, or the first status by position: where a new issue starts."""
-        tracker = await session.scalar(select(Tracker).where(Tracker.id == tracker_id))
+        tracker = await session.get(Tracker, tracker_id)
         if tracker is None:
             raise NotFoundError(f"Tracker {tracker_id} not found")
         if tracker.default_status_id is not None:
@@ -359,10 +357,9 @@ class WorkflowService:
         """Raise (422) when *user*'s workflow forbids *write*: its transition, then the field rules of its status."""
         if self.bypasses(user, write.issue.project_id):
             return
-        if write.requires_transition:
-            await self._check_transition(session, write, user)
+        role_ids = await self._check_transition(session, write, user) if write.requires_transition else None
         if write.kind != "template":  # a template is judged by its status only
-            await self._check_field_rules(session, write, user)
+            await self._check_field_rules(session, write, user, role_ids)
 
     async def validate_transition(
         self,
@@ -379,9 +376,10 @@ class WorkflowService:
         if not self.bypasses(user, issue.project_id):
             await self._check_transition(session, WorkflowWrite(issue, {}, new_status_id), user)
 
-    async def _check_transition(self, session: AsyncSession, write: WorkflowWrite, user: User) -> None:
+    async def _check_transition(self, session: AsyncSession, write: WorkflowWrite, user: User) -> list[int] | None:
+        """Check the transition and return the roles used to judge it."""
         if not await self._has_any_transitions(session):
-            return
+            return None
         issue = write.issue
         role_ids = await self.role_ids(session, user, issue.project_id)
         allowed = await self.get_allowed_statuses(session, write.target_tracker_id, role_ids, issue.status_id)
@@ -393,6 +391,7 @@ class WorkflowService:
                 field="tracker_id" if write.changes_tracker else None,
                 details={"allowed_status_ids": allowed},
             )
+        return role_ids
 
     @staticmethod
     async def _transition_denial(session: AsyncSession, write: WorkflowWrite, *, has_roles: bool) -> str:
@@ -442,11 +441,15 @@ class WorkflowService:
         if not self.bypasses(user, issue.project_id):
             await self._check_field_rules(session, WorkflowWrite(issue, update_data, target_status_id), user)
 
-    async def _check_field_rules(self, session: AsyncSession, write: WorkflowWrite, user: User) -> None:
-        rules = await self._governing_rules(session, write, user)
+    async def _check_field_rules(
+        self, session: AsyncSession, write: WorkflowWrite, user: User, role_ids: list[int] | None = None
+    ) -> None:
+        rules = await self._governing_rules(session, write, user, role_ids)
         check_field_changes(write, rules)
 
-    async def _governing_rules(self, session: AsyncSession, write: WorkflowWrite, user: User) -> dict[str, str]:
+    async def _governing_rules(
+        self, session: AsyncSession, write: WorkflowWrite, user: User, role_ids: list[int] | None
+    ) -> list[tuple[str, str]]:
         """The field rules *user*'s roles give the status *write* ends in: one query when the tracker has none.
 
         A tracker change in the same write keeps the current tracker's
@@ -458,9 +461,10 @@ class WorkflowService:
         if not await self._has_field_rules(session, tracker_id) and not (
             leaving_tracker is not None and await self._has_field_rules(session, leaving_tracker)
         ):
-            return {}
+            return []
 
-        role_ids = await self.role_ids(session, user, issue.project_id)
+        if role_ids is None:
+            role_ids = await self.role_ids(session, user, issue.project_id)
         if not role_ids:
             raise AppError(
                 code="workflow_no_project_role",
@@ -468,11 +472,11 @@ class WorkflowService:
                 status_code=422,
             )
 
-        rules = dict(await self.get_field_rules(session, tracker_id, role_ids, write.target_status_id))
+        rules = list((await self.get_field_rules(session, tracker_id, role_ids, write.target_status_id)).items())
         if leaving_tracker is not None:
             # What the current tracker protects can't be escaped by changing the tracker in the same request.
             current = await self.get_field_rules(session, leaving_tracker, role_ids, issue.status_id)
-            rules.update({name: rule for name, rule in current.items() if rule == "readonly"})
+            rules.extend((name, rule) for name, rule in current.items() if rule == "readonly")
         return rules
 
     # ------------------------------------------------------------------

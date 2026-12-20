@@ -9,7 +9,7 @@
   role on a public project) and fail closed without one; an administrator
   bypasses only where ``admin_reaches``.
 - Sprint completion and the parent roll-up are outside field rules; a
-  recurring pattern's template status is judged when the pattern is saved.
+  recurring pattern's template status is judged at save time and again at generation.
 
 In the world, ``Reporter`` (``rita``) has no transition and, in ``Open``, a
 read-only target version and a required estimate; ``Manager`` (``mona``) may
@@ -38,7 +38,8 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.sprint import Sprint
 from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
 from specivo.schemas.issue import IssueCreate, IssueUpdate
-from specivo.schemas.recurring_pattern import RecurringPatternCreate
+from specivo.schemas.recurring_pattern import RecurringPatternCreate, RecurringPatternUpdate
+from specivo.schemas.workflow import TransitionCreate
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import ProjectScope, bound_scope
 from specivo.services.auth_service import _make_access_token
@@ -46,7 +47,7 @@ from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.recurring_pattern_service import RecurringPatternService
 from specivo.services.sprint_service import SprintService
-from specivo.services.workflow_service import WorkflowService
+from specivo.services.workflow_service import WorkflowService, WorkflowWrite
 from tests.factories.lookups import TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.user import UserFactory
@@ -243,6 +244,60 @@ async def test_an_agent_meets_its_persons_required_fields_on_create(client: Asyn
     assert _error_code(resp) == REFUSED
 
 
+async def test_a_tracker_edit_checks_required_and_readonly_rules_for_the_same_field(
+    client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld
+) -> None:
+    w = world
+    destination = TrackerFactory.build(name="Required date tracker", default_status_id=w.open.id)
+    db_session.add(destination)
+    await db_session.flush()
+    [role] = await WorkflowService().role_ids(db_session, w.user("mona"), w.project.id)
+    db_session.add(
+        WorkflowTransition(tracker_id=destination.id, role_id=role, old_status_id=w.open.id, new_status_id=w.open.id)
+    )
+    for tracker_id, rule in [(w.tracker.id, "readonly"), (destination.id, "required")]:
+        db_session.add(
+            WorkflowFieldRule(
+                tracker_id=tracker_id, role_id=role, status_id=w.open.id, field_name="due_date", rule=rule
+            )
+        )
+    await db_session.flush()
+    seed = await stored_seed(db_session, w)
+    data = {"tracker_id": destination.id, "lock_version": seed.lock_version}
+    url = f"/issues/{w.seed_key}/"
+
+    missing = await _send(client, w, "mona", "PATCH", url, data)
+    assert missing.status_code == 422, missing.text
+    assert _error_code(missing) == "workflow_field_required"
+
+    changed = await _send(client, w, "mona", "PATCH", url, {**data, "due_date": "2026-12-10"})
+    assert changed.status_code == 422, changed.text
+    assert _error_code(changed) == "workflow_field_readonly"
+    assert (await stored_seed(db_session, w)).tracker_id == w.tracker.id
+
+
+async def test_bulk_transition_refuses_a_missing_required_field(
+    client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld
+) -> None:
+    w = world
+    [role] = await WorkflowService().role_ids(db_session, w.user("mona"), w.project.id)
+    db_session.add(
+        WorkflowFieldRule(
+            tracker_id=w.tracker.id, role_id=role, status_id=w.closed.id, field_name="due_date", rule="required"
+        )
+    )
+    await db_session.flush()
+
+    data = {"issue_ids": [w.seed_id], "updates": {"status_id": w.closed.id}}
+    resp = await _send(client, w, "mona", "POST", "/issues/bulk-update/", data)
+
+    assert resp.status_code == 200
+    assert resp.json()["succeeded"] == []
+    [failed] = resp.json()["failed"]
+    assert failed["error"]["code"] == "workflow_field_required"
+    assert (await stored_seed(db_session, w)).status_id == w.open.id
+
+
 async def test_the_new_issue_form_starts_on_the_trackers_default_status(
     client: AsyncClient, world: WorkflowWorld
 ) -> None:
@@ -431,6 +486,7 @@ async def _public_project_with_non_member_rule(db: AsyncSession, w: WorkflowWorl
     project = ProjectFactory.build(key="WEWQ", identifier="wew-public", is_public=True)
     db.add(project)
     await db.flush()
+    db.add(EnabledModule(project_id=project.id, name="issue_tracking"))
     non_member = await db.scalar(select(Role).where(Role.builtin == RoleBuiltin.NON_MEMBER))
     assert non_member is not None
     db.add(
@@ -459,8 +515,37 @@ async def test_a_non_member_editor_is_held_to_the_non_member_roles_field_rules(
     await db_session.flush()
     data = IssueUpdate(subject="Renamed", lock_version=issue.lock_version)
     with pytest.raises(AppError) as refused:
-        await WorkflowService().validate_field_rules(db_session, issue, data, outsider, issue.status_id)
+        await WorkflowService().check_write(db_session, WorkflowWrite(issue, data, issue.status_id), outsider)
     assert refused.value.code == "workflow_field_readonly"
+
+
+async def test_non_member_transition_uses_the_non_member_role_over_rest(
+    client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld
+) -> None:
+    w = world
+    _project, issue = await _public_project_with_non_member_rule(db_session, w)
+    outsider = UserFactory.build(login="wew_transition_outsider", status="active")
+    db_session.add(outsider)
+    role = await db_session.scalar(select(Role).where(Role.builtin == RoleBuiltin.NON_MEMBER))
+    assert role is not None
+    role.permissions = list(set(role.permissions) | {"view_issues", "edit_issues"})
+    await db_session.flush()
+    clear_role_cache(db_session)
+    w.users["outsider"] = outsider
+    payload = {"status_id": w.closed.id, "lock_version": issue.lock_version}
+    url = f"/issues/{issue.display_key}/"
+
+    denied = await _send(client, w, "outsider", "PATCH", url, payload)
+    assert denied.status_code == 422, denied.text
+    assert _error_code(denied) == "workflow_transition_denied"
+
+    await WorkflowService().create_transition(
+        db_session,
+        TransitionCreate(tracker_id=w.tracker.id, role_id=role.id, old_status_id=w.open.id, new_status_id=w.closed.id),
+    )
+    allowed = await _send(client, w, "outsider", "PATCH", url, payload)
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["status"]["id"] == w.closed.id
 
 
 async def test_field_rules_fail_closed_for_a_user_without_a_role(
@@ -485,15 +570,17 @@ async def test_an_administrator_bypasses_only_inside_the_keys_project_limit(
     admin = w.user("ada")
     data = IssueUpdate(fixed_version_id=w.second.id, estimated_hours=None, lock_version=seed.lock_version)
     workflow = WorkflowService()
+    transition_write = WorkflowWrite(seed, {}, w.closed.id)
+    field_write = WorkflowWrite(seed, data, seed.status_id)
     with bound_scope(ProjectScope(frozenset({w.project.id}))):
-        await workflow.validate_transition(db_session, seed, w.closed.id, admin)
-        await workflow.validate_field_rules(db_session, seed, data, admin, seed.status_id)
+        await workflow.check_write(db_session, transition_write, admin)
+        await workflow.check_write(db_session, field_write, admin)
     with bound_scope(ProjectScope(frozenset({w.project.id + 100000}))):
         with pytest.raises(AppError) as transition:
-            await workflow.validate_transition(db_session, seed, w.closed.id, admin)
+            await workflow.check_write(db_session, transition_write, admin)
         assert transition.value.code == "workflow_transition_denied"
         with pytest.raises(AppError) as fields:
-            await workflow.validate_field_rules(db_session, seed, data, admin, seed.status_id)
+            await workflow.check_write(db_session, field_write, admin)
         assert fields.value.code == "workflow_no_project_role"
 
 
@@ -562,8 +649,6 @@ async def test_someone_else_editing_a_pattern_must_be_allowed_its_template_statu
     db_session: AsyncSession, world: WorkflowWorld
 ) -> None:
     """mona's series creates in Closed; rita, who may not, cannot put her content into it."""
-    from specivo.schemas.recurring_pattern import RecurringPatternUpdate
-
     w = world
     service = RecurringPatternService()
     pattern = await service.create(db_session, w.project, _pattern(w, w.closed.id), w.user("mona"))
@@ -575,6 +660,31 @@ async def test_someone_else_editing_a_pattern_must_be_allowed_its_template_statu
     # Refused before anything changed; the author's own edits are not judged again.
     own = RecurringPatternUpdate(template_subject="Mona's text", lock_version=pattern.lock_version)
     await service.update(db_session, pattern, own, w.user("mona"))
+
+
+@pytest.mark.parametrize("operation", ["change_tracker", "split"])
+async def test_recurring_template_change_checks_the_destination_status(
+    db_session: AsyncSession, world: WorkflowWorld, operation: str
+) -> None:
+    w = world
+    service = RecurringPatternService()
+    original = _pattern(w, w.closed.id)
+    pattern = await service.create(db_session, w.project, original, w.user("mona"))
+    destination = TrackerFactory.build(default_status_id=w.open.id)
+    db_session.add(destination)
+    await db_session.flush()
+
+    with pytest.raises(AppError, match="Transition from status") as refused:
+        if operation == "change_tracker":
+            update = RecurringPatternUpdate(template_tracker_id=destination.id, lock_version=pattern.lock_version)
+            await service.update(db_session, pattern, update, w.user("mona"))
+        else:
+            data = original.model_copy(update={"template_tracker_id": destination.id})
+            await service.split_from(db_session, pattern, datetime(2026, 12, 2, 9, tzinfo=UTC), data, w.user("mona"))
+
+    assert refused.value.code == "workflow_transition_denied"
+    assert pattern.template_tracker_id == w.tracker.id
+    assert pattern.until is None
 
 
 async def test_a_move_lands_only_in_a_status_the_mover_may_create_in_there(
