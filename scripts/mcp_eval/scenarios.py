@@ -280,8 +280,8 @@ SCENARIOS: tuple[Scenario, ...] = (
         (
             Step(
                 "specivo_add_relation",
-                {"issue_ref": "{P}-1", "issue_to_key": "{P}-4", "relation_type": "blocks"},
-                {"issue_ref": "{P}-1", "issue_to_key": "{P}-4", "relation_type": "blocks"},
+                {"issue_ref": "{P}-1", "other_ref": "{P}-4", "relation_type": "blocks"},
+                {"issue_ref": "{P}-1", "other_ref": "{P}-4", "relation_type": "blocks"},
             ),
         ),
     ),
@@ -333,8 +333,8 @@ SCENARIOS: tuple[Scenario, ...] = (
             Step("specivo_list_metadata_schemas", {"project_key": "{P}"}, optional=True),
             Step(
                 "specivo_metadata",
-                {"target_ref": "issue:{P}-1", "key": "component", "op": "set", "value": "backend"},
-                {"target_ref": "{P}-1", "key": "component", "op": "set", "value": "backend"},
+                {"ref": "issue:{P}-1", "key": "component", "op": "set", "value": "backend"},
+                {"ref": "{P}-1", "key": "component", "op": "set", "value": "backend"},
             ),
         ),
     ),
@@ -345,12 +345,12 @@ SCENARIOS: tuple[Scenario, ...] = (
             Step(
                 "specivo_metadata",
                 {
-                    "target_ref": "issue:{P}-2",
+                    "ref": "issue:{P}-2",
                     "key": "commits",
                     "op": "append",
                     "value": "3f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39",
                 },
-                {"target_ref": "{P}-2", "key": "commits", "op": "append", "value": "3f2a9c1e"},
+                {"ref": "{P}-2", "key": "commits", "op": "append", "value": "3f2a9c1e"},
             ),
         ),
     ),
@@ -361,8 +361,8 @@ SCENARIOS: tuple[Scenario, ...] = (
             Step("specivo_list_tags", {"project_key": "{P}"}, optional=True),
             Step(
                 "specivo_tag",
-                {"target_ref": "{P}-4", "op": "add", "value": "backend"},
-                {"target_ref": "{P}-4", "op": "add", "value": "backend"},
+                {"ref": "{P}-4", "op": "add", "value": "backend"},
+                {"ref": "{P}-4", "op": "add", "value": "backend"},
             ),
         ),
     ),
@@ -372,8 +372,8 @@ SCENARIOS: tuple[Scenario, ...] = (
         (
             Step(
                 "specivo_tag",
-                {"target_ref": "wiki:{P}/release-process", "op": "add", "value": ["docs"]},
-                {"target_ref": "wiki:{P}/release-process", "op": "add", "value": "docs"},
+                {"ref": "wiki:{P}/release-process", "op": "add", "value": ["docs"]},
+                {"ref": "wiki:{P}/release-process", "op": "add", "value": "docs"},
             ),
         ),
     ),

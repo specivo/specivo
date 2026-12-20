@@ -40,6 +40,8 @@ async def specivo_log_time(
     working time: it is measured and shown on the issue's Time tab and in the
     reports. An entry an agent logs is marked as agent-logged, shown as an
     estimate, and never counted in people's hours or added to measured time.
+    Needs log_time on the project; reading logged time needs
+    view_time_entries (the seeded Agent role has both).
     """
     from datetime import date
     from decimal import Decimal

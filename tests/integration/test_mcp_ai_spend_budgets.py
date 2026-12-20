@@ -27,6 +27,7 @@ from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.docs import generate_setup_guide
 from specivo.mcp.register.ai_spend import specivo_ai_spend_budgets
+from specivo.mcp.server import mcp as mcp_server
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.security_audit_service import AuditEvent
@@ -156,5 +157,5 @@ async def test_administrators_budget_company_accounts_and_payers(b: Billing, key
 async def test_the_tool_is_annotated_and_documented() -> None:
     hints = TOOL_ANNOTATIONS["specivo_ai_spend_budgets"]
     assert hints.read_only_hint is False and hints.destructive_hint is True and hints.idempotent_hint is False
-    guide = generate_setup_guide()
-    assert "specivo_ai_spend_budgets" in guide and "### Budget AI spend" in guide
+    assert "budgets" in generate_setup_guide()
+    assert "thresholds" in (mcp_server.tool_help("specivo_ai_spend_budgets") or "")

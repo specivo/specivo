@@ -11,7 +11,6 @@ import pytest
 from mcp.types import ToolAnnotations
 
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
-from specivo.mcp.docs import generate_setup_guide
 from specivo.mcp.server import mcp
 
 pytestmark = pytest.mark.unit
@@ -144,9 +143,3 @@ async def test_hints_reach_the_tool_list() -> None:
         "idempotentHint": False,
         "openWorldHint": False,
     }
-
-
-def test_the_setup_guide_tells_clients_the_hints_are_reliable() -> None:
-    hints = generate_setup_guide(fmt="generic").split("## Tool hints", 1)[1].split("\n## ", 1)[0]
-    for word in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
-        assert word in hints

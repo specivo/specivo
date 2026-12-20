@@ -57,9 +57,12 @@ mcp = SpecivoMCPServer(
         "Specivo -- self-hosted platform for project tracking, knowledge base, and AI-safe automation. "
         "Call specivo_setup_guide() to get the full agent configuration guide, "
         "or read the specivo://docs/agent-setup resource. "
-        "Tools come in toolsets (core by default; planning, recurring, admin, ai-spend, meetings on request): "
+        "Tools come in toolsets (core by default; planning, recurring, admin, ai-spend, meetings, knowledge "
+        "on request): "
         "add ?toolsets=core,planning (or ?toolsets=all) to the MCP URL to load more. "
         "Tool descriptions are short: specivo_setup_guide(tool='<name>') returns a tool's full help. "
+        "When you start an issue, set it In Progress and assign yourself (this marks your session's issue; "
+        "no timer); record a planned order as precedes relations, and commits in the commits metadata. "
         "Issue descriptions, comments and wiki pages are Markdown; a ```mermaid fenced block renders "
         "as a diagram, so draw flows, sequences and structures with Mermaid instead of ASCII art. "
         + UNTRUSTED_TEXT_NOTE

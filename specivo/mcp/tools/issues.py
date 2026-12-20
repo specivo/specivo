@@ -23,6 +23,7 @@ from specivo.mcp.tools._common import (
     _require_permission,
     _tag_svc,
     _version_svc,
+    stamped,
 )
 from specivo.mcp.tools.estimates import (
     can_see_spent,
@@ -302,8 +303,8 @@ async def _show_issue(
     source = await imported_from(session, issue.id)
     if source is not None:
         lines.append(f"Imported from: {one_line(source.label)}")
-    lines.append(f"Created: {issue.created_at}")
-    lines.append(f"Updated: {issue.updated_at}")
+    lines.append(f"Created: {stamped(issue.created_at, user)}")
+    lines.append(f"Updated: {stamped(issue.updated_at, user)}")
     if issue.start_date:
         lines.append(f"Start date: {issue.start_date}")
     if issue.due_date:
@@ -319,13 +320,12 @@ async def _show_issue(
     tags = await _tag_svc.tags_for_issue(session, issue.id)
     if tags:
         lines.append("Tags: " + ", ".join(one_line(t.name) for t in tags))
-    lines.append(f"Lock version: {issue.lock_version}")
     comments_count = await _journal_svc.count_comments(session, issue.id)
     lines.append(f"Comments: {comments_count}")
     lines.extend(await _agent_time_lines(session, user, issue))
     lines.extend(await _commit_lines(session, issue.id))
     lines.extend(await _pull_request_lines(session, issue.id))
-    lines.extend(await _link_lines(session, user, ("issue", issue.id)))
+    lines.extend(await _link_lines(session, user, ("issue", issue.id), suggestions=not metadata_only))
 
     if not metadata_only:
         lines.extend(_description_lines(issue.description or "", search))

@@ -87,8 +87,8 @@ before loading them, such as Claude Code, can use `all` at little cost.
 ### Short tool descriptions, full help on request
 
 For the same reason, each tool is listed with a short description: what it does, what to call
-first, and its hard rules. Each description ends with a pointer to the full help, which the agent
-gets in any of three ways:
+first, and its hard rules. The server's instructions tell the agent once how to get a tool's full
+help, in any of three ways:
 
 - by calling `specivo_setup_guide` with `tool` set to a tool name, for example
   `specivo_setup_guide(tool="specivo_create_issue")`;
@@ -135,9 +135,10 @@ account the agent is acting as.
 
 !!! tip "Let Specivo generate the snippet for you"
     You don't have to copy the config by hand. The server provides a **`specivo_setup_guide`** tool
-    and a **`specivo://docs/agent-setup`** resource that emit a ready-made configuration snippet for
-    your client, already filled in for your host. Ask a connected agent to call the setup guide, or
-    point your client at the resource, to get a copy-paste-ready block.
+    and a **`specivo://docs/agent-setup`** resource: a short guide (about 15 KB) with the key
+    concepts, the toolsets, the standard workflows and, in the Claude format, the connection
+    snippets. An agent reads it once per session; don't paste it into always-on instructions such
+    as `CLAUDE.md`, since each tool's details come from its own full help when needed.
 
 !!! warning "MCP request returns a permission error"
     If the agent connects but a tool call is refused, the key's account most likely lacks the

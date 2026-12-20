@@ -89,13 +89,13 @@ DecisionOp = Literal["list", "get", "create", "update", "supersede", "link", "un
         "lock_version": "",
         "by": "",
         "link_type": "",
-        "target_ref": "",
+        "other_ref": "",
         "link_id": "",
         "since": "",
         "until": "",
         "decider": "",
         "q": "",
-        "item_ref": "",
+        "ref": "",
         "limit": "",
         "offset": "",
     },
@@ -157,11 +157,11 @@ async def specivo_decisions(  # noqa: PLR0913
         Literal["implemented_by", "documented_in", "relates"] | None,
         Field(description="link: implemented_by an issue, documented_in a wiki page, relates either."),
     ] = None,
-    target_ref: Annotated[
+    other_ref: Annotated[
         str | None, Field(description="link/unlink: an issue (ACME-20) or a page (wiki:ACME/slug).", max_length=512)
     ] = None,
     link_id: Annotated[
-        int | None, Field(description="unlink: the link's id (#id in op=get), instead of target_ref.")
+        int | None, Field(description="unlink: the link's id (#id in op=get), instead of other_ref.")
     ] = None,
     since: Annotated[
         str | None, Field(description="list: decided (or recorded, when no day was given) on or after; YYYY-MM-DD, 7d.")
@@ -171,7 +171,7 @@ async def specivo_decisions(  # noqa: PLR0913
     q: Annotated[
         str | None, Field(description="list: text in the title, statement or rationale.", max_length=500)
     ] = None,
-    item_ref: Annotated[
+    ref: Annotated[
         str | None,
         Field(description="list: an issue or page; the decisions taken there or linked to it.", max_length=512),
     ] = None,
@@ -187,7 +187,7 @@ async def specivo_decisions(  # noqa: PLR0913
     not open is refused like a missing one.
 
     - ``list``: newest first, one line each. Filters ``status``, ``since`` /
-      ``until``, ``decider``, ``q``, ``item_ref``.
+      ``until``, ``decider``, ``q``, ``ref``.
     - ``get``: one decision: status, deciders, source, supersedes /
       superseded by, who recorded it (and for whom), links with their ids,
       statement and rationale.
@@ -196,8 +196,8 @@ async def specivo_decisions(  # noqa: PLR0913
       one is a conflict: read again).
     - ``supersede``: decision ``number`` is superseded by decision ``by``; a
       cycle is refused (``supersede_cycle``).
-    - ``link`` / ``unlink``: ``link_type`` and ``target_ref``; unlink by
-      ``link_id`` or ``target_ref``.
+    - ``link`` / ``unlink``: ``link_type`` and ``other_ref``; unlink by
+      ``link_id`` or ``other_ref``.
     """
     call = DecisionCall(
         number=number,
@@ -212,13 +212,13 @@ async def specivo_decisions(  # noqa: PLR0913
         lock_version=lock_version,
         by=by,
         link_type=link_type,
-        target_ref=target_ref,
+        other_ref=other_ref,
         link_id=link_id,
         since=since,
         until=until,
         decider=decider,
         q=q,
-        item_ref=item_ref,
+        ref=ref,
         limit=limit,
         offset=offset,
     )
@@ -400,12 +400,12 @@ async def specivo_knowledge_report(
     user_text=UserText.NONE,
     annotations=TOOL_ANNOTATIONS["specivo_dismiss_finding"],
     summary="Dismiss a knowledge health finding until its facts change.",
-    params={"project_key": "", "rule": "", "subject_ref": "ACME-12, wiki:ACME/slug, decision:ACME/3.", "reason": ""},
+    params={"project_key": "", "rule": "", "ref": "ACME-12, wiki:ACME/slug, decision:ACME/3.", "reason": ""},
 )
 async def specivo_dismiss_finding(
     project_key: Annotated[str, Field(description="Project key, e.g. ACME.")],
     rule: Annotated[str, Field(description="The finding's rule, e.g. stale_page.", max_length=40)],
-    subject_ref: Annotated[
+    ref: Annotated[
         str, Field(description="The finding's subject: ACME-12, wiki:ACME/<slug> or decision:ACME/<n>.", max_length=512)
     ],
     reason: Annotated[str | None, Field(description="Why it needs no action (shown with it).", max_length=255)] = None,
@@ -419,4 +419,4 @@ async def specivo_dismiss_finding(
     that does not exist (any more), is not found.
     """
     async with _get_session_and_user() as (session, user):
-        return await dismiss_finding(session, user, project_key, rule, subject_ref, reason)
+        return await dismiss_finding(session, user, project_key, rule, ref, reason)

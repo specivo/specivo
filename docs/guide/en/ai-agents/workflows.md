@@ -1,5 +1,5 @@
 ---
-description: Practical things to ask a Specivo-connected AI agent to do — gather context, create issues, resolve and log time, append commit metadata, and build a wiki page.
+description: Practical things to ask a Specivo-connected AI agent to do — gather context, start work on an issue, record a plan as relations, create issues, resolve and log time, append commit metadata, and build a wiki page.
 ---
 
 # Common workflows
@@ -22,6 +22,30 @@ The most useful habit is to have the agent orient itself before it acts. A good 
 > our auth conventions before you suggest anything."*
 
 This grounds the agent in your project's real state instead of guesses.
+
+## Start work on an issue
+
+When the agent takes an issue, it should mark it before it does anything else:
+
+> *"Start on ACME-42: read its context pack, then set it In Progress and assign it to yourself."*
+
+Setting an issue In Progress (or another status of the active group) and assigning it to the agent marks
+the issue its session works on. The [AI usage reporter](reporting-ai-usage.md#measured-agent-time) files
+the session's usage and measured time under that issue. The agent should not start its timer just to
+mark an issue: there is one timer per account, so parallel agents on the same account would stop each
+other's.
+
+## Record a plan as relations
+
+When you plan work in a set order, have the agent record the order as issue relations, not as a list or
+a chart on a page:
+
+> *"Make ACME-50 the parent of these four steps, add a precedes relation between each step and the
+> next, and link the plan page to each issue."*
+
+The [timeline](../projects/timeline.md), the reschedule cascade and the at-risk markers read
+`precedes` and `blocks` relations; a numbered list or a Mermaid chart is only a picture for people. A
+typed `documents` link from the plan page to each issue keeps the page and the issues connected.
 
 ## Create an issue
 
@@ -99,7 +123,8 @@ and `pull_requests`).
 > branches."*
 
 Because these are array fields, appending adds to the list without overwriting earlier entries, so
-the metadata stays the single source of truth for what shipped. See
+the metadata stays the single source of truth for what shipped. Commit hashes, branch names and pull
+request links belong there, not in the description or a comment. See
 [Setting metadata values](../metadata/values.md).
 
 ## Build a wiki page incrementally

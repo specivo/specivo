@@ -194,13 +194,13 @@ def _seed_calls(s: Seed) -> list[tuple[str, dict[str, Any]]]:
             {"project_key": KEY, "tracker_id": s.tracker_id, "subject": TITLE, "parent_ref": f"{KEY}-1"},
         ),
         ("specivo_add_comment", {"issue_ref": f"{KEY}-1", "notes": BODY}),
-        ("specivo_add_relation", {"issue_ref": f"{KEY}-1", "issue_to_key": f"{KEY}-2", "relation_type": "blocks"}),
+        ("specivo_add_relation", {"issue_ref": f"{KEY}-1", "other_ref": f"{KEY}-2", "relation_type": "blocks"}),
         (
             "specivo_create_wiki",
             {"project_key": KEY, "title": "Quartz page TITLECANARY", "text": f"## Intro\n\n{BODY}"},
         ),
-        ("specivo_metadata", {"target_ref": f"{KEY}-1", "key": "note", "op": "set", "value": BODY}),
-        ("specivo_tag", {"target_ref": f"{KEY}-1", "op": "add", "value": "quartz TITLECANARY ‮"}),
+        ("specivo_metadata", {"ref": f"{KEY}-1", "key": "note", "op": "set", "value": BODY}),
+        ("specivo_tag", {"ref": f"{KEY}-1", "op": "add", "value": "quartz TITLECANARY ‮"}),
         (
             "specivo_create_metadata_schema",
             {
@@ -283,7 +283,7 @@ def _seed_calls(s: Seed) -> list[tuple[str, dict[str, Any]]]:
         ),
         (
             "specivo_decisions",
-            {"project_key": KEY, "op": "link", "number": 1, "link_type": "relates", "target_ref": f"{KEY}-2"},
+            {"project_key": KEY, "op": "link", "number": 1, "link_type": "relates", "other_ref": f"{KEY}-2"},
         ),
         (
             "specivo_glossary",
@@ -354,9 +354,9 @@ def _read_calls() -> list[tuple[str, dict[str, Any], bool]]:
         ("specivo_knowledge_report", {"project_key": KEY}, False),
         ("specivo_glossary", {"project_key": KEY, "op": "get", "concept": "quartz alias titlecanary"}, True),
         ("specivo_get_links", {"ref": "user:untx_admin", "types": ["authored", "commented"]}, False),
-        ("specivo_metadata", {"target_ref": f"{KEY}-1", "key": "note", "op": "get"}, True),
+        ("specivo_metadata", {"ref": f"{KEY}-1", "key": "note", "op": "get"}, True),
         ("specivo_list_metadata_schemas", {"project_key": KEY}, False),
-        ("specivo_tag", {"target_ref": f"{KEY}-1", "op": "get"}, False),
+        ("specivo_tag", {"ref": f"{KEY}-1", "op": "get"}, False),
         ("specivo_list_tags", {"project_key": KEY}, False),
         ("specivo_list_versions", {"project_key": KEY}, False),
         ("specivo_list_version_issues", {"project_key": KEY, "version_id": 0, "fields": "full"}, True),
@@ -375,7 +375,7 @@ def _read_calls() -> list[tuple[str, dict[str, Any], bool]]:
         ("specivo_ai_reimbursement_claims", {"op": "list"}, False),
         ("specivo_ai_spend_budgets", {"op": "list"}, False),
         # Writes that answer a stored name somebody else may have written; last, as they change the world.
-        ("specivo_tag", {"target_ref": f"{KEY}-1", "op": "set", "value": ["plain"]}, False),
+        ("specivo_tag", {"ref": f"{KEY}-1", "op": "set", "value": ["plain"]}, False),
         ("specivo_delete_tag", {"project_key": KEY, "tag_id": "_TAG_"}, False),
         ("specivo_delete_recurring_pattern", {"project_key": KEY, "pattern_id": "_PATTERN_"}, False),
         ("specivo_link", {"op": "remove", "ref": f"wiki:{KEY}/_SLUG_", "other_ref": f"{KEY}-1"}, False),

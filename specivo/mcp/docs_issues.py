@@ -1,53 +1,53 @@
-"""The issues part of the agent setup guide (``specivo.mcp.docs``): creating, estimating, scheduling, sub-issues."""
+"""The issue workflows of the agent setup guide (``specivo.mcp.docs``): start, plan, record, finish."""
 
 from __future__ import annotations
 
-#: The guide's workflows for issues: create, estimates, dates and the reschedule preview, the agenda, sub-issues.
-ISSUE_WORKFLOWS = """### Create an issue
-1. `specivo_list_lookups()` -- get tracker_id, priority_id
-2. `specivo_list_members(project_key)` -- get assigned_to_id
-3. `specivo_create_issue(project_key, tracker_id, subject, ...)`
+#: Start work, find context, record a plan, after committing, finish: the steps every agent repeats.
+WORK_WORKFLOWS = """### Start work on an issue
+1. `specivo_context_pack(ref)` -- what to read first (specs, decisions, related issues, people), ranked,
+   with excerpts, within `budget_tokens`.
+2. `specivo_update_issue(issue_ref, status_id=<In Progress>, assigned_to_id=<you>)` (an active status; ids from
+   `specivo_list_lookups` and `specivo_whoami`). This marks the issue your agent session works on:
+   reporter usage and measured agent time are filed under it. Mark each issue when you start it, also
+   a sub-issue. Do not start `specivo_timer` just to mark an issue: there is one timer per person, so
+   parallel agents would stop each other's.
 
-### Estimates and spent hours
-Issues have three built-in estimates, in decimal hours (1.5 = 1 h 30 min): `estimated_hours`,
-`original_estimate_hours` and `remaining_estimate_hours` on `specivo_create_issue` and
-`specivo_update_issue` (0 clears one; each is set only as given, the original estimate is not
-filled from `estimated_hours`). Use them, never a metadata key, for estimates.
-- `specivo_show_issue` shows the estimates and `Spent hours:` (people's logged time, as the issue
-  page's "Time logged"; not agent-logged entries or measured agent time).
-- `specivo_list_version_issues`, `specivo_list_sprint_issues` (with `fields` default or full) and
-  `specivo_list_issues` end each issue line with `[hours: est 4h, orig 4h, rem 2h, spent 1.5h]` and add
-  a `Hours (N issues): ...` total of the whole listing under the header, so "how many hours is this
-  release" is one call.
+### Find context
+- `specivo_search(query, project_key)` -- issues, comments and pages (hybrid by default; an issue key
+  finds the issue and what mentions it; `expand=1` adds each top hit's links).
+- `specivo_show_issue(issue_ref)` and `specivo_read_wiki(project_key, slug)` -- with `metadata_only=true`
+  for the fields and links without the body, `search=` for one section; then
+  `specivo_list_comments(issue_ref)` when `Comments: N` > 0.
+- `specivo_get_links(ref)` -- the link graph: backlinks, a second hop, everything in a release, tag or
+  component (`version:ACME/1.2`), the path between two items (`to=`), filters, `format="compact"`.
+- `specivo_resolve_refs(refs)` -- before you cite refs in an answer: still visible, current ref, url.
 
-### Reschedule with a preview
-Dates are plain calendar dates (`YYYY-MM-DD`). `specivo_update_issue(issue_ref, due_date="2026-12-08")`
-changes only that issue (`""` clears a date); when its dates now break a `precedes` relation the answer
-has a `Schedule conflicts:` line. To move the issues that follow it as well:
-1. `specivo_reschedule(issue_ref, due_date="2026-12-08")` -- a dry run: each move as
-   `ACME-14 2026-12-06..2026-12-10 -> 2026-12-09..2026-12-13 (follows ACME-12, delay 0)`, what blocks
-   it, the conflicts left and a `plan_token`. Nothing changes. A follower whose dates depend on issues
-   you may not see is `may move: ACME-16` (no dates); `hidden:` says such issues follow. Followers keep their duration;
-   `mode="shift"` moves them by the same days instead of only when they would overlap.
-2. `specivo_reschedule(issue_ref, due_date="2026-12-08", dry_run=false, plan_token="...")` -- applies
-   exactly that plan. All or nothing: anything `blocked`, or a hidden issue that would have to move,
-   refuses it (`cascade_blocked`);
-   dates changed meanwhile refuse it (`plan_changed`): run the dry run again.
+### Record a plan
+A planned order lives in relations, not in text, so the timeline, cascades and at-risk markers see it:
+1. A parent issue for the package, its steps as children (`parent_ref`).
+2. `specivo_add_relation(issue_ref="ACME-1", other_ref="ACME-2", relation_type="precedes")` for each
+   step that must come first (`blocks` when one cannot start before the other is done).
+3. On the plan's wiki page: `specivo_link(op="add", ref="wiki:ACME/<slug>", other_ref="ACME-1",
+   link_type="documents")` for each issue. A numbered list or a Mermaid chart on the page is a picture
+   for people, not the record.
+4. When the order changes, change the relations (`specivo_remove_relation`, `specivo_add_relation`).
 
-### Agenda: what is due and what is at risk
-1. `specivo_agenda()` -- your next 7 days by day, in your time zone: issues due (`due`) or starting
-   (`start`), versions, sprints and recurring tasks not generated yet (`recur`), meetings you take part in
-   (`10:00-10:45 meeting:ACME/12 Weekly sync (Asia/Bangkok)`, times in your zone), then `Overdue (N): ...`.
-2. `specivo_agenda(scope="project:ACME", since="2026-12-01", until="2026-12-31")` -- a project's month;
-   `scope="user:<login>"` reads a colleague's (only what you may see). `kinds=["issue_due"]` narrows it,
-   `format="json"` gives refs, URLs and markers to pass on (e.g. to `specivo_context_pack`).
-3. Markers: `!overdue`, and at risk: `!due_after_version(1.4.0: 2026-12-01)`, `!due_after_sprint(...)`,
-   `!starts_before_predecessor_ends(ACME-12 due ...)` (fix with `specivo_reschedule`), `!version_overdue`.
+### After committing
+`specivo_metadata(ref="ACME-12", key="commits", op="append", value="<full sha>")`, and the branch under
+`branches` (`specivo_list_metadata_schemas` shows the keys a project has). Commit hashes, branch names and
+PR links go into metadata, never into the description or a comment.
 
-### Sub-issues (parent and children)
-- `specivo_create_issue(..., parent_ref="ACME-12")` -- create a child of `ACME-12`
-- `specivo_update_issue(issue_ref, parent_ref="ACME-7")` -- re-parent; `parent_ref=""` makes it top-level;
-  omit `parent_ref` to leave the parent alone
-- `specivo_list_issues(project_key, parent_ref="ACME-12")` -- the direct children
-- Use a parent for "part of" structure, not a `relates` relation. Cycles and the depth limit are refused
-  with an error and nothing changes."""
+### Finish
+1. `specivo_update_issue(issue_ref, status_id=<Resolved>, done_ratio=100, notes="what shipped, how to check")`.
+2. Time: when the ai-usage reporter measures your sessions, log nothing (see "Time").
+
+### Create issues
+1. `specivo_list_lookups()` (tracker, status, priority ids) and `specivo_list_members(project_key)`.
+2. `specivo_create_issue(project_key, tracker_id, subject, ..., parent_ref=, tags=[...], metadata={...})`.
+- Estimates are the built-in `estimated_hours`, `original_estimate_hours`, `remaining_estimate_hours`
+  (decimal hours), never a metadata key.
+- Dates: `specivo_update_issue(due_date=...)` moves one issue; `specivo_reschedule(issue_ref, due_date=...)`
+  previews moving its `precedes` followers too (`dry_run=false` with the `plan_token` applies it).
+  `specivo_agenda()` lists what is due and at risk.
+- Lists: `specivo_list_issues` filters by `assignee` (`me`, `none`), `tag`, `release`, `parent_ref` and
+  `metadata_filters=["key=value"]`; follow `Next page: cursor=...` for long lists."""

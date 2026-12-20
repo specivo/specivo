@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError
-from specivo.mcp.docs import generate_setup_guide
+from specivo.mcp.server import mcp as mcp_server
 from specivo.mcp.tools import _get_links
 from specivo.services.concept_extraction import extract_project
 from tests.integration.concept_helpers import FakeModel, _no_queued_extraction, concept, enable
@@ -75,5 +75,5 @@ async def test_types_concept_lists_an_items_concepts_and_suggestions_when_asked(
 
 
 async def test_the_setup_guide_explains_concepts() -> None:
-    guide = generate_setup_guide()
-    assert "concept:ACME/<name>" in guide and "`mentions`" in guide
+    help_text = mcp_server.tool_help("specivo_get_links") or ""
+    assert "concept:ACME/<name>" in help_text and "``mentions``" in help_text

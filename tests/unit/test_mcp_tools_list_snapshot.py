@@ -76,7 +76,7 @@ async def _current() -> dict[str, Any]:
             (t.model_dump(by_alias=True, mode="json", exclude_none=True) for t in templates.resource_templates),
             key=lambda t: t["uriTemplate"],
         ),
-        "setup_guide": {fmt: generate_setup_guide(fmt=fmt, mcp_server=mcp) for fmt in ("claude", "cursor", "generic")},
+        "setup_guide": {fmt: generate_setup_guide(fmt=fmt) for fmt in ("claude", "cursor", "generic")},
     }
 
 

@@ -20,12 +20,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp import app as mcp_app
-from specivo.mcp import server
 from specivo.mcp.ai_subscription_tools import SubscriptionPeriod
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.auth import mcp_raw_key_var
-from specivo.mcp.docs import generate_setup_guide
 from specivo.mcp.register.ai_spend import specivo_ai_subscriptions
+from specivo.mcp.server import mcp as mcp_server
 from specivo.models.ai_subscription import AiSubscription, AiSubscriptionMember
 from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
@@ -127,13 +126,13 @@ async def _team(db: AsyncSession, w: World) -> AiSubscription:
 
 
 async def test_the_tool_documents_the_company_ops_and_keeps_its_hints() -> None:
-    description = server.mcp.tool_help("specivo_ai_subscriptions") or ""
+    description = mcp_server.tool_help("specivo_ai_subscriptions") or ""
     for word in ("company=true", "seat_count", "add_member", "end_member", "remove_member", "members"):
         assert word in description
     hints = TOOL_ANNOTATIONS["specivo_ai_subscriptions"]
     # remove_member deletes, add_member adds: neither read-only nor idempotent, and destructive.
     assert (hints.read_only_hint, hints.destructive_hint, hints.idempotent_hint) == (False, True, False)
-    assert "Register a company seat plan" in generate_setup_guide()
+    assert "add_member" in (mcp_server.tool_help("specivo_ai_subscriptions") or "")
 
 
 async def test_an_administrator_adds_a_plan_and_hands_out_seats(db_session: AsyncSession, w: World) -> None:

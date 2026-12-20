@@ -33,7 +33,7 @@ async def specivo_list_relations(
     user_text=UserText.NONE,
     annotations=TOOL_ANNOTATIONS["specivo_add_relation"],
     summary=(
-        "Relate two issues: 'issue_ref <relation_type> issue_to_key', e.g. ACME-1 blocks ACME-2. delay (days) only for "
+        "Relate two issues: 'issue_ref <relation_type> other_ref', e.g. ACME-1 blocks ACME-2. delay (days) only for "
         "precedes/follows."
     ),
     params={
@@ -43,7 +43,7 @@ async def specivo_list_relations(
 )
 async def specivo_add_relation(
     issue_ref: Annotated[str, Field(description="Source issue display key, e.g. ACME-12.")],
-    issue_to_key: Annotated[str, Field(description="Target issue display key, e.g. ACME-15.")],
+    other_ref: Annotated[str, Field(description="Target issue key, e.g. ACME-15.")],
     relation_type: Annotated[
         Literal[
             "relates",
@@ -66,7 +66,7 @@ async def specivo_add_relation(
     precedes, follows, copied_to, copied_from.
     """
     async with _get_session_and_user() as (session, user):
-        return await _add_relation(session, user, issue_ref, issue_to_key, relation_type, delay)
+        return await _add_relation(session, user, issue_ref, other_ref, relation_type, delay)
 
 
 @mcp.tool(

@@ -60,13 +60,13 @@ class DecisionCall:
     lock_version: int | None = None
     by: int | None = None
     link_type: str | None = None
-    target_ref: str | None = None
+    other_ref: str | None = None
     link_id: int | None = None
     since: str | None = None
     until: str | None = None
     decider: str | None = None
     q: str | None = None
-    item_ref: str | None = None
+    ref: str | None = None
     limit: int = 25
     offset: int = 0
 
@@ -207,7 +207,7 @@ async def _list(ctx: _Ctx) -> str:
         window=parse_window(call.since, call.until, tz=ctx.user.timezone),
         decider=call.decider,
         q=call.q,
-        item=call.item_ref,
+        item=call.ref,
     )
     rows, total = await _decisions.page(
         ctx.session, ctx.user, ctx.project, filters, offset=call.offset, limit=min(call.limit, LIST_LIMIT_MAX)
@@ -272,7 +272,7 @@ async def _link(ctx: _Ctx) -> str:
         ctx.project,
         decision,
         _require(ctx.call.link_type, "link_type", "link"),
-        _require(ctx.call.target_ref, "target_ref", "link"),
+        _require(ctx.call.other_ref, "other_ref", "link"),
         ctx.user,
         channel=CHANNEL_MCP,
     )
@@ -284,7 +284,7 @@ async def _unlink(ctx: _Ctx) -> str:
     decision = await _found(ctx, "unlink")
     link_id = call.link_id
     if link_id is None:
-        target = _require(call.target_ref, "link_id or target_ref", "unlink")
+        target = _require(call.other_ref, "link_id or other_ref", "unlink")
         link_id = await decision_relations.link_id_for(ctx.session, decision, target, call.link_type, ctx.user)
     await decision_relations.unlink(ctx.session, ctx.project, decision, link_id, ctx.user, channel=CHANNEL_MCP)
     return f"Removed link #{link_id}.\n" + await _one_text(ctx, decision)
