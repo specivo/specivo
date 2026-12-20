@@ -66,7 +66,6 @@ async def _link_lines(
     has them), and only when *suggestions* is true.
     """
     from specivo.core.constants import ENTITY_LINKS_MAX_LIMIT
-    from specivo.models.entity_link import KIND_TYPED_LINK
     from specivo.services.entity_link_kinds import KIND_RELATION, STORED_LINK_KINDS
 
     graph = await _link_svc.get_links(
@@ -77,40 +76,55 @@ async def _link_lines(
         kinds=STORED_LINK_KINDS | {KIND_RELATION} | _DECISION_LINE_KINDS,
         limit=ENTITY_LINKS_MAX_LIMIT,
     )
-    nodes = {n.ref: n for n in graph.nodes}
-    links_to: list[str] = []
-    linked_from: list[str] = []
-    related: list[str] = []
-    broken: list[str] = []
-    seen: set[tuple[str, str]] = set()
-    for edge in (e for e in graph.edges if e.kind not in _DECISION_LINE_KINDS):
-        if edge.broken:
-            if edge.target not in broken:
-                broken.append(one_line(edge.target))
-            continue
-        if edge.kind == KIND_RELATION:
-            node = nodes.get(edge.target)
-            if node is not None:
-                related.append(f"{one_line(edge.relation_type)} {_link_item(node)}{_marker(edge)}")
-            continue
-        other = edge.target if edge.direction == "out" else edge.source
-        if (edge.direction or "", other) in seen or other not in nodes:
-            continue
-        seen.add((edge.direction or "", other))
-        item = _link_item(nodes[other])
-        if edge.kind == KIND_TYPED_LINK and edge.label:
-            item += f" ({one_line(edge.label)})"
-        if edge.via and edge.direction == "in":
-            item += f" (comment {one_line(edge.via)})"
-        item += _marker(edge)
-        (links_to if edge.direction == "out" else linked_from).append(item)
-    lines = _capped("Links to", links_to) + _capped("Linked from", linked_from)
-    lines += _capped("Related", related) + _capped("Broken links", broken)
+    lists = _neighbour_lists(graph)
+    lines = [line for label, items in lists.items() for line in _capped(label, items)]
     lines += _decision_lines(graph)
     lines += await meeting_lines(session, user, root)
     if suggestions:
         lines += await _suggestion_lines(session, user, root)
     return lines
+
+
+def _neighbour_lists(graph: Any) -> dict[str, list[str]]:
+    """The items of the ``Links to``, ``Linked from``, ``Related`` and ``Broken links`` lines, in that order."""
+    nodes = {n.ref: n for n in graph.nodes}
+    lists: dict[str, list[str]] = {"Links to": [], "Linked from": [], "Related": [], "Broken links": []}
+    seen: set[tuple[str, str]] = set()
+    for edge in (e for e in graph.edges if e.kind not in _DECISION_LINE_KINDS):
+        placed = _neighbour_item(edge, nodes, seen)
+        if placed is not None and placed[1] not in lists[placed[0]]:
+            lists[placed[0]].append(placed[1])
+    return lists
+
+
+def _neighbour_item(edge: Any, nodes: dict[str, Any], seen: set[tuple[str, str]]) -> tuple[str, str] | None:
+    """Which line *edge* goes on and its item there; ``None`` for an end not shown or a pair already listed."""
+    from specivo.services.entity_link_kinds import KIND_RELATION
+
+    if edge.broken:
+        return "Broken links", one_line(edge.target)
+    if edge.kind == KIND_RELATION:
+        node = nodes.get(edge.target)
+        return (
+            None if node is None else ("Related", f"{one_line(edge.relation_type)} {_link_item(node)}{_marker(edge)}")
+        )
+    other = edge.target if edge.direction == "out" else edge.source
+    if (edge.direction or "", other) in seen or other not in nodes:
+        return None
+    seen.add((edge.direction or "", other))
+    return ("Links to" if edge.direction == "out" else "Linked from"), _text_link_item(edge, nodes[other])
+
+
+def _text_link_item(edge: Any, node: Any) -> str:
+    """A text or typed link's item: the other end, the link type, the comment it is written in, its marker."""
+    from specivo.models.entity_link import KIND_TYPED_LINK
+
+    item = _link_item(node)
+    if edge.kind == KIND_TYPED_LINK and edge.label:
+        item += f" ({one_line(edge.label)})"
+    if edge.via and edge.direction == "in":
+        item += f" (comment {one_line(edge.via)})"
+    return item + _marker(edge)
 
 
 #: Quotes the ``Meetings:`` line of an issue or page shows at most (each cut like the graph's quotes).
