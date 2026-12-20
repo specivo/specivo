@@ -48,6 +48,9 @@ also drag a card to another lane to change its status. See [Working with the boa
     transition. So in your project some moves may be restricted, or extra rules may apply, depending on
     your role.
 
+With no transitions configured anywhere in the instance, you can change an issue's status
+or tracker and pick any starting status for a new issue. Configured field rules still apply.
+
 ### Field rules
 
 An administrator can also make an issue field **required** or **read-only** in a given status, per

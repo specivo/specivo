@@ -383,9 +383,7 @@ class WorkflowService:
 
     async def _check_transition(self, session: AsyncSession, write: WorkflowWrite, user: User) -> list[int] | None:
         """Check the transition and return the roles used to judge it."""
-        # The legacy empty-table bypass applies to ordinary status changes.
-        needs_configured_status = write.checks_starting_status or write.retains_status_on_tracker_change
-        if not needs_configured_status and not await self._has_any_transitions(session):
+        if not await self._has_any_transitions(session):
             return None
         role_ids = await self.role_ids(session, user, write.issue.project_id)
         allowed = await self._status_choices(session, write, role_ids) if role_ids else []
