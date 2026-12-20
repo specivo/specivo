@@ -370,8 +370,7 @@ class PassageLinkService:
 
         projects = ProjectService()
         if data.project_key:
-            project = await projects.get_by_key(session, data.project_key.upper())
-            await projects.require_project_access(session, project, actor)
+            project = await projects.get_readable_by_key(session, data.project_key.upper(), actor)
         else:
             found = await session.get(Project, meeting.project_id)
             if found is None:  # pragma: no cover - the meeting's project is there

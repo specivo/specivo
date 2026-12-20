@@ -60,3 +60,12 @@ async def test_get_readable_by_key_names_the_key_as_written(
         with pytest.raises(NotFoundError) as caught:
             await ProjectService().get_readable_by_key(db_session, key, user)
         assert caught.value.message == f"Project '{key}' not found", key
+
+
+async def test_logging_time_in_a_hidden_project_names_the_key_as_written(
+    auth_client: AsyncClient, hidden: None
+) -> None:
+    body = {"hours": 1, "spent_on": "2026-12-01"}
+    for key in ("HPOLD", "hpnew", "HPNONE"):
+        resp = await auth_client.post(f"/api/v1/projects/{key}/time-entries/", json=body)
+        assert _message(resp) == f"Project '{key.upper()}' not found", key

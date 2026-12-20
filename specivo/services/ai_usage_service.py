@@ -2225,8 +2225,7 @@ class AiUsageService:
 
         if key is None or not key.strip():
             return None
-        project = await ProjectService().get_by_key(session, key.strip().upper())
-        await ProjectService().require_project_access(session, project, actor)
+        project = await ProjectService().get_readable_by_key(session, key.strip().upper(), actor)
         return project.id
 
     async def references(self, session: AsyncSession, viewer: User, entries: list[AiUsageEntry]) -> EntryReferences:
