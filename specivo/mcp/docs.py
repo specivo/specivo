@@ -91,8 +91,9 @@ _LINKS = """### Connecting issues and pages (the link graph)
 - Issue to page, or page to page: `specivo_link(op="add", ref, other_ref, link_type)`, read
   `ref <link_type> other_ref`: `documents` (`ref="wiki:ACME/<slug>", other_ref="ACME-12"`),
   `implements`, `decided_in`, `supersedes`, `see_also`.
-- In prose, write `ACME-42` or `[[Page title]]` (`[[KEY:Page title]]` for another project) only where
-  the text naturally refers to it. `specivo_get_links` already follows relations, parents and files.
+- In prose, write `ACME-42` or `[[Page title]]` (another project: `[[KEY:Page title]]` or
+  `wiki:KEY/slug`) only where the text naturally refers to it. `specivo_get_links` already follows
+  relations, parents and files.
 
 ### Suggested links
 `Possibly related (suggested, not linked)` on an issue or page lists items with similar content that

@@ -30,17 +30,26 @@ async def _parameters() -> list[tuple[str, str]]:
             result = await client.list_tools()
     finally:
         mcp_toolsets_var.reset(token)
-    return [(tool.name, name) for tool in result.tools for name in (tool.input_schema.get("properties") or {})]
+    params = [(tool.name, name) for tool in result.tools for name in (tool.input_schema.get("properties") or {})]
+    for tool in result.tools:
+        for definition, sub in (tool.input_schema.get("$defs") or {}).items():
+            params += [(f"{tool.name}.{definition}", name) for name in (sub.get("properties") or {})]
+    return params
 
 
 async def test_ref_parameters_use_the_scheme() -> None:
     odd = [f"{tool}.{name}" for tool, name in await _parameters() if _REF_LIKE.search(name)]
-    assert [entry for entry in odd if entry.split(".", 1)[1] not in REF_PARAM_NAMES] == []
+    assert [entry for entry in odd if entry.rsplit(".", 1)[1] not in REF_PARAM_NAMES] == []
 
 
 async def test_key_parameters_name_a_project_or_a_plain_key() -> None:
     odd = [f"{tool}.{name}" for tool, name in await _parameters() if _KEY_LIKE.search(name)]
-    assert [entry for entry in odd if entry.split(".", 1)[1] not in KEY_PARAM_NAMES] == []
+    assert [entry for entry in odd if entry.rsplit(".", 1)[1] not in KEY_PARAM_NAMES] == []
+
+
+async def test_no_parameter_keeps_an_old_item_name() -> None:
+    old = {"target_ref", "item_ref", "subject_ref", "issue_to_key", "target", "item", "subject_item"}
+    assert [f"{tool}.{name}" for tool, name in await _parameters() if name in old] == []
 
 
 async def test_pairings_name_their_second_end_other_ref() -> None:

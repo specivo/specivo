@@ -172,6 +172,18 @@ async def test_an_unknown_tool_name_lists_the_known_tools() -> None:
     assert "specivo_create_issue" in text
 
 
+async def test_an_old_or_unknown_argument_is_refused_with_the_parameters(all_toolsets: None) -> None:
+    """An optional parameter under an old name (item_ref) must not be dropped silently."""
+    async with Client(mcp) as client:
+        result = await client.call_tool(
+            "specivo_decisions", {"project_key": "ACME", "op": "list", "item_ref": "ACME-1"}
+        )
+    assert result.is_error is True
+    text = result.content[0].text  # type: ignore[union-attr]
+    assert "specivo_decisions takes no argument item_ref" in text
+    assert "Parameters of specivo_decisions:" in text and "- `ref` (" in text
+
+
 async def test_a_missing_argument_teaches_the_parameters() -> None:
     async with Client(mcp) as client:
         result = await client.call_tool("specivo_create_issue", {"project_key": "ACME", "subject": "Broken"})

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -124,6 +124,8 @@ class MeetingRef:
 
 def stamped(moment: datetime, user: User) -> str:
     """``2026-12-03 17:00 Asia/Bangkok``: *moment* to the minute in *user*'s time zone (else UTC), named."""
+    if moment.tzinfo is None:  # stored values are UTC; a naive one must not read as the server's zone
+        moment = moment.replace(tzinfo=UTC)
     zone = recipient_timezone(user.timezone)
     name = str(getattr(zone, "key", None) or "UTC")
     return f"{moment.astimezone(zone).strftime('%Y-%m-%d %H:%M')} {name}"

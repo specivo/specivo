@@ -262,8 +262,11 @@ class SpecivoMCPServer(MCPServer):
 
         A model that guessed an argument from the short listing learns the
         details where it needs them, without a help call. Every other error
-        keeps its message.
+        keeps its message. An argument the tool does not take is refused the
+        same way instead of being ignored, so a renamed or misspelled
+        parameter never silently drops a filter.
         """
+        _refuse_unknown_arguments(self._tool_manager.get_tool(name), arguments)
         try:
             # The statement timeout of the call: a report, a read for a read-only tool, else a write.
             with request_class(_tool_request_class(self._tool_manager.get_tool(name))):
@@ -280,6 +283,16 @@ class SpecivoMCPServer(MCPServer):
             # Pydantic's "For further information visit <url>" lines only cost tokens.
             message = "\n".join(line for line in str(exc).splitlines() if "errors.pydantic.dev" not in line)
             raise ToolError(f"{message}\n\n{docs}") from exc.__cause__
+
+
+def _refuse_unknown_arguments(tool: Any, arguments: dict[str, Any] | None) -> None:
+    """Raise ``ToolError`` with *tool*'s parameter docs when *arguments* name a parameter it does not take."""
+    if tool is None or not arguments:
+        return
+    unknown = sorted(set(arguments) - set(tool.parameters.get("properties") or {}))
+    if unknown:
+        docs = parameter_help(tool.name, compact_input_schema(tool.parameters))
+        raise ToolError(f"{tool.name} takes no argument {', '.join(unknown)}.\n\n{docs}")
 
 
 #: Tools whose calls get another class than their ``readOnlyHint`` gives: the reports, which

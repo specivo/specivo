@@ -211,19 +211,20 @@ The REST API keeps its field names (`issue_to_key` on `POST /api/v1/issues/{key}
 
 What the tools print changed too:
 
-- `specivo_show_issue` and `specivo_read_wiki` no longer print `Lock version:` (no tool needs it from
-  the agent). `Created:` and `Updated:` read `2026-12-20 17:25 Asia/Bangkok`: to the minute, in the
+- `specivo_show_issue` and `specivo_read_wiki` no longer print `Lock version:` (no issue or wiki tool needs
+  it from the agent). `Created:` and `Updated:` read `2026-12-20 17:25 Asia/Bangkok`: to the minute, in the
   key owner's time zone, named.
 - Their `Links to:`, `Linked from:`, `Related:` and `Decisions:` lines list at most 8 items, titles cut
   at 60 characters, then `+N more: specivo_get_links`.
 - `Possibly related (suggested, not linked):` lists up to 3 items without scores, and is left out with
   `metadata_only=true`. `specivo_get_links(ref, include_suggestions=true)` has the scores.
 - Tool descriptions in `tools/list` no longer end with `Details: specivo_setup_guide(tool=...)`.
-- `specivo_setup_guide()` is about 13 KB instead of 57 KB: concepts, toolsets and workflows. Per-tool
+- `specivo_setup_guide()` is about 15 KB instead of 57 KB: concepts, toolsets and workflows. Per-tool
   detail is in each tool's full help (`specivo_setup_guide(tool="<name>")`).
 
 - **What to do:** update agent skills, prompts and scripts that call these tools with the old names.
-  A call with an old name fails with the tool's parameter list, so an agent can correct it.
+  A call with an old or unknown parameter name fails with the tool's parameter list, so an agent can
+  correct it.
 
 ## Upgrading to 0.19.0
 
