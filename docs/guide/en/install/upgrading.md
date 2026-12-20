@@ -184,9 +184,9 @@ After that there is no way back except your backup.
 
 External PostgreSQL 15–17 can start Specivo again. If you are upgrading directly from 0.18.0,
 take a [backup](backup-restore.md) and run the 0.20.0 image against your existing supported
-external database. The image applies the intervening migrations. Run
-[`specivo db check`](configuration.md#database-check) to see the server version, extension
-checks, and the warning for majors outside continuous testing.
+external database. The image applies the intervening migrations. The
+[database check](configuration.md#database-check) shows the server version, extension checks,
+and the warning for majors outside continuous testing.
 
 ## Upgrading to 0.19.0
 

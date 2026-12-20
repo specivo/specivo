@@ -99,15 +99,6 @@ docker run --rm -i -e PGPASSWORD -e PGSSLMODE=verify-full -e PGSSLROOTCERT=/ca.c
 docker compose up -d
 ```
 
-如果服务器运行 PostgreSQL 15 或 16，请使用同一主版本的客户端，并在导出时省略 `--exclude-extension=vector`。
-生成转储目录，删除其中与 vector 扩展有关的两个条目，再用 `--use-list` 将目录传给 `pg_restore`。
-如果使用客户端容器，请把 `restore.list` 挂载到容器内并填写容器中的路径。其余恢复参数与上面的命令相同。
-
-```bash
-pg_restore --list specivo.dump |
-  sed -E '/ EXTENSION - vector[[:space:]]*$/d; / COMMENT - EXTENSION vector([[:space:]]|$)/d' > restore.list
-```
-
 `--no-owner --no-acl` 把恢复出的所有对象都归到执行恢复的角色名下。恢复过程会以该角色创建 `pg_trgm`、`ltree` 和 `btree_gist`。如果恢复到另一个 PostgreSQL 主版本，恢复后要重建搜索索引（`docker compose exec api python -m specivo.cli.reindex_fts`）。托管数据库服务自带的快照同样可用；从快照恢复时，扩展保持原样。
 
 ## 哪些内容依赖 `SECRET_KEY` {#what-depends-on-secret_key}

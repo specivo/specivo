@@ -143,12 +143,6 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 删除之后，除了你的备份，就没有别的退路了。
 
-## 升级到 0.20.0 {#upgrading-to-0200}
-
-Specivo 再次支持 PostgreSQL 15–17 的外部数据库。如果从 0.18.0 直接升级，请先[备份](backup-restore.md)，然后使用
-0.20.0 镜像连接现有的受支持外部数据库。镜像会执行中间版本的迁移。运行
-[`specivo db check`](configuration.md#database-check)可查看服务器版本、扩展检查以及持续测试范围之外的版本警告。
-
 ## 升级到 0.19.0 {#upgrading-to-0190}
 
 Specivo 0.19.0 面向大型实例。它会运行 23 个迁移（`0138` 到 `0160`），为请求和后台任务设置时间限制，开始删除两类旧数据行，并改变了几处 REST 和 MCP 的返回结果。请按顺序执行下面的步骤；后面的各节分别说明每项变更。
