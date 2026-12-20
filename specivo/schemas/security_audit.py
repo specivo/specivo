@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 
 from pydantic import BaseModel, Field
@@ -19,6 +20,10 @@ class AuditLogOut(BaseModel):
     """
 
     id: int
+    event_id: uuid.UUID | None = Field(
+        default=None, description="The event's stable id (UUIDv7), as in the export feed"
+    )
+    schema_version: int = Field(default=1, description="The version of this event type's details shape")
     event_type: str
     user_id: int | None = None
     user_login: str | None = None

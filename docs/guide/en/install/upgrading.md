@@ -241,6 +241,14 @@ across that migration needs PostgreSQL 17 or newer.
 The [database check](configuration.md#database-check) shows the server version, extension
 checks, and the warning for majors outside continuous testing.
 
+### Audit events get an event id (migration `0167`)
+
+Every security audit row gets a stable `event_id` and a `schema_version`, for the new
+[export feed](audit-log.md#export-feed). The migration fills the rows already there, one monthly
+partition at a time, so it rewrites the whole audit log once: allow about a minute per million
+rows, and the disk space of one more copy of the largest month until autovacuum reclaims it.
+Nothing to do by hand.
+
 ## Upgrading to 0.19.0
 
 Specivo 0.19.0 is built for large instances. It runs 23 migrations (`0138` to `0160`), puts time

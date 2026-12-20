@@ -91,8 +91,42 @@ activity ingest, Hermes events), and a request refused for its credentials (that
 
 **Admin → Audit log** (`/admin/audit-log/`) lists events newest first. Times are shown to the
 second in your timezone; hover over one to see it in UTC, for matching against server logs.
-**Show** on a row opens its details, the request id and the user agent. A user or project that has
-been deleted since shows as `#` and its id.
+**Show** on a row opens its details: who acted, the person an agent works for, the channel (Web,
+MCP, API, SCIM, Single sign-on or System), the project, the agent session, the address, the request
+id and the user agent, then the raw details. A user or project that has been deleted since shows as
+`#` and its id.
+
+### Who acted
+
+The **User** column shows who really acted, not only the account:
+
+- **Identity provider.** A change the identity provider made over SCIM, or a single sign-on event it
+  caused (a back-channel logout, a session it refused), shows the provider's name, for example
+  **Keycloak (SCIM)**, instead of a dash. The account the change was about shows in the
+  **Resource** column and as **Affected user** under **Show**.
+- **Agents.** A row an agent wrote shows the account its key belongs to with the agent client as a
+  badge (`claude-code`, `codex`, `hermes`: the client that opened the agent session), and, for a
+  service account that works for a person, **works for** and that person's login. "Works for" is
+  read from the account as it is now; changes to it are themselves in the log.
+- **System.** A job of the instance itself (retention, maintenance) shows **System**.
+
+**Show** on an agent's row also lists the newest steps of its agent session (up to 10), with a
+link to the session's page in the row's project.
+
+### Quick filters
+
+Above the filters, **Everyone**, **People only**, **Agents only** and **Denied** narrow the list in
+one click and keep the other filters:
+
+| Quick filter | Rows |
+|---|---|
+| People only | A person's account acting without an agent: in the browser, or with their own key outside an agent session. |
+| Agents only | Service accounts, and any account acting through MCP or in an agent session. |
+| Denied | Refusals and failures: `access_denied`, `auth_failure`, `login_failure`, `sso_login_failure`, `sso_session_rejected`, `scim_request_refused`, `on_behalf_of_refused`, `recurring_author_refused`, `hermes_event_rejected`. |
+
+The address carries it as `who=people`, `who=agents` or `who=denied`. A permission an agent's MCP
+call is refused writes `access_denied` with the call's agent session, so it shows under **Agents
+only** and **Denied** alike.
 
 ![The audit log filter bar with Category, Event type, User, Project, From, To and IP address](../../assets/img/audit-log.webp)
 
@@ -146,8 +180,94 @@ is `true`: the count stops one row past 1,000, or one row past the end of the pa
 when that lies further. A loop on `offset < total_count` still reaches every page, but the
 clearer test is `has_more`, which is `true` while rows follow the page.
 
+Each item also carries `event_id` and `schema_version` (see [Export feed](#export-feed)).
+
 Only instance administrators can read the log. An administrator's API key works for the API; a key
 limited to some projects does not.
+
+## Export feed
+
+To copy the log into your own log or security stack (Loki, OpenSearch, Kafka, object storage, a
+SIEM), point a log shipper such as Vector, Fluent Bit or the OpenTelemetry Collector at the export
+feed. Specivo keeps reading its own table; the feed is the one way out, and a shipper turns it into
+any target.
+
+```
+GET /api/v1/admin/audit/export/?after=<cursor>&limit=500&profile=security
+Authorization: Bearer spv_...
+```
+
+**Who may read it.** Instance administrators only: an administrator's session, or an API key of an
+administrator (a person or a service account) that is not limited to projects. Everyone else gets
+`403`. A reader of the feed sees every row of the instance, so give the shipper its own service
+account and key, and revoke the key when the shipper goes away.
+
+**Answer.** `application/x-ndjson`, one event per line, oldest first, then one last line with the
+cursor. The header `X-Specivo-Audit-Feed: 1` names the feed version.
+
+```json
+{"event_id":"019b3c1e-7a40-7c3e-9f1a-2b6d8e0c4a11","schema_version":1,"type":"access_denied","category":"access","occurred_at":"2026-12-20T09:15:02.418Z","actor":{"type":"agent","channel":"mcp","id":12,"login":"hermes-agent","service_account":true,"client":"hermes","works_for":{"id":3,"login":"alex","as_of":"now"},"provider":null,"subject":null},"project":{"id":4,"key":"ACME"},"resource":null,"permission":"edit_issues","agent_session":{"id":981},"request_id":"5f0c...","ip_address":"192.0.2.10","user_agent":"hermes/1.4","details":{"source":"mcp","permission":"edit_issues"}}
+{"next_cursor":"djF8MjAyNi0xMi0yMFQwOToxNTowMi40MTgwMDArMDA6MDB8NDQyMQ","count":1,"feed_version":1,"lag_seconds":30}
+```
+
+| Field | Meaning |
+|---|---|
+| `event_id` | The event's stable id (a UUIDv7). Remove duplicates by it: a replay or a retried request serves the same event again. |
+| `schema_version` | The version of this event type's `details` shape. It goes up when a type's details change in a way a receiver must know about; the change is listed here. All types are at 1. |
+| `type`, `category` | The event type and its category (as in the viewer's filters). |
+| `occurred_at` | When the event was recorded, in UTC. |
+| `actor` | Who acted (see [Who acted](#who-acted)): `type` (`user`, `agent`, `identity_provider`, `anonymous`, `system`), `channel` (`web`, `mcp`, `api`, `scim`, `sso`, `system`), the account's `id` and `login`, `service_account`, the agent `client`, `works_for` (the person, as the account is now), `provider` (`slug`, `name`) and `subject` (the account an identity provider's change was about). |
+| `project`, `resource`, `permission`, `agent_session` | What the row names, or `null`. |
+| `request_id`, `ip_address`, `user_agent` | Where the request came from. |
+| `details` | The event's details, cut by the profile. |
+
+**Cursor.** Store `next_cursor` from the last line and send it as `after` on the next call. The
+cursor is opaque. Without `after`, the feed starts at the oldest row still kept, or at `since` (a
+time with a time zone, for example `since=2026-12-01T00:00:00Z`) if you give one; `after` and
+`since` together answer `422`, as does a cursor the feed did not make. An answer with no events
+repeats the cursor you sent (`null` when you sent none): wait and ask again. To replay, send an
+older cursor, or `since`; the feed goes back as far as [retention](#retention) keeps rows.
+
+**Late rows.** Audit rows are written just after the request they record, in batches, so a row
+can commit a moment after a newer one. The feed therefore serves only rows older than 30 seconds
+(`lag_seconds` on the last line), and never skips a row that commits late. Set
+`AUDIT_EXPORT_LAG_SECONDS` (0 to 3600) to change it; a shipper that polls every 10 to 60 seconds
+is fine with the default.
+
+**Limits.** `limit` is 1 to 2,000 events per call, 500 by default. Each call reads one page in
+time order from an index, so a call costs the same at the start and the end of a large log. While
+a page is full (`count` equals `limit`), ask again at once; otherwise wait before the next call.
+
+**Profiles.** `profile=security` (the default) leaves out the details keys that can hold text
+people or clients wrote: `query`, `q`, `search`, `title`, `old_title`, `new_title`, `subject`,
+`old_subject`, `new_subject`, `comment`, `text`, `message`, `description`, `filename`, `label`,
+`note`, `notes`, `body`, `content` and `snippet`. Ids, types, results and reasons stay.
+`profile=full` sends the details as stored. Secrets, tokens and password material are never in
+audit rows, whatever the profile.
+
+**Its own trail.** A call that served events writes one `audit_export_read` row (category
+Administration): who read, from which cursor or time, how many events, the next cursor and the
+profile. A call that served nothing, or only `audit_export_read` rows, writes none, so a shipper
+polling a quiet instance adds no rows. Every call with an API key is also in the key's
+`api_key_used` summary.
+
+A minimal poller that keeps the cursor in a file and appends the events to a file your shipper
+tails (run it every 30 seconds from cron or a systemd timer; needs `curl` and `jq`):
+
+```sh
+#!/bin/sh
+set -eu
+cursor=$(cat /var/lib/specivo-audit/cursor 2>/dev/null || true)
+curl -fsS -H "Authorization: Bearer $SPECIVO_AUDIT_KEY" \
+  "https://specivo.example.com/api/v1/admin/audit/export/?limit=2000${cursor:+&after=$cursor}" \
+  > /var/lib/specivo-audit/page.ndjson
+grep '"event_id"' /var/lib/specivo-audit/page.ndjson >> /var/log/specivo-audit.ndjson || true
+tail -n 1 /var/lib/specivo-audit/page.ndjson | jq -r '.next_cursor // empty' > /var/lib/specivo-audit/cursor.new
+[ -s /var/lib/specivo-audit/cursor.new ] && mv /var/lib/specivo-audit/cursor.new /var/lib/specivo-audit/cursor
+```
+
+The cursor is saved only after the events are written, so a stop in between serves those events
+again on the next run; the receiver removes them by `event_id`.
 
 ## Retention
 

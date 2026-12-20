@@ -8,6 +8,7 @@ session, then call them.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -34,12 +35,14 @@ from specivo.services.project_service import ProjectService
 from specivo.services.recurring_pattern_service import RecurringPatternService
 from specivo.services.relation_service import RelationService
 from specivo.services.search_service import SearchService
-from specivo.services.security_audit_service import AuditEvent, bounded_log, current_request_info
+from specivo.services.security_audit_service import AuditEvent, bounded_log, current_request_info, record_event
 from specivo.services.sprint_service import SprintService
 from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import TimeEntryService
 from specivo.services.version_service import VersionService
 from specivo.services.wiki_service import WikiService
+
+logger = logging.getLogger(__name__)
 
 _issue_svc = IssueService()
 _link_svc = EntityLinkService()
@@ -208,7 +211,27 @@ async def _require_permission(
         # backstop, so it names no key at all.
         raise NotFoundError("Project not found") from None
     if not await check_permission(user, project_id, permission, session):
+        _record_denied(user, project_id, str(permission))
         raise PermissionDeniedError(f"Permission '{permission}' denied for this project")
+
+
+def _record_denied(user: User, project_id: int, permission: str) -> None:
+    """Buffer an ``access_denied`` row for a refused tool call, naming its agent session.
+
+    The call's audit context (``specivo.mcp.audit_hold``) writes it after the call, also when the
+    call raises; outside one (a direct call in a script) nothing is written. Never raises.
+    """
+    try:
+        record_event(
+            AuditEvent.ACCESS_DENIED,
+            user_id=user.id,
+            project_id=project_id,
+            permission=permission,
+            agent_session_id=agent_session_id_var.get(),
+            details={"source": "mcp", "permission": permission},
+        )
+    except Exception:
+        logger.warning("Security audit of a refused MCP call failed", exc_info=True)
 
 
 async def _require_read_permission(session: AsyncSession, user: User, project_id: int, permission: Permission) -> None:

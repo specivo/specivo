@@ -21,6 +21,7 @@ write path, so an oversized ``X-Request-ID`` or ``User-Agent`` loses no event.
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar, Token
@@ -251,6 +252,10 @@ class AuditEvent(StrEnum):
     # The admin generated, rotated or revoked a provider's SCIM token, or switched SCIM.
     SCIM_CONFIG_CHANGED = "scim_config_changed"
     SESSIONS_REVOKED = "sessions_revoked"
+    # An administrator's log shipper read a page of the audit export feed (details: ``after``, the
+    # cursor it read from, or ``since``; ``next_cursor``; ``count``; ``profile``). Written only for a page
+    # that held other events, so polling an idle instance adds nothing.
+    AUDIT_EXPORT_READ = "audit_export_read"
     # Money. A currency switched on or off for pickers (details: ``code``,
     # ``is_active``); the instance or a project reporting currency changed
     # (``scope`` instance/project, ``project_key``, ``old``, ``new``; a
@@ -814,6 +819,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.EMBEDDING_MODEL_RETIRED,
             AuditEvent.EMBEDDING_MODEL_RETIRE_FAILED,
             AuditEvent.EMBEDDING_BACKFILL_STARTED,
+            AuditEvent.AUDIT_EXPORT_READ,
         ],
         AuditCategory.ADMINISTRATION,
     ),
@@ -906,6 +912,17 @@ def matching_events(query: str = "", category: AuditCategory | None = None) -> l
     )
 
 
+#: The version of each event type's ``details`` shape, for the export feed's ``schema_version``. Every
+#: type starts at 1 (not listed); raise a type's number when its details change in a way a receiver
+#: must know about (a key renamed, removed or given another meaning), and say so in the guide.
+EVENT_SCHEMA_VERSIONS: dict[AuditEvent, int] = {}
+
+
+def schema_version_of(event_type: str) -> int:
+    """The ``details`` schema version of *event_type* (1 unless :data:`EVENT_SCHEMA_VERSIONS` says otherwise)."""
+    return EVENT_SCHEMA_VERSIONS.get(AuditEvent(event_type), 1) if event_type in _VALID_EVENTS else 1
+
+
 #: Widths of the ``security_audit_logs`` columns a client's headers end up in.
 _REQUEST_ID_MAX = 36
 _USER_AGENT_MAX = 512
@@ -941,6 +958,9 @@ def _bounded(event: dict[str, Any]) -> dict[str, Any]:
         details = {**details, "query": query[:SEARCH_QUERY_MAX]}
     return {
         **event,
+        # Made when the event is recorded (the first time it passes here), kept on later passes.
+        "event_id": event.get("event_id") or uuid.uuid7(),
+        "schema_version": event.get("schema_version") or schema_version_of(str(event.get("event_type") or "")),
         "request_id": _cut(event.get("request_id"), _REQUEST_ID_MAX),
         "user_agent": _cut(event.get("user_agent"), _USER_AGENT_MAX),
         "ip_address": _cut(event.get("ip_address"), _IP_ADDRESS_MAX),
@@ -1050,6 +1070,9 @@ def record_event(
     details: dict[str, Any] | None = None,
     resource_type: str | None = None,
     resource_id: int | None = None,
+    project_id: int | None = None,
+    permission: str | None = None,
+    agent_session_id: int | None = None,
 ) -> bool:
     """Append an event to the bound audit buffer; ``True`` when it was buffered.
 
@@ -1064,12 +1087,14 @@ def record_event(
         return False
     context.events.append(
         {
+            "event_id": uuid.uuid7(),
             "event_type": str(event_type),
             "user_id": user_id,
             "resource_type": resource_type,
             "resource_id": resource_id,
-            "project_id": None,
-            "permission": None,
+            "project_id": project_id,
+            "permission": permission,
+            "agent_session_id": agent_session_id,
             "ip_address": context.ip_address,
             "request_id": context.request_id,
             "user_agent": context.user_agent,
