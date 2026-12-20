@@ -48,13 +48,14 @@ ACCOUNT_ARGS = (
     "kind",
     "payer",
     "reimburse_share",
+    "tax_recoverable_share",
     "route_patterns",
     "tool_slugs",
     "default_cost_type",
     "is_active",
 )
 #: Fields ``''`` clears on ``update``.
-_CLEARABLE = ("reimburse_share", "default_cost_type")
+_CLEARABLE = ("reimburse_share", "tax_recoverable_share", "default_cost_type")
 
 
 def _require_unlimited_key() -> None:
@@ -101,6 +102,8 @@ def _line(account: AiBillingAccount, owner_login: str | None, subscription_ids: 
     share = share_text(account.reimburse_share)
     if share is not None:
         parts.append(f"reimbursed {share}")
+    if (tax_share := share_text(account.tax_recoverable_share)) is not None:
+        parts.append(f"recoverable tax share {tax_share}")
     parts.append(f"routes: {' '.join(map(one_line, account.route_patterns)) if account.route_patterns else 'none'}")
     parts.append(f"tools: {', '.join(map(one_line, account.tool_slugs)) if account.tool_slugs else 'every tool'}")
     if account.default_cost_type:
@@ -134,7 +137,7 @@ def _values(changes: dict[str, Any], *, creating: bool) -> dict[str, Any]:
             continue
         if name in _CLEARABLE and value == "":
             values[name] = None
-        elif name == "reimburse_share":
+        elif name in ("reimburse_share", "tax_recoverable_share"):
             values[name] = _share(value)
         else:
             values[name] = value

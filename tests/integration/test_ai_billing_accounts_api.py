@@ -242,6 +242,32 @@ async def test_person_manages_own_accounts(client: AsyncClient, db_session: Asyn
     assert resp.json()["is_active"] is True
 
 
+async def test_employer_tax_default_requires_admin_and_valid_share(client, admin, alice):
+    path = "/api/v1/admin/ai-billing-accounts/tax-default/"
+    headers = _bearer(admin)
+    response = await client.get(path, headers=headers)
+    assert response.status_code == 200 and response.json()["tax_recoverable_share"] == "0"
+    change = {"tax_recoverable_share": "0.5"}
+    assert (await client.patch(path, json=change, headers=_bearer(alice))).status_code == 403
+    response = await client.patch(path, json=change, headers=headers)
+    assert response.status_code == 200 and response.json() == change
+    response = await client.patch(path, json={"tax_recoverable_share": "1.01"}, headers=headers)
+    assert response.status_code == 422
+    assert (await client.get(path, headers=headers)).json() == change
+
+
+async def test_account_recoverable_tax_share_can_override_and_restore_default(client, alice):
+    headers = _bearer(alice)
+    response = await client.post(MY, json={**PERSONAL_KEY, "tax_recoverable_share": "0.125"}, headers=headers)
+    assert response.status_code == 201, response.text
+    assert response.json()["tax_recoverable_share"] == "0.125"
+    url = f"{MY}{response.json()['id']}/"
+    response = await client.patch(url, json={"tax_recoverable_share": "0"}, headers=headers)
+    assert response.status_code == 200 and response.json()["tax_recoverable_share"] == "0"
+    response = await client.patch(url, json={"tax_recoverable_share": None}, headers=headers)
+    assert response.status_code == 200 and response.json()["tax_recoverable_share"] is None
+
+
 async def test_validation_and_conflicts(client: AsyncClient, db_session: AsyncSession, alice: User) -> None:
     resp = await client.post(MY, json={**PERSONAL_KEY, "slug": "Bad Slug"}, headers=_bearer(alice))
     assert resp.status_code == 422

@@ -26,6 +26,17 @@ There are two sorts:
 Accounts are never deleted. Switch one off instead: the usage already paid through it keeps
 pointing at it, and new usage is no longer matched to it.
 
+## Recoverable subscription tax
+
+Set **Recoverable tax share** to a value from 0 to 1 on a billing account. If it is blank, an
+employee-paid account uses zero and an employer-paid account uses **Employer recoverable tax share**
+in **Administration → AI billing accounts**. The employer default starts at zero. Enter an explicit
+zero on an account to keep its gross fee even when the employer default is higher.
+
+The share applies to the [invoice tax recorded on the plan](ai-subscriptions.md#gross-fees-and-invoice-tax).
+Changes to the share affect reports for past periods too. Spend reports keep their usual reporting
+currency and exchange-rate rules.
+
 ## Who sees and changes them
 
 | | Sees | Adds, changes, switches off |

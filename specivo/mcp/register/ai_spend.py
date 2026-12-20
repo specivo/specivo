@@ -37,12 +37,14 @@ from specivo.mcp.untrusted import UserText
         "seat_count": "update: a company plan's seats.",
         "tool_slugs": "update: [] = the provider's tools.",
         "amount": "update: e.g. '112.00'.",
+        "tax_amount": "update: tax included in the gross fee; '' clears.",
         "plan_key": "update: a preset key or 'custom'.",
         "SubscriptionPeriod.plan_key": "A preset key (op='presets') or 'custom'.",
         "SubscriptionPeriod.provider": "Custom plan: e.g. anthropic.",
         "SubscriptionPeriod.plan_name": "",
         "SubscriptionPeriod.tool_slugs": "Default: the provider's tools.",
         "SubscriptionPeriod.amount": "Fee per period, tax included, e.g. '112.00'.",
+        "SubscriptionPeriod.tax_amount": "Tax included in the gross fee, e.g. '12.00'.",
         "SubscriptionPeriod.billing_period": "month (default) or year.",
         "SubscriptionPeriod.starts_on": "First day, YYYY-MM-DD.",
         "SubscriptionPeriod.ends_on": "Last day, included; omit while it runs.",
@@ -110,6 +112,9 @@ async def specivo_ai_subscriptions(  # noqa: PLR0913
     amount: Annotated[
         str | int | float | None, Field(description="update: the fee per period as a string, e.g. '112.00'.")
     ] = None,
+    tax_amount: Annotated[
+        str | None, Field(description="update: invoice tax in the fee currency. Empty clears it.")
+    ] = None,
     currency: Annotated[str | None, Field(description="update: ISO currency code.")] = None,
     billing_period: Annotated[str | None, Field(description="update: month or year.")] = None,
     starts_on: Annotated[
@@ -133,6 +138,7 @@ async def specivo_ai_subscriptions(  # noqa: PLR0913
         "plan_name": plan_name,
         "tool_slugs": tool_slugs,
         "amount": amount,
+        "tax_amount": tax_amount,
         "currency": currency,
         "billing_period": billing_period,
         "starts_on": starts_on,
@@ -171,6 +177,7 @@ async def specivo_ai_subscriptions(  # noqa: PLR0913
         "op": "",
         "owner": "'instance' for company accounts, or a login (admins).",
         "reimburse_share": "0 to 1 as a string, e.g. '0.5'; '' clears.",
+        "tax_recoverable_share": "Recoverable subscription tax share (0 to 1); '' restores the default.",
     },
     description=(
         "Manage AI billing accounts: what AI usage is paid through (a corporate gateway, a company plan, a "
@@ -208,6 +215,9 @@ async def specivo_ai_billing_accounts(  # noqa: PLR0913
     reimburse_share: Annotated[
         str | int | float | None, Field(description="create, update: 0 to 1 as a string, e.g. '0.5'; '' clears.")
     ] = None,
+    tax_recoverable_share: Annotated[
+        str | None, Field(description="Recoverable subscription tax share, 0 to 1.")
+    ] = None,
     route_patterns: Annotated[
         list[str] | None, Field(description="create, update: route patterns, e.g. ['corp-*'] ([] clears).")
     ] = None,
@@ -226,6 +236,7 @@ async def specivo_ai_billing_accounts(  # noqa: PLR0913
         "kind": kind,
         "payer": payer,
         "reimburse_share": reimburse_share,
+        "tax_recoverable_share": tax_recoverable_share,
         "route_patterns": route_patterns,
         "tool_slugs": tool_slugs,
         "default_cost_type": default_cost_type,

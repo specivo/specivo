@@ -68,6 +68,7 @@ from specivo.models.user import User
 from specivo.services.ai_subscription_service import AiSubscriptionService
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+from specivo.services.settings_service import SettingsService
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -86,6 +87,7 @@ ACCOUNT_FIELDS: tuple[str, ...] = (
     "kind",
     "payer",
     "reimburse_share",
+    "tax_recoverable_share",
     "route_patterns",
     "tool_slugs",
     "default_cost_type",
@@ -94,6 +96,7 @@ ACCOUNT_FIELDS: tuple[str, ...] = (
 
 _subscriptions = AiSubscriptionService()
 _audit = SecurityAuditService()
+EMPLOYER_TAX_DEFAULT_KEY = "ai_employer_tax_recoverable_share"
 
 #: ``owner`` of an instance account in audit details and listings.
 INSTANCE_OWNER = "instance"
@@ -119,6 +122,7 @@ class BillingAccountInput:
     tool_slugs: Iterable[str] | str | None = None
     default_cost_type: str | None = None
     is_active: bool = True
+    tax_recoverable_share: object = None
 
     def as_changes(self) -> dict[str, Any]:
         return {
@@ -127,6 +131,7 @@ class BillingAccountInput:
             "kind": self.kind,
             "payer": self.payer,
             "reimburse_share": self.reimburse_share,
+            "tax_recoverable_share": self.tax_recoverable_share,
             "route_patterns": self.route_patterns,
             "tool_slugs": self.tool_slugs,
             "default_cost_type": self.default_cost_type,
@@ -172,21 +177,33 @@ def parse_account_tool_slugs(value: Iterable[str] | str | None) -> list[str]:
     return sorted(slugs)
 
 
-def parse_share(value: object) -> Decimal | None:
-    """A reimbursement share from 0 to 1 with at most four places; blank is ``None``; floats refused."""
+def parse_share(value: object, field: str = "reimburse_share") -> Decimal | None:
+    """A share from 0 to 1 with at most four places; blank is ``None``; floats refused."""
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
     if isinstance(value, bool) or not isinstance(value, (Decimal, str, int)):
-        raise _invalid("Enter the share as a decimal number from 0 to 1, such as 0.5", "reimburse_share")
+        raise _invalid("Enter the share as a decimal number from 0 to 1, such as 0.5", field)
     try:
         share = Decimal(value.strip() if isinstance(value, str) else value)
     except InvalidOperation:
-        raise _invalid("Enter the share as a decimal number from 0 to 1, such as 0.5", "reimburse_share") from None
+        raise _invalid("Enter the share as a decimal number from 0 to 1, such as 0.5", field) from None
     if not share.is_finite() or share < 0 or share > 1:
-        raise _invalid("The share is a number from 0 to 1", "reimburse_share")
+        raise _invalid("The share is a number from 0 to 1", field)
     if share != share.quantize(Decimal(1).scaleb(-SHARE_PLACES)):
-        raise _invalid(f"Use at most {SHARE_PLACES} decimal places", "reimburse_share")
+        raise _invalid(f"Use at most {SHARE_PLACES} decimal places", field)
     return share
+
+
+async def employer_tax_default(session: AsyncSession) -> Decimal:
+    """The recoverable tax share employer accounts use when they have no override."""
+    raw = await SettingsService().get(session, EMPLOYER_TAX_DEFAULT_KEY)
+    return parse_share(raw, "tax_recoverable_share") or Decimal(0)
+
+
+async def set_employer_tax_default(session: AsyncSession, value: str | None) -> Decimal:
+    share = parse_share(value, "tax_recoverable_share")
+    await SettingsService().set_many(session, {EMPLOYER_TAX_DEFAULT_KEY: _audit_value(share)})
+    return share or Decimal(0)
 
 
 def parse_slug(value: object) -> str:
@@ -230,6 +247,7 @@ _FIELD_PARSERS: dict[str, Callable[[Any], Any]] = {
     "kind": _choice("kind", "kind", BILLING_ACCOUNT_KINDS),
     "payer": _choice("payer", "payer", ACCOUNT_PAYERS),
     "reimburse_share": parse_share,
+    "tax_recoverable_share": lambda value: parse_share(value, "tax_recoverable_share"),
     "route_patterns": parse_route_patterns,
     "tool_slugs": parse_account_tool_slugs,
     "default_cost_type": parse_default_cost_type,
@@ -256,6 +274,7 @@ def account_details(account: AiBillingAccount, owner: User | None) -> dict[str, 
         "owner_user_id": account.owner_user_id,
         "payer": account.payer,
         "reimburse_share": _audit_value(account.reimburse_share),
+        "tax_recoverable_share": _audit_value(account.tax_recoverable_share),
         "route_patterns": list(account.route_patterns or []),
         "tool_slugs": list(account.tool_slugs or []),
         "default_cost_type": account.default_cost_type,

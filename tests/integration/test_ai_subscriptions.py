@@ -495,6 +495,25 @@ async def test_user_edits_own_through_the_api(client: AsyncClient, db_session: A
     assert (await client.get(f"/api/v1/my/ai-subscriptions/{sub_id}/", headers=_bearer(alice))).status_code == 404
 
 
+async def test_tax_amount_round_trips_and_is_validated_against_the_stored_fee(client, alice):
+    headers = _bearer(alice)
+    response = await client.post(
+        "/api/v1/my/ai-subscriptions/",
+        json={"plan_key": "claude-max-5x", "starts_on": "2026-02-01", "amount": "112", "tax_amount": "12.50"},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["tax_amount"] == "12.50"
+    url = f"/api/v1/my/ai-subscriptions/{response.json()['id']}/"
+    for patch in ({"amount": "12.49"}, {"tax_amount": "12.501"}, {"tax_amount": "-1"}, {"tax_amount": "113"}):
+        response = await client.patch(url, json=patch, headers=headers)
+        assert response.status_code == 422, response.text
+    response = await client.patch(url, json={"amount": "10", "tax_amount": None}, headers=headers)
+    assert response.status_code == 200 and response.json()["tax_amount"] is None
+    response = await client.patch(url, json={"tax_amount": "0"}, headers=headers)
+    assert response.status_code == 200 and response.json()["tax_amount"] == "0.00"
+
+
 async def test_user_cannot_see_or_edit_others_through_the_api(
     client: AsyncClient, db_session: AsyncSession, admin: User, alice: User, bob: User
 ) -> None:
@@ -668,6 +687,7 @@ async def test_my_page_lists_own_and_adds(
             "plan_name": "Claude Max 20x",
             "provider": "anthropic",
             "amount": "7000",
+            "tax_amount": "400",
             "currency": "THB",
             "billing_period": "month",
             "starts_on": "2026-02-01",
@@ -683,6 +703,8 @@ async def test_my_page_lists_own_and_adds(
 
     resp = await client.get("/my/ai-subscriptions/", cookies=_cookies(alice))
     assert "Claude Max 20x" in resp.text and "OpenCode" in resp.text
+    assert rows[0].tax == Money("400", "THB")
+    assert "Includes" in resp.text and "400" in resp.text
 
 
 async def test_my_page_shows_errors_and_keeps_input(client: AsyncClient, db_session: AsyncSession, alice: User) -> None:

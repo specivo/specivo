@@ -175,6 +175,7 @@ from specivo.services.ai_spend_billing import (
     account_names,
     reimbursable_allowed,
     reimburse_factors,
+    seat_account_terms,
 )
 from specivo.services.ai_spend_planning import (
     PLANNING_DIMENSIONS,
@@ -828,7 +829,7 @@ class AiSpendReportService:
                 unallocated=unallocated_shown,
             )
 
-        await self._convert(session, rates, builder, seat_items, target, policy)
+        await self._convert(session, rates, builder, seat_items, target, policy, gross_seats=holder)
         rows = builder.rows()
         totals = _totals_row(rows)
         payer_totals = builder.payer_rows()
@@ -1466,6 +1467,7 @@ class AiSpendReportService:
         subscriptions = {s.id: s for s in (await session.execute(stmt)).scalars().all()}
         if not subscriptions:
             return []
+        payers, recoverable = await seat_account_terms(session, subscriptions, unallocated=unallocated)
         members = await AiSubscriptionService().members_of(
             session, (s.id for s in subscriptions.values() if s.user_id is None)
         )
@@ -1530,12 +1532,12 @@ class AiSpendReportService:
                     day=rate_day(day.year, day.month),
                     allocated=True,
                     reimburse=r.get("reimburse"),
+                    recoverable_fraction=recoverable.get(sub_id, Decimal(0)),
                 )
             )
 
         # Fees no entry carries: a person's month without usage of the plan, and a company plan's vacant seats.
         if unallocated:
-            payers = await _account_payers(session, {s.billing_account_id for s in subscriptions.values()})
 
             def unallocated_item(
                 sub: AiSubscription, holder_id: int | None, part: Decimal, year: int, month: int
@@ -1552,7 +1554,11 @@ class AiSpendReportService:
                 )
                 amount = Money(part.quantize(_SHARE_EXPONENT, rounding=ROUND_HALF_UP), sub.currency_code)
                 return _SeatItem(
-                    rows=(row, builder.payer_row(payer)), money=amount, day=rate_day(year, month), allocated=False
+                    rows=(row, builder.payer_row(payer)),
+                    money=amount,
+                    day=rate_day(year, month),
+                    allocated=False,
+                    recoverable_fraction=recoverable.get(sub.id, Decimal(0)),
                 )
 
             for sub in sorted(subscriptions.values(), key=lambda s: s.id):
@@ -1631,6 +1637,8 @@ class AiSpendReportService:
         seat_items: list[_SeatItem],
         target: str,
         policy: RatePolicy,
+        *,
+        gross_seats: bool = False,
     ) -> None:
         """Convert every amount in one batch (two queries) and file the results on their rows.
 
@@ -1646,7 +1654,7 @@ class AiSpendReportService:
         for item in seat_items:
             measure = "seat_allocated" if item.allocated else "seat_unallocated"
             targets.append([(row, measure) for row in item.rows])
-            items.append((item.money, item.day))
+            items.append((item.money if gross_seats else item.net_money(), item.day))
             if item.reimburse:
                 part = (item.money.amount * item.reimburse).quantize(_SHARE_EXPONENT, rounding=ROUND_HALF_UP)
                 targets.append([(row, "reimbursable") for row in item.rows])
@@ -1732,17 +1740,13 @@ class _SeatItem:
     day: date
     allocated: bool
     reimburse: Decimal | None = None
+    recoverable_fraction: Decimal = Decimal(0)
 
-
-async def _account_payers(session: AsyncSession, account_ids: set[int | None]) -> dict[int, str]:
-    """The payer of each billing account in *account_ids* (one query)."""
-    from specivo.models.ai_billing_account import AiBillingAccount
-
-    ids = [i for i in account_ids if i is not None]
-    if not ids:
-        return {}
-    stmt = select(AiBillingAccount.id, AiBillingAccount.payer).where(AiBillingAccount.id.in_(ids))
-    return {aid: payer for aid, payer in (await session.execute(stmt)).all()}
+    def net_money(self) -> Money:
+        if not self.recoverable_fraction:
+            return self.money
+        net = (self.money.amount * (1 - self.recoverable_fraction)).quantize(_SHARE_EXPONENT, rounding=ROUND_HALF_UP)
+        return Money(net, self.money.currency)
 
 
 class _RowBuilder:

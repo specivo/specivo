@@ -135,6 +135,18 @@ async def test_a_claim_freezes_the_months_reimbursable_entries(db_session: Async
     assert exc.value.code == "ai_reimbursement_claim_empty"
 
 
+async def test_reimbursement_claim_uses_gross_when_tax_is_recoverable(db_session, b):
+    b.w.subs["alice"].tax_amount = Decimal(20)
+    b.alice_max.tax_recoverable_share = Decimal("0.5")
+    await db_session.flush()
+
+    claim = await _svc.create(db_session, b.w.alice, MARCH)
+    assert claim.total_amount == Decimal("47.5")
+    rows = _by_entry(await _svc.entries(db_session, claim))
+    assert rows[b.entries[1].id].seat_amount == Decimal(75)
+    assert rows[b.entries[1].id].reimbursable_amount == Decimal("37.5")
+
+
 async def test_what_a_claim_refuses(db_session: AsyncSession, b: Billing) -> None:
     db = db_session
     running = utcnow().date().replace(day=1)

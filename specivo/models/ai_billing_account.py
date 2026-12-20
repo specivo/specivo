@@ -59,6 +59,7 @@ class AiBillingAccount(Base, TimestampMixin):
         CheckConstraint("btrim(name) <> ''", name="ck_ai_billing_accounts_name_not_blank"),
         CheckConstraint(_in("kind", BILLING_ACCOUNT_KINDS), name="ck_ai_billing_accounts_kind"),
         CheckConstraint(_in("payer", ACCOUNT_PAYERS), name="ck_ai_billing_accounts_payer"),
+        CheckConstraint("tax_recoverable_share BETWEEN 0 AND 1", name="ck_ai_billing_accounts_tax_recoverable_share"),
         CheckConstraint(
             f"reimburse_share IS NULL OR (payer = '{PAYER_EMPLOYEE}'"
             " AND reimburse_share >= 0 AND reimburse_share <= 1)",
@@ -93,6 +94,7 @@ class AiBillingAccount(Base, TimestampMixin):
     )
     payer: Mapped[str] = mapped_column(String(8), nullable=False)
     reimburse_share: Mapped[Decimal | None] = mapped_column(Numeric(5, 4), nullable=True)
+    tax_recoverable_share: Mapped[Decimal | None] = mapped_column(Numeric(5, 4), nullable=True)
     route_patterns: Mapped[list[str]] = mapped_column(
         ARRAY(Text), nullable=False, default=list, server_default=text("'{}'::text[]")
     )

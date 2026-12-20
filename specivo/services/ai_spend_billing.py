@@ -52,6 +52,7 @@ from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.project import Project
 
 if TYPE_CHECKING:
+    from specivo.models.ai_subscription import AiSubscription
     from specivo.models.user import User
 
 #: The report key of a billing account the viewer may not see (a personal account of someone else).
@@ -325,6 +326,32 @@ def reimbursable_amount(share: Decimal, marginal: Decimal | None, seat: Decimal 
     before summing); exposed for the reimbursement claims.
     """
     return share * ((seat or Decimal(0)) + (marginal or Decimal(0)))
+
+
+async def seat_account_terms(
+    session: AsyncSession, plans: dict[int, AiSubscription], *, unallocated: bool
+) -> tuple[dict[int, str], dict[int, Decimal]]:
+    """Payers of fee schedules and the recoverable fraction of each gross fee."""
+    from specivo.services.ai_billing_account_service import AiBillingAccountService, employer_tax_default
+
+    taxed = [plan for plan in plans.values() if plan.tax_amount and plan.amount]
+    relevant = plans.values() if unallocated else taxed
+    accounts = await AiBillingAccountService().by_ids(session, (plan.billing_account_id for plan in relevant))
+    payers = {account_id: account.payer for account_id, account in accounts.items()}
+    inherits = {a.id for a in accounts.values() if a.payer == PAYER_EMPLOYER and a.tax_recoverable_share is None}
+    default = (
+        await employer_tax_default(session)
+        if any(plan.billing_account_id in inherits for plan in taxed)
+        else Decimal(0)
+    )
+    fractions: dict[int, Decimal] = {}
+    for plan in taxed:
+        account = accounts.get(plan.billing_account_id) if plan.billing_account_id is not None else None
+        if account is None or plan.tax_amount is None:
+            continue
+        share = default if account.id in inherits else account.tax_recoverable_share or Decimal(0)
+        fractions[plan.id] = (plan.tax_amount * share) / plan.amount
+    return payers, fractions
 
 
 __all__ = [

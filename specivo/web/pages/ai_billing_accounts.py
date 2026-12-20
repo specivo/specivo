@@ -41,7 +41,12 @@ from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_spend_budget import BUDGET_PAYERS
 from specivo.models.user import User
 from specivo.schemas.ai_billing_account import share_text
-from specivo.services.ai_billing_account_service import AiBillingAccountService, BillingAccountInput
+from specivo.services.ai_billing_account_service import (
+    AiBillingAccountService,
+    BillingAccountInput,
+    employer_tax_default,
+    set_employer_tax_default,
+)
 from specivo.services.ai_spend_budget_service import PAYER_BUDGET_NAMES, AiSpendBudgetService, BudgetInput
 from specivo.services.ai_subscription_service import AiSubscriptionService, AiToolService
 from specivo.services.api_key_scope import require_unlimited_key
@@ -106,6 +111,7 @@ def _form_from_row(account: AiBillingAccount) -> dict[str, Any]:
         "kind": account.kind,
         "payer": account.payer,
         "reimburse_share": share_text(account.reimburse_share) or "",
+        "tax_recoverable_share": share_text(account.tax_recoverable_share) or "",
         "route_patterns": " ".join(account.route_patterns or []),
         "tool_slugs": list(account.tool_slugs or []),
         "default_cost_type": account.default_cost_type or "",
@@ -120,6 +126,7 @@ def _blank_form(*, personal: bool) -> dict[str, Any]:
         "kind": "api_key" if personal else "gateway",
         "payer": PAYER_EMPLOYEE if personal else PAYER_EMPLOYER,
         "reimburse_share": "",
+        "tax_recoverable_share": "",
         "route_patterns": "",
         "tool_slugs": [],
         "default_cost_type": "api",
@@ -134,6 +141,7 @@ def _read_form(
     kind: str,
     payer: str,
     reimburse_share: str,
+    tax_recoverable_share: str = "",
     route_patterns: str,
     tool_slugs: list[str],
     default_cost_type: str,
@@ -145,6 +153,7 @@ def _read_form(
         "kind": kind.strip(),
         "payer": payer.strip(),
         "reimburse_share": reimburse_share.strip(),
+        "tax_recoverable_share": tax_recoverable_share.strip(),
         "route_patterns": route_patterns,
         "tool_slugs": [s for s in tool_slugs if s],
         "default_cost_type": default_cost_type.strip(),
@@ -257,6 +266,7 @@ async def my_ai_billing_account_create(  # noqa: PLR0913
     kind: str = Form(""),
     payer: str = Form(""),
     reimburse_share: str = Form(""),
+    tax_recoverable_share: str = Form(""),
     route_patterns: str = Form(""),
     tool_slugs: list[str] = Form([]),
     default_cost_type: str = Form(""),
@@ -268,6 +278,7 @@ async def my_ai_billing_account_create(  # noqa: PLR0913
         kind=kind,
         payer=payer,
         reimburse_share=reimburse_share,
+        tax_recoverable_share=tax_recoverable_share,
         route_patterns=route_patterns,
         tool_slugs=tool_slugs,
         default_cost_type=default_cost_type,
@@ -364,6 +375,7 @@ async def my_ai_billing_account_update(  # noqa: PLR0913
     kind: str = Form(""),
     payer: str = Form(""),
     reimburse_share: str = Form(""),
+    tax_recoverable_share: str = Form(""),
     route_patterns: str = Form(""),
     tool_slugs: list[str] = Form([]),
     default_cost_type: str = Form(""),
@@ -377,6 +389,7 @@ async def my_ai_billing_account_update(  # noqa: PLR0913
         kind=kind,
         payer=payer,
         reimburse_share=reimburse_share,
+        tax_recoverable_share=tax_recoverable_share,
         route_patterns=route_patterns,
         tool_slugs=tool_slugs,
         default_cost_type=default_cost_type,
@@ -455,6 +468,7 @@ async def _render_admin(
             "accounts": [account_row(a, None, names) for a in rows],
             "budgets": await account_budget_views(db, rows),
             "payer_budgets": payers,
+            "employer_tax_default": share_text(await employer_tax_default(db)),
             "currencies": await currency_choices(db, None),
             "form": form,
             "form_action": ADMIN_URL,
@@ -477,6 +491,22 @@ async def admin_ai_billing_accounts(
     return await _render_admin(request, db, user, form=_blank_form(personal=False), notice=notice)
 
 
+@router.post(ADMIN_URL + "tax-default/", response_model=None)
+async def admin_ai_billing_tax_default(
+    request: Request,
+    user: Annotated[User, Depends(require_admin)],
+    db: AsyncSession = DB_SESSION,
+    tax_recoverable_share: str = Form(""),
+) -> Response:
+    try:
+        await set_employer_tax_default(db, tax_recoverable_share)
+    except AppError as exc:
+        return await _render_admin(
+            request, db, user, form=_blank_form(personal=False), error=_error(exc), status_code=422
+        )
+    return _redirect(ADMIN_URL, {"notice": "saved"})
+
+
 @router.post(ADMIN_URL, response_model=None)
 async def admin_ai_billing_account_create(  # noqa: PLR0913
     request: Request,
@@ -487,6 +517,7 @@ async def admin_ai_billing_account_create(  # noqa: PLR0913
     kind: str = Form(""),
     payer: str = Form(""),
     reimburse_share: str = Form(""),
+    tax_recoverable_share: str = Form(""),
     route_patterns: str = Form(""),
     tool_slugs: list[str] = Form([]),
     default_cost_type: str = Form(""),
@@ -497,6 +528,7 @@ async def admin_ai_billing_account_create(  # noqa: PLR0913
         kind=kind,
         payer=payer,
         reimburse_share=reimburse_share,
+        tax_recoverable_share=tax_recoverable_share,
         route_patterns=route_patterns,
         tool_slugs=tool_slugs,
         default_cost_type=default_cost_type,
@@ -531,6 +563,7 @@ async def admin_ai_billing_account_update(  # noqa: PLR0913
     kind: str = Form(""),
     payer: str = Form(""),
     reimburse_share: str = Form(""),
+    tax_recoverable_share: str = Form(""),
     route_patterns: str = Form(""),
     tool_slugs: list[str] = Form([]),
     default_cost_type: str = Form(""),
@@ -543,6 +576,7 @@ async def admin_ai_billing_account_update(  # noqa: PLR0913
         kind=kind,
         payer=payer,
         reimburse_share=reimburse_share,
+        tax_recoverable_share=tax_recoverable_share,
         route_patterns=route_patterns,
         tool_slugs=tool_slugs,
         default_cost_type=default_cost_type,

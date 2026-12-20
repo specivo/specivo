@@ -20,6 +20,19 @@ among several people, such as a Team or Enterprise plan, is a
 [billing account](ai-billing-accounts.md), created with it, which says who pays for the plan and
 what share of it the employer pays back; the **Billing account** column links to it.
 
+## Gross fees and invoice tax
+
+Enter the full fee for the subscription period in **Gross fee**. In **Tax included (optional)**, enter
+the total tax shown on the invoice in the same currency. This works for personal subscriptions and
+company seat plans. If your invoice has no tax, enter zero or leave the field blank. In REST and MCP,
+send the gross fee as `amount` and the optional tax as `tax_amount`.
+
+Set **Recoverable tax share** on the linked [billing account](ai-billing-accounts.md). A share of
+`0.5` deducts half the recorded tax from seat cost. For example, a gross fee of USD 112.00 including
+USD 12.00 in tax gives a reportable fee of USD 106.00 at that share. Reimbursement claims still use
+the gross fee when calculating an employee's reimbursement. Periods with no recorded tax keep their
+full fee in reports.
+
 ## Who sees and changes them
 
 | | Sees | Adds, changes, deletes |

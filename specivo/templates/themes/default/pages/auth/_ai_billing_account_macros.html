@@ -8,6 +8,7 @@
   {% elif field == "name" %}{% trans %}Enter a name of at most 100 characters.{% endtrans %}
   {% elif field == "kind" %}{% trans %}Choose the kind of account.{% endtrans %}
   {% elif field == "payer" %}{% trans %}Choose who pays.{% endtrans %}
+  {% elif field == "tax_recoverable_share" %}{% trans %}Enter the recoverable tax share as a number from 0 to 1 with at most 4 decimal places.{% endtrans %}
   {% elif field == "reimburse_share" %}{% trans %}Enter the reimbursed share as a number from 0 to 1 with at most 4 decimal places, such as 0.5. Only accounts the employee pays for have one.{% endtrans %}
   {% elif field == "route_patterns" %}{% trans %}Enter at most 20 route patterns, separated by spaces or commas, each without spaces and at most 100 characters.{% endtrans %}
   {% elif field == "tool_slugs" %}{% trans %}One of the tools no longer exists. Choose the tools again.{% endtrans %}

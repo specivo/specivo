@@ -28,6 +28,7 @@ def test_admin_adds_and_switches_off_a_company_account(admin_page: Page, api_cli
     form.get_by_test_id("billing-account-kind").select_option("gateway")
     form.get_by_test_id("billing-account-payer").select_option("employer")
     form.get_by_test_id("billing-account-routes").fill(f"{slug}-*")
+    form.get_by_label("Recoverable tax share (optional)").fill("0.25")
     form.get_by_test_id("billing-account-submit").click()
 
     expect(admin_page.get_by_test_id("billing-account-notice")).to_be_visible()
@@ -40,7 +41,18 @@ def test_admin_adds_and_switches_off_a_company_account(admin_page: Page, api_cli
     accounts = api_client.get("/api/v1/admin/ai-billing-accounts/?limit=200").json()["items"]
     [mine] = [a for a in accounts if a["slug"] == slug]
     assert mine["is_active"] is False and mine["route_patterns"] == [f"{slug}-*"]
+    assert mine["tax_recoverable_share"] == "0.25"
     console.assert_no_errors()
+
+
+def test_admin_sets_the_employer_recoverable_tax_default(admin_page: Page, api_client: httpx.Client) -> None:
+    admin_page.goto("/admin/ai-billing-accounts/")
+    field = admin_page.get_by_label("Employer recoverable tax share")
+    field.fill("0.5")
+    admin_page.get_by_role("button", name="Save default").click()
+    expect(field).to_have_value("0.5")
+    response = api_client.get("/api/v1/admin/ai-billing-accounts/tax-default/")
+    assert response.status_code == 200 and response.json()["tax_recoverable_share"] == "0.5"
 
 
 def test_project_settings_save_the_ai_payer_default(admin_page: Page, api_client: httpx.Client) -> None:

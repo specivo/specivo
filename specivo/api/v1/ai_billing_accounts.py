@@ -31,9 +31,16 @@ from specivo.schemas.ai_billing_account import (
     AiBillingAccountCreate,
     AiBillingAccountOut,
     AiBillingAccountUpdate,
+    EmployerTaxDefault,
+    share_text,
 )
 from specivo.schemas.common import PaginatedResponse
-from specivo.services.ai_billing_account_service import AiBillingAccountService, BillingAccountInput
+from specivo.services.ai_billing_account_service import (
+    AiBillingAccountService,
+    BillingAccountInput,
+    employer_tax_default,
+    set_employer_tax_default,
+)
 from specivo.services.ai_subscription_service import AiSubscriptionService
 
 router = APIRouter(tags=["ai-billing-accounts"])
@@ -48,6 +55,7 @@ def _input(data: AiBillingAccountCreate) -> BillingAccountInput:
         kind=data.kind,
         payer=data.payer,
         reimburse_share=data.reimburse_share,
+        tax_recoverable_share=data.tax_recoverable_share,
         route_patterns=data.route_patterns,
         tool_slugs=data.tool_slugs,
         default_cost_type=data.default_cost_type,
@@ -193,6 +201,21 @@ async def admin_create_billing_account(
             raise AppError(code="user_not_found", message="User not found", status_code=422, field="owner_user_id")
     account = await _service.create(db, _input(data), owner=owner, actor=current_user, request=request)
     return await _one(db, account)
+
+
+@router.get("/admin/ai-billing-accounts/tax-default/", response_model=EmployerTaxDefault)
+async def read_employer_tax_default(
+    db: DbSession, current_user: User = Depends(require_admin_api)
+) -> EmployerTaxDefault:
+    return EmployerTaxDefault(tax_recoverable_share=share_text(await employer_tax_default(db)))
+
+
+@router.patch("/admin/ai-billing-accounts/tax-default/", response_model=EmployerTaxDefault)
+async def update_employer_tax_default(
+    data: EmployerTaxDefault, db: DbSession, current_user: User = Depends(require_admin_api)
+) -> EmployerTaxDefault:
+    share = await set_employer_tax_default(db, data.tax_recoverable_share)
+    return EmployerTaxDefault(tax_recoverable_share=share_text(share))
 
 
 @router.get("/admin/ai-billing-accounts/{account_id}/", response_model=AiBillingAccountOut)

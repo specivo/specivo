@@ -95,6 +95,7 @@ SUBSCRIPTION_FIELDS: tuple[str, ...] = (
     "plan_name",
     "tool_slugs",
     "amount",
+    "tax_amount",
     "currency",
     "billing_period",
     "starts_on",
@@ -247,6 +248,7 @@ class SubscriptionInput:
     notes: str | None = None
     #: Company seat plans only: how many seats the fee pays for.
     seat_count: object = None
+    tax_amount: object = None
 
     def as_changes(self) -> dict[str, Any]:
         return {
@@ -256,6 +258,7 @@ class SubscriptionInput:
             "plan_name": self.plan_name,
             "tool_slugs": self.tool_slugs,
             "amount": self.amount,
+            "tax_amount": self.tax_amount,
             "currency": self.currency,
             "billing_period": self.billing_period,
             "starts_on": self.starts_on,
@@ -325,6 +328,7 @@ def subscription_details(sub: AiSubscription, owner: User | None) -> dict[str, A
         "plan_name": sub.plan_name,
         "tool_slugs": list(sub.tool_slugs or []),
         "amount": format_decimal_plain(sub.fee.quantize().amount),
+        "tax_amount": _audit_value(sub.tax_amount, sub.currency_code),
         "currency": sub.currency_code,
         "billing_period": sub.billing_period,
         "starts_on": sub.starts_on.isoformat(),
@@ -671,6 +675,9 @@ class AiSubscriptionService:
         out |= _v_plan_name(req)
         out |= await _v_tools(session, req)
         out |= _v_amount(req, company=company)
+        if "tax_amount" in changes:
+            tax = req.pick("tax_amount")
+            out["tax_amount"] = parse_amount(tax, "tax_amount", allow_zero=True) if tax is not None else None
         out |= await _v_currency(session, req)
         out |= _v_period(req)
         out |= _v_dates(req)
@@ -1171,10 +1178,28 @@ def _check_result(out: Mapping[str, Any], current: AiSubscription | None) -> Non
             check_minor_units(final_amount, final_currency)
         except MoneyError as exc:
             raise _invalid(str(exc), "amount") from None
+    _check_tax(out, current, final_amount, final_currency)
     final_start: date | None = out.get("starts_on", current.starts_on if current else None)
     final_end: date | None = out.get("ends_on", current.ends_on if current else None)
     if final_start is not None and final_end is not None and final_end < final_start:
         raise _invalid("The last day cannot be before the first day", "ends_on")
+
+
+def _check_tax(
+    changes: Mapping[str, Any], current: AiSubscription | None, amount: Decimal | None, currency: str
+) -> None:
+    if not {"tax_amount", "amount", "currency_code"}.intersection(changes):
+        return
+    tax: Decimal | None = changes.get("tax_amount", current.tax_amount if current else None)
+    if tax is None:
+        return
+    if amount is not None and tax > amount:
+        raise _invalid("Tax cannot exceed the gross fee", "tax_amount")
+    if currency:
+        try:
+            check_minor_units(tax, currency)
+        except MoneyError as exc:
+            raise _invalid(str(exc), "tax_amount") from None
 
 
 # ---------------------------------------------------------------------------
