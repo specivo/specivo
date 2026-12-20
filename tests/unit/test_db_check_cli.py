@@ -52,7 +52,7 @@ def test_supported_database_exits_zero(monkeypatch, caplog):
     assert "s3cret-pass" not in out
 
 
-@pytest.mark.parametrize("major", [20])  # newer than tested; nothing older than 18 is accepted
+@pytest.mark.parametrize("major", [15, 16, 17, 20])
 def test_untested_major_warns_and_exits_zero(monkeypatch, caplog, major: int):
     code, _, out = _run(monkeypatch, caplog, _report(major))
     assert code == 0
@@ -60,7 +60,7 @@ def test_untested_major_warns_and_exits_zero(monkeypatch, caplog, major: int):
     assert "Database check passed." in out
 
 
-@pytest.mark.parametrize("major", [14, 17])
+@pytest.mark.parametrize("major", [13, 14])
 def test_refused_database_exits_one(monkeypatch, caplog, major: int):
     code, _, out = _run(monkeypatch, caplog, _report(major))
     assert code == db_check.EXIT_REFUSED == 1
