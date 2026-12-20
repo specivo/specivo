@@ -151,8 +151,8 @@ context pack: the issues, pages and decisions around a topic, cut to a token bud
 
 **Single sign-on** — OpenID Connect with Keycloak, authentik, Microsoft Entra ID or any OIDC provider. Several providers at once, accounts created on first sign-in, group and admin mapping, sign-out at the provider and back-channel logout, with a break-glass way back in.
 
-**Security** — every release ships a signed SBOM and VEX statements; agents act through
-permission-checked, audited tools and project-limited API keys.
+**Security** — releases include a signed SBOM. Agents act through permission-checked, audited
+tools and project-limited API keys. See the [release VEX process](docs/development/vex.md).
 
 **i18n** — ships with English, Russian, Chinese, French, Spanish and Thai. Per-user language and workspace default. Extensible via `.po` files.
 
