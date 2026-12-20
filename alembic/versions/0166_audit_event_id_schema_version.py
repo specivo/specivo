@@ -1,6 +1,6 @@
 """Give every security audit row a stable event id (UUIDv7) and a schema version.
 
-Revision ID: 0167
+Revision ID: 0166
 Revises: 0165
 
 - ``specivo_uuid7(timestamptz)``: a UUIDv7 for that instant, in SQL, because
@@ -27,7 +27,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0167"
+revision = "0166"
 down_revision = "0165"
 branch_labels = None
 depends_on = None

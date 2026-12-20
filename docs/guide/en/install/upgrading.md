@@ -241,7 +241,7 @@ across that migration needs PostgreSQL 17 or newer.
 The [database check](configuration.md#database-check) shows the server version, extension
 checks, and the warning for majors outside continuous testing.
 
-### Audit events get an event id (migration `0167`)
+### Audit events get an event id (migration `0166`)
 
 Every security audit row gets a stable `event_id` and a `schema_version`, for the new
 [export feed](audit-log.md#export-feed). The migration fills the rows already there, so it
@@ -258,7 +258,7 @@ docker compose exec db psql -U specivo -d specivo -c \
 If the disk is short, lower `AUDIT_LOG_RETENTION_MONTHS` and let the daily job drop old months
 before upgrading, or add space.
 
-### Maintenance runs record who started them (migration `0168`)
+### Maintenance runs record who started them (migration `0167`)
 
 The search index rebuild, the link graph rebuild and the embedding backfill now record who asked
 for the current run (`requested_by_id`, `run_options` in the

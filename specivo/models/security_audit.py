@@ -68,7 +68,7 @@ class SecurityAuditLog(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     # The event's stable id across systems (a UUIDv7, made when the event is recorded): what an export
-    # receiver removes duplicates by. ``id`` stays internal. The server default (migration 0167) covers
+    # receiver removes duplicates by. ``id`` stays internal. The server default (migration 0166) covers
     # inserts that do not go through the ORM.
     event_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, nullable=False, default=uuid.uuid7, server_default=text("specivo_uuid7(clock_timestamp())")

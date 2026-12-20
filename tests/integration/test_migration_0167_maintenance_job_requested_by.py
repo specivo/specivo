@@ -1,4 +1,4 @@
-"""Migration 0168: maintenance job rows record who started the run and with which options.
+"""Migration 0167: maintenance job rows record who started the run and with which options.
 
 Upgrade adds ``requested_by_id`` (cleared when the account is deleted) and ``run_options``
 (``{}`` on the rows already there); downgrade drops both. Runs Alembic in a subprocess against
@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_JOB = "mig0168_job"
+_JOB = "mig0167_job"
 
 
 def _alembic(*args: str) -> None:
@@ -54,14 +54,14 @@ async def _columns() -> set[str]:
 
 
 async def test_existing_rows_get_empty_options_and_the_downgrade_drops_the_columns() -> None:
-    _alembic("downgrade", "0167")
+    _alembic("downgrade", "0166")
     try:
         assert await _columns() == set()
         await _execute(
             "INSERT INTO maintenance_jobs (job, scope, state) VALUES (:job, 'instance', 'done') ON CONFLICT DO NOTHING",
             job=_JOB,
         )
-        _alembic("upgrade", "0168")
+        _alembic("upgrade", "0167")
 
         assert await _columns() == {"requested_by_id", "run_options"}
         assert await _execute(
@@ -72,7 +72,7 @@ async def test_existing_rows_get_empty_options_and_the_downgrade_drops_the_colum
         )
         assert rule == [("n",)]  # ON DELETE SET NULL
 
-        _alembic("downgrade", "0167")
+        _alembic("downgrade", "0166")
         assert await _columns() == set()
     finally:
         _alembic("upgrade", "head")

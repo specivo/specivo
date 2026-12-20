@@ -1,4 +1,4 @@
-"""Migration 0167: every audit row gets an event id (UUIDv7 of its own time) and a schema version.
+"""Migration 0166: every audit row gets an event id (UUIDv7 of its own time) and a schema version.
 
 Upgrade fills the rows already there, in every partition, with an id whose time is the row's
 ``created_at``; new rows get one from the column default when they do not bring their own.
@@ -60,7 +60,7 @@ async def _columns() -> set[str]:
 
 
 async def test_existing_rows_are_filled_and_the_downgrade_drops_the_columns() -> None:
-    marker = f"migration-0167-{uuid.uuid4().hex[:8]}"
+    marker = f"migration-0166-{uuid.uuid4().hex[:8]}"
     old = datetime(2004, 3, 5, 6, 7, 8, 123000, tzinfo=UTC)
     _alembic("downgrade", "0165")
     try:
@@ -72,7 +72,7 @@ async def test_existing_rows_are_filled_and_the_downgrade_drops_the_columns() ->
             marker=marker,
             old=old,
         )
-        _alembic("upgrade", "0167")
+        _alembic("upgrade", "0166")
 
         rows = await _execute(
             "SELECT event_id, schema_version, created_at FROM security_audit_logs"
