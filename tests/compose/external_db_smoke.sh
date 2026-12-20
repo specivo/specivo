@@ -238,19 +238,33 @@ fi
 say "Backup and restore with the guide's commands"
 # The client tools of the server's major, from the same image; on a real host the
 # --network option is not needed.
+mkdir backup
 pg_client() {
     docker run --rm -i --network "$EXT_NET" -e PGPASSWORD="$APP_PW" -e PGSSLMODE=verify-full \
-        -e PGSSLROOTCERT=/ca.crt -v "$WORKDIR/certs/ca.crt:/ca.crt:ro" "$EXT_PG" "$@"
+        -e PGSSLROOTCERT=/ca.crt -v "$WORKDIR/certs/ca.crt:/ca.crt:ro" \
+        -v "$WORKDIR/backup:/backup:ro" "$EXT_PG" "$@"
 }
-pg_client pg_dump -h extdb -U specivo_app -d specivo -Fc --exclude-extension=vector >backup.dump
-[ -s backup.dump ] || fail "the dump is empty"
+dump_options=()
+restore_options=()
+if [ "$ext_major" -ge 17 ]; then
+    dump_options=(--exclude-extension=vector)
+fi
+pg_client pg_dump -h extdb -U specivo_app -d specivo -Fc ${dump_options[@]+"${dump_options[@]}"} >backup/specivo.dump
+[ -s backup/specivo.dump ] || fail "the dump is empty"
+if [ "$ext_major" -lt 17 ]; then
+    # The server's matching pg_dump lacks --exclude-extension. The restore's
+    # preinstalled extension belongs to the administrator, including its comment.
+    pg_client pg_restore -l /backup/specivo.dump |
+        sed -E '/ EXTENSION - vector[[:space:]]*$/d; / COMMENT - EXTENSION vector([[:space:]]|$)/d' >backup/restore.list
+    restore_options=(--use-list=/backup/restore.list)
+fi
 superuser_sql -d postgres <<SQL
 CREATE DATABASE specivo_restore OWNER specivo_app;
 \c specivo_restore
 CREATE EXTENSION vector;
 SQL
 pg_client pg_restore -h extdb -U specivo_app -d specivo_restore --no-owner --no-acl --exit-on-error \
-    --single-transaction <backup.dump
+    --single-transaction ${restore_options[@]+"${restore_options[@]}"} /backup/specivo.dump
 restored="$(superuser_sql -d specivo_restore -c "SELECT count(*) FROM issues")"
 [ "$restored" = "$issues" ] || fail "the restore holds $restored issues, the database $issues"
 [ "$(superuser_sql -d specivo_restore -c "SELECT version_num FROM alembic_version")" = \

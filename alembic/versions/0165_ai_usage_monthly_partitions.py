@@ -1,7 +1,7 @@
 """Partition raw AI usage by UTC usage date.
 
 Revision ID: 0165
-Revises: 0162
+Revises: 0163
 
 Both directions rewrite the table under an exclusive lock. Keep room for
 the old and new copies, their indexes, and the WAL. Copy before installing
@@ -20,7 +20,7 @@ from sqlalchemy import text
 from alembic import op
 
 revision = "0165"
-down_revision = "0162"
+down_revision = "0163"
 branch_labels = None
 depends_on = None
 

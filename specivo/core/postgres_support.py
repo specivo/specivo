@@ -4,9 +4,7 @@ Standard library only, so scripts that run before the app is configured
 (``python -I``) can import it too.
 
 - Below :data:`MIN_SUPPORTED_PG_MAJOR` Specivo does not start. The schema
-  needs PostgreSQL 15 (``NULLS NOT DISTINCT`` unique constraints), and the
-  read paths need 18: the audit log's reads of a stretch of time are served
-  by a B-tree skip scan or the time B-tree, with no BRIN index to fall back on.
+  needs PostgreSQL 15 (``NULLS NOT DISTINCT`` unique constraints).
 - :data:`MIN_TESTED_PG_MAJOR` to :data:`MAX_TESTED_PG_MAJOR` is what the test
   suite and CI run on: the current and the previous major.
 - Majors between the two minimums, and above the tested maximum, may work but
@@ -19,7 +17,7 @@ from __future__ import annotations
 
 import re
 
-MIN_SUPPORTED_PG_MAJOR = 18
+MIN_SUPPORTED_PG_MAJOR = 15
 MIN_TESTED_PG_MAJOR = 18
 MAX_TESTED_PG_MAJOR = 19
 

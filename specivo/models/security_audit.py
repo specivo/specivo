@@ -28,7 +28,7 @@ class SecurityAuditLog(Base):
         # No BRIN on created_at (dropped by 0156): a read of a stretch of time
         # with no other filter (the audit throttle sweep, the admin list
         # filtered by date) uses the time B-tree below, or a skip scan of a
-        # composite ending in created_at; PostgreSQL 18, the minimum, has skip scans.
+        # composite ending in created_at on PostgreSQL 18 and newer.
         # The admin list's order (newest first, id breaking ties): a page is read
         # from the index and the read stops after it, instead of sorting the range.
         Index("ix_security_audit_created_at_id", text("created_at DESC"), text("id DESC")),

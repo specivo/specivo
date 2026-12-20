@@ -167,9 +167,8 @@ class AiUsageEntry(Base, TimestampMixin):
         # cast each value to bigint, so anything else would fail every later write of the row.
         CheckConstraint(
             "long_context IS NULL OR jsonb_typeof(long_context) = 'null' OR (jsonb_typeof(long_context) = 'object' "
-            "AND NOT jsonb_path_exists("
-            """long_context, 'strict $.* ? (@.type() != "null" && (@.type() != "number" """
-            """|| !(@.string() like_regex "^[0-9]{1,13}$")))'))""",
+            "AND jsonb_path_query_array(long_context, '$.*')::text "
+            "~ '^[[]((null|[0-9]{1,13})(, (null|[0-9]{1,13}))*)?[]]$')",
             name="ck_ai_usage_entries_long_context_counts",
         ),
         CheckConstraint(ACTIVE_TIME_CHECK, name="ck_ai_usage_entries_active_time"),
