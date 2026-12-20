@@ -408,8 +408,9 @@ class ProjectService:
             raise
         try:
             await self.require_project_access(session, project, user)
-        except NotFoundError:
-            raise NotFoundError(f"Project '{key}' not found") from None
+        except NotFoundError as exc:
+            # The same class: a caller tells a person's audited refusal apart (``project_reach``).
+            raise type(exc)(f"Project '{key}' not found") from None
         return project
 
     async def get_permitted_by_key(
