@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import io
 import os
 import re
 import subprocess
@@ -166,7 +167,7 @@ class _FunctionScores(ast.NodeVisitor):
     """Score each definition, including local functions that complexipy folds into their parent."""
 
     def __init__(self, source: str) -> None:
-        self.lines = source.splitlines(keepends=True)
+        self.lines = io.StringIO(source, newline=None).readlines()
         self.native_scores = {
             (function.name.replace("::", "."), function.line_end): function.complexity
             for function in code_complexity(source, no_ignore=True, with_plans=False).functions

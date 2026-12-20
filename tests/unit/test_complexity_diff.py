@@ -70,6 +70,11 @@ class TestFunctionFindings:
         )
         assert "m.py:2: outer.inner - 4, new" in _messages(cd.function_findings("m.py", None, head, max_complexity=3))
 
+    def test_local_definition_offsets_follow_python_newlines(self) -> None:
+        head = 'TEXT = "line\u2028separator"\n' + "def outer():\n"
+        head += _branchy("inner", 16, "    ") + "    return inner\n"
+        assert "m.py:3: outer.inner - 16, new" in _messages(cd.function_findings("m.py", None, head))
+
     def test_old_debt_that_did_not_grow_is_left_alone(self) -> None:
         source = _branchy("route", 25)
         assert cd.function_findings("m.py", source, source) == []
