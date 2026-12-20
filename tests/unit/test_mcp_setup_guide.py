@@ -121,3 +121,40 @@ def test_the_guide_teaches_ai_usage() -> None:
     for op in ("list", "update", "exclude"):
         assert f'op="{op}"' in guide
     assert "token counts" in guide.split("## Anti-patterns", 1)[1]
+
+
+def _section(guide: str, heading: str) -> str:
+    return " ".join(guide.split(heading, 1)[1].split("\n### ", 1)[0].split("\n## ", 1)[0].split())
+
+
+def test_the_guide_teaches_the_start_of_work_mark() -> None:
+    section = _section(generate_setup_guide(fmt="generic"), "### Start work on an issue")
+    assert "specivo_context_pack(ref)" in section
+    assert "status_id=<In Progress>, assigned_to_id=<you>" in section
+    assert "marks the issue your agent session works on" in section
+    assert "Do not start `specivo_timer` just to mark" in section
+
+
+def test_the_guide_teaches_plans_as_relations() -> None:
+    section = _section(generate_setup_guide(fmt="generic"), "### Record a plan")
+    assert 'relation_type="precedes"' in section
+    assert 'specivo_link(op="add", ref="wiki:ACME/<slug>"' in section
+    assert "not the record" in section
+
+
+def test_the_guide_teaches_commits_in_metadata() -> None:
+    section = _section(generate_setup_guide(fmt="generic"), "### After committing")
+    assert 'specivo_metadata(ref="ACME-12", key="commits", op="append"' in section
+    assert "never into the description" in section
+
+
+def test_the_anti_patterns_cover_the_rules_agents_get_wrong() -> None:
+    anti_patterns = " ".join(generate_setup_guide(fmt="generic").split("## Anti-patterns", 1)[1].split())
+    for rule in ("starting `specivo_timer`", "commit hashes", "issue keys into text", "planned order only on a page"):
+        assert rule in anti_patterns, rule
+
+
+def test_the_server_instructions_carry_the_short_version() -> None:
+    instructions = mcp.instructions or ""
+    assert "In Progress and assign yourself" in instructions
+    assert "precedes relations" in instructions and "commits metadata" in instructions

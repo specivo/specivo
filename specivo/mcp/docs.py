@@ -171,6 +171,13 @@ _ANTI_PATTERNS = """## Anti-patterns
 - Do NOT replace a full description with `specivo_update_issue` -- patch with `specivo_edit_description`.
 - Do NOT log or time your own working time when the ai-usage reporter measures your sessions.
 - Do NOT invent or estimate token counts for `specivo_log_ai_usage`.
+- Do NOT mark an issue by starting `specivo_timer` -- set it In Progress and assign yourself.
+- Do NOT put commit hashes, branch names or PR links into a description or comment -- append them to the
+  `commits` / `branches` metadata.
+- Do NOT write issue keys into text to imply a link -- add a relation (`specivo_add_relation`) or a
+  typed link (`specivo_link`); a key in text is only a backlink.
+- Do NOT keep a planned order only on a page (a list or a chart) -- record it as `precedes` / `blocks`
+  relations and link the page to the issues.
 - Do NOT write tags or other tracked properties (status, assignee, metadata) into a description or wiki
   page -- no YAML frontmatter, no `> **Tags**: ...` line. Use `tags=` / `specivo_tag`,
   `specivo_update_issue` and `specivo_metadata`."""
