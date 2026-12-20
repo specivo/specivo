@@ -16,18 +16,19 @@ Each source is brought in line with the database as it is now:
 * sources whose item no longer exists, or a trashed wiki page, are removed.
 
 Chunks whose text is unchanged keep their embeddings, so the command is cheap
-to re-run. ``--reembed`` recomputes the embedding of every chunk, for example
-after replacing the model files. Work is committed in small batches, so an
-interrupted run loses little.
+to re-run. Chunks are embedded for the default model and for a model being
+built to replace it. New model files are a new model, never re-embedded in
+place: see ``python -m specivo.cli.embedding_models``. Work is committed in
+small batches, so an interrupted run loses little.
 
 Exit status: 0 on success (with or without a model), 1 when some sources could
 not be indexed or the run failed, 2 when ``--require-model`` is given and no
 model can run.
 
 Usage:
-    python -m specivo.cli.backfill_embeddings [--reembed] [--require-model]
+    python -m specivo.cli.backfill_embeddings [--require-model]
     # or, from the directory that holds docker-compose.yml:
-    make backfill-embeddings ARGS=--reembed
+    make backfill-embeddings
 """
 
 from __future__ import annotations
@@ -87,7 +88,6 @@ class BackfillReport:
 
     model_name: str | None = None
     model_usable: bool = False
-    reembed: bool = False
     sources_chunked: int = 0
     chunks: int = 0
     sources_removed: int = 0
@@ -152,31 +152,32 @@ async def _coverage(session: AsyncSession, model_id: int | None) -> tuple[int, i
 
 
 async def _prepare_model(session: AsyncSession, embedder: Any, report: BackfillReport) -> int | None:
-    """The default model's id, noted in *report*; its vector storage created (and committed) if missing."""
+    """The default model's id, noted in *report*; the storage of every model written created (and committed)."""
+    from specivo.models.search import MODEL_BUILDING
+
     model = await _default_model(session)
     if model is None:
         return None
     report.model_name = model.name
     report.model_usable = embedder.is_model_usable(model)
-    if report.model_usable:
-        # Repairs a model registered without its storage; nothing when it exists. Committed at
-        # once: creating it stops content writes until its transaction ends.
-        await vectors.ensure_model_storage_with_retries(session, model)
-        await session.commit()
+    # Repairs a model registered without its storage; nothing when it exists. Committed at
+    # once: creating it stops content writes until its transaction ends.
+    for target in await embedder.usable_targets(session):
+        await vectors.ensure_model_storage_with_retries(session, target, defer_index=target.state == MODEL_BUILDING)
+    await session.commit()
     return model.id
 
 
 async def run_backfill(
     factory: async_sessionmaker[AsyncSession],
     *,
-    reembed: bool = False,
     log: Callable[[str], None] = logger.info,
 ) -> BackfillReport:
-    """Rebuild every source's chunks and embed them when the default model can run."""
+    """Rebuild every source's chunks and embed them for the models being written when the default can run."""
     from specivo.services.embedding_service import EmbeddingService
 
     embedder = EmbeddingService()
-    report = BackfillReport(reembed=reembed)
+    report = BackfillReport()
 
     async with factory() as session:
         model_id = await _prepare_model(session, embedder, report)
@@ -231,9 +232,7 @@ async def run_backfill(
                         # written here, so the session holds no state to unwind.
                         conn = await session.connection()
                         async with conn.begin_nested():
-                            report.chunks_embedded += await embedder.embed_pending(
-                                session, [(source_type, entity_id)], model_id=model_id, reembed=reembed
-                            )
+                            report.chunks_embedded += await embedder.embed_pending(session, [(source_type, entity_id)])
                     except Exception as exc:  # keep the chunks, report the failure
                         report.failures += 1
                         logger.warning("  Could not embed %s %d: %s", source_type, entity_id, describe_error(exc))
@@ -254,9 +253,8 @@ def summarize(report: BackfillReport, log: Callable[[str], None] = logger.info) 
         f"removed {report.sources_removed} stale sources."
     )
     if report.model_usable:
-        verb = "Re-embedded" if report.reembed else "Embedded"
         log(
-            f"{verb} {report.chunks_embedded} chunks with {report.model_name}; "
+            f"Embedded {report.chunks_embedded} chunks with {report.model_name}; "
             f"{report.chunks_with_embedding} of {report.chunks_total} chunks now have an embedding."
         )
     else:
@@ -275,7 +273,7 @@ def summarize(report: BackfillReport, log: Callable[[str], None] = logger.info) 
         logger.error("%d sources could not be indexed; see the warnings above.", report.failures)
 
 
-async def _main_async(reembed: bool, require_model: bool) -> int:
+async def _main_async(require_model: bool) -> int:
     from specivo.core.database import get_session_factory
     from specivo.services.embedding_service import EmbeddingService
 
@@ -290,7 +288,7 @@ async def _main_async(reembed: bool, require_model: bool) -> int:
             )
             return EXIT_NO_MODEL
 
-    report = await run_backfill(factory, reembed=reembed)
+    report = await run_backfill(factory)
     summarize(report)
     return report.exit_code
 
@@ -301,11 +299,6 @@ def main(argv: list[str] | None = None) -> int:
         description="Rebuild search chunks for all content and embed them with the default model.",
     )
     parser.add_argument(
-        "--reembed",
-        action="store_true",
-        help="Recompute the embedding of every chunk, not only of chunks that have none.",
-    )
-    parser.add_argument(
         "--require-model",
         action="store_true",
         help="Exit with status 2, without doing anything, when no embedding model can run.",
@@ -313,7 +306,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
-        return asyncio.run(_main_async(args.reembed, args.require_model))
+        return asyncio.run(_main_async(args.require_model))
     except Exception as exc:  # pragma: no cover - CLI surface
         logger.error("Backfill failed: %s", describe_error(exc))
         logger.debug("Backfill failure", exc_info=True)

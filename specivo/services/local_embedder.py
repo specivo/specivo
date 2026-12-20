@@ -1,8 +1,11 @@
 """Local ONNX-based embedding inference.
 
 Provides the ``LocalEmbedder`` class for generating embeddings using
-ONNX Runtime and HuggingFace tokenizers, with the multilingual-e5-small
-model stored in ``data/models/``.
+ONNX Runtime and HuggingFace tokenizers. A model's files are
+``<model_name>.onnx`` and ``tokenizer.json``, either in a folder of its own,
+``data/models/<model_name>/`` (needed for a second model, which has its own
+tokenizer), or directly in ``data/models/`` (the bundled multilingual-e5-small
+as the download command places it). :func:`model_files` says which.
 
 The ``get_local_embedder()`` factory caches instances per model name so
 that tokenizer and ONNX session are loaded only once, even when several
@@ -27,6 +30,20 @@ _embedder_cache: dict[str, LocalEmbedder] = {}
 _embedder_cache_lock = threading.Lock()
 
 
+def model_files(model_name: str, root: Path | None = None) -> tuple[Path, Path]:
+    """The ONNX file and the tokenizer of *model_name*: in its own folder when that has both, else in *root*.
+
+    *root* defaults to ``data/models`` (read when called, so tests can point it elsewhere). The files
+    may not exist: callers check.
+    """
+    root = _DEFAULT_MODEL_DIR if root is None else root
+    folder = root / model_name
+    own = (folder / f"{model_name}.onnx", folder / "tokenizer.json")
+    if own[0].is_file() and own[1].is_file():
+        return own
+    return root / f"{model_name}.onnx", root / "tokenizer.json"
+
+
 class LocalEmbedder:
     """ONNX-based local embedding model.
 
@@ -35,7 +52,7 @@ class LocalEmbedder:
         model_name: Name of the model (subdirectory under model_dir).
     """
 
-    def __init__(self, model_dir: Path = _DEFAULT_MODEL_DIR, model_name: str = "multilingual-e5-small") -> None:
+    def __init__(self, model_dir: Path | None = None, model_name: str = "multilingual-e5-small") -> None:
         self._model_dir = model_dir
         self._model_name = model_name
         self._session: Any | None = None
@@ -44,10 +61,13 @@ class LocalEmbedder:
         # session: each one holds the whole model (several hundred MB).
         self._load_lock = threading.Lock()
 
+    def files(self) -> tuple[Path, Path]:
+        """The ONNX file and the tokenizer this embedder reads (:func:`model_files`)."""
+        return model_files(self._model_name, self._model_dir)
+
     def is_available(self) -> bool:
         """Check whether both the ONNX model and tokenizer files exist."""
-        onnx_path = self._model_dir / f"{self._model_name}.onnx"
-        tokenizer_path = self._model_dir / "tokenizer.json"
+        onnx_path, tokenizer_path = self.files()
         return onnx_path.exists() and tokenizer_path.exists()
 
     def _ensure_loaded(self) -> None:
@@ -65,8 +85,8 @@ class LocalEmbedder:
         import onnxruntime
         import tokenizers
 
-        tokenizer_path = str(self._model_dir / "tokenizer.json")
-        onnx_path = str(self._model_dir / f"{self._model_name}.onnx")
+        onnx_file, tokenizer_file = self.files()
+        tokenizer_path, onnx_path = str(tokenizer_file), str(onnx_file)
 
         self._tokenizer = tokenizers.Tokenizer.from_file(tokenizer_path)
         self._tokenizer.enable_truncation(max_length=512)

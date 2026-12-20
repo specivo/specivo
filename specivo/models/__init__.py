@@ -73,7 +73,7 @@ from specivo.models.repository import (
 from specivo.models.role import Role
 from specivo.models.saved_filter import SavedFilter
 from specivo.models.scim import ScimResource
-from specivo.models.search import EmbeddingModel, ProjectEmbeddingConfig, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.setting import Setting
 from specivo.models.sprint import Sprint
@@ -154,7 +154,6 @@ __all__ = [
     "SavedFilter",
     "ScimResource",
     "EmbeddingModel",
-    "ProjectEmbeddingConfig",
     "SearchChunk",
     "SearchSource",
     "SecurityAuditLog",

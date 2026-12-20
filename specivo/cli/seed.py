@@ -52,11 +52,11 @@ from specivo.core.lock_timeout import local_lock_timeout
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.metadata_preset import MetadataPreset
 from specivo.models.role import NON_MEMBER_ROLE_NAME, Role, RoleBuiltin
-from specivo.models.search import EmbeddingModel
+from specivo.models.search import MODEL_ACTIVE, MODEL_BUILDING, MODEL_RETIRED, EmbeddingModel
 from specivo.models.time_entry import TimeEntryActivity
 from specivo.models.workflow import WorkflowTransition
 from specivo.search import vectors
-from specivo.services import embedding_model_retire
+from specivo.services import embedding_model_drop
 
 logger = logging.getLogger(__name__)
 
@@ -446,46 +446,63 @@ async def seed_workflow_transitions(session: AsyncSession, *, fresh: bool) -> No
 
 
 async def seed_embedding_model(session: AsyncSession) -> None:
-    """Insert the default local embedding model if it does not already exist.
+    """Register the bundled local model on a fresh install, and keep the storage of the registered one.
 
-    Idempotent: does nothing when a model with the same name is already present
-    (but create its vector storage if missing), and never overwrites admin-modified values. The local model becomes the
-    default only when no model is: the database allows a single default, and a
-    row left by an older release may hold it. A model being retired is left
-    alone.
+    Idempotent, never overwrites admin-modified values:
+
+    - no model at all: the bundled model is registered ``active`` and default,
+      with its fingerprint when its files are already here (else the
+      embeddings worker stores it at start), and its vector storage;
+    - the bundled model exists and is active: it becomes the default if none
+      is, and its missing partitions are created (a missing index is only
+      logged: building it over the rows would hold up the start);
+    - the bundled model is being built: its partitions, without indexes;
+    - it is retired or being dropped, or other models replaced it: left alone.
+      A model an administrator replaced is never registered again here.
     """
     result = await session.execute(select(EmbeddingModel).where(EmbeddingModel.name == "multilingual-e5-small"))
     existing = result.scalar_one_or_none()
-    default_result = await session.execute(
-        select(EmbeddingModel.id).where(EmbeddingModel.is_default.is_(True)).limit(1)
-    )
-    has_default = default_result.scalar_one_or_none() is not None
-
-    if existing is not None and await embedding_model_retire.is_retiring(session, existing.id):
-        # An administrator asked to delete it: neither make it the default nor give it storage back.
-        # Once the retire deleted the row, the next start registers the model anew.
-        logger.warning("Embedding model 'multilingual-e5-small' is being retired; leaving it alone")
+    if existing is None:
+        if await session.scalar(select(EmbeddingModel.id).limit(1)) is not None:
+            logger.info("Other embedding models are registered; not registering 'multilingual-e5-small'")
+            return
+        await _register_bundled_model(session)
         return
-    if existing is not None:
-        if not has_default:
+    if await embedding_model_drop.is_dropping(session, existing.id):
+        # An administrator asked to drop it: neither make it the default nor give it storage back.
+        logger.warning("Embedding model 'multilingual-e5-small' is being dropped; leaving it alone")
+        return
+    if existing.state == MODEL_RETIRED:
+        logger.info("Embedding model 'multilingual-e5-small' is retired; leaving it alone")
+        return
+    if existing.state == MODEL_ACTIVE and not existing.is_default:
+        has_default = await session.scalar(select(EmbeddingModel.id).where(EmbeddingModel.is_default.is_(True)))
+        if has_default is None:
             existing.is_default = True
             await session.flush()
             logger.info("Made embedding model 'multilingual-e5-small' the default (no default was set)")
-        else:
-            logger.info("Embedding model 'multilingual-e5-small' already exists, skipping")
-        # Its vector partitions, should they be missing; a missing index is only logged (building
-        # it over the rows would hold up the start), and the backfill builds it.
-        await vectors.ensure_model_storage_with_retries(session, existing, build_index=False)
-        await _analyze_new_vector_tables(session)
-        return
+    await vectors.ensure_model_storage_with_retries(
+        session, existing, build_index=False, defer_index=existing.state == MODEL_BUILDING
+    )
+    await _analyze_new_vector_tables(session)
+
+
+async def _register_bundled_model(session: AsyncSession) -> None:
+    """The bundled model as the active default of a fresh install, with its vector storage."""
+    from datetime import UTC, datetime
+
+    from specivo.services import embedding_fingerprint
 
     model = EmbeddingModel(
         name="multilingual-e5-small",
         provider="local",
         model_name="multilingual-e5-small",
         dimensions=384,
-        is_default=not has_default,
+        is_default=True,
+        state=MODEL_ACTIVE,
+        activated_at=datetime.now(UTC),
     )
+    model.fingerprint = embedding_fingerprint.compute_for(model)
     session.add(model)
     await session.flush()
     # A fresh install has no model when the migrations run: its vector storage starts here.

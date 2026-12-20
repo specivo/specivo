@@ -68,7 +68,7 @@ from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
-from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.search import MODEL_BUILDING, EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.schemas.search import SearchSourceType
@@ -525,18 +525,22 @@ def sync_source_isolated(conn: Connection, source_type: str, entity_id: int) -> 
 
 
 def _embeddable(session: Session, conn: Connection) -> bool:
-    """Whether a default embedding model can run here; cached for the session's lifetime."""
+    """Whether a model new chunks are embedded with (the default, or one being built) can run here.
+
+    Cached for the session's lifetime. Only whether the files are present: the
+    embeddings worker checks their fingerprint before it embeds.
+    """
     cached = session.info.get(_EMBEDDABLE_KEY)
     if cached is not None:
         return bool(cached)
-    row = conn.execute(
-        select(EmbeddingModel.provider, EmbeddingModel.model_name).where(EmbeddingModel.is_default.is_(True)).limit(1)
-    ).first()
-    usable = False
-    if row is not None:
-        from specivo.services.embedding_service import is_provider_usable
+    from specivo.services.embedding_service import is_provider_usable
 
-        usable = is_provider_usable(row.provider, row.model_name)
+    rows = conn.execute(
+        select(EmbeddingModel.provider, EmbeddingModel.model_name).where(
+            or_(EmbeddingModel.is_default.is_(True), EmbeddingModel.state == MODEL_BUILDING)
+        )
+    ).all()
+    usable = any(is_provider_usable(row.provider, row.model_name) for row in rows)
     session.info[_EMBEDDABLE_KEY] = usable
     return usable
 

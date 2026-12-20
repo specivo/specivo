@@ -255,7 +255,7 @@ async def test_removes_sources_whose_item_is_gone(db_session, content, no_model)
     assert report.sources_removed == 1
 
 
-async def test_reembed_recomputes_existing_embeddings(db_session, content, mock_model):
+async def test_a_rerun_keeps_existing_embeddings_and_never_reembeds(db_session, content, mock_model):
     await cli.run_backfill(_factory(db_session), log=lambda _m: None)
     original = await _embeddings(db_session, "issue", content.issue.id)
     stale = [0.0] * 31 + [1.0]
@@ -271,13 +271,11 @@ async def test_reembed_recomputes_existing_embeddings(db_session, content, mock_
 
     plain = await cli.run_backfill(_factory(db_session), log=lambda _m: None)
     assert plain.chunks_embedded == 0
+    # New model files are a new model: the command never rewrites a stored vector in place.
     assert await _embeddings(db_session, "issue", content.issue.id) == [pytest.approx(stale)]
-
-    report = await cli.run_backfill(_factory(db_session), reembed=True, log=lambda _m: None)
-    assert report.chunks_embedded == 5
-    assert await _embeddings(db_session, "issue", content.issue.id) == [pytest.approx(v) for v in original]
+    assert original != [pytest.approx(stale)]
     total = (await db_session.execute(select(func.count()).select_from(ChunkEmbedding))).scalar_one()
-    assert report.chunks_with_embedding == total
+    assert plain.chunks_with_embedding == total
 
 
 async def test_a_failing_source_is_reported_and_sets_exit_1(db_session, content, no_model, monkeypatch):
@@ -305,17 +303,17 @@ class TestMain:
 
     async def test_require_model_fails_without_a_model_and_does_nothing(self, db_session, content, no_model, caplog):
         with caplog.at_level(logging.ERROR, logger="specivo.cli.backfill_embeddings"):
-            code = await cli._main_async(reembed=False, require_model=True)
+            code = await cli._main_async(require_model=True)
         assert code == cli.EXIT_NO_MODEL
         assert "--require-model" in caplog.text
         assert await _chunks(db_session, "issue", content.issue.id) == []
 
     async def test_no_model_without_the_flag_exits_0(self, db_session, content, no_model):
-        assert await cli._main_async(reembed=False, require_model=False) == cli.EXIT_OK
+        assert await cli._main_async(require_model=False) == cli.EXIT_OK
         assert await _chunks(db_session, "issue", content.issue.id) != []
 
     async def test_require_model_with_a_model_runs(self, db_session, content, mock_model):
-        assert await cli._main_async(reembed=True, require_model=True) == cli.EXIT_OK
+        assert await cli._main_async(require_model=True) == cli.EXIT_OK
         assert len(await _embeddings(db_session, "issue", content.issue.id)) == 1
 
 
@@ -324,7 +322,7 @@ async def test_cli_help_lists_the_options(capsys):
         cli.main(["--help"])
     assert exc.value.code == 0
     out = capsys.readouterr().out
-    assert "--reembed" in out and "--require-model" in out
+    assert "--require-model" in out and "--reembed" not in out
 
 
 # ---------------------------------------------------------------------------
@@ -344,35 +342,29 @@ class TestAdminBackfillEndpoint:
             calls.append(tuple(args))
 
         monkeypatch.setattr(backfill_model_embeddings, "apply_async", fake_apply_async)
-        monkeypatch.setattr("specivo.api.v1.admin.embedding_models._task_state", lambda _task_id: "STARTED")
+        monkeypatch.setattr("specivo.services.embedding_model_lifecycle.task_state", lambda _task_id: "STARTED")
         return calls
 
     async def test_fill_gaps_by_default(self, admin_client: AsyncClient, mock_model, delayed):
         resp = await admin_client.post(ADMIN_URL.format(id=mock_model.id))
         assert resp.status_code == 202, resp.text
         body = resp.json()
-        assert (body["status"], body["model_id"], body["reembed"]) == ("backfill_started", mock_model.id, False)
+        assert (body["status"], body["model_id"]) == ("backfill_started", mock_model.id)
         assert body["task_id"]
-        assert delayed == [(mock_model.id, False, False)]
-
-    async def test_reembed_option(self, admin_client: AsyncClient, mock_model, delayed):
-        resp = await admin_client.post(ADMIN_URL.format(id=mock_model.id), params={"reembed": "true"})
-        assert resp.status_code == 202, resp.text
-        assert resp.json()["reembed"] is True
-        assert delayed == [(mock_model.id, True, False)]
+        assert delayed == [(mock_model.id, False)]
 
     async def test_restart_option(self, admin_client: AsyncClient, mock_model, delayed):
         resp = await admin_client.post(ADMIN_URL.format(id=mock_model.id), params={"restart": "true"})
         assert resp.status_code == 202, resp.text
-        assert delayed == [(mock_model.id, False, True)]
+        assert delayed == [(mock_model.id, True)]
 
     async def test_a_second_backfill_while_one_runs_is_refused(self, admin_client: AsyncClient, mock_model, delayed):
         first = await admin_client.post(ADMIN_URL.format(id=mock_model.id))
-        second = await admin_client.post(ADMIN_URL.format(id=mock_model.id), params={"reembed": "true"})
+        second = await admin_client.post(ADMIN_URL.format(id=mock_model.id), params={"restart": "true"})
         assert first.status_code == 202, first.text
         assert second.status_code == 409, second.text
         assert "embedding_backfill_running" in second.text
-        assert delayed == [(mock_model.id, False, False)]
+        assert delayed == [(mock_model.id, False)]
 
         status = await admin_client.get(ADMIN_URL.format(id=mock_model.id) + "status/")
         assert status.status_code == 200, status.text
@@ -410,30 +402,12 @@ class TestAdminBackfillEndpoint:
         assert delayed == []
 
     async def test_non_admin_is_refused(self, auth_client: AsyncClient, mock_model, delayed):
-        resp = await auth_client.post(ADMIN_URL.format(id=mock_model.id), params={"reembed": "true"})
+        resp = await auth_client.post(ADMIN_URL.format(id=mock_model.id))
         assert resp.status_code == 403
         assert delayed == []
 
 
 class TestBackfillModelService:
-    async def test_reembed_replaces_vectors_in_place(self, db_session, content, mock_model):
-        from specivo.services.embedding_service import EmbeddingService
-
-        await cli.run_backfill(_factory(db_session), log=lambda _m: None)
-        await db_session.execute(update(ChunkEmbedding).values(embedding=[0.0] * 31 + [1.0]))
-        await db_session.commit()
-        before = (await db_session.execute(select(func.count()).select_from(ChunkEmbedding))).scalar_one()
-
-        service = EmbeddingService()
-        assert await service.backfill_model(db_session, mock_model.id) == 0
-        rewritten = await service.backfill_model(db_session, mock_model.id, reembed=True)
-
-        assert rewritten == before
-        after = (await db_session.execute(select(func.count()).select_from(ChunkEmbedding))).scalar_one()
-        assert after == before
-        issue_vector = (await _embeddings(db_session, "issue", content.issue.id))[0]
-        assert issue_vector != pytest.approx([0.0] * 31 + [1.0])
-
     async def test_model_that_cannot_run_embeds_nothing(self, db_session, content, caplog):
         from specivo.services.embedding_service import EmbeddingService
 

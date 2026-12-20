@@ -435,16 +435,26 @@ class AuditEvent(StrEnum):
     # through a key, ``api_key_id``). Never the token or the scope's values.
     CREDENTIAL_ISSUED = "credential_issued"
     CREDENTIAL_REVOKED = "credential_revoked"
-    # An administrator asked to retire (delete) an embedding model, and how the retire task ended
-    # (``specivo.services.embedding_model_retire``). Details: ``model_id``, ``model_name``, ``task_id``,
-    # ``restarted`` (a failed or stale retire started again) and, through a key, ``api_key_id`` with
+    # The embedding model lifecycle (``specivo.services.embedding_model_lifecycle``): a model registered
+    # (``building``), activated (made the default; ``previous_model_id``), retired (the model it replaced;
+    # ``replaced_by``) or rebuilt (a retired model made ``building`` again). Details: ``model_id``,
+    # ``model_name``, ``fingerprint`` and, through a key, ``api_key_id`` with ``agent_session`` and
+    # ``on_behalf_of`` / ``autonomous``; from the command line ``cli``.
+    EMBEDDING_MODEL_REGISTERED = "embedding_model_registered"
+    EMBEDDING_MODEL_ACTIVATED = "embedding_model_activated"
+    EMBEDDING_MODEL_RETIRED = "embedding_model_retired"
+    EMBEDDING_MODEL_REBUILT = "embedding_model_rebuilt"
+    # Someone asked to drop (delete) an embedding model, and how the drop task ended
+    # (``specivo.services.embedding_model_drop``). Details: ``model_id``, ``model_name``, ``task_id``,
+    # ``restarted`` (a failed or stale drop started again), ``reason`` (``requested`` or ``grace_period``)
+    # and, through a key, ``api_key_id`` with
     # ``agent_session`` and ``on_behalf_of`` / ``autonomous``; the outcome rows add ``requested_by`` (the
     # administrator's id), ``dropped`` (the partitions) or ``error`` (the error's name and code only).
-    EMBEDDING_MODEL_RETIRE_REQUESTED = "embedding_model_retire_requested"
-    EMBEDDING_MODEL_RETIRED = "embedding_model_retired"
-    EMBEDDING_MODEL_RETIRE_FAILED = "embedding_model_retire_failed"
+    EMBEDDING_MODEL_DROP_REQUESTED = "embedding_model_drop_requested"
+    EMBEDDING_MODEL_DROPPED = "embedding_model_dropped"
+    EMBEDDING_MODEL_DROP_FAILED = "embedding_model_drop_failed"
     # An administrator started a background embedding backfill of a model: ``model_id``, ``model_name``,
-    # ``task_id``, ``reembed``, ``restart`` and the key's principal as above.
+    # ``task_id``, ``restart`` and the key's principal as above.
     EMBEDDING_BACKFILL_STARTED = "embedding_backfill_started"
     # Someone asked for a full-text reindex or a link graph rebuild (``job`` fts_reindex or link_rebuild,
     # ``scope`` instance or project:<id>, ``task_id``, ``restart``, ``force`` for a rebuild, and the key's
@@ -829,9 +839,13 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CONVERSATION_ORPHAN_FOUND,
             AuditEvent.CONVERSATION_ACCESS_REPAIRED,
             AuditEvent.CONVERSATION_PARTITIONS_CREATED,
-            AuditEvent.EMBEDDING_MODEL_RETIRE_REQUESTED,
+            AuditEvent.EMBEDDING_MODEL_REGISTERED,
+            AuditEvent.EMBEDDING_MODEL_ACTIVATED,
             AuditEvent.EMBEDDING_MODEL_RETIRED,
-            AuditEvent.EMBEDDING_MODEL_RETIRE_FAILED,
+            AuditEvent.EMBEDDING_MODEL_REBUILT,
+            AuditEvent.EMBEDDING_MODEL_DROP_REQUESTED,
+            AuditEvent.EMBEDDING_MODEL_DROPPED,
+            AuditEvent.EMBEDDING_MODEL_DROP_FAILED,
             AuditEvent.EMBEDDING_BACKFILL_STARTED,
             AuditEvent.MAINTENANCE_RUN_REQUESTED,
             AuditEvent.AUDIT_PARTITION_DROPPED,

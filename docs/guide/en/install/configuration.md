@@ -766,7 +766,7 @@ beginning when:
 - the previous run finished;
 - you ask for it: `?restart=true` on the REST call that starts the job, or `--restart` on the
   command (`make reindex-fts ARGS=--restart`, `make rebuild-links ARGS=--restart`);
-- it was asked differently: an embedding backfill with another `reembed`, a link rebuild with
+- it was asked differently: a link rebuild with
   another `force`, or a search index rebuild after a search language changed.
 
 Only one run of a job per scope can be active at a time. Asking for a second one answers `409`, and the
@@ -797,7 +797,7 @@ records over the REST API:
 curl -H "Authorization: Bearer $TOKEN" https://specivo.example.com/api/v1/admin/maintenance-jobs/
 ```
 
-Each entry names the job (`embedding_backfill`, `embedding_model_retire`, `fts_reindex`, `link_rebuild`) and its scope
+Each entry names the job (`embedding_backfill`, `embedding_model_drop`, `fts_reindex`, `link_rebuild`) and its scope
 (`instance`, `project:<id>`, `model:<id>`), with `state` (`running`, `done` or `failed`, with the
 `error`: the error's type only, the full error is in the worker log), `processed` out of `total` (an estimate from the database statistics for an instance-wide
 run, flagged by `total_is_estimate`), `percent`, `started_at`, `last_batch_at` and `attempts`
@@ -808,8 +808,8 @@ upgrade, a command-line run). Asking for a run also writes `maintenance_run_requ
 [audit log](audit-log.md#embedding-models). A job that still says `running` but whose `last_batch_at` is old lost its
 worker; start it again to resume. The status endpoints of each job carry the same record as `job`:
 `.../search/reindex/status/`, `.../links/rebuild/status/`,
-`/api/v1/admin/embedding-models/{id}/backfill/status/` and, for a model being deleted,
-`/api/v1/admin/embedding-models/{id}/retire/status/`. A model's retire is a background task that
+`/api/v1/admin/embedding-models/{id}/backfill/status/` and, for a model being dropped,
+`/api/v1/admin/embedding-models/{id}/drop/status/`. A model's drop is a background task that
 tries again with growing pauses; its status says `stale: true` when its task was lost, and another
 `DELETE` of the model starts it again (see [Changing the model](semantic-search.md#changing-the-model)).
 
@@ -1629,14 +1629,16 @@ no bring-your-own-key (BYOK) option and no way to switch to another model (see
 [Changing the model](semantic-search.md#changing-the-model)).
 
 Embeddings are stored as half-precision vectors, in a partition of their own per model with its own
-vector index; a model of up to 4,000 numbers is indexed, and deleting a model drops its vectors in
-the background without locking search. See
+vector index; a model of up to 4,000 numbers is indexed, and dropping a model drops its vectors in
+the background without locking search. A replaced (retired) model is dropped automatically after a
+grace period; see [Changing the model](semantic-search.md#changing-the-model). See
 [Vector index](semantic-search.md#vector-index).
 
 | Variable | Purpose / default |
 |---|---|
 | `EMBEDDING_ONNX_THREADS` | CPU threads the model may use. Default `2`; `0` uses every core. |
 | `EMBEDDING_WORKER_CONCURRENCY` | Processes in the `celery-embeddings` container. Default `1`; each one loads its own copy of the model. |
+| `EMBEDDING_RETIRED_DROP_AFTER_DAYS` | Days a replaced (retired) embedding model and its vectors are kept, so you can switch back, before a nightly task drops them. Default `7`; `0` keeps them until you drop them yourself. |
 | `EMBEDDING_QUEUE` | Celery queue for embedding jobs. Default `embeddings`, read by `celery-embeddings`; `celery` runs them in `celery-worker` instead. |
 | `SEARCH_QUERY_EMBEDDER` | Where a search query is embedded: `worker` (default), by the worker that reads `EMBEDDING_QUEUE`, so the `api` never loads the model; `local`, in each `api` process, for a setup with no Celery worker. See [Where search queries are embedded](#query-embedding). |
 | `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` | Seconds a search waits for the worker's query embedding before it falls back to keyword matching. Default `3` (at most `10`). |

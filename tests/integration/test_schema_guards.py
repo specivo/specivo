@@ -39,7 +39,6 @@ _USER = "users are never deleted; no read starts from this column"
 _BARE_FK_ALLOWED: dict[str, str] = {
     "public.trackers.(default_status_id)": "a lookup table of a few rows",
     "public.issue_categories.(assigned_to_id)": "a few categories per project; " + _USER,
-    "public.project_embedding_configs.(model_id)": "one row per project and model",
     # The partition key of a list partition per model: retiring a model drops its partition.
     "public.chunk_embeddings.(model_id)": "the partition key; one partition per model",
     "public.entity_vectors.(model_id)": "the partition key; one partition per model",
