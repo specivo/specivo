@@ -176,7 +176,7 @@ from specivo.services.api_key_scope import (
     project_in_scope,
     scope_clause,
 )
-from specivo.services.issue_module_clause import any_module_off, module_off_projects
+from specivo.services.issue_module_clause import module_off_projects
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -531,16 +531,21 @@ class AiUsageService:
 
         Administrators see every other issue, so the per-issue ``EXISTS`` reduces
         to the entry's project, which is always its issue's (writes refuse
-        another, a move moves the entries). None while no project (not
-        *project_id*) has the module off, so reports keep the daily rollup;
-        otherwise the clause names ``issue_id``, which the rollup lacks.
+        another, a move moves the entries). None, so reports keep the daily
+        rollup, unless some entry is on an issue of such a project (only issues
+        from before the switch can carry one: a new entry needs a visible
+        issue); then the clause names ``issue_id``, which the rollup lacks.
         """
-        if not await any_module_off(session, project_id):
+        off = module_off_projects(project_id)
+        on_hidden_issue = select(AiUsageEntry.id).where(
+            AiUsageEntry.issue_id.is_not(None), AiUsageEntry.project_id.in_(off)
+        )
+        if not await session.scalar(select(on_hidden_issue.exists())):
             return None
         return or_(
             AiUsageEntry.issue_id.is_(None),
             AiUsageEntry.project_id.is_(None),
-            AiUsageEntry.project_id.not_in(module_off_projects(project_id).scalar_subquery()),
+            AiUsageEntry.project_id.not_in(off.scalar_subquery()),
         )
 
     async def visible_entries_clause(

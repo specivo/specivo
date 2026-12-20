@@ -42,8 +42,3 @@ def module_off_projects(project_id: int | None = None) -> Select[int]:
     on = select(EnabledModule.id).where(EnabledModule.project_id == Project.id, EnabledModule.name == ISSUE_MODULE)
     stmt = select(Project.id).where(~on.exists())
     return stmt if project_id is None else stmt.where(Project.id == project_id)
-
-
-async def any_module_off(session: AsyncSession, project_id: int | None = None) -> bool:
-    """Whether some project (or *project_id*) has issue tracking off: one cheap ``EXISTS``."""
-    return bool(await session.scalar(select(module_off_projects(project_id).exists())))

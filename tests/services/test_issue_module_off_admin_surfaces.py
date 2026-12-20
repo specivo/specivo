@@ -184,3 +184,32 @@ async def test_project_counts_files_and_the_dashboard_leave_such_an_issue_out(
     scope = await load_scope(db_session, world.admin)
     visible = set(await db_session.scalars(scope.visible_issue_ids()))
     assert world.issue_on.id in visible and world.issue_off.id not in visible
+
+
+async def test_with_no_entry_on_a_hidden_issue_the_administrator_keeps_the_rollup(
+    db_session: AsyncSession, world: World
+) -> None:
+    """MOB's module stays off, but once no entry sits on one of its issues nothing is hidden: no clause."""
+    from sqlalchemy import delete
+
+    from specivo.services.ai_usage_rollup import usage_source
+
+    service = AiUsageService()
+    hidden = await service.visible_entries_clause_any(db_session, world.admin)
+    assert hidden is not None and usage_source([hidden]).rollup is False
+    await db_session.execute(delete(AiUsageEntry).where(AiUsageEntry.id == world.usage["off"]))
+    await db_session.flush()
+    assert await service.visible_entries_clause_any(db_session, world.admin) is None
+    assert await service.visible_entries_clause(db_session, world.admin, world.off) is None
+
+
+async def test_an_administrator_still_reads_its_own_entry_on_such_an_issue(
+    db_session: AsyncSession, world: World
+) -> None:
+    own = _usage(world.admin, world.off, world.issue_off)
+    db_session.add(own)
+    await db_session.flush()
+    clause = await AiUsageService().visible_entries_clause_any(db_session, world.admin)
+    assert clause is not None
+    found = set(await db_session.scalars(select(AiUsageEntry.id).where(AiUsageEntry.id == own.id, clause)))
+    assert found == {own.id}
