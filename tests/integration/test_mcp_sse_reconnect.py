@@ -25,7 +25,7 @@ from mcp.server.auth.provider import AccessToken
 
 from specivo.core.constants import MCP_PENDING_CLIENT_ID
 from specivo.mcp import mount
-from specivo.mcp.auth import SpvTokenVerifier, key_principal
+from specivo.mcp.auth import SpvTokenVerifier, key_principal, mcp_raw_key_var
 from tests.integration.mcp_asgi_harness import INIT_PARAMS, Capture, OpenStream, wait_for
 
 pytestmark = [pytest.mark.integration, pytest.mark.serial, pytest.mark.asyncio(loop_scope="function")]
@@ -39,6 +39,7 @@ def app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     async def verify_token(self: SpvTokenVerifier, token: str) -> AccessToken | None:
         if token != _KEY:
             return None
+        mcp_raw_key_var.set(token)  # as the real check does, for the stream's own key check
         return AccessToken(token=token, client_id=MCP_PENDING_CLIENT_ID, scopes=["mcp"], subject=key_principal(token))
 
     async def resolve_key_owner(raw_key: str, *, touch: bool = True) -> tuple[int, int] | None:
