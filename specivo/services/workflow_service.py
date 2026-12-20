@@ -7,7 +7,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from sqlalchemy import delete, exists, select, text
+from sqlalchemy import delete, exists, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -236,22 +236,24 @@ class WorkflowService:
             return []
         return sorted({role.id for role in await get_user_roles(session, user, project) if role.id is not None})
 
-    async def default_status_id(self, session: AsyncSession, tracker_id: int) -> int:
-        """Return the tracker's default_status_id, or the first status by position: where a new issue starts."""
+    @staticmethod
+    async def _tracker_default_status_id(session: AsyncSession, tracker_id: int) -> int | None:
         tracker = await session.get(Tracker, tracker_id)
         if tracker is None:
             raise NotFoundError(f"Tracker {tracker_id} not found")
-        if tracker.default_status_id is not None:
-            return tracker.default_status_id
-        # Fall back to first status ordered by position
-        status = await session.scalar(select(IssueStatus).order_by(IssueStatus.position).limit(1))
+        return tracker.default_status_id
+
+    @staticmethod
+    async def _first_status_id(session: AsyncSession) -> int:
+        """Use the first status for a create with neither an explicit status nor a tracker default."""
+        status = await session.scalar(select(IssueStatus.id).order_by(IssueStatus.position).limit(1))
         if status is None:
             raise AppError(
                 code="validation_error",
                 message=_("No issue statuses found; run seed data first"),
                 status_code=422,
             )
-        return status.id
+        return status
 
     async def initial_status(
         self,
@@ -267,20 +269,24 @@ class WorkflowService:
     ) -> int:
         """New issue's status: *status_id* (422 on *field* if unknown), else the tracker's default; judged if *checked*.
 
-        The judgement (:meth:`creation`, :meth:`check_write`): a transition
-        from the default status, and the required field rules of the status
-        with *values* (the values as stored; None for a recurring template,
-        judged by its status only); for an agent, its person too.
+        Check the transition from the default to the requested status, or check
+        that the requested status starts a transition when no default is set.
+        Check required fields with *values* (None for a recurring template).
+        An agent's person must also pass these checks.
         """
         if status_id is not None:
             await require_status(session, status_id, field=field)
             if not checked:
                 return status_id
-        default_status_id = await self.default_status_id(session, tracker_id)
+        default_status_id = await self._tracker_default_status_id(session, tracker_id)
+        if status_id is None:
+            if default_status_id is None:
+                default_status_id = await self._first_status_id(session)
+            status_id = default_status_id
         if checked:
             write = self.creation(project_id, tracker_id, default_status_id, status_id, values)
             await self.check_write(session, write, author, Permission.ADD_ISSUES)
-        return status_id if status_id is not None else default_status_id
+        return status_id
 
     async def check_template_status(
         self, session: AsyncSession, project_id: int, tracker_id: int, status_id: int | None, actor: User
@@ -288,8 +294,8 @@ class WorkflowService:
         """Refuse a recurring template status the workflow forbids *actor* to create an issue in.
 
         Judged as a new issue's status (:meth:`creation` with no values): a
-        transition from the tracker's default status, for an agent's person
-        too (403). None (the default) always passes. Field rules are not
+        transition from the tracker's default or an allowed starting status,
+        for an agent's person too (403). None (the default) always passes. Field rules are not
         judged: a generated issue's values are known per occurrence, and the
         rules judge its later edits.
         """
@@ -301,29 +307,28 @@ class WorkflowService:
     async def template_write(
         self, session: AsyncSession, project_id: int, tracker_id: int, status_id: int
     ) -> WorkflowWrite:
-        """Judge a saved template's status as a transition, without field rules."""
-        default_status_id = await self.default_status_id(session, tracker_id)
+        """Judge a saved template's starting status without field rules."""
+        default_status_id = await self._tracker_default_status_id(session, tracker_id)
         return self.creation(project_id, tracker_id, default_status_id, status_id, None)
 
     @staticmethod
     def creation(
         project_id: int,
         tracker_id: int,
-        default_status_id: int,
-        status_id: int | None,
+        default_status_id: int | None,
+        status_id: int,
         values: Mapping[str, Any] | None,
     ) -> WorkflowWrite:
-        """The write of a new issue: a transition from the tracker's *default_status_id* to *status_id*.
-
-        *status_id* None means the default. *values* are the new issue's
-        values as they will be stored (the default priority resolved); None
-        for a recurring pattern's template, judged by its status only.
-        """
-        stand_in = Issue(project_id=project_id, tracker_id=tracker_id, status_id=default_status_id)
-        target = status_id if status_id is not None else default_status_id
-        if values is None:
-            return WorkflowWrite(issue=stand_in, data={}, target_status_id=target, kind="template")
-        return WorkflowWrite(issue=stand_in, data=values, target_status_id=target, kind="create")
+        """Build a new issue's workflow write, with only a status check for templates."""
+        original_status_id = status_id if default_status_id is None else default_status_id
+        stand_in = Issue(project_id=project_id, tracker_id=tracker_id, status_id=original_status_id)
+        return WorkflowWrite(
+            issue=stand_in,
+            data=values if values is not None else {},
+            target_status_id=status_id,
+            kind="template" if values is None else "create",
+            checks_starting_status=default_status_id is None,
+        )
 
     @staticmethod
     def move(issue: Issue, new_assignee_id: int | None) -> WorkflowWrite:
@@ -357,7 +362,7 @@ class WorkflowService:
         """Raise (422) when *user*'s workflow forbids *write*: its transition, then the field rules of its status."""
         if self.bypasses(user, write.issue.project_id):
             return
-        role_ids = await self._check_transition(session, write, user) if write.requires_transition else None
+        role_ids = await self._check_transition(session, write, user) if write.requires_status_check else None
         if write.kind != "template":  # a template is judged by its status only
             await self._check_field_rules(session, write, user, role_ids)
 
@@ -378,11 +383,12 @@ class WorkflowService:
 
     async def _check_transition(self, session: AsyncSession, write: WorkflowWrite, user: User) -> list[int] | None:
         """Check the transition and return the roles used to judge it."""
-        if not await self._has_any_transitions(session):
+        # The legacy empty-table bypass applies to ordinary status changes.
+        needs_configured_status = write.checks_starting_status or write.retains_status_on_tracker_change
+        if not needs_configured_status and not await self._has_any_transitions(session):
             return None
-        issue = write.issue
-        role_ids = await self.role_ids(session, user, issue.project_id)
-        allowed = await self.get_allowed_statuses(session, write.target_tracker_id, role_ids, issue.status_id)
+        role_ids = await self.role_ids(session, user, write.issue.project_id)
+        allowed = await self._status_choices(session, write, role_ids) if role_ids else []
         if write.target_status_id not in allowed:
             raise AppError(
                 code="workflow_transition_denied",
@@ -393,17 +399,39 @@ class WorkflowService:
             )
         return role_ids
 
+    async def _status_choices(self, session: AsyncSession, write: WorkflowWrite, role_ids: list[int]) -> list[int]:
+        tracker_id = write.target_tracker_id
+        if not (write.checks_starting_status or write.retains_status_on_tracker_change):
+            return await self.get_allowed_statuses(session, tracker_id, role_ids, write.issue.status_id)
+
+        transition = WorkflowTransition
+        scope = (transition.tracker_id == tracker_id, transition.role_id.in_(role_ids))
+        if write.checks_starting_status:
+            starts = select(transition.old_status_id).where(*scope).distinct().order_by(transition.old_status_id)
+            return list(await session.scalars(starts))
+
+        status_id = write.target_status_id
+        uses_status = exists().where(
+            *scope, or_(transition.old_status_id == status_id, transition.new_status_id == status_id)
+        )
+        return [status_id] if await session.scalar(select(uses_status)) else []
+
     @staticmethod
     async def _transition_denial(session: AsyncSession, write: WorkflowWrite, *, has_roles: bool) -> str:
-        if write.changes_tracker:
-            tracker = await session.get(Tracker, write.target_tracker_id)
-            status = await session.get(IssueStatus, write.target_status_id)
-            return _("Moving to tracker '{tracker}' in status '{status}' is not allowed by its workflow.").format(
-                tracker=tracker.name if tracker is not None else write.target_tracker_id,
-                status=status.name if status is not None else write.target_status_id,
-            )
         if not has_roles:
             return _("No project roles found for user")
+        if write.changes_tracker or write.checks_starting_status:
+            tracker = await session.get(Tracker, write.target_tracker_id)
+            status = await session.get(IssueStatus, write.target_status_id)
+            tracker_name = tracker.name if tracker is not None else write.target_tracker_id
+            status_name = status.name if status is not None else write.target_status_id
+            if write.checks_starting_status:
+                return _("Status '{status}' is not an allowed starting status for tracker '{tracker}'.").format(
+                    status=status_name, tracker=tracker_name
+                )
+            return _("Moving to tracker '{tracker}' in status '{status}' is not allowed by its workflow.").format(
+                tracker=tracker_name, status=status_name
+            )
         return _("Transition from status {old} to {new} is not allowed").format(
             old=write.issue.status_id, new=write.target_status_id
         )

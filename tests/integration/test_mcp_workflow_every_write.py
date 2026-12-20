@@ -151,7 +151,7 @@ async def test_a_move_the_person_may_make(db_session: AsyncSession, world: Workf
     assert (seed.project_id, seed.fixed_version_id) == (target_id, None)
 
 
-async def test_tracker_edit_requires_the_transition_for_the_agent_and_its_person(
+async def test_tracker_edit_requires_the_status_for_the_agent_and_its_person(
     db_session: AsyncSession, world: WorkflowWorld
 ) -> None:
     w = world
@@ -160,7 +160,9 @@ async def test_tracker_edit_requires_the_transition_for_the_agent_and_its_person
     await db_session.flush()
     [manager] = await WorkflowService().role_ids(db_session, w.user("mona"), w.project.id)
     db_session.add(
-        WorkflowTransition(tracker_id=destination.id, role_id=manager, old_status_id=w.open.id, new_status_id=w.open.id)
+        WorkflowTransition(
+            tracker_id=destination.id, role_id=manager, old_status_id=w.closed.id, new_status_id=w.open.id
+        )
     )
     key, tracker_id, agent_id = w.seed_key, destination.id, w.user("for_rita").id
     original_tracker = w.tracker.id

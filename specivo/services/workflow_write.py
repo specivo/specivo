@@ -25,8 +25,8 @@ class WorkflowWrite:
     """One write of an issue, as the workflow judges it.
 
     *issue* is the issue as it stands; for a new issue, a transient stand-in
-    in its tracker's default status with no field set
-    (:meth:`WorkflowService.creation`). *data* is what the write requests: an
+    with no field set, in the tracker's default status or the requested
+    starting status (:meth:`WorkflowService.creation`). *data* is what the write requests: an
     ``IssueUpdate`` (see :func:`_requested_value`) or a mapping of field to
     the value the write stores (a move's cleared fields, a new issue's values).
     *target_status_id* is the status the issue ends up in.
@@ -36,6 +36,7 @@ class WorkflowWrite:
     data: Any
     target_status_id: int
     kind: WriteKind = "edit"
+    checks_starting_status: bool = False
 
     @property
     def changes_status(self) -> bool:
@@ -52,7 +53,15 @@ class WorkflowWrite:
 
     @property
     def requires_transition(self) -> bool:
-        return self.changes_status or self.changes_tracker
+        return self.changes_status
+
+    @property
+    def retains_status_on_tracker_change(self) -> bool:
+        return self.changes_tracker and not self.requires_transition
+
+    @property
+    def requires_status_check(self) -> bool:
+        return self.requires_transition or self.changes_tracker or self.checks_starting_status
 
 
 def _requested_value(update_data: Any, field_name: str) -> tuple[bool, Any]:
@@ -132,7 +141,7 @@ def _field_change(write: WorkflowWrite, field_name: str) -> _FieldChange:
     if field_name == "estimated_hours":
         # Zero estimated hours reads as none, stored or sent.
         new_val, current_val = new_val or None, current_val or None
-    entering = write.requires_transition or write.kind != "edit"
+    entering = write.changes_status or write.changes_tracker or write.kind != "edit"
     return _FieldChange(requested=requested, new=new_val, current=current_val, entering=entering)
 
 

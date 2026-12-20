@@ -445,13 +445,12 @@ async def specivo_update_issue(  # noqa: PLR0913
         str | None, Field(description="Start date, ISO YYYY-MM-DD; '' clears it; omit to keep.")
     ] = None,
     due_date: Annotated[str | None, Field(description="Due date, ISO YYYY-MM-DD; '' clears it; omit to keep.")] = None,
-    tracker_id: Annotated[int | None, Field(description="Tracker ID from list_lookups.")] = None,
+    tracker_id: Annotated[int | None, Field(description="New tracker ID.")] = None,
 ) -> str:
     """Update an issue. Lock version is handled automatically.
 
     Only pass fields you want to change; others remain unchanged.
-    A tracker change requires a transition in the destination tracker,
-    even when the status stays the same.
+    The destination workflow must use the retained status or allow the requested transition.
     For description patches, prefer specivo_edit_description instead.
     parent_ref re-parents the issue (its children move with it). An unknown
     parent or one you may not see, a parent that is the issue itself or one

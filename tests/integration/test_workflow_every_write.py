@@ -213,6 +213,36 @@ async def test_create_in_the_default_status_needs_no_transition_but_its_required
     assert created.json()["status"]["id"] == w.open.id
 
 
+@pytest.mark.parametrize(
+    ("who", "has_start", "expected"),
+    [("mona", True, 201), ("mona", False, 422), ("rita", True, 422), ("for_rita", True, 403)],
+)
+async def test_explicit_creation_status_without_a_tracker_default(
+    client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld, who: str, has_start: bool, expected: int
+) -> None:
+    tracker = TrackerFactory.build()
+    db_session.add(tracker)
+    await db_session.flush()
+    if has_start:
+        [role_id] = await WorkflowService().role_ids(db_session, world.user("mona"), world.project.id)
+        db_session.add(
+            WorkflowTransition(
+                tracker_id=tracker.id, role_id=role_id, old_status_id=world.open.id, new_status_id=world.closed.id
+            )
+        )
+        await db_session.flush()
+
+    result = await _create(client, world, who, tracker_id=tracker.id, status_id=world.open.id)
+    assert result.status_code == expected, result.text
+    if expected == 201:
+        assert result.json()["status"]["id"] == world.open.id
+        incoming_only = await _create(client, world, who, tracker_id=tracker.id, status_id=world.closed.id)
+        assert incoming_only.status_code == 422, incoming_only.text
+        assert _error_code(incoming_only) == "workflow_transition_denied"
+    else:
+        assert _error_code(result) == (REFUSED if expected == 403 else "workflow_transition_denied")
+
+
 async def test_a_read_only_rule_does_not_bind_a_new_issues_first_values(
     client: AsyncClient, world: WorkflowWorld
 ) -> None:
