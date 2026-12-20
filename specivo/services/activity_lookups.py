@@ -66,7 +66,7 @@ from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
 from specivo.models.version import Version
-from specivo.services.api_key_scope import acts_as_admin, is_global_admin
+from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.metadata_fields import field_labels, field_refs, humanise, issue_schemas
 from specivo.services.metadata_fields import referenced_ids as metadata_ids
 from specivo.services.project_service import ProjectService
@@ -409,8 +409,9 @@ async def _hidden_parents(db: AsyncSession, user: User, journals: Iterable[Journ
     feed leaves the change out entirely, as the relations list leaves out a
     relation to an issue the reader cannot see. Fails closed: a key naming no
     issue at all is hidden too. A value that is no key (``#123``) stays.
-    Admins see every issue, so nothing is hidden from them, unless an API
-    key's project limit narrows what they see.
+    Administrators are judged by the same clause: it hides nothing from them
+    but the issues of projects whose issue tracking module is off and those
+    outside an API key's project limit.
     """
     keys: dict[tuple[str, int], set[str]] = {}
     for journal in journals:
@@ -421,7 +422,7 @@ async def _hidden_parents(db: AsyncSession, user: User, journals: Iterable[Journ
                 match = _ISSUE_KEY.match(value or "")
                 if match:
                     keys.setdefault((match[1].upper(), int(match[2])), set()).add(str(value))
-    if not keys or is_global_admin(user):
+    if not keys:
         return {}
 
     resolved = await _resolve_issue_keys(db, set(keys))

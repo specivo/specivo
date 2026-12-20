@@ -37,9 +37,7 @@ _webhook_service = WebhookService()
 
 
 async def _project_for(project_key: str, user: User, db: AsyncSession) -> Project:
-    project = await _project_service.get_by_key(db, project_key)
-    await _project_service.require_project_access(db, project, user)
-    return project
+    return await _project_service.get_readable_by_key(db, project_key, user)
 
 
 async def _require_admin_for_private(db: AsyncSession, user: User, private: bool) -> None:

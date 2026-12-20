@@ -73,7 +73,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING
 
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
-from specivo.services import acting_principal
+from specivo.services import acting_principal, project_reach
 from specivo.services.permission_service import Permission
 
 if TYPE_CHECKING:
@@ -602,6 +602,8 @@ async def permitted_project(session: AsyncSession, key: str, actor: User, permis
     except PermissionDeniedError:
         await acting_principal.refuse_held_back_admin(session, actor)
         raise
+    except project_reach.PersonReachRefusedError:
+        raise  # the person's reach refused it, and that refusal wrote its row: no second one
     except NotFoundError:
         await acting_principal.audit_held_back_admin(session, actor)
         raise

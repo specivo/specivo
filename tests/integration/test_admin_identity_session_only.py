@@ -532,3 +532,215 @@ async def test_the_web_works_for_form_refuses_a_key(
     assert resp.status_code == 307, resp.text
     assert "/login/" in resp.headers["location"]
     assert await _works_for(db_session, w.id("agent_a")) == w.id("boss")
+
+
+# ---------------------------------------------------------------------------
+# Workflow of a held role: a key may narrow it, not widen it
+# ---------------------------------------------------------------------------
+
+TRANSITIONS_ROUTE = "/api/v1/admin/workflows/transitions/"
+BULK_ROUTE = "/api/v1/admin/workflows/transitions/bulk/"
+FIELD_RULE_ROUTE = "/api/v1/admin/workflows/field-rules/{rule_id}/"
+
+
+@dataclass
+class Flow:
+    tracker_id: int
+    old: int
+    new: int
+    other: int
+
+
+async def _flow(db: AsyncSession) -> Flow:
+    from tests.factories.lookups import StatusFactory, TrackerFactory
+
+    statuses = [StatusFactory.build(name=f"{PREFIX} flow {n}") for n in range(3)]
+    tracker = TrackerFactory.build(name=f"{PREFIX} flow tracker")
+    db.add_all([*statuses, tracker])
+    await db.commit()
+    return Flow(tracker.id, statuses[0].id, statuses[1].id, statuses[2].id)
+
+
+async def _held_role(client: AsyncClient, db: AsyncSession, w: World, name: str) -> int:
+    """A reader role that ``agent_a`` holds in the project, given by ``boss`` signed in."""
+    role_id = await _reader_role(db, name)
+    resp = await _as(
+        client,
+        w,
+        "session",
+        "POST",
+        f"/projects/{PREFIX}/members/",
+        json={"user_id": w.id("agent_a"), "role_ids": [role_id]},
+    )
+    assert resp.status_code == 201, resp.text
+    return role_id
+
+
+async def _transitions(db: AsyncSession, f: Flow, role_id: int) -> set[tuple[int, int]]:
+    from specivo.models.workflow import WorkflowTransition
+
+    stmt = select(WorkflowTransition.old_status_id, WorkflowTransition.new_status_id).where(
+        WorkflowTransition.tracker_id == f.tracker_id, WorkflowTransition.role_id == role_id
+    )
+    return {(a, b) for a, b in (await db.execute(stmt)).all()}
+
+
+async def test_a_key_cannot_add_a_transition_to_a_role_its_person_s_agents_hold(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    f = await _flow(db_session)
+    role_id = await _held_role(client, db_session, w, "Flow held")
+    body = {"tracker_id": f.tracker_id, "role_id": role_id, "old_status_id": f.old, "new_status_id": f.new}
+
+    # agent_a holds the role; agent_b is its sibling: both keys are refused, nothing is written.
+    for who in ("agent_a", "agent_b"):
+        resp = await _as(client, w, who, "POST", "/admin/workflows/transitions/", json=body)
+        await _refused(db_session, w, resp, who, TRANSITIONS_ROUTE)
+    assert await _transitions(db_session, f, role_id) == set()
+
+    resp = await _as(client, w, "session", "POST", "/admin/workflows/transitions/", json=body)
+    assert resp.status_code == 201, resp.text
+    transition_id = resp.json()["id"]
+    # Another transition stays, so the table never empties (an empty table allows every transition).
+    kept = {**body, "old_status_id": f.new, "new_status_id": f.other}
+    resp = await _as(client, w, "session", "POST", "/admin/workflows/transitions/", json=kept)
+    assert resp.status_code == 201, resp.text
+    # Taking the transition away narrows the role: a key may.
+    resp = await _as(client, w, "agent_a", "DELETE", f"/admin/workflows/transitions/{transition_id}/")
+    assert resp.status_code == 204, resp.text
+    assert await _transitions(db_session, f, role_id) == {(f.new, f.other)}
+
+
+async def test_a_key_may_only_shrink_the_transitions_of_a_held_role_in_bulk(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    f = await _flow(db_session)
+    role_id = await _held_role(client, db_session, w, "Flow bulk")
+    url = f"/admin/workflows/transitions/bulk/?tracker_id={f.tracker_id}&role_id={role_id}"
+    both = [{"old_status_id": f.old, "new_status_id": f.new}, {"old_status_id": f.new, "new_status_id": f.other}]
+    resp = await _as(client, w, "session", "PUT", url, json={"transitions": both})
+    assert resp.status_code == 200, resp.text
+
+    wider = [*both, {"old_status_id": f.old, "new_status_id": f.other}]
+    resp = await _as(client, w, "agent_a", "PUT", url, json={"transitions": wider})
+    await _refused(db_session, w, resp, "agent_a", BULK_ROUTE)
+    assert await _transitions(db_session, f, role_id) == {(f.old, f.new), (f.new, f.other)}
+
+    resp = await _as(client, w, "agent_a", "PUT", url, json={"transitions": both[:1]})
+    assert resp.status_code == 200, resp.text
+    assert await _transitions(db_session, f, role_id) == {(f.old, f.new)}
+
+
+async def test_a_key_cannot_write_or_lift_a_field_rule_on_a_held_role(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """A ``required`` rule outranks another role's ``readonly``, so adding one can widen a role too."""
+    from specivo.models.workflow import WorkflowFieldRule
+
+    w = world
+    f = await _flow(db_session)
+    role_id = await _held_role(client, db_session, w, "Flow rule")
+    rules_url = "/admin/workflows/field-rules/"
+    for rule in ("required", "readonly"):
+        body = {"tracker_id": f.tracker_id, "role_id": role_id, "status_id": f.old, "field_name": "subject"}
+        resp = await _as(client, w, "agent_a", "POST", rules_url, json={**body, "rule": rule})
+        await _refused(db_session, w, resp, "agent_a", "/api/v1/admin/workflows/field-rules/")
+    assert await db_session.scalar(select(WorkflowFieldRule.id).where(WorkflowFieldRule.role_id == role_id)) is None
+
+    body = {
+        "tracker_id": f.tracker_id,
+        "role_id": role_id,
+        "status_id": f.old,
+        "field_name": "subject",
+        "rule": "readonly",
+    }
+    resp = await _as(client, w, "session", "POST", rules_url, json=body)
+    assert resp.status_code == 201, resp.text
+    rule_id = resp.json()["id"]
+
+    resp = await _as(client, w, "agent_a", "DELETE", f"/admin/workflows/field-rules/{rule_id}/")
+    await _refused(db_session, w, resp, "agent_a", FIELD_RULE_ROUTE)
+    assert await db_session.scalar(select(WorkflowFieldRule.id).where(WorkflowFieldRule.id == rule_id)) == rule_id
+
+    resp = await _as(client, w, "session", "DELETE", f"/admin/workflows/field-rules/{rule_id}/")
+    assert resp.status_code == 204, resp.text
+
+
+async def test_a_key_cannot_remove_the_last_transition_of_the_instance(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """With no transition left every status change is allowed to everyone: that widens every role."""
+    from specivo.models.workflow import WorkflowTransition
+
+    w = world
+    f = await _flow(db_session)
+    assert await db_session.scalar(select(WorkflowTransition.id).limit(1)) is None, "the test needs an empty workflow"
+    role_id = await _reader_role(db_session, "Flow last")
+    body = {"tracker_id": f.tracker_id, "role_id": role_id, "old_status_id": f.old, "new_status_id": f.new}
+    resp = await _as(client, w, "session", "POST", "/admin/workflows/transitions/", json=body)
+    assert resp.status_code == 201, resp.text
+    transition_id = resp.json()["id"]
+
+    resp = await _as(client, w, "agent_a", "DELETE", f"/admin/workflows/transitions/{transition_id}/")
+    await _refused(db_session, w, resp, "agent_a", "/api/v1/admin/workflows/transitions/{transition_id}/")
+    url = f"/admin/workflows/transitions/bulk/?tracker_id={f.tracker_id}&role_id={role_id}"
+    resp = await _as(client, w, "agent_a", "PUT", url, json={"transitions": []})
+    await _refused(db_session, w, resp, "agent_a", BULK_ROUTE)
+    assert await _transitions(db_session, f, role_id) == {(f.old, f.new)}
+
+    # With another role's transition left, emptying this role narrows it only: a key may.
+    other = await _reader_role(db_session, "Flow other")
+    resp = await _as(client, w, "session", "POST", "/admin/workflows/transitions/", json={**body, "role_id": other})
+    assert resp.status_code == 201, resp.text
+    resp = await _as(client, w, "agent_a", "PUT", url, json={"transitions": []})
+    assert resp.status_code == 200, resp.text
+    assert await _transitions(db_session, f, role_id) == set()
+
+
+async def test_a_key_cannot_empty_the_workflow_by_deleting_a_role(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """A role nobody holds goes with its transitions: when they are the last ones, a key may not delete it."""
+    from specivo.models.workflow import WorkflowTransition
+
+    w = world
+    f = await _flow(db_session)
+    assert await db_session.scalar(select(WorkflowTransition.id).limit(1)) is None, "the test needs an empty workflow"
+    role_id = await _reader_role(db_session, "Flow doomed")
+    body = {"tracker_id": f.tracker_id, "role_id": role_id, "old_status_id": f.old, "new_status_id": f.new}
+    resp = await _as(client, w, "agent_a", "POST", "/admin/workflows/transitions/", json=body)
+    assert resp.status_code == 201, resp.text
+
+    resp = await _as(client, w, "agent_a", "DELETE", f"/admin/roles/{role_id}/")
+    await _refused(db_session, w, resp, "agent_a", "/api/v1/admin/roles/{role_id}/")
+    assert await _transitions(db_session, f, role_id) == {(f.old, f.new)}
+
+    # With another role's transition left, the delete narrows nothing: a key may.
+    other = await _reader_role(db_session, "Flow survivor")
+    resp = await _as(client, w, "session", "POST", "/admin/workflows/transitions/", json={**body, "role_id": other})
+    assert resp.status_code == 201, resp.text
+    resp = await _as(client, w, "agent_a", "DELETE", f"/admin/roles/{role_id}/")
+    assert resp.status_code == 204, resp.text
+
+
+async def test_a_key_still_edits_the_workflow_of_roles_no_protected_account_holds(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    w = world
+    f = await _flow(db_session)
+    role_id = await _reader_role(db_session, "Flow unheld")
+    body = {"tracker_id": f.tracker_id, "role_id": role_id, "old_status_id": f.old, "new_status_id": f.new}
+    resp = await _as(client, w, "agent_a", "POST", "/admin/workflows/transitions/", json=body)
+    assert resp.status_code == 201, resp.text
+    assert await _transitions(db_session, f, role_id) == {(f.old, f.new)}
+    rule = {
+        "tracker_id": f.tracker_id,
+        "role_id": role_id,
+        "status_id": f.old,
+        "field_name": "subject",
+        "rule": "required",
+    }
+    resp = await _as(client, w, "agent_a", "POST", "/admin/workflows/field-rules/", json=rule)
+    assert resp.status_code == 201, resp.text

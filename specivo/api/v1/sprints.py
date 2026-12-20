@@ -30,9 +30,7 @@ _sprint_service = SprintService()
 
 async def _get_project(project_key: str, user: User, db: AsyncSession) -> Project:
     """Resolve a project by key; raises NotFoundError if missing or inaccessible."""
-    project = await _project_service.get_by_key(db, project_key.upper())
-    await _project_service.require_project_access(db, project, user)
-    return project
+    return await _project_service.get_readable_by_key(db, project_key.upper(), user)
 
 
 async def _require_manage_sprints(

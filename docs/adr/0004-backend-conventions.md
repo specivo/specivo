@@ -242,10 +242,16 @@ a `READ` permission to an agent only while its person holds it too. Writes check
 (`acting_principal.require`, `agent_write_guard`). A read gated on a `WRITE_GATING_READS` permission (`manage_project`:
 a project's webhooks, repository integrations, agent sessions, API client windows, computed metadata, search, link
 graph and concept extraction status, metadata schemas and presets; `delete_wiki_pages`: the wiki trash;
-`manage_recurring_tasks`: why an occurrence was skipped; `manage_glossary`: a term's match count) checks the person through `specivo.services.agent_read_guard`: the agent gets the 403 a person without the
+`manage_recurring_tasks`: why an occurrence was skipped; `manage_glossary`: a term's match count; `add_issues`: the
+similar issues the new issue form shows) checks the person through `specivo.services.agent_read_guard`: the agent gets the 403 a person without the
 permission gets, code `on_behalf_of_not_permitted`, audited as `on_behalf_of_refused` naming the permission, and a
 list that only shows more to holders is narrowed without an audit row. The read guard refuses a `WRITE` permission
 outright, so gating a new read on a write permission starts with reclassifying it.
+
+**Write-intent flags are not reads.** A read that marks what its reader may change, without showing anything more
+(the timeline's draggable rows and the scheduling preview, on `edit_issues`), stays on its `WRITE` permission. It
+checks the person by hand, as the write it prepares will (`acting_principal.person_refusal`, then the person's issue
+visibility), so it never offers an agent a change its person's write would refuse.
 
 ### 4. SQLAlchemy Model Conventions
 
@@ -566,9 +572,7 @@ unmapped events answer 200 `ignored`. Sessions are found or opened only among th
 the id, parents through `set_external`), so an id another account uses never attaches; a new row takes the issue
 `issue_for_external` finds while the account may still log there (`AgentSessionService.can_log_on`, i.e.
 `AiUsageService.require_can_log`, checked on every event; otherwise the session names no issue and its rows no
-project), which puts its events on that project's timeline. The kill switch stops receivers with
-`hermes_receivers.killed_at` (set by `kill_agent` / `kill_all`, cleared by `unkill_agent`), kept apart from the owner's
-`is_active` so an unkill never turns on a receiver its owner switched off. `end_session` sets `ended_at`. The receiver
+project), which puts its events on that project's timeline. `end_session` sets `ended_at`. The receiver
 never writes AI usage or cost.
 
 **MCP transport sessions** are a different thing from agent sessions: the `Mcp-Session-Id` of a Streamable HTTP
@@ -790,10 +794,12 @@ class ProjectService:
 # In IssueService
 _workflow_service: Any = None
 
+
 @property
 def workflow_service(self) -> Any:
     if self._workflow_service is None:
         from specivo.services.workflow_service import WorkflowService
+
         self._workflow_service = WorkflowService()
     return self._workflow_service
 ```
@@ -955,7 +961,17 @@ Implemented in `specivo.core.security`:
 
 **API keys** use the `spv_` prefix. Locked users can still authenticate via API key (locking is brute-force protection, not agent access control). Deactivated users are blocked from both JWT and API key auth.
 
-**Session-only admin routes.** An admin route that hands out a way to sign in or to act as someone (set a password, create any account other than a service account, unlock/reactivate an account, mint or re-enable API keys or credentials for another user, change the SSO configuration) depends on `require_admin_session_api` (`specivo/api/v1/admin/__init__.py`) instead of `require_admin_api`: API-key auth (`request.state.api_key_id` set) gets 403 `api_key_not_allowed`. The matching web forms use `require_admin_session` (`specivo/web/pages/admin.py`) as defence in depth: web pages do not accept an API key at all (a `Bearer spv_` request is answered as not signed in, `presents_api_key` in `specivo/core/security.py`), and a request without a session cookie is not CSRF-checked. Changing who a service account works for (`PUT /admin/users/{id}/works-for/`) is session-only too: the person decides what an administrator agent may do, so a key that could clear its own link, or another agent's, would keep admin rights its person lost. An API key, whoever it belongs to, also cannot grant rights to its own account: putting its account into a user group (`POST /admin/groups/{id}/users/`), adding or changing the roles of a project membership held by its account or by a group its account is in (`POST` / `PATCH /projects/{key}/members/...`), or changing the permissions or visibility of a role its account holds (`PATCH /admin/roles/{id}/`; the Non member role counts as held) answers 403 `api_key_not_allowed` (`specivo.services.key_self_grant`); the same holds for the person a service account works for, for every other service account working for the same person as the key's account (the account itself for a person's key) and for every administrator service account, so two agents of one person cannot grant each other roles that outlive the person's demotion; the same changes for other accounts (an agent of another person included, so provisioning works), and leaving or removing a membership, stay key-accessible (a key gives up its own roles by removing the membership). A key cannot open access to everyone either: making a private project public, adding anonymous permissions to a project and turning the anonymous access switch on answer 403 `api_key_not_allowed` before anything changes (`specivo.services.key_access_widening`); narrowing them stays key-accessible. A key creating a key for its own account (`POST /my/api-keys/`) gets one bounded by itself, its expiry and IP allowlist inherited or narrower (422 otherwise), a service account's key creates none, and a key cannot switch a key back on (`specivo.services.api_key_minting`). These refusals are audited as `api_request` rows with status 403 (§18). Taking access away (lock, deactivate, revoke) and ordinary administration stay key-accessible. Creating a Hermes event receiver for another account (`POST /admin/users/{id}/hermes-receivers/`) is gated too, and its `PATCH` refuses a key when it rotates the secret or switches the receiver on; switching it off and deleting it stay key-accessible. `tests/integration/test_admin_api_key_gates.py` lists the gated routes; add a new credential-minting route there.
+**Session-only admin routes.** An admin route that hands out a way to sign in or to act as someone (set a password, create any account other than a service account, unlock/reactivate an account, mint or re-enable API keys or credentials for another user, change the SSO configuration) depends on `require_admin_session_api` (`specivo/api/v1/admin/__init__.py`) instead of `require_admin_api`: API-key auth (`request.state.api_key_id` set) gets 403 `api_key_not_allowed`. The matching web forms use `require_admin_session` (`specivo/web/pages/admin.py`) as defence in depth: web pages do not accept an API key at all (a `Bearer spv_` request is answered as not signed in, `presents_api_key` in `specivo/core/security.py`), and a request without a session cookie is not CSRF-checked. Changing who a service account works for (`PUT /admin/users/{id}/works-for/`) is session-only too: the person decides what an administrator agent may do, so a key that could clear its own link, or another agent's, would keep admin rights its person lost. An API key, whoever it belongs to, also cannot grant rights to its own account: putting its account into a user group (`POST /admin/groups/{id}/users/`), adding or changing the roles of a project membership held by its account or by a group its account is in (`POST` / `PATCH /projects/{key}/members/...`), or changing the permissions or visibility of a role its account holds (`PATCH /admin/roles/{id}/`; the Non member role counts as held), or changing that role's workflow in a way that can widen it (adding a status transition, alone or in a bulk replace, or adding or deleting a field rule, since a `required` rule outranks another role's `readonly`, under `/admin/workflows/`) answers 403 `api_key_not_allowed` (`specivo.services.key_self_grant`); the same holds for the person a service account works for, for every other service account working for the same person as the key's account (the account itself for a person's key) and for every administrator service account, so two agents of one person cannot grant each other roles that outlive the person's demotion; the same changes for other accounts (an agent of another person included, so provisioning works), leaving or removing a membership and deleting a transition stay key-accessible (a key gives up its own roles by removing the membership). A key cannot open access to everyone either: making a private project public, adding anonymous permissions to a project, turning the anonymous access switch on and deleting the last workflow transition of the instance (with none left, every transition is allowed) answer 403 `api_key_not_allowed` before anything changes (`specivo.services.key_access_widening`); narrowing them stays key-accessible. A key creating a key for its own account (`POST /my/api-keys/`) gets one bounded by itself, its expiry and IP allowlist inherited or narrower (422 otherwise), a service account's key creates none, and a key cannot switch a key back on (`specivo.services.api_key_minting`). These refusals are audited as `api_request` rows with status 403 (§18). Taking access away (lock, deactivate, revoke) and ordinary administration stay key-accessible. Creating a Hermes event receiver for another account (`POST /admin/users/{id}/hermes-receivers/`) is gated too, and its `PATCH` refuses a key when it rotates the secret or switches the receiver on; switching it off and deleting it stay key-accessible. `tests/integration/test_admin_api_key_gates.py` lists the gated routes; add a new credential-minting route there.
+
+**Login tokens sent as `Authorization: Bearer`.** A login token (a JWT, not `spv_`) is the person's identity:
+`authenticate_request` marks the person signed in with `acting_principal.sign_in(user, by_token=True)`, so a write
+made with it is attributed to the person (provenance origin `person`, like a browser session) and verify accepts it.
+It is not proof that the person is at a browser: anything holding the token can send it. So an act reserved to a
+person at the browser treats a token like an API key: confirming or rejecting links as a person and the agent
+confirmation setting (`acting_principal.in_browser`, `through_key_or_token`), and redacting transcript text, purging
+it and reading what a redaction hid (`ProjectAccess.in_browser` in the conversations port; 403
+`api_key_not_allowed` for the writes, the placeholder for the read). A new act of that kind checks `in_browser`,
+never `is_signed_in`.
 
 **Cookie settings:** httpOnly, SameSite=Lax, Secure when not debug. Refresh token scoped to `/api/v1/auth` path.
 
@@ -1003,6 +1019,7 @@ Everything ships in Specivo itself; there are no editions and no feature flags. 
 class PluginConfig(Protocol):
     name: str
     version: str
+
     def get_models(self) -> list: ...
     def get_routers(self, prefix: str) -> list: ...
     def get_services(self, registry: Any) -> None: ...
@@ -1033,9 +1050,9 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    database_url: str       # No default -- must be set
-    redis_url: str          # No default -- must be set
-    secret_key: str         # No default -- must be set, validated >= 32 bytes
+    database_url: str  # No default -- must be set
+    redis_url: str  # No default -- must be set
+    secret_key: str  # No default -- must be set, validated >= 32 bytes
     debug: bool = False
     stealth_prefix: str = ""  # Secret URL prefix for all routes
     # ...
@@ -1043,7 +1060,7 @@ class Settings(BaseSettings):
 
 Accessed via `get_settings()` which is `@lru_cache`-decorated (singleton). Tests call `get_settings.cache_clear()` after overriding env vars.
 
-Validation rules are strict: `secret_key` must be at least 32 bytes and not a placeholder or a key published in the source (`ALLOW_INSECURE_SECRET_KEY=true`, set by the dev overlay and the test suites only, lets only the shipped development and CI keys through); settings live in one `.env` file (there is no `.env.local`); no secret has a fixed default: Compose requires `POSTGRES_PASSWORD` and `VALKEY_PASSWORD` and builds `DATABASE_URL` and `REDIS_URL` from them (a URL you set wins), a URL that names the bundled `db` or `valkey` host with no, a published or a short (under 16 characters) password is refused (the same flag allows only the dev overlay's two), and a `KILL_TOKEN` that is set must be at least 32 bytes and not a placeholder; `cors_origins` with `"*"` and `cors_allow_credentials=True` is rejected; `search_fts_language` is validated against a frozen set of allowed PostgreSQL FTS languages.
+Validation rules are strict: `secret_key` must be at least 32 bytes and not a placeholder or a key published in the source (`ALLOW_INSECURE_SECRET_KEY=true`, set by the dev overlay and the test suites only, lets only the shipped development and CI keys through); settings live in one `.env` file (there is no `.env.local`); no secret has a fixed default: Compose requires `POSTGRES_PASSWORD` and `VALKEY_PASSWORD` and builds `DATABASE_URL` and `REDIS_URL` from them (a URL you set wins), a URL that names the bundled `db` or `valkey` host with no, a published or a short (under 16 characters) password is refused (the same flag allows only the dev overlay's two),; `cors_origins` with `"*"` and `cors_allow_credentials=True` is rejected; `search_fts_language` is validated against a frozen set of allowed PostgreSQL FTS languages.
 
 Comma-separated list fields (`cors_origins`, `allowed_hosts`) have `mode="before"` validators that split strings.
 
@@ -1138,9 +1155,11 @@ Template rendering uses `Jinja2Templates` with a `ChoiceLoader` for theme suppor
 ```python
 _TEST_PASSWORD_HASH = hash_password("testpassword")  # Computed once
 
+
 class UserFactory(factory.Factory):
     class Meta:
         model = User
+
     login = factory.Sequence(lambda n: f"user{n}")
     password_hash = _TEST_PASSWORD_HASH
 ```
@@ -1525,7 +1544,7 @@ that changes nothing writes nothing. While a system is off, `issue_credential` r
 and `validate_credential` rejects its credentials, because it reads the system's flag with the credential. Issuing
 reads the system `FOR SHARE`, so it waits for a deactivation under way (`FOR UPDATE`). Deactivation
 revokes nothing: reactivation brings back the credentials that have neither expired nor been revoked. To take them
-away for good, revoke them (`revoke_credential`, or the kill switch's `kill_system`). Deactivating takes access away,
+away for good, revoke them (`revoke_credential`). Deactivating takes access away,
 so an admin API key may do it; reactivating re-enables credentials and needs a session (`require_admin_session_api`).
 The reactivation preview reports how many credentials are restorable at read time. Reactivation returns
 the number restored by the action, which is zero if the system was already active.

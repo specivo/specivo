@@ -180,6 +180,18 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 After that there is no way back except your backup.
 
+## Upgrading to 0.20.0
+
+### `KILL_TOKEN` is gone (migration `0161`)
+
+The emergency kill switch was never switched on: its API was not mounted, so `KILL_TOKEN` did
+nothing. 0.20.0 removes the setting, the unused code and its two empty tables (`kill_events`,
+`kill_trigger_configs`). To stop an agent, deactivate its account or revoke its API keys and
+credentials, and switch its Hermes receivers off.
+
+- **What to do:** delete the `KILL_TOKEN=` line from `.env` if you have one. A value left there is
+  ignored, so it does not stop the upgrade.
+
 ## Upgrading to 0.19.0
 
 Specivo 0.19.0 is built for large instances. It runs 23 migrations (`0138` to `0160`), puts time

@@ -111,9 +111,7 @@ _NO_STORE = "private, no-store"
 
 async def _project(db: AsyncSession, project_key: str, user: User) -> Project:
     """The project, if the caller may reach it (404 otherwise)."""
-    project = await _projects.get_by_key(db, project_key.upper())
-    await _projects.require_project_access(db, project, user)
-    return project
+    return await _projects.get_readable_by_key(db, project_key.upper(), user)
 
 
 async def _meeting(

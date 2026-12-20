@@ -43,6 +43,13 @@ Carry-over / reset
     application; cross-instance relation/attachment cloning is OUT OF SCOPE
     (relations/attachments are treated as no-ops — see TODOs).
 
+Issue tracking switched off
+    In a project whose issue tracking module is off no issue is created
+    (nobody could see it): each due occurrence is recorded as skipped with
+    ``issue_tracking_off`` (``recurring_refusal``), and the series resumes
+    when the module is on again. ``CreateChecks(module=False)`` below only
+    spares the create path a second ask.
+
 The author must still be allowed
     Before creating anything each run asks whether the pattern's author is
     active and holds ``add_issues`` in the project now (and, for a pattern

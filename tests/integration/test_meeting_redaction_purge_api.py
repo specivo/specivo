@@ -26,7 +26,7 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.auth_service import _make_access_token
 from specivo.testing.conftest_base import only_own_audit_rows
-from specivo.testing.factories.user import TEST_PASSWORD
+from tests.integration.browser_session import browser_headers, token_headers
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
 from tests.integration.passage_link_helpers import link
 
@@ -58,9 +58,13 @@ def _vtt(*cues: tuple[str, str]) -> bytes:
 
 
 async def _session(client: AsyncClient, world: World, who: str) -> dict[str, str]:
-    resp = await client.post("/api/v1/auth/login/", json={"login": world.user(who).login, "password": TEST_PASSWORD})
-    assert resp.status_code == 200, resp.text
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    """*who* signed in in a browser (session cookie and CSRF token)."""
+    return await browser_headers(client, world.user(who).login)
+
+
+async def _token(client: AsyncClient, world: World, who: str) -> dict[str, str]:
+    """*who* with a login token sent as ``Authorization: Bearer``: the person, but not a browser."""
+    return await token_headers(client, world.user(who).login)
 
 
 def _cookies(user: User) -> dict[str, str]:
@@ -206,6 +210,10 @@ async def test_purge_is_refused_to_keys_agents_non_admins_and_without_confirm(
         assert resp.status_code == 403 and _code(resp) == "api_key_not_allowed", who
     resp = await call(client, world, "agent", "POST", path, json={"confirm": True})
     assert resp.status_code == 403
+    # A login token is the administrator's identity, not a browser: refused like a key.
+    for who in ("manager", "admin"):
+        resp = await client.post(path, json={"confirm": True}, headers=await _token(client, world, who))
+        assert resp.status_code == 403 and _code(resp) == "api_key_not_allowed", who
     resp = await client.post(path, json={"confirm": True}, headers=await _session(client, world, "author"))
     assert resp.status_code == 403 and _code(resp) == "permission_denied"
     resp = await client.post(path, json={"confirm": True}, headers=await _session(client, world, "participant"))

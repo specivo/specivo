@@ -22,7 +22,7 @@ from specivo.models.passage_link import LINK_DISCUSSED, PassageLink
 from specivo.models.provenance import ORIGIN_RULE
 from specivo.services import acting_principal, passage_link_hooks
 from specivo.services.passage_link_rules import link_conversation
-from tests.factories.user import TEST_PASSWORD
+from tests.integration.browser_session import browser_headers
 from tests.integration.meeting_world import World, call
 
 
@@ -42,10 +42,8 @@ async def import_transcript(
 
 
 async def session_headers(client: AsyncClient, world: World, who: str) -> dict[str, str]:
-    """A browser-style session (bearer access token) of the person *who*."""
-    resp = await client.post("/api/v1/auth/login/", json={"login": world.user(who).login, "password": TEST_PASSWORD})
-    assert resp.status_code == 200, resp.text
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    """A browser session of the person *who*: the session cookie and the CSRF header (redaction needs a browser)."""
+    return await browser_headers(client, world.user(who).login)
 
 
 def part(

@@ -33,7 +33,6 @@ from specivo.models.import_id_map import ImportIdMapping
 from specivo.models.issue import Issue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.journal import Journal, JournalDetail
-from specivo.models.kill_switch import KillEvent, KillTriggerConfig
 from specivo.models.knowledge_health import KnowledgeFindingDismissal
 from specivo.models.link_source_digest import LinkSourceDigest
 from specivo.models.link_suggestion import EntitySuggestion
@@ -212,8 +211,6 @@ __all__ = [
     "CredentialAuditLog",
     "ExternalSystem",
     "IssuedCredential",
-    "KillEvent",
-    "KillTriggerConfig",
     "WorkflowFieldRule",
     "WorkflowTransition",
 ]

@@ -271,8 +271,7 @@ async def list_project_ai_usage(  # noqa: PLR0913
     Entries on issues the caller cannot see are left out unless they are the
     caller's own.
     """
-    project = await _projects.get_by_key(db, project_key.upper())
-    await _projects.require_project_access(db, project, current_user)
+    project = await _projects.get_readable_by_key(db, project_key.upper(), current_user)
     entries, total = await _service.list_entries(
         db,
         current_user,
@@ -315,8 +314,7 @@ async def create_project_ai_usage(
     totals replaced, or unchanged); 409 ``key_conflict`` when another account
     reported it, 409 ``ai_usage_attribution_conflict`` when it is in another project.
     """
-    project = await _projects.get_by_key(db, project_key.upper())
-    await _projects.require_project_access(db, project, current_user)
+    project = await _projects.get_readable_by_key(db, project_key.upper(), current_user)
     source, key_id = _source(request)
     result = await _service.create_for(
         db,
@@ -360,8 +358,7 @@ async def list_my_ai_usage(  # noqa: PLR0913
     """
     project = None
     if project_key:
-        project = await _projects.get_by_key(db, project_key.upper())
-        await _projects.require_project_access(db, project, current_user)
+        project = await _projects.get_readable_by_key(db, project_key.upper(), current_user)
     entries, total = await _service.list_entries(
         db,
         current_user,

@@ -307,8 +307,12 @@ class WikiPageType(ItemType):
 
         project_key, slug = parsed
         project_service = ProjectService()
-        project = await project_service.get_by_key(session, project_key.upper())
-        await project_service.require_project_access(session, project, user)
+        try:
+            project = await project_service.get_by_key(session, project_key.upper())
+            await project_service.require_project_access(session, project, user)
+        except NotFoundError:
+            # The key as written: the stored one would name a hidden project (or a retired key's new name).
+            raise NotFoundError(f"Project '{project_key}' not found") from None
         answer = await module_access(session, user, project.id, Permission.VIEW_WIKI)
         if answer is ModuleAccess.MODULE_DISABLED:
             raise NotFoundError(f"Wiki page '{slug}' not found")

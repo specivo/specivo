@@ -51,9 +51,7 @@ _audit = SecurityAuditService()
 
 async def _get_project(project_key: str, user: User, db: AsyncSession) -> Project:
     """Resolve a project by key and require access (404 if missing/inaccessible)."""
-    project = await _project_service.get_by_key(db, project_key.upper())
-    await _project_service.require_project_access(db, project, user)
-    return project
+    return await _project_service.get_readable_by_key(db, project_key.upper(), user)
 
 
 async def _require_manage(project: Project, user: User, db: AsyncSession) -> None:

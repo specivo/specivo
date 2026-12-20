@@ -168,8 +168,7 @@ async def _get_project(session: AsyncSession, user: User, key: str) -> Project:
     reveal that the project exists, or what a retired key was renamed to.
     """
     try:
-        project = await _project_svc.get_by_key(session, key)
-        await _project_svc.require_project_access(session, project, user)
+        project = await _project_svc.get_readable_by_key(session, key, user)
     except NotFoundError:
         raise NotFoundError(f"Project '{key}' not found") from None
     return project

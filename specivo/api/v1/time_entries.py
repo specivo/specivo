@@ -123,7 +123,7 @@ async def create_time_entry(
     of that project the caller can see. The entry's ``source`` is ``api``
     under an API key and ``manual`` for a signed-in session.
     """
-    project = await _project_service.get_by_key(db, project_key.upper())
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _service.require_can_log(db, current_user, project, data.issue_id, request=request)
     entry = await _service.create(db, project.id, data, current_user, origin=TimeEntryOrigin.from_request(request))
     entry = await _service.get_by_id(db, entry.id)
@@ -157,8 +157,7 @@ async def list_time_entries(  # noqa: PLR0913
     it has ``time_entries_visibility = 'own'``, the list holds only the
     caller's own entries.
     """
-    project = await _project_service.get_by_key(db, project_key.upper())
-    await _project_service.require_project_access(db, project, current_user)
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     if not await check_permission(current_user, project.id, Permission.VIEW_TIME_ENTRIES, db, request=request):
         raise PermissionDeniedError("You do not have permission to view time entries in this project")
     entries, total = await _service.list_for_project(

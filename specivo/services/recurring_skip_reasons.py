@@ -34,6 +34,7 @@ from specivo.core.i18n import gettext_lazy as _l
 from specivo.models.recurrence_exception import (
     REASON_AUTHOR_INACTIVE,
     REASON_AUTHOR_NOT_PERMITTED,
+    REASON_ISSUE_TRACKING_OFF,
     REASON_LAST_WRITER_INACTIVE,
     REASON_LAST_WRITER_NOT_PERMITTED,
     REASON_LAST_WRITER_REASSIGNED,
@@ -82,7 +83,11 @@ _LABELS: dict[tuple[str, str | None], LazyString] = {
     (REASON_AUTHOR_NOT_PERMITTED, "add_issues"): _l("The pattern's author may not add issues"),
     (REASON_AUTHOR_NOT_PERMITTED, "set_issues_private"): _l("The pattern's author may not make issues private"),
     (REASON_AUTHOR_NOT_PERMITTED, None): _l("The pattern's author lacks a permission"),
+    (REASON_ISSUE_TRACKING_OFF, None): _l("Issue tracking is off in the project"),
 }
+
+#: Generator skips a take-over does not clear: they are about the project, not the author or a writer.
+_NOT_CLEARED_BY_TAKE_OVER = frozenset({None, GENERIC_REASON, REASON_ISSUE_TRACKING_OFF})
 
 
 @dataclass(frozen=True)
@@ -120,8 +125,9 @@ def skip_views(skips: list[RecurrenceException], *, detailed: bool) -> list[Skip
 def take_over_suggested(skips: list[SkipView], since: datetime | None = None) -> bool:
     """Whether *skips* (as the caller sees them) hold a refusal a take-over clears, recorded after *since*.
 
-    Every refusal the generator records is cleared by a take-over: the caller
-    becomes the author and the last writer, checked for themselves. A caller
+    Every refusal of the author or a writer is cleared by a take-over: the
+    caller becomes the author and the last writer, checked for themselves.
+    Issue tracking switched off is not (the project's setting). A caller
     without :func:`may_see_skip_detail` sees no refusal (:data:`GENERIC_REASON`).
     *since* is the pattern's last save (``updated_at``; a generation run
     leaves it alone): a refusal recorded before a take-over or an edit was
@@ -129,7 +135,7 @@ def take_over_suggested(skips: list[SkipView], since: datetime | None = None) ->
     new author is not told to take over their own series.
     """
     return any(
-        skip.reason not in (None, GENERIC_REASON)
+        skip.reason not in _NOT_CLEARED_BY_TAKE_OVER
         and (since is None or skip.recorded_at is None or skip.recorded_at > since)
         for skip in skips
     )

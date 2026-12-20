@@ -5,16 +5,18 @@ The operation itself is :meth:`TranscriptReviewService.redact
 module stores what it hides and decides who sees it again.
 
 Who may redact
-    Whoever may review the transcript (``manage_meetings``), as a person
-    signed in: like verify, any API key, and so every agent, gets 403
+    Whoever may review the transcript (``manage_meetings``), as a person in a
+    browser session: any API key, and so every agent, and a login token sent
+    as ``Authorization: Bearer`` (anything holding it can send it) get 403
     ``api_key_not_allowed``.
 
 Who sees redacted text (:func:`can_see_redacted`)
-    Only a person **signed in** (browser session or login token) who is a
+    Only a person in a **browser session** (not a login token) who is a
     global administrator or holds ``manage_project`` in the meeting's project
     (the project administrator role, or a role with ``*``). Everyone else,
-    participants, managers of meetings and every API key (agents, and an
-    administrator's own key) included, sees :data:`REDACTED_PLACEHOLDER`.
+    participants, managers of meetings, every API key (agents, and an
+    administrator's own key) and a login token included, sees
+    :data:`REDACTED_PLACEHOLDER`.
 
 What a redaction does (:func:`apply`)
     - **The passage.** A span (code points, widened to whole characters by
@@ -164,11 +166,12 @@ LINEAGE_ACTIONS: tuple[str, ...] = ("split", "merge")
 async def can_see_redacted(session: AsyncSession, reader: User, project_id: int) -> bool:
     """Whether *reader* may see redacted text of a meeting in *project_id*; see the module docstring.
 
-    Fails closed: anything but a signed-in person (an API key, an agent, a
-    task, the anonymous visitor) is refused before any permission is read.
+    Fails closed: anything but a person in a browser session (an API key, an
+    agent, a login token, a task, the anonymous visitor) is refused before any
+    permission is read.
     """
     access = ports.access()
-    if reader.is_anonymous or not access.is_signed_in(reader):
+    if reader.is_anonymous or not access.in_browser(reader):
         return False
     return await access.has_permission(session, reader, project_id, "manage_project")
 

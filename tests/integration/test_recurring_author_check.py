@@ -567,3 +567,38 @@ async def test_a_refused_author_cannot_take_over_their_own_pattern(db_session: A
     assert pattern is not None
     with pytest.raises(PermissionDeniedError):
         await _service.take_over(db_session, pattern, w.user("alex"), lock_version=pattern.lock_version)
+
+
+async def test_issue_tracking_off_skips_the_due_occurrences_and_the_series_resumes_when_on(
+    db_session: AsyncSession, world: World
+) -> None:
+    """Nobody could see an issue in such a project: the run creates none, records why, and audits nothing."""
+    from sqlalchemy import delete
+
+    from specivo.models.project import EnabledModule
+    from specivo.models.recurrence_exception import REASON_ISSUE_TRACKING_OFF
+
+    w = world
+    pattern = await new_pattern(db_session, w, "alex", "Module off")
+    await db_session.execute(
+        delete(EnabledModule).where(EnabledModule.project_id == w.home.id, EnabledModule.name == "issue_tracking")
+    )
+    await db_session.commit()
+
+    assert await _materialize(db_session, pattern.id) == 0
+    assert await issues_of(db_session, pattern.id) == []
+    skips = await exceptions_of(db_session, pattern.id)
+    assert [(e.occurrence_at, e.kind, e.reason, e.missing_permission) for e in skips] == [
+        (d, "skip", REASON_ISSUE_TRACKING_OFF, None) for d in DUE
+    ]
+    assert await _author_refusals(db_session, w.user("alex").id) == []
+    assert await refusals(db_session, w.user("alex")) == []
+    [view] = skip_views(skips[:1], detailed=True)
+    assert str(skip_reason_label(view)) == "Issue tracking is off in the project"
+    assert skip_reason_text(view) == REASON_ISSUE_TRACKING_OFF
+
+    db_session.add(EnabledModule(project_id=w.home.id, name="issue_tracking"))
+    await db_session.commit()
+    assert await _materialize(db_session, pattern.id) == 1
+    [issue] = await issues_of(db_session, pattern.id)
+    assert issue.original_occurrence_at == AHEAD

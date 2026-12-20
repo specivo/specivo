@@ -395,7 +395,10 @@ class ProjectService:
 
         Signed-in users are unaffected and keep the ADR-0004 rule: 404 for a
         project that does not exist, and 404 for a private one they hold no
-        membership on.
+        membership on. Both name the key as the caller wrote it: the stored
+        key would tell a hidden project apart from a missing one (a retired
+        key answers with the current one, a key in other case with its stored
+        case).
         """
         try:
             project = await self.get_by_key(session, key)
@@ -403,7 +406,11 @@ class ProjectService:
             if user.is_anonymous:
                 raise AnonymousAccessDeniedError() from None
             raise
-        await self.require_project_access(session, project, user)
+        try:
+            await self.require_project_access(session, project, user)
+        except NotFoundError as exc:
+            # The same class: a caller tells a person's audited refusal apart (``project_reach``).
+            raise type(exc)(f"Project '{key}' not found") from None
         return project
 
     async def get_permitted_by_key(
@@ -419,10 +426,7 @@ class ProjectService:
         non-member can never tell a private project from a missing one
         (ADR-0004).
         """
-        try:
-            project = await self.get_readable_by_key(session, key, user)
-        except NotFoundError:
-            raise NotFoundError(f"Project '{key}' not found") from None
+        project = await self.get_readable_by_key(session, key, user)
         if not await check_permission(user, project.id, permission, session):
             raise PermissionDeniedError(f"You do not have the '{permission}' permission in this project")
         return project
@@ -506,7 +510,8 @@ class ProjectService:
         When ``parent_id`` is present in the request payload (detected via
         ``model_fields_set``), the project is reparented.  A value of ``None``
         moves the project to root; an integer value sets a new parent. The new
-        parent is checked before anything changes.
+        parent is checked before anything changes. Moving under another root
+        narrows versions shared up the tree (``version_sharing_move``).
         """
         # Before anything changes: an API key may not let agents confirm links, nor make the graph name people.
         refuse_key_privilege_settings(actor, project, data)
@@ -557,12 +562,29 @@ class ProjectService:
             )
 
         if "parent_id" in data.model_fields_set:
-            project = await self._reparent(session, project, data.parent_id)
-            return project  # noqa: RET504
+            return await self._move(session, project, data.parent_id, actor, request)
 
         session.add(project)
         await session.flush()
         await session.refresh(project)
+        return project
+
+    async def _move(
+        self,
+        session: AsyncSession,
+        project: Project,
+        new_parent_id: int | None,
+        actor: User | None,
+        request: Request | None,
+    ) -> Project:
+        """:meth:`_reparent`, then narrow versions shared up the old tree (``version_sharing_move``)."""
+        from specivo.services import version_sharing_move
+
+        old_root = version_sharing_move.root_label(project.path)
+        project = await self._reparent(session, project, new_parent_id)
+        if actor is not None:
+            # Versions shared up the old tree must not reach the new one unasked.
+            await version_sharing_move.narrow_after_move(session, project, old_root, actor, request)
         return project
 
     async def _require_new_parent_manageable(
@@ -638,16 +660,15 @@ class ProjectService:
         # Bulk-update descendants first (before changing project.path)
         if old_path != new_path:
             await session.execute(
+                # Matched by ltree labels, not LIKE: a label may hold "_" (``specivo.core.ltree``).
                 text(
                     "UPDATE projects "
-                    "SET path = :new_prefix || substring(path FROM length(:old_prefix) + 1) "
-                    "WHERE path::text LIKE :old_prefix_dot"
+                    "SET path = :new_prefix || substring(path FROM length(:old_text) + 1) "
+                    "WHERE CAST(path AS ltree) <@ CAST(:prefix AS ltree) "
+                    "AND CAST(path AS ltree) <> CAST(:prefix AS ltree)"
                 ),
-                {
-                    "new_prefix": new_path,
-                    "old_prefix": old_path,
-                    "old_prefix_dot": f"{old_path}.%",
-                },
+                # Two names for the old path: one cast to ltree, one used as text (a parameter has one type).
+                {"new_prefix": new_path, "prefix": old_path, "old_text": old_path},
             )
 
         project.parent_id = new_parent_id
@@ -723,17 +744,13 @@ class ProjectService:
             parts = old_path.rsplit(".", 1)
             new_path = f"{parts[0]}.{new_label}" if len(parts) > 1 else new_label
 
-            # Update descendants
+            # Update the project and its descendants, matched by ltree labels (``specivo.core.ltree``).
             await session.execute(
                 text(
-                    "UPDATE projects SET path = :new_prefix || substring(path FROM length(:old_prefix) + 1) "
-                    "WHERE path::text = :old_prefix OR path::text LIKE :old_prefix_dot"
+                    "UPDATE projects SET path = :new_prefix || substring(path FROM length(:old_text) + 1) "
+                    "WHERE CAST(path AS ltree) <@ CAST(:prefix AS ltree)"
                 ),
-                {
-                    "new_prefix": new_path,
-                    "old_prefix": old_path,
-                    "old_prefix_dot": f"{old_path}.%",
-                },
+                {"new_prefix": new_path, "prefix": old_path, "old_text": old_path},
             )
 
             project.identifier = new_identifier

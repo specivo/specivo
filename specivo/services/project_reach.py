@@ -24,6 +24,12 @@ like a missing one (404), and the refusal is audited
 and no permission: what administrators can investigate stays the same as for
 the guard's 403 on writes.
 
+The refusal of a person's reach raises :class:`PersonReachRefusedError` (a
+``NotFoundError``), so a caller that audits its own 404 can tell that this one
+is audited already. A read nobody asked for in a request, such as a calendar
+client polling an agent's feed, runs under :func:`quietly`: it is refused the
+same way but writes no audit row (the client, not the agent, made the call).
+
 Everyone is narrowed to the authenticating API key's project limit
 (``specivo.services.api_key_scope``), applied by the callers in
 ``ProjectService``.
@@ -31,6 +37,9 @@ Everyone is narrowed to the authenticating API key's project limit
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, false, or_, select, text
@@ -49,9 +58,27 @@ if TYPE_CHECKING:
     from specivo.models.user import User
 
 
+#: Whether reach refusals of an agent's person go unaudited in this context (:func:`quietly`).
+_quiet: ContextVar[bool] = ContextVar("specivo_project_reach_quiet", default=False)
+
+
+class PersonReachRefusedError(NotFoundError):
+    """The 404 for a project an agent reaches but its person does not; already audited (or :func:`quietly`)."""
+
+
 def not_found(project: Project) -> NotFoundError:
     """The one answer for a project the caller may not reach."""
     return NotFoundError(f"Project '{project.key}' not found")
+
+
+@contextmanager
+def quietly() -> Iterator[None]:
+    """Refuse a person's reach without an audit row, for a read that is not the agent's request."""
+    token = _quiet.set(True)
+    try:
+        yield
+    finally:
+        _quiet.reset(token)
 
 
 async def require_reach(session: AsyncSession, project: Project, user: User) -> None:
@@ -67,10 +94,10 @@ async def require_reach(session: AsyncSession, project: Project, user: User) -> 
     if binding.person is not None and await reaches(session, project, binding.person):
         return
     principal = acting_principal.principal_for(user.id)
-    if principal is not None:
+    if principal is not None and not _quiet.get():
         code = acting_principal.CODE_NOT_PERMITTED if binding.person else acting_principal.CODE_INACTIVE
         await acting_principal.audit_refusal(session, user, principal, None, project.id, code)
-    raise not_found(project)
+    raise PersonReachRefusedError(f"Project '{project.key}' not found")
 
 
 async def reaches_quietly(session: AsyncSession, project: Project, user: User) -> bool:

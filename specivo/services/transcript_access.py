@@ -41,7 +41,7 @@ from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.account_status import require_api_key_account, require_session_account
-from specivo.core.exceptions import UnauthorizedError
+from specivo.core.exceptions import NotFoundError, UnauthorizedError
 from specivo.core.i18n import gettext as _
 from specivo.models.auth import ApiKey
 from specivo.models.meeting import Meeting
@@ -106,7 +106,12 @@ async def authorize(
     then audited with it (address, user agent, route), as on every meetings
     route. MCP and tasks pass none, as for their other checks.
     """
-    project = await _projects.get_by_key(session, project_key.upper())
+    try:
+        project = await _projects.get_by_key(session, project_key.upper())
+        await _projects.require_project_access(session, project, actor)
+    except NotFoundError:
+        # The key as written: the stored one would name a hidden project (or a retired key's new name).
+        raise NotFoundError(f"Project '{project_key}' not found") from None
     return project, await _check(session, project, number, actor, request)
 
 

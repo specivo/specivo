@@ -4,6 +4,14 @@
 :func:`report` logs and audits a run that skipped occurrences because of
 one. The generator (``recurring_generation``) records the skips.
 
+Issue tracking switched off
+    In a project whose issue tracking module is off nobody can see an issue,
+    administrators included, so the generator creates none: the run is
+    refused with ``issue_tracking_off`` before anything else is asked, and
+    each due occurrence is recorded as skipped with it. It is a project
+    setting, not a refused access, so it is logged and not audited. The
+    series resumes, without the skipped ones, when the module is on again.
+
 The person a save was made for
     A pattern records, when it is saved, the person each agent worked for
     at that moment: ``author_person_id`` for the author (set on create,
@@ -71,11 +79,12 @@ from specivo.models.recurrence_exception import (
     LAST_WRITER_PREFIX,
     REASON_AUTHOR_INACTIVE,
     REASON_AUTHOR_NOT_PERMITTED,
+    REASON_ISSUE_TRACKING_OFF,
     REASON_ON_BEHALF_OF_REASSIGNED,
 )
 from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
-from specivo.services import acting_principal, issue_privacy
+from specivo.services import acting_principal, issue_privacy, issue_read_rule
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
@@ -130,11 +139,13 @@ async def check(
     author: User,
     principal: acting_principal.ActingPrincipal | None,
 ) -> Refusal | None:
-    """Why *pattern*'s issues may not be created now, or None: the author first, then the last writer.
+    """Why *pattern*'s issues may not be created now, or None: the module, the author, then the last writer.
 
     Runs under the author's principal for the person recorded at the save
     (*principal*, from ``acting_principal.as_saved_account``; None for a person).
     """
+    if not await issue_read_rule.module_on(session, project.id):
+        return Refusal(REASON_ISSUE_TRACKING_OFF)
     refusal = await _check_author(session, pattern, project.id, author, principal)
     if refusal is None:
         refusal = await _check_last_writer(session, pattern, project.id, author.id)
@@ -284,6 +295,14 @@ async def report(
     (``author_id``) and which check refused (``via``: ``author`` or
     ``last_writer``).
     """
+    if refusal.code == REASON_ISSUE_TRACKING_OFF:
+        logger.info(
+            "Recurring pattern %d: issue tracking is off in project %d; skipped %d occurrence(s)",
+            pattern.id,
+            project.id,
+            skipped,
+        )
+        return
     if refusal.code in _AUTHOR_REFUSALS:
         await _report_author_refusal(session, pattern, project, author, refusal, skipped)
         return

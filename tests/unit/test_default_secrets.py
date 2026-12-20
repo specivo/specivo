@@ -1,4 +1,4 @@
-"""No fixed default passwords: Postgres and Valkey passwords come from ``.env``, KILL_TOKEN is checked."""
+"""No fixed default passwords: Postgres and Valkey passwords come from ``.env``; KILL_TOKEN is gone."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from specivo.core.config import Settings, kill_token_problem
+from specivo.core.config import Settings
 from tests.fixtures.release_bundle import (
     BUNDLE_TOOLS_MISSING,
     MAKE_BUNDLE,
@@ -29,14 +29,12 @@ pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[2]
 GOOD_KEY = "0123456789abcdef" * 8
 DEV_KEY = "dev-secret-key-minimum-32-bytes-for-hs256-signing"
-GOOD_KILL_TOKEN = "Zk3-x9QpL7vTn2WcRb8YhJ4mGd6FsA1e0UoIiXyBqNw"
 APP_SERVICES = ("api", "celery-worker", "celery-embeddings", "celery-beat")
 
 
 @pytest.fixture(autouse=True)
-def _no_ambient_kill_token(monkeypatch):
-    """The test suite sets a random KILL_TOKEN; these tests start from none."""
-    monkeypatch.delenv("KILL_TOKEN", raising=False)
+def _no_insecure_key_flag(monkeypatch):
+    """These tests judge the secret key without the test suite's allowance."""
     monkeypatch.delenv("ALLOW_INSECURE_SECRET_KEY", raising=False)
 
 
@@ -51,64 +49,20 @@ def _settings(**overrides) -> Settings:
 
 
 # ---------------------------------------------------------------------------
-# KILL_TOKEN
+# KILL_TOKEN (removed with the unmounted kill switch)
 # ---------------------------------------------------------------------------
 
 
-def test_kill_token_is_optional():
-    assert _settings().kill_token == ""
-    assert _settings(kill_token="").kill_token == ""
+def test_kill_token_is_no_longer_a_setting(monkeypatch):
+    """A KILL_TOKEN left in .env is ignored, whatever its value, so an upgrade starts."""
+    monkeypatch.setenv("KILL_TOKEN", "short")
+    settings = _settings()
+    assert not hasattr(settings, "kill_token")
 
 
-def test_a_strong_kill_token_is_accepted():
-    assert _settings(kill_token=GOOD_KILL_TOKEN).kill_token == GOOD_KILL_TOKEN
-
-
-@pytest.mark.parametrize(
-    "bad",
-    [
-        "short",
-        "test-kill-token-secret",  # published in the test bases before 0.16.0
-        "test-kill-token-" + "x1y2z3" * 8,
-        "change-me-" + "abcdef" * 8,
-        "dev-insecure-key-change-me-in-production-please",
-        "Secret-" + "q7Zk" * 12,
-        "a" * 64,
-        "ab" * 32,
-        "31 bytes " + "z" * 22,
-    ],
-)
-def test_weak_kill_tokens_are_refused(bad):
-    with pytest.raises(ValidationError, match="KILL_TOKEN is refused"):
-        _settings(kill_token=bad)
-
-
-def test_the_refusal_does_not_echo_the_token():
-    bad = "test-kill-token-" + "x1y2z3" * 8
-    with pytest.raises(ValidationError) as exc:
-        _settings(kill_token=bad)
-    assert bad not in str(exc.value)
-
-
-def test_kill_token_problem_names_the_reason():
-    assert kill_token_problem("") == ""
-    assert "shorter" in kill_token_problem("short")
-    assert "placeholder" in kill_token_problem("test-kill-token-secret-" + "q" * 20)
-    assert "distinct" in kill_token_problem("ab" * 32)
-
-
-def test_kill_token_is_not_in_repr():
-    assert GOOD_KILL_TOKEN not in repr(_settings(kill_token=GOOD_KILL_TOKEN))
-
-
-def test_the_test_bases_use_a_random_token_that_passes():
+def test_the_test_bases_set_no_kill_token():
     for name in ("conftest_base.py", "e2e_base.py"):
-        text = (ROOT / "specivo" / "testing" / name).read_text()
-        assert "test-kill-token-secret" not in text, name
-        assert 'setdefault("KILL_TOKEN", secrets.token_urlsafe(48))' in text, name
-    import secrets
-
-    assert kill_token_problem(secrets.token_urlsafe(48)) == ""
+        assert "KILL_TOKEN" not in (ROOT / "specivo" / "testing" / name).read_text(), name
 
 
 def test_the_published_kill_token_is_not_anywhere_in_the_repo():

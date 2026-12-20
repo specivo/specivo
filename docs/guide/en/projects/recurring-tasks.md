@@ -238,6 +238,12 @@ the author is active and has the permission again; the occurrences skipped in th
 created after the fact. This applies to people, to agents that work for a person, and to agents that
 work for nobody alike.
 
+If **Issue tracking** is switched off in the project's modules, nobody could see a new issue, so none
+is created either: each occurrence whose date has passed is skipped with the reason "Issue tracking
+is off in the project" (code `issue_tracking_off`). Nothing is written to the audit log for it, and
+taking the series over does not help. Generation resumes when the module is switched on again; the
+occurrences skipped in the meantime are not created after the fact.
+
 To hand a series over, someone who has **Manage recurring tasks** and **Add issues** in the project
 takes it over: they become the author, and the next due occurrence is created as them. The pattern's
 detail page shows its **Author** (and, when someone else saved it last, **Last saved by**) and, for
