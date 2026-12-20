@@ -29,8 +29,10 @@ Pure SQL expressions and small lookups; no service state.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -46,7 +48,9 @@ from specivo.core.ai_billing import (
     PROJECT_PAYER_DEFAULT_KEY,
     normalize_account_slug,
 )
+from specivo.core.ai_subscriptions import month_last, months_between, prorated_fee
 from specivo.core.exceptions import AppError
+from specivo.core.exchange import Converted
 from specivo.core.money import Money
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_usage_entry import AiUsageEntry
@@ -361,6 +365,49 @@ def net_seat_money(gross: Money, recoverable_fraction: Decimal) -> Money:
         return gross
     net = (gross.amount * (1 - recoverable_fraction)).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP)
     return Money(net, gross.currency)
+
+
+async def prorated_leverage_fees(
+    session: AsyncSession,
+    plans: Iterable[AiSubscription],
+    recoverable: dict[int, Decimal],
+    period: tuple[date, date],
+    today: date,
+    currency: str,
+) -> dict[int, Decimal | None]:
+    """Net fees by plan, or None when any month's fee cannot convert.
+
+    Prorate to the days in the chart range and convert at each month's last
+    day (today for the current month), as the spend reports do.
+    """
+    from specivo.services.exchange_rate_service import ExchangeRateService
+
+    first, last = period
+    items: list[tuple[Money, date]] = []
+    owners: list[int] = []
+    for plan in plans:
+        share = recoverable.get(plan.id, Decimal(0))
+        for year, month in months_between(first, last):
+            fee, days = prorated_fee(
+                plan.amount, plan.billing_period, plan.starts_on, plan.ends_on, year, month, first=first, last=last
+            )
+            if days and fee:
+                items.append(
+                    (net_seat_money(Money(fee, plan.currency_code), share), min(month_last(year, month), today))
+                )
+                owners.append(plan.id)
+
+    if not items:
+        return {}
+    fees: dict[int, Decimal] = defaultdict(Decimal)
+    broken: set[int] = set()
+    converted = await ExchangeRateService().convert_many(session, items, currency)
+    for owner, result in zip(owners, converted, strict=True):
+        if isinstance(result, Converted):
+            fees[owner] += result.money.amount
+        else:
+            broken.add(owner)
+    return {owner: None if owner in broken else fees[owner] for owner in set(owners)}
 
 
 __all__ = [

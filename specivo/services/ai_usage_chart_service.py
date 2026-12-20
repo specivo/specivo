@@ -72,7 +72,6 @@ from sqlalchemy import TIMESTAMP, Date, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.ai_pricing import TOKEN_CLASSES
-from specivo.core.ai_subscriptions import month_last, months_between, prorated_fee
 from specivo.core.exceptions import PermissionDeniedError
 from specivo.core.exchange import Converted, RatePolicy
 from specivo.core.money import Money
@@ -82,7 +81,7 @@ from specivo.models.ai_subscription import AiSubscription
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services.ai_spend_billing import net_seat_money, seat_account_terms
+from specivo.services.ai_spend_billing import prorated_leverage_fees, seat_account_terms
 from specivo.services.ai_usage_rollup import grouped_sums, usage_source
 from specivo.services.ai_usage_service import AiUsageService
 
@@ -937,17 +936,7 @@ class AiUsageChartService:
         last: date,
         currency: str,
     ) -> list[PlanLeverage]:
-        """Per subscription of *viewer* active in the period: its prorated fee, the value it covered, the ratio.
-
-        The period is the page's dates (the data's where open), narrowed to
-        the days the reader's plans run and ending today at the latest, since
-        later days are not paid for yet; a period longer than
-        :data:`MAX_BUCKETS` months gets no leverage. The fee of each month is
-        converted at the month's last day (today for the running month), as
-        the spend reports do.
-        """
-        from specivo.services.exchange_rate_service import ExchangeRateService
-
+        """The fee and value each of the viewer's plans covered over the chart's period."""
         today = utcnow().date()
         last = min(last, today)
         if last < first:
@@ -977,34 +966,14 @@ class AiUsageChartService:
         _, recoverable = await seat_account_terms(
             session, {sub.id: sub for sub in subscriptions}, unallocated=False, employer_only=True
         )
-        fee_items: list[tuple[Money, date]] = []
-        owners: list[int] = []
-        for sub in subscriptions:
-            for year, month in months_between(first, last):
-                fee, days = prorated_fee(
-                    sub.amount, sub.billing_period, sub.starts_on, sub.ends_on, year, month, first=first, last=last
-                )
-                if days and fee:
-                    money = net_seat_money(Money(fee, sub.currency_code), recoverable.get(sub.id, Decimal(0)))
-                    fee_items.append((money, min(month_last(year, month), today)))
-                    owners.append(sub.id)
-        fees: dict[int, Decimal] = defaultdict(Decimal)
-        broken: set[int] = set()
-        if fee_items:
-            results = await ExchangeRateService().convert_many(session, fee_items, currency)
-            for owner, result in zip(owners, results, strict=True):
-                if isinstance(result, Converted):
-                    fees[owner] += result.money.amount
-                else:
-                    broken.add(owner)
+        fees = await prorated_leverage_fees(session, subscriptions, recoverable, (first, last), today, currency)
         out: list[PlanLeverage] = []
         for sub in subscriptions:
-            plan_fee: Decimal | None = None if sub.id in broken or not fees.get(sub.id) else fees[sub.id]
+            fee = fees.get(sub.id)
             api = covered.get(sub.id, Decimal(0))
-            if plan_fee is None and not api and sub.id not in broken:
+            broken = sub.id in fees and fee is None
+            if not (fee or api or broken):
                 continue
-            ratio = (api / plan_fee).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if plan_fee else None
-            out.append(
-                PlanLeverage(subscription_id=sub.id, plan_name=sub.plan_name, fee=plan_fee, api=api, leverage=ratio)
-            )
+            person = _Fees(user_id=None, fee=fee or Decimal(0), api=api, broken=broken).person()
+            out.append(PlanLeverage(sub.id, sub.plan_name, person.fee, person.api, person.leverage))
         return out
