@@ -5,7 +5,9 @@ member there. Made an administrator, ``for_priya`` is held back to priya's
 rights: its refusal in ``home`` is one ``on_behalf_of_refused`` row, not two.
 A calendar client polling ``for_priya``'s feed of ``home`` writes none. A key
 limited to ``away`` does not find ``home`` and leaves no row. The anonymous
-visitor gets one answer for a private and a missing project.
+visitor gets one answer for a private and a missing project. The similar
+issues lookup of the new issue form (``add_issues``) needs the person to hold
+that permission too.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from tests.integration.feed_helpers import fetch, make_feed
-from tests.integration.on_behalf_rest import hidden, send
+from tests.integration.on_behalf_rest import hidden, refused, send
 from tests.integration.on_behalf_writes_world import World, build_world, refusals
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -102,3 +104,17 @@ async def test_the_anonymous_visitor_gets_one_answer_for_a_private_and_a_missing
         assert private.status_code == missing.status_code, path
         assert private.status_code in (401, 403, 404), path
         assert private.json() == missing.json(), path
+
+
+async def test_similar_issues_need_the_person_to_add_issues_too(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """``dana`` only reads in ``home``: her agent may not use the new issue form's lookup there."""
+    w = world
+    url = f"/projects/{w.home.key}/issues/similar/?q=Seed"
+    refused(await send(client, w, "for_dana", "GET", url))
+    rows = await refusals(db_session, w.user("for_dana"))
+    assert [(r.project_id, r.permission) for r in rows] == [(w.home.id, "add_issues")]
+    for who in ("for_alex", "loner"):
+        resp = await send(client, w, who, "GET", url)
+        assert resp.status_code == 200, resp.text

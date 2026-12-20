@@ -409,6 +409,8 @@ async def similar_issues(
     project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     if not await check_permission(current_user, project.id, Permission.ADD_ISSUES, db, request=request):
         raise PermissionDeniedError("You do not have permission to create issues in this project")
+    # A read gated on a write permission: an agent's person must hold it too.
+    await agent_read_guard.require(db, current_user, Permission.ADD_ISSUES, project.id)
     if not await _similar_service.is_enabled(db, project):
         return []
 

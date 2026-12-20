@@ -242,10 +242,16 @@ a `READ` permission to an agent only while its person holds it too. Writes check
 (`acting_principal.require`, `agent_write_guard`). A read gated on a `WRITE_GATING_READS` permission (`manage_project`:
 a project's webhooks, repository integrations, agent sessions, API client windows, computed metadata, search, link
 graph and concept extraction status, metadata schemas and presets; `delete_wiki_pages`: the wiki trash;
-`manage_recurring_tasks`: why an occurrence was skipped; `manage_glossary`: a term's match count) checks the person through `specivo.services.agent_read_guard`: the agent gets the 403 a person without the
+`manage_recurring_tasks`: why an occurrence was skipped; `manage_glossary`: a term's match count; `add_issues`: the
+similar issues the new issue form shows) checks the person through `specivo.services.agent_read_guard`: the agent gets the 403 a person without the
 permission gets, code `on_behalf_of_not_permitted`, audited as `on_behalf_of_refused` naming the permission, and a
 list that only shows more to holders is narrowed without an audit row. The read guard refuses a `WRITE` permission
 outright, so gating a new read on a write permission starts with reclassifying it.
+
+**Write-intent flags are not reads.** A read that marks what its reader may change, without showing anything more
+(the timeline's draggable rows and the scheduling preview, on `edit_issues`), stays on its `WRITE` permission. It
+checks the person by hand, as the write it prepares will (`acting_principal.person_refusal`, then the person's issue
+visibility), so it never offers an agent a change its person's write would refuse.
 
 ### 4. SQLAlchemy Model Conventions
 
