@@ -111,6 +111,37 @@ async def _issue_count(db: AsyncSession, w: WorkflowWorld) -> int:
 # ---------------------------------------------------------------------------
 
 
+async def test_empty_workflow_allows_tracker_change_with_the_same_status(
+    client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld
+) -> None:
+    await db_session.execute(delete(WorkflowTransition))
+    destination = TrackerFactory.build(name="Unconfigured tracker", default_status_id=world.open.id)
+    db_session.add(destination)
+    await db_session.flush()
+    seed = await stored_seed(db_session, world)
+    data = {"tracker_id": destination.id, "lock_version": seed.lock_version}
+
+    response = await _send(client, world, "mona", "PATCH", f"/issues/{world.seed_key}/", data)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["tracker"]["id"] == destination.id
+    assert response.json()["status"]["id"] == world.open.id
+
+
+async def test_empty_workflow_allows_explicit_start_for_tracker_without_default(
+    client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld
+) -> None:
+    await db_session.execute(delete(WorkflowTransition))
+    tracker = TrackerFactory.build()
+    db_session.add(tracker)
+    await db_session.flush()
+
+    response = await _create(client, world, "mona", tracker_id=tracker.id, status_id=world.open.id)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["status"]["id"] == world.open.id
+
+
 @pytest.mark.parametrize("change_status", [False, True])
 async def test_tracker_edit_requires_the_destination_transition(
     client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld, change_status: bool
