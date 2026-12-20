@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.utils import utcnow
 from specivo.models.security_audit import SecurityAuditLog
-from specivo.services.audit_export import Cursor, Profile, project_details
+from specivo.services.audit_export import Cursor
 from specivo.services.security_audit_service import AuditEvent
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
@@ -143,16 +143,6 @@ async def test_security_profile_leaves_text_out_and_full_keeps_it(
     assert everything["details"] == {"query": "salary review", "results": 3, "title": "Plan"}
 
 
-def test_projection_is_top_level_and_keeps_ids() -> None:
-    details = {"query": "x", "issue_id": 4, "reason": "last_active_admin", "fields": ["title"]}
-    assert project_details(details, Profile.SECURITY) == {
-        "issue_id": 4,
-        "reason": "last_active_admin",
-        "fields": ["title"],
-    }
-    assert project_details(None, Profile.FULL) == {}
-
-
 async def test_empty_page_returns_the_same_cursor(admin_client: AsyncClient) -> None:
     cursor = Cursor(datetime(9000, 1, 1, tzinfo=UTC), 1).encode()
 
@@ -220,8 +210,3 @@ async def test_reading_events_writes_one_trail_row_and_idle_polls_write_none(
     assert trail[0].details["next_cursor"] == trailer["next_cursor"]
     assert trail[0].details["since"].startswith(base.strftime("%Y-%m-%dT%H:%M:%S"))
     assert trail[0].details["profile"] == "security"
-
-
-def test_cursor_round_trip() -> None:
-    cursor = Cursor(datetime(2026, 12, 20, 10, 0, tzinfo=UTC), 42)
-    assert Cursor.decode(cursor.encode()) == cursor

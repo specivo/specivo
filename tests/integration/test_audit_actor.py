@@ -312,7 +312,7 @@ async def test_refused_mcp_permission_writes_access_denied_with_the_agent_sessio
     await db_session.flush()
     db_session.add(MemberRole(member_id=member.id, role_id=role.id))
     await db_session.commit()
-    clear_role_cache()
+    clear_role_cache(db_session)
 
     events: list[dict[str, Any]] = []
     token = bind_audit_context(events, ip_address="192.0.2.44")
@@ -323,7 +323,7 @@ async def test_refused_mcp_permission_writes_access_denied_with_the_agent_sessio
     finally:
         agent_session_id_var.reset(session_token)
         reset_audit_context(token)
-        clear_role_cache()
+        clear_role_cache(db_session)
 
     [event] = [e for e in events if e["event_type"] == AuditEvent.ACCESS_DENIED.value]
     assert event["user_id"] == agent.id

@@ -40,7 +40,7 @@ from specivo.models.agent_session import AgentSession
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.sso import SsoProvider
 from specivo.models.user import User
-from specivo.services.security_audit_service import EVENT_CATEGORIES, AuditCategory, AuditEvent, is_audit_event
+from specivo.services.security_audit_service import AuditEvent
 
 
 class ActorType(StrEnum):
@@ -85,8 +85,8 @@ DENIED_EVENTS: tuple[AuditEvent, ...] = (
     AuditEvent.HERMES_EVENT_REJECTED,
 )
 
-#: The categories whose project-less, user-less rows the identity provider causes.
-_PROVIDER_CATEGORIES = frozenset({AuditCategory.SSO, AuditCategory.PROVISIONING})
+#: The event types whose user-less rows the identity provider causes (SSO and SCIM, whatever their category).
+_PROVIDER_EVENT_PREFIXES = ("sso_", "scim_")
 _API_EVENTS = frozenset({AuditEvent.API_REQUEST.value, AuditEvent.API_KEY_USED.value})
 
 
@@ -165,10 +165,8 @@ def _int_or_none(value: object) -> int | None:
 
 
 def _provider_slug(log: SecurityAuditLog) -> str | None:
-    """The identity provider a user-less SSO or SCIM row names, else None."""
-    if log.user_id is not None or not is_audit_event(log.event_type):
-        return None
-    if EVENT_CATEGORIES.get(AuditEvent(log.event_type)) not in _PROVIDER_CATEGORIES:
+    """The identity provider a user-less SSO or SCIM row names (``details.provider``), else None."""
+    if log.user_id is not None or not log.event_type.startswith(_PROVIDER_EVENT_PREFIXES):
         return None
     slug = _details(log).get("provider")
     return slug if isinstance(slug, str) and slug else None
