@@ -139,7 +139,7 @@ INVOICES = (
      "ends_on": "2026-05-25"},
     {"plan_key": "claude-max-5x", "amount": "100", "currency": "USD", "starts_on": "2026-05-26",
      "ends_on": "2026-07-25"},
-    {"plan_key": "claude-max-5x", "amount": "112", "currency": "USD", "starts_on": "2026-07-26",
+    {"plan_key": "claude-max-5x", "amount": "112", "tax_amount": "12", "currency": "USD", "starts_on": "2026-07-26",
      "notes": "Price with tax"},
     {"plan_key": "chatgpt-plus", "amount": "20", "currency": "USD", "starts_on": "2026-04-15",
      "notes": "VAT included"},
@@ -184,6 +184,7 @@ async def test_five_invoices_in_one_add_with_a_gap_warning(db_session: AsyncSess
     assert "covers: Claude Code (the tools of anthropic)" in text
     assert "ChatGPT Plus [chatgpt-plus] openai, 20.00 USD a month, from 2026-04-15, open" in text
     assert "Codex (the tools of openai)" in text
+    assert "tax included: 12.00 USD" in text
     assert "notes: VAT included" in text
     # The month without a Claude plan is a warning, the only one; nothing is refused.
     warnings = text.split("Warnings", 1)[1].splitlines()[1:]
@@ -193,6 +194,7 @@ async def test_five_invoices_in_one_add_with_a_gap_warning(db_session: AsyncSess
 
     listed = await _call(w, "alice", "list")
     assert "AI subscriptions, your (5 total, showing 1-5)" in listed
+    assert "tax included: 12.00 USD" in listed
     assert "Gap in anthropic plans: none from 2026-02-26 to 2026-03-25" in listed
 
 
@@ -379,7 +381,12 @@ async def test_update_end_and_delete(db_session: AsyncSession, w: World) -> None
     )
     first, second = sorted(_ids(text))
 
-    updated = await _call(w, "alice", "update", subscription_id=second, amount="22.50", notes="Invoice 7")
+    updated = await _call(
+        w, "alice", "update", subscription_id=second, amount="22.50", tax_amount="2.50", notes="Invoice 7"
+    )
+    assert "tax included: 2.50 USD" in updated
+    cleared = await _call(w, "alice", "update", subscription_id=second, tax_amount="")
+    assert "tax included:" not in cleared
     assert updated.startswith(f"Updated #{second} Claude Pro [claude-pro] anthropic, 22.50 USD a month")
     assert "notes: Invoice 7" in updated
     assert "update needs" not in updated

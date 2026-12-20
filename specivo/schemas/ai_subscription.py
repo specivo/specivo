@@ -97,6 +97,7 @@ class AiSubscriptionCreate(BaseModel):
     plan_name: str | None = Field(None, max_length=100)
     tool_slugs: list[str] | None = Field(None, max_length=20)
     amount: StrictStr | None = Field(None, examples=["100.00"])
+    tax_amount: StrictStr | None = Field(None, description="Tax included in the gross fee, in the same currency")
     currency: CurrencyCode | None = None
     billing_period: str | None = Field(None, examples=["month", "year"])
     starts_on: date
@@ -118,6 +119,7 @@ class AiSubscriptionUpdate(BaseModel):
     plan_name: str | None = Field(None, max_length=100)
     tool_slugs: list[str] | None = Field(None, max_length=20)
     amount: StrictStr | None = None
+    tax_amount: StrictStr | None = Field(None, description="Invoice tax amount. Explicit null clears it.")
     currency: CurrencyCode | None = None
     billing_period: str | None = None
     starts_on: date | None = None
@@ -130,7 +132,7 @@ class AiSubscriptionUpdate(BaseModel):
         out: dict[str, object] = {}
         for name in sent:
             value = getattr(self, name)
-            if value is None and name not in ("ends_on", "notes"):
+            if value is None and name not in ("ends_on", "notes", "tax_amount"):
                 continue
             out[name] = value
         return out
@@ -144,7 +146,8 @@ class AiSubscriptionOut(BaseModel):
     plan_key: str
     plan_name: str
     tool_slugs: list[str]
-    amount: str = Field(examples=["20.00"], description="The fee per billing period, at the currency's minor units")
+    amount: str = Field(examples=["20.00"], description="The gross fee per period, including tax")
+    tax_amount: str | None = Field(None, description="The tax included in the gross fee")
     currency: str
     billing_period: str
     starts_on: date
@@ -168,6 +171,7 @@ class AiSubscriptionOut(BaseModel):
             plan_name=row.plan_name,
             tool_slugs=list(row.tool_slugs or []),
             amount=format_decimal_plain(row.fee.quantize().amount),
+            tax_amount=format_decimal_plain(tax.quantize().amount) if (tax := row.tax) is not None else None,
             currency=row.currency_code,
             billing_period=row.billing_period,
             starts_on=row.starts_on,

@@ -41,6 +41,13 @@
     <input id="bill-routes" type="text" name="route_patterns" class="form-input" maxlength="2100" value="{{ form.route_patterns }}" placeholder="corp-* litellm" aria-describedby="bill-routes-hint" data-testid="billing-account-routes"{% if error.field == "route_patterns" %} aria-invalid="true"{% endif %}>
     <p class="form-hint" id="bill-routes-hint">{% trans %}Separated by spaces or commas. Usage whose route (the backend a tool reports, such as a gateway name) matches one of them is paid through this account. * matches any text; case is ignored.{% endtrans %}</p>
   </div>
+  <div class="sp-sub-field">
+    <label class="form-label" for="bill-tax-share">{% trans %}Recoverable tax share (optional){% endtrans %}</label>
+    <input id="bill-tax-share" type="text" inputmode="decimal" name="tax_recoverable_share" class="form-input"
+           value="{{ form.tax_recoverable_share }}" aria-describedby="bill-tax-share-hint"
+           {% if error.field == "tax_recoverable_share" %}aria-invalid="true"{% endif %}>
+    <p class="form-hint" id="bill-tax-share-hint">{% trans %}Enter 0 to 1 for an employer-paid account. Leave blank to use the employer default. Only administrators can set a share for employee-paid accounts.{% endtrans %}</p>
+  </div>
   <fieldset class="sp-sub-tools sp-sub-wide">
     <legend class="form-label">{% trans %}Tools it covers{% endtrans %}</legend>
     {% for t in tools %}

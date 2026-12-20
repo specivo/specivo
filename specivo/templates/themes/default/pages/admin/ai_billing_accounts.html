@@ -22,6 +22,17 @@
 {% elif notice == "budget_saved" %}<div class="flash flash-success" role="status" data-testid="billing-account-notice">{% trans %}Budget saved.{% endtrans %}</div>
 {% elif notice == "budget_removed" %}<div class="flash flash-success" role="status" data-testid="billing-account-notice">{% trans %}Budget removed.{% endtrans %}</div>
 {% endif %}
+<form method="post" action="{{ base }}/admin/ai-billing-accounts/tax-default/" class="sp-form-row sp-mb-md">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="sp-form-field">
+    <label class="form-label" for="employer-tax-default">{% trans %}Employer recoverable tax share{% endtrans %}</label>
+    <input type="text" inputmode="decimal" id="employer-tax-default" name="tax_recoverable_share" class="form-input"
+           value="{{ employer_tax_default }}" aria-describedby="employer-tax-default-hint">
+  </div>
+  <button type="submit" class="sp-btn sp-btn-primary">{% trans %}Save default{% endtrans %}</button>
+</form>
+<p class="form-hint" id="employer-tax-default-hint">{% trans %}Used for employer-paid accounts without their own share. Enter 0 to 1.{% endtrans %}</p>
+
 {% if error.code %}<div class="flash flash-error" role="alert" data-testid="billing-account-error">{{ error_text(error) }}</div>{% endif %}
 
 <div class="card sp-card-pad sp-mb-md" data-testid="instance-billing-accounts-card">

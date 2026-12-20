@@ -65,6 +65,7 @@ def _input(data: AiSubscriptionCreate, **extra: Any) -> SubscriptionInput:
         plan_name=data.plan_name,
         tool_slugs=data.tool_slugs,
         amount=data.amount,
+        tax_amount=data.tax_amount,
         currency=data.currency,
         billing_period=data.billing_period,
         starts_on=data.starts_on,

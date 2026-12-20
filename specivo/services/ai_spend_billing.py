@@ -29,9 +29,11 @@ Pure SQL expressions and small lookups; no service state.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from decimal import Decimal
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, or_, select
@@ -46,12 +48,16 @@ from specivo.core.ai_billing import (
     PROJECT_PAYER_DEFAULT_KEY,
     normalize_account_slug,
 )
+from specivo.core.ai_subscriptions import month_last, months_between, prorated_fee
 from specivo.core.exceptions import AppError
+from specivo.core.exchange import Converted
+from specivo.core.money import Money
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.project import Project
 
 if TYPE_CHECKING:
+    from specivo.models.ai_subscription import AiSubscription
     from specivo.models.user import User
 
 #: The report key of a billing account the viewer may not see (a personal account of someone else).
@@ -325,6 +331,83 @@ def reimbursable_amount(share: Decimal, marginal: Decimal | None, seat: Decimal 
     before summing); exposed for the reimbursement claims.
     """
     return share * ((seat or Decimal(0)) + (marginal or Decimal(0)))
+
+
+async def seat_account_terms(
+    session: AsyncSession, plans: dict[int, AiSubscription], *, unallocated: bool, employer_only: bool = False
+) -> tuple[dict[int, str], dict[int, Decimal]]:
+    """Payers of fee schedules and the recoverable fraction of each gross fee."""
+    from specivo.services.ai_billing_account_service import AiBillingAccountService, employer_tax_default
+
+    taxed = [plan for plan in plans.values() if plan.tax_amount and plan.amount]
+    relevant = plans.values() if unallocated else taxed
+    accounts = await AiBillingAccountService().by_ids(session, (plan.billing_account_id for plan in relevant))
+    payers = {account_id: account.payer for account_id, account in accounts.items()}
+    inherits = {a.id for a in accounts.values() if a.payer == PAYER_EMPLOYER and a.tax_recoverable_share is None}
+    default = (
+        await employer_tax_default(session)
+        if any(plan.billing_account_id in inherits for plan in taxed)
+        else Decimal(0)
+    )
+    fractions: dict[int, Decimal] = {}
+    for plan in taxed:
+        account = accounts.get(plan.billing_account_id) if plan.billing_account_id is not None else None
+        if account is None or plan.tax_amount is None or (employer_only and account.payer != PAYER_EMPLOYER):
+            continue
+        share = default if account.id in inherits else account.tax_recoverable_share or Decimal(0)
+        fractions[plan.id] = (plan.tax_amount * share) / plan.amount
+    return payers, fractions
+
+
+def net_seat_money(gross: Money, recoverable_fraction: Decimal) -> Money:
+    """Subtract recoverable tax from a prorated or allocated seat fee."""
+    if not recoverable_fraction:
+        return gross
+    net = (gross.amount * (1 - recoverable_fraction)).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP)
+    return Money(net, gross.currency)
+
+
+async def prorated_leverage_fees(
+    session: AsyncSession,
+    plans: Iterable[AiSubscription],
+    recoverable: dict[int, Decimal],
+    period: tuple[date, date],
+    today: date,
+    currency: str,
+) -> dict[int, Decimal | None]:
+    """Net fees by plan, or None when any month's fee cannot convert.
+
+    Prorate to the days in the chart range and convert at each month's last
+    day (today for the current month), as the spend reports do.
+    """
+    from specivo.services.exchange_rate_service import ExchangeRateService
+
+    first, last = period
+    items: list[tuple[Money, date]] = []
+    owners: list[int] = []
+    for plan in plans:
+        share = recoverable.get(plan.id, Decimal(0))
+        for year, month in months_between(first, last):
+            fee, days = prorated_fee(
+                plan.amount, plan.billing_period, plan.starts_on, plan.ends_on, year, month, first=first, last=last
+            )
+            if days and fee:
+                items.append(
+                    (net_seat_money(Money(fee, plan.currency_code), share), min(month_last(year, month), today))
+                )
+                owners.append(plan.id)
+
+    if not items:
+        return {}
+    fees: dict[int, Decimal] = defaultdict(Decimal)
+    broken: set[int] = set()
+    converted = await ExchangeRateService().convert_many(session, items, currency)
+    for owner, result in zip(owners, converted, strict=True):
+        if isinstance(result, Converted):
+            fees[owner] += result.money.amount
+        else:
+            broken.add(owner)
+    return {owner: None if owner in broken else fees[owner] for owner in set(owners)}
 
 
 __all__ = [

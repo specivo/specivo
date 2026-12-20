@@ -192,6 +192,16 @@ async def test_people_manage_their_own_accounts(db_session: AsyncSession, w: Wor
     assert row.details["owner"] == "mba_alice"
 
 
+async def test_employee_cannot_set_recoverable_tax_share_by_mcp(db_session: AsyncSession, w: World) -> None:
+    fields = {"slug": "my-key", "name": "My key", "kind": "api_key", "payer": "employee"}
+    message = "Only administrators can set recoverable tax for employee-paid accounts"
+    assert message in await _refused(w, "alice", "create", **fields, tax_recoverable_share="1")
+    account_id = _id(await _call(w, "alice", "create", **fields))
+    assert message in await _refused(w, "alice", "update", account_id=account_id, tax_recoverable_share="1")
+    [account] = await _accounts(db_session, w.ids["alice"])
+    assert account.tax_recoverable_share is None
+
+
 async def test_admin_creates_an_account_for_someone(db_session: AsyncSession, w: World) -> None:
     text = await _call(w, "admin", "create", owner="mba_bob", slug="bob-key", name="Bob key", kind="api_key",
                        payer="employee")  # fmt: skip

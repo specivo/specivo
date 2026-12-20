@@ -21,6 +21,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_subscription import AiSubscription
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.user import User
@@ -296,6 +297,42 @@ async def test_leverage_per_plan(db_session: AsyncSession, w: World):
     # Nobody else's plans.
     await _log(db_session, w, "bob")
     assert (await _chart(db_session, w.users["bob"], **period)).leverage == []
+
+
+async def test_employer_paid_leverage_matches_the_spend_report(db_session: AsyncSession, w: World):
+    alice = w.users["alice"]
+    account = AiBillingAccount(
+        slug="work-plan",
+        name="Work plan",
+        owner_user_id=alice.id,
+        kind="subscription",
+        payer="employer",
+        tax_recoverable_share=Decimal(1),
+    )
+    db_session.add(account)
+    await db_session.flush()
+    db_session.add(
+        AiSubscription(
+            user_id=alice.id,
+            provider="testlab",
+            plan_key="custom",
+            plan_name="Work plan",
+            tool_slugs=["claude-code"],
+            amount=Decimal(224),
+            tax_amount=Decimal(24),
+            currency_code="USD",
+            billing_period="month",
+            starts_on=date(2026, 3, 1),
+            billing_account_id=account.id,
+        )
+    )
+    await db_session.commit()
+    await _log(db_session, w, "alice", cost_type="subscription", tokens={"input": 200_000_000})
+    period = {"date_from": date(2026, 3, 1), "date_to": date(2026, 3, 31)}
+    [plan] = (await _chart(db_session, alice, **period)).leverage
+    report = await AiSpendReportService().report(db_session, w.users["admin"], project=None, currency="USD", **period)
+    assert plan.fee == Decimal(200)
+    assert plan.leverage == report.totals.leverage == Decimal("2.00")
 
 
 # ---------------------------------------------------------------------------

@@ -72,7 +72,6 @@ from sqlalchemy import TIMESTAMP, Date, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.ai_pricing import TOKEN_CLASSES
-from specivo.core.ai_subscriptions import month_last, months_between, prorated_fee
 from specivo.core.exceptions import PermissionDeniedError
 from specivo.core.exchange import Converted, RatePolicy
 from specivo.core.money import Money
@@ -82,6 +81,7 @@ from specivo.models.ai_subscription import AiSubscription
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services.ai_spend_billing import prorated_leverage_fees, seat_account_terms
 from specivo.services.ai_usage_rollup import grouped_sums, usage_source
 from specivo.services.ai_usage_service import AiUsageService
 
@@ -257,9 +257,8 @@ class Share:
 class PlanLeverage:
     """One subscription over the period: the fee, the value of the usage it covered, the ratio.
 
-    On My AI usage the fee is the plan's prorated fee for the period; on the
-    spend reports it is the seat cost the report counts for the plan
-    (allocated shares, plus unallocated fees on the instance report).
+    My AI usage prorates the fee and deducts recoverable tax on employer-paid
+    plans. Reports use allocated shares and, instance-wide, unallocated fees.
     """
 
     subscription_id: int
@@ -937,17 +936,7 @@ class AiUsageChartService:
         last: date,
         currency: str,
     ) -> list[PlanLeverage]:
-        """Per subscription of *viewer* active in the period: its prorated fee, the value it covered, the ratio.
-
-        The period is the page's dates (the data's where open), narrowed to
-        the days the reader's plans run and ending today at the latest, since
-        later days are not paid for yet; a period longer than
-        :data:`MAX_BUCKETS` months gets no leverage. The fee of each month is
-        converted at the month's last day (today for the running month), as
-        the spend reports do.
-        """
-        from specivo.services.exchange_rate_service import ExchangeRateService
-
+        """The fee and value each of the viewer's plans covered over the chart's period."""
         today = utcnow().date()
         last = min(last, today)
         if last < first:
@@ -974,33 +963,17 @@ class AiUsageChartService:
             if r["cost_type"] == "subscription" and r["subscription_id"] is not None:
                 covered[r["subscription_id"]] += converted.get((i, "api"), Decimal(0))
 
-        fee_items: list[tuple[Money, date]] = []
-        owners: list[int] = []
-        for sub in subscriptions:
-            for year, month in months_between(first, last):
-                fee, days = prorated_fee(
-                    sub.amount, sub.billing_period, sub.starts_on, sub.ends_on, year, month, first=first, last=last
-                )
-                if days and fee:
-                    fee_items.append((Money(fee, sub.currency_code), min(month_last(year, month), today)))
-                    owners.append(sub.id)
-        fees: dict[int, Decimal] = defaultdict(Decimal)
-        broken: set[int] = set()
-        if fee_items:
-            results = await ExchangeRateService().convert_many(session, fee_items, currency)
-            for owner, result in zip(owners, results, strict=True):
-                if isinstance(result, Converted):
-                    fees[owner] += result.money.amount
-                else:
-                    broken.add(owner)
+        _, recoverable = await seat_account_terms(
+            session, {sub.id: sub for sub in subscriptions}, unallocated=False, employer_only=True
+        )
+        fees = await prorated_leverage_fees(session, subscriptions, recoverable, (first, last), today, currency)
         out: list[PlanLeverage] = []
         for sub in subscriptions:
-            plan_fee: Decimal | None = None if sub.id in broken or not fees.get(sub.id) else fees[sub.id]
+            fee = fees.get(sub.id)
             api = covered.get(sub.id, Decimal(0))
-            if plan_fee is None and not api and sub.id not in broken:
+            broken = sub.id in fees and fee is None
+            if not (fee or api or broken):
                 continue
-            ratio = (api / plan_fee).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if plan_fee else None
-            out.append(
-                PlanLeverage(subscription_id=sub.id, plan_name=sub.plan_name, fee=plan_fee, api=api, leverage=ratio)
-            )
+            person = _Fees(user_id=None, fee=fee or Decimal(0), api=api, broken=broken).person()
+            out.append(PlanLeverage(sub.id, sub.plan_name, person.fee, person.api, person.leverage))
         return out

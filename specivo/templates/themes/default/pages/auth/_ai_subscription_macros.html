@@ -19,6 +19,7 @@
 {% elif code == "ai_subscription_invalid" %}
   {% if field == "amount" and show_seats is defined and show_seats %}{% trans %}Enter the fee, zero or more, with no more decimal places than the currency has.{% endtrans %}
   {% elif field == "amount" %}{% trans %}Enter a fee above zero, with no more decimal places than the currency has.{% endtrans %}
+  {% elif field == "tax_amount" %}{% trans %}Enter tax between zero and the gross fee, with no more decimal places than the currency has.{% endtrans %}
   {% elif field == "provider" %}{% trans %}Enter the provider, for example anthropic or openai.{% endtrans %}
   {% elif field == "plan_name" %}{% trans %}Enter the plan name.{% endtrans %}
   {% elif field == "plan_key" %}{% trans %}Choose a plan from the list, or Custom.{% endtrans %}

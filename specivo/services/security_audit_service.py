@@ -324,6 +324,7 @@ class AuditEvent(StrEnum):
     AI_BILLING_ACCOUNT_CREATED = "ai_billing_account_created"
     AI_BILLING_ACCOUNT_UPDATED = "ai_billing_account_updated"
     AI_BILLING_ACCOUNT_DEACTIVATED = "ai_billing_account_deactivated"
+    AI_EMPLOYER_TAX_DEFAULT_CHANGED = "ai_employer_tax_default_changed"
     AI_USAGE_PAYER_DEFAULT_CHANGED = "ai_usage_payer_default_changed"
     # A project's AI provider set or removed by an instance administrator (details: ``op``
     # ``set`` / ``removed``, ``project_key``, ``provider``, ``model``, ``host`` of the base URL,
@@ -601,7 +602,7 @@ _AI_SPEND_BUDGET_EVENTS = frozenset(
 )
 _AI_BILLING_EVENTS = (
     _AI_BILLING_ACCOUNT_ROW_EVENTS
-    | {AuditEvent.AI_USAGE_PAYER_DEFAULT_CHANGED}
+    | {AuditEvent.AI_USAGE_PAYER_DEFAULT_CHANGED, AuditEvent.AI_EMPLOYER_TAX_DEFAULT_CHANGED}
     | _AI_REIMBURSEMENT_CLAIM_EVENTS
     | _AI_SPEND_BUDGET_EVENTS
 )
@@ -822,6 +823,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.AI_BILLING_ACCOUNT_UPDATED,
             AuditEvent.AI_BILLING_ACCOUNT_DEACTIVATED,
             AuditEvent.AI_USAGE_PAYER_DEFAULT_CHANGED,
+            AuditEvent.AI_EMPLOYER_TAX_DEFAULT_CHANGED,
             AuditEvent.PROJECT_AI_PROVIDER_CHANGED,
             AuditEvent.AI_SPEND_BUDGET_CREATED,
             AuditEvent.AI_SPEND_BUDGET_UPDATED,
@@ -2140,9 +2142,8 @@ class SecurityAuditService:
         project_id: int | None = None,
         request: Request | None = None,
     ) -> SecurityAuditLog:
-        """Log an AI billing account added, changed or deactivated, a project's payer default changed,
-        a step of an AI reimbursement claim (``resource_type`` ``ai_reimbursement_claim``), or an AI
-        spend budget set, changed, removed or alerting (``ai_spend_budget``).
+        """Log an AI billing account change, a payer or tax default change,
+        an AI reimbursement claim step, or a spend budget change or alert.
 
         Written in the caller's transaction, in a savepoint, like
         :meth:`log_exchange_rate_change`.

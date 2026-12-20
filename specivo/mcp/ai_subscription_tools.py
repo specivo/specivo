@@ -81,6 +81,7 @@ UPDATE_FIELDS = (
     "plan_name",
     "tool_slugs",
     "amount",
+    "tax_amount",
     "currency",
     "billing_period",
     "starts_on",
@@ -108,6 +109,7 @@ class SubscriptionPeriod(BaseModel):
     amount: str | int | float | None = Field(
         None, description="What you pay per billing period, tax included, as a string such as '112.00'."
     )
+    tax_amount: str | int | float | None = Field(None, description="Tax included in the gross fee.")
     currency: str | None = Field(None, description="ISO currency code, e.g. USD or THB.")
     billing_period: str | None = Field(None, description="month (default) or year.")
     starts_on: str = Field(description="First day, YYYY-MM-DD (UTC day).")
@@ -146,6 +148,7 @@ def _period_input(period: SubscriptionPeriod) -> SubscriptionInput:
         plan_name=period.plan_name,
         tool_slugs=period.tool_slugs,
         amount=_amount(period.amount),
+        tax_amount=_amount(period.tax_amount),
         currency=period.currency,
         billing_period=period.billing_period,
         starts_on=_parse_date(period.starts_on, "starts_on"),
@@ -254,6 +257,8 @@ def _line(sub: AiSubscription, tools: _Tools) -> str:
         f"{_money(sub.amount, sub.currency_code)} {_period(sub.billing_period)}, "
         f"{_dates(sub.starts_on, sub.ends_on)}; covers: {_covers(tools, sub.provider, sub.tool_slugs or [])}"
     )
+    if sub.tax_amount is not None:
+        text += f"; tax included: {_money(sub.tax_amount, sub.currency_code)}"
     if sub.billing_account_id is not None:
         text += f"; billing account #{sub.billing_account_id}"
     if sub.notes:
@@ -429,7 +434,7 @@ def _update_values(changes: dict[str, Any]) -> dict[str, Any]:
             if parsed is None and name == "starts_on":
                 raise ValidationError(message="starts_on cannot be cleared", field="starts_on")
             values[name] = parsed
-        elif name == "amount":
+        elif name in ("amount", "tax_amount"):
             values[name] = _amount(value)
         else:
             values[name] = value

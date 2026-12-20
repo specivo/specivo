@@ -40,6 +40,9 @@ class AiBillingAccountCreate(BaseModel):
     kind: str = Field(examples=["gateway"])
     payer: str = Field(examples=["employer"])
     reimburse_share: StrictStr | None = Field(None, examples=["0.5"])
+    tax_recoverable_share: StrictStr | None = Field(
+        None, description="Share of subscription tax that is recoverable (0 to 1)"
+    )
     route_patterns: list[str] = Field(default_factory=list, max_length=20, examples=[["corp-*"]])
     tool_slugs: list[str] = Field(default_factory=list, max_length=20)
     default_cost_type: str | None = Field(None, examples=["api"])
@@ -68,6 +71,7 @@ class AiBillingAccountUpdate(BaseModel):
     kind: str | None = None
     payer: str | None = None
     reimburse_share: StrictStr | None = None
+    tax_recoverable_share: StrictStr | None = Field(None, description="Explicit null restores the default")
     route_patterns: list[str] | None = Field(None, max_length=20)
     tool_slugs: list[str] | None = Field(None, max_length=20)
     default_cost_type: str | None = None
@@ -78,7 +82,7 @@ class AiBillingAccountUpdate(BaseModel):
         out: dict[str, object] = {}
         for name in self.model_fields_set:
             value = getattr(self, name)
-            if value is None and name not in ("reimburse_share", "default_cost_type"):
+            if value is None and name not in ("reimburse_share", "tax_recoverable_share", "default_cost_type"):
                 continue
             out[name] = value
         return out
@@ -94,6 +98,7 @@ class AiBillingAccountOut(BaseModel):
     owner_login: str | None = None
     payer: str
     reimburse_share: str | None = Field(examples=["0.5"])
+    tax_recoverable_share: str | None = None
     route_patterns: list[str]
     tool_slugs: list[str]
     default_cost_type: str | None
@@ -118,6 +123,7 @@ class AiBillingAccountOut(BaseModel):
             owner_login=owner.login if owner is not None else None,
             payer=row.payer,
             reimburse_share=share_text(row.reimburse_share),
+            tax_recoverable_share=share_text(row.tax_recoverable_share),
             route_patterns=list(row.route_patterns or []),
             tool_slugs=list(row.tool_slugs or []),
             default_cost_type=row.default_cost_type,
@@ -126,3 +132,9 @@ class AiBillingAccountOut(BaseModel):
             created_at=row.created_at,
             updated_at=row.updated_at,
         )
+
+
+class EmployerTaxDefault(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tax_recoverable_share: StrictStr | None = Field(description="Default for employer-paid accounts (0 to 1)")
