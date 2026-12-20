@@ -508,6 +508,8 @@ async def test_tax_amount_round_trips_and_is_validated_against_the_stored_fee(cl
     for patch in ({"amount": "12.49"}, {"tax_amount": "12.501"}, {"tax_amount": "-1"}, {"tax_amount": "113"}):
         response = await client.patch(url, json=patch, headers=headers)
         assert response.status_code == 422, response.text
+    response = await client.patch(url, json={"tax_amount": "-1"}, headers=headers)
+    assert "The tax cannot be negative" in response.text
     response = await client.patch(url, json={"amount": "10", "tax_amount": None}, headers=headers)
     assert response.status_code == 200 and response.json()["tax_amount"] is None
     response = await client.patch(url, json={"tax_amount": "0"}, headers=headers)

@@ -173,6 +173,7 @@ from specivo.services.ai_spend_billing import (
     PERSONAL_ACCOUNT_LABEL,
     BillingFilter,
     account_names,
+    net_seat_money,
     reimbursable_allowed,
     reimburse_factors,
     seat_account_terms,
@@ -1743,10 +1744,7 @@ class _SeatItem:
     recoverable_fraction: Decimal = Decimal(0)
 
     def net_money(self) -> Money:
-        if not self.recoverable_fraction:
-            return self.money
-        net = (self.money.amount * (1 - self.recoverable_fraction)).quantize(_SHARE_EXPONENT, rounding=ROUND_HALF_UP)
-        return Money(net, self.money.currency)
+        return net_seat_money(self.money, self.recoverable_fraction)
 
 
 class _RowBuilder:

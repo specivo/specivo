@@ -39,7 +39,6 @@ from specivo.services.ai_billing_account_service import (
     AiBillingAccountService,
     BillingAccountInput,
     employer_tax_default,
-    set_employer_tax_default,
 )
 from specivo.services.ai_subscription_service import AiSubscriptionService
 
@@ -212,9 +211,9 @@ async def read_employer_tax_default(
 
 @router.patch("/admin/ai-billing-accounts/tax-default/", response_model=EmployerTaxDefault)
 async def update_employer_tax_default(
-    data: EmployerTaxDefault, db: DbSession, current_user: User = Depends(require_admin_api)
+    data: EmployerTaxDefault, request: Request, db: DbSession, current_user: User = Depends(require_admin_api)
 ) -> EmployerTaxDefault:
-    share = await set_employer_tax_default(db, data.tax_recoverable_share)
+    share = await _service.set_employer_tax_default(db, data.tax_recoverable_share, actor=current_user, request=request)
     return EmployerTaxDefault(tax_recoverable_share=share_text(share))
 
 

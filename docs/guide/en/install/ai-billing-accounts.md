@@ -28,7 +28,8 @@ pointing at it, and new usage is no longer matched to it.
 
 ## Recoverable subscription tax
 
-Set **Recoverable tax share** to a value from 0 to 1 on a billing account. If it is blank, an
+Set **Recoverable tax share** to a value from 0 to 1 on an employer-paid billing account.
+Only administrators can set this share on an employee-paid account. If the share is blank, an
 employee-paid account uses zero and an employer-paid account uses **Employer recoverable tax share**
 in **Administration → AI billing accounts**. The employer default starts at zero. Enter an explicit
 zero on an account to keep its gross fee even when the employer default is higher.

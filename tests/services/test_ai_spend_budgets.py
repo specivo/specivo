@@ -25,7 +25,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
 from specivo.core.i18n import format_date
 from specivo.models.ai_spend_budget import AiSpendBudget, AiSpendBudgetAlert
+from specivo.models.ai_subscription import AiSubscription
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.services.ai_billing_account_service import EMPLOYER_TAX_DEFAULT_KEY
 from specivo.services.ai_spend_budget_service import (
     AiSpendBudgetService,
     BudgetInput,
@@ -33,6 +35,7 @@ from specivo.services.ai_spend_budget_service import (
     parse_thresholds,
 )
 from specivo.services.security_audit_service import EVENT_CATEGORIES, AuditCategory, AuditEvent
+from specivo.services.settings_service import SettingsService
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.services.test_ai_spend_billing_reports import Billing, build_billing
 from tests.services.test_ai_spend_reports import entry, rate
@@ -272,6 +275,25 @@ async def test_progress_is_in_the_budget_currency(db_session: AsyncSession, b: B
 # ---------------------------------------------------------------------------
 # Alerts
 # ---------------------------------------------------------------------------
+
+
+async def test_invalid_employer_tax_default_does_not_break_budget_check(
+    db_session: AsyncSession, b: Billing, caplog: pytest.LogCaptureFixture, mails: MagicMock
+) -> None:
+    sub = await db_session.scalar(select(AiSubscription).where(AiSubscription.billing_account_id == b.alice_max.id))
+    assert sub is not None
+    sub.tax_amount = Decimal(10)
+    b.alice_max.payer = "employer"
+    b.alice_max.reimburse_share = None
+    await SettingsService().set_many(db_session, {EMPLOYER_TAX_DEFAULT_KEY: "invalid"})
+    budget = await _budget(db_session, b, account=b.alice_max, amount="80")
+    await db_session.commit()
+
+    outcome = await _svc.check(db_session, today=MARCH_31)
+    [alert] = outcome.alerts
+    assert alert.budget_id == budget.id
+    assert alert.progress.spend.amount == Decimal(100)
+    assert EMPLOYER_TAX_DEFAULT_KEY in caplog.text
 
 
 async def test_a_threshold_alerts_once_per_month(db_session: AsyncSession, b: Billing, mails: MagicMock) -> None:

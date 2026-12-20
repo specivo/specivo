@@ -82,6 +82,7 @@ from specivo.models.ai_subscription import AiSubscription
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services.ai_spend_billing import net_seat_money, seat_account_terms
 from specivo.services.ai_usage_rollup import grouped_sums, usage_source
 from specivo.services.ai_usage_service import AiUsageService
 
@@ -257,9 +258,8 @@ class Share:
 class PlanLeverage:
     """One subscription over the period: the fee, the value of the usage it covered, the ratio.
 
-    On My AI usage the fee is the plan's prorated fee for the period; on the
-    spend reports it is the seat cost the report counts for the plan
-    (allocated shares, plus unallocated fees on the instance report).
+    My AI usage prorates the fee and deducts recoverable tax on employer-paid
+    plans. Reports use allocated shares and, instance-wide, unallocated fees.
     """
 
     subscription_id: int
@@ -974,6 +974,9 @@ class AiUsageChartService:
             if r["cost_type"] == "subscription" and r["subscription_id"] is not None:
                 covered[r["subscription_id"]] += converted.get((i, "api"), Decimal(0))
 
+        _, recoverable = await seat_account_terms(
+            session, {sub.id: sub for sub in subscriptions}, unallocated=False, employer_only=True
+        )
         fee_items: list[tuple[Money, date]] = []
         owners: list[int] = []
         for sub in subscriptions:
@@ -982,7 +985,8 @@ class AiUsageChartService:
                     sub.amount, sub.billing_period, sub.starts_on, sub.ends_on, year, month, first=first, last=last
                 )
                 if days and fee:
-                    fee_items.append((Money(fee, sub.currency_code), min(month_last(year, month), today)))
+                    money = net_seat_money(Money(fee, sub.currency_code), recoverable.get(sub.id, Decimal(0)))
+                    fee_items.append((money, min(month_last(year, month), today)))
                     owners.append(sub.id)
         fees: dict[int, Decimal] = defaultdict(Decimal)
         broken: set[int] = set()

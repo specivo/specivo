@@ -3,6 +3,7 @@
 {% if code == "self_service_off" %}{% trans %}An administrator manages AI billing accounts on this instance. Ask one to change yours.{% endtrans %}
 {% elif code == "ai_billing_account_owner_invalid" %}{% trans %}Service accounts do not own AI billing accounts.{% endtrans %}
 {% elif code == "ai_billing_account_exists" %}{% trans %}An account with this slug exists. Choose another slug.{% endtrans %}
+{% elif code == "ai_billing_account_tax_share_restricted" %}{% trans %}Only administrators can set recoverable tax for employee-paid accounts.{% endtrans %}
 {% elif code == "ai_billing_account_invalid" %}
   {% if field == "slug" %}{% trans %}The slug is 1 to 64 lower case letters, digits, dots, dashes and underscores, starting with a letter or digit.{% endtrans %}
   {% elif field == "name" %}{% trans %}Enter a name of at most 100 characters.{% endtrans %}

@@ -30,8 +30,9 @@ send the gross fee as `amount` and the optional tax as `tax_amount`.
 Set **Recoverable tax share** on the linked [billing account](ai-billing-accounts.md). A share of
 `0.5` deducts half the recorded tax from seat cost. For example, a gross fee of USD 112.00 including
 USD 12.00 in tax gives a reportable fee of USD 106.00 at that share. Reimbursement claims still use
-the gross fee when calculating an employee's reimbursement. Periods with no recorded tax keep their
-full fee in reports.
+the gross fee when calculating an employee's reimbursement. On **My AI usage**, leverage
+uses the net fee for employer-paid plans and the gross fee for employee-paid plans.
+Periods with no recorded tax keep their full fee in reports.
 
 ## Who sees and changes them
 

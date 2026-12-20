@@ -197,13 +197,11 @@ def parse_share(value: object, field: str = "reimburse_share") -> Decimal | None
 async def employer_tax_default(session: AsyncSession) -> Decimal:
     """The recoverable tax share employer accounts use when they have no override."""
     raw = await SettingsService().get(session, EMPLOYER_TAX_DEFAULT_KEY)
-    return parse_share(raw, "tax_recoverable_share") or Decimal(0)
-
-
-async def set_employer_tax_default(session: AsyncSession, value: str | None) -> Decimal:
-    share = parse_share(value, "tax_recoverable_share")
-    await SettingsService().set_many(session, {EMPLOYER_TAX_DEFAULT_KEY: _audit_value(share)})
-    return share or Decimal(0)
+    try:
+        return parse_share(raw, "tax_recoverable_share") or Decimal(0)
+    except AppError:
+        logger.warning("Invalid %s setting, using zero recoverable tax", EMPLOYER_TAX_DEFAULT_KEY)
+        return Decimal(0)
 
 
 def parse_slug(value: object) -> str:
@@ -461,6 +459,29 @@ class AiBillingAccountService:
 
     # -- writes ----------------------------------------------------------------
 
+    async def set_employer_tax_default(
+        self, session: AsyncSession, value: str | None, *, actor: User, request: Request | None = None
+    ) -> Decimal:
+        """Save the employer default and audit changes to the effective share."""
+        if not is_global_admin(actor):
+            raise PermissionDeniedError("Administrators manage the employer tax default")
+        share = parse_share(value, "tax_recoverable_share")
+        new = share or Decimal(0)
+        # Serialize the old/new audit pairs, including the first write of the setting.
+        await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(EMPLOYER_TAX_DEFAULT_KEY, 0))))
+        old = await employer_tax_default(session)
+        await SettingsService().set_many(session, {EMPLOYER_TAX_DEFAULT_KEY: _audit_value(share)})
+        if old != new:
+            await self._log(
+                session,
+                AuditEvent.AI_EMPLOYER_TAX_DEFAULT_CHANGED,
+                actor,
+                request,
+                {"old": _audit_value(old), "new": _audit_value(new)},
+                None,
+            )
+        return new
+
     async def create(
         self,
         session: AsyncSession,
@@ -483,7 +504,7 @@ class AiBillingAccountService:
                 status_code=422,
                 field="owner_user_id",
             )
-        values = self._validated(data.as_changes(), current=None)
+        values = self._validated(data.as_changes(), current=None, actor=actor)
         await self._require_free_slug(session, values["slug"], owner_id, None)
         account = AiBillingAccount(owner_user_id=owner_id, created_by_id=actor.id, **values)
         session.add(account)
@@ -523,7 +544,10 @@ class AiBillingAccountService:
         unknown = set(changes) - set(ACCOUNT_FIELDS)
         if unknown:
             raise _invalid(f"Unknown fields: {', '.join(sorted(unknown))}", sorted(unknown)[0])
-        values = self._validated(dict(changes), current=account)
+        if {"payer", "tax_recoverable_share"}.intersection(changes):
+            # Validate against the same payer and tax share this transaction will update.
+            await session.refresh(account, with_for_update=True)
+        values = self._validated(changes, current=account, actor=actor)
         if values.get("payer", account.payer) != PAYER_EMPLOYER and await self._is_company_plan_account(
             session, account
         ):
@@ -629,7 +653,7 @@ class AiBillingAccountService:
             )
 
     @staticmethod
-    def _validated(changes: Mapping[str, Any], *, current: AiBillingAccount | None) -> dict[str, Any]:
+    def _validated(changes: Mapping[str, Any], *, current: AiBillingAccount | None, actor: User) -> dict[str, Any]:
         """Column values for a new account (*current* ``None``) or the changed fields of one."""
         values = {
             key: parse(changes.get(key, True if key == "is_active" else None))
@@ -642,7 +666,24 @@ class AiBillingAccountService:
                 raise _invalid("Only accounts the employee pays for have a reimbursement share", "reimburse_share")
             if current is not None and current.reimburse_share is not None:
                 values["reimburse_share"] = None
+        if payer == PAYER_EMPLOYEE and not is_global_admin(actor):
+            AiBillingAccountService._validate_employee_tax_share(values, current)
         return values
+
+    @staticmethod
+    def _validate_employee_tax_share(values: dict[str, Any], current: AiBillingAccount | None) -> None:
+        field = "tax_recoverable_share"
+        share = values.get(field)
+        # An override set while the employer pays must not carry over to self-funded spend.
+        if current is not None and current.payer == PAYER_EMPLOYER and share is None:
+            values[field] = None
+            return
+        if share is not None or (field in values and current is not None and current.tax_recoverable_share is not None):
+            raise _invalid(
+                "Only administrators can set recoverable tax for employee-paid accounts",
+                field,
+                "ai_billing_account_tax_share_restricted",
+            )
 
     # -- project payer default -------------------------------------------------
 

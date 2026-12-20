@@ -45,11 +45,10 @@ from specivo.services.ai_billing_account_service import (
     AiBillingAccountService,
     BillingAccountInput,
     employer_tax_default,
-    set_employer_tax_default,
 )
 from specivo.services.ai_spend_budget_service import PAYER_BUDGET_NAMES, AiSpendBudgetService, BudgetInput
 from specivo.services.ai_subscription_service import AiSubscriptionService, AiToolService
-from specivo.services.api_key_scope import require_unlimited_key
+from specivo.services.api_key_scope import is_global_admin, require_unlimited_key
 from specivo.web.deps import get_templates, redirect_to, require_user
 from specivo.web.pages.admin import require_admin
 from specivo.web.pages.ai_spend_budget_views import (
@@ -305,7 +304,10 @@ async def _render_edit(
     status_code: int = 200,
 ) -> Response:
     owner = await db.get(User, account.owner_user_id) if account.owner_user_id is not None else None
-    form = form or _form_from_row(account)
+    if form is None:
+        form = _form_from_row(account)
+        if account.payer == PAYER_EMPLOYEE and not is_global_admin(user):
+            form["tax_recoverable_share"] = ""
     base = ADMIN_URL if admin_mode else MY_URL
     links = await _links(db, [account])
     budget = (await _budgets.for_accounts(db, [account.id])).get(account.id)
@@ -396,7 +398,10 @@ async def my_ai_billing_account_update(  # noqa: PLR0913
         is_active=is_active == "1",
     )
     try:
-        await _service.update(db, account, _changes(form), actor=user, request=request)
+        changes = _changes(form)
+        if form["payer"] == PAYER_EMPLOYEE and not changes["tax_recoverable_share"] and not is_global_admin(user):
+            changes.pop("tax_recoverable_share")
+        await _service.update(db, account, changes, actor=user, request=request)
     except AppError as exc:
         account = await _service.get(db, account_id)
         return await _render_edit(
@@ -499,7 +504,7 @@ async def admin_ai_billing_tax_default(
     tax_recoverable_share: str = Form(""),
 ) -> Response:
     try:
-        await set_employer_tax_default(db, tax_recoverable_share)
+        await _service.set_employer_tax_default(db, tax_recoverable_share, actor=user, request=request)
     except AppError as exc:
         return await _render_admin(
             request, db, user, form=_blank_form(personal=False), error=_error(exc), status_code=422

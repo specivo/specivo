@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, or_, select
@@ -47,6 +47,7 @@ from specivo.core.ai_billing import (
     normalize_account_slug,
 )
 from specivo.core.exceptions import AppError
+from specivo.core.money import Money
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.models.project import Project
@@ -329,7 +330,7 @@ def reimbursable_amount(share: Decimal, marginal: Decimal | None, seat: Decimal 
 
 
 async def seat_account_terms(
-    session: AsyncSession, plans: dict[int, AiSubscription], *, unallocated: bool
+    session: AsyncSession, plans: dict[int, AiSubscription], *, unallocated: bool, employer_only: bool = False
 ) -> tuple[dict[int, str], dict[int, Decimal]]:
     """Payers of fee schedules and the recoverable fraction of each gross fee."""
     from specivo.services.ai_billing_account_service import AiBillingAccountService, employer_tax_default
@@ -347,11 +348,19 @@ async def seat_account_terms(
     fractions: dict[int, Decimal] = {}
     for plan in taxed:
         account = accounts.get(plan.billing_account_id) if plan.billing_account_id is not None else None
-        if account is None or plan.tax_amount is None:
+        if account is None or plan.tax_amount is None or (employer_only and account.payer != PAYER_EMPLOYER):
             continue
         share = default if account.id in inherits else account.tax_recoverable_share or Decimal(0)
         fractions[plan.id] = (plan.tax_amount * share) / plan.amount
     return payers, fractions
+
+
+def net_seat_money(gross: Money, recoverable_fraction: Decimal) -> Money:
+    """Subtract recoverable tax from a prorated or allocated seat fee."""
+    if not recoverable_fraction:
+        return gross
+    net = (gross.amount * (1 - recoverable_fraction)).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_UP)
+    return Money(net, gross.currency)
 
 
 __all__ = [

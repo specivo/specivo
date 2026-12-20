@@ -269,20 +269,23 @@ class SubscriptionInput:
 
 def parse_amount(value: object, field_name: str = "amount", *, allow_zero: bool = False) -> Decimal:
     """A fee someone typed: a positive decimal string (zero too with *allow_zero*); floats refused."""
+    label = "tax" if field_name == "tax_amount" else "fee"
     if isinstance(value, Decimal):
         text = format_decimal_plain(value)
     elif isinstance(value, (str, int)) and not isinstance(value, bool):
         text = str(value).strip()
     else:
-        raise _invalid("Enter the fee as a decimal number such as 20.00", field_name)
+        raise _invalid(f"Enter the {label} as a decimal number such as 20.00", field_name)
     try:
         amount = to_decimal(text)
     except MoneyError, TypeError:
-        raise _invalid("Enter the fee as a decimal number such as 20.00", field_name) from None
+        raise _invalid(f"Enter the {label} as a decimal number such as 20.00", field_name) from None
     if amount < 0 or (amount == 0 and not allow_zero):
-        raise _invalid("The fee cannot be negative" if allow_zero else "The fee must be more than zero", field_name)
+        raise _invalid(
+            f"The {label} cannot be negative" if allow_zero else f"The {label} must be more than zero", field_name
+        )
     if amount.adjusted() >= AMOUNT_MAX_INTEGER_DIGITS:
-        raise _invalid("The fee is too large", field_name)
+        raise _invalid(f"The {label} is too large", field_name)
     return amount
 
 
