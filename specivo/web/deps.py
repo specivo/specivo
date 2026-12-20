@@ -717,9 +717,9 @@ async def load_active_timer(request: Request, db: AsyncSession, user: object) ->
         return
     if hasattr(request.state, ACTIVE_TIMER_STATE_KEY):
         return
-    from specivo.services.time_entry_service import TimeEntryService
+    from specivo.services.time_entry_timers import TimeEntryTimerService
 
-    summary = await TimeEntryService().timer_summary(db, user)  # type: ignore[arg-type]
+    summary = await TimeEntryTimerService().timer_summary(db, user)  # type: ignore[arg-type]
     setattr(request.state, ACTIVE_TIMER_STATE_KEY, summary)
 
 

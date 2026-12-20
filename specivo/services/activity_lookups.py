@@ -47,6 +47,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, and_, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.sql_ids import id_in
 from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.journal import (
@@ -93,6 +94,7 @@ _ISSUE_KEY = re.compile(r"^([A-Za-z][A-Za-z0-9_]*)-(\d+)$")
 
 # The lookup map holding the parent and relation keys the feed leaves out, as ``{key: ""}``.
 HIDDEN_PARENTS = "parent_id_hidden"
+PARENT_KEYS = "parent_id"
 # The lookup map naming the files attachment changes name, ``{attachment id: file name}``.
 ATTACHMENTS = "attachment"
 # The lookup map naming the custom fields of the issues' projects, ``{metadata key: field name}``.
@@ -157,6 +159,8 @@ class ActivityLookups(dict[str, dict[str, str]]):
             # Only the record's id (the old value) is named; the new value is
             # the stored name, never shown in place of the current one.
             return by_id(self, detail) if value is not None and value == detail.old_value else None
+        if is_parent_change(detail) and value is not None:
+            return self.get(PARENT_KEYS, {}).get(value)
         key = lookup_key(detail.property, detail.prop_key)
         if key is None or value is None:
             return None
@@ -294,6 +298,7 @@ async def activity_lookup_maps(
     if sprint_id is not None:
         referenced["sprint_id"].add(sprint_id)
     sprint_names, sprint_projects = await _sprints(db, readable, referenced["sprint_id"])
+    hidden_parents, parent_keys = await _hidden_parents(db, user, journals)
 
     return ActivityLookups(
         {
@@ -304,7 +309,8 @@ async def activity_lookup_maps(
             "fixed_version_id": await _names(db, readable, Version, referenced["fixed_version_id"]),
             "category_id": await _names(db, readable, IssueCategory, referenced["category_id"]),
             "project_id": await _projects(db, readable, referenced["project_id"]),
-            HIDDEN_PARENTS: await _hidden_parents(db, user, journals),
+            HIDDEN_PARENTS: hidden_parents,
+            PARENT_KEYS: parent_keys,
             PATTERNS: await _patterns(db, user, journals),
             ATTACHMENTS: await _attachments(db, user, journals),
             FIELD_LABELS: field_labels(await _journal_schemas(db, journals, schemas_by_project or {})),
@@ -398,21 +404,38 @@ async def _sprints(
     return {str(r.id): r.name for r in rows}, {str(r.id): r.key for r in rows}
 
 
-async def _hidden_parents(db: AsyncSession, user: User, journals: Iterable[Journal]) -> dict[str, str]:
-    """Return the parent and relation changes' values that look like an issue key *user* may not be shown.
+async def _hidden_parents(
+    db: AsyncSession, user: User, journals: Iterable[Journal]
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Return hidden reference values and the current display keys of visible numeric parent ids.
 
-    History keeps a parent by display key, and the page links any key it
-    shows, resolving it as the app resolves references: the current key, then
-    the aliases a move (``IssueRefAlias``) or a project key rename
-    (``ProjectKeyAlias``) left. A key is shown only when it resolves that way
-    to an issue *user* may see; any other key-like value is listed, so the
-    feed leaves the change out entirely, as the relations list leaves out a
-    relation to an issue the reader cannot see. Fails closed: a key naming no
-    issue at all is hidden too. A value that is no key (``#123``) stays.
-    Administrators are judged by the same clause: it hides nothing from them
-    but the issues of projects whose issue tracking module is off and those
-    outside an API key's project limit.
+    Imported changes may store display keys. Resolve those through the current
+    key and aliases, and leave legacy references like `#123` as written.
+    Missing and unreadable parent ids and issue keys hide the entire change.
+    The same issue visibility rule covers administrators, including module-off
+    projects and API key project limits.
     """
+    keys = _history_issue_keys(journals)
+    parent_ids = {
+        value
+        for journal in journals
+        for detail in journal.details
+        if is_parent_change(detail)
+        for value in _issue_keys_of(detail)
+        if value and value.isascii() and value.isdecimal()
+    }
+    resolved = await _resolve_issue_keys(db, set(keys)) if keys else {}
+    numeric_ids = {int(value) for value in parent_ids if len(value) <= 10}
+    ids = numeric_ids | set(resolved.values())
+    visible = await _visible_issue_keys(db, user, ids)
+    hidden = {value: "" for key, values in keys.items() if resolved.get(key) not in visible for value in values}
+    parent_keys = {str(issue_id): key for issue_id, key in visible.items() if str(issue_id) in parent_ids}
+    hidden.update(dict.fromkeys(parent_ids - parent_keys.keys(), ""))
+    return hidden, parent_keys
+
+
+def _history_issue_keys(journals: Iterable[Journal]) -> dict[tuple[str, int], set[str]]:
+    """Group issue keys in history by their normalised form for alias resolution."""
     keys: dict[tuple[str, int], set[str]] = {}
     for journal in journals:
         for detail in journal.details:
@@ -422,20 +445,19 @@ async def _hidden_parents(db: AsyncSession, user: User, journals: Iterable[Journ
                 match = _ISSUE_KEY.match(value or "")
                 if match:
                     keys.setdefault((match[1].upper(), int(match[2])), set()).add(str(value))
-    if not keys:
+    return keys
+
+
+async def _visible_issue_keys(db: AsyncSession, user: User, ids: set[int]) -> dict[int, str]:
+    if not ids:
         return {}
+    from specivo.services.issue_service import IssueService
 
-    resolved = await _resolve_issue_keys(db, set(keys))
-    visible: set[int] = set()
-    if resolved:
-        from specivo.services.issue_service import IssueService
-
-        stmt = select(Issue.id).where(Issue.id.in_(set(resolved.values())))
-        clause = await IssueService().visible_issues_clause(db, user)
-        if clause is not None:
-            stmt = stmt.where(clause)
-        visible = set((await db.execute(stmt)).scalars())
-    return {value: "" for key, values in keys.items() if resolved.get(key) not in visible for value in values}
+    stmt = select(Issue.id, Issue.project_key, Issue.sequence_number).where(id_in(Issue.id, ids))
+    clause = await IssueService().visible_issues_clause(db, user)
+    if clause is not None:
+        stmt = stmt.where(clause)
+    return {issue_id: f"{project_key}-{number}" for issue_id, project_key, number in (await db.execute(stmt)).all()}
 
 
 async def _resolve_issue_keys(db: AsyncSession, keys: set[tuple[str, int]]) -> dict[tuple[str, int], int]:

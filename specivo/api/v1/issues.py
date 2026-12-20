@@ -134,6 +134,7 @@ def _issue_out(issue: Issue, computed: dict | None = None) -> IssueOut:
 async def issue_autocomplete(
     q: str = Query(..., min_length=2, max_length=100),
     limit: int = Query(8, ge=1, le=25),
+    project: str | None = Query(None, max_length=50),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> list[dict]:
@@ -142,7 +143,8 @@ async def issue_autocomplete(
     Returns only issues the user may see, with the same visibility rules as
     issue listing. An exact key comes first, then the most recently updated.
     """
-    return await _service.autocomplete(db, q, current_user, limit=limit)
+    project_keys = [project.upper()] if project else None
+    return await _service.autocomplete(db, q, current_user, limit=limit, project_keys=project_keys)
 
 
 # ---------------------------------------------------------------------------

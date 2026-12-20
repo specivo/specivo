@@ -78,6 +78,25 @@ def test_create_issue_via_form(admin_page: Page, api_client: httpx.Client) -> No
     expect(admin_page.locator("h1.issue-title", has_text=subject).first).to_be_visible()
 
 
+def test_reparent_from_the_issue_form_records_history(admin_page: Page, api_client: httpx.Client) -> None:
+    project = _create_project(api_client)
+    first = _create_issue(api_client, project["key"], "Initial parent")
+    second = _create_issue(api_client, project["key"], "Replacement parent")
+    child = _create_issue(api_client, project["key"], "Child issue", parent_id=first["id"])
+
+    admin_page.goto(f"/issue/{child['key']}/edit/")
+    parent_input = admin_page.get_by_role("combobox", name="Parent issue (optional)")
+    expect(parent_input).to_have_value(first["key"])
+    parent_input.fill(second["subject"])
+    admin_page.get_by_role("option", name=re.compile(re.escape(second["key"]))).click()
+    admin_page.get_by_role("button", name="Save", exact=True).click()
+
+    admin_page.wait_for_url(f"**/issue/{child['key']}/")
+    history = admin_page.locator(".journal-entry").filter(has_text="Parent changed from")
+    expect(history.locator(".sp-change-old")).to_have_text(first["key"])
+    expect(history.locator(".sp-change-new")).to_have_text(second["key"])
+
+
 def test_new_issue_form_renders(admin_page: Page, api_client: httpx.Client) -> None:
     """New issue form loads with Alpine.js issueForm component."""
     project = _create_project(api_client)
