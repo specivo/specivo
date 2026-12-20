@@ -52,7 +52,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, delete, false, func, or_, select, text, true, tuple_
+from sqlalchemy import ColumnElement, and_, delete, false, func, or_, select, text, true, tuple_
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -172,20 +172,24 @@ def _ids(items: Iterable[Item], item_type: str) -> list[int]:
 
 
 async def linked_pairs(
-    session: AsyncSession, *, project_id: int | None = None, items: Iterable[Item] | None = None
+    session: AsyncSession,
+    *,
+    project_id: int | None = None,
+    items: Iterable[Item] | None = None,
+    note_ok: ColumnElement[bool] | None = None,
 ) -> set[Pair]:
     """Pairs of issues and pages joined by a stored link or a structured edge, touching the project or *items*.
 
     Stored: text links (in descriptions, comments and pages) and typed links
     between two items. Structured: relations, and parent and child (issues and
     pages). Shared tags, versions and other hubs do not count: they are not a
-    link between the two.
+    link between the two. *note_ok* filters the notes whose links count.
     """
     item_list = [] if items is None else list(items)
     issue_ids, page_ids = _ids(item_list, ITEM_ISSUE), _ids(item_list, ITEM_WIKI_PAGE)
     if project_id is None and not issue_ids and not page_ids:
         return set()
-    pairs = await _stored_link_pairs(session, project_id, issue_ids, page_ids)
+    pairs = await _stored_link_pairs(session, project_id, issue_ids, page_ids, note_ok)
     pairs |= await _structured_pairs(session, project_id, issue_ids, page_ids)
     return pairs
 
@@ -206,7 +210,11 @@ def _link_source_item(
 
 
 async def _stored_link_pairs(
-    session: AsyncSession, project_id: int | None, issue_ids: list[int], page_ids: list[int]
+    session: AsyncSession,
+    project_id: int | None,
+    issue_ids: list[int],
+    page_ids: list[int],
+    note_ok: ColumnElement[bool] | None,
 ) -> set[Pair]:
     stmt = (
         select(
@@ -220,6 +228,8 @@ async def _stored_link_pairs(
         .outerjoin(Journal, Journal.id == EntityLink.source_journal_id)
         .where(or_(EntityLink.target_issue_id.is_not(None), EntityLink.target_wiki_page_id.is_not(None)))
     )
+    if note_ok is not None:
+        stmt = stmt.where(note_ok)
     if project_id is not None:
         stmt = stmt.where(or_(EntityLink.source_project_id == project_id, EntityLink.target_project_id == project_id))
     else:
@@ -500,9 +510,9 @@ async def _compute_whole(session: AsyncSession, model_id: int, project_id: int) 
     neighbours = await _neighbours(session, model_id, project_id=project_id)
     if not neighbours:
         return 0
-    skip = await linked_pairs(session, project_id=project_id) | await _decided_pairs(
-        session, model_id, project_id=project_id
-    )
+    skip = await linked_pairs(
+        session, project_id=project_id, note_ok=Journal.is_private.is_not(True)
+    ) | await _decided_pairs(session, model_id, project_id=project_id)
     chosen = _pick(neighbours, await _thresholds(session, [project_id]), skip)
     return await _store(session, model_id, chosen)
 
@@ -513,7 +523,7 @@ async def _compute_items(session: AsyncSession, model_id: int, item_list: list[I
     if not neighbours:
         return 0
     others = {nb.other for nb in neighbours}
-    skip = await linked_pairs(session, items=item_list) | await _decided_pairs(
+    skip = await linked_pairs(session, items=item_list, note_ok=Journal.is_private.is_not(True)) | await _decided_pairs(
         session, model_id, items=set(item_list) | others
     )
     chosen = _pick(neighbours, await _thresholds(session, {nb.project_id for nb in neighbours}), skip)
@@ -578,7 +588,12 @@ async def pending_suggestions(session: AsyncSession, item: Item, model_id: int) 
 
 
 async def pending_suggestions_of(
-    session: AsyncSession, items: Iterable[Item], model_id: int, ends_ok: tuple[Any, Any] | None = None
+    session: AsyncSession,
+    items: Iterable[Item],
+    model_id: int,
+    ends_ok: tuple[Any, Any] | None = None,
+    *,
+    note_ok: ColumnElement[bool] | None = None,
 ) -> dict[Item, list[PendingSuggestion]]:
     """:func:`pending_suggestions` of many items in two queries: each item's list as it would be alone.
 
@@ -587,7 +602,8 @@ async def pending_suggestions_of(
     items: a pair that touches an item is in that set exactly when it is
     linked. *ends_ok*, the SQL conditions that the source and the target are
     items a reader may see, keeps only the suggestions whose other end is one
-    (a graph read: its reader drops the others anyway).
+    (a graph read: its reader drops the others anyway). *note_ok* limits
+    suppression to links in notes that reader may see.
     """
     wanted = list(dict.fromkeys(items))
     source_ok, target_ok = ends_ok if ends_ok is not None else (true(), true())
@@ -600,7 +616,7 @@ async def pending_suggestions_of(
     rows = result.all()
     if not rows:
         return {}
-    linked = await linked_pairs(session, items=wanted)
+    linked = await linked_pairs(session, items=wanted, note_ok=note_ok)
     members = set(wanted)
     out: dict[Item, list[PendingSuggestion]] = {}
     for row, source_seen, target_seen in rows:

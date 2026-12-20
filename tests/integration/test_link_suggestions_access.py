@@ -27,7 +27,7 @@ from specivo.services.link_suggestion_decisions import decide
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.wiki_service import WikiService
 from tests.factories.user import TEST_PASSWORD, UserFactory
-from tests.integration.link_graph_helpers import World, build_world, grant, issue, page, wiki_ref
+from tests.integration.link_graph_helpers import World, build_world, comment, grant, issue, page, rebuild, wiki_ref
 from tests.integration.link_suggestion_helpers import _no_queued_tasks, default_model, embed, fill, key
 
 pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -125,6 +125,19 @@ async def test_a_reader_without_wiki_access_sees_no_page_suggestions(client, db_
     resp = await client.get(f"/partials/projects/{world.home.key}/wiki/near-page/suggestions/", cookies=cookies)
     assert resp.status_code == 404
     assert "Root" not in resp.text
+
+
+async def test_a_private_note_suppresses_suggestions_only_for_its_readers(db_session, world, suggested):
+    root, _near, twin, _private, _trashed = suggested
+    note = await comment(db_session, world, root, f"Related: {twin.display_key}", private=True)
+    await rebuild(db_session, note)
+
+    for recompute in (False, True):
+        if recompute:
+            await svc.compute_for_project(db_session, world.home.id)
+            await db_session.commit()
+        assert twin.display_key in await _similar_refs(db_session, world.reader, root)
+        assert twin.display_key not in await _similar_refs(db_session, world.admin, root)
 
 
 # -- pages in the trash -------------------------------------------------------------
