@@ -377,3 +377,18 @@ async def test_rematch_inserts_more_mentions_than_fit_in_one_statement(db_sessio
     assert [row.source_issue_id for row in await _rows(db_session)] == [
         source.id for source in sources for _ in concepts
     ]
+
+
+async def test_stale_mention_delete_accepts_more_ids_than_fit_in_one_statement(db_session, world):
+    concept = await _curate(db_session, world, "Component")
+    stale = await issue(db_session, world, world.home, "Component inventory")
+    kept = await issue(db_session, world, world.home, "Component report")
+    await match_sources(db_session, world.home.id, [("issue", stale.id), ("issue", kept.id)])
+    rows = {row.source_issue_id: row for row in await _rows(db_session, concept.id)}
+    stale_id, kept_id = rows[stale.id].id, rows[kept.id].id
+    rows[kept.id].rejected_at = utcnow()
+    await db_session.flush()
+
+    ids = [stale_id, kept_id, *range(-33_000, 0)]
+    assert await glossary_matching._delete_rows(db_session, ids) == 1
+    assert [row.id for row in await _rows(db_session, concept.id)] == [kept_id]
