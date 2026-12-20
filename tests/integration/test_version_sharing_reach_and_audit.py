@@ -223,3 +223,40 @@ async def test_a_move_or_rename_touches_only_its_own_subtree_when_labels_hold_un
     assert (await fresh(Project, moved_id)).path == "vst.vsu_one"
     assert (await fresh(Project, kid_id)).path == "vsuxone.kid"
     assert (await fresh(Version, version_id)).sharing == "tree"
+
+
+async def test_a_shared_version_other_projects_issues_use_is_not_deleted(
+    client: AsyncClient, db_session: AsyncSession, tree: tuple[Project, Project]
+) -> None:
+    from tests.factories.issue import IssueFactory
+    from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
+
+    root, child = tree
+    status = StatusFactory.build(name="VSR New", position=1, category="backlog")
+    db_session.add(status)
+    await db_session.flush()
+    tracker = TrackerFactory.build(name="VSR Task", default_status_id=status.id)
+    priority = PriorityFactory.build(name="VSR Normal", position=1, is_default=True)
+    author = UserFactory.build(login="vsr_author", status="active")
+    version = VersionFactory.build(project_id=root.id, name="6.0", sharing="descendants")
+    db_session.add_all([tracker, priority, author, version])
+    await db_session.flush()
+    issue = IssueFactory.build(
+        project_id=child.id,
+        project_key=child.key,
+        sequence_number=1,
+        tracker_id=tracker.id,
+        status_id=status.id,
+        priority_id=priority.id,
+        author_id=author.id,
+        fixed_version_id=version.id,
+        subject="Uses the shared version",
+    )
+    db_session.add(issue)
+    await db_session.commit()
+    version_id = version.id
+    resp = await client.delete(
+        f"/api/v1/projects/VSR/versions/{version_id}/", headers=await token_headers(client, "vsr_lee")
+    )
+    assert resp.status_code == 409, resp.text
+    assert await db_session.get(Version, version_id) is not None

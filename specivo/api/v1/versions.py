@@ -241,7 +241,7 @@ async def delete_version(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> None:
-    """Delete a version; its issues lose it in every project it was shared with (counted in the audit row)."""
+    """Delete a version; its issues lose it (counted in the audit row). 409 while other projects' issues use it."""
     project = await _get_project(project_key, current_user, db)
     await _require_manage_versions(project, current_user, db)
     version = await _version_service.get_by_id(db, version_id)

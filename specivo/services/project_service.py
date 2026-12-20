@@ -562,18 +562,29 @@ class ProjectService:
             )
 
         if "parent_id" in data.model_fields_set:
-            from specivo.services import version_sharing_move
-
-            old_root = version_sharing_move.root_label(project.path)
-            project = await self._reparent(session, project, data.parent_id)
-            if actor is not None:
-                # Versions shared up the old tree must not reach the new one unasked.
-                await version_sharing_move.narrow_after_move(session, project, old_root, actor, request)
-            return project
+            return await self._move(session, project, data.parent_id, actor, request)
 
         session.add(project)
         await session.flush()
         await session.refresh(project)
+        return project
+
+    async def _move(
+        self,
+        session: AsyncSession,
+        project: Project,
+        new_parent_id: int | None,
+        actor: User | None,
+        request: Request | None,
+    ) -> Project:
+        """:meth:`_reparent`, then narrow versions shared up the old tree (``version_sharing_move``)."""
+        from specivo.services import version_sharing_move
+
+        old_root = version_sharing_move.root_label(project.path)
+        project = await self._reparent(session, project, new_parent_id)
+        if actor is not None:
+            # Versions shared up the old tree must not reach the new one unasked.
+            await version_sharing_move.narrow_after_move(session, project, old_root, actor, request)
         return project
 
     async def _require_new_parent_manageable(

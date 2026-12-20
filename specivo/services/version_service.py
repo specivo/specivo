@@ -10,7 +10,7 @@ from typing import Any, get_args
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import NotFoundError, PermissionDeniedError
+from specivo.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.natural_sort import natural_sort_key
 from specivo.core.sql_ids import id_in
@@ -158,6 +158,7 @@ async def _require_sharing_reach(session: AsyncSession, actor: User, project: Pr
         return
     root = await root_of(session, project)
     if not await check_permission(actor, root.id, Permission.MANAGE_VERSIONS, session):
+        await acting_principal.refuse_held_back_admin(session, actor)
         raise PermissionDeniedError(
             _("Sharing a version up the project tree requires Manage versions in the root project"), field="sharing"
         )
@@ -314,7 +315,7 @@ class VersionService:
         # Check changes to sharing against the latest committed version under the write lock.
         version = await self.get_by_id(session, version.id, for_update=True)
         if data.sharing is not None and data.sharing != version.sharing:
-            project = await session.get(Project, version.project_id)
+            project = await session.get(Project, version.project_id, populate_existing=True)
             if project is not None:
                 await _check_sharing(session, actor, project, data.sharing)
         check_markdown_length(data.description, "description")
@@ -339,16 +340,25 @@ class VersionService:
         session: AsyncSession,
         version: Version,
     ) -> dict[str, int]:
-        """Delete *version* (issues are SET NULL on fixed_version_id); how many issues lost it, for the audit row.
+        """Delete *version* (its own project's issues are SET NULL on fixed_version_id); counts for the audit row.
 
-        ``issues_cleared`` counts them all, ``other_projects_issues_cleared``
-        those outside the version's project (a shared version), which the
-        actor may not see: only counts, never which issues.
+        A shared version still set on issues of other projects is not
+        deleted (``ConflictError``): the actor manages versions here, not
+        those issues, and may not even see them. ``issues_cleared`` counts
+        the issues that lost the version; ``other_projects_issues_cleared``
+        is then always 0 and stays in the row for the record.
         """
         stmt = select(func.count(), func.count().filter(Issue.project_id != version.project_id)).where(
             Issue.fixed_version_id == version.id
         )
         total, other = (await session.execute(stmt)).one()
+        if other:
+            raise ConflictError(
+                message=_(
+                    "Issues of other projects still use this shared version. Narrow its sharing "
+                    "and clear it on those issues first."
+                )
+            )
         await session.delete(version)
         await session.flush()
         return {"issues_cleared": int(total), "other_projects_issues_cleared": int(other)}

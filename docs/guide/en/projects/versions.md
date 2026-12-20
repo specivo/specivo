@@ -28,8 +28,9 @@ a sub-project it needs **Manage versions** in the tree's root project too. Keepi
 already has, or narrowing it, needs only your own project. When a project moves under another root
 project, its versions shared with the whole tree or the hierarchy are narrowed to sub-projects, unless
 the person moving it has **Manage versions** in the new root. Creating, changing and deleting a version
-is recorded in the [audit log](../install/audit-log.md), with the old and new sharing scope; deleting
-a shared version also records how many issues, in other projects too, lost it.
+is recorded in the [audit log](../install/audit-log.md), with the old and new sharing scope and, for
+a deletion, how many issues lost the version. A shared version that issues of other projects still
+use cannot be deleted: narrow its sharing and clear it on those issues first.
 
 The optional **wiki page** link is a good place to keep release notes: write the page once, link it
 from the version, and everyone reaching the roadmap can find the notes.
