@@ -425,10 +425,12 @@ class EdgeClock:
         from_nothing = or_(JournalDetail.old_value.is_(None), JournalDetail.old_value == "")
         if self.user is None:  # no reader to check against: only a first parent dates the edge
             return or_(JournalDetail.prop_key != _PARENT_FIELD, from_nothing)
+        if self.user.is_anonymous:
+            return JournalDetail.prop_key != _PARENT_FIELD
         visible = await IssueService().visible_issues_clause(self.session, self.user)
-        if visible is None:  # an admin sees every issue
-            return true()
-        old_ids = select(cast(Issue.id, String)).where(visible)
+        old_ids = select(cast(Issue.id, String))
+        if visible is not None:
+            old_ids = old_ids.where(visible)
         return or_(JournalDetail.prop_key != _PARENT_FIELD, from_nothing, JournalDetail.old_value.in_(old_ids))
 
     async def metadata_times(self, edges: Sequence[_RawEdge], what: Callable[[_RawEdge], tuple[str, str]]) -> None:

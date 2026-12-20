@@ -394,6 +394,22 @@ async def test_move_child_to_different_parent(
     assert updated["parent_id"] == parent_b["id"]
     assert updated["root_id"] == parent_b["id"]
 
+    history = await _get_issue(client, token, child["key"], include="journals")
+    changes = [d for j in history["journals"] for d in j["details"] if d["prop_key"] == "parent_id"]
+    assert len(changes) == 1
+    assert (changes[0]["old_value"], changes[0]["new_value"]) == (str(parent_a["id"]), str(parent_b["id"]))
+    assert (changes[0]["old_name"], changes[0]["new_name"]) == (parent_a["key"], parent_b["key"])
+
+    response = await client.get(
+        f"/api/v1/issues/{parent_b['key']}/links/",
+        params={"kinds": "child", "since": history["journals"][0]["created_at"]},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200, response.text
+    assert [(edge["target"], edge["at"]) for edge in response.json()["edges"]] == [
+        (child["key"], history["journals"][0]["created_at"])
+    ]
+
     # parent_a should no longer have child in ?include=children
     pa_data = await _get_issue(client, token, parent_a["key"], include="children")
     pa_child_ids = [c["id"] for c in pa_data["children"]]
@@ -403,6 +419,27 @@ async def test_move_child_to_different_parent(
     pb_data = await _get_issue(client, token, parent_b["key"], include="children")
     pb_child_ids = [c["id"] for c in pb_data["children"]]
     assert child["id"] in pb_child_ids
+
+
+async def test_bulk_reparent_records_addition_and_removal(client, token, parent_and_child):
+    parent, child = parent_and_child
+    headers = {"Authorization": f"Bearer {token}"}
+    for target in (0, parent["id"], parent["id"]):
+        response = await client.post(
+            "/api/v1/issues/bulk-update/",
+            json={"issue_ids": [child["id"]], "updates": {"parent_id": target}},
+            headers=headers,
+        )
+        assert response.status_code == 200 and not response.json()["failed"], response.text
+
+    history = await _get_issue(client, token, child["key"], include="journals")
+    changes = sorted(history["journals"], key=lambda journal: journal["sequence"])
+    assert [
+        (detail["old_name"], detail["new_name"])
+        for journal in changes
+        for detail in journal["details"]
+        if detail["prop_key"] == "parent_id"
+    ] == [(parent["key"], None), (None, parent["key"])]
 
 
 # ---------------------------------------------------------------------------

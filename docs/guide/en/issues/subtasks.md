@@ -13,7 +13,8 @@ pieces underneath it.
 Set the **parent issue** field on the child to point at the parent. You can do this when
 [creating](creating.md) the issue or later when [editing](updating.md) it. To build a parent with
 several children, create the parent first, then point each child at it. The parent has to be an issue of the
-same project that you can see.
+same project that you can see. Clear **Parent issue** on the edit form to make the issue top-level.
+The **Activity** tab records changes to the parent by issue key when you can open the parents it names.
 
 ## Build a hierarchy
 

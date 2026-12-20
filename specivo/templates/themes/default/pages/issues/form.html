@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import breadcrumbs %}
+{% from "components/filter_combobox.html" import issue_combobox %}
 
 {% block title %}{{ 'Edit ' ~ issue.display_key if mode == 'edit' else 'New Issue' }} - {{ project.name }} - {{ brand_name }}{% endblock %}
 
@@ -46,6 +47,8 @@
        version_id: {{ issue.fixed_version_id if issue and issue.fixed_version_id else "null" }},
        mode: {{ mode | tojson }},
        projectKey: {{ project.key | tojson }},
+       parentKey: {{ parent_key | default("") | tojson }},
+       parentErrorText: {{ _("Choose an issue from this project as the parent.") | tojson }},
        displayKey: {{ (issue.display_key if issue else "") | tojson }},
        lockVersion: {{ issue.lock_version if issue else 0 }},
        staleText: {{ _("Someone else changed this issue meanwhile. Nothing more was saved: reload the page and make your changes again.") | tojson }},
@@ -204,6 +207,13 @@
           </div>
         </div>
       </div>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label" for="issue-parent-key">{% trans %}Parent issue (optional){% endtrans %}</label>
+      <input type="hidden" name="parent_project" value="{{ project.key }}">
+      {{ issue_combobox("parent_key", "issue-parent-key", _("Parent issue (optional)"), _("Search issues"), base ~ "/api/v1/issues/autocomplete/", scope_field="parent_project", value=parent_key | default(""), input_class="form-input") }}
+      <p class="form-error" role="alert" x-show="parentError" x-cloak x-text="parentError"></p>
     </div>
 
     {# Metadata fields -- dynamically rendered from project schemas #}
