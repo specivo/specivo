@@ -58,7 +58,15 @@ from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
 from tests.integration.vector_storage import ensure_storage
 
-pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+# This world holds the vector partition table locks while changing the
+# instance-wide anonymous-access switch. Another worker can hold the switch
+# advisory lock while trying to write to those tables.
+pytestmark = [
+    pytest.mark.serial,
+    pytest.mark.vector_storage,
+    pytest.mark.asyncio(loop_scope="function"),
+    pytest.mark.integration,
+]
 
 TERM = "armillary"
 
