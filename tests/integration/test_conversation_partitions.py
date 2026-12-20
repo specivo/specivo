@@ -227,14 +227,21 @@ async def test_a_kind_without_a_conversation_gets_its_empty_list_partitions_but_
     email = await _conversation(session, "email")
     passage = await _passage(session, email, datetime(2031, 5, 20, tzinfo=UTC), kind="email")
     assert await _home(session, "passages", "id", passage) == "conv.passages_email_default"
-    # The level's default takes the identity of passage_revisions.seq (created after the attach).
-    await session.execute(
+    # PostgreSQL 17 added identity inheritance for direct partition inserts.
+    # Older majors generate the sequence value when the insert names the root,
+    # which is the way the application writes revisions.
+    server_version = await session.scalar(text("SELECT current_setting('server_version_num')::integer"))
+    target = "conv.passage_revisions_email_default" if server_version >= 170000 else "conv.passage_revisions"
+    result = await session.execute(
         text(
-            "INSERT INTO conv.passage_revisions_email_default (kind, id, conversation_id, action)"
-            " VALUES ('email', :id, :c, 'import')"
+            f"INSERT INTO {target} (kind, id, conversation_id, action)"
+            " VALUES ('email', :id, :c, 'import') RETURNING seq, tableoid::regclass::text"
         ),
         {"id": uuid7_at(datetime(2031, 5, 20, tzinfo=UTC)), "c": email},
     )
+    seq, relation = result.one()
+    assert seq > 0
+    assert relation == "conv.passage_revisions_email_default"
 
 
 async def test_a_lock_timeout_skips_that_month_and_creates_the_others(
