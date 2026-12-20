@@ -160,7 +160,9 @@ async def _log_model_status_async() -> None:
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
-def backfill_model_embeddings(self, model_id: int, reembed: bool = False, restart: bool = False) -> None:
+def backfill_model_embeddings(
+    self, model_id: int, reembed: bool = False, restart: bool = False, requested_by_id: int | None = None
+) -> None:
     """Embed the chunks that have no embedding for a model, or all chunks with *reembed*.
 
     Dispatched by the admin API after it took the model's Redis run lock
@@ -175,6 +177,7 @@ def backfill_model_embeddings(self, model_id: int, reembed: bool = False, restar
         model_id: ID of the EmbeddingModel to backfill.
         reembed: Recompute embeddings that already exist too.
         restart: Start from the first chunk instead of resuming.
+        requested_by_id: The account that asked for the backfill, recorded on the job row.
     """
     from specivo.core.error_text import describe_error
 
@@ -186,6 +189,7 @@ def backfill_model_embeddings(self, model_id: int, reembed: bool = False, restar
                 model_id,
                 reembed,
                 restart,
+                requested_by_id=requested_by_id,
                 retrying=retries > 0,
                 keep_lock_on_error=retries < int(self.max_retries or 0),
             )
@@ -204,6 +208,7 @@ async def _backfill_async(
     reembed: bool = False,
     restart: bool = False,
     *,
+    requested_by_id: int | None = None,
     retrying: bool = False,
     keep_lock_on_error: bool = False,
 ) -> None:
@@ -238,7 +243,7 @@ async def _backfill_async(
                 return
             keep = False
             try:
-                await _backfill_locked(model_id, reembed, restart, task_id, lock, token)
+                await _backfill_locked(model_id, reembed, restart, task_id, lock, requested_by_id)
             except LockLostError:
                 raise
             except Exception, asyncio.CancelledError:  # cancelled: stopped at the soft time limit
@@ -285,7 +290,9 @@ async def _keep_for_retry(lock, token: str) -> None:
         logger.warning("Could not reach Redis to keep %s for the retry", lock.key)
 
 
-async def _backfill_locked(model_id: int, reembed: bool, restart: bool, task_id: str | None, lock, token: str) -> None:
+async def _backfill_locked(
+    model_id: int, reembed: bool, restart: bool, task_id: str | None, lock, requested_by_id: int | None = None
+) -> None:
     from specivo.core.locks import LockLostError, LockUnavailableError
     from specivo.models.search import EmbeddingModel
     from specivo.search import vectors
@@ -293,6 +300,7 @@ async def _backfill_locked(model_id: int, reembed: bool, restart: bool, task_id:
     from specivo.services.embedding_service import EMBED_BACKFILL_LOCK_TTL, EmbeddingService
 
     embedding = EmbeddingService()
+    token = task_id or ""  # the run lock's token, as the caller took it
 
     async def heartbeat(_run) -> None:
         try:
@@ -318,7 +326,13 @@ async def _backfill_locked(model_id: int, reembed: bool, restart: bool, task_id:
 
     async with task_session() as session:
         count = await embedding.backfill_model(
-            session, model_id, reembed=reembed, restart=restart, task_id=task_id, progress=heartbeat
+            session,
+            model_id,
+            reembed=reembed,
+            restart=restart,
+            task_id=task_id,
+            progress=heartbeat,
+            requested_by_id=requested_by_id,
         )
         if count:
             # The parents' statistics feed the join estimates; nothing else refreshes them.

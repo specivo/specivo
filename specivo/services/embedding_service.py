@@ -491,6 +491,7 @@ class EmbeddingService:
         restart: bool = False,
         task_id: str | None = None,
         progress: BackfillProgress | None = None,
+        requested_by_id: int | None = None,
     ) -> int:
         """Embed every chunk that has no embedding for *model_id*, or all of them with *reembed*.
 
@@ -532,6 +533,7 @@ class EmbeddingService:
             restart=restart,
             task_id=task_id,
             total=total,
+            requested=jobs.Requested(by_id=requested_by_id),
         )
         await session.commit()
         try:

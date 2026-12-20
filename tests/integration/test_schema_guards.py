@@ -67,6 +67,7 @@ _BARE_FK_ALLOWED: dict[str, str] = {
     "public.journals.(edited_by_id)": _USER,
     "public.journals.(resolved_by_id)": _USER,
     "public.journals.(on_behalf_of_id)": _USER,
+    "public.maintenance_jobs.(requested_by_id)": "one row per job and scope; " + _USER,
 }
 
 

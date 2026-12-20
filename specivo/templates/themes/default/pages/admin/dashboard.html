@@ -91,6 +91,10 @@
   {% endif %}
 </div>
 
+{% if audit_retention_failures %}
+<div class="flash flash-error" role="status" data-testid="admin-audit-retention-failing">{% trans count=audit_retention_failures %}Audit log retention has failed {{ count }} day in a row: old months stay in the database. Look for audit_retention_failed in the audit log and the worker log; a long query on the audit log usually holds the lock it needs.{% pluralize %}Audit log retention has failed {{ count }} days in a row: old months stay in the database. Look for audit_retention_failed in the audit log and the worker log; a long query on the audit log usually holds the lock it needs.{% endtrans %}</div>
+{% endif %}
+
 {# Conversation partitions: per kind, its months with row estimates and sizes #}
 {% if conversation_partitions %}
 <section class="sp-partitions" data-testid="admin-partitions" aria-labelledby="admin-partitions-heading">

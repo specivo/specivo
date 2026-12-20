@@ -166,6 +166,7 @@ async def run_full_rebuild(
     restart: bool = False,
     force: bool = False,
     task_id: str | None = None,
+    requested_by_id: int | None = None,
 ) -> dict[str, Any]:
     """Rebuild the scope's sources batch by batch; return the summary it stores.
 
@@ -190,6 +191,7 @@ async def run_full_rebuild(
             restart=restart,
             task_id=task_id,
             total=lambda: _expected_sources(session, project_id),
+            requested=jobs.Requested(by_id=requested_by_id, force=force),
         )
         await session.commit()
         started_at = await session.scalar(select(MaintenanceJob.started_at).where(_job_row(run)))
