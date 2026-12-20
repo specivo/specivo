@@ -149,8 +149,9 @@ nobody made on purpose only.
 when the text first linked it (editing the text later does not move it); for a relation, a tag, an
 attachment, a commit or pull request, when it was added; for a version, sprint, assignee or metadata
 value, the last change that set the value the issue has now (or the issue's creation when there was
-none); for a parent, the child's creation unless imported history records the change. Links that
-Specivo rebuilt, imported or restored from the trash carry the time they were written again.
+none). A parent link uses the latest visible history change that set the current parent, or the
+child's creation if there is no such change. A change away from a parent you cannot open is hidden
+from history and does not date the link. Links that Specivo rebuilt, imported or restored from the trash carry the time they were written again.
 
 - `since` and `until` keep the links made in that period: `since` from that time on, `until` up to
   that time (not included). Either may be left out.

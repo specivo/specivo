@@ -29,6 +29,7 @@ from specivo.mcp.register.issues import (
     specivo_update_issue,
 )
 from specivo.mcp.tools import _create_issue, _list_issues, _show_issue, _update_issue
+from specivo.mcp.tools.comments import _list_comments
 from specivo.models.issue import Issue
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import Project
@@ -212,6 +213,8 @@ async def test_update_re_parents(db_session, project, tracker, admin) -> None:
     result = await _update_issue(db_session, admin, child.display_key, parent_ref=second.display_key)
     assert result.startswith("Updated issue"), result
     assert (await _by_ref(db_session, child.display_key)).parent_id == second.id
+    history = await _list_comments(db_session, admin, child.display_key, include_changes=True)
+    assert f"parent_id: {first.display_key} (id {first.id}) -> {second.display_key} (id {second.id})" in history
     await _assert_nested_set_valid(db_session, project.id)
 
 

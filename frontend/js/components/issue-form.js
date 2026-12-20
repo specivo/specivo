@@ -48,6 +48,9 @@ function formContext(initial) {
         trackerPrivateDefaults: initial.trackerPrivateDefaults || {},
         mode: initial.mode || 'create',
         projectKey: initial.projectKey || '',
+        parentKey: initial.parentKey || '',
+        parentErrorText: initial.parentErrorText || '',
+        parentError: '',
         displayKey: initial.displayKey || '',
         lockVersion: initial.lockVersion || 0,
         pendingTags: initial.tags || [],
@@ -333,6 +336,24 @@ export function issueForm(initial) {
                 return payload;
             },
 
+            async _setParentForSubmit(payload) {
+                this.parentError = '';
+                var key = this.$root.querySelector('#issue-parent-key').value.trim().toUpperCase();
+                if (key === this.parentKey) return true;
+                if (!key) {
+                    payload.parent_id = 0;
+                    return true;
+                }
+                var response = await spFetch('/api/v1/issues/' + encodeURIComponent(key) + '/');
+                var parent = response.ok ? await response.json() : null;
+                if (!parent || parent.project_key !== this.projectKey || parent.key === this.displayKey) {
+                    this.parentError = this.parentErrorText;
+                    return false;
+                }
+                payload.parent_id = parent.id;
+                return true;
+            },
+
             /* Changed dates go through the reschedule preview first. Applied, the
                cascade has written them: the edit then saves the other fields
                with the issue's new lock version. "Change only this issue" and a
@@ -422,6 +443,9 @@ export function issueForm(initial) {
             _clearForNext() {
                 this.subject = '';
                 this.description = '';
+                var parentInput = this.$root.querySelector('#issue-parent-key');
+                parentInput.value = '';
+                parentInput.dispatchEvent(new Event('input'));
                 this.files = [];
                 this.pendingRelations = [];
                 this.pendingTags = [];
@@ -434,6 +458,7 @@ export function issueForm(initial) {
                 var payload = this._payload();
                 var tagNames = (this.pendingTags || []).map(function (t) { return t.name; });
                 try {
+                    if (!(await this._setParentForSubmit(payload))) return;
                     if (this.mode === 'edit') {
                         await this._submitEdit(payload, tagNames);
                     } else {
@@ -441,8 +466,9 @@ export function issueForm(initial) {
                     }
                 } catch (_e) {
                     /* request failed */
+                } finally {
+                    this.submitting = false;
                 }
-                this.submitting = false;
             }
         };
     }
