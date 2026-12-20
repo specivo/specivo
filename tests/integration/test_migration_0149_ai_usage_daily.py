@@ -140,7 +140,24 @@ async def test_upgrade_fills_the_rollup_and_downgrade_removes_it() -> None:
         await _entry(user_id, "m-b", "0.25")
         assert (await _rollup(user_id, deltas=False))["m-b"] == (1, 1000, 2, "0.50000000")  # not compacted yet
         assert (await _rollup(user_id))["m-b"] == (2, 2000, 4, "0.75000000")
-        for bad in ('{"input": 1.5}', '{"input": "7"}', '{"input": -1}', "[1]", '{"input": [1]}'):
+        for good in ("{}", "null", '{"input": 0, "output": 9999999999999, "reasoning": null}'):
+            await _execute(
+                "UPDATE ai_usage_entries SET long_context = CAST(:v AS jsonb)"
+                " WHERE user_id = :u AND excluded_at IS NOT NULL",
+                v=good,
+                u=user_id,
+            )
+        for bad in (
+            '{"input": 1.5}',
+            '{"input": 1.0}',
+            '{"input": "7"}',
+            '{"input": -1}',
+            '{"input": 10000000000000}',
+            '[{"input": 1}]',
+            '{"input": [1]}',
+            '{"input": {"nested": 1}}',
+            '{"input": true}',
+        ):
             with pytest.raises(IntegrityError, match="ck_ai_usage_entries_long_context_counts"):
                 await _execute(
                     "UPDATE ai_usage_entries SET long_context = CAST(:v AS jsonb) WHERE user_id = :u", v=bad, u=user_id
