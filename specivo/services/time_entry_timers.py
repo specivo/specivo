@@ -161,7 +161,13 @@ class TimeEntryTimerService:
         request: Request | None = None,
         origin: TimeEntryOrigin = MANUAL_ORIGIN,
     ) -> tuple[ActiveTimer, ReplacedTimer | None]:
-        """Start a timer and report whether the previous timer was logged or discarded."""
+        """Start a timer and report what happened to the previous timer, if any.
+
+        Log the old timer with the default activity if the user can still log
+        time where it ran. Discard it without a time entry if that permission
+        no longer holds. Refuse replacement if the API key cannot reach the
+        old timer's project.
+        """
         project = await session.get(Project, project_id)
         if project is None:
             raise NotFoundError(f"Project {project_id} not found")

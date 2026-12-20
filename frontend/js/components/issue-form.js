@@ -50,6 +50,7 @@ function formContext(initial) {
         projectKey: initial.projectKey || '',
         parentKey: initial.parentKey || '',
         parentErrorText: initial.parentErrorText || '',
+        parentLookupFailedText: initial.parentLookupFailedText,
         parentError: '',
         displayKey: initial.displayKey || '',
         lockVersion: initial.lockVersion || 0,
@@ -344,8 +345,22 @@ export function issueForm(initial) {
                     payload.parent_id = 0;
                     return true;
                 }
-                var response = await spFetch('/api/v1/issues/' + encodeURIComponent(key) + '/');
-                var parent = response.ok ? await response.json() : null;
+                if (!/^[A-Z][A-Z0-9_]*-[0-9]+$/.test(key)) {
+                    this.parentError = this.parentErrorText;
+                    return false;
+                }
+                var parent;
+                try {
+                    var response = await spFetch('/api/v1/issues/' + encodeURIComponent(key) + '/');
+                    if (!response.ok && response.status !== 403 && response.status !== 404) {
+                        this.parentError = this.parentLookupFailedText;
+                        return false;
+                    }
+                    parent = response.ok ? await response.json() : null;
+                } catch (_e) {
+                    this.parentError = this.parentLookupFailedText;
+                    return false;
+                }
                 if (!parent || parent.project_key !== this.projectKey || parent.key === this.displayKey) {
                     this.parentError = this.parentErrorText;
                     return false;
