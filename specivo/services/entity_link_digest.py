@@ -16,9 +16,11 @@ fails when a rebuilt source is not then found unchanged.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import Any
 
 from sqlalchemy import and_, delete, exists, func, or_, select
@@ -26,6 +28,8 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.config import get_settings
+from specivo.core.secret_box import derive_key
 from specivo.models.attachment import Attachment
 from specivo.models.entity_link import (
     KIND_ATTACHMENT_LINK,
@@ -63,17 +67,20 @@ _SOURCE_COLUMNS = {
 
 def instance_origin() -> str | None:
     """This instance's URL: links to its own pages count as mentions."""
-    from specivo.core.config import get_settings
-
     try:
         return get_settings().app_url
     except ValueError:  # unconfigured (ValidationError, SettingsError): no URL is this instance's
         return None
 
 
+@lru_cache(maxsize=1)
+def _digest_key(secret_key: str) -> bytes:
+    return base64.urlsafe_b64decode(derive_key(secret_key, "link-source-digest"))
+
+
 def text_digest(project_id: int, owner: tuple[str, int | None], text: str) -> bytes:
-    """The digest of what a source's links are built from (16 bytes)."""
-    digest = hashlib.blake2b(digest_size=16)
+    """A keyed digest of the source; old digests are replaced at the next full rebuild."""
+    digest = hashlib.blake2b(digest_size=16, key=_digest_key(get_settings().secret_key))
     head = f"{LINK_EXTRACTION_VERSION}|{instance_origin() or ''}|{project_id}|{owner[0]}:{owner[1]}|"
     digest.update(head.encode())
     digest.update(text.encode("utf-8", "surrogatepass"))

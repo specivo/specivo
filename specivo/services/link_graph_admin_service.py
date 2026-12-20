@@ -245,6 +245,10 @@ async def _rebuild_in_batches(
     force: bool,
 ) -> None:
     """Walk the scope's sources type by type, a keyset page at a time, from the run's cursor on."""
+    from specivo.services.entity_link_service import EntityLinkService
+
+    if run.cursor.get("retry_ids"):
+        await _retry_alone(factory, EntityLinkService(), run)
     phases = list(SOURCE_TYPES)
     first = phases.index(run.cursor["phase"]) if run.cursor.get("phase") in phases else 0
     for source_type in phases[first:]:
@@ -298,40 +302,45 @@ async def _rebuild_page(
             defer_entity_links(session)
             failed = await service.rebuild_sources(session, [(source_type, i) for i in batch])
             stats = _add_counts(run.stats, rebuilt=len(batch) - len(failed), skipped=upto - counted - len(batch))
-            await jobs.advance(session, run, {"phase": source_type, "last_id": last_id}, upto - counted, stats)
+            cursor: dict[str, Any] = {"phase": source_type, "last_id": last_id}
+            if failed:
+                cursor["retry_ids"] = [key[1] for key, _reason in failed]
+            await jobs.advance(session, run, cursor, upto - counted, stats)
             await session.commit()
         counted = upto
-        await _after_batch(factory, service, run, failed, progress)
+        if failed:
+            await _retry_alone(factory, service, run)
+        if progress is not None:
+            await progress(run.processed, max(run.total or 0, run.processed))
 
 
-async def _after_batch(
-    factory: async_sessionmaker[AsyncSession],
-    service: Any,
-    run: jobs.JobRun,
-    failed: list[tuple[tuple[str, int], str]],
-    progress: Callable[[int, int], Awaitable[None]] | None,
-) -> None:
-    """Retry the batch's failed sources one by one, then report progress (which keeps the run lock alive)."""
-    if failed:
-        await _retry_alone(factory, service, run, [key for key, _reason in failed])
-    if progress is not None:
-        await progress(run.processed, max(run.total or 0, run.processed))
-
-
-async def _retry_alone(
-    factory: async_sessionmaker[AsyncSession], service: Any, run: jobs.JobRun, keys: list[tuple[str, int]]
-) -> None:
-    """Rebuild *keys* one transaction each; record the ones that fail again in the run's stats."""
+async def _retry_alone(factory: async_sessionmaker[AsyncSession], service: Any, run: jobs.JobRun) -> None:
+    """Retry the checkpoint's failed sources one transaction at a time."""
     from specivo.services.entity_link_index import defer_entity_links
 
-    async with factory() as session:
-        defer_entity_links(session)
-        failures = await service.rebuild_sources(session, keys, commit_each=True)
-        errors = [*run.stats.get("errors", []), *(f"{t} {i}: {reason}"[:300] for (t, i), reason in failures)]
-        stats = _add_counts(run.stats, rebuilt=len(keys) - len(failures), failed=len(failures))
-        stats["errors"] = errors[:LINK_REBUILD_ERRORS_KEPT]
-        await jobs.advance(session, run, run.cursor, 0, stats)
-        await session.commit()
+    cursor = dict(run.cursor)
+    source_type = str(cursor["phase"])
+    retry_ids: list[int] = cursor.pop("retry_ids")
+    for number, source_id in enumerate(retry_ids, start=1):
+        raise_if_soft_limit_reached()
+        async with factory() as session:
+            defer_entity_links(session)
+            failures = await service.rebuild_sources(session, [(source_type, source_id)])
+            stats = _retry_stats(run.stats, failures)
+            pending = retry_ids[number:]
+            checkpoint = {**cursor, "retry_ids": pending} if pending else cursor
+            await jobs.advance(session, run, checkpoint, 0, stats)
+            await session.commit()
+
+
+def _retry_stats(stats: dict[str, Any], failures: list[tuple[tuple[str, int], str]]) -> dict[str, Any]:
+    """Record the result of retrying one source."""
+    if not failures:
+        return _add_counts(stats, rebuilt=1)
+    errors = [*stats.get("errors", []), *(f"{t} {i}: {reason}"[:300] for (t, i), reason in failures)]
+    updated = _add_counts(stats, failed=1)
+    updated["errors"] = errors[:LINK_REBUILD_ERRORS_KEPT]
+    return updated
 
 
 def _add_counts(stats: dict[str, Any], **counts: int) -> dict[str, Any]:
