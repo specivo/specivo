@@ -321,13 +321,6 @@ administrator runs `python -m specivo.cli.similar_links` (or `--project ACME`) i
 After an upgrade that changes how suggestions are chosen, the nightly computation brings every
 project up to date, or run that command to do it at once.
 
-## What's next
-
-- [Wiki overview](index.md) — pages, slugs, nesting, and protected pages.
-- [Creating & editing pages](editing.md) — write, edit, and attach files.
-- [Project glossary](glossary.md) — concepts, aliases, and where they are mentioned.
-- [Decision log](decisions.md) — decisions, their sources and the issues that implement them.
-
 ### Suggestions across projects
 
 Suggestions stay within one project by default. To allow cross-project suggestions, turn on
@@ -342,3 +335,10 @@ from those projects have a separate quota from matches within the current projec
 Turning off either project’s setting hides the cross-project suggestions immediately. The next
 sweep removes pending cross-project suggestions. Accepted links and dismissal decisions are preserved.
 Instance and project setting changes appear in the security audit log.
+
+## What's next
+
+- [Wiki overview](index.md) — pages, slugs, nesting, and protected pages.
+- [Creating & editing pages](editing.md) — write, edit, and attach files.
+- [Project glossary](glossary.md) — concepts, aliases, and where they are mentioned.
+- [Decision log](decisions.md) — decisions, their sources and the issues that implement them.
