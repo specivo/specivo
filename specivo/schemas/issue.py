@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -209,6 +209,11 @@ class IssueOut(BaseModel):
     updated_at: datetime
 
 
+class IssueUpdateHint(BaseModel):
+    code: Literal["no_docs_link"]
+    message: str
+
+
 class IssueUpdateOut(IssueOut):
     """An updated issue, with the history entry the update created.
 
@@ -223,6 +228,7 @@ class IssueUpdateOut(IssueOut):
 
     journal_id: int | None = None
     schedule_conflicts: list[ScheduleConflictOut] = Field(default_factory=list)
+    hints: list[IssueUpdateHint] = Field(default_factory=list)
 
 
 class IssueLiveStateOut(BaseModel):

@@ -24,11 +24,7 @@ from specivo.mcp.untrusted import UserText
 @mcp.tool(
     user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_issues"],
-    summary=(
-        "List a project's issues (tags shown inline). Filters: status ('open' default, 'closed', 'all', a status name "
-        "or id), sprint_id, metadata_filters ['key=value'], parent_ref, assignee (login, 'me', 'none'), tag, release "
-        "(version name or 'none'). An unknown filter value is an error."
-    ),
+    summary=("List a project's issues. Filter by status, sprint, metadata, parent, assignee, tag or release."),
     params={
         "status": "'open' (default), 'closed', 'all', a status name or a status id.",
         "sort": "field:direction, e.g. 'created_at:desc'.",
@@ -392,9 +388,8 @@ async def specivo_create_issue(  # noqa: PLR0913
     user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_update_issue"],
     summary=(
-        "Update an issue (ACME-12); pass only the fields to change. IDs from specivo_list_lookups / "
-        "specivo_list_members / specivo_list_versions / specivo_list_sprints. notes adds a journal comment. parent_ref "
-        "re-parents ('' = top-level). Prefer specivo_edit_description for description patches."
+        "Patch an issue. Set status, dates, assignee and other fields. notes adds a comment. "
+        "Resolving may return a documentation hint."
     ),
     params={
         "parent_ref": "New parent key; '' makes it top-level; omit to keep.",

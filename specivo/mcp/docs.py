@@ -100,9 +100,10 @@ _LINKS = """### Connecting issues and pages (the link graph)
 nothing links yet: hints, not links. `specivo_link_suggestion(op="accept" | "dismiss", ref, other_ref)`.
 
 ### Typed links and decisions
-1. Before coding: `specivo_context_pack(ref)` brings the specs, decisions and related issues.
-2. When a page describes the issue you worked on: `documents` from the page; when the issue builds what a
-   page specifies: `implements` from the issue; a replaced page or issue: `supersedes`.
+1. Before coding, use `specivo_context_pack(ref)` for specs and decisions.
+2. With `specivo_link`, a page `documents` the work, an issue `implements` its spec, `decided_in` points
+   to where a decision was made, `supersedes` to what it replaced, and `see_also` to related reading.
+   If a resolving update returns a docs hint, use its example call to link the page.
 3. A decision made in the work: `specivo_decisions(op="create", project_key, title, statement)` (toolset
    `knowledge`), then `op="link", number=N, link_type="implemented_by", other_ref="ACME-12"`.
 4. Afterwards `specivo_knowledge_report(project_key)` lists stale pages and finished issues without docs."""

@@ -33,7 +33,7 @@ from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.realtime.control import access_changed
-from specivo.schemas.knowledge_health import KNOWLEDGE_HEALTH_SETTING
+from specivo.schemas.knowledge_health import KNOWLEDGE_HEALTH_SETTING, TYPED_LINK_HINTS_SETTING
 from specivo.schemas.project import KNOWN_MODULES, ProjectCreate, ProjectUpdate
 from specivo.services import agent_write_guard, project_reach
 from specivo.services.anonymous_user_service import real_users_clause, refuse_anonymous_user
@@ -163,6 +163,7 @@ def _plain_settings() -> tuple[tuple[str, str], ...]:
     return (
         ("computed_metadata", COMPUTED_METADATA_SETTINGS_KEY),
         ("similar_issues", SIMILAR_ISSUES_PROJECT_KEY),
+        ("typed_link_hints", TYPED_LINK_HINTS_SETTING),
         ("graph_metadata_keys", GRAPH_METADATA_KEYS_SETTING),
         ("similar_links_threshold", THRESHOLD_SETTING),
         ("concept_confidence_threshold", CONCEPT_THRESHOLD_SETTING),

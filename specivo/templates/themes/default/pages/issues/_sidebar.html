@@ -71,17 +71,20 @@
 {% else %}
 
 {# Card 1: Core Details #}
-<div class="card" style="padding: var(--sp-space-lg); margin-bottom: var(--sp-space-md); border-left: 3px solid var(--sp-accent);" x-data='issueSidebar({ displayKey: {{ issue.display_key | tojson }}, lockVersion: {{ issue.lock_version }} })'>
+<div class="card" style="padding: var(--sp-space-lg); margin-bottom: var(--sp-space-md); border-left: 3px solid var(--sp-accent);" x-data='issueSidebar({ displayKey: {{ issue.display_key | tojson }}, lockVersion: {{ issue.lock_version }}, docsHint: true })'>
   <div style="display: flex; flex-direction: column; gap: var(--sp-space-lg);">
 
     {# Status #}
     <div>
-      <label style="{{ lbl }}">{% trans %}Status{% endtrans %}</label>
-      <select style="{{ sel }}" @change="onSelectIntRequired('status_id', $event)">
+      <label style="{{ lbl }}" for="issue-sidebar-status">{% trans %}Status{% endtrans %}</label>
+      <select style="{{ sel }}" id="issue-sidebar-status" @change="onSelectIntRequired('status_id', $event)">
         {% for s in statuses %}
         <option value="{{ s.id }}" {{ 'selected' if issue.status_id == s.id }}>{{ s.name }}</option>
         {% endfor %}
       </select>
+      <div x-show="showDocsHint" x-cloak>
+        {% include "pages/issues/_docs_link_hint.html" %}
+      </div>
     </div>
 
     {# Assignee #}

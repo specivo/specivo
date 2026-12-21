@@ -1,0 +1,8 @@
+{% from "components/filter_combobox.html" import issue_combobox %}
+{% macro documentation_link_fields(issue_ref, field_id, testid) %}
+<div class="sp-form-field">
+  <label class="filter-label" for="{{ field_id }}">{% trans %}Wiki page{% endtrans %}</label>
+  {{ issue_combobox("page_ref", field_id, _("Wiki pages"), _("Page title or wiki:KEY/slug"), base ~ "/partials/links/targets/?pages_only=true&ref=" ~ issue_ref, testid=testid, maxlength=300, required=true) }}
+</div>
+<button type="submit" class="sp-btn sp-btn-sm sp-btn-primary">{% trans %}Add link{% endtrans %}</button>
+{% endmacro %}

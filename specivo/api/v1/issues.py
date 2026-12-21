@@ -82,6 +82,7 @@ from specivo.services.issue_list_paging import check_paging
 from specivo.services.issue_service import IssueService
 from specivo.services.issue_source_ref_service import imported_from
 from specivo.services.journal_service import JournalService
+from specivo.services.knowledge_health import docs_link_hint
 from specivo.services.metadata_fields import field_labels, humanise, issue_schemas
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
@@ -657,7 +658,9 @@ async def update_issue(
         raise PermissionDeniedError("You do not have permission to edit issues in this project")
     # The service checks a privacy change (``set_issues_private``, for an agent's person too).
     # The service emits the domain event that notifies the people concerned.
+    status_before = issue.status_id
     issue, journal = await _service.update_with_journal(db, issue, data, current_user)
+    hint = await docs_link_hint(db, issue, current_user, status_before=status_before)
 
     # Reload with relationships
     issue = await _service.get_with_relations(db, issue.id)
@@ -667,7 +670,10 @@ async def update_issue(
     conflicts = conflicts_out(await issue_conflicts(db, current_user, issue)) if dates_sent else []
     await db.commit()  # commit before response to avoid reload race condition
     return IssueUpdateOut(
-        **out.model_dump(), journal_id=journal.id if journal is not None else None, schedule_conflicts=conflicts
+        **out.model_dump(),
+        journal_id=journal.id if journal is not None else None,
+        schedule_conflicts=conflicts,
+        hints=[hint] if hint is not None else [],
     )
 
 

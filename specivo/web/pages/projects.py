@@ -549,6 +549,7 @@ async def _settings_instance_switches(db: AsyncSession, project: Project, user: 
     from specivo.core.i18n import get_locale
     from specivo.core.money import currency_display_name
     from specivo.models.setting import Setting
+    from specivo.schemas.knowledge_health import typed_link_hints_enabled
     from specivo.services.anonymous_access_service import is_anonymous_access_enabled
     from specivo.services.currency_service import CurrencyService
     from specivo.services.entity_link_nodes import graph_metadata_keys
@@ -577,6 +578,7 @@ async def _settings_instance_switches(db: AsyncSession, project: Project, user: 
     return {
         "anonymous_access_enabled": anonymous_access_enabled,
         "similar_issues": project_setting_enabled(project.settings),
+        "typed_link_hints": typed_link_hints_enabled(project.settings),
         "similar_issues_instance": similar_issues_instance,
         "graph_metadata_keys": list(graph_metadata_keys(project.settings)),
         "ai_agent_confirm": agent_confirm_allowed(project.settings),
