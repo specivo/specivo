@@ -52,7 +52,8 @@ async def test_downgrade_drops_and_upgrade_recreates_the_table() -> None:
         indexes = await _scalar(
             "SELECT array_agg(indexname ORDER BY indexname) FROM pg_indexes WHERE tablename = 'search_impressions'"
         )
-        assert indexes == ["ix_search_impressions_occurred_at", "ix_search_impressions_user_id", "search_impressions_pkey"]
+        expected = ["ix_search_impressions_occurred_at", "ix_search_impressions_user_id", "search_impressions_pkey"]
+        assert indexes == expected
         on_delete = await _scalar(
             "SELECT confdeltype FROM pg_constraint WHERE conrelid = 'search_impressions'::regclass AND contype = 'f'"
         )
