@@ -131,7 +131,9 @@ async def test_a_project_of_30000_items_is_ranked_through_the_index_with_the_exa
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = db_session
-    project = ProjectFactory.build(key="SGSCALE", identifier="sg-scale", is_public=False)
+    project = ProjectFactory.build(
+        key="SGSCALE", identifier="sg-scale", is_public=False, modules=("issue_tracking", "wiki")
+    )
     db.add(project)
     await db.flush()
     model = await add_model(db, name="sg-scale", provider="mock", model_name=f"scale-{DIMS}", dimensions=DIMS)
