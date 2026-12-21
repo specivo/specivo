@@ -13,16 +13,20 @@ row locks there. The one exception is a deleted project: the links stored
 into it are dropped with it (foreign key cascade), so the projects holding
 them are marked in the delete's transaction, from the indexed link rows.
 
-A refresh rebuild that keeps failing is retried ``KEY_REFRESH_MAX_ATTEMPTS``
-times, then the project counts as indexed again with the failure kept in the
-run summary (``link_graph_admin_service.run_full_rebuild``).
+Every full rebuild that takes a refresh on counts as an attempt
+(``claim_key_refresh``), including one that crashes. After
+``KEY_REFRESH_MAX_ATTEMPTS`` the refresh is given up and the project counts as
+indexed again, with the failure kept in the run summary
+(``link_graph_admin_service.run_full_rebuild``).
 """
 
 from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass
 from datetime import datetime
+from typing import cast
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -114,35 +118,83 @@ def _mentioning_projects(key: str):
 
 
 async def apply_key_refresh_requests(session: AsyncSession, limit: int = KEY_REFRESH_REQUEST_BATCH) -> int:
-    """Mark the projects mentioning each pending key, delete those requests and commit; return how many."""
+    """Mark the projects mentioning each pending key and delete its requests; return how many were handled.
+
+    One transaction per key, so the projects a scan marks stay row-locked
+    only for that key's scan.
+    """
     rows = (
         await session.execute(
             select(ProjectKeyRefreshRequest.id, ProjectKeyRefreshRequest.key)
             .order_by(ProjectKeyRefreshRequest.id)
             .limit(limit)
-            .with_for_update(skip_locked=True)
         )
     ).all()
-    if not rows:
-        return 0
-    for key in sorted({key for _id, key in rows}):
-        await _mark(session, _mentioning_projects(key))
-    await session.execute(delete(ProjectKeyRefreshRequest).where(ProjectKeyRefreshRequest.id.in_([r.id for r in rows])))
     await session.commit()
-    return len(rows)
+    by_key: dict[str, list[int]] = {}
+    for request_id, key in rows:
+        by_key.setdefault(key, []).append(request_id)
+    handled = 0
+    for key, ids in sorted(by_key.items()):
+        claimed = list(
+            await session.scalars(
+                select(ProjectKeyRefreshRequest.id)
+                .where(ProjectKeyRefreshRequest.id.in_(ids))
+                .with_for_update(skip_locked=True)
+            )
+        )
+        if claimed:
+            await _mark(session, _mentioning_projects(key))
+            await session.execute(delete(ProjectKeyRefreshRequest).where(ProjectKeyRefreshRequest.id.in_(claimed)))
+            handled += len(claimed)
+        await session.commit()
+    return handled
 
 
-async def note_failed_refresh(session: AsyncSession, project_id: int, key_refresh: datetime) -> bool:
-    """Count a failed refresh rebuild of *project_id*; whether the refresh is now given up.
+@dataclass(frozen=True, slots=True)
+class KeyRefresh:
+    """The key refresh a full rebuild of one project processes."""
 
-    Counts only while the refresh the run started with is still the pending
-    one: a newer key change starts its own count.
+    #: ``projects.links_key_refresh_at`` when the run started.
+    requested_at: datetime
+    #: Runs that took this refresh on, this one included.
+    attempts: int
+    #: Earlier runs used up the attempts without finishing (a crash, a killed
+    #: worker): the refresh was dropped and this run is a plain rebuild.
+    abandoned: bool = False
+
+    def gives_up(self, failed: bool) -> bool:
+        """Whether the refresh ends now with a failure: dropped already, or failed on its last attempt."""
+        return self.abandoned or (failed and self.attempts >= KEY_REFRESH_MAX_ATTEMPTS)
+
+
+async def claim_key_refresh(session: AsyncSession, project_id: int) -> KeyRefresh | None:
+    """Count a run taking on the project's pending key refresh, before it starts; None when none is pending.
+
+    Counted at the start, so runs that never finish count too. When earlier
+    runs already used every attempt, the refresh is dropped here (the run
+    still rebuilds what changed) and the result says so.
     """
-    attempts = await session.scalar(
+    row = (
+        await session.execute(
+            update(Project)
+            .where(Project.id == project_id, Project.links_key_refresh_at.is_not(None))
+            .values(links_key_refresh_attempts=Project.links_key_refresh_attempts + 1, updated_at=Project.updated_at)
+            .returning(Project.links_key_refresh_at, Project.links_key_refresh_attempts)
+            .execution_options(synchronize_session=False)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    # Not NULL: the update matched only a pending refresh.
+    requested_at = cast(datetime, row[0])
+    attempts: int = row[1]
+    if attempts <= KEY_REFRESH_MAX_ATTEMPTS:
+        return KeyRefresh(requested_at, attempts)
+    await session.execute(
         update(Project)
-        .where(Project.id == project_id, Project.links_key_refresh_at == key_refresh)
-        .values(links_key_refresh_attempts=Project.links_key_refresh_attempts + 1, updated_at=Project.updated_at)
-        .returning(Project.links_key_refresh_attempts)
+        .where(Project.id == project_id, Project.links_key_refresh_at == requested_at)
+        .values(links_key_refresh_at=None, links_key_refresh_attempts=0, updated_at=Project.updated_at)
         .execution_options(synchronize_session=False)
     )
-    return attempts is not None and attempts >= KEY_REFRESH_MAX_ATTEMPTS
+    return KeyRefresh(requested_at, attempts, abandoned=True)
