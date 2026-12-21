@@ -43,11 +43,8 @@ async def resolve(
             project = await _projects.get_readable_by_key(session, key, user)
         except AnonymousAccessDeniedError:
             raise
-        except NotFoundError:
-            if skip_missing:
-                continue
-            raise
-        except PermissionDeniedError, UnauthorizedError:
+        except NotFoundError, PermissionDeniedError, UnauthorizedError:
+            # Echo the key as typed: the stored key of a renamed or hidden project must not leak.
             if skip_missing:
                 continue
             raise NotFoundError(f"Project '{key}' not found") from None

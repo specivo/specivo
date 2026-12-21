@@ -10,7 +10,7 @@ from sqlalchemy import delete
 
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.server import mcp
-from specivo.models.project import EnabledModule
+from specivo.models.project import EnabledModule, ProjectKeyAlias
 from tests.integration.decision_world import _issue, build_world, call
 from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 
@@ -130,3 +130,22 @@ async def test_mcp_rejects_oversized_project_filters(search_world, keys):
 
     assert result.is_error
     assert "validation error" in result.content[0].text.lower()
+
+
+@pytest.mark.serial
+@pytest.mark.usefixtures("use_test_session")
+async def test_mcp_refusal_names_the_key_as_typed(db_session, search_world):
+    # The scoped key cannot reach SPF; a retired key and a lower-case key must not name it.
+    db_session.add(
+        ProjectKeyAlias(
+            project_id=search_world.project.id, old_key="SPFOLD", renamed_by_id=search_world.user("manager").id
+        )
+    )
+    await db_session.commit()
+    args = {"query": "capybara", "mode": "keyword", "scope": "issues"}
+    async with _mcp_as(search_world.keys["scoped"]) as client:
+        for key in ("spfold", "spf", "nosuchkey"):
+            refused = await client.call_tool("specivo_search", {**args, "project_keys": [key]})
+            text = refused.content[0].text
+            assert refused.is_error and f"Project '{key}' not found" in text
+            assert "'SPF'" not in text
