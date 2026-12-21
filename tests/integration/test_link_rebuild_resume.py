@@ -64,9 +64,9 @@ def rebuilt(monkeypatch) -> list[tuple[str, int]]:
     seen: list[tuple[str, int]] = []
     original = EntityLinkService.rebuild_source
 
-    async def spy(self, session, source_type, source_id):
+    async def spy(self, session, source_type, source_id, **kwargs):
         seen.append((source_type, source_id))
-        return await original(self, session, source_type, source_id)
+        return await original(self, session, source_type, source_id, **kwargs)
 
     monkeypatch.setattr(EntityLinkService, "rebuild_source", spy)
     return seen
@@ -362,12 +362,12 @@ class TestResume:
         original = EntityLinkService.rebuild_source
         attempts: list[int] = []
 
-        async def flaky(self, session, source_type, source_id):
+        async def flaky(self, session, source_type, source_id, **kwargs):
             if (source_type, source_id) == ("issue", first.id):
                 attempts.append(1)
                 if len(attempts) == 1:
                     raise RuntimeError("deadlock detected")
-            return await original(self, session, source_type, source_id)
+            return await original(self, session, source_type, source_id, **kwargs)
 
         monkeypatch.setattr(EntityLinkService, "rebuild_source", flaky)
         summary = await admin.run_full_rebuild(_factory(db_session), world.home.id)
@@ -379,13 +379,13 @@ class TestResume:
         original = EntityLinkService.rebuild_source
         attempts = 0
 
-        async def flaky(self, session, source_type, source_id):
+        async def flaky(self, session, source_type, source_id, **kwargs):
             nonlocal attempts
             if (source_type, source_id) == ("issue", first.id):
                 attempts += 1
                 if attempts == 1:
                     raise RuntimeError("deadlock detected")
-            return await original(self, session, source_type, source_id)
+            return await original(self, session, source_type, source_id, **kwargs)
 
         async def interrupted(*args, **kwargs):
             raise RuntimeError("worker lost before retry")
@@ -406,10 +406,10 @@ class TestResume:
         _guide, _setup, first, _second, _note = await _content(db_session, world)
         original = EntityLinkService.rebuild_source
 
-        async def broken(self, session, source_type, source_id):
+        async def broken(self, session, source_type, source_id, **kwargs):
             if (source_type, source_id) == ("issue", first.id):
                 raise RuntimeError("value 'hunter2-secret' violates a constraint")
-            return await original(self, session, source_type, source_id)
+            return await original(self, session, source_type, source_id, **kwargs)
 
         monkeypatch.setattr(EntityLinkService, "rebuild_source", broken)
         summary = await admin.run_full_rebuild(_factory(db_session), world.home.id)

@@ -91,10 +91,10 @@ async def test_a_failing_key_refresh_gives_up_after_the_retry_limit(db_session, 
 
     original = EntityLinkService.rebuild_source
 
-    async def broken(self, session, source_type, source_id):
+    async def broken(self, session, source_type, source_id, **kwargs):
         if (source_type, source_id) == ("wiki_page", source.id):
             raise RuntimeError("source cannot be parsed")
-        return await original(self, session, source_type, source_id)
+        return await original(self, session, source_type, source_id, **kwargs)
 
     monkeypatch.setattr(EntityLinkService, "rebuild_source", broken)
     for attempt in range(1, KEY_REFRESH_MAX_ATTEMPTS + 1):

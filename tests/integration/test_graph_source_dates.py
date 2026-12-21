@@ -57,7 +57,7 @@ async def test_a_link_added_by_a_live_edit_is_dated_by_the_edit(db_session):
     first = await issue(db_session, world, world.home, "Planning")
     second = await issue(db_session, world, world.home, "Budget")
     source = await issue(db_session, world, world.home, "Overview", f"See {first.display_key}.")
-    source.created_at = _EARLY
+    source.created_at = first.created_at = second.created_at = _EARLY
     await db_session.commit()
     await _full_rebuild(db_session, source)
 
