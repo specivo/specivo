@@ -225,7 +225,7 @@ def _first_hop(hood: Neighbourhood, graph: LinkGraph) -> None:
     nodes = {node.ref: node for node in graph.nodes}
     for ref, edge in similar:
         key = graph.keys[ref]
-        if key not in hood.candidates and key[0] in (ISSUE, WIKI_PAGE):
+        if key not in hood.candidates and key[0] in (ISSUE, WIKI_PAGE) and nodes[ref].project == hood.root.project:
             hood.candidates[key] = Candidate(
                 key, nodes[ref], [Step(KIND_SIMILAR)], at=edge.at, suggested=True, similar_score=_float(edge.label)
             )

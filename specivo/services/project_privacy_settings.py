@@ -31,6 +31,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from specivo.services import acting_principal
+from specivo.services.cross_project_suggestions import audit_opt_in, project_opted_in
 from specivo.services.entity_link_people import people_edge_values
 from specivo.services.key_access_widening import refuse_key_widening_access
 from specivo.services.provenance import agent_confirm_allowed, refuse_key_enabling_agent_confirm
@@ -83,11 +84,15 @@ async def apply_audited_settings(
     agents_confirmed = agent_confirm_allowed(project.settings)
     people = people_edge_values(project.settings)
     impressions = project_setting(project.settings)
+    cross_suggestions = project_opted_in(project.settings)
     # Reassign a new dict so SQLAlchemy marks the JSONB column dirty.
     project.settings = {**(project.settings or {}), **changes}
     await audit_agent_confirm_setting(session, project, agents_confirmed, actor, request)
     await audit_people_edges_setting(session, project, people, actor, request)
     await audit_search_impressions_setting(session, project, impressions, actor, request)
+    await audit_opt_in(
+        session, cross_suggestions, project_opted_in(project.settings), actor, project=project, request=request
+    )
 
 
 def refuse_key_widening_people_edges(

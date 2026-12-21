@@ -9,6 +9,7 @@ from specivo.web.pages.admin_ai_model_prices import router as admin_ai_model_pri
 from specivo.web.pages.admin_audit import router as admin_audit_pages
 from specivo.web.pages.admin_exchange_rates import router as admin_exchange_rate_pages
 from specivo.web.pages.admin_roles import router as admin_role_pages
+from specivo.web.pages.admin_settings import router as admin_settings_pages
 from specivo.web.pages.admin_sso import router as admin_sso_pages
 from specivo.web.pages.agent_sessions import router as agent_session_pages
 from specivo.web.pages.ai_billing_accounts import router as ai_billing_account_pages
@@ -105,6 +106,7 @@ web_router.include_router(time_pages)
 web_router.include_router(search_pages)
 web_router.include_router(admin_pages)
 web_router.include_router(admin_audit_pages)
+web_router.include_router(admin_settings_pages)
 web_router.include_router(admin_agent_issue_pages)
 web_router.include_router(admin_role_pages)
 web_router.include_router(admin_sso_pages)

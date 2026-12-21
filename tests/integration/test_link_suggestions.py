@@ -443,18 +443,16 @@ async def test_deciding_checks_visibility_itself(db_session, world, model):
         await decide(db_session, world.reader, "dismiss", key(root), key(private))
 
 
-async def test_a_pair_across_projects_needs_the_permission_in_both(db_session, world, model):
+async def test_a_suggestion_made_before_an_item_moved_cannot_be_decided(db_session, world, model):
     root = await issue(db_session, world, world.home, "Root")
     spec = await page(db_session, world, world.home, "Spec")
     for item in (root, spec):
         await embed(db_session, model, item, A)
     await svc.compute_for_project(db_session, world.home.id)
-    # The issue moves to a project where the reader may edit issues; the page stays where they may only read.
+    # A move makes the stored pair stale even when the reader can link in both projects.
     root.project_id = world.hidden.id
     await db_session.commit()
     await grant(db_session, world.reader, world.hidden, ["view_issues", "edit_issues"])
-    with pytest.raises(PermissionDeniedError):
-        await decide(db_session, world.reader, "dismiss", key(root), key(spec))
     await add_permission(db_session, world.reader, world.home, "manage_wiki")
-    decision = await decide(db_session, world.reader, "dismiss", key(root), key(spec))
-    assert decision.status == "dismissed"
+    with pytest.raises(NotFoundError):
+        await decide(db_session, world.reader, "dismiss", key(root), key(spec))

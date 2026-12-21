@@ -35,6 +35,7 @@ from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.branch_name import BranchNameSettings
 from specivo.services.computed_metadata_service import computed_values
 from specivo.services.concept_extraction import confidence_threshold, extraction_enabled, run_limit
+from specivo.services.cross_project_suggestions import project_opted_in
 from specivo.services.currency_service import reporting_currency_for
 from specivo.services.entity_link_nodes import graph_metadata_keys
 from specivo.services.entity_link_people import people_edge_values
@@ -149,6 +150,7 @@ def _detail_settings(project) -> dict[str, Any]:
         "knowledge_health": KnowledgeHealthConfig.from_project_settings(settings),
         "graph_metadata_keys": list(graph_metadata_keys(settings)),
         "similar_links_threshold": similarity_threshold(settings),
+        "similar_links_cross_project": project_opted_in(settings),
         "similar_links_method": suggestion_mode(settings),
         "similar_links_keyword_threshold": keyword_threshold(settings),
         "concept_extraction": extraction_enabled(settings),

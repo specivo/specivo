@@ -206,6 +206,7 @@ class AuditEvent(StrEnum):
     PROJECT_AGENT_CONFIRM_CHANGED = "project_agent_confirm_changed"
     # A project's ``graph_people_edges`` changed (details: ``project_key``, ``old``, ``new``).
     PROJECT_PEOPLE_EDGES_CHANGED = "project_people_edges_changed"
+    CROSS_PROJECT_SUGGESTIONS_CHANGED = "cross_project_suggestions_changed"
     # A project's ``search_impressions`` choice changed (details: ``project_key``, ``old``, ``new``, ``effective``).
     PROJECT_SEARCH_IMPRESSIONS_CHANGED = "project_search_impressions_changed"
     PASSWORD_RESET_REQUESTED = "password_reset_requested"  # noqa: S105
@@ -678,6 +679,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.ROLE_DELETED,
             AuditEvent.PROJECT_ANONYMOUS_PERMISSIONS_CHANGED,
             AuditEvent.PROJECT_PEOPLE_EDGES_CHANGED,
+            AuditEvent.CROSS_PROJECT_SUGGESTIONS_CHANGED,
             AuditEvent.PROJECT_SEARCH_IMPRESSIONS_CHANGED,
             AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED,
             AuditEvent.CALENDAR_FEED_CREATED,

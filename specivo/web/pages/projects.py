@@ -16,6 +16,7 @@ from specivo.core.database import DB_SESSION
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.services.computed_metadata_service import computed_values
+from specivo.services.cross_project_suggestions import project_opted_in
 from specivo.services.issue_service import IssueService
 from specivo.services.link_suggestion_policy import keyword_threshold, suggestion_mode
 from specivo.services.permission_service import (
@@ -584,6 +585,7 @@ async def _settings_instance_switches(db: AsyncSession, project: Project, user: 
         "graph_metadata_keys": list(graph_metadata_keys(project.settings)),
         "ai_agent_confirm": agent_confirm_allowed(project.settings),
         "graph_people_edges": list(people_edge_values(project.settings)),
+        "similar_links_cross_project": project_opted_in(project.settings),
         "similar_links_method": suggestion_mode(project.settings),
         "similar_links_keyword_threshold": keyword_threshold(project.settings),
         "currency_choices": currency_choices,

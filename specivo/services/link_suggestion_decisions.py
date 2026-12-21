@@ -41,7 +41,7 @@ from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.audit_link_project import shared_project
-from specivo.services.link_suggestion_policy import matches, methods_for_projects
+from specivo.services.cross_project_suggestions import readable_ids, visible_scope
 from specivo.services.link_suggestion_service import (
     OP_ACCEPT,
     OP_DISMISS,
@@ -110,8 +110,7 @@ async def _require_decide_permission(
 ) -> None:
     """The permission that makes the link: a relation between issues, else an edit of the source.
 
-    When the two items are in different projects (one was moved after the
-    suggestion was made), the matching permission is needed on the target's
+    When the two items are in different projects, the matching permission is needed on the target's
     project too, so nobody decides for a project where they may not link.
     A service account acting for a person is refused unless that person
     holds the same permissions (``acting_principal.require``).
@@ -143,7 +142,7 @@ async def decide(
 
     *source* is the item the decision is made from: an accepted typed link
     goes from it to *target*, an accepted relation reads ``source link_type
-    target``, and the permission is checked in its project.
+    target``, and the matching permission is checked in both projects.
 
     Accepting a typed link goes through ``typed_link_service.add_typed_link``:
     a pair already linked answers 422 ``link_exists``, and open suggestions of
@@ -205,6 +204,7 @@ async def _pending_pair(
         select(EntitySuggestion)
         .where(
             (EntitySuggestion.model_id == model_id) | (EntitySuggestion.method == METHOD_KEYWORD),
+            visible_scope(),
             EntitySuggestion.source_issue_id == (first[1] if first[0] == ITEM_ISSUE else None),
             EntitySuggestion.source_wiki_page_id == (first[1] if first[0] == ITEM_WIKI_PAGE else None),
             EntitySuggestion.target_issue_id == (second[1] if second[0] == ITEM_ISSUE else None),
@@ -214,8 +214,8 @@ async def _pending_pair(
         .with_for_update(of=EntitySuggestion)
     )
     rows = candidates.all()
-    methods = await methods_for_projects(session, {row.project_id for row in rows}, model_id)
-    row = next((candidate for candidate in rows if matches(candidate, methods.get(candidate.project_id))), None)
+    readable = await readable_ids(session, rows, model_id)
+    row = next((candidate for candidate in rows if candidate.id in readable), None)
     refs = {"source": source_ref, "target": target_ref}
     if row is None:
         raise NotFoundError(_("No suggested link between %(source)s and %(target)s") % refs)
