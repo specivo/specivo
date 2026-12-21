@@ -3,8 +3,10 @@
 :func:`load_logged` reads the impressions of a period joined to their
 ``search_query`` audit rows (the impression's id is the audit row's
 ``event_id``), which hold the query text. An impression whose audit row is
-gone (audit retention, or a failed audit write) has no query and is left out,
-as is one whose user was deleted.
+gone (audit retention, or a failed audit write) has no query and is left out;
+so is a filtered search (only the filter names are stored, so it cannot be run
+again as it was). The join scans the period's ``search_query`` audit rows by
+time (``security_audit_logs.event_id`` has no index): offline only.
 
 Opens:
 
@@ -14,6 +16,12 @@ Opens:
   the search, of an item the search returned, credited to the latest earlier
   search of the session that returned it. Nothing is recorded for this when
   the agent searches; it is computed here, when the data is read.
+
+Known gaps of the agent opens: a decision read (``resource_access``) is not
+counted, a ``comment:`` result never matches an issue read, and a
+``wiki_read`` row without a ``slug`` (from ``context_pack``, ``get_links`` or
+``who_knows``) is ignored. A pinned identifier hit is stored with the source
+of the side it came back on (``keyword`` in hybrid mode).
 """
 
 from __future__ import annotations
@@ -24,7 +32,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, select, tuple_
+from sqlalchemy import and_, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.search_impression import SearchImpression
@@ -86,7 +94,10 @@ def _logged(row: SearchImpression, query: str) -> LoggedSearch:
 
 
 async def load_logged(session: AsyncSession, period: Period) -> list[LoggedSearch]:
-    """The searches of *period* that still have their query text and their user, oldest first."""
+    """The latest *limit* unfiltered searches of *period* that still have their query text, oldest first.
+
+    The latest, not the first: a cutover check is about today's traffic.
+    """
     audit = SecurityAuditLog
     stmt = (
         select(SearchImpression, audit.details["query"].astext)
@@ -95,16 +106,23 @@ async def load_logged(session: AsyncSession, period: Period) -> list[LoggedSearc
             and_(
                 audit.event_id == SearchImpression.id,
                 audit.event_type == AuditEvent.SEARCH_QUERY.value,
+                # The period bounds prune the audit partitions; the per-row bounds keep each lookup a
+                # short range of ix_security_audit_event_type_created (event_id has no index).
                 audit.created_at >= period.since - _AUDIT_SLACK,
                 audit.created_at < period.until + _AUDIT_SLACK,
+                audit.created_at.between(
+                    SearchImpression.occurred_at - _AUDIT_SLACK, SearchImpression.occurred_at + _AUDIT_SLACK
+                ),
             ),
         )
         .where(
             SearchImpression.occurred_at >= period.since,
             SearchImpression.occurred_at < period.until,
             SearchImpression.user_id.is_not(None),
+            # Only the filter names are stored, so a filtered search cannot be run again as it was.
+            func.cardinality(SearchImpression.filters) == 0,
         )
-        .order_by(SearchImpression.occurred_at)
+        .order_by(SearchImpression.occurred_at.desc())
         .limit(period.limit)
     )
     if period.channel:
@@ -112,7 +130,7 @@ async def load_logged(session: AsyncSession, period: Period) -> list[LoggedSearc
     if period.actor_kind:
         stmt = stmt.where(SearchImpression.actor_kind == period.actor_kind)
     rows = (await session.execute(stmt)).all()
-    return [_logged(row, query) for row, query in rows if query]
+    return [_logged(row, query) for row, query in reversed(rows) if query]
 
 
 @dataclass(frozen=True, slots=True)

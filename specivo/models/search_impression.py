@@ -43,9 +43,11 @@ class SearchImpression(Base):
     ``results`` is a list of ``{"ref", "rank", "score", "source"}`` with
     ``ref`` like ``issue:12`` (ids, never titles or slugs) and ``source``
     ``keyword``, ``semantic`` or ``both``. ``opened`` holds the ranks the
-    searcher opened from the web page. Deleting the user keeps the row
-    without them (``user_id`` set to null); the daily purge removes rows
-    past ``SEARCH_IMPRESSION_RETENTION_DAYS``.
+    searcher opened from the web page. Deleting the user deletes their
+    rows (``ON DELETE CASCADE``: they are that person's searches); the
+    daily purge removes rows past ``SEARCH_IMPRESSION_RETENTION_DAYS``.
+    The query text is in the search's audit row and follows the audit
+    log's own retention.
     """
 
     __tablename__ = "search_impressions"
@@ -60,7 +62,7 @@ class SearchImpression(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
     # Not foreign keys, as on the audit row: the impression outlives a rebuilt session, a dropped model
     # and a deleted project, and holds only their ids.
     agent_session_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -76,7 +78,9 @@ class SearchImpression(Base):
         ARRAY(String(32)), nullable=False, default=list, server_default=text("'{}'")
     )
     page_offset: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # The search's total matches; null when the project gate left results of the page out, so the row
+    # never counts items of projects that do not allow impressions.
+    total: Mapped[int | None] = mapped_column(Integer, nullable=True)
     ranking_hash: Mapped[str] = mapped_column(String(16), nullable=False)
     results: Mapped[list[dict]] = mapped_column(JSONB, nullable=False, default=list)
     opened: Mapped[list[int]] = mapped_column(

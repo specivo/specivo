@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
@@ -103,6 +103,8 @@ async def test_a_search_over_projects_keeps_only_the_results_of_projects_that_al
     assert world.issues["hidden"].id in returned
     [row] = await _impressions(db_session)
     assert [entry["ref"] for entry in row.results] == [f"issue:{world.issues['other'].id}"]
+    # The total would count items of the project that does not allow it.
+    assert row.total is None
     # The rank is the one the searcher saw.
     assert row.results[0]["rank"] == returned.index(world.issues["other"].id) + 1
 
@@ -153,25 +155,65 @@ async def test_an_open_needs_the_searchers_own_row_and_a_rank_it_holds(
     await call(client, world, "recorder", "GET", SEARCH_URL, params={"q": "database", "mode": "keyword"})
     [row] = await _impressions(db_session)
     sid = str(row.id)
-    assert not await search_impressions.record_open(db_session, world.user("manager"), sid, "1")
-    assert not await search_impressions.record_open(db_session, world.user("recorder"), sid, "50")
-    assert not await search_impressions.record_open(db_session, world.user("recorder"), "garbage", "1")
-    assert await search_impressions.record_open(db_session, world.user("recorder"), sid, "1")
+    refs = (row.results[0]["ref"],)
+    recorder = world.user("recorder")
+    assert not await search_impressions.record_open(db_session, world.user("manager"), sid, "1", refs=refs)
+    assert not await search_impressions.record_open(db_session, recorder, sid, "50", refs=refs)
+    assert not await search_impressions.record_open(db_session, recorder, "garbage", "1", refs=refs)
+    # The page opened must be the item at that rank.
+    assert not await search_impressions.record_open(db_session, recorder, sid, "1", refs=("issue:0",))
+    assert await search_impressions.record_open(db_session, recorder, sid, "1", refs=refs)
     [row] = await _impressions(db_session)
     assert row.opened == [1]
 
 
-async def test_the_project_setting_is_set_and_shown_over_rest(
-    client: AsyncClient, db_session: AsyncSession, world: World
+async def test_the_project_setting_is_set_shown_reset_and_audited_over_rest(
+    admin_client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
+    # Signed in (a session token): only a person may make a project start storing impressions.
     path = f"/api/v1/projects/{world.other.key}/"
-    before = await call(client, world, "admin", "GET", path)
-    assert before.json()["search_impressions"] is False
-    resp = await call(client, world, "admin", "PATCH", path, json={"search_impressions": True})
+    before = (await admin_client.get(path)).json()
+    assert (before["search_impressions"], before["search_impressions_effective"]) == (None, False)
+    resp = await admin_client.patch(path, json={"search_impressions": True})
     assert resp.status_code == 200, resp.text
-    assert resp.json()["search_impressions"] is True
+    assert (resp.json()["search_impressions"], resp.json()["search_impressions_effective"]) == (True, True)
     await db_session.refresh(world.other)
     assert world.other.settings["search_impressions"] is True
+    # Leaving the field out keeps it; an explicit null follows the visibility again.
+    kept = await admin_client.patch(path, json={"name": world.other.name})
+    assert kept.json()["search_impressions"] is True
+    reset = await admin_client.patch(path, json={"search_impressions": None})
+    assert (reset.json()["search_impressions"], reset.json()["search_impressions_effective"]) == (None, False)
+    audits = (
+        await db_session.scalars(
+            select(SecurityAuditLog)
+            .where(SecurityAuditLog.event_type == "project_search_impressions_changed")
+            .order_by(SecurityAuditLog.id)
+        )
+    ).all()
+    assert [(a.details["old"], a.details["new"], a.details["effective"]) for a in audits] == [
+        (None, True, True),
+        (True, None, False),
+    ]
+
+
+async def test_an_api_key_cannot_make_a_project_store_impressions(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    from specivo.services.api_key_service import ApiKeyService
+
+    _, raw = await ApiKeyService().create_key(db_session, user_id=world.user("admin").id, name="automation")
+    await db_session.commit()
+    headers = {"Authorization": f"Bearer {raw}"}
+    path = f"/api/v1/projects/{world.other.key}/"
+    refused = await client.patch(path, json={"search_impressions": True}, headers=headers)
+    assert refused.status_code == 403
+    assert refused.json()["errors"][0]["code"] == "api_key_not_allowed"
+    # Turning it off stays allowed.
+    narrowed = await client.patch(
+        f"/api/v1/projects/{world.project.key}/", json={"search_impressions": False}, headers=headers
+    )
+    assert narrowed.status_code == 200, narrowed.text
 
 
 def _row(user_id: int | None, age: timedelta) -> SearchImpression:
@@ -204,7 +246,7 @@ async def test_the_purge_deletes_rows_past_retention_and_audits_it(db_session: A
     assert audit is not None and audit.details["deleted"] == 2 and audit.user_id is None
 
 
-async def test_deleting_a_user_keeps_their_rows_without_them(db_session: AsyncSession) -> None:
+async def test_deleting_a_user_deletes_their_impressions(db_session: AsyncSession) -> None:
     user = UserFactory.build(login="simp_leaver", status="active")
     db_session.add(user)
     await db_session.flush()
@@ -212,8 +254,7 @@ async def test_deleting_a_user_keeps_their_rows_without_them(db_session: AsyncSe
     await db_session.flush()
     await db_session.delete(user)
     await db_session.commit()
-    [row] = await _impressions(db_session)
-    assert row.user_id is None
+    assert await _impressions(db_session) == []
 
 
 async def test_the_replay_reads_logged_searches_with_web_and_agent_opens(
@@ -221,7 +262,9 @@ async def test_the_replay_reads_logged_searches_with_web_and_agent_opens(
 ) -> None:
     await call(client, world, "recorder", "GET", SEARCH_URL, params={"q": "database", "mode": "keyword"})
     [person_row] = await _impressions(db_session)
-    await search_impressions.record_open(db_session, world.user("recorder"), str(person_row.id), "1")
+    await search_impressions.record_open(
+        db_session, world.user("recorder"), str(person_row.id), "1", refs=(person_row.results[0]["ref"],)
+    )
 
     token = agent_session_id_var.set(515151)
     try:
@@ -345,3 +388,64 @@ async def test_an_agent_wiki_read_is_an_open_of_the_page_by_its_slug(db_session:
     await db_session.commit()
     assert await search_eval_logged.add_agent_opens(db_session, [search], timedelta(minutes=30)) == 1
     assert search.opened == {f"wiki:{world.page.id}"}
+
+
+async def test_a_failing_impression_write_leaves_the_search_and_its_audit_row(
+    client: AsyncClient, db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Longer than the column: the INSERT fails in the database, inside the savepoint.
+    monkeypatch.setattr(search_impressions, "ranking_hash", lambda *_args: "x" * 40)
+    resp = await call(client, world, "recorder", "GET", SEARCH_URL, params={"q": "database", "mode": "keyword"})
+    assert resp.status_code == 200
+    assert await _impressions(db_session) == []
+    audit = await db_session.scalar(
+        select(SecurityAuditLog).where(
+            SecurityAuditLog.event_type == "search_query", SecurityAuditLog.user_id == world.user("recorder").id
+        )
+    )
+    assert audit is not None and audit.event_id is not None
+
+
+async def test_the_replay_leaves_out_filtered_searches_and_agents_of_an_inactive_person(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await call(client, world, "recorder", "GET", SEARCH_URL, params={"q": "database", "mode": "keyword"})
+    await mcp_search(db_session, world.user("agent_for_recorder"), "database", mode="keyword")
+    await db_session.commit()
+    rows = await _impressions(db_session)
+    rows[0].filters = ["status_ids"]
+    await db_session.commit()
+    now = utcnow()
+    period = search_eval_logged.Period(now - timedelta(days=1), now + timedelta(days=1))
+    searches = await search_eval_logged.load_logged(db_session, period)
+    assert [s.search_id for s in searches] == [rows[1].id]
+
+    world.user("recorder").status = "locked"
+    await db_session.commit()
+    queries, skipped = await search_eval.logged_queries(db_session, searches)
+    assert queries == [] and skipped == {"user_inactive_or_gone": 1}
+
+
+async def test_the_replay_runs_in_a_read_only_transaction(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await call(client, world, "recorder", "GET", SEARCH_URL, params={"q": "database", "mode": "keyword"})
+    await db_session.commit()
+    now = utcnow()
+    # As the command runs it: nothing on the search path may write.
+    await db_session.execute(text("SET TRANSACTION READ ONLY"))
+    searches = await search_eval_logged.load_logged(
+        db_session, search_eval_logged.Period(now - timedelta(days=1), now + timedelta(days=1))
+    )
+    queries, _ = await search_eval.logged_queries(db_session, searches)
+    report = await search_eval.compare(
+        db_session,
+        queries,
+        search_eval.Setup("baseline", None, "keyword"),
+        search_eval.Setup("candidate"),
+        k=5,
+        per_query=False,
+    )
+    await db_session.rollback()
+    assert report.skipped == {}
+    assert report.as_dict()["groups"]["all"]["queries"] == 1

@@ -55,8 +55,9 @@ async def test_downgrade_drops_and_upgrade_recreates_the_table() -> None:
         expected = ["ix_search_impressions_occurred_at", "ix_search_impressions_user_id", "search_impressions_pkey"]
         assert indexes == expected
         on_delete = await _scalar(
-            "SELECT confdeltype FROM pg_constraint WHERE conrelid = 'search_impressions'::regclass AND contype = 'f'"
+            "SELECT confdeltype::text FROM pg_constraint"
+            " WHERE conrelid = 'search_impressions'::regclass AND contype = 'f'"
         )
-        assert on_delete == "n"  # SET NULL
+        assert on_delete == "c"  # ON DELETE CASCADE: deleting a user deletes their searches
     finally:
         _alembic("upgrade", "head")

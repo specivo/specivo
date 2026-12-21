@@ -673,7 +673,14 @@ async def issue_detail(
     project, issue = resolved
     if redirect := _retired_ref_redirect(request, issue_ref, issue):
         return redirect
-    await search_impressions.record_open(db, user, request.query_params.get("sid"), request.query_params.get("sr"))
+    await search_impressions.record_open(
+        db,
+        user,
+        request.query_params.get("sid"),
+        request.query_params.get("sr"),
+        refs=(f"issue:{issue.id}",),
+        kinds=("comment", "journal"),
+    )
     # Opening the issue marks the reader's unread notifications about it
     # read; the store queues ``notification.changed`` for their other tabs.
     # The header's badge, counted before this, drops them too. With nothing

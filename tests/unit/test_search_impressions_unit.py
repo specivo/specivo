@@ -33,6 +33,10 @@ TASK = "specivo.tasks.cleanup.purge_search_impressions"
         (True, {}, True),
         (True, {"search_impressions": False}, False),
         (True, None, True),
+        (True, {"search_impressions": None}, True),
+        # Anything but a bool or null fails closed, even on a public project.
+        (True, {"search_impressions": "yes"}, False),
+        (True, {"search_impressions": 0}, False),
     ],
 )
 def test_a_private_project_stores_nothing_unless_it_opts_in(is_public: bool, settings: dict | None, allowed: bool):
@@ -246,3 +250,25 @@ def test_the_replay_defaults_to_the_last_30_days():
     args = _parse(["--candidate-model", "e5-base"])
     assert (args.until - args.since).days == 30
     assert args.k == 10 and args.window.total_seconds() == 1800
+
+
+async def test_a_failed_search_is_no_impression():
+    from specivo.services import search_trace
+
+    session = MagicMock()
+    session.flush = AsyncMock()
+    user = MagicMock(is_anonymous=False)
+    with search_trace.tracing() as trace:
+        search_trace.note_failure()
+    record = si.SearchRecord(uuid.UUID(_SID), "web", "keyword", "all", [], 0, trace=trace)
+    assert trace.failed
+    assert await si.record(session, user, record) is False
+    session.flush.assert_not_awaited()
+
+
+def test_filter_names_are_the_names_in_use_only():
+    from specivo.schemas.search import SearchFilters
+
+    assert si.filter_names(None) == []
+    names = si.filter_names(SearchFilters(tag_names=["infra"]))
+    assert names == ["tag_names"]

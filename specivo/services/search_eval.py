@@ -169,15 +169,27 @@ async def compare(
     return report
 
 
-async def logged_queries(session: AsyncSession, searches: Sequence[LoggedSearch]) -> tuple[list[Query], dict[str, int]]:
-    """The logged searches as queries of their (active) users; searches of a gone user are counted, not run."""
-    user_ids = {s.user_id for s in searches}
+async def _active_users(session: AsyncSession, user_ids: set[int]) -> dict[int, User]:
+    """The active users among *user_ids*, leaving out agents whose person is not active."""
     users = {
         user.id: user
         for user in (
             await session.execute(select(User).where(User.id.in_(user_ids), User.status == "active"))
         ).scalars()
     }
+    principals = {user.works_for_id for user in users.values() if user.works_for_id is not None}
+    active = set(
+        (await session.execute(select(User.id).where(User.id.in_(principals), User.status == "active"))).scalars()
+    )
+    return {uid: u for uid, u in users.items() if u.works_for_id is None or u.works_for_id in active}
+
+
+async def logged_queries(session: AsyncSession, searches: Sequence[LoggedSearch]) -> tuple[list[Query], dict[str, int]]:
+    """The logged searches as queries of their (active) users; searches of a gone user are counted, not run.
+
+    An agent whose person is no longer active counts as gone too: it would see what that person may not.
+    """
+    users = await _active_users(session, {s.user_id for s in searches})
     queries: list[Query] = []
     skipped: dict[str, int] = {}
     for search in searches:
@@ -246,7 +258,11 @@ _SEARCH_TYPES = {"issue": "issue", "wiki_page": "wiki", "decision": "decision"}
 
 
 async def search_ref(session: AsyncSession, user: User, ref: str) -> str | None:
-    """*ref* as the replay compares it (``issue:12``); None when it names nothing *user* may see."""
+    """*ref* as the replay compares it (``issue:12``); None when it names nothing *user* may see.
+
+    A ref already in that form (a type and a number) is taken as given, unchecked: a result the
+    user may not see simply never comes back from the search, so it scores as missed.
+    """
     kind, _, rest = ref.partition(":")
     if kind in ("issue", "wiki", "comment", "attachment", "decision") and rest.isdigit():
         return ref

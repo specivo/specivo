@@ -204,7 +204,13 @@ async def decision_show(
 ) -> Response:
     """One decision, as the reader may see it."""
     decision = await decision_for(db, user, project, number)
-    await search_impressions.record_open(db, user, request.query_params.get("sid"), request.query_params.get("sr"))
+    await search_impressions.record_open(
+        db,
+        user,
+        request.query_params.get("sid"),
+        request.query_params.get("sr"),
+        refs=(f"decision:{decision.id}",),
+    )
     context = await page_context(db, user, project, decision, notice=notice)
     return render(request, "pages/decisions/decision.html", context)
 

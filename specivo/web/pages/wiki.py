@@ -344,7 +344,13 @@ async def wiki_show(
             },
         )
 
-    await search_impressions.record_open(db, user, request.query_params.get("sid"), request.query_params.get("sr"))
+    await search_impressions.record_open(
+        db,
+        user,
+        request.query_params.get("sid"),
+        request.query_params.get("sr"),
+        refs=(f"wiki:{page.id}", f"wiki_page:{page.id}"),
+    )
     can_delete = False if anonymous else await check_permission(user, project.id, "delete_wiki_pages", db)
     sidebar = await wiki_sidebar.sidebar(db, page, count_descendants=can_delete and page.slug != "home")
 

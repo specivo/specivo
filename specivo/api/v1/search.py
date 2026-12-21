@@ -33,6 +33,7 @@ from specivo.models.user import User
 from specivo.schemas.links import LinkGraphOut
 from specivo.schemas.search import SearchFilters, SearchResponse, SearchResult, count_is_lower_bound
 from specivo.services import search_impressions, search_trace
+from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.entity_link_query import expand_hits
 from specivo.services.project_service import ProjectService
 from specivo.services.search_service import SearchService
@@ -259,7 +260,7 @@ async def _audit_search(
     search_id: uuid.UUID,
 ) -> None:
     """Record a signed-in caller's search in the audit log; a failure is logged and never fails the search."""
-    try:
+    async with best_effort_audit(db, "search_query"):
         filter_details: dict | None = None
         if filters is not None:
             filter_details = _filter_details(filters)
@@ -275,8 +276,6 @@ async def _audit_search(
             request=request,
             event_id=search_id,
         )
-    except Exception:
-        logger.warning("Failed to log search query audit", exc_info=True)
 
 
 def _filter_details(filters: SearchFilters) -> dict[str, Any]:
@@ -297,34 +296,36 @@ class _Ran:
 
 async def _log_search(db: AsyncSession, request: Request, user: User, req: _SearchRequest, ran: _Ran) -> None:
     """The audit row of a signed-in caller's search and, for a ranked search, its impression under the same id."""
-    search_id = search_impressions.new_search_id()
-    await _audit_search(
-        db,
-        request,
-        user,
-        query=req.query,
-        mode=req.mode,
-        scope=req.scope,
-        filters=req.filters,
-        result_count=ran.total,
-        type_counts=ran.type_counts,
-        search_id=search_id,
-    )
-    if not req.query.strip():
-        return
-    record = search_impressions.SearchRecord(
-        search_id=search_id,
-        channel=CHANNEL_API,
-        mode=req.mode,
-        scope=req.scope,
-        results=ran.items,
-        total=ran.total,
-        offset=req.offset,
-        project_id=req.project_id,
-        filters=list(_filter_details(req.filters)) if req.filters is not None else [],
-        trace=ran.trace,
-    )
-    await search_impressions.record(db, user, record)
+
+    async def audit(search_id: uuid.UUID) -> None:
+        await _audit_search(
+            db,
+            request,
+            user,
+            query=req.query,
+            mode=req.mode,
+            scope=req.scope,
+            filters=req.filters,
+            result_count=ran.total,
+            type_counts=ran.type_counts,
+            search_id=search_id,
+        )
+
+    def build(search_id: uuid.UUID) -> search_impressions.SearchRecord:
+        return search_impressions.SearchRecord(
+            search_id=search_id,
+            channel=CHANNEL_API,
+            mode=req.mode,
+            scope=req.scope,
+            results=ran.items,
+            total=ran.total,
+            offset=req.offset,
+            project_id=req.project_id,
+            filters=search_impressions.filter_names(req.filters),
+            trace=ran.trace,
+        )
+
+    await search_impressions.log_search(db, user, req.query, audit, build)
 
 
 def _reported_total(query: str, mode: str, total: int, lower_bound: bool) -> tuple[int, bool]:

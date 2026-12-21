@@ -24,11 +24,16 @@ if TYPE_CHECKING:
 
 @dataclass(slots=True)
 class SearchTrace:
-    """The embedding model the traced search ranked with: its id and fingerprint, or none (keyword only)."""
+    """The embedding model the traced search ranked with (its id and fingerprint, or none: keyword only).
+
+    ``failed``: the search failed or timed out and its caller showed no results instead; such a
+    search is no impression (it would read as a query nothing matched).
+    """
 
     model_id: int | None = None
     model_fingerprint: str | None = None
     min_similarity: float | None = None
+    failed: bool = False
 
 
 _trace: ContextVar[SearchTrace | None] = ContextVar("search_trace", default=None)
@@ -53,6 +58,13 @@ def note_model(model: EmbeddingModel, min_similarity: float | None) -> None:
         trace.model_id = model.id
         trace.model_fingerprint = model.fingerprint
         trace.min_similarity = min_similarity
+
+
+def note_failure() -> None:
+    """Mark the running search, if one is traced, as failed: it showed no results because of an error."""
+    trace = _trace.get()
+    if trace is not None:
+        trace.failed = True
 
 
 @contextmanager

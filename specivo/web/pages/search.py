@@ -204,31 +204,26 @@ async def _log_search(db: AsyncSession, request: Request, user: User, search: _W
 
     The page puts that id on its result links, so the item view can record the open.
     """
-    search_id = search_impressions.new_search_id()
-    await _audit_search(db, request, user, search, search_id)
-    # Only a ranked search is an impression; a filter listing is not.
-    if not search.q.strip():
-        return ""
-    record = search_impressions.SearchRecord(
-        search_id=search_id,
-        channel=CHANNEL_WEB,
-        mode="hybrid" if search.mode == "hybrid" else "keyword",
-        scope=search.scope,
-        results=search.results,
-        total=search.total,
-        offset=search.offset,
-        project_id=search.project_id,
-        filters=_filter_names(search.filters),
-        trace=search.trace,
-    )
-    return str(search_id) if await search_impressions.record(db, user, record) else ""
 
+    async def audit(search_id: uuid.UUID) -> None:
+        await _audit_search(db, request, user, search, search_id)
 
-def _filter_names(filters: SearchFilters | None) -> list[str]:
-    """The names of the filters in use (never their values)."""
-    if filters is None:
-        return []
-    return [name for name, value in filters.model_dump().items() if value is not None]
+    def build(search_id: uuid.UUID) -> search_impressions.SearchRecord:
+        return search_impressions.SearchRecord(
+            search_id=search_id,
+            channel=CHANNEL_WEB,
+            mode="hybrid" if search.mode == "hybrid" else "keyword",
+            scope=search.scope,
+            results=search.results,
+            total=search.total,
+            offset=search.offset,
+            project_id=search.project_id,
+            filters=search_impressions.filter_names(search.filters),
+            trace=search.trace,
+        )
+
+    search_id = await search_impressions.log_search(db, user, search.q, audit, build)
+    return str(search_id) if search_id is not None else ""
 
 
 def _count_labels(
@@ -359,10 +354,10 @@ async def _guarded(run: Awaitable[_SearchOutcome], message: str, *args: object) 
     except SearchTimeoutError:
         # Expected under load or for a very broad query: no stack trace for it.
         logging.getLogger(__name__).warning("Search timed out")
-        return [], 0, {}
     except Exception:
         logging.getLogger(__name__).exception(message, *args)
-        return [], 0, {}
+    search_trace.note_failure()
+    return [], 0, {}
 
 
 async def _keyword_or_hybrid(

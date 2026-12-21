@@ -110,8 +110,8 @@ async def _queries(session: AsyncSession, args: _Args) -> tuple[list[Query], dic
 
     if args.golden is not None:
         user = await session.scalar(select(User).where(func.lower(User.login) == (args.login or "").lower()))
-        if user is None:
-            raise _UsageError(f"No such user: {args.login}")
+        if user is None or user.status != "active":
+            raise _UsageError(f"No such active user: {args.login}")
         return await search_eval.golden_queries(session, user, search_eval.parse_golden(args.golden))
     period = search_eval_logged.Period(args.since, args.until, args.channel, args.actor, args.max_queries)
     searches = await search_eval_logged.load_logged(session, period)

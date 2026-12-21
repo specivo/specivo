@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import MAX_QUERY_CHARS, MCP_SEARCH_MAX_LIMIT, SEARCH_SNIPPET_MAX_CHARS
@@ -76,19 +78,13 @@ async def _search(
         "",
         *(content_block(hits, "search results") or ["  (no results)"]),
     ]
-    search_id = search_impressions.new_search_id()
-    await _log_tool(
-        session,
-        user,
-        AuditEvent.SEARCH_QUERY,
-        "search",
-        {"query": query, "scope": scope, "mode": mode, "result_count": total, "expand": expand},
-        event_id=search_id,
-    )
-    await search_impressions.record(
-        session,
-        user,
-        search_impressions.SearchRecord(
+
+    async def audit(search_id: uuid.UUID) -> None:
+        details = {"query": query, "scope": scope, "mode": mode, "result_count": total, "expand": expand}
+        await _log_tool(session, user, AuditEvent.SEARCH_QUERY, "search", details, event_id=search_id)
+
+    def build(search_id: uuid.UUID) -> search_impressions.SearchRecord:
+        return search_impressions.SearchRecord(
             search_id=search_id,
             channel=CHANNEL_MCP,
             mode=mode,
@@ -98,8 +94,9 @@ async def _search(
             project_id=project_id,
             trace=trace,
             agent_session_id=agent_session_id_var.get(),
-        ),
-    )
+        )
+
+    await search_impressions.log_search(session, user, query, audit, build)
     return "\n".join(lines)
 
 

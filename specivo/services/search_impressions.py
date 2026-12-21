@@ -38,10 +38,11 @@ import hashlib
 import json
 import logging
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from pydantic import BaseModel
 from sqlalchemy import ColumnElement, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -74,11 +75,15 @@ def new_search_id() -> uuid.UUID:
 
 
 def project_allows(is_public: bool, settings: Mapping[str, Any] | None) -> bool:
-    """Whether a project's searches and results may be stored: opted in, or public and not opted out."""
+    """Whether a project's searches and results may be stored: opted in, or public and not opted out.
+
+    The setting is ``true``, ``false``, or absent/``null`` (follow the visibility); any other value
+    stores nothing.
+    """
     value = (settings or {}).get(PROJECT_SETTING_KEY)
-    if value is True:
-        return True
-    return is_public and value is not False
+    if value is None:
+        return is_public
+    return value is True
 
 
 def project_setting(settings: Mapping[str, Any] | None) -> bool | None:
@@ -179,8 +184,11 @@ async def record(session: AsyncSession, user: User, search: SearchRecord) -> boo
 
     Best effort: a failure is logged (its class only) and leaves the caller's transaction usable.
     """
-    if not enabled() or user.is_anonymous:
+    if not enabled() or user.is_anonymous or search.trace.failed:
         return False
+    # The caller's pending rows (the search's audit row) flush here, outside the guard, so their
+    # failure surfaces as itself instead of as a lost impression.
+    await session.flush()
     try:
         async with session.begin_nested():
             allowed, scope_ok = await _allowed_keys(
@@ -203,7 +211,7 @@ async def record(session: AsyncSession, user: User, search: SearchRecord) -> boo
                     scope=search.scope,
                     filters=sorted(search.filters)[:20],
                     page_offset=search.offset,
-                    total=search.total,
+                    total=search.total if len(entries) == len(search.results) else None,
                     ranking_hash=ranking_hash(search.mode, search.trace.min_similarity),
                     results=entries,
                 )
@@ -212,6 +220,34 @@ async def record(session: AsyncSession, user: User, search: SearchRecord) -> boo
         logger.warning("Could not store a search impression: %s", describe_error(exc))
         return False
     return True
+
+
+def filter_names(filters: BaseModel | None) -> list[str]:
+    """The names of the filters in use (never their values)."""
+    if filters is None:
+        return []
+    return [name for name, value in filters.model_dump().items() if value is not None]
+
+
+async def log_search(
+    session: AsyncSession,
+    user: User,
+    query: str,
+    audit: Callable[[uuid.UUID], Awaitable[None]],
+    build: Callable[[uuid.UUID], SearchRecord],
+) -> uuid.UUID | None:
+    """The audit row of a signed-in user's search and, for a ranked one, its impression under one id.
+
+    *audit* writes the channel's ``search_query`` audit row with the id as its
+    ``event_id`` (the row that holds the query text); *build* makes the record
+    to store. A filter listing (no *query*) is audited but is no impression.
+    Returns the search id when an impression was stored, else None.
+    """
+    search_id = new_search_id()
+    await audit(search_id)
+    if not query.strip():
+        return None
+    return search_id if await record(session, user, build(search_id)) else None
 
 
 def _parse_open(sid: str | None, rank: str | None) -> tuple[uuid.UUID, int] | None:
@@ -238,27 +274,47 @@ _RECORD_OPEN = text(
       AND EXISTS (
           SELECT 1 FROM jsonb_array_elements(results) AS entry
           WHERE (entry ->> 'rank')::int = :rank
+            AND (entry ->> 'ref' = ANY (CAST(:refs AS text[]))
+                 OR split_part(entry ->> 'ref', ':', 1) = ANY (CAST(:kinds AS text[])))
       )
     """
 )
 
 
-async def record_open(session: AsyncSession, user: User, sid: str | None, rank: str | None) -> bool:
+async def record_open(
+    session: AsyncSession,
+    user: User,
+    sid: str | None,
+    rank: str | None,
+    *,
+    refs: Sequence[str],
+    kinds: Sequence[str] = (),
+) -> bool:
     """Note that *user* opened the result at *rank* of their search *sid*; True when it was recorded.
 
     *sid* and *rank* come from the result link's query string as given: anything
     malformed, a search of somebody else, or a rank the stored page does not hold
-    records nothing. Best effort, like :func:`record`.
+    records nothing. The entry at *rank* must also be the item the page shows:
+    one of *refs* (``issue:12``), or of the ref types in *kinds* (a comment opens
+    its issue's page). Best effort, like :func:`record`.
     """
     parsed = _parse_open(sid, rank)
     if parsed is None or not enabled() or user.is_anonymous:
         return False
     search_id, position = parsed
+    await session.flush()
     try:
         async with session.begin_nested():
             result = await session.execute(
                 _RECORD_OPEN,
-                {"search_id": search_id, "user_id": user.id, "rank": position, "max_opens": MAX_OPENS},
+                {
+                    "search_id": search_id,
+                    "user_id": user.id,
+                    "rank": position,
+                    "max_opens": MAX_OPENS,
+                    "refs": list(refs),
+                    "kinds": list(kinds),
+                },
             )
     except Exception as exc:  # noqa: BLE001 - best effort: an open never fails the page it was seen on
         logger.warning("Could not record a search open: %s", describe_error(exc))
