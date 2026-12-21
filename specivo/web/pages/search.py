@@ -6,6 +6,7 @@ import logging
 import re
 import uuid
 from collections.abc import Awaitable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -114,10 +115,9 @@ async def search_page(  # noqa: PLR0913
     lower_bound = False
     trace = search_trace.SearchTrace()
     if q.strip():
-        with search_trace.tracing() as trace:
-            results, total, type_counts, lower_bound = await _keyword_or_hybrid(
-                db, user, q, mode, scope, project_id, offset, limit, active_filters
-            )
+        results, total, type_counts, lower_bound, trace = await _keyword_or_hybrid(
+            db, user, q, mode, scope, project_id, offset, limit, active_filters
+        )
     elif active_filters is not None and tag_clean:
         results, total, type_counts = await _guarded(
             _search_svc.filter_tagged(
@@ -145,28 +145,14 @@ async def search_page(  # noqa: PLR0913
     # per request under a single principal, and it is the only write on this
     # path — which the read-only transaction the request runs in would refuse
     # outright.
-    search_id: uuid.UUID | None = None
+    search_id = ""
     if not anonymous and (q.strip() or active_filters is not None):
-        search_id = search_impressions.new_search_id()
-        await _audit_search(db, request, user, q, mode, scope, total, type_counts, search_id)
-        # Only a ranked search is an impression; a filter listing is not.
-        stored = bool(q.strip()) and await search_impressions.record(
+        search_id = await _log_search(
             db,
+            request,
             user,
-            search_impressions.SearchRecord(
-                search_id=search_id,
-                channel=CHANNEL_WEB,
-                mode="hybrid" if mode == "hybrid" else "keyword",
-                scope=scope,
-                results=results,
-                total=total,
-                offset=offset,
-                project_id=project_id,
-                filters=_filter_names(active_filters),
-                trace=trace,
-            ),
+            _WebSearch(q, mode, scope, project_id, offset, active_filters, results, total, type_counts, trace),
         )
-        search_id = search_id if stored else None
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -192,9 +178,50 @@ async def search_page(  # noqa: PLR0913
             "paging": paging,
             "type_counts": type_counts,
             # Result links carry it with their rank, so the item view can record the open.
-            "search_id": str(search_id) if search_id else "",
+            "search_id": search_id,
         },
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _WebSearch:
+    """One search of the page: what was asked, and what it returned."""
+
+    q: str
+    mode: str
+    scope: str
+    project_id: int | None
+    offset: int
+    filters: SearchFilters | None
+    results: list
+    total: int
+    type_counts: dict[str, int]
+    trace: search_trace.SearchTrace
+
+
+async def _log_search(db: AsyncSession, request: Request, user: User, search: _WebSearch) -> str:
+    """The audit row of a signed-in user's search and, for a ranked one, its impression; the search id if stored.
+
+    The page puts that id on its result links, so the item view can record the open.
+    """
+    search_id = search_impressions.new_search_id()
+    await _audit_search(db, request, user, search, search_id)
+    # Only a ranked search is an impression; a filter listing is not.
+    if not search.q.strip():
+        return ""
+    record = search_impressions.SearchRecord(
+        search_id=search_id,
+        channel=CHANNEL_WEB,
+        mode="hybrid" if search.mode == "hybrid" else "keyword",
+        scope=search.scope,
+        results=search.results,
+        total=search.total,
+        offset=search.offset,
+        project_id=search.project_id,
+        filters=_filter_names(search.filters),
+        trace=search.trace,
+    )
+    return str(search_id) if await search_impressions.record(db, user, record) else ""
 
 
 def _filter_names(filters: SearchFilters | None) -> list[str]:
@@ -348,8 +375,11 @@ async def _keyword_or_hybrid(
     offset: int,
     limit: int,
     filters: SearchFilters | None,
-) -> tuple[list, int, dict[str, int], bool]:
-    """A full-text search: hybrid when *mode* asks for it, else keyword; True last when the total is a lower bound."""
+) -> tuple[list, int, dict[str, int], bool, search_trace.SearchTrace]:
+    """A full-text search: hybrid when *mode* asks for it, else keyword.
+
+    Then whether the total is a lower bound, and the model the search ranked with.
+    """
     kwargs: dict[str, Any] = {
         "user": user,
         "project_id": project_id,
@@ -367,31 +397,24 @@ async def _keyword_or_hybrid(
         return page.results, page.total, page.type_counts
 
     run = hybrid() if mode == "hybrid" else _search_svc.search(db, q, **kwargs)
-    outcome = await _guarded(run, "Search failed for q=%r scope=%s mode=%s", q, scope, mode)
-    return *outcome, lower_bound
+    with search_trace.tracing() as trace:
+        outcome = await _guarded(run, "Search failed for q=%r scope=%s mode=%s", q, scope, mode)
+    return *outcome, lower_bound, trace
 
 
 async def _audit_search(
-    db: AsyncSession,
-    request: Request,
-    user: User,
-    q: str,
-    mode: str,
-    scope: str,
-    total: int,
-    type_counts: dict[str, int],
-    search_id: uuid.UUID,
+    db: AsyncSession, request: Request, user: User, search: _WebSearch, search_id: uuid.UUID
 ) -> None:
     """Record a signed-in user's search in the audit log (under *search_id*); a failure never breaks the page."""
     async with best_effort_audit(db, "search_query"):
         await _audit_svc.log_search_query(
             session=db,
             user_id=user.id,
-            query=q,
-            mode=mode,
-            scope=scope,
-            result_count=total,
-            type_counts=type_counts or None,
+            query=search.q,
+            mode=search.mode,
+            scope=search.scope,
+            result_count=search.total,
+            type_counts=search.type_counts or None,
             request=request,
             event_id=search_id,
         )

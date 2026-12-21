@@ -285,6 +285,48 @@ def _filter_details(filters: SearchFilters) -> dict[str, Any]:
     return {k: v.isoformat() if isinstance(v, datetime) else v for k, v in details.items()}
 
 
+@dataclass(frozen=True, slots=True)
+class _Ran:
+    """What a search returned, and the model it ranked with."""
+
+    items: list[SearchResult]
+    total: int
+    type_counts: dict[str, int]
+    trace: search_trace.SearchTrace
+
+
+async def _log_search(db: AsyncSession, request: Request, user: User, req: _SearchRequest, ran: _Ran) -> None:
+    """The audit row of a signed-in caller's search and, for a ranked search, its impression under the same id."""
+    search_id = search_impressions.new_search_id()
+    await _audit_search(
+        db,
+        request,
+        user,
+        query=req.query,
+        mode=req.mode,
+        scope=req.scope,
+        filters=req.filters,
+        result_count=ran.total,
+        type_counts=ran.type_counts,
+        search_id=search_id,
+    )
+    if not req.query.strip():
+        return
+    record = search_impressions.SearchRecord(
+        search_id=search_id,
+        channel=CHANNEL_API,
+        mode=req.mode,
+        scope=req.scope,
+        results=ran.items,
+        total=ran.total,
+        offset=req.offset,
+        project_id=req.project_id,
+        filters=list(_filter_details(req.filters)) if req.filters is not None else [],
+        trace=ran.trace,
+    )
+    await search_impressions.record(db, user, record)
+
+
 def _reported_total(query: str, mode: str, total: int, lower_bound: bool) -> tuple[int, bool]:
     """The total a search response reports, and whether more match than it says.
 
@@ -433,36 +475,7 @@ async def search(  # noqa: PLR0913
     # also the only write on this path, which a read-only transaction would
     # otherwise refuse outright.
     if not anonymous:
-        search_id = search_impressions.new_search_id()
-        await _audit_search(
-            db,
-            request,
-            user,
-            query=q,
-            mode=mode,
-            scope=scope,
-            filters=filters if has_filters else None,
-            result_count=total_count,
-            type_counts=type_counts,
-            search_id=search_id,
-        )
-        if q.strip():
-            await search_impressions.record(
-                db,
-                user,
-                search_impressions.SearchRecord(
-                    search_id=search_id,
-                    channel=CHANNEL_API,
-                    mode=mode,
-                    scope=scope,
-                    results=items,
-                    total=total_count,
-                    offset=offset,
-                    project_id=project_id,
-                    filters=list(_filter_details(filters)) if has_filters else [],
-                    trace=trace,
-                ),
-            )
+        await _log_search(db, request, user, search_request, _Ran(items, total_count, type_counts, trace))
 
     if expand:
         for index, graph in (await expand_hits(db, user, items)).items():
