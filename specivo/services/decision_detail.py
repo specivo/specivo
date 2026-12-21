@@ -25,7 +25,7 @@ from specivo.models.decision import Decision
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services import decision_access
-from specivo.services.decision_pages import DecisionRow, row_of, rows_for
+from specivo.services.decision_pages import DecisionRow, row_of, rows_for, status_labels
 from specivo.services.decision_service import DecisionService
 from specivo.services.decision_views import decisions_out
 from specivo.services.entity_link_people import shows_people
@@ -193,8 +193,6 @@ async def can_record(session: AsyncSession, user: User, project: Project) -> boo
 
 async def item_context(session: AsyncSession, reader: User, project: Project, item: NodeKey) -> dict[str, Any]:
     """What an issue or wiki page needs for its "Decisions" block and its "Record decision" controls."""
-    from specivo.services.decision_pages import status_labels
-
     return {
         "item_decisions": await item_block(session, reader, item),
         "decision_status_labels": status_labels(),

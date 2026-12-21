@@ -203,6 +203,14 @@ class DecisionLinkOut(BaseModel):
     provenance: dict[str, Any]
 
 
+class DecisionLinkTargetOut(BaseModel):
+    """An issue or a wiki page the decision link form can take (``link-targets``)."""
+
+    key: str = Field(description="The ref a link takes: ACME-20 or wiki:ACME/slug")
+    subject: str = Field(description="The issue's subject or the page's title")
+    type: Literal["issue", "wiki_page"]
+
+
 class DecisionOut(BaseModel):
     """A decision as one reader may see it.
 

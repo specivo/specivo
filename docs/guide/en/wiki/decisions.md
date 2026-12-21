@@ -13,7 +13,8 @@ so.
 The decision log needs no AI model. AI agents read and record decisions through the API and the MCP
 tools, and every decision shows whether a person or an agent recorded it.
 
-Open it from **Decisions** in the project's sidebar.
+Open it from **Decisions** in the project's sidebar. The entry shows only to people who may read the
+project's decisions (see the next section).
 
 ![The decision log of a project](../../assets/img/decisions-list.webp)
 
@@ -38,7 +39,8 @@ may open them.
 Decisions are listed newest first. Each row shows the decision's number, title and status, the day
 it was decided, who decided it, where it was decided, and who recorded it.
 
-- **Search** finds words in the title, the statement or the reasons.
+- **Search** finds words in the title, the statement or the reasons. A number (`12` or `#12`) also
+  finds decision 12, listed first.
 - **Status** starts on **Current**: proposed and accepted decisions. Pick **Any status**, or one
   status, to see superseded and rejected decisions too.
 - **Decided** narrows the list to the last 30 days, 90 days or 12 months. A decision with no date
@@ -82,9 +84,14 @@ The form opens with the issue, comment or page filled in as the source. Fill in:
 - **Status**: *Accepted* (the default), *Proposed* while it is still discussed, or *Rejected*.
 - **Date decided** (optional).
 - **Who decided** (optional): logins and names, separated by commas. A login of someone you can see
-  links to their account; anything else, such as "Board of advisers", is kept as a name.
+  links to their account; anything else, such as "Board of advisers", is kept as a name. A name in
+  double quotes (`"Smith, J."`) always stays a name, and so does a name the decision already lists,
+  even when it is also somebody's login.
 - **Where it was decided** (optional): an issue (`ACME-12`), one of its comments (`ACME-12#3`) or a
   wiki page (`wiki:ACME/page-name`).
+- **Replaces decision** (optional, new decisions only): the number of an earlier decision this one
+  replaces. Once it is recorded, that decision becomes **Superseded**. The field shows which
+  decision the number names.
 - **Needs an implementing issue**: untick it for a decision nothing has to be built for, such as a
   naming rule.
 
@@ -94,7 +101,8 @@ The form opens with the issue, comment or page filled in as the source. Fill in:
     to everyone who can read the project's decisions. Write them accordingly.
 
 **Record decision** saves it with the project's next number and opens its page. A field with a
-problem is marked in place, and what you typed stays in the form.
+problem is marked in place, and what you typed stays in the form. That includes a source you may not
+record decisions from: the form says so under **Where it was decided**.
 
 ## A decision's page
 
@@ -120,16 +128,18 @@ can see and says how many others it names; saving keeps those others, whatever y
 
 ### Link issues and pages
 
-Under **Issues and pages**, pick **Link as** (*Implemented by*, *Documented in* or *Related*), type an
-issue key or subject and pick a suggestion, or type a page as `wiki:ACME/page-name`. **Add link**
-saves it. *Implemented by* takes an issue and *Documented in* a wiki page; *Related* takes either.
+Under **Issues and pages**, pick **Link as** (*Implemented by*, *Documented in* or *Related*), then
+type an issue key, an issue subject or a page title and pick a suggestion. The suggestions list the
+issues you can see and the pages of the project's wiki; type `wiki:` to see pages only. You can also
+type a page as `wiki:ACME/page-name`. **Add link** saves it. *Implemented by* takes an issue and *Documented in* a wiki page; *Related* takes either.
 **Remove** takes a link away.
 
 ### Supersede a decision
 
 When a newer decision replaces this one, open **Supersede with...**:
 
-- pick the newer decision by its number or title and click **Supersede**; or
+- type the newer decision's number or words of its title, pick it and click **Supersede** (the
+  suggestions leave out the decision you are on); or
 - follow **Record a new decision that replaces this one** to write the newer one now.
 
 The older decision becomes **Superseded**, its page links to the newer one, and the newer one lists
@@ -137,9 +147,15 @@ it under **Supersedes**. The list's **Current** filter no longer shows the older
 
 ### Edit a decision
 
-**Edit** opens the same form. If someone else saved the decision after you opened the form, your
-changes are not saved: the form says so and keeps what you typed, so you can reload the decision and
-apply them again.
+**Edit** opens the same form. If the decision has a source you cannot open, the form does not show
+it but says that there is one; leaving **Where it was decided** empty keeps it, and entering a source
+replaces it.
+
+If someone else saved the decision after you opened the form, your changes are not saved yet: the
+form says so, keeps what you typed and links to the saved version (it opens in a new tab). Check your
+text and click **Save changes** again to replace their version with yours. **Who decided** and
+**Where it was decided**, if you had not changed them, already show the saved values, so saving does
+not undo the other person's change to them.
 
 ## On issues and wiki pages
 
