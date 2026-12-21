@@ -15,7 +15,7 @@ from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.core.lookup_cache import get_lookups as _get_cached_lookups
 from specivo.models.version import Version
-from specivo.services import decision_detail, issue_read_rule, search_impressions
+from specivo.services import decision_detail, evidence_trail, issue_read_rule, search_impressions
 from specivo.services.activity_lookups import activity_lookup_maps, metadata_value_names
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.computed_metadata_service import merge_computed
@@ -773,6 +773,7 @@ async def issue_detail(
             "project": project,
             "issue": issue,
             "thread_tree": build_thread_tree(journals),
+            "trail_journal_ids": await evidence_trail.journal_ids(db, user, project.id, journals),
             "members": members,
             "lookup_maps": lookup_maps,
             "imported_from": issue_imported_from,

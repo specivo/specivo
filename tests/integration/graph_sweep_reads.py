@@ -443,7 +443,12 @@ EMBEDDED_ROUTES: dict[str, tuple[str, ...]] = {
 #: Graph GET routes with no sweep entry, each with the reason.
 ROUTES_EXEMPT: dict[str, str] = {
     "/projects/{project_key}/glossary/new/": "an empty form: it reads no project content",
+    "/partials/projects/{project_key}/knowledge-navigation/": "two sidebar links, shown by the read rule of the Glossary, Graph and Decisions pages; no graph content",  # noqa: E501
     "/projects/{project_key}/decisions/new/": "an empty form: it reads no project content",
+    "/api/v1/projects/{project_key}/decisions/link-targets/": (
+        "picker suggestions: issues by the issue picker's visibility and this project's wiki pages by its read rule;"
+        " no link or decision content (test_decision_pages_followups)"
+    ),
     "/projects/{project_key}/decisions/{number}/edit/": "the edit form of a decision: the decision page's read, behind manage_decisions",  # noqa: E501
     "/projects/{project_key}/glossary/{concept_id}/merge/confirm/": "a confirmation step of a write, behind manage_glossary",  # noqa: E501
     "/api/v1/projects/{key}/concept-extraction/": "a project setting, not graph content",

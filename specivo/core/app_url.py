@@ -291,3 +291,50 @@ def absolute_url(path: str, settings: Settings | None = None) -> str:
 
         settings = get_settings()
     return f"{settings.app_url.strip().rstrip('/')}{base_path(settings)}{path}"
+
+
+# A ``next`` longer than this is dropped rather than echoed into a redirect.
+_MAX_NEXT_LENGTH = 2000
+
+
+def safe_next_path(raw: str | None) -> str:
+    """Return *raw* if it is somewhere this application may send a browser.
+
+    Only a path within this site survives: it must start with a single ``/``
+    and carry nothing that could turn it into another origin or a second
+    header. Everything else becomes the empty string, which callers read as
+    "no destination" and fall back to the dashboard.
+
+    The path is the one the browser asked for, so behind a stealth prefix it
+    must lie under the prefix: anything outside it is not this application
+    and is refused like another origin. A value that passes is redirected to
+    as it is, never through ``prefixed`` again.
+
+    ``//evil.example`` and ``/\\evil.example`` are the two forms browsers
+    resolve as protocol-relative URLs, so both are refused even though they
+    look local.
+    """
+    if not raw or len(raw) > _MAX_NEXT_LENGTH:
+        return ""
+    if not _root_relative(raw) or _has_url_controls(raw):
+        return ""
+    if not is_under_base(raw):
+        return ""
+    return raw
+
+
+def _root_relative(url: str) -> bool:
+    return url.startswith("/") and not url.startswith(("//", "/\\"))
+
+
+def _has_url_controls(url: str) -> bool:
+    return any(ord(char) < 0x20 or char == "\x7f" for char in url)
+
+
+def redirect_destination(url: str) -> str:
+    """Return a same-site path or query, falling back to the application root."""
+    if _has_url_controls(url):
+        return prefixed("/")
+    if _root_relative(url):
+        return prefixed(url)
+    return url if url.startswith("?") else prefixed("/")

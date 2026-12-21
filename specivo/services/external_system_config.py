@@ -80,6 +80,9 @@ CONFIG_SECRET_PURPOSE = "external-system-config"  # noqa: S105 - a key derivatio
 SECRET_MASK = "********"  # noqa: S105 - the placeholder that stands for a stored secret
 MAX_SECRETS = 50
 MAX_SECRET_BYTES = 8 * 1024
+# Bound work on each scalar passed to the secret patterns. Larger values
+# must use the write-only secrets field or be broken into structured data.
+_MAX_PUBLIC_VALUE_CHARS = 2048
 
 #: Words that make a name secret when they are a whole word or camelCase part of it.
 SECRET_WORDS = frozenset(
@@ -185,7 +188,7 @@ def _url_has_secret(value: str) -> bool:
 
 def is_secret_value(value: str) -> bool:
     """Whether the string *value* looks like a secret, whatever its key."""
-    if _SECRET_VALUE.search(value):
+    if len(value) > _MAX_PUBLIC_VALUE_CHARS or _SECRET_VALUE.search(value):
         return True
     return bool(_URL.match(value.strip())) and _url_has_secret(value)
 

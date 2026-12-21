@@ -277,8 +277,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build image
-        run: docker build -t specivo/specivo:ci-smoke .
+      - name: Build application and media images
+        run: |
+          docker build -t specivo/specivo:ci-smoke .
+          docker build --target media -t specivo/specivo:ci-smoke-media .
       # The default stack needs SECRET_KEY, POSTGRES_PASSWORD and VALKEY_PASSWORD in
       # .env; the setup script generates them. Its answers: instance name, admin
       # login, email, password twice, bundled PostgreSQL, bundled Valkey, no
@@ -291,6 +293,10 @@ jobs:
         run: docker compose up -d --wait --wait-timeout 300
       - name: nginx answers on the published port
         run: curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors http://localhost:9933/health/
+      - name: Check the application worker and isolated media probe
+        env:
+          SPECIVO_VERSION: ci-smoke
+        run: bash tests/compose/check-image-split.sh
       - name: Show container state and logs
         if: failure()
         env:
@@ -307,8 +313,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build image
-        run: docker build -t specivo/specivo:ci-smoke .
+      - name: Build application and media images
+        run: |
+          docker build -t specivo/specivo:ci-smoke .
+          docker build --target media -t specivo/specivo:ci-smoke-media .
       - name: Upgrade PostgreSQL 18 to 19
         env:
           SPECIVO_VERSION: ci-smoke
@@ -326,8 +334,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build image
-        run: docker build -t specivo/specivo:ci-smoke .
+      - name: Build application and media images
+        run: |
+          docker build -t specivo/specivo:ci-smoke .
+          docker build --target media -t specivo/specivo:ci-smoke-media .
       - name: Specivo on an external PostgreSQL
         env:
           SPECIVO_VERSION: ci-smoke

@@ -9,20 +9,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.constants import MAX_QUERY_CHARS, MCP_SEARCH_MAX_LIMIT, SEARCH_SNIPPET_MAX_CHARS
 from specivo.core.exceptions import (
     AppError,
-    NotFoundError,
-    PermissionDeniedError,
-    UnauthorizedError,
     ValidationError,
 )
 from specivo.core.search_limits import mcp_search_allowed
 from specivo.mcp.client_context import agent_session_id_var
-from specivo.mcp.tools._common import _log_tool, _project_svc, _search_svc
+from specivo.mcp.tools._common import _log_tool, _search_svc
 from specivo.mcp.tools.links import _one_line_in_place
 from specivo.mcp.untrusted import content_block, one_line
 from specivo.models.search_impression import CHANNEL_MCP
 from specivo.models.user import User
 from specivo.schemas.search import SearchResult, count_label
-from specivo.services import search_impressions, search_trace
+from specivo.services import search_impressions, search_projects, search_trace
 from specivo.services.entity_link_compact import compact_edges
 from specivo.services.entity_link_model import LinkGraph
 from specivo.services.entity_link_query import expand_hits
@@ -40,6 +37,8 @@ async def _search(
     limit: int = 10,
     mode: str = "hybrid",
     expand: int = 0,
+    *,
+    project_keys: list[str] | None = None,
 ) -> str:
     if mode not in SEARCH_MODES:
         raise ValidationError(f"Invalid mode '{mode}'. Must be one of: {', '.join(SEARCH_MODES)}")
@@ -47,36 +46,21 @@ async def _search(
     # The tool has no offset; its limit is the only depth a caller controls.
     limit = max(1, min(limit, MCP_SEARCH_MAX_LIMIT))
 
-    project_id: int | None = None
-    if project_key:
-        # A private project the caller is not a member of, or one outside the
-        # API key's limit, is "not found" exactly like a missing key.
-        try:
-            project = await _project_svc.get_readable_by_key(session, project_key, user)
-        except PermissionDeniedError, UnauthorizedError:
-            # Any other refusal reads as a missing key too, word for word.
-            raise NotFoundError(f"Project '{project_key}' not found") from None
-        project_id = project.id
+    keys = project_keys if project_keys is not None else ([project_key] if project_key else [])
+    projects = await search_projects.resolve(session, user, keys)
+    project_ids = [project.id for project in projects] if keys else None
 
     # Semantic and hybrid search that stopped before seeing every match report the matches they saw,
     # as a lower bound.
     with search_trace.tracing() as trace:
-        results, total, lower_bound = await _run(session, user, query, mode, project_id, scope, limit)
+        results, total, lower_bound = await _run(session, user, query, mode, project_ids, scope, limit)
 
     context = await expand_hits(session, user, results) if expand else {}
-    hits: list[str] = []
-    for index, r in enumerate(results):
-        status = f" [{one_line(r.status)}]" if r.status else ""
-        hits.append(f"  [{r.result_type}] {one_line(r.title)}  —  {one_line(r.subtitle)}{status}")
-        if r.snippet:
-            hits.append(f"    {one_line(r.snippet[:SEARCH_SNIPPET_MAX_CHARS])}")
-        if index in context:
-            hits.extend(_context_lines(context[index]))
     # The hits are one block: titles and snippets are what people wrote, each on a line of its own.
     lines = [
         f"Search results for '{one_line(query)}' [mode={mode}] ({_total_label(total, mode, lower_bound)} total):",
         "",
-        *(content_block(hits, "search results") or ["  (no results)"]),
+        *(content_block(_hit_lines(results, context), "search results") or ["  (no results)"]),
     ]
 
     async def audit(search_id: uuid.UUID) -> None:
@@ -91,7 +75,8 @@ async def _search(
             scope=scope,
             results=results,
             total=total,
-            project_id=project_id,
+            project_id=project_ids[0] if project_ids and len(project_ids) == 1 else None,
+            filters=["projects"] if project_ids and len(project_ids) > 1 else [],
             trace=trace,
             agent_session_id=agent_session_id_var.get(),
         )
@@ -100,22 +85,34 @@ async def _search(
     return "\n".join(lines)
 
 
+def _hit_lines(results: list[SearchResult], context: dict[int, LinkGraph]) -> list[str]:
+    hits: list[str] = []
+    for index, r in enumerate(results):
+        status = f" [{one_line(r.status)}]" if r.status else ""
+        hits.append(f"  [{r.result_type}] {one_line(r.title)}  —  {one_line(r.subtitle)}{status}")
+        if r.snippet:
+            hits.append(f"    {one_line(r.snippet[:SEARCH_SNIPPET_MAX_CHARS])}")
+        if index in context:
+            hits.extend(_context_lines(context[index]))
+    return hits
+
+
 async def _run(
-    session: AsyncSession, user: User, query: str, mode: str, project_id: int | None, scope: str, limit: int
+    session: AsyncSession, user: User, query: str, mode: str, project_ids: list[int] | None, scope: str, limit: int
 ) -> tuple[list[SearchResult], int, bool]:
     """The first page of *query* in *mode*: ``(results, total, whether the total is a lower bound)``."""
     if mode == "hybrid":
         results, total, _type_counts, lower_bound = await _search_svc.hybrid_page(
-            session, query, user=user, project_id=project_id, scope=scope, limit=limit
+            session, query, user=user, project_ids=project_ids, scope=scope, limit=limit
         )
         return results, total, lower_bound
     if mode == "semantic":
         results, total, lower_bound = await _search_svc.semantic_search(
-            session, query, user=user, project_id=project_id, limit=limit, scope=scope
+            session, query, user=user, project_ids=project_ids, limit=limit, scope=scope
         )
         return results, total, lower_bound
     results, total, _type_counts = await _search_svc.search(
-        session, query, user=user, project_id=project_id, scope=scope, limit=limit
+        session, query, user=user, project_ids=project_ids, scope=scope, limit=limit
     )
     return results, total, False
 

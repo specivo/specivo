@@ -17,7 +17,7 @@ from specivo.services.entity_link_kinds import (
     KIND_RELATION,
 )
 from specivo.services.entity_link_neighbour_cap import NeighbourCap
-from specivo.services.entity_link_service import _Reader
+from specivo.services.entity_link_reader import GraphReader
 from tests.integration.link_graph_helpers import build_world, issue, page
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -27,7 +27,9 @@ STRUCTURED = frozenset({KIND_RELATION, KIND_PARENT, KIND_CHILD, KIND_ATTACHMENT,
 
 async def _raw(db: AsyncSession, world, node, direction: str, kinds: frozenset[str]) -> list:
     """The node's edges as the admin reads them: every edge of these kinds, none capped away."""
-    return await frontier_edges(db, [node], direction, kinds, NeighbourCap(1000, _Reader(db, world.admin).decisions))
+    return await frontier_edges(
+        db, [node], direction, kinds, NeighbourCap(1000, GraphReader(db, world.admin).decisions)
+    )
 
 
 def _edges(edges) -> list[tuple]:

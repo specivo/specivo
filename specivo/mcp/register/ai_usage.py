@@ -296,7 +296,7 @@ async def specivo_ai_usage(  # noqa: PLR0913
     ),
     params={
         "project_key": "Project key; omit for the whole instance (admins).",
-        "group_by": "Comma list: version, sprint, user, project, issue, tool, model, payer, ... ('' = total).",
+        "group_by": "version, sprint, user, project, issue, tool, model, payer, ... ('' = total).",
         "period": "day, week or month buckets.",
         "rate_policy": "entry_date (default), latest or a date YYYY-MM-DD.",
         "attended": "'attended' or 'unattended'.",

@@ -31,7 +31,7 @@ set -euo pipefail
 GUIDE_URL="https://specivo.io/docs/specivo/install/upgrading/#upgrading-postgresql"
 BASE=/var/lib/postgresql
 WORK="$BASE/pg-upgrade"
-APP_SERVICES="nginx api celery-worker celery-embeddings celery-beat"
+APP_SERVICES="nginx api celery-worker celery-embeddings celery-media celery-beat"
 
 TARGET=""
 FROM=""

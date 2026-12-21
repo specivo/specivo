@@ -307,13 +307,7 @@ class AgentSessionService:
         # An agent's new window is an agent session of its own until it is matched to a client session.
         await self._open_connection_row(session, agent_session)
 
-        logger.debug(
-            "Created agent session %d for api_key_id=%d client=%s connection=%s",
-            agent_session.id,
-            api_key_id,
-            client,
-            "yes" if conn_hash else "no",
-        )
+        logger.debug("Created agent session %d for api_key_id=%d", agent_session.id, api_key_id)
         return agent_session
 
     async def _open_connection_row(self, session: AsyncSession, window: AgentSession) -> None:

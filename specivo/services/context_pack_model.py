@@ -150,6 +150,7 @@ class PackSection:
 
 @dataclass(slots=True)
 class ContextPack:
+    root: NodeKey
     subject: LinkNode
     reader: str
     generated_at: datetime

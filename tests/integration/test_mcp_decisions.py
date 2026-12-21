@@ -92,6 +92,21 @@ async def test_supersede_link_and_unlink(world: World) -> None:
     assert world.page_ref not in removed.split("\n", 1)[1]
 
 
+async def test_unlink_by_target_requires_the_type_when_the_target_has_two_links(world: World) -> None:
+    await _op(world, "recorder", "create", title="Record the rollout", statement="Start with the pilot.")
+    target = world.ref("open")
+    for link_type in ("implemented_by", "relates"):
+        await _op(world, "recorder", "link", number=1, link_type=link_type, other_ref=target)
+
+    message = await refused(
+        world, "recorder", specivo_decisions, project_key=world.prefix, op="unlink", number=1, other_ref=target
+    )
+
+    assert "give link_type or link_id" in message
+    shown = await _op(world, "recorder", "get", number=1)
+    assert f"implemented_by {target}" in shown and f"relates {target}" in shown
+
+
 async def test_unknown_op_and_missing_arguments(world: World) -> None:
     assert "needs title" in await refused(
         world, "recorder", specivo_decisions, project_key="DLM", op="create", statement="x"

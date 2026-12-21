@@ -63,6 +63,7 @@ from specivo.services.security_audit_service import AuditEvent, SecurityAuditSer
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.sql.elements import ColumnElement
 
     from specivo.schemas.decision import DeciderIn, DecisionCreate, DecisionUpdate
     from specivo.services.entity_link_model import NodeKey
@@ -96,9 +97,24 @@ class DecisionFilters:
     statuses: tuple[str, ...] = ()
     window: TimeWindow = field(default_factory=TimeWindow)
     decider: str | None = None
+    #: Text in the title, statement or rationale; a number ("12", "#12") also matches that decision, listed first.
     q: str | None = None
     # An issue (ACME-12) or page (wiki:ACME/slug): only the decisions tied to it (``for_item``).
     item: str | None = None
+    #: Leave out the decision with this number (a picker on that decision's own page).
+    exclude_number: int | None = None
+
+    @property
+    def number(self) -> int | None:
+        """The decision number *q* names ("12" or "#12"), or None."""
+        return decision_number(self.q or "")
+
+
+def decision_number(raw: str) -> int | None:
+    """The decision number *raw* is ("12" or "#12", at most nine digits, not 0), or None."""
+    raw = raw.strip().removeprefix("#")
+    number = int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 9 else 0
+    return number or None
 
 
 def statuses_of(values: Iterable[str] | None) -> tuple[str, ...]:
@@ -176,7 +192,10 @@ class DecisionService:
                 return [], 0
             stmt = stmt.where(await tied_clause(session, reader, node))
         total = int(await session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
-        rows = await session.execute(stmt.order_by(Decision.number.desc()).offset(offset).limit(limit))
+        order: list[ColumnElement[Any]] = [Decision.number.desc()]
+        if filters.number is not None:
+            order.insert(0, (Decision.number != filters.number).asc())
+        rows = await session.execute(stmt.order_by(*order).offset(offset).limit(limit))
         return list(rows.scalars()), total
 
     def _filtered(self, stmt: Select[Any], reader: User, filters: DecisionFilters) -> Select[Any]:
@@ -188,13 +207,16 @@ class DecisionService:
             stmt = stmt.where(filters.window.clause(func.coalesce(decided, Decision.created_at)))
         if filters.q:
             needle = f"%{_escape_like(filters.q.strip())}%"
-            stmt = stmt.where(
-                or_(
-                    Decision.title.ilike(needle, escape="\\"),
-                    Decision.statement.ilike(needle, escape="\\"),
-                    Decision.rationale.ilike(needle, escape="\\"),
-                )
-            )
+            matches: list[ColumnElement[bool]] = [
+                Decision.title.ilike(needle, escape="\\"),
+                Decision.statement.ilike(needle, escape="\\"),
+                Decision.rationale.ilike(needle, escape="\\"),
+            ]
+            if filters.number is not None:
+                matches.append(Decision.number == filters.number)
+            stmt = stmt.where(or_(*matches))
+        if filters.exclude_number is not None:
+            stmt = stmt.where(Decision.number != filters.exclude_number)
         return stmt
 
     async def for_item(

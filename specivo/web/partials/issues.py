@@ -16,7 +16,7 @@ from specivo.core.exceptions import NotFoundError
 from specivo.core.sql_ids import id_in
 from specivo.models.attachment import Attachment
 from specivo.models.project import Project
-from specivo.services import decision_detail
+from specivo.services import decision_detail, evidence_trail
 from specivo.services.activity_lookups import activity_lookup_maps
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.issue_list_filters import parse_assignee, parse_id, parse_version
@@ -184,6 +184,7 @@ async def issue_activity_partial(
             "issue": issue,
             "journals": journals,
             "thread_tree": thread_tree,
+            "trail_journal_ids": await evidence_trail.journal_ids(db, user, issue.project_id, journals),
             "user": user,
             "lookup_maps": lookup_maps,
             "reactions_by_journal": reactions_by_journal,

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from specivo.web.deps import safe_next_path
+from specivo.web.deps import redirect_to, safe_next_path
 
 pytestmark = pytest.mark.unit
 
@@ -56,6 +56,15 @@ def test_safe_next_path_refuses_anything_else(value):
 
 def test_safe_next_path_refuses_none():
     assert safe_next_path(None) == ""
+
+
+@pytest.mark.parametrize("value", ACCEPTED + ["?page=2"])
+def test_redirect_preserves_relative_destinations(value):
+    assert redirect_to(value).headers["location"] == value
+
+
+def test_redirect_uses_the_app_root_for_an_absolute_destination():
+    assert redirect_to("https://example.test/guide/").headers["location"] == "/"
 
 
 def _node() -> str:

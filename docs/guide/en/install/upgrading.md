@@ -28,7 +28,7 @@ for a deployment you rely on, pin an explicit tag so you know exactly what is ru
 
 ```bash
 docker compose pull
-docker compose stop api celery-worker celery-embeddings celery-beat
+docker compose stop api celery-worker celery-embeddings celery-media celery-beat
 docker compose up -d
 ```
 
@@ -192,6 +192,23 @@ After that there is no way back except your backup.
 
 ## Upgrading to 0.20.0
 
+### The media worker has its own image
+
+Refresh `docker-compose.yml` from the 0.20.0 release before you pull and
+restart. The API and general workers still use the image selected by
+`SPECIVO_VERSION`. The `celery-media` service pulls the matching tag with
+`-media` appended, for example `specivo/specivo:0.20.0-media`. Both tags are
+published to Docker Hub and GHCR. The media image contains `ffprobe`.
+
+If you maintain a custom Compose file, update the image for `celery-media`
+and keep its media network, read-only mount and Valkey ACL settings. If you
+mirror images, copy both tags to your registry. Set `SPECIVO_MEDIA_IMAGE` if
+the media image has a different name or you want to pin its digest.
+
+Rollback to a pre-0.20.0 version uses that version's Compose file. If you keep
+the new Compose file, point `SPECIVO_MEDIA_IMAGE` to the old shared image,
+for example `specivo/specivo:0.19.0`.
+
 ### `KILL_TOKEN` is gone (migration `0161`)
 
 The emergency kill switch was never switched on: its API was not mounted, so `KILL_TOKEN` did
@@ -312,6 +329,17 @@ returned, for the offline comparison of embedding models (`make eval-search`); s
 - **What to do:** to collect impressions in a private project, a project manager sets
   `PATCH /api/v1/projects/{key}/ {"search_impressions": true}` while signed in. To store none at
   all, set `SEARCH_IMPRESSIONS_ENABLED=false`.
+
+### Agent evidence trail (migration `0172`)
+
+History entries, wiki versions and issues now record the agent session they were written in, so a
+reader can open [what the agent searched and read before the write](../ai-agents/capabilities.md#how-this-was-written-the-evidence-trail).
+The migration adds a nullable `agent_session_id` column to `journals`, `wiki_contents` and
+`issues`, and `on_behalf_of_id` (the person an agent wrote the version for) to `wiki_contents`; it
+rewrites no rows and takes a moment.
+
+- **What to do:** nothing. Writes made before the upgrade have no trail. A trail reaches back as far
+  as the shorter of `SEARCH_IMPRESSION_RETENTION_DAYS` and `AUDIT_LOG_RETENTION_MONTHS`.
 
 ## Upgrading to 0.19.0
 
