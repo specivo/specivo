@@ -97,6 +97,12 @@ async def test_a_project_key_scopes_the_results(client: AsyncClient, world: dict
     assert world["keys"]["second"] not in page
 
 
+async def test_the_search_page_uses_only_the_first_50_project_keys(client: AsyncClient, world: dict) -> None:
+    page = await _page(client, q=WORD, project_keys=",".join(["WSFA"] * 50 + ["WSFB"]))
+    assert world["keys"]["first"] in page
+    assert world["keys"]["second"] not in page
+
+
 async def test_an_unknown_project_key_searches_every_project(client: AsyncClient, world: dict) -> None:
     page = await _page(client, q=WORD, project_key="NOSUCHKEY")
     assert world["keys"]["first"] in page

@@ -16,9 +16,6 @@ from specivo.core.constants import MAX_SEARCH_OFFSET, SEARCH_COUNT_CAP
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import (
     AnonymousAccessDeniedError,
-    NotFoundError,
-    PermissionDeniedError,
-    UnauthorizedError,
     ValidationError,
 )
 from specivo.core.search_limits import enforce_search_rate_limit
@@ -27,15 +24,13 @@ from specivo.core.security import (
     ANONYMOUS_SEARCH_MAX_OFFSET,
     get_reader,
 )
-from specivo.models.project import Project
 from specivo.models.search_impression import CHANNEL_API
 from specivo.models.user import User
 from specivo.schemas.links import LinkGraphOut
 from specivo.schemas.search import SearchFilters, SearchResponse, SearchResult, count_is_lower_bound
-from specivo.services import search_impressions, search_trace
+from specivo.services import search_impressions, search_projects, search_trace
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.entity_link_query import expand_hits
-from specivo.services.project_service import ProjectService
 from specivo.services.search_service import SearchService
 from specivo.services.security_audit_service import SecurityAuditService
 
@@ -44,7 +39,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["search"])
 _service = SearchService()
 _audit_service = SecurityAuditService()
-_project_service = ProjectService()
 
 # Bounds for the raw ``metadata`` containment filter, to keep crafted payloads small.
 _METADATA_FILTER_MAX_BYTES = 2048
@@ -77,28 +71,6 @@ async def _search_budget(
     await enforce_search_rate_limit(request, response, anonymous=user.is_anonymous)
 
 
-async def _project_or_none(db: AsyncSession, key: str) -> Project | None:
-    """Project *key* (any case, or a retired key) within the API key's limit, or ``None``."""
-    try:
-        return await _project_service.get_by_key(db, key.upper())
-    except NotFoundError:
-        return None
-
-
-async def _can_reach(db: AsyncSession, project: Project, user: User) -> bool:
-    """Whether a signed-in *user* may reach *project* (membership, public flag, key limit).
-
-    Every refusal ``require_project_access`` can give (not found, forbidden,
-    unauthorized) is folded into False, so the caller answers each one the
-    way it answers a key that names no project.
-    """
-    try:
-        await _project_service.require_project_access(db, project, user)
-    except NotFoundError, PermissionDeniedError, UnauthorizedError:
-        return False
-    return True
-
-
 def _clean_tag_names(tag: list[str]) -> list[str]:
     """Normalize repeated ``tag`` params: strip, length-cap, dedupe, clamp count."""
     out: list[str] = []
@@ -119,54 +91,28 @@ def _clean_tag_names(tag: list[str]) -> list[str]:
 
 
 async def _resolve_project_filter(
-    db: AsyncSession, user: User, project_key: str | None, project_keys: str | None
+    db: AsyncSession, user: User, project_key: str | None, project_keys: list[str] | None
 ) -> tuple[int | None, list[int] | None]:
-    """The ``(project_id, project_ids)`` the ``project_key`` / ``project_keys`` filter names.
+    """Preserve the single-key and missing-key behavior of the REST search filter."""
+    if project_keys is None:
+        if project_key is None:
+            return None, None
+        projects = await search_projects.resolve(db, user, [project_key], skip_missing=True)
+        if not projects:
+            raise ValidationError(message=f"Project with key '{project_key}' not found", field="project_key")
+        return projects[0].id, None
 
-    ``project_keys`` wins when both are given. A project the caller may not
-    reach is refused the same way a key naming no project is.
-    """
-    if project_keys is not None:
-        return None, await _resolve_project_keys(db, user, project_keys)
-    if project_key is None:
-        return None, None
-    if user.is_anonymous:
-        return (await _project_service.get_readable_by_key(db, project_key.upper(), user)).id, None
-    target = await _project_or_none(db, project_key)
-    # A project the caller may not reach gets the same answer as one
-    # that does not exist, so the filter cannot probe for private keys.
-    if target is None or not await _can_reach(db, target, user):
+    keys = search_projects.split_keys(project_keys, limit=search_projects.MAX_SEARCH_PROJECTS + 1)
+    if len(keys) > search_projects.MAX_SEARCH_PROJECTS:
         raise ValidationError(
-            message=f"Project with key '{project_key}' not found",
-            field="project_key",
+            message=f"Use at most {search_projects.MAX_SEARCH_PROJECTS} project keys", field="project_keys"
         )
-    return target.id, None
-
-
-async def _resolve_project_keys(db: AsyncSession, user: User, project_keys: str) -> list[int] | None:
-    """The ids of the comma-separated *project_keys* (multi-project search); ``None`` when the list is empty."""
-    keys = [k.strip() for k in project_keys.split(",") if k.strip()]
     if not keys:
-        return None
-    if user.is_anonymous:
-        # Resolved one at a time through the reader's own project lookup,
-        # so a key naming no project and a key naming one this visitor may
-        # not read are refused identically. The bulk query below cannot do
-        # that: it answers "no results" for the unreadable project and an
-        # error for the missing one, and the difference is the disclosure.
-        return [(await _project_service.get_readable_by_key(db, key.upper(), user)).id for key in keys]
-    # Each key the way every other project lookup reads it: any case,
-    # a retired key, and outside the API key's limit as missing.
-    projects = [p for p in [await _project_or_none(db, key) for key in keys] if p is not None]
-    # Keep only projects the caller may reach; a private project they
-    # are not a member of counts as missing, never as "no results".
-    project_ids = [p.id for p in projects if await _can_reach(db, p, user)]
-    if not project_ids:
-        raise ValidationError(
-            message="None of the specified project keys were found",
-            field="project_keys",
-        )
-    return project_ids
+        return None, None
+    projects = await search_projects.resolve(db, user, keys, skip_missing=True)
+    if not projects:
+        raise ValidationError(message="None of the specified project keys were found", field="project_keys")
+    return None, [project.id for project in projects]
 
 
 def _parse_metadata_filter(metadata: str | None) -> dict | None:
@@ -320,12 +266,20 @@ async def _log_search(db: AsyncSession, request: Request, user: User, req: _Sear
             results=ran.items,
             total=ran.total,
             offset=req.offset,
-            project_id=req.project_id,
-            filters=search_impressions.filter_names(req.filters),
+            project_id=_single_project(req),
+            filters=search_impressions.filter_names(req.filters)
+            + (["projects"] if len(req.project_ids or ()) > 1 else []),
             trace=ran.trace,
         )
 
     await search_impressions.log_search(db, user, req.query, audit, build)
+
+
+def _single_project(req: _SearchRequest) -> int | None:
+    """The one project the search was limited to, if any; several projects are recorded as a filter."""
+    if req.project_id is not None:
+        return req.project_id
+    return req.project_ids[0] if req.project_ids and len(req.project_ids) == 1 else None
 
 
 def _reported_total(query: str, mode: str, total: int, lower_bound: bool) -> tuple[int, bool]:
@@ -350,7 +304,13 @@ async def search(  # noqa: PLR0913
     request: Request,
     q: str = Query("", description="Search query (optional when a metadata filter is given)"),
     project_key: str | None = Query(None, description="Scope to a specific project"),
-    project_keys: str | None = Query(None, description="Comma-separated project keys for multi-project search"),
+    project_keys: list[str] | None = Query(
+        None,
+        description=(
+            f"Up to {search_projects.MAX_SEARCH_PROJECTS} project keys (repeated or comma-separated). "
+            "Overrides project_key."
+        ),
+    ),
     scope: str = Query("all", pattern="^(all|issues|wiki|comments|attachments|decisions)$", description="Search scope"),
     mode: str = Query("keyword", pattern="^(keyword|semantic|hybrid)$", description="Search mode"),
     offset: int = Query(0, ge=0, le=MAX_SEARCH_OFFSET, description="Pagination offset"),
