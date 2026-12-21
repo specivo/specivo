@@ -12,7 +12,10 @@ from specivo.models.ai_usage_entry import AiUsageEntry
 from specivo.tasks.partition_management import AI_USAGE
 from tests.factories.user import UserFactory
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+# Serial: splitting the default partition takes ACCESS EXCLUSIVE on it (and SHARE ROW EXCLUSIVE on the
+# tables the group locks first), which waits for the open transaction of any other worker writing usage
+# entries; the step gives up at its lock_timeout, ``ensure`` returns [] and the test fails under -n 2.
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
 _INSERT = text(
     "INSERT INTO ai_usage_entries (user_id, reporter_user_id, source, tool_slug, model,"

@@ -26,8 +26,15 @@ VTT = (
 )
 
 
+def _browser_headers(page: Page) -> dict[str, str]:
+    """The CSRF header a page sends with a write; redaction needs the browser session, not a token."""
+    page.request.get("/api/v1/auth/sessions/")  # sets the csrf_token cookie on the session
+    csrf = next(c["value"] for c in page.context.cookies() if c["name"] == "csrf_token")
+    return {"x-csrf-token": csrf}
+
+
 @pytest.fixture
-def redacted(api_client: httpx.Client) -> tuple[str, int, str]:
+def redacted(api_client: httpx.Client, admin_page: Page) -> tuple[str, int, str]:
     project = create_project(api_client, "RPG")["key"]
     resp = api_client.post(
         f"/api/v1/projects/{project}/meetings/",
@@ -40,9 +47,10 @@ def redacted(api_client: httpx.Client) -> tuple[str, int, str]:
     two = next(p for p in api_client.get(base + "passages/").json()["items"] if p["number"] == 2)
     start = len("The vault code is ")
     body = {"start": start, "end": start + len(SECRET), "lock_version": two["lock_version"]}
-    resp = api_client.post(base + "passages/2/redact/", json=body)
-    assert resp.status_code == 200, resp.text
-    redaction_id = api_client.get(base + "redactions/").json()["items"][0]["id"]
+    # Redacting is a person's act at a browser: the page's own session, not the admin's login token.
+    resp = admin_page.request.post(base + "passages/2/redact/", data=body, headers=_browser_headers(admin_page))
+    assert resp.status == 200, resp.text()
+    redaction_id = admin_page.request.get(base + "redactions/").json()["items"][0]["id"]
     return project, number, redaction_id
 
 
@@ -68,7 +76,7 @@ def test_an_administrator_purges_the_hidden_text_from_the_history(
     expect(button).to_be_focused()
 
     base = f"/api/v1/projects/{project}/meetings/{number}/"
-    assert api_client.get(base + "redactions/").json()["items"][0]["text"] == SECRET
+    assert admin_page.request.get(base + "redactions/").json()["items"][0]["text"] == SECRET
 
     button.click()
     with admin_page.expect_navigation():
@@ -79,7 +87,7 @@ def test_an_administrator_purges_the_hidden_text_from_the_history(
     expect(admin_page.get_by_test_id("history-purge")).to_have_count(0)
     assert SECRET not in admin_page.content()
 
-    listed = api_client.get(base + "redactions/").json()["items"][0]
+    listed = admin_page.request.get(base + "redactions/").json()["items"][0]
     assert listed["text"] is None and listed["purged_at"]
     assert SECRET not in api_client.get(base + "revisions/").text
     errors.assert_no_errors()
