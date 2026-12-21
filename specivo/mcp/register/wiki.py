@@ -47,7 +47,7 @@ async def specivo_read_wiki(
     link to it, and ``Broken links:`` link targets that do not exist; only items
     you may see, at most 8 per line (then ``+N more: specivo_get_links``),
     titles cut at 60 characters. ``Possibly related`` (up to three suggested
-    links) is left out with metadata_only=true. Pages of other projects' wikis
+    links labelled keyword or semantic) is left out with metadata_only=true. Pages of other projects' wikis
     (``[[KEY:Page]]`` links) are listed where you may read that wiki. Use specivo_get_links for more.
     Use specivo_list_wiki_pages to discover available slugs.
     Use search= to extract only the section containing specific text from long pages.

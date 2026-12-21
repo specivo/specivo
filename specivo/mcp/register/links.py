@@ -129,7 +129,8 @@ async def specivo_get_links(  # noqa: PLR0913 - one parameter per tool argument
         bool,
         Field(
             description=(
-                "Also return suggested links: edges of kind similar (suggested: true, the cosine score in label) "
+                "Also return suggested links: edges of kind similar (suggested: true, score in label, "
+                "method: embedding or keyword) "
                 "to issues and wiki pages with similar content that nothing links yet, and concept mentions below "
                 "the project's confidence threshold (kind mentions, suggested: true). Off by default."
             )

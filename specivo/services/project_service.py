@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.core.constants import MEETING_MEDIA_RETENTION_SETTING
 from specivo.core.exceptions import (
     AnonymousAccessDeniedError,
     AppError,
@@ -32,16 +31,12 @@ from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.realtime.control import access_changed
-from specivo.schemas.knowledge_health import KNOWLEDGE_HEALTH_SETTING, TYPED_LINK_HINTS_SETTING
 from specivo.schemas.project import KNOWN_MODULES, ProjectCreate, ProjectUpdate
 from specivo.services import agent_write_guard, project_reach
 from specivo.services.anonymous_user_service import real_users_clause, refuse_anonymous_user
 from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
-from specivo.services.branch_name import BRANCH_NAME_SETTINGS_KEY
 from specivo.services.computed_metadata_service import COMPUTED_METADATA_SETTINGS_KEY
 from specivo.services.entity_link_key_refresh import request_key_refresh
-from specivo.services.entity_link_nodes import GRAPH_METADATA_KEYS_SETTING
-from specivo.services.entity_link_people import PEOPLE_EDGES_SETTING
 from specivo.services.permission_service import (
     Permission,
     check_permission,
@@ -50,8 +45,7 @@ from specivo.services.permission_service import (
 )
 from specivo.services.project_keys import rename_project_key
 from specivo.services.project_privacy_settings import apply_audited_settings, refuse_key_privilege_settings
-from specivo.services.search_impressions import PROJECT_SETTING_KEY as SEARCH_IMPRESSIONS_SETTING
-from specivo.services.similar_issues import SIMILAR_ISSUES_PROJECT_KEY
+from specivo.services.project_settings import build_settings_changes
 
 logger = logging.getLogger(__name__)
 
@@ -152,40 +146,6 @@ class Principal:
         if self.kind == "user":
             return Member.user_id == self.id
         return Member.group_id == self.id
-
-
-def _plain_settings() -> tuple[tuple[str, str], ...]:
-    """(``ProjectUpdate`` field, ``project.settings`` key) of the settings stored as given."""
-    from specivo.services.concept_extraction import RUN_LIMIT_SETTING
-    from specivo.services.concept_extraction import THRESHOLD_SETTING as CONCEPT_THRESHOLD_SETTING
-    from specivo.services.link_suggestion_service import THRESHOLD_SETTING
-    from specivo.services.provenance import AGENT_CONFIRM_SETTING
-
-    return (
-        ("computed_metadata", COMPUTED_METADATA_SETTINGS_KEY),
-        ("similar_issues", SIMILAR_ISSUES_PROJECT_KEY),
-        ("typed_link_hints", TYPED_LINK_HINTS_SETTING),
-        ("graph_metadata_keys", GRAPH_METADATA_KEYS_SETTING),
-        ("similar_links_threshold", THRESHOLD_SETTING),
-        ("concept_confidence_threshold", CONCEPT_THRESHOLD_SETTING),
-        ("concept_extraction_run_limit", RUN_LIMIT_SETTING),
-        ("meeting_media_retention_days", MEETING_MEDIA_RETENTION_SETTING),
-        ("ai_agent_confirm", AGENT_CONFIRM_SETTING),
-        ("graph_people_edges", PEOPLE_EDGES_SETTING),
-    )
-
-
-def _settings_changes(data: ProjectUpdate) -> dict[str, Any]:
-    """The ``project.settings`` entries a partial update replaces."""
-    changes = {key: getattr(data, field) for field, key in _plain_settings() if getattr(data, field) is not None}
-    if data.branch_name is not None:
-        changes[BRANCH_NAME_SETTINGS_KEY] = data.branch_name.model_dump()
-    if data.knowledge_health is not None:
-        changes[KNOWLEDGE_HEALTH_SETTING] = data.knowledge_health.model_dump()
-    if "search_impressions" in data.model_fields_set:
-        # An explicit null puts the project back on the default for its visibility.
-        changes[SEARCH_IMPRESSIONS_SETTING] = data.search_impressions
-    return changes
 
 
 async def _concept_extraction_changes(
@@ -551,7 +511,9 @@ class ProjectService:
             project.status = data.status
         if data.color is not None:
             project.color = data.color
-        settings_changes = _settings_changes(data) | await _concept_extraction_changes(session, project, data, actor)
+        settings_changes = build_settings_changes(data) | await _concept_extraction_changes(
+            session, project, data, actor
+        )
         if settings_changes:
             await apply_audited_settings(session, project, settings_changes, actor, request)
         if "reporting_currency_code" in data.model_fields_set:

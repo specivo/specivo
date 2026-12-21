@@ -45,6 +45,7 @@ class _RawEdge:
     # A suggestion rather than a link: a ``similar`` edge, or a ``mentions`` edge below the
     # project's confidence threshold. Read only when suggestions are asked for.
     suggested: bool = False
+    method: str | None = None
     # For a ``mentions`` edge: the passage of the source that mentions the concept.
     passage: str | None = None
     # An edge that cites an excerpt of a meeting (``entity_link_meetings``): the excerpt read for its
@@ -93,6 +94,7 @@ class LinkEdge:
     via_url: str | None = None
     # A suggested link (kind ``similar``, or a low-confidence ``mentions``), not a link anyone made.
     suggested: bool = False
+    method: str | None = None
     # For a ``mentions`` edge: the passage that mentions the concept.
     passage: str | None = None
     # For an edge citing an excerpt of a meeting: see ``_RawEdge.anchor``, ``excerpt`` and ``quote``.
@@ -166,7 +168,7 @@ def _edge_dict(edge: LinkEdge) -> dict[str, Any]:
         "kind": edge.kind,
         "direction": edge.direction,
     }
-    for name in ("label", "relation_type", "via", "passage", "anchor", "excerpt", "quote"):
+    for name in ("label", "relation_type", "via", "passage", "anchor", "excerpt", "quote", "method"):
         value = getattr(edge, name)
         if value:
             out[name] = value

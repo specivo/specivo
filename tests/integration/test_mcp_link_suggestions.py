@@ -68,8 +68,8 @@ async def test_show_issue_and_read_wiki_list_possibly_related(db_session, world,
 
     shown = await _show_issue(db_session, world.reader, root.display_key)
     line = next(li for li in shown.splitlines() if li.startswith("Possibly related"))
-    # Keys and titles only: the scores are in specivo_get_links(include_suggestions=true).
-    assert line == f"Possibly related (suggested, not linked): {wiki_ref(world.home, 'near-page')} Near page"
+    # The summary names the method. The graph detail carries the score.
+    assert line == f"Possibly related (suggested, not linked): {wiki_ref(world.home, 'near-page')} Near page (semantic)"
     assert "Hidden twin" not in shown
 
     read = await _read_wiki(db_session, world.reader, world.home.key, "near-page")
@@ -106,7 +106,9 @@ async def test_get_links_returns_suggestions_only_when_asked(db_session, world):
     assert plain["edges"] == []
     for kwargs in ({"include_suggestions": True}, {"types": ["similar"]}):
         data = json.loads(await _get_links(db_session, world.reader, root.display_key, **kwargs))
-        assert [(e["kind"], e["suggested"], e["label"]) for e in data["edges"]] == [("similar", True, SCORE)]
+        assert [(e["kind"], e["suggested"], e["label"], e["method"]) for e in data["edges"]] == [
+            ("similar", True, SCORE, "embedding")
+        ]
     compact = await _get_links(db_session, world.reader, root.display_key, include_suggestions=True, format="compact")
     assert f"{root.display_key} -similar:{SCORE}-> {wiki_ref(world.home, 'near-page')}" in compact
     assert "(suggested)" in compact
@@ -220,3 +222,24 @@ async def test_the_tool_is_registered_hinted_and_documented():
     assert "specivo_link_suggestion" in guide
     assert "Possibly related" in guide
     assert "include_suggestions" in (specivo_get_links.__doc__ or "")
+
+
+async def test_keyword_summaries_and_graph(db_session, world):
+    world.home.settings = {"similar_links_method": "keyword"}
+    root = await issue(db_session, world, world.home, "Invoice export CSV")
+    document = await page(db_session, world, world.home, "Invoice export CSV")
+    private = await issue(db_session, world, world.home, "Invoice export CSV", private=True)
+    await compute_for_project(db_session, world.home.id)
+
+    shown = await _show_issue(db_session, world.reader, root.display_key)
+    expected = (
+        f"Possibly related (suggested, not linked): {wiki_ref(world.home, document.slug)} {document.title} (keyword)"
+    )
+    assert expected in shown
+    assert private.display_key not in shown
+    wiki = await _read_wiki(db_session, world.reader, world.home.key, document.slug)
+    summary = next(line for line in wiki.splitlines() if line.startswith("Possibly related"))
+    assert f"{root.display_key} {root.subject}" in summary and summary.endswith("(keyword)")
+    data = json.loads(await _get_links(db_session, world.reader, root.display_key, include_suggestions=True))
+    assert [(e["target"], e["method"]) for e in data["edges"]] == [(wiki_ref(world.home, document.slug), "keyword")]
+    assert 0.25 <= float(data["edges"][0]["label"]) <= 1

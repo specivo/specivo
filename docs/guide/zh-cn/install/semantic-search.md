@@ -363,3 +363,10 @@ Embedded 2312 chunks with multilingual-e5-small; 2312 of 2312 chunks now have an
 
 **混合搜索只找到关键词匹配，`api` 日志显示嵌入 worker 没有应答**。
 `api` 会向 `celery-embeddings` 请求每个新查询的向量。`No embeddings worker answers ...` 表示没有 worker 在运行：检查 `docker compose ps celery-embeddings` 及其日志。`... did not answer a search query embedding within ...` 表示 worker 在运行但太慢：刚启动时它还在加载模型（就绪后日志会显示 `Answering search query embeddings for the API`），或者主机核心少、它正忙。如果经常出现，调高 `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS`。`... gave no vector for a search query (...)` 会给出原因：`unavailable`（该容器中缺少模型文件）、`other_model`（`api` 和 worker 看到的模型不同；更换模型后要把两者都重启）。`api` 和 worker 的 `SECRET_KEY` 不一致时，`api` 日志显示上面的超时信息，worker 日志显示 `Dropped a query embedding request this worker cannot read`：给两者设置相同的 `SECRET_KEY`。worker 无法嵌入期间会记录 `Not answering search query embeddings yet: ...`。参见[搜索查询在哪里嵌入](configuration.md#query-embedding)。
+
+## 无嵌入模型时的链接建议
+
+在**项目设置 → 常规**中，将**链接建议方式**设为**自动**。如果项目具有当前默认模型生成的向量，Specivo
+会使用这些向量，否则会按照项目的全文搜索语言查找措辞相似的问题和 Wiki 页面。也可以选择**措辞相似**、
+**语义相似**或**关闭**。**关键词相似度阈值**默认为 0.25，调高阈值会减少建议。每晚的任务会刷新整个项目的
+建议，索引更新时也会刷新发生变化的问题和页面的建议。

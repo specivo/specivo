@@ -68,6 +68,7 @@ from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
+from specivo.models.project import Project
 from specivo.models.search import MODEL_BUILDING, EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiContent, WikiPage
@@ -84,6 +85,7 @@ SourceKey = tuple[str, int]
 DEFER_KEY = "search_index_deferred"
 #: ``session.info`` key: sources whose chunks were written and await embedding.
 _PENDING_KEY = "search_index_pending"
+_KEYWORD_PENDING_KEY = "search_keyword_links_pending"
 #: ``session.info`` key: cached answer to "is there a model to embed with?".
 _EMBEDDABLE_KEY = "search_index_embeddable"
 
@@ -578,10 +580,31 @@ def _sync_in_session(
     for issue_id, project_id in rescopes:
         _guarded(conn, _ISSUE, issue_id, lambda i=issue_id, p=project_id: rescope_issue_children(conn, i, p))
 
+    keyword_keys: set[SourceKey] = set()
     for source_type, entity_id in sorted(keys):
         changed = _guarded(conn, source_type, entity_id, lambda t=source_type, e=entity_id: sync_source(conn, t, e))
+        if changed and source_type in (_ISSUE, _WIKI_PAGE):
+            keyword_keys.add((source_type, entity_id))
         if changed and _embeddable(session, conn):
             pending.add((source_type, entity_id))
+
+    if keyword_keys:
+        eligible = _guarded(
+            conn, "keyword suggestions", len(keyword_keys), lambda: _keyword_sources(conn, keyword_keys)
+        )
+        session.info.setdefault(_KEYWORD_PENDING_KEY, set()).difference_update(keyword_keys)
+        session.info[_KEYWORD_PENDING_KEY].update(eligible or ())
+
+
+def _keyword_sources(conn: Connection, keys: set[SourceKey]) -> set[SourceKey]:
+    from specivo.services.link_suggestion_policy import suggestion_mode
+
+    rows = conn.execute(
+        select(SearchSource.source_type, SearchSource.entity_id, Project.settings)
+        .join(Project, Project.id == SearchSource.project_id)
+        .where(tuple_(SearchSource.source_type, SearchSource.entity_id).in_(sorted(keys)))
+    )
+    return {(kind, ident) for kind, ident, settings in rows if suggestion_mode(settings) in ("auto", "keyword")}
 
 
 def _guarded(conn: Connection, source_type: str, entity_id: int, work: Any) -> Any:
@@ -711,6 +734,11 @@ def _after_commit(session: Session) -> None:
     pending: set[SourceKey] | None = session.info.pop(_PENDING_KEY, None)
     if pending:
         dispatch_embedding(pending)
+    keyword_pending = session.info.pop(_KEYWORD_PENDING_KEY, None)
+    if keyword_pending:
+        from specivo.services.link_suggestion_service import dispatch_compute
+
+        dispatch_compute(items=keyword_pending, keyword_only=True)
 
 
 @event.listens_for(Session, "after_soft_rollback")
@@ -719,6 +747,7 @@ def _after_soft_rollback(session: Session, previous_transaction: Any) -> None:
     # sources are re-read by the task, which skips anything no longer there.
     if previous_transaction.parent is None:
         session.info.pop(_PENDING_KEY, None)
+        session.info.pop(_KEYWORD_PENDING_KEY, None)
         session.info.pop(_EMBEDDABLE_KEY, None)
 
 

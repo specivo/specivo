@@ -155,6 +155,8 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 ## 升级到 0.20.0 {#upgrading-to-0200}
 
+迁移后，每晚的链接建议任务会为使用关键词建议的项目中的现有内容建立关键词档案。
+
 ### 媒体 worker 改用独立镜像 {#the-media-worker-has-its-own-image}
 
 拉取并重启之前，先用 0.20.0 版本的 `docker-compose.yml` 更新你的文件。API 和通用 worker 仍使用 `SPECIVO_VERSION` 指定的镜像。`celery-media` 服务拉取的是同一标签加上 `-media` 后缀的镜像，例如 `specivo/specivo:0.20.0-media`。两个标签都发布在 Docker Hub 和 GHCR 上。媒体镜像中包含 `ffprobe`。

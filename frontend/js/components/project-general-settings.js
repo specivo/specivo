@@ -17,6 +17,8 @@ export function projectGeneralSettings(initial) {
             graphMetadataKeys: (initial.graphMetadataKeys || []).join(', '),
             agentConfirm: initial.agentConfirm === true,
             // Values the form has no box for (meeting_speaker) stay in the list and are saved back.
+            similarLinksMethod: initial.similarLinksMethod,
+            similarLinksKeywordThreshold: initial.similarLinksKeywordThreshold,
             peopleEdges: Array.isArray(initial.peopleEdges) ? initial.peopleEdges.slice() : [],
             reportingCurrency: initial.reportingCurrency || '',
             payerDefault: initial.payerDefault || 'none',
@@ -37,6 +39,8 @@ export function projectGeneralSettings(initial) {
                             .map(function (k) { return k.trim(); })
                             .filter(function (k) { return k.length > 0; }),
                         ai_agent_confirm: this.agentConfirm,
+                        similar_links_method: this.similarLinksMethod,
+                        similar_links_keyword_threshold: this.similarLinksKeywordThreshold,
                         graph_people_edges: this.peopleEdges,
                         reporting_currency_code: this.reportingCurrency || null,
                         ai_usage_payer_default: this.payerDefault || 'none'

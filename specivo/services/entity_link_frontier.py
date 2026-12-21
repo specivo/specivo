@@ -141,7 +141,7 @@ class _FrontierRead:
         if not self.items:
             return []
         out: list[Family] = []
-        if KIND_SIMILAR in self.kinds and self.model_id is not None:
+        if KIND_SIMILAR in self.kinds:
             out.append(await self._similar(self.model_id))
         text_kinds = self.kinds & STORED_LINK_KINDS
         if text_kinds and self.direction in ("out", "both"):
@@ -286,7 +286,7 @@ class _FrontierRead:
 
     # -- suggestions -----------------------------------------------------------------
 
-    async def _similar(self, model_id: int) -> Family:
+    async def _similar(self, model_id: int | None) -> Family:
         """The open suggested links of each item, labelled with their score; the reader filters them."""
         from specivo.models.link_suggestion import EntitySuggestion
         from specivo.services.link_suggestion_service import pending_suggestions_of
@@ -312,6 +312,7 @@ class _FrontierRead:
                     suggestion.other,
                     KIND_SIMILAR,
                     label=f"{suggestion.score:.3f}",
+                    method=suggestion.method,
                     identity=(KIND_SIMILAR, suggestion.id),
                     suggested=True,
                 )

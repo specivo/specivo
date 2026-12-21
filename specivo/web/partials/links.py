@@ -248,7 +248,7 @@ async def _render_suggestions(
     of each, best score first, each with a plain-text preview of its content."""
     from specivo.core.constants import SIMILAR_LINKS_PREVIEW_CHARS, SIMILAR_LINKS_WEB_LIMIT_PER_TYPE
     from specivo.services.entity_link_kinds import KIND_SIMILAR
-    from specivo.services.link_suggestion_service import item_previews
+    from specivo.services.link_suggestion_previews import item_previews
 
     root = await _item_root(db, user, ref)
     if root is None:
@@ -260,12 +260,12 @@ async def _render_suggestions(
     from specivo.services.link_suggestion_decisions import decide_permissions
 
     allowed = await decide_permissions(db, user, root)
-    found: dict[str, list[tuple[float, Any]]] = {"issue": [], "wiki_page": []}
+    found: dict[str, list[tuple[float, Any, str | None]]] = {"issue": [], "wiki_page": []}
     for edge in graph.edges:
         node = nodes.get(edge.target)
         if not edge.suggested or node is None or node.type not in found:
             continue
-        found[node.type].append((float(edge.label or 0), node))
+        found[node.type].append((float(edge.label or 0), node, edge.method))
     groups: dict[str, list[dict[str, Any]]] = {}
     hidden: dict[str, int] = {}
     for node_type, scored in found.items():
@@ -279,11 +279,12 @@ async def _render_suggestions(
                 "url": node.url,
                 "status": node.status,
                 "score": f"{score:.3f}",
+                "method": method,
                 # Two issues are linked by a relation; anything else by a typed link.
                 "both_issues": root[0] == "issue" and node.type == "issue",
                 "can_decide": allowed.get(node.type, False),
             }
-            for score, node in scored[:SIMILAR_LINKS_WEB_LIMIT_PER_TYPE]
+            for score, node, method in scored[:SIMILAR_LINKS_WEB_LIMIT_PER_TYPE]
         ]
         hidden[node_type] = max(0, len(scored) - SIMILAR_LINKS_WEB_LIMIT_PER_TYPE)
     shown = [row for rows in groups.values() for row in rows]

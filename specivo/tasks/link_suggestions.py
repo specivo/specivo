@@ -30,7 +30,11 @@ _SWEEP_LOCK_TIMEOUT = 300  # seconds; a tick only lists projects and queues task
 
 @celery_app.task(bind=True, max_retries=CELERY_MAX_RETRIES, default_retry_delay=CELERY_RETRY_DELAY_LINK_GRAPH)
 def compute_similar_links(
-    self, project_id: int | None = None, items: list[list] | None = None, after: list | None = None
+    self,
+    project_id: int | None = None,
+    items: list[list] | None = None,
+    after: list | None = None,
+    keyword_only: bool = False,
 ) -> int:
     """Recompute suggested links: the whole of *project_id*, or only *items* (``[type, id]`` pairs).
 
@@ -43,7 +47,7 @@ def compute_similar_links(
     keys = [(str(t), int(i)) for t, i in items or []]
     try:
         resume_from = (str(after[0]), int(after[1])) if after else None
-        stored: int = run_async(_compute_async(project_id, keys, resume_from))
+        stored: int = run_async(_compute_async(project_id, keys, resume_from, keyword_only=keyword_only))
         return stored
     except Exception as exc:
         logger.warning("Suggested links computation failed (project_id=%s, %d item(s)): %s", project_id, len(keys), exc)
@@ -51,7 +55,11 @@ def compute_similar_links(
 
 
 async def _compute_async(
-    project_id: int | None, items: list[tuple[str, int]], after: tuple[str, int] | None = None
+    project_id: int | None,
+    items: list[tuple[str, int]],
+    after: tuple[str, int] | None = None,
+    *,
+    keyword_only: bool = False,
 ) -> int:
     from specivo.core.task_limits import soft_limit_reached
     from specivo.services.link_suggestion_service import compute_for_items, compute_project_chunks
@@ -63,7 +71,7 @@ async def _compute_async(
                 session, project_id, after=after, should_stop=soft_limit_reached
             )
         else:
-            stored = await compute_for_items(session, items)
+            stored = await compute_for_items(session, items, keyword_only=keyword_only)
         await session.commit()
     if project_id is not None and resume is not None:
         compute_similar_links.apply_async(kwargs={"project_id": project_id, "after": list(resume)}, retry=False)
@@ -72,25 +80,19 @@ async def _compute_async(
 
 @celery_app.task
 def sweep_similar_links() -> list[int]:
-    """Queue a full suggested links computation for every project with embeddings (beat, daily)."""
+    """Queue a full suggested links computation for every project with indexed content (beat, daily)."""
     queued: list[int] = run_async(_sweep_async())
     return queued
 
 
 async def _sweep_async() -> list[int]:
-    from specivo.services.link_suggestion_service import (
-        default_model_id,
-        dispatch_compute,
-        projects_with_vectors_or_embeddings,
-    )
+    from specivo.services.link_suggestion_policy import projects_to_sweep
+    from specivo.services.link_suggestion_service import dispatch_compute
 
     async with beat_lock(_SWEEP_LOCK_KEY, _SWEEP_LOCK_TIMEOUT) as acquired:
         if not acquired:
             logger.debug("Suggested links sweep skipped: another worker holds the lock")
             return []
         async with task_session() as session:
-            model_id = await default_model_id(session)
-            if model_id is None:
-                return []
-            project_ids = await projects_with_vectors_or_embeddings(session, model_id)
+            project_ids = await projects_to_sweep(session)
     return [project_id for project_id in project_ids if dispatch_compute(project_id=project_id)]

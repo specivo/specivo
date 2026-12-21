@@ -629,3 +629,11 @@ model's files are missing in that container), `other_model` (the `api` and the w
 models; restart both after changing the model). When the `api` and the worker have different
 `SECRET_KEY`s, the `api` log shows the timeout message above and the worker log shows `Dropped a
 query embedding request this worker cannot read`: give both the same `SECRET_KEY`. The worker logs `Not answering search query embeddings yet: ...` while it cannot embed. See [Where search queries are embedded](configuration.md#query-embedding).
+
+## Link suggestions without an embedding model
+
+Under **Project settings → General**, set **Link suggestion method** to **Automatic** to use stored vectors from the
+active default model when the project has them. Otherwise, Specivo finds issues and wiki pages with similar wording
+using the project's full-text search language. You can also select **Similar wording**, **Similar meaning**, or **Off**.
+The **Keyword similarity threshold** defaults to 0.25. Raising it gives fewer suggestions. The nightly sweep refreshes
+the project’s suggestions, and indexing updates suggestions for changed issues and pages.

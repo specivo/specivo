@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -143,10 +143,11 @@ class LinkEdgeOut(BaseModel):
         default=None,
         description=(
             "The link text as written, when it differs from the target; for typed_link its type (documents, "
-            "implements, decided_in, supersedes, see_also); for similar the cosine score, e.g. 0.874; for mentions "
+            "implements, decided_in, supersedes, see_also); for similar the similarity score, e.g. 0.874; for mentions "
             "the model's confidence, e.g. 0.85"
         ),
     )
+    method: Literal["embedding", "keyword"] | None = Field(default=None, description="Method for similar edges")
     relation_type: str | None = Field(default=None, description="For relations, labelled from the source's side")
     via: str | None = Field(default=None, description="The comment the link is written in, e.g. ACME-12#3")
     broken: bool = Field(default=False, description="The target does not exist; target is the ref as written")

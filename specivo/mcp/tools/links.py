@@ -207,7 +207,11 @@ async def _suggestion_lines(session: AsyncSession, user: User, root: tuple[str, 
         session, user, root, direction="both", kinds=[KIND_SIMILAR], limit=SIMILAR_LINKS_INLINE_LIMIT
     )
     nodes = {n.ref: n for n in graph.nodes}
-    items = [_link_item(nodes[edge.target]) for edge in graph.edges if edge.suggested and edge.target in nodes]
+    items = [
+        f"{_link_item(nodes[edge.target])} ({'keyword' if edge.method == 'keyword' else 'semantic'})"
+        for edge in graph.edges
+        if edge.suggested and edge.target in nodes
+    ]
     if not items:
         return []
     return ["Possibly related (suggested, not linked): " + "; ".join(items[:SIMILAR_LINKS_INLINE_LIMIT])]

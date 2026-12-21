@@ -271,7 +271,7 @@ agents confirm, is recorded in the [audit log](../install/audit-log.md) as `acce
 
 ## Possibly related: suggested links
 
-When semantic search is on (the bundled embedding model is installed), Specivo also suggests links
+Specivo suggests links
 that nobody wrote: issues and wiki pages of the same project whose content is close to each other
 and that are not linked in any way yet. They are hints, not links. You find them in two places:
 
@@ -291,7 +291,8 @@ suggested only when the two items are clearly closer to each other than two typi
 same project. Specivo checks this by comparing the two items after removing what all of the
 project's items have in common. The score shown is still the plain one. A project with fewer than
 10 issues and pages whose text has been embedded gets no suggestions, because there are too few
-items to tell what is typical.
+items to tell what is typical. The same minimum applies to keyword suggestions. See
+[Link suggestions without an embedding model](../install/semantic-search.md#link-suggestions-without-an-embedding-model).
 
 If you may link the two items, each suggestion has a **Link as** choice and two buttons:
 

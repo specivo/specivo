@@ -34,7 +34,7 @@ from specivo.models.issue import Issue
 from specivo.models.wiki import WikiContent, WikiPage
 from specivo.services.entity_link_model import NodeKey
 from specivo.services.entity_link_types import DECISION, ISSUE, WIKI_PAGE
-from specivo.services.link_suggestion_service import plain_preview
+from specivo.services.link_suggestion_previews import plain_preview
 from specivo.services.markdown_sections import split_into_sections
 
 #: Names shorter than this are not looked for in a page (a two-letter title would match anywhere).

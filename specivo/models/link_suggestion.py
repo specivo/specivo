@@ -17,8 +17,10 @@ suggested again for that model; an accepted one becomes a real link.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Final
 
-from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, func, text
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, func, text
+from sqlalchemy.dialects.postgresql import ARRAY, REAL
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
@@ -27,6 +29,9 @@ STATUS_SUGGESTED = "suggested"
 STATUS_ACCEPTED = "accepted"
 STATUS_DISMISSED = "dismissed"
 SUGGESTION_STATUSES = (STATUS_SUGGESTED, STATUS_ACCEPTED, STATUS_DISMISSED)
+
+METHOD_EMBEDDING: Final = "embedding"
+METHOD_KEYWORD: Final = "keyword"
 
 ITEM_ISSUE = "issue"
 ITEM_WIKI_PAGE = "wiki_page"
@@ -54,6 +59,10 @@ class EntitySuggestion(Base):
         CheckConstraint(
             "status IN ('suggested', 'accepted', 'dismissed')",
             name="ck_entity_suggestions_status",
+        ),
+        CheckConstraint(
+            "(method = 'embedding' AND model_id IS NOT NULL) OR (method = 'keyword' AND model_id IS NULL)",
+            name="ck_entity_suggestions_method_model",
         ),
         CheckConstraint("score >= -1 AND score <= 1", name="ck_entity_suggestions_score"),
         Index(
@@ -86,7 +95,8 @@ class EntitySuggestion(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
-    model_id: Mapped[int] = mapped_column(ForeignKey("embedding_models.id", ondelete="CASCADE"), nullable=False)
+    model_id: Mapped[int | None] = mapped_column(ForeignKey("embedding_models.id", ondelete="CASCADE"))
+    method: Mapped[str] = mapped_column(String(10), nullable=False, server_default=METHOD_EMBEDDING)
     source_issue_id: Mapped[int | None] = mapped_column(ForeignKey("issues.id", ondelete="CASCADE"), nullable=True)
     source_wiki_page_id: Mapped[int | None] = mapped_column(
         ForeignKey("wiki_pages.id", ondelete="CASCADE"), nullable=True
@@ -122,3 +132,26 @@ class EntitySuggestion(Base):
 
     def __repr__(self) -> str:
         return f"<EntitySuggestion {self.source} ~ {self.target} {self.score:.3f} {self.status}>"
+
+
+class EntityKeywordProfile(Base):
+    """The most distinctive lexemes of an indexed issue or wiki page."""
+
+    __tablename__ = "entity_keyword_profiles"
+    __table_args__ = (Index("ix_entity_keyword_profiles_lexemes", "lexemes", postgresql_using="gin"),)
+
+    search_source_id: Mapped[int] = mapped_column(ForeignKey("search_sources.id", ondelete="CASCADE"), primary_key=True)
+    lexemes: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    weights: Mapped[list[float]] = mapped_column(ARRAY(REAL), nullable=False)
+    frequencies: Mapped[list[int]] = mapped_column(ARRAY(Integer), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class ProjectLexemeStat(Base):
+    """The number of a project's documents that contain a lexeme."""
+
+    __tablename__ = "project_lexeme_stats"
+
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    lexeme: Mapped[str] = mapped_column(Text, primary_key=True)
+    ndoc: Mapped[int] = mapped_column(Integer, nullable=False)
