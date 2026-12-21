@@ -216,7 +216,7 @@ async def test_partition_swap_names_the_locked_dependent_table() -> None:
                 error="another session holds a lock on public.agent_work_activities; retry when idle",
             )
         assert await _rows("SELECT version_num FROM alembic_version") == [("0167",)]
-        assert await _rows("SELECT relkind FROM pg_class WHERE oid = 'ai_usage_entries'::regclass") == [("r",)]
+        assert await _rows("SELECT relkind::text FROM pg_class WHERE oid = 'ai_usage_entries'::regclass") == [("r",)]
     finally:
         await engine.dispose()
         _alembic("upgrade", "head")
