@@ -25,7 +25,7 @@ def patch_query_vector() -> None:
             f"specivo.services.search_service.{_TARGET} is gone: update bench/patches.py to the new embedding step"
         )
 
-    async def fixed(_service: Any, _query: str, _model: Any) -> str:
+    async def fixed(_service: Any, _query: str, _model: Any, _session: Any = None) -> str:
         return QUERY_VECTOR
 
     setattr(search_service, _TARGET, fixed)
