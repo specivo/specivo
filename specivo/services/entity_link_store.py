@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import Select, delete, select, tuple_
+from sqlalchemy import Select, delete, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.entity_link import (
@@ -44,6 +44,7 @@ from specivo.models.entity_link import (
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.project import ProjectKeyAlias
 from specivo.models.provenance import ORIGIN_TEXT
+from specivo.services.entity_link_source import TextLinkSource
 from specivo.services.markdown_service import FoundLink
 
 # The column of ``entity_links`` holding each source type's id.
@@ -153,15 +154,13 @@ def _source_column(source_type: str) -> str:
     return name
 
 
-async def store_text_links(
-    session: AsyncSession, source_type: str, source_id: int, project_id: int, rows: Iterable[TextLinkRow]
-) -> None:
+async def store_text_links(session: AsyncSession, source: TextLinkSource, rows: Iterable[TextLinkRow]) -> None:
     """Make the text links of one source equal *rows*, keeping the row of each link still there."""
-    column = _source_column(source_type)
+    column = _source_column(source.source_type)
     existing = (
         await session.scalars(
             select(EntityLink)
-            .where(getattr(EntityLink, column) == source_id, EntityLink.kind.in_(TEXT_KINDS))
+            .where(getattr(EntityLink, column) == source.source_id, EntityLink.kind.in_(TEXT_KINDS))
             .execution_options(populate_existing=True)
         )
     ).all()
@@ -175,16 +174,18 @@ async def store_text_links(
         for name in _MUTABLE_FIELDS:
             if getattr(link, name) != getattr(row, name):
                 setattr(link, name, getattr(row, name))
-        if link.source_project_id != project_id:  # the source moved to another project
-            link.source_project_id = project_id
+        if link.source_project_id != source.project_id:  # the source moved to another project
+            link.source_project_id = source.project_id
     if gone:
         await session.execute(
             delete(EntityLink).where(EntityLink.id.in_(gone)).execution_options(synchronize_session=False)
         )
     session.add_all(
         EntityLink(
-            source_type=source_type,
-            source_project_id=project_id,
+            source_type=source.source_type,
+            source_project_id=source.project_id,
+            created_at=source.created_at,
+            indexed_at=func.now(),
             kind=r.kind,
             target_type=r.target_type,
             target_issue_id=r.target_issue_id,
@@ -195,7 +196,7 @@ async def store_text_links(
             display_text=r.display_text,
             prefix_project_id=r.prefix_project_id,
             origin=ORIGIN_TEXT,
-            **{column: source_id},
+            **{column: source.source_id},
         )
         for r in wanted.values()
     )
