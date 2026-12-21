@@ -19,6 +19,8 @@ from specivo.services.search_eval import parse_golden
 
 pytestmark = pytest.mark.unit
 
+_SID = "0193f6a2-7c00-7000-8000-000000000001"
+
 TASK = "specivo.tasks.cleanup.purge_search_impressions"
 
 
@@ -86,9 +88,9 @@ def test_search_ids_are_uuid7():
     [
         (None, "1"),
         ("not-a-uuid", "1"),
-        (str(uuid.uuid4()), "0"),
-        (str(uuid.uuid4()), "x"),
-        (str(uuid.uuid4()), "99999"),
+        (_SID, "0"),
+        (_SID, "x"),
+        (_SID, "99999"),
     ],
 )
 def test_a_malformed_open_is_ignored(sid: str | None, rank: str):
@@ -96,8 +98,7 @@ def test_a_malformed_open_is_ignored(sid: str | None, rank: str):
 
 
 def test_a_wellformed_open_parses():
-    sid = uuid.uuid4()
-    assert si._parse_open(str(sid), "3") == (sid, 3)
+    assert si._parse_open(_SID, "3") == (uuid.UUID(_SID), 3)
 
 
 # --- the purge task -----------------------------------------------------------
