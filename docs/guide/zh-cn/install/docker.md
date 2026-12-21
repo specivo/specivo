@@ -2,41 +2,41 @@
 description: 用 Docker 安装 Specivo：克隆仓库、运行 docker compose up、创建第一个管理员账户，然后通过 9933 端口登录。
 ---
 
-# Docker 快速上手 {#quick-start-with-docker}
+# 使用 Docker 快速开始 {#quick-start-with-docker}
 
-这是运行 Specivo 的推荐方式。你需要克隆仓库（取 compose 文件和 nginx 配置）、启动整个服务栈，再创建第一个管理员用户。应用镜像从 Docker Hub（或 GitHub Container Registry，见下文）拉取，无需自行构建。
+这是运行 Specivo 的推荐方式：克隆仓库（获取 compose 文件和 nginx 配置），启动整套服务，然后创建第一个管理员用户。应用镜像和媒体镜像从 Docker Hub 拉取（也可以从 GitHub Container Registry 拉取，见下文），无需自行构建。
 
 ## 1. 克隆并启动 {#1-clone-and-start}
 
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
-[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\nPOSTGRES_PASSWORD=%s\nVALKEY_PASSWORD=%s\n' "$(openssl rand -hex 64)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\nPOSTGRES_PASSWORD=%s\nVALKEY_PASSWORD=%s\nMEDIA_VALKEY_PASSWORD=%s\n' "$(openssl rand -hex 64)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)
 docker compose up -d
 ```
 
-第二行会把三个新的随机机密写入 `.env`：`SECRET_KEY`、内置 PostgreSQL 的密码（`POSTGRES_PASSWORD`）和内置 Valkey 的密码（`VALKEY_PASSWORD`）。没有它们，Compose 会拒绝启动：它们没有任何内置默认值。密钥用于签名登录令牌并加密 Specivo 存储的机密；数据库和缓存服务器只接受各自的密码。请保留这个文件，参见[配置](configuration.md#secrets-secret_key)。更想用问答的方式？`make configure` 会询问端口、数据目录和第一个管理员，并为你写出完整的 `.env`。
+这条命令会创建 `.env`，其中包含随机生成的签名密钥、PostgreSQL 和 Valkey 的密码，以及供隔离的媒体 worker 单独使用的 Valkey 密码。缺少这些值，Compose 会拒绝启动：它们没有内置默认值。签名密钥用于签发登录令牌，并加密 Specivo 保存的各类机密；数据库和缓存服务器只接受各自的密码。请保留这个文件，详见[配置](configuration.md#secrets-secret_key)。更喜欢回答问题而不是敲命令？`make configure` 会询问端口、数据目录和第一个管理员，并替你写好整个 `.env`。
 
-`docker compose up -d` 会拉取 `specivo/specivo:latest`（以及 Postgres、Valkey 和 nginx 镜像），然后在后台启动所有服务。首次运行需要等待镜像下载，稍等片刻即可。
+`docker compose up -d` 会拉取 `specivo/specivo:latest` 和 `specivo/specivo:latest-media`，以及 Postgres、Valkey 和 nginx 镜像。只有 `celery-media` 使用包含 `ffprobe` 的那个镜像。该命令在后台启动各个服务。首次运行需要下载镜像，要稍等片刻。
 
-!!! tip "Docker Hub 被屏蔽或速度很慢？"
-    每个发布版本也会同步发布到 GitHub Container Registry，地址为 `ghcr.io/specivo/specivo`，标签和镜像摘要与 Docker Hub 完全一致。要从那里拉取，在运行 `docker compose up -d` 之前，把下面这行写进 `.env`（与 `docker-compose.yml` 放在同一目录）：
+!!! tip "Docker Hub 无法访问或速度慢？"
+    每个版本也会同步发布到 GitHub Container Registry，镜像名为 `ghcr.io/specivo/specivo`，标签和镜像摘要都与 Docker Hub 上的相同。要从那里拉取，在运行 `docker compose up -d` 之前，把下面这行写入 `.env`（与 `docker-compose.yml` 位于同一目录）：
 
     ```bash
     SPECIVO_IMAGE=ghcr.io/specivo/specivo
     ```
 
-    这不需要 GitHub 账号。Postgres、Valkey 和 nginx 镜像仍然来自 Docker Hub；如果 Docker Hub 无法访问，请为它们配置镜像加速源。
+    不需要 GitHub 账号。Postgres、Valkey 和 nginx 镜像仍然来自 Docker Hub；如果 Docker Hub 无法访问，请为这几个镜像配置镜像加速源（registry mirror）。
 
-可以这样查看启动过程：
+可以查看启动过程：
 
 ```bash
 docker compose ps
 docker compose logs -f api
 ```
 
-!!! note "迁移和种子数据会自动完成"
-    API 容器的入口脚本会等待数据库就绪，应用全部迁移，并写入默认的追踪器（Tracker）、状态、优先级和元数据预设。走 Docker 路线时，你**不需要**手动运行 `migrate` 或 `seed`：等 `api` 服务进入健康状态，数据库就已经准备好了。
+!!! note "数据库迁移和初始数据会自动完成"
+    API 容器的入口脚本会等待数据库就绪，执行全部数据库迁移，并写入默认的追踪器、状态、优先级和元数据预设。使用 Docker 部署时，**不需要**手动运行 `migrate` 或 `seed`：`api` 服务状态变为 healthy 时，数据库已经准备就绪。
 
 ## 2. 创建第一个管理员用户 {#2-create-the-first-admin-user}
 
@@ -55,18 +55,18 @@ docker compose exec api python -m specivo.cli.admin create \
 
 ## 上生产环境之前 {#before-you-go-to-production}
 
-默认配置是为快速本地体验调优的，不适合对外部署。有三处需要留意：
+默认配置是为本地快速启动调校的，不适合直接对外部署。有三件事需要留意：
 
-!!! warning "保管好你的 SECRET_KEY"
-    没有默认密钥：部署栈只会用你的 `.env` 中的 `SECRET_KEY` 启动。不要与他人分享它，要和数据库一起备份，也不要在运行中的安装上更换它。`POSTGRES_PASSWORD` 也一样：PostgreSQL 只在首次创建数据库时应用它，之后不要只改 `.env` 而不在数据库中同时修改。参见 [配置](configuration.md#secrets-secret_key)。
+!!! warning "妥善保管 SECRET_KEY"
+    没有默认密钥：只有 `.env` 中设置了 `SECRET_KEY`，整套服务才能启动。不要泄露它，备份数据库时一并备份它，并且绝不要在已运行的实例上修改它。`POSTGRES_PASSWORD` 也是如此：PostgreSQL 只在首次创建数据库时应用这个密码，之后如果要改，必须同时在数据库内部修改。详见[配置](configuration.md#secrets-secret_key)。
 
-!!! tip "锁定版本"
-    `latest` 方便试用，但正式部署应锁定到具体版本，让每次升级都是有意为之。在 `.env` 中设置 `SPECIVO_VERSION`（例如 `SPECIVO_VERSION=0.1.10`），然后重新运行 `docker compose up -d`。
+!!! tip "固定版本"
+    `latest` 适合试用，但正式部署时应固定到某个具体版本，让每次升级都是有意为之。在 `.env` 中设置 `SPECIVO_VERSION`（例如 `SPECIVO_VERSION=0.1.10`），然后重新运行 `docker compose up -d`。
 
-!!! tip "按主机规格配置数据库"
-    自带的 PostgreSQL 默认使用 `small` 设置档位，在 2 GB 内存的主机上也能安全运行。主机内存达到 8 GB 或以上时，在 `.env` 中设置 `DB_PROFILE=medium`（32 GB 起可设为 `large`，同时设置 `DB_SHM_SIZE=4g`），然后运行 `docker compose up -d`。参见 [PostgreSQL 设置档位](configuration.md#postgresql-profiles)。
+!!! tip "按主机规格调整数据库"
+    内置的 PostgreSQL 默认使用 `small` 配置档，在 2 GB 内存的主机上可以安全运行。主机内存达到 8 GB 或以上时，在 `.env` 中设置 `DB_PROFILE=medium`（32 GB 起可设为 `large`，并同时设置 `DB_SHM_SIZE=4g`），然后运行 `docker compose up -d`。详见 [PostgreSQL 配置档](configuration.md#postgresql-profiles)。
 
-准备加固安装时，请通读 [配置](configuration.md)，其中涵盖密钥、注册模式、CORS、SMTP，以及如何接入外部数据库。
+准备加固部署时，请通读[配置](configuration.md)一文，其中涵盖机密管理、注册模式、CORS、SMTP，以及如何连接外部数据库。
 
 ## 停止与重启 {#stopping-and-restarting}
 
