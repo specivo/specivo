@@ -65,6 +65,7 @@ from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
 from specivo.services import entity_link_digest as link_digest
 from specivo.services.entity_link_decisions import DECISION_KINDS
 from specivo.services.entity_link_frontier import frontier_edges
+from specivo.services.entity_link_hub_roots import is_hub_ref, resolve_hub_root
 from specivo.services.entity_link_kinds import (
     KIND_ATTACHMENT,
     KIND_SIMILAR,
@@ -85,9 +86,7 @@ from specivo.services.entity_link_nodes import (
     HUB_KINDS,
     HUB_KINDS_OF,
     HUB_TYPES,
-    is_hub_ref,
     member_kinds,
-    resolve_hub_root,
 )
 from specivo.services.entity_link_project_seeds import project_seeds
 from specivo.services.entity_link_reader import GraphReader
@@ -628,7 +627,7 @@ class EntityLinkService:
         limit = max(1, min(limit, ENTITY_LINKS_MAX_LIMIT))
 
         reader = reader or GraphReader(session, user)
-        clock = _clock(session, window, reader)
+        clock = reader.hubs.set_window(window)
         wanted = _kinds_in(wanted, window)
         reader.hubs.kinds = wanted
         model_id = await _similar_model(session, wanted)
@@ -685,7 +684,7 @@ class EntityLinkService:
         wanted, _explicit = _check_read("out", 1, kinds, default_kinds)
         limit = max(1, min(limit, ENTITY_LINKS_MAX_LIMIT))
         reader = GraphReader(session, user)
-        clock = _clock(session, window, reader)
+        clock = reader.hubs.set_window(window)
         wanted = _kinds_in(wanted, window)
         reader.hubs.kinds = wanted
         seeds = await project_seeds(
@@ -903,19 +902,6 @@ async def _similar_model(session: AsyncSession, wanted: frozenset[str]) -> int |
     return await default_model_id(session)
 
 
-def _clock(session: AsyncSession, window: TimeWindow | None, reader: GraphReader) -> EdgeClock | None:
-    """The edge clock of a read with a *window* (``entity_link_time``); None for a read without times.
-
-    Also hands the window to the reader's hub members, so that ``as_of`` reads no member created later.
-    """
-    if window is None:
-        return None
-    from specivo.services.entity_link_time import EdgeClock
-
-    reader.hubs.window = window
-    return EdgeClock(session, window, reader.user)
-
-
 def _kinds_in(wanted: frozenset[str], window: TimeWindow | None) -> frozenset[str]:
     """The kinds a read with *window* reads: never suggestions ``as_of`` a time (they are no link that existed)."""
     return wanted - {KIND_SIMILAR} if window is not None and window.as_of is not None else wanted
@@ -957,7 +943,7 @@ async def resolve_root(session: AsyncSession, user: User, ref: str, *, hubs: boo
     Hub refs (``tag:ACME/<name>``, ``component:ACME/<value>``,
     ``metadata:ACME/<key>/<value>``, ``version:ACME/<name>``,
     ``sprint:ACME/<name>``, ``user:<login>``) are resolved by
-    ``entity_link_nodes.resolve_hub_root`` when *hubs* is true; otherwise
+    ``entity_link_hub_roots.resolve_hub_root`` when *hubs* is true; otherwise
     they are not found, so an issue or page route never serves a hub.
     Item refs go to their type's handler (``entity_link_types``); a ref of a
     type that cannot be a root is not found.

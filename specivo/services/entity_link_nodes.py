@@ -59,21 +59,19 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.sql_ids import id_in
 from specivo.core.time_window import TimeWindow
 from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
-from specivo.models.member import Member
 from specivo.models.project import Project
 from specivo.models.sprint import Sprint
 from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.models.wiki import WikiPage
-from specivo.services.api_key_scope import is_global_admin
 from specivo.services.entity_link_concepts import (
     KIND_MENTIONS,
     NODE_CONCEPT,
@@ -82,7 +80,6 @@ from specivo.services.entity_link_concepts import (
     concept_member_edges,
     concept_projects,
     describe_concepts,
-    resolve_concept,
     visible_concepts,
 )
 from specivo.services.entity_link_people import (
@@ -90,13 +87,13 @@ from specivo.services.entity_link_people import (
     PeopleReader,
     decide_people,
     describe_people,
-    listable_people,
 )
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
 
     from specivo.services.entity_link_model import LinkNode, NodeKey, _RawEdge
+    from specivo.services.entity_link_time import EdgeClock
 
 KIND_TAGGED = "tagged"
 KIND_IN_COMPONENT = "in_component"
@@ -138,6 +135,9 @@ DEFAULT_GRAPH_METADATA_KEYS: tuple[str, ...] = (COMPONENT_KEY,)
 COMMITS_KEY = "commits"
 
 _SHA = re.compile(r"^[0-9a-f]{7,64}$")
+
+#: A windowed field-hub read scans at most this many rows per member it may keep (``cap``).
+DATED_SCAN_FACTOR = 10
 _PROJECT_REF_SCHEMES = (NODE_TAG, NODE_COMPONENT, NODE_METADATA, NODE_VERSION, NODE_SPRINT, NODE_CONCEPT)
 HUB_REF_SCHEMES = (*_PROJECT_REF_SCHEMES, NODE_USER)
 
@@ -226,15 +226,17 @@ def field_edges(row: Any, kinds: frozenset[str]) -> list[_RawEdge]:
 
 
 async def _tag_edges(
-    session: AsyncSession, issues: set[int], pages: set[int], limit: int, tag_projects: set[int] | None
+    hubs: HubReader, issues: set[int], pages: set[int], limit: int, tag_projects: set[int] | None
 ) -> tuple[list[_RawEdge], bool]:
     """The ``tagged`` edges of many issues and pages, at most *limit* rows, only of *tag_projects* when given."""
     conditions: list[ColumnElement[bool]] = [id_in(TagLink.issue_id, issues)] if issues else []
     conditions += [id_in(TagLink.wiki_page_id, pages)] if pages else []
-    stmt = select(TagLink.tag_id, TagLink.issue_id, TagLink.wiki_page_id).where(or_(*conditions))
+    stmt = select(TagLink.tag_id, TagLink.issue_id, TagLink.wiki_page_id).where(
+        or_(*conditions), hubs.window.clause(TagLink.created_at)
+    )
     if tag_projects is not None:
         stmt = stmt.join(Tag, Tag.id == TagLink.tag_id).where(id_in(Tag.project_id, tag_projects))
-    rows = (await session.execute(stmt.order_by(TagLink.tag_id, TagLink.id).limit(limit))).all()
+    rows = (await hubs.session.execute(stmt.order_by(TagLink.tag_id, TagLink.id).limit(limit))).all()
     edges: list[_RawEdge] = []
     for tag_id, issue_id, page_id in rows:
         item: NodeKey = ("issue", issue_id) if issue_id is not None else ("wiki_page", page_id)
@@ -243,7 +245,7 @@ async def _tag_edges(
 
 
 async def hub_edges_of(
-    session: AsyncSession,
+    hubs: HubReader,
     issues: set[int],
     pages: set[int],
     kinds: frozenset[str],
@@ -260,10 +262,10 @@ async def hub_edges_of(
     edges: list[_RawEdge] = []
     hit = False
     if KIND_TAGGED in kinds and (issues or pages):
-        edges, hit = await _tag_edges(session, issues, pages, limit, tag_projects)
+        edges, hit = await _tag_edges(hubs, issues, pages, limit, tag_projects)
     if issues and kinds & FIELD_KINDS:
         rows = (
-            await session.execute(
+            await hubs.session.execute(
                 select(*FIELD_COLUMNS)
                 .join(Project, Project.id == Issue.project_id)
                 .where(id_in(Issue.id, issues))
@@ -275,7 +277,7 @@ async def hub_edges_of(
         for row in rows:
             edges.extend(field_edges(row, kinds))
     if KIND_MENTIONS in kinds and (issues or pages):
-        concept_edges, concept_hit = await concept_edges_of(session, issues, pages, limit)
+        concept_edges, concept_hit = await concept_edges_of(hubs.session, issues, pages, limit, window=hubs.window)
         edges.extend(concept_edges)
         hit = hit or concept_hit
     return edges, hit
@@ -334,12 +336,20 @@ class HubReader:
         self._clause: ColumnElement[bool] | None = None
         # The read's time window: with ``as_of``, members created later are not read at all.
         self.window = TimeWindow()
-        # Whether a member read stopped at its cap while a window was set: the window then
-        # applies to the newest members only, so the read is marked truncated.
+        self.clock: EdgeClock | None = None
+        # Whether a windowed member read found enough matching members to reach its cap.
         self.capped = False
         # The kinds of the read: a person's degree counts the items that point at them through these.
         self.kinds: frozenset[str] = frozenset({KIND_ASSIGNED_TO})
         self.people = PeopleReader(self)
+
+    def set_window(self, window: TimeWindow | None) -> EdgeClock | None:
+        from specivo.services.entity_link_time import EdgeClock
+
+        self.window = window or TimeWindow()
+        self.capped = False
+        self.clock = EdgeClock(self.session, window, self.user) if window is not None else None
+        return self.clock
 
     # -- project permissions -------------------------------------------------
 
@@ -451,23 +461,76 @@ class HubReader:
         return await self._field_members(hub, cap) + people
 
     async def _field_members(self, hub: NodeKey, cap: int) -> list[_RawEdge]:
-        """The issues (and, for a tag, pages) whose own row or tag links point at *hub*."""
+        """Visible fields are read in id pages until the window has enough members."""
+        if hub[0] == NODE_TAG:
+            return await self._tag_members(hub, cap)
+
         kind = HUB_KIND_OF[hub[0]]
         stmt = select(Issue.id).where(self._member_condition(hub), self.window.created_clause(Issue.created_at))
-        stmt = stmt.order_by(Issue.id.desc()).limit(cap)
         clause = await self.issue_clause()
         if clause is not None:
             stmt = stmt.where(clause)
-        members: list[NodeKey] = [("issue", issue_id) for issue_id in (await self.session.execute(stmt)).scalars()]
-        self.count_cap(members, cap)
-        if hub[0] == NODE_TAG and await self.wiki_readable(self._hub_project[hub]):
-            pages = select(WikiPage.id).join(TagLink, TagLink.wiki_page_id == WikiPage.id)
-            pages = pages.where(
-                TagLink.tag_id == hub[1], WikiPage.deleted_at.is_(None), self.window.created_clause(WikiPage.created_at)
+        if self.window.until is not None:
+            stmt = stmt.where(Issue.created_at < self.window.until)
+        if self.clock is None or not self.window.active:
+            ids = await self.session.scalars(stmt.order_by(Issue.id.desc()).limit(cap))
+            return [hub_edge(("issue", issue_id), hub, kind) for issue_id in ids]
+        return await self._dated_field_members(stmt, hub, cap, self.clock)
+
+    async def _dated_field_members(self, stmt: Select[int], hub: NodeKey, cap: int, clock: EdgeClock) -> list[_RawEdge]:
+        """Members the window keeps, newest first, from at most ``DATED_SCAN_FACTOR * cap`` scanned rows.
+
+        A narrow window on a large hub keeps few of the rows it reads: the scan
+        stops at its bound and the read counts as capped, so a single request
+        never walks every member of the hub.
+        """
+        scan_limit = cap * DATED_SCAN_FACTOR
+        page_size = max(128, min(cap, 512))
+        edges: list[_RawEdge] = []
+        scanned = 0
+        query = stmt
+        while len(edges) < cap:
+            size = min(page_size, scan_limit - scanned)
+            members = (await self.session.scalars(query.order_by(Issue.id.desc()).limit(size))).all()
+            scanned += len(members)
+            batch = [hub_edge(("issue", item), hub, HUB_KIND_OF[hub[0]]) for item in members]
+            edges.extend(await clock.keep(batch))
+            if len(members) < size:
+                break
+            if scanned >= scan_limit:
+                # Rows may remain past the bound: the members read are not all there are.
+                self.capped = self.capped or len(edges) < cap
+                break
+            query = stmt.where(Issue.id < members[-1])
+        return list(self.count_cap(edges[:cap], cap))
+
+    async def _tag_members(self, hub: NodeKey, cap: int) -> list[_RawEdge]:
+        window = self.window
+        tag_date = window.clause(TagLink.created_at)
+        issues = (
+            select(Issue.id)
+            .join(TagLink, TagLink.issue_id == Issue.id)
+            .where(TagLink.tag_id == hub[1], tag_date, window.created_clause(Issue.created_at))
+        )
+        clause = await self.issue_clause()
+        if clause is not None:
+            issues = issues.where(clause)
+        ids = (await self.session.scalars(issues.order_by(Issue.id.desc()).limit(cap))).all()
+        members: list[NodeKey] = [("issue", item) for item in self.count_cap(ids, cap)]
+        if await self.wiki_readable(self._hub_project[hub]):
+            pages = (
+                select(WikiPage.id)
+                .join(TagLink, TagLink.wiki_page_id == WikiPage.id)
+                .where(
+                    TagLink.tag_id == hub[1],
+                    tag_date,
+                    WikiPage.deleted_at.is_(None),
+                    window.created_clause(WikiPage.created_at),
+                )
             )
-            tagged = (await self.session.execute(pages.order_by(WikiPage.id.desc()).limit(cap))).scalars().all()
-            members += [("wiki_page", page_id) for page_id in self.count_cap(tagged, cap)]
-        return [hub_edge(member, hub, kind) for member in members]
+            ids = (await self.session.scalars(pages.order_by(WikiPage.id.desc()).limit(cap))).all()
+            members.extend(("wiki_page", item) for item in self.count_cap(ids, cap))
+        return [hub_edge(member, hub, KIND_TAGGED) for member in members]
 
     def count_cap[T](self, rows: Sequence[T], cap: int) -> Sequence[T]:
         """Note when a member read with a window stopped at *cap* (see ``capped``); returns *rows*."""
@@ -478,8 +541,6 @@ class HubReader:
     @staticmethod
     def _member_condition(hub: NodeKey) -> ColumnElement[bool]:
         node_type, node_id = hub
-        if node_type == NODE_TAG:
-            return Issue.id.in_(select(TagLink.issue_id).where(TagLink.tag_id == int(node_id)))
         if node_type == NODE_VERSION:
             return Issue.fixed_version_id == int(node_id)
         if node_type == NODE_SPRINT:
@@ -628,122 +689,3 @@ async def attachment_counts(session: AsyncSession, user: User, nodes: Iterable[N
     ):
         counts[(node_types[container], container_id)] = count
     return counts
-
-
-# ---------------------------------------------------------------------------
-# Roots
-# ---------------------------------------------------------------------------
-
-
-def is_hub_ref(ref: str) -> bool:
-    scheme, sep, _rest = ref.partition(":")
-    return bool(sep) and scheme.strip().lower() in HUB_REF_SCHEMES
-
-
-async def resolve_hub_root(session: AsyncSession, user: User, ref: str) -> NodeKey:
-    """Resolve ``tag:``, ``component:``, ``metadata:``, ``version:``, ``sprint:``, ``concept:`` or ``user:`` refs.
-
-    Only what *user* may see: a concept only when a source they may see mentions it.
-
-    A project the user cannot reach, a permission they lack and a name that
-    does not exist all answer "not found", as for issues.
-    """
-    from specivo.core.exceptions import NotFoundError
-
-    scheme, _sep, rest = ref.partition(":")
-    scheme = scheme.strip().lower()
-    rest = rest.strip()
-    if scheme == NODE_USER:
-        return await _resolve_user(session, user, rest)
-    project_key, sep, name = rest.partition("/")
-    if not sep or not name.strip() or not project_key.strip():
-        shape = "metadata:PROJECT_KEY/<key>/<value>" if scheme == NODE_METADATA else f"{scheme}:PROJECT_KEY/<name>"
-        raise ValueError(f"A {scheme} ref is '{shape}'")
-    project = await _reachable_project(session, user, project_key.strip())
-    hubs = HubReader(session, user)
-    readable = await hubs.issues_readable(project.id)
-    if scheme in (NODE_TAG, NODE_CONCEPT):
-        readable = readable or await hubs.wiki_readable(project.id)
-    if not readable:
-        raise NotFoundError(f"{scheme.capitalize()} {rest!r} not found")
-    if scheme == NODE_CONCEPT:
-        concept_id = await resolve_concept(session, project, name.strip())
-        node: NodeKey = (NODE_CONCEPT, concept_id)
-        if concept_id is not None:
-            await hubs.load([node])
-        if concept_id is None or not hubs.visible(node):
-            raise NotFoundError(f"Concept {rest!r} not found")
-        return node
-    return await _resolve_in_project(session, project, scheme, name.strip(), rest)
-
-
-async def _resolve_in_project(session: AsyncSession, project: Project, scheme: str, name: str, rest: str) -> NodeKey:
-    from specivo.core.exceptions import NotFoundError
-
-    if scheme in (NODE_COMPONENT, NODE_METADATA):
-        key, value = (COMPONENT_KEY, name) if scheme == NODE_COMPONENT else _split_metadata(name)
-        if key not in graph_metadata_keys(project.settings):
-            raise NotFoundError(f"Metadata key {key!r} is not a graph node in {project.key}")
-        return metadata_node(project.id, key, value)
-    models: dict[str, type[Tag] | type[Version] | type[Sprint]] = {
-        NODE_TAG: Tag,
-        NODE_VERSION: Version,
-        NODE_SPRINT: Sprint,
-    }
-    model = models[scheme]
-    match = func.lower(model.name) == name.lower() if scheme == NODE_TAG else model.name == name
-    hub_id = await session.scalar(
-        select(model.id).where(model.project_id == project.id, match).order_by(model.id).limit(1)
-    )
-    if hub_id is None:
-        raise NotFoundError(f"{scheme.capitalize()} {rest!r} not found")
-    return (scheme, hub_id)
-
-
-def _split_metadata(name: str) -> tuple[str, str]:
-    key, sep, value = name.partition("/")
-    if not sep or not key.strip() or not value.strip():
-        raise ValueError("A metadata ref is 'metadata:PROJECT_KEY/<key>/<value>'")
-    return key.strip(), value.strip()
-
-
-async def _reachable_project(session: AsyncSession, user: User, key: str) -> Project:
-    from specivo.core.exceptions import NotFoundError
-    from specivo.services.project_service import ProjectService
-
-    service = ProjectService()
-    try:
-        project = await service.get_by_key(session, key.upper())
-        await service.require_project_access(session, project, user)
-    except NotFoundError:
-        raise NotFoundError(f"Project '{key}' not found") from None
-    return project
-
-
-async def _resolve_user(session: AsyncSession, user: User, login: str) -> NodeKey:
-    """A person the reader may see in a member list: themselves, or a member of a project whose issues they view."""
-    from specivo.core.exceptions import NotFoundError
-    from specivo.services.permission_service import Permission, projects_granting
-
-    not_found = NotFoundError(f"User {login!r} not found")
-    if user.is_anonymous or not login:
-        raise not_found
-    target_id = await session.scalar(
-        select(User.id).where(func.lower(User.login) == login.lower(), User.is_anonymous.is_(False))
-    )
-    if target_id is None:
-        raise not_found
-    if target_id not in await listable_people(session, user, {target_id}):  # the user directory hides them
-        raise not_found
-    if target_id == user.id or is_global_admin(user):
-        return (NODE_USER, target_id)
-    projects = list(
-        (
-            await session.execute(
-                select(Project).where(Project.id.in_(select(Member.project_id).where(Member.user_id == target_id)))
-            )
-        ).scalars()
-    )
-    if not await projects_granting(session, user, projects, Permission.VIEW_ISSUES, module=True):
-        raise not_found
-    return (NODE_USER, target_id)

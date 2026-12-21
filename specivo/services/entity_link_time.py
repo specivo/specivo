@@ -37,9 +37,7 @@ so the node limit counts only nodes in the window, and a second hop starts
 only from nodes reached inside it. With ``as_of`` it also drops the edges to
 an issue created later or a wiki page whose first version is later, and the
 suggested links (they are not links anyone made); hub members created later
-are not read at all. With ``since``/``until``, a hub's members are read
-newest first up to the cap and then filtered, so a capped member read marks
-the graph truncated. The edges reach the clock
+are not read at all. For a hub, the time window applies before the graph's member cap. The edges reach the clock
 already filtered for the reader, so a time filter never decides anything
 about an item the reader may not see, and a link to a missing target is
 judged by its own time, exactly like a link to an existing one.
@@ -55,13 +53,16 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, cast, func, or_, select, true, tuple_
+from sqlalchemy import String, cast, func, inspect, or_, select, true, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+from sqlalchemy.sql.util import ClauseAdapter
 
-from specivo.core.sql_ids import id_in
+from specivo.core.sql_ids import id_in, id_rows, values_in
 from specivo.core.time_window import TimeWindow
 from specivo.models.attachment import Attachment
 from specivo.models.concept import ConceptMention
@@ -113,6 +114,9 @@ _METADATA_FIELD = "issue_metadata"
 # ``journal_details.property`` of a standard field, and of an imported custom field (a metadata key).
 _ATTR = "attr"
 _CUSTOM_FIELD = "cf"
+# Keep composite binds well below asyncpg's parameter ceiling.
+_HISTORY_BATCH = 1_000
+_METADATA_ROWS_PER_ISSUE = 256
 
 _Stamper = Callable[[AsyncSession, list[_RawEdge], "EdgeClock"], Awaitable[None]]
 
@@ -120,6 +124,45 @@ _Stamper = Callable[[AsyncSession, list[_RawEdge], "EdgeClock"], Awaitable[None]
 def _visible_history() -> ColumnElement[bool]:
     """History entries anyone who sees the issue may read: field changes are never in private notes."""
     return Journal.is_private.is_(False)
+
+
+async def visible_parent_change(session: AsyncSession, user: User | None) -> ColumnElement[bool]:
+    """Apply the issue history's visibility rule to the previous parent of each change."""
+    from specivo.services.issue_service import IssueService
+
+    from_nothing = or_(JournalDetail.old_value.is_(None), JournalDetail.old_value == "")
+    if user is None:
+        return or_(JournalDetail.prop_key != _PARENT_FIELD, from_nothing)
+    if user.is_anonymous:
+        return JournalDetail.prop_key != _PARENT_FIELD
+    visible = await IssueService().visible_issues_clause(session, user)
+    # An alias of its own: the callers correlate ``issues`` (the child), and
+    # the previous parent must never be read as that row.
+    previous = aliased(Issue, name="previous_parent")
+    old_ids = select(cast(previous.id, String))
+    if visible is not None:
+        old_ids = old_ids.where(ClauseAdapter(inspect(previous).selectable).traverse(visible))
+    return or_(JournalDetail.prop_key != _PARENT_FIELD, from_nothing, JournalDetail.old_value.in_(old_ids))
+
+
+async def issue_parent_date(session: AsyncSession, user: User) -> ColumnElement[datetime]:
+    """The same visible parent change used by the edge clock, as a scalar SQL expression."""
+    visible = await visible_parent_change(session, user)
+    change = (
+        select(func.max(Journal.created_at))
+        .join(JournalDetail, JournalDetail.journal_id == Journal.id)
+        .where(
+            Journal.issue_id == Issue.id,
+            JournalDetail.property == _ATTR,
+            JournalDetail.prop_key == _PARENT_FIELD,
+            JournalDetail.new_value == cast(Issue.parent_id, String),
+            _visible_history(),
+            visible,
+        )
+        .correlate(Issue)
+        .scalar_subquery()
+    )
+    return func.coalesce(change, Issue.created_at)
 
 
 # ---------------------------------------------------------------------------
@@ -211,10 +254,13 @@ async def _linked_by_repository(
     pairs = {(issue[1], other[1]) for _edge, issue, other in ends if isinstance(other[1], int)}
     if not pairs:
         return
-    rows = await session.execute(
-        select(model.issue_id, column, model.created_at).where(tuple_(model.issue_id, column).in_(pairs))
-    )
-    times = {(issue_id, other): created for issue_id, other, created in rows}
+    stmt = select(model.issue_id, column, model.created_at)
+    times = {}
+    ordered = sorted(pairs)
+    for start in range(0, len(ordered), _HISTORY_BATCH):
+        batch = ordered[start : start + _HISTORY_BATCH]
+        rows = await session.execute(stmt.where(tuple_(model.issue_id, column).in_(batch)))
+        times.update({(issue_id, other): created for issue_id, other, created in rows})
     for edge, issue, other in ends:
         edge.at = times.get((issue[1], other[1]))
 
@@ -277,74 +323,93 @@ _FAMILIES: dict[str, _Stamper] = {
 # ---------------------------------------------------------------------------
 
 
-def _values_under(text: str | None, key: str) -> set[str] | None:
-    """The string values of *key* in a serialized ``issue_metadata`` (None when it cannot be read, e.g. cut short)."""
-    if not text:
-        return set()
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return None
-    if not isinstance(data, dict):
-        return set()
-    raw = data.get(key)
-    values = [raw] if isinstance(raw, str) else raw if isinstance(raw, list) else []
-    return {v.strip().lower() for v in values if isinstance(v, str)}
+@dataclass(frozen=True)
+class _MetadataValue:
+    """One parsed history snapshot, with a text fallback for truncated JSON."""
+
+    values: dict[str, Any]
+    truncated: str = ""
+
+    @classmethod
+    def from_json(cls, text: str | None) -> _MetadataValue:
+        if not text:
+            return cls({})
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return cls({}, text.lower())
+        return cls(data if isinstance(data, dict) else {})
+
+    @classmethod
+    def from_field(cls, key: str, text: str | None) -> _MetadataValue:
+        return cls({key: text})
+
+    def holds(self, key: str, value: str, *, prefix: bool) -> bool:
+        raw = self.values.get(key)
+        values = raw if isinstance(raw, list) else [raw]
+        if self.truncated:
+            return value in self.truncated
+        strings = (v.strip().lower() for v in values if isinstance(v, str))
+        return any(v.startswith(value) for v in strings) if prefix else value in strings
 
 
-def _holds(text: str | None, key: str, value: str) -> bool:
-    """Whether a serialized ``issue_metadata`` holds *value* under *key* (a commit SHA: as a prefix)."""
-    values = _values_under(text, key)
-    if values is None:
-        # A value stored cut short: judge by the text itself.
-        return value in (text or "").lower()
-    if key == COMMITS_KEY:
-        return any(v.startswith(value) for v in values)
-    return value in values
+@dataclass(frozen=True)
+class _MetadataChange:
+    at: datetime
+    previous: _MetadataValue
+    current: _MetadataValue
+    custom: bool = False
+
+    def adds(self, key: str, value: str) -> bool:
+        prefix = not self.custom and key == COMMITS_KEY
+        return self.current.holds(key, value, prefix=prefix) and not self.previous.holds(key, value, prefix=prefix)
 
 
-def _added_by(prop: str, prop_key: str, old: str | None, new: str | None, key: str, value: str) -> bool:
-    """Whether one history row added *value* to metadata *key*."""
-    if prop == _CUSTOM_FIELD:
-        return prop_key == key and (new or "").strip().lower() == value and (old or "").strip().lower() != value
-    return _holds(new, key, value) and not _holds(old, key, value)
-
-
-async def _metadata_history(session: AsyncSession, issues: set[int], keys: set[str]) -> dict[int, list[Any]]:
-    """The metadata changes of *issues*, newest first, by issue: ``issue_metadata`` and the custom fields *keys*."""
-    rows = await session.execute(
+async def _metadata_history(
+    session: AsyncSession, issues: set[int], keys: set[str]
+) -> dict[int, list[_MetadataChange]]:
+    """Bound the newest visible metadata changes per issue, and parse each value once."""
+    ids = id_rows(Journal.issue_id, issues)
+    recent = (
         select(
-            Journal.issue_id,
-            Journal.created_at,
+            Journal.created_at.label("at"),
             JournalDetail.property,
             JournalDetail.prop_key,
             JournalDetail.old_value,
             JournalDetail.new_value,
+            JournalDetail.id,
+            Journal.id.label("journal_id"),
         )
         .join(Journal, Journal.id == JournalDetail.journal_id)
         .where(
-            id_in(Journal.issue_id, issues),
+            Journal.issue_id == ids.c.node,
             or_(
                 (JournalDetail.property == _ATTR) & (JournalDetail.prop_key == _METADATA_FIELD),
-                (JournalDetail.property == _CUSTOM_FIELD) & JournalDetail.prop_key.in_(keys),
+                (JournalDetail.property == _CUSTOM_FIELD) & values_in(JournalDetail.prop_key, keys),
             ),
             _visible_history(),
         )
-        .order_by(Journal.created_at.desc(), Journal.id.desc())
+        .order_by(Journal.created_at.desc(), Journal.id.desc(), JournalDetail.id.desc())
+        .limit(_METADATA_ROWS_PER_ISSUE)
+        .lateral()
     )
-    history: dict[int, list[Any]] = defaultdict(list)
-    for row in rows:
-        history[row.issue_id].append(row)
+    rows = await session.execute(
+        select(ids.c.node, recent)
+        .select_from(ids.join(recent, true()))
+        .order_by(ids.c.node, recent.c.at.desc(), recent.c.journal_id.desc(), recent.c.id.desc())
+    )
+    history: dict[int, list[_MetadataChange]] = defaultdict(list)
+    for issue_id, at, prop, key, old, new, _detail_id, _journal_id in rows:
+        if prop == _CUSTOM_FIELD:
+            change = _MetadataChange(at, _MetadataValue.from_field(key, old), _MetadataValue.from_field(key, new), True)
+        else:
+            change = _MetadataChange(at, _MetadataValue.from_json(old), _MetadataValue.from_json(new))
+        history[issue_id].append(change)
     return history
 
 
-def _first_adding(changes: Sequence[Any], key: str, value: str) -> datetime | None:
-    """The time of the first of *changes* (newest first) that added *value* under *key*."""
-    for change in changes:
-        if _added_by(change.property, change.prop_key, change.old_value, change.new_value, key, value):
-            moment: datetime = change.created_at
-            return moment
-    return None
+def _first_adding(changes: Sequence[_MetadataChange], key: str, value: str) -> datetime | None:
+    return next((change.at for change in changes if change.adds(key, value)), None)
 
 
 # ---------------------------------------------------------------------------
@@ -403,35 +468,29 @@ class EdgeClock:
 
     async def _field_history(self, wanted: set[tuple[int, str, str]]) -> dict[tuple[int, str, str], datetime]:
         """The newest visible change to each ``(issue id, field, value)`` of *wanted*."""
-        parent_rule = await self._shown_parent_change() if any(w[1] == _PARENT_FIELD for w in wanted) else true()
-        rows = await self.session.execute(
+        parent_rule = (
+            await visible_parent_change(self.session, self.user)
+            if any(key[1] == _PARENT_FIELD for key in wanted)
+            else true()
+        )
+        stmt = (
             select(Journal.issue_id, JournalDetail.prop_key, JournalDetail.new_value, func.max(Journal.created_at))
             .join(Journal, Journal.id == JournalDetail.journal_id)
-            .where(
-                JournalDetail.property == _ATTR,
-                id_in(Journal.issue_id, {w[0] for w in wanted}),
-                tuple_(Journal.issue_id, JournalDetail.prop_key, JournalDetail.new_value).in_(wanted),
-                _visible_history(),
-                parent_rule,
-            )
+            .where(JournalDetail.property == _ATTR, _visible_history(), parent_rule)
             .group_by(Journal.issue_id, JournalDetail.prop_key, JournalDetail.new_value)
         )
-        return {(int(issue_id or 0), prop, value or ""): at for issue_id, prop, value, at in rows}
-
-    async def _shown_parent_change(self) -> ColumnElement[bool]:
-        """Leave out a parent change from an issue the reader may not see, as the issue history does."""
-        from specivo.services.issue_service import IssueService
-
-        from_nothing = or_(JournalDetail.old_value.is_(None), JournalDetail.old_value == "")
-        if self.user is None:  # no reader to check against: only a first parent dates the edge
-            return or_(JournalDetail.prop_key != _PARENT_FIELD, from_nothing)
-        if self.user.is_anonymous:
-            return JournalDetail.prop_key != _PARENT_FIELD
-        visible = await IssueService().visible_issues_clause(self.session, self.user)
-        old_ids = select(cast(Issue.id, String))
-        if visible is not None:
-            old_ids = old_ids.where(visible)
-        return or_(JournalDetail.prop_key != _PARENT_FIELD, from_nothing, JournalDetail.old_value.in_(old_ids))
+        times = {}
+        ordered = sorted(wanted)
+        for start in range(0, len(ordered), _HISTORY_BATCH):
+            batch = ordered[start : start + _HISTORY_BATCH]
+            rows = await self.session.execute(
+                stmt.where(
+                    id_in(Journal.issue_id, {item[0] for item in batch}),
+                    tuple_(Journal.issue_id, JournalDetail.prop_key, JournalDetail.new_value).in_(batch),
+                )
+            )
+            times.update({(int(issue_id or 0), prop, value or ""): at for issue_id, prop, value, at in rows})
+        return times
 
     async def metadata_times(self, edges: Sequence[_RawEdge], what: Callable[[_RawEdge], tuple[str, str]]) -> None:
         """Set ``at`` to the newest metadata change that added ``what(edge) = (key, value)``, else the creation.
@@ -546,7 +605,7 @@ async def statuses_at(session: AsyncSession, issue_ids: set[int], moment: dateti
     if not status_ids:
         return {}
     named = await session.execute(
-        select(IssueStatus.id, IssueStatus.name).where(IssueStatus.id.in_(set(status_ids.values())))
+        select(IssueStatus.id, IssueStatus.name).where(id_in(IssueStatus.id, status_ids.values()))
     )
     names: dict[int, str] = {status_id: name for status_id, name in named}
     return {issue_id: names[status_id] for issue_id, status_id in status_ids.items() if status_id in names}
