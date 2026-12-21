@@ -24,6 +24,7 @@ from specivo.models.version import Version
 from specivo.models.wiki import WikiPage
 from specivo.services.entity_link_compact import compact_graph, compact_path
 from specivo.services.entity_link_model import LinkGraph
+from specivo.services.entity_link_nodes import DATED_SCAN_FACTOR
 from specivo.services.entity_link_query import NO_PATH, find_path
 from specivo.services.entity_link_time import EdgeClock, statuses_at
 from specivo.services.journal_service import JournalService
@@ -531,7 +532,7 @@ async def test_the_times_of_200_edges_are_read_in_a_bounded_number_of_queries(db
     assert len(timed) - len(plain) <= 3
 
 
-async def test_a_hub_read_as_of_reaches_past_its_newer_members(db_session, world):
+async def test_a_hub_read_as_of_reaches_past_its_newer_members(db_session, world, monkeypatch):
     db = db_session
     template = await _item(db, world, "Template")
     version = Version(project_id=world.home.id, name="4.0", sharing="none")
@@ -575,9 +576,26 @@ async def test_a_hub_read_as_of_reaches_past_its_newer_members(db_session, world
         for j in newer_assignments
     )
     await db.commit()
+    # The two members still on the version before the 15th have the oldest ids:
+    # a small read stops scanning well before them and says it may have missed some.
+    scanned: list[int] = []
+    keep = EdgeClock.keep
+
+    async def counting_keep(self, edges):
+        scanned.append(len(edges))
+        return await keep(self, edges)
+
+    monkeypatch.setattr(EdgeClock, "keep", counting_keep)
     window = await links.get_links(db, world.reader, root, limit=3, window=parse_window(until="2026-11-15"))
-    assert {node.title for node in window.nodes} == {"Hub member 0", "Hub member 1"}
-    assert not window.truncated
+    assert window.truncated
+    assert {n.title for n in window.nodes if n.title.startswith("Hub member")} <= {"Hub member 0", "Hub member 1"}
+    # limit 3 reads up to 4 members: the scan stops at DATED_SCAN_FACTOR rows per member.
+    assert sum(scanned) <= 4 * DATED_SCAN_FACTOR
+    monkeypatch.undo()
+    # A read large enough to scan back to them finds both, untruncated.
+    wide = await links.get_links(db, world.reader, root, limit=50, window=parse_window(until="2026-11-15"))
+    assert {node.title for node in wide.nodes} == {"Hub member 0", "Hub member 1"}
+    assert not wide.truncated
     plain = await links.get_links(db, world.reader, root, limit=20, window=TimeWindow())
     assert len(plain.nodes) == 20 and plain.truncated
 

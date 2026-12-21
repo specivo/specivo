@@ -66,14 +66,12 @@ from specivo.core.sql_ids import id_in
 from specivo.core.time_window import TimeWindow
 from specivo.models.attachment import Attachment
 from specivo.models.issue import Issue
-from specivo.models.member import Member
 from specivo.models.project import Project
 from specivo.models.sprint import Sprint
 from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.models.wiki import WikiPage
-from specivo.services.api_key_scope import is_global_admin
 from specivo.services.entity_link_concepts import (
     KIND_MENTIONS,
     NODE_CONCEPT,
@@ -82,7 +80,6 @@ from specivo.services.entity_link_concepts import (
     concept_member_edges,
     concept_projects,
     describe_concepts,
-    resolve_concept,
     visible_concepts,
 )
 from specivo.services.entity_link_people import (
@@ -90,7 +87,6 @@ from specivo.services.entity_link_people import (
     PeopleReader,
     decide_people,
     describe_people,
-    listable_people,
 )
 
 if TYPE_CHECKING:
@@ -139,6 +135,9 @@ DEFAULT_GRAPH_METADATA_KEYS: tuple[str, ...] = (COMPONENT_KEY,)
 COMMITS_KEY = "commits"
 
 _SHA = re.compile(r"^[0-9a-f]{7,64}$")
+
+#: A windowed field-hub read scans at most this many rows per member it may keep (``cap``).
+DATED_SCAN_FACTOR = 10
 _PROJECT_REF_SCHEMES = (NODE_TAG, NODE_COMPONENT, NODE_METADATA, NODE_VERSION, NODE_SPRINT, NODE_CONCEPT)
 HUB_REF_SCHEMES = (*_PROJECT_REF_SCHEMES, NODE_USER)
 
@@ -479,16 +478,30 @@ class HubReader:
         return await self._dated_field_members(stmt, hub, cap, self.clock)
 
     async def _dated_field_members(self, stmt: Select[int], hub: NodeKey, cap: int, clock: EdgeClock) -> list[_RawEdge]:
+        """Members the window keeps, newest first, from at most ``DATED_SCAN_FACTOR * cap`` scanned rows.
+
+        A narrow window on a large hub keeps few of the rows it reads: the scan
+        stops at its bound and the read counts as capped, so a single request
+        never walks every member of the hub.
+        """
+        scan_limit = cap * DATED_SCAN_FACTOR
         page_size = max(128, min(cap, 512))
-        query = stmt.order_by(Issue.id.desc()).limit(page_size)
         edges: list[_RawEdge] = []
+        scanned = 0
+        query = stmt
         while len(edges) < cap:
-            members = (await self.session.scalars(query)).all()
+            size = min(page_size, scan_limit - scanned)
+            members = (await self.session.scalars(query.order_by(Issue.id.desc()).limit(size))).all()
+            scanned += len(members)
             batch = [hub_edge(("issue", item), hub, HUB_KIND_OF[hub[0]]) for item in members]
             edges.extend(await clock.keep(batch))
-            if len(members) < page_size:
+            if len(members) < size:
                 break
-            query = stmt.where(Issue.id < members[-1]).order_by(Issue.id.desc()).limit(page_size)
+            if scanned >= scan_limit:
+                # Rows may remain past the bound: the members read are not all there are.
+                self.capped = self.capped or len(edges) < cap
+                break
+            query = stmt.where(Issue.id < members[-1])
         return list(self.count_cap(edges[:cap], cap))
 
     async def _tag_members(self, hub: NodeKey, cap: int) -> list[_RawEdge]:
@@ -676,122 +689,3 @@ async def attachment_counts(session: AsyncSession, user: User, nodes: Iterable[N
     ):
         counts[(node_types[container], container_id)] = count
     return counts
-
-
-# ---------------------------------------------------------------------------
-# Roots
-# ---------------------------------------------------------------------------
-
-
-def is_hub_ref(ref: str) -> bool:
-    scheme, sep, _rest = ref.partition(":")
-    return bool(sep) and scheme.strip().lower() in HUB_REF_SCHEMES
-
-
-async def resolve_hub_root(session: AsyncSession, user: User, ref: str) -> NodeKey:
-    """Resolve ``tag:``, ``component:``, ``metadata:``, ``version:``, ``sprint:``, ``concept:`` or ``user:`` refs.
-
-    Only what *user* may see: a concept only when a source they may see mentions it.
-
-    A project the user cannot reach, a permission they lack and a name that
-    does not exist all answer "not found", as for issues.
-    """
-    from specivo.core.exceptions import NotFoundError
-
-    scheme, _sep, rest = ref.partition(":")
-    scheme = scheme.strip().lower()
-    rest = rest.strip()
-    if scheme == NODE_USER:
-        return await _resolve_user(session, user, rest)
-    project_key, sep, name = rest.partition("/")
-    if not sep or not name.strip() or not project_key.strip():
-        shape = "metadata:PROJECT_KEY/<key>/<value>" if scheme == NODE_METADATA else f"{scheme}:PROJECT_KEY/<name>"
-        raise ValueError(f"A {scheme} ref is '{shape}'")
-    project = await _reachable_project(session, user, project_key.strip())
-    hubs = HubReader(session, user)
-    readable = await hubs.issues_readable(project.id)
-    if scheme in (NODE_TAG, NODE_CONCEPT):
-        readable = readable or await hubs.wiki_readable(project.id)
-    if not readable:
-        raise NotFoundError(f"{scheme.capitalize()} {rest!r} not found")
-    if scheme == NODE_CONCEPT:
-        concept_id = await resolve_concept(session, project, name.strip())
-        node: NodeKey = (NODE_CONCEPT, concept_id)
-        if concept_id is not None:
-            await hubs.load([node])
-        if concept_id is None or not hubs.visible(node):
-            raise NotFoundError(f"Concept {rest!r} not found")
-        return node
-    return await _resolve_in_project(session, project, scheme, name.strip(), rest)
-
-
-async def _resolve_in_project(session: AsyncSession, project: Project, scheme: str, name: str, rest: str) -> NodeKey:
-    from specivo.core.exceptions import NotFoundError
-
-    if scheme in (NODE_COMPONENT, NODE_METADATA):
-        key, value = (COMPONENT_KEY, name) if scheme == NODE_COMPONENT else _split_metadata(name)
-        if key not in graph_metadata_keys(project.settings):
-            raise NotFoundError(f"Metadata key {key!r} is not a graph node in {project.key}")
-        return metadata_node(project.id, key, value)
-    models: dict[str, type[Tag] | type[Version] | type[Sprint]] = {
-        NODE_TAG: Tag,
-        NODE_VERSION: Version,
-        NODE_SPRINT: Sprint,
-    }
-    model = models[scheme]
-    match = func.lower(model.name) == name.lower() if scheme == NODE_TAG else model.name == name
-    hub_id = await session.scalar(
-        select(model.id).where(model.project_id == project.id, match).order_by(model.id).limit(1)
-    )
-    if hub_id is None:
-        raise NotFoundError(f"{scheme.capitalize()} {rest!r} not found")
-    return (scheme, hub_id)
-
-
-def _split_metadata(name: str) -> tuple[str, str]:
-    key, sep, value = name.partition("/")
-    if not sep or not key.strip() or not value.strip():
-        raise ValueError("A metadata ref is 'metadata:PROJECT_KEY/<key>/<value>'")
-    return key.strip(), value.strip()
-
-
-async def _reachable_project(session: AsyncSession, user: User, key: str) -> Project:
-    from specivo.core.exceptions import NotFoundError
-    from specivo.services.project_service import ProjectService
-
-    service = ProjectService()
-    try:
-        project = await service.get_by_key(session, key.upper())
-        await service.require_project_access(session, project, user)
-    except NotFoundError:
-        raise NotFoundError(f"Project '{key}' not found") from None
-    return project
-
-
-async def _resolve_user(session: AsyncSession, user: User, login: str) -> NodeKey:
-    """A person the reader may see in a member list: themselves, or a member of a project whose issues they view."""
-    from specivo.core.exceptions import NotFoundError
-    from specivo.services.permission_service import Permission, projects_granting
-
-    not_found = NotFoundError(f"User {login!r} not found")
-    if user.is_anonymous or not login:
-        raise not_found
-    target_id = await session.scalar(
-        select(User.id).where(func.lower(User.login) == login.lower(), User.is_anonymous.is_(False))
-    )
-    if target_id is None:
-        raise not_found
-    if target_id not in await listable_people(session, user, {target_id}):  # the user directory hides them
-        raise not_found
-    if target_id == user.id or is_global_admin(user):
-        return (NODE_USER, target_id)
-    projects = list(
-        (
-            await session.execute(
-                select(Project).where(Project.id.in_(select(Member.project_id).where(Member.user_id == target_id)))
-            )
-        ).scalars()
-    )
-    if not await projects_granting(session, user, projects, Permission.VIEW_ISSUES, module=True):
-        raise not_found
-    return (NODE_USER, target_id)

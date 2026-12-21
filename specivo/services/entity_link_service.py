@@ -65,6 +65,7 @@ from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
 from specivo.services import entity_link_digest as link_digest
 from specivo.services.entity_link_decisions import DECISION_KINDS
 from specivo.services.entity_link_frontier import frontier_edges
+from specivo.services.entity_link_hub_roots import is_hub_ref, resolve_hub_root
 from specivo.services.entity_link_kinds import (
     KIND_ATTACHMENT,
     KIND_SIMILAR,
@@ -85,9 +86,7 @@ from specivo.services.entity_link_nodes import (
     HUB_KINDS,
     HUB_KINDS_OF,
     HUB_TYPES,
-    is_hub_ref,
     member_kinds,
-    resolve_hub_root,
 )
 from specivo.services.entity_link_project_seeds import project_seeds
 from specivo.services.entity_link_reader import GraphReader
@@ -944,7 +943,7 @@ async def resolve_root(session: AsyncSession, user: User, ref: str, *, hubs: boo
     Hub refs (``tag:ACME/<name>``, ``component:ACME/<value>``,
     ``metadata:ACME/<key>/<value>``, ``version:ACME/<name>``,
     ``sprint:ACME/<name>``, ``user:<login>``) are resolved by
-    ``entity_link_nodes.resolve_hub_root`` when *hubs* is true; otherwise
+    ``entity_link_hub_roots.resolve_hub_root`` when *hubs* is true; otherwise
     they are not found, so an issue or page route never serves a hub.
     Item refs go to their type's handler (``entity_link_types``); a ref of a
     type that cannot be a root is not found.

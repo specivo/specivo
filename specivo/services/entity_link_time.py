@@ -57,8 +57,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, cast, func, or_, select, true, tuple_
+from sqlalchemy import String, cast, func, inspect, or_, select, true, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+from sqlalchemy.sql.util import ClauseAdapter
 
 from specivo.core.sql_ids import id_in, id_rows, values_in
 from specivo.core.time_window import TimeWindow
@@ -134,9 +136,12 @@ async def visible_parent_change(session: AsyncSession, user: User | None) -> Col
     if user.is_anonymous:
         return JournalDetail.prop_key != _PARENT_FIELD
     visible = await IssueService().visible_issues_clause(session, user)
-    old_ids = select(cast(Issue.id, String))
+    # An alias of its own: the callers correlate ``issues`` (the child), and
+    # the previous parent must never be read as that row.
+    previous = aliased(Issue, name="previous_parent")
+    old_ids = select(cast(previous.id, String))
     if visible is not None:
-        old_ids = old_ids.where(visible)
+        old_ids = old_ids.where(ClauseAdapter(inspect(previous).selectable).traverse(visible))
     return or_(JournalDetail.prop_key != _PARENT_FIELD, from_nothing, JournalDetail.old_value.in_(old_ids))
 
 
