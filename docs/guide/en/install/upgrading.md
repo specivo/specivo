@@ -206,6 +206,11 @@ After that there is no way back except your backup.
 
 ## Upgrading to 0.20.0
 
+### Link suggestions across projects
+
+The upgrade leaves cross-project suggestions off. After upgrading, enable the instance setting and
+opt in both projects if you want to use them. See [Suggestions across projects](../wiki/history-linking.md#suggestions-across-projects).
+
 ### The media worker has its own image
 
 Refresh `docker-compose.yml` from the 0.20.0 release before you pull and

@@ -327,3 +327,15 @@ project up to date, or run that command to do it at once.
 - [Creating & editing pages](editing.md) — write, edit, and attach files.
 - [Project glossary](glossary.md) — concepts, aliases, and where they are mentioned.
 - [Decision log](decisions.md) — decisions, their sources and the issues that implement them.
+
+### Suggestions across projects
+
+Suggestions stay within one project by default. To allow cross-project suggestions, turn on
+**Administration → Settings → Allow link suggestions across projects**, then enable
+**Suggest links to other projects** under **Project settings → General** in both projects.
+The project settings must allow the same matching method. You need read access to both items,
+and project-limited API keys can see a suggestion only when both projects are in scope.
+
+Turning off either project’s setting hides the cross-project suggestions immediately. The next
+sweep removes pending cross-project suggestions. Accepted links and dismissal decisions are preserved.
+Instance and project setting changes appear in the security audit log.

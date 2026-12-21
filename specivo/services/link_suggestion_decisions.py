@@ -42,6 +42,7 @@ from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.audit_link_project import shared_project
+from specivo.services.cross_project_suggestions import visible_scope
 from specivo.services.link_suggestion_policy import readable_method
 from specivo.services.link_suggestion_service import (
     OP_ACCEPT,
@@ -107,28 +108,16 @@ async def decide_permissions(session: AsyncSession, user: User, root: tuple[str,
 
 
 async def _require_decide_permission(
-    session: AsyncSession, user: User, source: Item, target: Item, source_project_id: int, target_project_id: int
+    session: AsyncSession, user: User, source: Item, target: Item, source_project_id: int
 ) -> None:
-    """The permission that makes the link: a relation between issues, else an edit of the source.
-
-    When the two items are in different projects (one was moved after the
-    suggestion was made), the matching permission is needed on the target's
-    project too, so nobody decides for a project where they may not link.
-    A service account acting for a person is refused unless that person
-    holds the same permissions (``acting_principal.require``).
-    """
+    """Check permission to create the requested link from the item the reader acted on."""
     from specivo.core.exceptions import PermissionDeniedError
     from specivo.services.permission_service import check_permission
 
-    checks = [(source_project_id, _needed(source, source, target))]
-    if target_project_id != source_project_id:
-        checks.append((target_project_id, _needed(target, source, target)))
-    for project_id, permission in checks:
-        if not await check_permission(user, project_id, permission, session):
-            raise PermissionDeniedError(f"Permission '{permission}' denied for this project")
-    # The person a service account works for needs every one of them too.
-    for project_id, permission in checks:
-        await acting_principal.require(session, user, permission, project_id, [source, target])
+    permission = _needed(source, source, target)
+    if not await check_permission(user, source_project_id, permission, session):
+        raise PermissionDeniedError(f"Permission '{permission}' denied for this project")
+    await acting_principal.require(session, user, permission, source_project_id, [source, target])
 
 
 async def decide(
@@ -165,7 +154,7 @@ async def decide(
     await require_visible(session, user, [source, target])
     source_project_id, source_ref = await item_info(session, source)
     target_project_id, target_ref = await item_info(session, target)
-    await _require_decide_permission(session, user, source, target, source_project_id, target_project_id)
+    await _require_decide_permission(session, user, source, target, source_project_id)
     # The link lock before the suggestion row, in the order a direct add takes them, so the two never deadlock.
     await lock_link_projects(session, [source_project_id, target_project_id])
 
@@ -207,6 +196,7 @@ async def _pending_pair(
         .join(Project, Project.id == EntitySuggestion.project_id)
         .where(
             readable_method(model_id),
+            visible_scope(model_id),
             EntitySuggestion.source_issue_id == (first[1] if first[0] == ITEM_ISSUE else None),
             EntitySuggestion.source_wiki_page_id == (first[1] if first[0] == ITEM_WIKI_PAGE else None),
             EntitySuggestion.target_issue_id == (second[1] if second[0] == ITEM_ISSUE else None),

@@ -81,18 +81,22 @@ def _project_has_embeddings(project_id: Any, model_id: int | None) -> ColumnElem
     )
 
 
+def project_uses(method: str, model_id: int | None) -> ColumnElement[bool]:
+    """Whether a project prefers this method, using the active model for automatic selection."""
+    mode = func.coalesce(Project.settings[METHOD_SETTING].as_string(), "auto")
+    if method == METHOD_KEYWORD:
+        return or_(mode == METHOD_KEYWORD, and_(mode == "auto", ~_project_has_embeddings(Project.id, model_id)))
+    return mode.in_(("auto", METHOD_EMBEDDING))
+
+
 def readable_method(model_id: int | None) -> ColumnElement[bool]:
     """Suppress old rows when a setting changes, before a background computation replaces them."""
-    mode = func.coalesce(Project.settings[METHOD_SETTING].as_string(), "auto")
     return or_(
-        and_(
-            EntitySuggestion.method == METHOD_KEYWORD,
-            or_(mode == METHOD_KEYWORD, and_(mode == "auto", ~_project_has_embeddings(Project.id, model_id))),
-        ),
+        and_(EntitySuggestion.method == METHOD_KEYWORD, project_uses(METHOD_KEYWORD, model_id)),
         and_(
             EntitySuggestion.model_id == model_id,
             EntitySuggestion.method == METHOD_EMBEDDING,
-            mode.in_(("auto", METHOD_EMBEDDING)),
+            project_uses(METHOD_EMBEDDING, model_id),
         ),
     )
 
@@ -100,5 +104,8 @@ def readable_method(model_id: int | None) -> ColumnElement[bool]:
 async def projects_to_sweep(session: AsyncSession) -> list[int]:
     """Visit projects with indexed items and also ones whose open rows may need clearing."""
     sources = select(SearchSource.project_id).where(SearchSource.source_type.in_(ITEM_TYPES))
-    suggestions = select(EntitySuggestion.project_id).where(EntitySuggestion.status == "suggested")
-    return list(await session.scalars(sources.union(suggestions).order_by("project_id")))
+    from specivo.models.link_suggestion import STATUS_SUGGESTED
+
+    outgoing = select(EntitySuggestion.project_id).where(EntitySuggestion.status == STATUS_SUGGESTED)
+    incoming = select(EntitySuggestion.target_project_id).where(EntitySuggestion.status == STATUS_SUGGESTED)
+    return list(await session.scalars(sources.union(outgoing, incoming).order_by("project_id")))

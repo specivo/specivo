@@ -7,6 +7,7 @@ from specivo.schemas.knowledge_health import KNOWLEDGE_HEALTH_SETTING, TYPED_LIN
 from specivo.schemas.project import ProjectUpdate
 from specivo.services.branch_name import BRANCH_NAME_SETTINGS_KEY
 from specivo.services.computed_metadata_service import COMPUTED_METADATA_SETTINGS_KEY
+from specivo.services.cross_project_suggestions import SETTING as CROSS_PROJECT_SETTING
 from specivo.services.entity_link_nodes import GRAPH_METADATA_KEYS_SETTING
 from specivo.services.entity_link_people import PEOPLE_EDGES_SETTING
 from specivo.services.search_impressions import PROJECT_SETTING_KEY as SEARCH_IMPRESSIONS_SETTING
@@ -28,6 +29,7 @@ def _plain_settings() -> tuple[tuple[str, str], ...]:
         ("graph_metadata_keys", GRAPH_METADATA_KEYS_SETTING),
         ("similar_links_threshold", THRESHOLD_SETTING),
         ("similar_links_method", METHOD_SETTING),
+        (CROSS_PROJECT_SETTING, CROSS_PROJECT_SETTING),
         ("similar_links_keyword_threshold", KEYWORD_THRESHOLD_SETTING),
         ("concept_confidence_threshold", CONCEPT_THRESHOLD_SETTING),
         ("concept_extraction_run_limit", RUN_LIMIT_SETTING),

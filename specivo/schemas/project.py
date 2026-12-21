@@ -186,6 +186,7 @@ class ProjectUpdate(BaseModel):
             "stronger suggestions. Applies from the next computation of the project's suggestions."
         ),
     )
+    similar_links_cross_project: bool | None = None
     similar_links_method: Literal["auto", "keyword", "embedding", "off"] | None = None
     similar_links_keyword_threshold: float | None = Field(default=None, ge=0.05, le=0.9)
     # Concept extraction with the project's AI provider (off unless switched on).
@@ -386,6 +387,7 @@ class ProjectOut(BaseModel):
     graph_metadata_keys: list[str] | None = None
     # Detail only: the centred cosine similarity a suggested link needs in the project.
     similar_links_threshold: float | None = None
+    similar_links_cross_project: bool | None = None
     similar_links_method: Literal["auto", "keyword", "embedding", "off"] | None = None
     similar_links_keyword_threshold: float | None = None
     # Detail only: concept extraction switch, confidence threshold and run limit.

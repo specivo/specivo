@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.v1.admin import require_admin_api
@@ -19,6 +21,8 @@ from specivo.services.anonymous_access_service import (
     list_projects_with_anonymous_permissions,
     set_anonymous_access_enabled,
 )
+from specivo.services.cross_project_suggestions import SETTING as CROSS_PROJECT_SUGGESTIONS
+from specivo.services.cross_project_suggestions import instance_enabled, set_instance_opt_in
 from specivo.services.currency_service import REPORTING_CURRENCY_SETTING_KEY, CurrencyService
 from specivo.services.exchange_rate_service import EXCHANGE_RATE_SETTING_KEYS
 from specivo.services.settings_service import SettingsService
@@ -31,6 +35,7 @@ _service = SettingsService()
 # or an audit entry the generic key/value PATCH cannot provide.
 _MANAGED_SETTINGS = {
     ANONYMOUS_ACCESS_SETTING_KEY: "/api/v1/admin/settings/anonymous-access/",
+    CROSS_PROJECT_SUGGESTIONS: "/api/v1/admin/settings/cross-project-suggestions/",
     REPORTING_CURRENCY_SETTING_KEY: "/api/v1/admin/settings/reporting-currency/",
     AI_SUBSCRIPTIONS_SELF_SERVICE_KEY: "/api/v1/admin/ai-subscriptions/settings/",
     EMPLOYER_TAX_DEFAULT_KEY: "/api/v1/admin/ai-billing-accounts/tax-default/",
@@ -151,3 +156,27 @@ async def update_reporting_currency(
     """
     code = await CurrencyService().set_instance_reporting_currency(db, data.code, current_user, request=request)
     return ReportingCurrencyOut(code=code)
+
+
+class CrossProjectSuggestionsSetting(BaseModel):
+    enabled: bool
+
+
+@router.get("/admin/settings/cross-project-suggestions/")
+async def get_cross_project_suggestions(
+    current_user: User = Depends(require_admin_api),
+    db: AsyncSession = DB_SESSION,
+) -> CrossProjectSuggestionsSetting:
+    return CrossProjectSuggestionsSetting(enabled=bool(await db.scalar(select(instance_enabled()))))
+
+
+@router.patch("/admin/settings/cross-project-suggestions/")
+async def update_cross_project_suggestions(
+    data: CrossProjectSuggestionsSetting,
+    request: Request,
+    current_user: User = Depends(require_admin_api),
+    db: AsyncSession = DB_SESSION,
+) -> CrossProjectSuggestionsSetting:
+    await set_instance_opt_in(db, data.enabled, current_user, request)
+    await db.commit()
+    return data

@@ -76,6 +76,7 @@ class EntitySuggestion(Base):
             postgresql_nulls_not_distinct=True,
         ),
         Index("ix_entity_suggestions_project_status", "project_id", "model_id", "status"),
+        Index("ix_entity_suggestions_target_project_id", "target_project_id"),
         Index("ix_entity_suggestions_source_issue_id", "source_issue_id"),
         Index("ix_entity_suggestions_source_wiki_page_id", "source_wiki_page_id"),
         Index("ix_entity_suggestions_target_issue_id", "target_issue_id"),
@@ -95,6 +96,11 @@ class EntitySuggestion(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    target_project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE", name="fk_entity_suggestions_target_project_id"),
+        nullable=False,
+        default=lambda context: context.get_current_parameters()["project_id"],
+    )
     model_id: Mapped[int | None] = mapped_column(ForeignKey("embedding_models.id", ondelete="CASCADE"))
     method: Mapped[str] = mapped_column(String(10), nullable=False, server_default=METHOD_EMBEDDING)
     source_issue_id: Mapped[int | None] = mapped_column(ForeignKey("issues.id", ondelete="CASCADE"), nullable=True)

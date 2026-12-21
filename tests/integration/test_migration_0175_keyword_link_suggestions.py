@@ -25,10 +25,15 @@ async def test_embedding_rows_survive_keyword_migration(db_session):
     db_session.add(model)
     await db_session.flush()
     migration = runpy.run_path(str(_MIGRATION))
+    child = runpy.run_path(str(_MIGRATION.with_name("0176_cross_project_suggestions.py")))
 
     def migrate(connection, direction):
         with Operations.context(MigrationContext.configure(connection)):
+            if direction == "downgrade":
+                child["downgrade"]()
             migration[direction]()
+            if direction == "upgrade":
+                child["upgrade"]()
 
     connection = await db_session.connection()
     insert = """
@@ -39,8 +44,11 @@ async def test_embedding_rows_survive_keyword_migration(db_session):
     await connection.run_sync(migrate, "downgrade")
     await db_session.execute(text(insert), refs)
     await connection.run_sync(migrate, "upgrade")
-    keyword = insert.replace("score, status", "score, status, method").replace(
-        "0.75, 'suggested'", "0.75, 'suggested', 'keyword'"
+    keyword = (
+        insert.replace("project_id, model_id", "project_id, target_project_id, model_id")
+        .replace("VALUES (:project,", "VALUES (:project, :project,")
+        .replace("score, status", "score, status, method")
+        .replace("0.75, 'suggested'", "0.75, 'suggested', 'keyword'")
     )
     await db_session.execute(text(keyword), {**refs, "model": None})
     assert (await db_session.execute(text("SELECT method FROM entity_suggestions ORDER BY id"))).scalars().all() == [

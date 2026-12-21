@@ -22,6 +22,7 @@ class KeywordNeighbour(NamedTuple):
     item_id: int
     other_type: str
     other_id: int
+    other_project_id: int
     score: float
 
 
@@ -104,39 +105,68 @@ async def refresh_profiles(session: AsyncSession, project_id: int, sources: list
     await session.execute(_REFRESH, params)
 
 
+# The candidate cap applies before titles are compared or the profiles are reweighted.
 _NEIGHBOURS = text(
     """
     WITH eligible AS NOT MATERIALIZED (
-        SELECT s.id, s.entity_id, s.source_type, p.lexemes, p.weights
+        SELECT s.id, s.project_id, s.entity_id, s.source_type, p.lexemes, p.weights, p.frequencies
         FROM search_sources s JOIN entity_keyword_profiles p ON p.search_source_id = s.id
-        WHERE s.project_id = :project_id AND s.source_type IN ('issue', 'wiki_page') AND EXISTS (__enabled_module__)
+        WHERE s.project_id = ANY(:projects) AND s.source_type IN ('issue', 'wiki_page')
+          AND EXISTS (__enabled_module__)
+    ),
+    qualified AS (
+        SELECT project_id, count(*) AS total FROM eligible GROUP BY project_id HAVING count(*) >= :min_items
     )
     SELECT src.source_type AS item_type, src.entity_id AS item_id, nb.source_type AS other_type,
-           nb.entity_id AS other_id, src.lexemes AS src_words, src.weights AS src_weights,
-           nb.lexemes AS other_words, nb.weights AS other_weights,
+           nb.entity_id AS other_id, nb.project_id AS other_project_id,
+           src.lexemes AS src_words, coalesce(weights.src_weights, src.weights) AS src_weights,
+           nb.lexemes AS other_words, coalesce(weights.other_weights, nb.weights) AS other_weights,
            similarity(coalesce(si.subject, sw.title), coalesce(ni.subject, nw.title)) AS title_similarity
     FROM eligible src
+    JOIN qualified home ON home.project_id = src.project_id
     CROSS JOIN (VALUES ('issue'), ('wiki_page')) AS kind(value)
     CROSS JOIN LATERAL (
-        SELECT other.* FROM eligible other
+        SELECT other.*, peers.total FROM eligible other
+        JOIN qualified peers USING (project_id)
         WHERE other.source_type = kind.value AND other.id <> src.id AND other.lexemes && src.lexemes
         ORDER BY other.id LIMIT :candidates
     ) nb
+    LEFT JOIN LATERAL (
+        SELECT array_agg(w ORDER BY ord) FILTER (WHERE side = 0) AS src_weights,
+               array_agg(w ORDER BY ord) FILTER (WHERE side = 1) AS other_weights
+        FROM (
+            SELECT 0 AS side, * FROM unnest(src.lexemes, src.frequencies) WITH ORDINALITY AS t(lexeme, tf, ord)
+            UNION ALL
+            SELECT 1, * FROM unnest(nb.lexemes, nb.frequencies) WITH ORDINALITY AS t(lexeme, tf, ord)
+        ) terms
+        JOIN qualified reference ON reference.project_id = CASE
+            WHEN (src.source_type, src.entity_id) < (nb.source_type, nb.entity_id) THEN src.project_id
+            ELSE nb.project_id
+        END
+        LEFT JOIN project_lexeme_stats stats ON stats.project_id = reference.project_id AND stats.lexeme = terms.lexeme
+        CROSS JOIN LATERAL (
+            SELECT (1 + ln(tf)) *
+                (1 + ln((greatest(reference.total, stats.ndoc) + 1.0) / (1 + coalesce(stats.ndoc, 0)))) AS w
+        ) weighted
+        WHERE src.project_id <> nb.project_id
+    ) weights ON true
     LEFT JOIN issues si ON src.source_type = 'issue' AND si.id = src.entity_id
     LEFT JOIN wiki_pages sw ON src.source_type = 'wiki_page' AND sw.id = src.entity_id
     LEFT JOIN issues ni ON nb.source_type = 'issue' AND ni.id = nb.entity_id
     LEFT JOIN wiki_pages nw ON nb.source_type = 'wiki_page' AND nw.id = nb.entity_id
-    WHERE (:all_sources OR src.id = ANY(:sources))
-      AND (SELECT count(*) FROM (SELECT id FROM eligible LIMIT :min_items) AS sample) >= :min_items
+    WHERE src.project_id = :project_id AND (:all_sources OR src.id = ANY(:sources))
 """.replace("__enabled_module__", _ENABLED_MODULE)
-).bindparams(bindparam("sources", type_=ARRAY(Integer)))
+).bindparams(bindparam("sources", type_=ARRAY(Integer)), bindparam("projects", type_=ARRAY(Integer)))
 
 
-async def neighbours(session: AsyncSession, project_id: int, sources: list[int] | None) -> list[KeywordNeighbour]:
+async def neighbours(
+    session: AsyncSession, project_id: int, sources: list[int] | None, peers: tuple[int, ...] = ()
+) -> list[KeywordNeighbour]:
     rows = await session.execute(
         _NEIGHBOURS,
         {
             "project_id": project_id,
+            "projects": [project_id, *peers],
             "all_sources": sources is None,
             "sources": sources or [],
             "min_items": SIMILAR_LINKS_MIN_ITEMS,
@@ -149,6 +179,7 @@ async def neighbours(session: AsyncSession, project_id: int, sources: list[int] 
             r.item_id,
             r.other_type,
             r.other_id,
+            r.other_project_id,
             score(
                 dict(zip(r.src_words, r.src_weights, strict=True)),
                 dict(zip(r.other_words, r.other_weights, strict=True)),

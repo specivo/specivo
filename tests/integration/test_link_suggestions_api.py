@@ -239,3 +239,24 @@ async def test_project_threshold_setting(admin_client, world):
         assert resp.status_code == 200, resp.text
         assert resp.json()[THRESHOLD_SETTING] == good
     assert (await admin_client.get(url)).json()[THRESHOLD_SETTING] == 0.42
+
+
+async def test_cross_project_switches_are_off_by_default_and_audited(admin_client, db_session, world):
+    from specivo.models.security_audit import SecurityAuditLog
+    from specivo.services.cross_project_suggestions import SETTING
+
+    admin_url = "/api/v1/admin/settings/cross-project-suggestions/"
+    project_url = f"/api/v1/projects/{world.home.key}/"
+    assert (await admin_client.get(admin_url)).json() == {"enabled": False}
+    assert (await admin_client.get(project_url)).json()[SETTING] is False
+    response = await admin_client.patch(admin_url, json={"enabled": True})
+    assert response.status_code == 200 and response.json() == {"enabled": True}
+    response = await admin_client.patch(project_url, json={SETTING: True})
+    assert response.status_code == 200 and response.json()[SETTING] is True
+    events = (
+        await db_session.scalars(
+            select(SecurityAuditLog).where(SecurityAuditLog.event_type == "cross_project_suggestions_changed")
+        )
+    ).all()
+    assert {row.project_id for row in events} == {None, world.home.id}
+    assert all(row.details["old"] is False and row.details["new"] is True for row in events)

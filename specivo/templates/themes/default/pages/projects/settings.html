@@ -33,7 +33,7 @@
   </div>
 
   <!-- General tab -->
-  <div x-show="tab === 'general'" x-data='projectGeneralSettings({ name: {{ project.name | tojson }}, description: {{ (project.description or "") | tojson }}, projectKey: {{ project.key | tojson }}, parentId: {{ project.parent_id | tojson }}, availableParents: {{ available_parents | tojson }}, similarIssues: {{ similar_issues | tojson }}, typedLinkHints: {{ typed_link_hints | tojson }}, graphMetadataKeys: {{ graph_metadata_keys | tojson }}, agentConfirm: {{ ai_agent_confirm | tojson }}, peopleEdges: {{ graph_people_edges | tojson }}, similarLinksMethod: {{ similar_links_method | tojson }}, similarLinksKeywordThreshold: {{ similar_links_keyword_threshold | tojson }}, reportingCurrency: {{ (project.reporting_currency_code or "") | tojson }}, payerDefault: {{ ai_usage_payer_default | tojson }}, i18n: {{ {
+  <div x-show="tab === 'general'" x-data='projectGeneralSettings({ name: {{ project.name | tojson }}, description: {{ (project.description or "") | tojson }}, projectKey: {{ project.key | tojson }}, parentId: {{ project.parent_id | tojson }}, availableParents: {{ available_parents | tojson }}, similarIssues: {{ similar_issues | tojson }}, typedLinkHints: {{ typed_link_hints | tojson }}, graphMetadataKeys: {{ graph_metadata_keys | tojson }}, agentConfirm: {{ ai_agent_confirm | tojson }}, peopleEdges: {{ graph_people_edges | tojson }}, similarLinksCrossProject: {{ similar_links_cross_project | tojson }}, similarLinksMethod: {{ similar_links_method | tojson }}, similarLinksKeywordThreshold: {{ similar_links_keyword_threshold | tojson }}, reportingCurrency: {{ (project.reporting_currency_code or "") | tojson }}, payerDefault: {{ ai_usage_payer_default | tojson }}, i18n: {{ {
     "saved": _("Saved successfully."),
     "errorWithMessage": _("Error: %(message)s"),
     "saveFailed": _("Failed to save"),
@@ -92,6 +92,13 @@
       <div class="form-group sp-form-group-mb-md">
         <label class="form-label" for="project-similar-links-threshold">{% trans %}Keyword similarity threshold{% endtrans %}</label>
         <input class="form-input" id="project-similar-links-threshold" type="number" x-model.number="similarLinksKeywordThreshold" min="0.05" max="0.9" step="any" required>
+      </div>
+      <div class="form-group sp-form-group-mb-md">
+        <label class="checkbox-row">
+          <input type="checkbox" x-model="similarLinksCrossProject" class="sp-checkbox-accent-pointer">
+          {% trans %}Suggest links to other projects{% endtrans %}
+        </label>
+        <div class="form-hint">{% trans %}The instance and the other project must allow cross-project suggestions.{% endtrans %}</div>
       </div>
       <div class="form-group sp-form-group-mb-md">
         <label class="form-label" for="project-graph-metadata-keys">{% trans %}Metadata keys in the link graph{% endtrans %}</label>

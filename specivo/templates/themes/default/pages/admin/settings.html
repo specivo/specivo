@@ -67,6 +67,20 @@
   </form>
 </div>
 
+<div class="card sp-card-pad">
+  <h2>{% trans %}Link suggestions{% endtrans %}</h2>
+  <form method="post" action="{{ base }}/admin/settings/cross-project-suggestions/">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="enabled" value="false">
+    <label class="checkbox-row">
+      <input type="checkbox" name="enabled" value="true"{{ ' checked' if similar_links_cross_project }} class="sp-checkbox-accent-pointer">
+      {% trans %}Allow link suggestions across projects{% endtrans %}
+    </label>
+    <div class="form-hint">{% trans %}Both projects must opt in before suggestions can cross between them.{% endtrans %}</div>
+    <button class="sp-btn sp-btn-primary" type="submit">{% trans %}Save{% endtrans %}</button>
+  </form>
+</div>
+
 <div class="card" id="anonymous-access" style="padding: var(--sp-space-lg); margin-bottom: var(--sp-space-xl); max-width: 720px;">
   <h2 style="font-size: var(--sp-font-size-md); font-weight: 600; margin-bottom: var(--sp-space-xs);">{% trans %}Anonymous access{% endtrans %}</h2>
   <p style="font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); margin-bottom: var(--sp-space-md);">
