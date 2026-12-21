@@ -113,5 +113,5 @@ async def rename_project_key(session: AsyncSession, project: Project, new_key: s
     result = await session.execute(rekey_stmt)
 
     project.key = new_key
-    await request_key_refresh(session, new_key)
+    await request_key_refresh(session, project.id, new_key)
     return int(cast(CursorResult, result).rowcount or 0)

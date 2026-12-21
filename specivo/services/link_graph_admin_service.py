@@ -61,6 +61,11 @@ from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services import maintenance_jobs as jobs
 from specivo.services.api_key_scope import is_global_admin
+from specivo.services.entity_link_key_refresh import (
+    KEY_REFRESH_MAX_ATTEMPTS,
+    apply_key_refresh_requests,
+    note_failed_refresh,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -229,12 +234,13 @@ async def run_full_rebuild(
             "edges": stats["total"],
             "unresolved": stats["unresolved"],
         }
+        # Every source was read (failures are in the summary), so the project
+        # counts as indexed and the backfill task leaves it alone, unless a
+        # key refresh failed and has retries left.
+        if await _settle_key_refresh(session, project_id, key_refresh, summary):
+            await mark_rebuilt(session, project_id, key_refresh)
         logger.info("Link graph rebuild of project %s: %s", project_id, summary)
         await store_last_result(session, project_id, summary)
-        # Every source was read (failures are in the summary), so the project
-        # counts as indexed and the backfill task leaves it alone.
-        if key_refresh is None or not run.stats.get("failed"):
-            await mark_rebuilt(session, project_id, key_refresh)
         await jobs.finish(session, run)
         await session.commit()
     return summary
@@ -364,12 +370,27 @@ async def _pending_key_refresh(session: AsyncSession, project_id: int | None) ->
     return await session.scalar(select(Project.links_key_refresh_at).where(Project.id == project_id))
 
 
+async def _settle_key_refresh(
+    session: AsyncSession, project_id: int | None, key_refresh: datetime | None, summary: dict[str, Any]
+) -> bool:
+    """Whether the run may stamp the project; counts a failed key refresh and notes a give-up in *summary*."""
+    if key_refresh is None or not summary["failed"] or project_id is None:
+        return True
+    if not await note_failed_refresh(session, project_id, key_refresh):
+        return False
+    summary["key_refresh_abandoned_after"] = KEY_REFRESH_MAX_ATTEMPTS
+    logger.warning(
+        "Link graph key refresh of project %s gave up after %d failed rebuilds", project_id, KEY_REFRESH_MAX_ATTEMPTS
+    )
+    return True
+
+
 async def mark_rebuilt(session: AsyncSession, project_id: int | None, key_refresh: datetime | None = None) -> None:
     """Stamp the scope, leaving any refresh this run did not process pending."""
     stmt = (
         update(Project)
         .where(Project.links_key_refresh_at.is_not_distinct_from(key_refresh))
-        .values(links_rebuilt_at=func.now(), links_key_refresh_at=None)
+        .values(links_rebuilt_at=func.now(), links_key_refresh_at=None, links_key_refresh_attempts=0)
     )
     if project_id is not None:
         stmt = stmt.where(Project.id == project_id)
@@ -402,6 +423,10 @@ def _task_state(task_id: str) -> str:
 async def queue_backfill_rebuilds(session: AsyncSession) -> list[int]:
     """Queue a full rebuild of every project waiting for one; return the ids queued.
 
+    Pending project key changes are looked up first
+    (``entity_link_key_refresh.apply_key_refresh_requests``), so the projects
+    whose text mentions a changed key are queued in the same tick.
+
     A project is skipped while its backfill marker (``backfill_marker_key``,
     ``SET NX`` with ``LINK_BACKFILL_MARKER_TTL``) is set, i.e. a backfill
     rebuild is already queued or running, and while its run lock is held, i.e.
@@ -414,6 +439,7 @@ async def queue_backfill_rebuilds(session: AsyncSession) -> list[int]:
     from specivo.core.redis import get_redis
     from specivo.tasks.entity_links import rebuild_link_graph_task
 
+    await apply_key_refresh_requests(session)
     redis = await get_redis()
     queued: list[int] = []
     for project_id in await unindexed_project_ids(session):

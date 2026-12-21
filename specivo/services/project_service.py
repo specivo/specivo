@@ -340,7 +340,7 @@ class ProjectService:
                 session.add(EnabledModule(project_id=project.id, name=module_name))
 
         await session.flush()
-        await request_key_refresh(session, project.key)
+        await request_key_refresh(session, project.id, project.key)
         return project
 
     async def get_by_key(self, session: AsyncSession, key: str) -> Project:
@@ -756,7 +756,7 @@ class ProjectService:
         from specivo.services.meeting_conversation import delete_project_transcripts
 
         await delete_project_transcripts(session, project.id)
-        await request_key_refresh(session, project.key, deleted_project_id=project.id)
+        await request_key_refresh(session, project.id, project.key, deleted=True)
         await session.delete(project)
         await session.flush()
         # A concurrent issue move can take an attachment out of the cascade.
