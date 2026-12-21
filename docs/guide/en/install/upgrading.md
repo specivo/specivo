@@ -313,6 +313,17 @@ returned, for the offline comparison of embedding models (`make eval-search`); s
   `PATCH /api/v1/projects/{key}/ {"search_impressions": true}` while signed in. To store none at
   all, set `SEARCH_IMPRESSIONS_ENABLED=false`.
 
+### Agent evidence trail (migration `0172`)
+
+History entries, wiki versions and issues now record the agent session they were written in, so a
+reader can open [what the agent searched and read before the write](../ai-agents/capabilities.md#how-this-was-written-the-evidence-trail).
+The migration adds a nullable `agent_session_id` column to `journals`, `wiki_contents` and
+`issues`, and `on_behalf_of_id` (the person an agent wrote the version for) to `wiki_contents`; it
+rewrites no rows and takes a moment.
+
+- **What to do:** nothing. Writes made before the upgrade have no trail. A trail reaches back as far
+  as the shorter of `SEARCH_IMPRESSION_RETENTION_DAYS` and `AUDIT_LOG_RETENTION_MONTHS`.
+
 ## Upgrading to 0.19.0
 
 Specivo 0.19.0 is built for large instances. It runs 23 migrations (`0138` to `0160`), puts time

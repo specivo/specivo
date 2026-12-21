@@ -9,26 +9,30 @@ from pydantic import Field
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.agent_sessions import LIST_LIMIT, LIST_LIMIT_MAX, _agent_session
+from specivo.mcp.tools.evidence_trail import trail_text
 from specivo.mcp.untrusted import UserText
 
 
 @mcp.tool(
-    user_text=UserText.NAMES,
+    user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_agent_session"],
     summary=(
         "This connection's agent session: op get, or set (external_session_id = your client's session id, "
         "parent_session_id, issue_ref you work on; '' clears it); op list (manage_project): the sessions and "
-        "subagents of issue_ref or project_key."
+        "subagents of issue_ref or project_key; op trail: what the session that wrote ref searched and read before "
+        "the write."
     ),
     params={
         "op": "",
         "external_session_id": "Your client's session id (1-200 chars of letters, digits, . _ : -).",
         "parent_session_id": "set: the parent session's id.",
         "issue_ref": "set: the issue you work on ('' clears it); list: its sessions.",
+        "ref": "trail: the write (ACME-12, ACME-12#3, wiki:ACME/slug, decision:ACME/4).",
+        "version": "trail: a wiki page's version (default: the newest).",
     },
 )
 async def specivo_agent_session(
-    op: Annotated[Literal["set", "get", "list"], Field(description="One of: set, get, list.")],
+    op: Annotated[Literal["set", "get", "list", "trail"], Field(description="One of: set, get, list, trail.")],
     external_session_id: Annotated[
         str | None,
         Field(
@@ -67,6 +71,19 @@ async def specivo_agent_session(
         int, Field(description="For 'list': sessions (parents) per page, 1-25.", ge=1, le=LIST_LIMIT_MAX)
     ] = LIST_LIMIT,
     offset: Annotated[int, Field(description="For 'list': sessions to skip, for the next page.", ge=0)] = 0,
+    ref: Annotated[
+        str | None,
+        Field(
+            description=(
+                "For 'trail': the write whose evidence trail to show: ACME-12 (the issue's creation), ACME-12#3 "
+                "(its history entry or comment 3), wiki:ACME/slug, decision:ACME/4."
+            ),
+            max_length=512,
+        ),
+    ] = None,
+    version: Annotated[
+        int | None, Field(description="For 'trail' with a wiki page: the version (default: the newest).", ge=1)
+    ] = None,
 ) -> str:
     """Read or set this connection's own agent session, or list the agent sessions of an issue or a project.
 
@@ -95,8 +112,16 @@ async def specivo_agent_session(
     measured time, Specivo steps, usage, issues and subagents. Issues you
     cannot see are left out everywhere; a session you see only as the parent
     of visible work is shown as an outline. Pages with limit and offset.
+
+    trail (the person the agent worked for, managers of the project,
+    administrators): for the write ref names, the searches, reads and earlier
+    writes its agent session made in Specivo before it, newest first, from the
+    session's previous write to the same item, at most 50. Steps naming what
+    you may not see now are left out ("Some steps are not visible to you").
     """
     async with _get_session_and_user() as (session, user):
+        if op == "trail":
+            return await trail_text(session, user, ref, version)
         return await _agent_session(
             session, user, op, external_session_id, parent_session_id, issue_ref, project_key, limit, offset
         )

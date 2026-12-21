@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import ConflictError, NotFoundError
-from specivo.services import decision_detail, search_impressions, wiki_sidebar
+from specivo.services import decision_detail, evidence_trail, search_impressions, wiki_sidebar
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.entity_link_types import WIKI_PAGE
 from specivo.services.issue_service import IssueService
@@ -575,5 +575,6 @@ async def wiki_history(
             "wiki_page": page,
             "content": content,
             "versions": versions,
+            "trail_version_ids": await evidence_trail.wiki_version_ids(db, user, project.id, versions),
         },
     )

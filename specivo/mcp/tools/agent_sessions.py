@@ -54,7 +54,9 @@ from specivo.services.agent_timeline_service import AgentTimelineService
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.security_audit_service import AuditEvent
 
-AGENT_SESSION_OPS = ("set", "get", "list")
+#: The ops of the connection's own session and the lists (this module); ``trail`` is ``evidence_trail``'s.
+SESSION_OPS = ("set", "get", "list")
+AGENT_SESSION_OPS = (*SESSION_OPS, "trail")
 #: Parents per page of op='list', by default and at most.
 LIST_LIMIT = 10
 LIST_LIMIT_MAX = 25
@@ -189,7 +191,7 @@ async def _agent_session(
     ``list`` returns the sessions that worked on *issue_ref*, or with
     *project_key* the project's sessions (:func:`_list`).
     """
-    if op not in AGENT_SESSION_OPS:
+    if op not in SESSION_OPS:
         raise ValidationError(f"Unknown op '{op}': use one of {', '.join(AGENT_SESSION_OPS)}")
     if op == "list":
         return await _list(session, user, issue_ref, project_key, limit, offset)

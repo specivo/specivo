@@ -38,6 +38,7 @@ from specivo.services import (
     decision_detail,
     decision_forms,
     decision_pages,
+    evidence_trail,
     search_impressions,
 )
 from specivo.services.decision_service import DecisionService
@@ -107,6 +108,7 @@ async def page_context(db: AsyncSession, user: User, project: Project, decision:
         "known_issue_refs": view.known_issue_refs,
         "wiki_link_keys": view.wiki_link_keys,
         "can_manage": await decision_access.can_manage(db, user, project.id),
+        "has_trail": await evidence_trail.decision_has_trail(db, user, decision),
         "errors": {},
         "form": {},
         "notice": "",

@@ -2,6 +2,7 @@
 {% from "components/macros.html" import breadcrumbs %}
 {% from "components/filter_combobox.html" import issue_combobox %}
 {% from "pages/decisions/_macros.html" import status_stamp, recorded_line, field_error %}
+{% from "pages/_evidence_trail_link.html" import evidence_trail_link %}
 
 {% block title %}#{{ decision.out.number }} {{ decision.out.title }} - {% trans %}Decisions{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
 
@@ -36,6 +37,9 @@
         {{ recorded_line(decision.recorded) }}
         {{ recorded_line(decision.accepted, testid="decision-accepted") }}
       </p>
+      {% if has_trail %}
+      {{ evidence_trail_link('decision:' ~ project.key ~ '/' ~ d.number) }}
+      {% endif %}
     </div>
     {% if can_manage %}
     <div class="sp-decision-head-actions">

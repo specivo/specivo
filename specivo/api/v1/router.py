@@ -44,6 +44,7 @@ from specivo.api.v1.concepts import router as concepts_router
 from specivo.api.v1.context_pack import router as context_pack_router
 from specivo.api.v1.currencies import router as currencies_router
 from specivo.api.v1.decisions import router as decisions_router
+from specivo.api.v1.evidence_trail import router as evidence_trail_router
 from specivo.api.v1.excerpts import router as excerpts_router
 from specivo.api.v1.exchange_rates import router as exchange_rates_router
 from specivo.api.v1.external_participants import router as external_participants_router
@@ -147,6 +148,7 @@ api_router.include_router(admin_embedding_models_router)
 api_router.include_router(admin_maintenance_jobs_router)
 api_router.include_router(users_router)
 api_router.include_router(agent_sessions_router)
+api_router.include_router(evidence_trail_router)
 api_router.include_router(hermes_events_router)
 api_router.include_router(hermes_receivers_router)
 api_router.include_router(admin_users_router)
