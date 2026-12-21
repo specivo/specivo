@@ -41,7 +41,7 @@ from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.audit_link_project import shared_project
-from specivo.services.cross_project_suggestions import matching_methods, visible_scope
+from specivo.services.cross_project_suggestions import readable_ids, visible_scope
 from specivo.services.link_suggestion_service import (
     OP_ACCEPT,
     OP_DISMISS,
@@ -106,16 +106,27 @@ async def decide_permissions(session: AsyncSession, user: User, root: tuple[str,
 
 
 async def _require_decide_permission(
-    session: AsyncSession, user: User, source: Item, target: Item, source_project_id: int
+    session: AsyncSession, user: User, source: Item, target: Item, source_project_id: int, target_project_id: int
 ) -> None:
-    """Check permission to create the requested link from the item the reader acted on."""
+    """The permission that makes the link: a relation between issues, else an edit of the source.
+
+    When the two items are in different projects, the matching permission is needed on the target's
+    project too, so nobody decides for a project where they may not link.
+    A service account acting for a person is refused unless that person
+    holds the same permissions (``acting_principal.require``).
+    """
     from specivo.core.exceptions import PermissionDeniedError
     from specivo.services.permission_service import check_permission
 
-    permission = _needed(source, source, target)
-    if not await check_permission(user, source_project_id, permission, session):
-        raise PermissionDeniedError(f"Permission '{permission}' denied for this project")
-    await acting_principal.require(session, user, permission, source_project_id, [source, target])
+    checks = [(source_project_id, _needed(source, source, target))]
+    if target_project_id != source_project_id:
+        checks.append((target_project_id, _needed(target, source, target)))
+    for project_id, permission in checks:
+        if not await check_permission(user, project_id, permission, session):
+            raise PermissionDeniedError(f"Permission '{permission}' denied for this project")
+    # The person a service account works for needs every one of them too.
+    for project_id, permission in checks:
+        await acting_principal.require(session, user, permission, project_id, [source, target])
 
 
 async def decide(
@@ -131,7 +142,7 @@ async def decide(
 
     *source* is the item the decision is made from: an accepted typed link
     goes from it to *target*, an accepted relation reads ``source link_type
-    target``, and the permission is checked in its project.
+    target``, and the matching permission is checked in both projects.
 
     Accepting a typed link goes through ``typed_link_service.add_typed_link``:
     a pair already linked answers 422 ``link_exists``, and open suggestions of
@@ -152,7 +163,7 @@ async def decide(
     await require_visible(session, user, [source, target])
     source_project_id, source_ref = await item_info(session, source)
     target_project_id, target_ref = await item_info(session, target)
-    await _require_decide_permission(session, user, source, target, source_project_id)
+    await _require_decide_permission(session, user, source, target, source_project_id, target_project_id)
     # The link lock before the suggestion row, in the order a direct add takes them, so the two never deadlock.
     await lock_link_projects(session, [source_project_id, target_project_id])
 
@@ -203,8 +214,8 @@ async def _pending_pair(
         .with_for_update(of=EntitySuggestion)
     )
     rows = candidates.all()
-    methods = await matching_methods(session, rows, model_id)
-    row = next((candidate for candidate in rows if methods(candidate)), None)
+    readable = await readable_ids(session, rows, model_id)
+    row = next((candidate for candidate in rows if candidate.id in readable), None)
     refs = {"source": source_ref, "target": target_ref}
     if row is None:
         raise NotFoundError(_("No suggested link between %(source)s and %(target)s") % refs)

@@ -335,6 +335,9 @@ Suggestions stay within one project by default. To allow cross-project suggestio
 **Suggest links to other projects** under **Project settings → General** in both projects.
 The project settings must allow the same matching method. You need read access to both items,
 and project-limited API keys can see a suggestion only when both projects are in scope.
+Accepting or dismissing a suggestion requires the matching link permission in each project.
+Each computation considers up to eight eligible peer projects in project ID order. Matches
+from those projects have a separate quota from matches within the current project.
 
 Turning off either project’s setting hides the cross-project suggestions immediately. The next
 sweep removes pending cross-project suggestions. Accepted links and dismissal decisions are preserved.

@@ -23,6 +23,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.constants import SIMILAR_LINKS_MAX_PEERS
 from specivo.core.sql_ids import id_in
 from specivo.core.vector_partitions import vector_cast
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
@@ -212,6 +213,9 @@ async def entity_neighbours(
     0.8) every kind is ranked exactly.
     """
     scope, params = _neighbour_scope(project_id, issue_ids, page_ids)
+    # At most eight peer projects add two target groups each. A group's exact scan
+    # follows the same size cutoff as home; larger groups use HNSW when supported.
+    peer_ids = tuple(dict.fromkeys(peer_ids))[:SIMILAR_LINKS_MAX_PEERS]
     params |= {"candidates": candidates, "min_items": min_items, "peer_ids": list(peer_ids)}
     groups = await session.execute(text(_NEIGHBOUR_GROUPS_SQL.format(model_id=int(model_id), scope=scope)), params)
     counts = groups.all()

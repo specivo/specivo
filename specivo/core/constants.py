@@ -297,6 +297,7 @@ GRAPH_METADATA_KEY_MAX_LENGTH = 64
 # many are listed inline by show_issue / read_wiki; how many of each type ("Issues", "Wiki pages")
 # the web pages list; and the length of the plain-text preview each web row shows.
 SIMILAR_LINKS_TOP_K = 10
+SIMILAR_LINKS_MAX_PEERS = 8
 SIMILAR_LINKS_DEFAULT_THRESHOLD = 0.30
 SIMILAR_LINKS_MIN_THRESHOLD = 0.0
 SIMILAR_LINKS_MAX_THRESHOLD = 0.95

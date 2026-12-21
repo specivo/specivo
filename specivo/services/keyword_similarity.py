@@ -14,7 +14,7 @@ from specivo.models.link_suggestion import EntityKeywordProfile, ProjectLexemeSt
 from specivo.models.search import SearchSource
 
 _PROFILE_SIZE = 25
-# Score only a bounded shortlist of overlapping profiles per item and target type.
+# Score a bounded shortlist per item, target project and target type.
 _CANDIDATES = 4 * (SIMILAR_LINKS_TOP_K + SIMILAR_LINKS_CANDIDATE_MARGIN)
 
 
@@ -140,7 +140,8 @@ _NEIGHBOURS = text(
           AND EXISTS (__enabled_module__)
     ),
     qualified AS (
-        SELECT project_id, count(*) AS total FROM eligible GROUP BY project_id HAVING count(*) >= :min_items
+        SELECT project_id, count(*) FILTER (WHERE (__public_document__)) AS total
+        FROM eligible s GROUP BY project_id HAVING count(*) >= :min_items
     )
     SELECT src.source_type AS item_type, src.entity_id AS item_id, nb.source_type AS other_type,
            nb.entity_id AS other_id, nb.project_id AS other_project_id,
@@ -149,11 +150,12 @@ _NEIGHBOURS = text(
            similarity(coalesce(si.subject, sw.title), coalesce(ni.subject, nw.title)) AS title_similarity
     FROM eligible src
     JOIN qualified home ON home.project_id = src.project_id
+    CROSS JOIN qualified destination
     CROSS JOIN (VALUES ('issue'), ('wiki_page')) AS kind(value)
     CROSS JOIN LATERAL (
-        SELECT other.*, peers.total FROM eligible other
-        JOIN qualified peers USING (project_id)
-        WHERE other.source_type = kind.value AND other.id <> src.id AND other.lexemes && src.lexemes
+        SELECT other.* FROM eligible other
+        WHERE other.project_id = destination.project_id AND other.source_type = kind.value
+          AND other.id <> src.id AND other.lexemes && src.lexemes
         ORDER BY cardinality(ARRAY(
             SELECT unnest(src.lexemes) INTERSECT SELECT unnest(other.lexemes)
         )) DESC, other.id
@@ -183,7 +185,7 @@ _NEIGHBOURS = text(
     LEFT JOIN issues ni ON nb.source_type = 'issue' AND ni.id = nb.entity_id
     LEFT JOIN wiki_pages nw ON nb.source_type = 'wiki_page' AND nw.id = nb.entity_id
     WHERE src.project_id = :project_id AND (:all_sources OR src.id = ANY(:sources))
-""".replace("__enabled_module__", _ENABLED_MODULE)
+""".replace("__enabled_module__", _ENABLED_MODULE).replace("__public_document__", _PUBLIC_DOCUMENT)
 ).bindparams(bindparam("sources", type_=ARRAY(Integer)), bindparam("projects", type_=ARRAY(Integer)))
 
 

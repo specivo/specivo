@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy import ColumnElement, Select, and_, delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.constants import SIMILAR_LINKS_MAX_PEERS
 from specivo.models.issue import Issue
 from specivo.models.link_suggestion import STATUS_SUGGESTED, EntitySuggestion
 from specivo.models.project import Project
@@ -55,17 +56,15 @@ def visible_scope() -> ColumnElement[bool]:
     )
 
 
-async def matching_methods(
-    session: AsyncSession, rows: Sequence[EntitySuggestion], model_id: int | None
-) -> Callable[[EntitySuggestion], bool]:
+async def readable_ids(session: AsyncSession, rows: Sequence[EntitySuggestion], model_id: int | None) -> set[int]:
     project_ids = {project for row in rows for project in (row.project_id, row.target_project_id)}
     methods = await policy.methods_for_projects(session, project_ids, model_id)
-
-    def matches(row: EntitySuggestion) -> bool:
-        method = methods.get(row.project_id)
-        return policy.matches(row, method) and method == methods.get(row.target_project_id)
-
-    return matches
+    return {
+        row.id
+        for row in rows
+        if methods.get(row.project_id) == methods.get(row.target_project_id)
+        and policy.matches(row, methods.get(row.project_id))
+    }
 
 
 def _still_in_project(issue_id: Any, page_id: Any, project_id: Any) -> ColumnElement[bool]:
@@ -96,12 +95,15 @@ async def peer_projects(session: AsyncSession, project_id: int, method: Suggesti
     """Look up eligible peers using the same suggestion method."""
     opted = _opted_projects()
     can_cross = opted.where(Project.id == project_id).exists().correlate(None) & instance_enabled()
-    if not await session.scalar(select(can_cross)):
+    if method.name == "off" or not await session.scalar(select(can_cross)):
         return ()
     model_id = method.model_id if method.model_id is not None else await policy.active_model_id(session)
-    peers = (await session.scalars(opted.where(Project.id != project_id).order_by(Project.id))).all()
-    methods = await policy.methods_for_projects(session, peers, model_id)
-    return tuple(peer for peer in peers if methods.get(peer) == method)
+    peers = await session.scalars(
+        opted.where(Project.id != project_id, policy.effective_mode(model_id) == method.name)
+        .order_by(Project.id)
+        .limit(SIMILAR_LINKS_MAX_PEERS)
+    )
+    return tuple(peers)
 
 
 async def set_instance_opt_in(session: AsyncSession, enabled: bool, actor: User, request: Any = None) -> None:

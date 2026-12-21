@@ -4,7 +4,7 @@ import json
 from itertools import product
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
@@ -77,7 +77,7 @@ async def _enable_pair(db_session, world):
     await compute_for_project(db_session, world.home.id)
 
 
-async def test_accept_uses_source_permission_and_opt_out_prunes_only_pending(db_session, world, keyword_pair):
+async def test_decisions_require_both_permissions_and_opt_out_prunes_only_pending(db_session, world, keyword_pair):
     root, target = keyword_pair
     wiki = await page(db_session, world, world.hidden, TITLE, BODY)
     wiki_to_dismiss = await page(db_session, world, world.hidden, "Invoice export CSV guide", BODY)
@@ -87,6 +87,11 @@ async def test_accept_uses_source_permission_and_opt_out_prunes_only_pending(db_
         await decide(db_session, world.reader, "accept", key(root), key(target))
     await add_permission(db_session, world.reader, world.home, "manage_issue_relations")
     await add_permission(db_session, world.reader, world.home, "edit_issues")
+    for op in ("accept", "dismiss"):
+        with pytest.raises(PermissionDeniedError):
+            await decide(db_session, world.reader, op, key(root), key(target))
+    await add_permission(db_session, world.reader, world.hidden, "manage_issue_relations")
+    await add_permission(db_session, world.reader, world.hidden, "manage_wiki")
     await decide(db_session, world.reader, "accept", key(root), key(target))
     await decide(db_session, world.reader, "accept", key(root), key(wiki), link_type="implements")
     await decide(db_session, world.reader, "dismiss", key(root), key(wiki_to_dismiss))
@@ -197,3 +202,101 @@ async def test_rest_key_with_one_project_cannot_see_or_decide_the_pair(db_sessio
     )
     assert result.status_code == 404
     assert (await db_session.scalars(select(EntitySuggestion.status))).all().count("dismissed") == 0
+
+
+async def test_same_project_candidate_survives_older_peer_matches(db_session, world, monkeypatch):
+    from specivo.services import keyword_similarity, link_suggestion_service
+
+    monkeypatch.setattr(keyword_similarity, "_CANDIDATES", 2)
+    monkeypatch.setattr(link_suggestion_service, "SIMILAR_LINKS_TOP_K", 1)
+    await set_instance_opt_in(db_session, True, world.admin)
+    for project in (world.hidden, world.home):
+        project.settings = {"similar_links_method": "keyword", SETTING: True}
+        for title in FILLER_TITLES:
+            await issue(db_session, world, project, title if project == world.home else f"Other {title[::-1]}")
+    for _ in range(3):
+        await issue(db_session, world, world.hidden, TITLE, BODY)
+    root = await issue(db_session, world, world.home, TITLE, BODY)
+    local = await issue(db_session, world, world.home, f"{TITLE} guide", BODY)
+    for project in (world.hidden, world.home):
+        await keyword_similarity.refresh_profiles(db_session, project.id)
+
+    await compute_for_items(db_session, [key(root)], keyword_only=True)
+    rows = (await db_session.scalars(select(EntitySuggestion))).all()
+    assert any((row.source, row.target) == (key(root), key(local)) for row in rows)
+    assert any(row.project_id != row.target_project_id for row in rows)
+
+
+async def test_unrelated_compute_can_run_while_another_project_keeps_its_compute_lock(
+    db_session, db_engine, world, monkeypatch
+):
+    from sqlalchemy import true
+
+    from specivo.core.lock_namespaces import LockNamespace
+    from specivo.services import cross_project_suggestions
+    from tests.factories.project import ProjectFactory
+
+    # Both connections see the enabled instance setting while their test data is uncommitted.
+    monkeypatch.setattr(cross_project_suggestions, "instance_enabled", true)
+    world.home.settings = {"similar_links_method": "off"}
+    await set_instance_opt_in(db_session, True, world.admin)
+    root = await issue(db_session, world, world.home, "Update shipment")
+    await compute_for_items(db_session, [key(root)])
+    try_lock = text("SELECT pg_try_advisory_xact_lock(:namespace, :project_id)")
+    namespace = int(LockNamespace.LINK_SUGGESTIONS)
+    async with AsyncSession(db_engine, expire_on_commit=False) as other:
+        unrelated = ProjectFactory.build(key="CPSL", settings={"similar_links_method": "off"})
+        other.add(unrelated)
+        await other.flush()
+        assert not await other.scalar(try_lock, {"namespace": namespace, "project_id": world.home.id})
+        await other.execute(text("SET LOCAL lock_timeout = '500ms'"))
+        assert await compute_for_project(other, unrelated.id) == 0
+
+
+@pytest.mark.vector_storage
+async def test_embedding_neighbours_cap_the_peer_projects(db_session, world, monkeypatch):
+    from specivo.models.project import EnabledModule
+    from specivo.search import vectors
+    from specivo.search.vectors import documents
+    from specivo.services.link_suggestion_service import refresh_vectors
+    from tests.factories.project import ProjectFactory
+
+    monkeypatch.setattr(documents, "SIMILAR_LINKS_MAX_PEERS", 1)
+    extra = ProjectFactory.build(key="CPSP")
+    db_session.add(extra)
+    await db_session.flush()
+    db_session.add(EnabledModule(project_id=extra.id, name="issue_tracking"))
+    model = await default_model(db_session, "cps-cap")
+    for project in (world.home, world.hidden, extra):
+        item = await issue(db_session, world, project, "Indexed item")
+        await embed(db_session, model, item, [1.0, 0.0, 0.0, 0.0])
+        await refresh_vectors(db_session, model.id, project_id=project.id)
+
+    rows = await vectors.entity_neighbours(
+        db_session,
+        model.id,
+        project_id=world.home.id,
+        candidates=2,
+        min_items=1,
+        peer_ids=(world.hidden.id, extra.id),
+    )
+    assert {row.other_project_id for row in rows} == {world.hidden.id}
+
+
+async def test_cross_project_decision_checks_the_acting_principals_target_permission(db_session, world, keyword_pair):
+    from specivo.services import acting_principal
+    from tests.factories.user import UserFactory
+
+    root, target = keyword_pair
+    await _enable_pair(db_session, world)
+    agent = UserFactory.build(
+        login="suggestions_agent", status="active", is_service_account=True, works_for_id=world.reader.id
+    )
+    db_session.add(agent)
+    await db_session.flush()
+    for project in (world.home, world.hidden):
+        await grant(db_session, agent, project, ["view_issues", "manage_issue_relations"])
+    await add_permission(db_session, world.reader, world.home, "manage_issue_relations")
+    await grant(db_session, world.reader, world.hidden, ["view_issues"])
+    with acting_principal.as_account(agent), pytest.raises(acting_principal.OnBehalfOfError):
+        await decide(db_session, agent, "dismiss", key(root), key(target))

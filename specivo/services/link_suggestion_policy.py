@@ -87,13 +87,20 @@ async def methods_for_projects(
     """Resolve the live method once per project for a batch of suggestion rows."""
     if not project_ids:
         return {}
+    rows = await session.execute(select(Project.id, effective_mode(model_id)).where(Project.id.in_(project_ids)))
+    return {
+        project_id: SuggestionMethod(mode, model_id if mode == METHOD_EMBEDDING else None) for project_id, mode in rows
+    }
+
+
+def effective_mode(model_id: int | None) -> ColumnElement[str]:
+    """The live mode of each project in a project query."""
     mode = Project.settings[METHOD_SETTING].as_string()
-    auto = mode.is_(None) | ~mode.in_((METHOD_KEYWORD, METHOD_EMBEDDING, "off"))
-    has_embeddings = case((auto, _project_has_embeddings(Project.id, model_id)), else_=False)
-    rows = await session.execute(
-        select(Project.id, Project.settings, has_embeddings).where(Project.id.in_(project_ids))
+    return case(
+        (mode.in_((METHOD_KEYWORD, METHOD_EMBEDDING, "off")), mode),
+        (_project_has_embeddings(Project.id, model_id), METHOD_EMBEDDING),
+        else_=METHOD_KEYWORD,
     )
-    return {project_id: _effective_method(settings, model_id, present) for project_id, settings, present in rows}
 
 
 def _effective_method(
