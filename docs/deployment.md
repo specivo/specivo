@@ -302,7 +302,7 @@ All configuration is via environment variables. Set them in `.env` (gitignored; 
 | `MEDIA_TOOL_MEMORY_MB` | No | `1024` | Address space one ffprobe run may use |
 | `MEDIA_VALKEY_PASSWORD` | Yes | — | Password of `specivo-media`, the Valkey ACL user of `celery-media` (its queue and `media:*` keys only); the bundled Valkey creates it at every start |
 | `MEDIA_REDIS_URL` | No | built from `MEDIA_VALKEY_PASSWORD` | Broker URL of `celery-media`; set it with your own Valkey, for a user created there with the same rules |
-| `MEDIA_QUEUE` | No | `media` | Celery queue of the media tool tasks, read by `celery-media`; `celery` runs them in `celery-worker`, only with `MEDIA_ALLOW_UNISOLATED=true` |
+| `MEDIA_QUEUE` | No | `media` | Celery queue of the media tool tasks, read by `celery-media`; `celery` runs them in `celery-worker`, only with `MEDIA_ALLOW_UNISOLATED=true` and with `celery-worker` on the `-media` image (the default image has no ffprobe) |
 | `MEDIA_WORKER_MEMORY` / `MEDIA_WORKER_CPUS` | No | `1536m` / `1` | Limits of the `celery-media` container |
 | `SPECIVO_VERSION` | No | `latest` | Docker image tag |
 | `SPECIVO_DATA_DIR` | No | `./specivo-data` | Persistent data directory |

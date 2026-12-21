@@ -1354,7 +1354,8 @@ has run, the metadata is **pending**.
   (`MEDIA_INPUT_DIR`, default `data/attachments/meeting-media`), and
   `celery -A specivo.tasks worker --queues=media --pool=solo --without-gossip --without-mingle --without-heartbeat`.
   For a small install you may instead run probes in your main worker: set `MEDIA_QUEUE=celery`
-  and `MEDIA_ALLOW_UNISOLATED=true`. No ACL user is needed then, but ffprobe runs next to your
+  and `MEDIA_ALLOW_UNISOLATED=true`, and run `celery-worker` from the `-media` image (with Docker,
+  only that image contains ffprobe). No ACL user is needed then, but ffprobe runs next to your
   database credentials and secret key; without `MEDIA_ALLOW_UNISOLATED` that worker refuses and
   the metadata shows as **unavailable**.
 - **Without ffprobe** (not installed, or `FFPROBE_PATH` pointing nowhere): recordings still upload

@@ -147,7 +147,8 @@ services:
   # apply under solo; each tool run has its own wall-clock limit.
   # With REDIS_URL pointing at your own server, create the same ACL user there
   # and set MEDIA_REDIS_URL, and attach this service to a network that reaches
-  # it (an override file). With MEDIA_QUEUE=celery, scale it to 0.
+  # it (an override file). With MEDIA_QUEUE=celery, scale it to 0 and run
+  # celery-worker from the -media image: only that image contains ffprobe.
   celery-media:
     image: ${SPECIVO_MEDIA_IMAGE:-${SPECIVO_IMAGE:-specivo/specivo}:${SPECIVO_VERSION:-latest}-media}
     command: >-
