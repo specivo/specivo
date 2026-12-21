@@ -1613,6 +1613,10 @@ msgstr "ไม่พบการตัดสินใจ"
 msgid "You do not have permission to manage decisions"
 msgstr "คุณไม่มีสิทธิ์จัดการการตัดสินใจ"
 
+#: specivo/services/decision_access.py:171
+msgid "You cannot change or clear this decision's source, because you may not open it."
+msgstr "คุณเปลี่ยนหรือล้างแหล่งที่มาของการตัดสินใจนี้ไม่ได้ เพราะคุณเปิดแหล่งที่มานั้นไม่ได้"
+
 #: specivo/services/decision_detail.py:70
 msgid "title"
 msgstr "ชื่อเรื่อง"
@@ -16152,10 +16156,8 @@ msgstr ""
 "name)"
 
 #: specivo/templates/themes/default/pages/decisions/form.html:109
-msgid "This decision has a source you cannot open; entering one here replaces it."
-msgstr ""
-"การตัดสินใจนี้มีแหล่งที่มาที่คุณเปิดไม่ได้ "
-"การป้อนแหล่งที่มาที่นี่จะแทนที่แหล่งเดิม"
+msgid "This decision has a source you cannot open, so you cannot change or clear it. Leave this field empty to keep it."
+msgstr "การตัดสินใจนี้มีแหล่งที่มาที่คุณเปิดไม่ได้ จึงเปลี่ยนหรือล้างแหล่งที่มานี้ไม่ได้ เว้นช่องนี้ว่างไว้เพื่อคงแหล่งที่มาเดิม"
 
 #: specivo/templates/themes/default/pages/decisions/form.html:112
 msgid ""

@@ -1665,6 +1665,10 @@ msgstr "Решение не найдено"
 msgid "You do not have permission to manage decisions"
 msgstr "У вас нет прав на управление решениями"
 
+#: specivo/services/decision_access.py:171
+msgid "You cannot change or clear this decision's source, because you may not open it."
+msgstr "Нельзя изменить или убрать источник этого решения: вы не можете его открыть."
+
 #: specivo/services/decision_detail.py:70
 msgid "title"
 msgstr "название"
@@ -16657,10 +16661,8 @@ msgstr ""
 "/page-name)."
 
 #: specivo/templates/themes/default/pages/decisions/form.html:109
-msgid "This decision has a source you cannot open; entering one here replaces it."
-msgstr ""
-"У этого решения есть источник, который вы не можете открыть; указанный "
-"здесь источник заменит его."
+msgid "This decision has a source you cannot open, so you cannot change or clear it. Leave this field empty to keep it."
+msgstr "У этого решения есть источник, который вы не можете открыть, поэтому изменить или убрать его нельзя. Оставьте поле пустым, чтобы сохранить его."
 
 #: specivo/templates/themes/default/pages/decisions/form.html:112
 msgid ""

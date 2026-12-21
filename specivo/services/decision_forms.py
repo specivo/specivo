@@ -20,7 +20,8 @@ always a name, and so is one equal to a name the decision already has.
 **Edits** send only what the form changed against the values it was
 rendered with (``*_was`` fields): a source the writer cannot see is not in
 the form, so leaving that field alone keeps it; the form says that there is
-one (:func:`has_hidden_source`), never what it is. Deciders the writer cannot
+one (:func:`has_hidden_source`), never what it is, and that it cannot be
+changed: typing a source there is refused under the field, with the text kept. Deciders the writer cannot
 see are not in the form either; the form counts them, and saving keeps them
 whatever the field says (``DecisionService.update``).
 
@@ -394,6 +395,9 @@ async def _refusal[T](write: Any, field: str) -> T | FormErrors:
         if isinstance(exc, OnBehalfOfError):
             # What the field names is refused (the guard audited it, without naming the item).
             return FormErrors({field: _forbidden(field)})
+        if exc.status_code == 403 and exc.field in FIELDS:
+            # Refused for what one field does (replacing a source the writer may not open).
+            return FormErrors({exc.field: exc.message})
         if exc.status_code == 403:
             # The writer may no longer manage decisions at all (a role changed while the form was open).
             return FormErrors({FORM_ERROR: exc.message})

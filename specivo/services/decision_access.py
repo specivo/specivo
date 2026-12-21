@@ -27,12 +27,14 @@ from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, P
 from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
 from specivo.services import acting_principal
+from specivo.services.decision_items import NO_SOURCE, Source, describe, stored_source
 from specivo.services.permission_service import Permission, check_module_permission, projects_granting
 from specivo.services.project_service import ProjectService
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from specivo.models.decision import Decision
     from specivo.models.project import Project
     from specivo.models.user import User
 
@@ -152,3 +154,29 @@ async def require_manage(
     if not await check_module_permission(session, actor, project.id, Permission.MANAGE_DECISIONS):
         raise PermissionDeniedError(_("You do not have permission to manage decisions"))
     await acting_principal.require(session, actor, Permission.MANAGE_DECISIONS, project.id, list(items))
+
+
+async def require_source_readable(session: AsyncSession, actor: User, decision: Decision) -> None:
+    """403 on ``source`` when *decision* has a source *actor* may not open: they may neither replace nor clear it.
+
+    An agent acting for a person is held to the person's read rights as well
+    (``acting_principal.read_binding``). The refusal never names or describes
+    the source; the edit form already says that a hidden one exists
+    (``decision_forms.has_hidden_source``).
+    """
+    source = stored_source(decision)
+    if source == NO_SOURCE or await _opens_source(session, actor, source):
+        return
+    raise PermissionDeniedError(
+        _("You cannot change or clear this decision's source, because you may not open it."), field="source"
+    )
+
+
+async def _opens_source(session: AsyncSession, actor: User, source: Source) -> bool:
+    """Whether *actor*, and the person an agent acts for, may open *source* now."""
+    if await describe(session, actor, source) is None:
+        return False
+    binding = await acting_principal.read_binding(session, actor)
+    if binding is None:
+        return True
+    return binding.person is not None and await describe(session, binding.person, source) is not None
