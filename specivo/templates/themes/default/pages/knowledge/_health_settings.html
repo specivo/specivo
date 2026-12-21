@@ -1,5 +1,5 @@
-<section id="sp-knowledge-health-settings" class="card sp-card-pad sp-kh-settings">
-  <h2 class="sp-kh-section-title">{% trans %}Knowledge health{% endtrans %}</h2>
+<section id="sp-knowledge-health-settings" class="card sp-card-pad">
+  <h3 class="sp-card-h3">{% trans %}Knowledge health{% endtrans %}</h3>
   {% if knowledge_settings_saved %}<p role="status">{% trans %}Saved successfully.{% endtrans %}</p>{% endif %}
   {% if knowledge_settings_error %}<p role="alert">{% trans %}Check the day ranges and tracker names.{% endtrans %}</p>{% endif %}
   <form hx-post="{{ base }}/projects/{{ project.key }}/settings/knowledge-health/"
