@@ -23,16 +23,22 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
+from sqlalchemy import select
+
 from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
+from specivo.models.journal import Journal
+from specivo.models.wiki import WikiPage
 from specivo.services import acting_principal
+from specivo.services.decision_items import Source, describe, stored_source
 from specivo.services.permission_service import Permission, check_module_permission, projects_granting
 from specivo.services.project_service import ProjectService
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from specivo.models.decision import Decision
     from specivo.models.project import Project
     from specivo.models.user import User
 
@@ -152,3 +158,51 @@ async def require_manage(
     if not await check_module_permission(session, actor, project.id, Permission.MANAGE_DECISIONS):
         raise PermissionDeniedError(_("You do not have permission to manage decisions"))
     await acting_principal.require(session, actor, Permission.MANAGE_DECISIONS, project.id, list(items))
+
+
+async def require_source_readable(session: AsyncSession, actor: User, decision: Decision) -> None:
+    """403 on ``source`` when *actor* may neither replace nor clear the source of *decision* (:func:`source_locked`).
+
+    The refusal never names or describes the source; the edit form already
+    says that a hidden one exists.
+    """
+    if await source_locked(session, actor, decision):
+        raise PermissionDeniedError(
+            _("You cannot change or clear this decision's source, because you may not open it."), field="source"
+        )
+
+
+async def source_locked(session: AsyncSession, actor: User, decision: Decision) -> bool:
+    """Whether *decision* has a live source that *actor*, or the person an agent acts for, may not open.
+
+    A source that is gone for everyone (a wiki page in the trash, a comment on
+    one, an excerpt whose meeting was deleted) does not lock: replacing it
+    tells the writer nothing that a read does not already show. The edit form
+    and ``DecisionService.update`` both ask this, so they always agree.
+    """
+    source = stored_source(decision)
+    if not await _live(session, source):
+        return False
+    if await describe(session, actor, source) is None:
+        return True
+    binding = await acting_principal.read_binding(session, actor)
+    if binding is None:
+        return False
+    return binding.person is None or await describe(session, binding.person, source) is None
+
+
+async def _live(session: AsyncSession, source: Source) -> bool:
+    """Whether *source* names something that still exists and is not in the trash."""
+    if source.meeting_id is not None or source.issue_id is not None:
+        return True
+    page_id = source.wiki_page_id
+    if source.journal_id is not None:
+        journal = await session.get(Journal, source.journal_id)
+        if journal is None or journal.wiki_page_id is None:
+            return journal is not None
+        page_id = journal.wiki_page_id
+    if page_id is None:
+        return False
+    found = await session.execute(select(WikiPage.deleted_at).where(WikiPage.id == page_id))
+    row = found.first()
+    return row is not None and row[0] is None

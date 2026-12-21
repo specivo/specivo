@@ -500,8 +500,12 @@ async def compute_project_chunks(
     if after is None:
         await cross.prune_disabled(session, project_id)
         await _delete_pending(session, EntitySuggestion.project_id == project_id)
-        if method.name == METHOD_KEYWORD:
-            return await _compute_keyword(session, project_id), None
+    if method.name == METHOD_KEYWORD:
+        if after is None:
+            await keyword_similarity.refresh_profiles(session, project_id)
+            await session.commit()
+        return await _compute_keyword_chunks(session, project_id, after, should_stop)
+    if after is None:
         if method.model_id is None:
             return 0, None
         await refresh_vectors(session, method.model_id, project_id=project_id)
@@ -537,6 +541,23 @@ async def _compute_chunks(
             logger.info("Project %d: %d suggested link(s) so far, resuming after %s", project_id, stored, after)
             return stored, after
     logger.info("Stored %d suggested link(s) in project %d, in chunks", stored, project_id)
+    return stored, None
+
+
+async def _compute_keyword_chunks(
+    session: AsyncSession, project_id: int, after: Item | None, should_stop: Callable[[], bool]
+) -> tuple[int, Item | None]:
+    stored = 0
+    while chunk := await keyword_similarity.profile_chunk(session, project_id, after, SIMILAR_LINKS_INDEX_CHUNK):
+        await _lock_compute(session, project_id)
+        items = [(kind, entity_id) for kind, entity_id, _ in chunk]
+        stored += await _compute_keyword(session, project_id, sources=[r[2] for r in chunk], items=items)
+        await session.commit()
+        after = items[-1]
+        if len(chunk) < SIMILAR_LINKS_INDEX_CHUNK:
+            break
+        if should_stop():
+            return stored, after
     return stored, None
 
 
@@ -587,7 +608,6 @@ async def _delete_pending(session: AsyncSession, scope: ColumnElement[bool]) -> 
 async def _compute_keyword(
     session: AsyncSession, project_id: int, *, sources: list[int] | None = None, items: list[Item] | None = None
 ) -> int:
-    await keyword_similarity.refresh_profiles(session, project_id, sources)
     method = policy.SuggestionMethod(METHOD_KEYWORD)
     peers = await cross.peer_projects(session, project_id, method)
     rows = await keyword_similarity.neighbours(session, project_id, sources, peers)
@@ -648,6 +668,7 @@ async def _replace_item_suggestions(
         return 0
     await _delete_pending(session, _involving(items))
     if method.name == METHOD_KEYWORD:
+        await keyword_similarity.refresh_profiles(session, project_id, sources)
         return await _compute_keyword(session, project_id, sources=sources, items=items)
     if method.model_id is not None:
         return await _compute_embedding(session, method.model_id, project_id, items=items)
@@ -695,7 +716,7 @@ async def pending_suggestions_of(
     *,
     note_ok: ColumnElement[bool] | None = None,
 ) -> dict[Item, list[PendingSuggestion]]:
-    """:func:`pending_suggestions` of many items in two queries: each item's list as it would be alone.
+    """:func:`pending_suggestions` of many items in a batch: each item's list as it would be alone.
 
     A suggestion between two of *items* is listed for both (a suggestion of an
     item to itself, once). The pairs linked since are read once for all the
@@ -710,16 +731,12 @@ async def pending_suggestions_of(
     involving = or_(_end_in(wanted, "source") & target_ok, _end_in(wanted, "target") & source_ok)
     result = await session.execute(
         select(EntitySuggestion, source_ok.label("source_ok"), target_ok.label("target_ok"))
-        .join(Project, Project.id == EntitySuggestion.project_id)
-        .where(
-            policy.readable_method(model_id),
-            cross.visible_scope(model_id),
-            EntitySuggestion.status == STATUS_SUGGESTED,
-            involving,
-        )
+        .where(cross.visible_scope(), EntitySuggestion.status == STATUS_SUGGESTED, involving)
         .order_by(EntitySuggestion.score.desc(), EntitySuggestion.id)
     )
-    rows = result.all()
+    candidates = result.all()
+    matches = await cross.matching_methods(session, [row for row, *_ in candidates], model_id)
+    rows = [entry for entry in candidates if matches(entry[0])]
     if not rows:
         return {}
     linked = await linked_pairs(session, items=wanted, note_ok=note_ok)

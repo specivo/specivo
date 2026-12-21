@@ -5,12 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import NamedTuple
 
-from sqlalchemy import Integer, bindparam, delete, text
+from sqlalchemy import Integer, bindparam, delete, select, text, tuple_
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import SIMILAR_LINKS_CANDIDATE_MARGIN, SIMILAR_LINKS_MIN_ITEMS, SIMILAR_LINKS_TOP_K
-from specivo.models.link_suggestion import ProjectLexemeStat
+from specivo.models.link_suggestion import EntityKeywordProfile, ProjectLexemeStat
+from specivo.models.search import SearchSource
 
 _PROFILE_SIZE = 25
 # Score only a bounded shortlist of overlapping profiles per item and target type.
@@ -52,7 +53,12 @@ _TERMS = """
       AND (:all_sources OR s.id = ANY(:sources))
     GROUP BY s.id, s.project_id, words.lexeme
 """.replace("__enabled_module__", _ENABLED_MODULE)
-_PROJECT_DOCUMENTS = _TERMS.replace(":project_id", "%s").replace("AND (:all_sources OR s.id = ANY(:sources))", "")
+_PUBLIC_DOCUMENT = """
+    NOT EXISTS (SELECT 1 FROM issues i WHERE s.source_type = 'issue' AND i.id = s.entity_id AND i.is_private)
+"""
+_PROJECT_DOCUMENTS = _TERMS.replace(":project_id", "%s").replace(
+    "AND (:all_sources OR s.id = ANY(:sources))", f"AND ({_PUBLIC_DOCUMENT})"
+)
 _STATS = text("""
     INSERT INTO project_lexeme_stats (project_id, lexeme, ndoc)
     SELECT :project_id, word, ndoc
@@ -67,6 +73,7 @@ _REFRESH = text(
         SELECT count(*) AS total FROM search_sources s
         WHERE s.project_id = :project_id
           AND s.source_type IN ('issue', 'wiki_page') AND EXISTS (__enabled_module__)
+          AND (__public_document__)
     ),
     weighted AS (
         SELECT terms.*, (1 + ln(tf)) *
@@ -82,7 +89,9 @@ _REFRESH = text(
     FROM ranked WHERE rank <= :size GROUP BY id
     ON CONFLICT (search_source_id) DO UPDATE SET
         lexemes = excluded.lexemes, weights = excluded.weights, frequencies = excluded.frequencies, updated_at = now()
-""".replace("__enabled_module__", _ENABLED_MODULE).replace("__profile_terms__", _TERMS)
+""".replace("__enabled_module__", _ENABLED_MODULE)
+    .replace("__profile_terms__", _TERMS)
+    .replace("__public_document__", _PUBLIC_DOCUMENT)
 ).bindparams(bindparam("sources", type_=ARRAY(Integer)))
 
 _REMOVE = text("""
@@ -105,7 +114,23 @@ async def refresh_profiles(session: AsyncSession, project_id: int, sources: list
     await session.execute(_REFRESH, params)
 
 
-# The candidate cap applies before titles are compared or the profiles are reweighted.
+async def profile_chunk(
+    session: AsyncSession, project_id: int, after: tuple[str, int] | None, limit: int
+) -> list[tuple[str, int, int]]:
+    """Next (type, entity ID, source ID) rows in sweep order."""
+    key = tuple_(SearchSource.source_type, SearchSource.entity_id)
+    stmt = (
+        select(SearchSource.source_type, SearchSource.entity_id, SearchSource.id)
+        .join(EntityKeywordProfile, EntityKeywordProfile.search_source_id == SearchSource.id)
+        .where(SearchSource.project_id == project_id)
+        .order_by(SearchSource.source_type, SearchSource.entity_id)
+        .limit(limit)
+    )
+    if after is not None:
+        stmt = stmt.where(key > after)
+    return [(kind, entity_id, source_id) for kind, entity_id, source_id in await session.execute(stmt)]
+
+
 _NEIGHBOURS = text(
     """
     WITH eligible AS NOT MATERIALIZED (
@@ -129,7 +154,10 @@ _NEIGHBOURS = text(
         SELECT other.*, peers.total FROM eligible other
         JOIN qualified peers USING (project_id)
         WHERE other.source_type = kind.value AND other.id <> src.id AND other.lexemes && src.lexemes
-        ORDER BY other.id LIMIT :candidates
+        ORDER BY cardinality(ARRAY(
+            SELECT unnest(src.lexemes) INTERSECT SELECT unnest(other.lexemes)
+        )) DESC, other.id
+        LIMIT :candidates
     ) nb
     LEFT JOIN LATERAL (
         SELECT array_agg(w ORDER BY ord) FILTER (WHERE side = 0) AS src_weights,

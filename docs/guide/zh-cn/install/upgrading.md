@@ -155,6 +155,8 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 ## 升级到 0.20.0 {#upgrading-to-0200}
 
+迁移后，每晚的链接建议任务会为使用关键词建议的项目中的现有内容建立关键词档案。
+
 ### 跨项目链接建议 {#cross-project-link-suggestions}
 
 升级后，跨项目链接建议仍处于关闭状态。如需使用，请在升级后开启实例设置，并让两个项目各自启用。

@@ -36,14 +36,12 @@ from specivo.models.link_suggestion import (
     EntitySuggestion,
     pair_key,
 )
-from specivo.models.project import Project
 from specivo.models.provenance import ORIGIN_SIMILARITY
 from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.audit_link_project import shared_project
-from specivo.services.cross_project_suggestions import visible_scope
-from specivo.services.link_suggestion_policy import readable_method
+from specivo.services.cross_project_suggestions import matching_methods, visible_scope
 from specivo.services.link_suggestion_service import (
     OP_ACCEPT,
     OP_DISMISS,
@@ -191,21 +189,22 @@ async def _pending_pair(
 
     model_id = await default_model_id(session)
     first, second = pair_key(source, target)
-    row = await session.scalar(
+    candidates = await session.scalars(
         select(EntitySuggestion)
-        .join(Project, Project.id == EntitySuggestion.project_id)
         .where(
-            readable_method(model_id),
-            visible_scope(model_id),
+            (EntitySuggestion.model_id == model_id) | (EntitySuggestion.method == METHOD_KEYWORD),
+            visible_scope(),
             EntitySuggestion.source_issue_id == (first[1] if first[0] == ITEM_ISSUE else None),
             EntitySuggestion.source_wiki_page_id == (first[1] if first[0] == ITEM_WIKI_PAGE else None),
             EntitySuggestion.target_issue_id == (second[1] if second[0] == ITEM_ISSUE else None),
             EntitySuggestion.target_wiki_page_id == (second[1] if second[0] == ITEM_WIKI_PAGE else None),
         )
         .order_by((EntitySuggestion.status == STATUS_SUGGESTED).desc(), EntitySuggestion.model_id.nulls_last())
-        .limit(1)
         .with_for_update(of=EntitySuggestion)
     )
+    rows = candidates.all()
+    methods = await matching_methods(session, rows, model_id)
+    row = next((candidate for candidate in rows if methods(candidate)), None)
     refs = {"source": source_ref, "target": target_ref}
     if row is None:
         raise NotFoundError(_("No suggested link between %(source)s and %(target)s") % refs)

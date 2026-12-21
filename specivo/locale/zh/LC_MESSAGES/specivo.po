@@ -1560,6 +1560,10 @@ msgstr "未找到决策"
 msgid "You do not have permission to manage decisions"
 msgstr "你无权管理决策"
 
+#: specivo/services/decision_access.py:171
+msgid "You cannot change or clear this decision's source, because you may not open it."
+msgstr "你无法更改或清除此决策的来源，因为你无法打开它。"
+
 #: specivo/services/decision_detail.py:70
 msgid "title"
 msgstr "标题"
@@ -15463,8 +15467,8 @@ msgid ""
 msgstr "工作项（ACME-12）、其评论（ACME-12#3）或维基页面（wiki:ACME/page-name）。"
 
 #: specivo/templates/themes/default/pages/decisions/form.html:109
-msgid "This decision has a source you cannot open; entering one here replaces it."
-msgstr "此决策有一个你无法打开的来源；在此输入来源会替换它。"
+msgid "This decision has a source you cannot open, so you cannot change or clear it. Leave this field empty to keep it."
+msgstr "此决策有一个你无法打开的来源，因此你无法更改或清除它。将此字段留空即可保留。"
 
 #: specivo/templates/themes/default/pages/decisions/form.html:112
 msgid ""

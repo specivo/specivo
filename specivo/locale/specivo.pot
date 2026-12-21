@@ -1555,6 +1555,10 @@ msgstr ""
 msgid "You do not have permission to manage decisions"
 msgstr ""
 
+#: specivo/services/decision_access.py:171
+msgid "You cannot change or clear this decision's source, because you may not open it."
+msgstr ""
+
 #: specivo/services/decision_detail.py:70
 msgid "title"
 msgstr ""
@@ -15442,7 +15446,7 @@ msgid ""
 msgstr ""
 
 #: specivo/templates/themes/default/pages/decisions/form.html:109
-msgid "This decision has a source you cannot open; entering one here replaces it."
+msgid "This decision has a source you cannot open, so you cannot change or clear it. Leave this field empty to keep it."
 msgstr ""
 
 #: specivo/templates/themes/default/pages/decisions/form.html:112

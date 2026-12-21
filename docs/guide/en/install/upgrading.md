@@ -206,6 +206,8 @@ After that there is no way back except your backup.
 
 ## Upgrading to 0.20.0
 
+After migration, the nightly link suggestion sweep builds keyword profiles for existing content in projects using keyword suggestions.
+
 ### Link suggestions across projects
 
 The upgrade leaves cross-project suggestions off. After upgrading, enable the instance setting and

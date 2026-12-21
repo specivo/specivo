@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from sqlalchemy import ColumnElement, Select, and_, delete, or_, select, update
@@ -14,7 +15,8 @@ from specivo.models.project import Project
 from specivo.models.setting import Setting
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
-from specivo.services.link_suggestion_policy import SuggestionMethod, active_model_id, project_uses, readable_method
+from specivo.services import link_suggestion_policy as policy
+from specivo.services.link_suggestion_policy import SuggestionMethod
 
 SETTING = "similar_links_cross_project"
 
@@ -39,20 +41,11 @@ def _cross_allowed() -> ColumnElement[bool]:
     )
 
 
-def visible_scope(model_id: int | None) -> ColumnElement[bool]:
+def visible_scope() -> ColumnElement[bool]:
     """Both stored project IDs must agree with the live items, including after a move."""
     same_project = EntitySuggestion.project_id == EntitySuggestion.target_project_id
     return and_(
-        or_(
-            same_project,
-            and_(
-                _cross_allowed(),
-                select(Project.id)
-                .where(Project.id == EntitySuggestion.target_project_id, readable_method(model_id))
-                .correlate(EntitySuggestion)
-                .exists(),
-            ),
-        ),
+        or_(same_project, _cross_allowed()),
         _still_in_project(
             EntitySuggestion.source_issue_id, EntitySuggestion.source_wiki_page_id, EntitySuggestion.project_id
         ),
@@ -60,6 +53,19 @@ def visible_scope(model_id: int | None) -> ColumnElement[bool]:
             EntitySuggestion.target_issue_id, EntitySuggestion.target_wiki_page_id, EntitySuggestion.target_project_id
         ),
     )
+
+
+async def matching_methods(
+    session: AsyncSession, rows: Sequence[EntitySuggestion], model_id: int | None
+) -> Callable[[EntitySuggestion], bool]:
+    project_ids = {project for row in rows for project in (row.project_id, row.target_project_id)}
+    methods = await policy.methods_for_projects(session, project_ids, model_id)
+
+    def matches(row: EntitySuggestion) -> bool:
+        method = methods.get(row.project_id)
+        return policy.matches(row, method) and method == methods.get(row.target_project_id)
+
+    return matches
 
 
 def _still_in_project(issue_id: Any, page_id: Any, project_id: Any) -> ColumnElement[bool]:
@@ -92,11 +98,10 @@ async def peer_projects(session: AsyncSession, project_id: int, method: Suggesti
     can_cross = opted.where(Project.id == project_id).exists().correlate(None) & instance_enabled()
     if not await session.scalar(select(can_cross)):
         return ()
-    model_id = method.model_id if method.model_id is not None else await active_model_id(session)
-    peers = await session.scalars(
-        opted.where(Project.id != project_id, project_uses(method.name, model_id)).order_by(Project.id)
-    )
-    return tuple(peers)
+    model_id = method.model_id if method.model_id is not None else await policy.active_model_id(session)
+    peers = (await session.scalars(opted.where(Project.id != project_id).order_by(Project.id))).all()
+    methods = await policy.methods_for_projects(session, peers, model_id)
+    return tuple(peer for peer in peers if methods.get(peer) == method)
 
 
 async def set_instance_opt_in(session: AsyncSession, enabled: bool, actor: User, request: Any = None) -> None:

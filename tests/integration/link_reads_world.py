@@ -58,7 +58,7 @@ from tests.factories.project import ProjectFactory
 from tests.factories.user import UserFactory
 from tests.fixtures.forge_hooks import make_integration
 from tests.integration.link_graph_helpers import World, build_world, comment, grant, issue, page, rebuild
-from tests.integration.link_suggestion_helpers import default_model
+from tests.integration.link_suggestion_helpers import default_model, embed
 
 READ = ["view_issues", "view_wiki", "add_issue_notes"]
 
@@ -234,6 +234,7 @@ async def build_reads_world(db: AsyncSession, prefix: str) -> ReadsWorld:
     # Similar-item suggestions of the default model: one to a private issue, one between linked items,
     # one of root to itself.
     model = await default_model(db, f"{low}-model")
+    await embed(db, model, i["root"], [1.0, 0.0, 0.0, 0.0])
     for other, score, kind in (
         (i["m4"], 0.91, "issue"),
         (i["secret"], 0.88, "issue"),
