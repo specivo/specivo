@@ -206,6 +206,8 @@ class AuditEvent(StrEnum):
     PROJECT_AGENT_CONFIRM_CHANGED = "project_agent_confirm_changed"
     # A project's ``graph_people_edges`` changed (details: ``project_key``, ``old``, ``new``).
     PROJECT_PEOPLE_EDGES_CHANGED = "project_people_edges_changed"
+    # A project's ``search_impressions`` choice changed (details: ``project_key``, ``old``, ``new``, ``effective``).
+    PROJECT_SEARCH_IMPRESSIONS_CHANGED = "project_search_impressions_changed"
     PASSWORD_RESET_REQUESTED = "password_reset_requested"  # noqa: S105
     PASSWORD_RESET_COMPLETED = "password_reset_completed"  # noqa: S105
     PASSWORD_RESET_FAILED = "password_reset_failed"  # noqa: S105
@@ -404,6 +406,10 @@ class AuditEvent(StrEnum):
     # per run that deleted any, no user, and in ``details`` the ``cutoff`` (first day kept),
     # ``retention_months``, ``deleted`` and whether the run ``stopped_early`` (the next run goes on).
     CREDENTIAL_AUDIT_PURGED = "credential_audit_purged"
+    # The daily purge deleted search impressions past ``SEARCH_IMPRESSION_RETENTION_DAYS``: one row per
+    # run that deleted any, no user, and in ``details`` the ``cutoff`` (first instant kept),
+    # ``retention_days``, ``deleted`` and whether the run ``stopped_early`` (the next run goes on).
+    SEARCH_IMPRESSIONS_PURGED = "search_impressions_purged"
     # MCP tool calls on AI usage (every MCP call is audited): logging, and editing, excluding or including.
     AI_USAGE_LOGGED = "ai_usage_logged"
     AI_USAGE_CHANGED = "ai_usage_changed"
@@ -672,6 +678,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.ROLE_DELETED,
             AuditEvent.PROJECT_ANONYMOUS_PERMISSIONS_CHANGED,
             AuditEvent.PROJECT_PEOPLE_EDGES_CHANGED,
+            AuditEvent.PROJECT_SEARCH_IMPRESSIONS_CHANGED,
             AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED,
             AuditEvent.CALENDAR_FEED_CREATED,
             AuditEvent.CALENDAR_FEED_ROTATED,
@@ -836,6 +843,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.EXTERNAL_SYSTEM_DEACTIVATED,
             AuditEvent.EXTERNAL_SYSTEM_REACTIVATED,
             AuditEvent.CREDENTIAL_AUDIT_PURGED,
+            AuditEvent.SEARCH_IMPRESSIONS_PURGED,
             AuditEvent.CONVERSATION_ORPHAN_FOUND,
             AuditEvent.CONVERSATION_ACCESS_REPAIRED,
             AuditEvent.CONVERSATION_PARTITIONS_CREATED,
@@ -1657,14 +1665,20 @@ class SecurityAuditService:
         result_count: int = 0,
         type_counts: dict[str, int] | None = None,
         request: Request | None = None,
+        event_id: uuid.UUID | None = None,
     ) -> SecurityAuditLog:
-        """Log a search query. Core feature — always persisted."""
+        """Log a search query. Core feature — always persisted.
+
+        *event_id*, when given, is the search id its impression is stored under
+        (``specivo.services.search_impressions``): the row that holds the query text.
+        """
         info = self.request_info(request)
         details: dict[str, Any] = {
             "query": query,
             "mode": mode,
             "result_count": result_count,
         }
+        extra: dict[str, Any] = {"event_id": event_id} if event_id is not None else {}
         if scope:
             details["scope"] = scope
         if filters:
@@ -1679,6 +1693,7 @@ class SecurityAuditService:
             request_id=info["request_id"],
             user_agent=info["user_agent"],
             details=details,
+            **extra,
         )
 
     async def log_resource_viewed(

@@ -663,9 +663,9 @@ async def _refusal_code(
 
 async def sees_all(session: AsyncSession, user: User, items: list[Item]) -> bool:
     """Whether *user* may see every item of *items* (issue and wiki page visibility)."""
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
 
-    reader = _Reader(session, user)
+    reader = GraphReader(session, user)
     await reader.load(items)
     return all(reader.visible(item) for item in items)
 

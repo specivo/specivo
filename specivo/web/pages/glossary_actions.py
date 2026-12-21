@@ -30,6 +30,7 @@ from specivo.schemas.glossary import AliasIn, GlossaryConceptCreate, GlossaryCon
 from specivo.services import glossary_access, glossary_merge, glossary_pages
 from specivo.services.glossary_service import CHANNEL_WEB, GlossaryService
 from specivo.services.glossary_terms import TERM_MAX
+from specivo.services.glossary_views import terms_by_concept
 from specivo.web.deps import ProjectForReader, WebUser, redirect_to
 from specivo.web.pages.glossary import (
     ConceptId,
@@ -192,7 +193,18 @@ async def glossary_restore(
 async def _aliases_block(
     request: Request, db: AsyncSession, user: User, project: Project, concept: EntityConcept, **extra: Any
 ) -> Response:
-    context = await concept_page_context(db, user, project, concept, **extra)
+    terms = await terms_by_concept(db, [concept.id])
+    context = {
+        **nav(user, project),
+        "concept": {
+            "id": concept.id,
+            "curated": concept.curated_at is not None,
+            "archived": concept.archived_at is not None,
+            "terms": terms[concept.id],
+        },
+        "can": {"manage": True},  # The caller already passed _managed.
+        **extra,
+    }
     return render(request, "pages/glossary/_aliases.html", context)
 
 
@@ -346,6 +358,6 @@ async def glossary_merge_into(
         "source": name,
         "target": done.name,
     }
-    response = await _body(request, db, user, project, done, body_done=message)
+    response = await _body(request, db, user, project, done, body_done=message, update_title=True)
     response.headers["HX-Push-Url"] = prefixed(concept_path(project.key, done.id))
     return response

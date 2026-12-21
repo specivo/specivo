@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
-{% block title %}{{ concept.name }} - {% trans %}Glossary{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+{% from "pages/glossary/_macros.html" import concept_title %}
+{% block title %}{{ concept_title(concept.name, project.name, brand_name) }}{% endblock %}
 
 {% block content %}
 {% include "pages/glossary/_concept_body.html" %}

@@ -41,7 +41,7 @@ from specivo.services.entity_link_kinds import (
     KIND_RELATION,
 )
 from specivo.services.entity_link_neighbour_cap import NeighbourCap
-from specivo.services.entity_link_service import _Reader
+from specivo.services.entity_link_reader import GraphReader
 from specivo.services.permission_service import clear_role_cache
 from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.project import ProjectFactory
@@ -197,7 +197,7 @@ async def test_each_family_reads_at_most_the_cap_and_notes_more(db_session, worl
     await db.commit()
     await rebuild(db, root)
 
-    reader = _Reader(db, world.reader)
+    reader = GraphReader(db, world.reader)
     node = ("issue", root.id)
     for direction, kinds in (
         ("in", MENTIONS),
@@ -243,7 +243,7 @@ async def test_edges_to_one_neighbour_stop_at_their_own_bound(db_session, world)
     talker = await issue(db, world, world.home, "B")
     notes = [await comment(db, world, talker, f"Again {root.display_key} ({i})") for i in range(5)]
     await rebuild(db, *notes)
-    reader = _Reader(db, world.reader)
+    reader = GraphReader(db, world.reader)
 
     cap = NeighbourCap(5, reader.decisions, per_neighbour=3)
     edges = await frontier_edges(db, [("issue", root.id)], "in", MENTIONS, cap)
@@ -263,7 +263,7 @@ async def test_a_batch_of_one_neighbour_reads_on_to_the_next(db_session, world):
     late = await issue(db, world, world.home, "C", f"Also {root.display_key}")
     await rebuild(db, *notes, late)
 
-    cap = NeighbourCap(2, _Reader(db, world.reader).decisions, per_neighbour=1)
+    cap = NeighbourCap(2, GraphReader(db, world.reader).decisions, per_neighbour=1)
     assert cap.batch == 6
     edges = await frontier_edges(db, [("issue", root.id)], "in", MENTIONS, cap)
     assert sorted(edge.source[1] for edge in edges) == sorted([talker.id, late.id])
@@ -398,7 +398,7 @@ async def test_an_anonymous_reader_gets_no_files_and_no_more_hint(db_session, wo
     await db.commit()
     anonymous = await get_anonymous_user(db)
     assert anonymous is not None
-    cap = NeighbourCap(2, _Reader(db, anonymous).decisions)
+    cap = NeighbourCap(2, GraphReader(db, anonymous).decisions)
     assert await frontier_edges(db, [("issue", root.id)], "out", frozenset({KIND_ATTACHMENT}), cap) == []
     assert not cap.hit
 
@@ -578,7 +578,7 @@ async def test_each_node_of_a_frontier_keeps_its_own_cap(db_session, world):
         for i in range(n + 1):
             sources.append(await issue(db, world, world.home, f"About {n}.{i}", f"See {root.display_key}"))
     await rebuild(db, *sources)
-    reader = _Reader(db, world.reader)
+    reader = GraphReader(db, world.reader)
     nodes = [("issue", root.id) for root in roots]
 
     alone: list = []

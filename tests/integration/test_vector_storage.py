@@ -265,7 +265,7 @@ async def test_deleting_a_model_queues_its_retire_and_refuses_the_default(
 
     queued: list[tuple[int, ...]] = []
     monkeypatch.setattr(drop_embedding_model, "apply_async", lambda args, **_kw: queued.append(tuple(args)))
-    monkeypatch.setattr("specivo.services.embedding_model_lifecycle.task_state", lambda _task_id: "STARTED")
+    monkeypatch.setattr("specivo.services.embedding_model_runs.task_state", lambda _task_id: "STARTED")
     kept = await _model(db_session, "vst-kept", default=True)
     gone = await _model(db_session, "vst-gone")
     await db_session.commit()
@@ -323,7 +323,7 @@ async def test_a_retire_whose_task_was_lost_is_started_again_by_the_next_delete(
 
     queued: list[tuple[int, ...]] = []
     monkeypatch.setattr(drop_embedding_model, "apply_async", lambda args, **_kw: queued.append(tuple(args)))
-    monkeypatch.setattr("specivo.services.embedding_model_lifecycle.task_state", lambda _task_id: "PENDING")
+    monkeypatch.setattr("specivo.services.embedding_model_runs.task_state", lambda _task_id: "PENDING")
     model = await _model(db_session, "vst-lost")
     await db_session.commit()
 

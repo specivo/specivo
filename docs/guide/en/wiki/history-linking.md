@@ -80,6 +80,11 @@ The speech service is described in [[OPS:Service Design]].
 See [[OPS:Service Design|the design of the speech service]] for the details.
 ```
 
+In the wiki editor, type `[[` followed by a title to see matching pages in the current wiki.
+Type a project key and colon, such as `[[OPS:Run`, to search that project's wiki. Pick a
+suggestion with the mouse or use the arrow keys and <kbd>Enter</kbd> to insert the link.
+Suggestions include only pages you may read.
+
 `[[KEY:Page Name]]` links to the page in project `KEY`'s wiki, and `[[KEY:Page Name|text]]` shows
 *text* instead. The key may be written in any case, and the old key of a renamed project still works.
 Such links count like any other: the page shows the link under **Linked from**, and agents see it in
@@ -298,6 +303,9 @@ If you may link the two items, each suggestion has a **Link as** choice and two 
   like a written link (in **Mentioned in** and **Linked from**) with its type, and is kept when the
   text is edited, because it is not written in the text.
 - **Dismiss** hides the suggestion for good; it is not suggested again. It needs the same permission.
+
+After you accept or dismiss a suggestion, any open **Context** and **Possibly related**
+sections refresh to show the result.
 
 Suggestions are recomputed when an issue or page is saved (once its text has been embedded) and for
 every project each night. Pairs that are already linked (a written link, a typed link, a relation,

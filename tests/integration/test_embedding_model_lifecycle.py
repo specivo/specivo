@@ -481,7 +481,7 @@ async def test_rebuild_and_drop_refuse_what_they_must(
         "specivo.tasks.vector_storage.drop_embedding_model.apply_async",
         lambda args, **_kw: queued.append(args[0]),
     )
-    monkeypatch.setattr(lifecycle, "task_state", lambda _task_id: "PENDING")
+    monkeypatch.setattr("specivo.services.embedding_model_runs.task_state", lambda _task_id: "PENDING")
     status = await embedding_model_drop.request_drop(db_session, rebuilt, world.admin)
     assert (status["running"], queued) == (True, [rebuilt.id])
     check = await lifecycle.check(db_session, rebuilt)

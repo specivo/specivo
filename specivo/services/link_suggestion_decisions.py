@@ -45,8 +45,8 @@ from specivo.services.link_suggestion_service import (
     OP_DISMISS,
     OPS,
     Item,
-    _item_info,
     default_model_id,
+    item_info,
 )
 from specivo.services.permission_service import Permission
 from specivo.services.provenance import ConfirmationStamp, Stamp, confirmation_stamp
@@ -93,7 +93,7 @@ async def decide_permissions(session: AsyncSession, user: User, root: tuple[str,
     """
     from specivo.services.permission_service import check_permission
 
-    project_id, _ref = await _item_info(session, (root[0], int(root[1])))
+    project_id, _ref = await item_info(session, (root[0], int(root[1])))
     if root[0] == ITEM_ISSUE:
         return {
             ITEM_ISSUE: await check_permission(user, project_id, Permission.MANAGE_ISSUE_RELATIONS, session),
@@ -148,7 +148,7 @@ async def decide(
     the pair from other embedding models are marked accepted too.
     """
     from specivo.core.exceptions import NotFoundError, ValidationError
-    from specivo.services.entity_link_service import _lock_projects
+    from specivo.services.entity_link_service import lock_link_projects
 
     if op not in OPS:
         raise ValidationError(f"op must be one of {', '.join(OPS)}", field="op")
@@ -160,11 +160,11 @@ async def decide(
 
     # Visibility first: a missing item and a hidden one are refused with the same error.
     await require_visible(session, user, [source, target])
-    source_project_id, source_ref = await _item_info(session, source)
-    target_project_id, target_ref = await _item_info(session, target)
+    source_project_id, source_ref = await item_info(session, source)
+    target_project_id, target_ref = await item_info(session, target)
     await _require_decide_permission(session, user, source, target, source_project_id, target_project_id)
     # The link lock before the suggestion row, in the order a direct add takes them, so the two never deadlock.
-    await _lock_projects(session, [source_project_id, target_project_id])
+    await lock_link_projects(session, [source_project_id, target_project_id])
 
     model_id = await default_model_id(session)
     first, second = pair_key(source, target)

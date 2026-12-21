@@ -35,7 +35,9 @@
   "user": _("Person"),
 } %}
 {% set is_issue = panel.root_type == "issue" %}
-<div class="sp-context-panel" data-testid="context-panel">
+<div class="sp-context-panel" data-testid="context-panel"
+     hx-get="{{ base }}/partials/projects/{{ panel.project }}/context/?ref={{ panel.root_ref | urlencode }}&amp;budget={{ panel.budget }}"
+     hx-trigger="sp-refresh-context from:body" hx-swap="outerHTML">
   {% if error %}<div class="sp-context-message sp-context-error" role="alert" tabindex="-1" data-sp-swap-focus>{{ error }}</div>{% endif %}
   {% if done %}<div class="sp-context-message" role="status" tabindex="-1" data-sp-swap-focus data-testid="context-done">{{ done }}</div>{% endif %}
 

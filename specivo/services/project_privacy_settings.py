@@ -13,6 +13,12 @@ commented on, edited or logged time on the project's items
 - every change is a security audit event (``project_people_edges_changed``,
   details: ``project_key``, ``old``, ``new``).
 
+``search_impressions`` decides whether searches store which of the project's
+items they returned (``specivo.services.search_impressions``): personal data,
+so a key may not make a project start storing them (the effective value going
+from off to on, counting a change of visibility in the same update), and every
+change of the choice is audited (``project_search_impressions_changed``).
+
 Changing project settings needs ``manage_project`` in the first place
 (``PATCH /projects/{key}/``); :func:`refuse_key_privilege_settings` runs before
 anything changes, :func:`apply_audited_settings` writes the settings and audits
@@ -28,6 +34,7 @@ from specivo.services import acting_principal
 from specivo.services.entity_link_people import people_edge_values
 from specivo.services.key_access_widening import refuse_key_widening_access
 from specivo.services.provenance import agent_confirm_allowed, refuse_key_enabling_agent_confirm
+from specivo.services.search_impressions import project_allows, project_setting
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,6 +49,29 @@ def refuse_key_privilege_settings(actor: User | None, project: Project, data: Pr
     refuse_key_enabling_agent_confirm(actor, enabling=data.ai_agent_confirm is True)
     refuse_key_widening_people_edges(actor, project.settings, data.graph_people_edges)
     refuse_key_widening_access(actor, widening=data.is_public is True and not project.is_public)
+    refuse_key_widening_impressions(actor, project, data)
+
+
+def refuse_key_widening_impressions(actor: User | None, project: Project, data: ProjectUpdate) -> None:
+    """A key making the project start storing search impressions is 403 ``api_key_not_allowed``."""
+    from specivo.core.exceptions import AppError
+    from specivo.services.search_impressions import PROJECT_SETTING_KEY
+
+    if actor is None:
+        return
+    settings = dict(project.settings or {})
+    if "search_impressions" in data.model_fields_set:
+        settings[PROJECT_SETTING_KEY] = data.search_impressions
+    is_public = project.is_public if data.is_public is None else data.is_public
+    if project_allows(project.is_public, project.settings) or not project_allows(is_public, settings):
+        return
+    principal = acting_principal.principal_for(actor.id)
+    if principal is not None and principal.api_key_id is not None:
+        raise AppError(
+            code="api_key_not_allowed",
+            message="An API key cannot make a project store search impressions; sign in to change this setting",
+            status_code=403,
+        )
 
 
 async def apply_audited_settings(
@@ -52,10 +82,12 @@ async def apply_audited_settings(
 
     agents_confirmed = agent_confirm_allowed(project.settings)
     people = people_edge_values(project.settings)
+    impressions = project_setting(project.settings)
     # Reassign a new dict so SQLAlchemy marks the JSONB column dirty.
     project.settings = {**(project.settings or {}), **changes}
     await audit_agent_confirm_setting(session, project, agents_confirmed, actor, request)
     await audit_people_edges_setting(session, project, people, actor, request)
+    await audit_search_impressions_setting(session, project, impressions, actor, request)
 
 
 def refuse_key_widening_people_edges(
@@ -94,5 +126,31 @@ async def audit_people_edges_setting(
         resource_id=project.id,
         project_id=project.id,
         details={"project_key": project.key, "old": list(old), "new": list(new)},
+        request=request,
+    )
+
+
+async def audit_search_impressions_setting(
+    session: AsyncSession, project: Project, old: bool | None, actor: User | None, request: Any = None
+) -> None:
+    """Audit a change of the project's ``search_impressions`` choice (``null``: follow the visibility)."""
+    from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+    new = project_setting(project.settings)
+    if new == old:
+        return
+    await SecurityAuditService().log_event(
+        session,
+        AuditEvent.PROJECT_SEARCH_IMPRESSIONS_CHANGED,
+        user_id=actor.id if actor is not None else None,
+        resource_type="project",
+        resource_id=project.id,
+        project_id=project.id,
+        details={
+            "project_key": project.key,
+            "old": old,
+            "new": new,
+            "effective": project_allows(project.is_public, project.settings),
+        },
         request=request,
     )

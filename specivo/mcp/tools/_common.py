@@ -9,6 +9,7 @@ session, then call them.
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -63,8 +64,12 @@ async def _log_tool(
     tool_name: str,
     details: dict | None = None,
     project_id: int | None = None,
+    *,
+    event_id: uuid.UUID | None = None,
 ) -> None:
     """Log an MCP tool call, with where the call came from when the request's audit context reaches it.
+
+    *event_id* names the row when the caller needs to point at it (a search's impression does).
 
     A call that names a project (``project_key`` in *details*) without *project_id* gets that
     project's id, so the row shows on the project's agent session timeline.
@@ -80,7 +85,10 @@ async def _log_tool(
         project_id = await session.scalar(
             select(Project.id).where(func.upper(Project.key) == log_details["project_key"].strip().upper())
         )
-    session.add(_tool_row(user, event_type, log_details, project_id))
+    row = _tool_row(user, event_type, log_details, project_id)
+    if event_id is not None:
+        row.event_id = event_id
+    session.add(row)
     agent_session_id = agent_session_id_var.get()
     if agent_session_id is not None:
         await session.execute(

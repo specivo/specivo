@@ -5,7 +5,8 @@
   caller cannot reach, one where they may do neither, and a key that names
   no project answer the same 404, built from the key as the caller wrote it
   (:func:`project_for_reader`), so neither the project nor its decision
-  numbers can be probed. An agent reads with its own roles, as everywhere.
+  numbers can be probed. An agent working for a person needs the same read
+  permission for both accounts, as with other project reads.
 - **Write** (record, edit, supersede, delete, link): ``manage_decisions``
   (issue tracking on), 403 without it once the project is readable
   (:func:`require_manage`). An agent acting for a person also passes

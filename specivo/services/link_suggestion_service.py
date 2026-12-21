@@ -688,10 +688,10 @@ async def item_previews(session: AsyncSession, items: Iterable[Item], limit: int
 # ---------------------------------------------------------------------------
 
 
-async def _item_info(session: AsyncSession, item: Item) -> tuple[int, str]:
+async def item_info(session: AsyncSession, item: Item) -> tuple[int, str]:
     """``(project id, ref)`` of an issue or page: ``ACME-12`` or ``wiki:ACME/slug``.
 
-    Checks no visibility: callers check it first (see :func:`_require_visible`).
+    Callers check item visibility before requesting the project and ref.
     A missing item is refused like a hidden one.
     """
     from specivo.core.exceptions import NotFoundError

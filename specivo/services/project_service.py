@@ -49,6 +49,7 @@ from specivo.services.permission_service import (
     projects_granting,
 )
 from specivo.services.project_privacy_settings import apply_audited_settings, refuse_key_privilege_settings
+from specivo.services.search_impressions import PROJECT_SETTING_KEY as SEARCH_IMPRESSIONS_SETTING
 from specivo.services.similar_issues import SIMILAR_ISSUES_PROJECT_KEY
 
 logger = logging.getLogger(__name__)
@@ -179,6 +180,9 @@ def _settings_changes(data: ProjectUpdate) -> dict[str, Any]:
         changes[BRANCH_NAME_SETTINGS_KEY] = data.branch_name.model_dump()
     if data.knowledge_health is not None:
         changes[KNOWLEDGE_HEALTH_SETTING] = data.knowledge_health.model_dump()
+    if "search_impressions" in data.model_fields_set:
+        # An explicit null puts the project back on the default for its visibility.
+        changes[SEARCH_IMPRESSIONS_SETTING] = data.search_impressions
     return changes
 
 

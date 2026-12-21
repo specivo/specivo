@@ -104,7 +104,7 @@ async def world(db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> As
     monkeypatch.setattr(
         "specivo.tasks.vector_storage.drop_embedding_model.apply_async", lambda args, **_kw: w.queued.append(args[0])
     )
-    monkeypatch.setattr("specivo.services.embedding_model_lifecycle.task_state", lambda _task_id: "PENDING")
+    monkeypatch.setattr("specivo.services.embedding_model_runs.task_state", lambda _task_id: "PENDING")
     monkeypatch.setattr("specivo.services.link_suggestion_service.dispatch_compute", lambda **_kw: True)
     yield w
 

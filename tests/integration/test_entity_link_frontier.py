@@ -17,7 +17,8 @@ from specivo.models.relation import IssueRelation
 from specivo.services.entity_link_frontier import frontier_edges
 from specivo.services.entity_link_frontier_ranks import limited_per_node
 from specivo.services.entity_link_neighbour_cap import NeighbourCap
-from specivo.services.entity_link_service import ITEM_KINDS, _Reader
+from specivo.services.entity_link_reader import GraphReader
+from specivo.services.entity_link_service import ITEM_KINDS
 from specivo.testing.sql_recorder import recorded_statements
 from tests.integration.link_graph_helpers import build_world, comment, issue, page, rebuild
 
@@ -59,7 +60,7 @@ async def test_every_per_node_read_correlates_to_the_frontier(db_session: AsyncS
 
     checked = 0
     for window in WINDOWS:
-        reader = _Reader(db, world.reader)
+        reader = GraphReader(db, world.reader)
         if window is not None:
             reader.hubs.window = window
         for direction in ("out", "in", "both"):
@@ -109,7 +110,7 @@ async def test_a_node_whose_batch_is_one_neighbour_is_read_whole_alone(db_sessio
     later = [await issue(db, world, world.home, f"Later {n}", f"See {a.display_key}") for n in range(3)]
     about_b = await issue(db, world, world.home, "About B", f"See {b.display_key}")
     await rebuild(db, *notes, *later, about_b)
-    reader = _Reader(db, world.reader)
+    reader = GraphReader(db, world.reader)
     nodes = [("issue", a.id), ("issue", b.id)]
 
     def cap() -> NeighbourCap:
