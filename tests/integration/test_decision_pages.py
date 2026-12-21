@@ -471,10 +471,24 @@ async def test_two_people_editing_get_the_lock_conflict(client: AsyncClient, wor
     )
     assert clash.status_code == 422
     assert 'data-testid="decision-error-form"' in clash.text
-    assert "changed by someone else" in clash.text
+    assert "Someone else saved this decision" in clash.text
+    assert 'data-testid="decision-conflict-saved"' in clash.text
     assert 'value="Second edit"' in clash.text
     page = (await get(client, world, "reader", page_url(world, made.number))).text
     assert "First edit" in page and "Second edit" not in page
+    # The form came back with the saved version's lock, so saving it again is no dead end.
+    fresh = re.search(r'name="lock_version" value="(\d+)"', clash.text)
+    assert fresh is not None and fresh.group(1) != lock.group(1)
+    again = await post_form(
+        client,
+        world,
+        "manager",
+        page_url(world, made.number, "edit/"),
+        {**fields, "title": "Second edit", "lock_version": fresh.group(1)},
+    )
+    assert again.status_code == 303, again.text
+    page = (await get(client, world, "reader", page_url(world, made.number))).text
+    assert "Second edit" in page
 
 
 async def test_an_edit_keeps_a_source_the_editor_cannot_see(client: AsyncClient, world, db_session):

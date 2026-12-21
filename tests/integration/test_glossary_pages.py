@@ -176,6 +176,7 @@ async def test_knowledge_navigation_is_hidden_when_the_reader_cannot_open_it(cli
     allowed = await get(client, world, "reader", nav_path)
     assert 'data-testid="sidebar-glossary"' in allowed.text
     assert 'data-testid="sidebar-graph"' in allowed.text
+    assert 'data-testid="sidebar-decisions"' in allowed.text
 
     role = await db_session.scalar(select(Role).where(Role.name == f"{world.prefix} Reader"))
     assert role is not None
@@ -185,10 +186,12 @@ async def test_knowledge_navigation_is_hidden_when_the_reader_cannot_open_it(cli
 
     overview = await get(client, world, "reader", f"/projects/{world.project.key}/")
     assert overview.status_code == 200 and 'data-testid="sidebar-glossary"' not in overview.text
+    assert 'data-testid="sidebar-decisions"' not in overview.text
     hidden = await get(client, world, "reader", nav_path)
     assert hidden.status_code == 200
     assert 'data-testid="sidebar-glossary"' not in hidden.text
     assert 'data-testid="sidebar-graph"' not in hidden.text
+    assert 'data-testid="sidebar-decisions"' not in hidden.text
 
 
 async def test_a_non_member_gets_the_project_404_and_a_visitor_the_login(client: AsyncClient, world: World):

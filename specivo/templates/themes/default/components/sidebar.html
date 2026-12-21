@@ -68,18 +68,13 @@
     </a>
     {% endif %}
     {% if not anonymous %}
-    {% if active_page in ('glossary', 'graph') %}
+    {# Glossary, Graph and Decisions: only for a reader who may open them (the partial checks). #}
+    {% if active_page in ('glossary', 'graph', 'decisions') %}
     {% include "components/sidebar_knowledge.html" %}
     {% else %}
     <div hx-get="{{ base }}/partials/projects/{{ active_project.key }}/knowledge-navigation/"
          hx-trigger="load" hx-swap="outerHTML" data-testid="sidebar-knowledge"></div>
     {% endif %}
-    {% endif %}
-    {% if not anonymous %}
-    <a class="sidebar-item{% if active_page == 'decisions' %} active{% endif %}"{% if active_page == 'decisions' %} aria-current="page"{% endif %} href="{{ base }}/projects/{{ active_project.key }}/decisions/" data-testid="sidebar-decisions">
-      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M5 7h14"/><path d="M5 7l-3 6a3 3 0 006 0zM19 7l-3 6a3 3 0 006 0z"/><path d="M8 21h8"/></svg>
-      {% trans %}Decisions{% endtrans %}
-    </a>
     {% endif %}
     {% if not anonymous %}
     <a class="sidebar-item{% if active_page == 'roadmap' %} active{% endif %}"{% if active_page == 'roadmap' %} aria-current="page"{% endif %} href="{{ base }}/projects/{{ active_project.key }}/roadmap/">

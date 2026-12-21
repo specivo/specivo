@@ -452,6 +452,14 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
         "/api/v1/projects/{}/concept-extraction/",
     ): "the project's extraction settings and status, no concept or passage text",
     ("GET", "/projects/{}/decisions/new/"): "an empty form",
+    (
+        "GET",
+        "/api/v1/projects/{}/decisions/link-targets/",
+    ): "issues and wiki pages to link a decision to, by ref and title: no meeting, passage or decision text",
+    (
+        "GET",
+        "/partials/projects/{}/knowledge-navigation/",
+    ): "three sidebar links behind the decisions read rule: no meeting content",
     ("GET", "/projects/{}/glossary/new/"): "an empty form",
     ("GET", "/projects/{}/meetings/new/"): "an empty form",
     ("GET", "/projects/{}/meeting-series/new/"): "an empty form",

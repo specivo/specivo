@@ -318,18 +318,22 @@ class ItemsView:
 
     def source(self, decision: Decision) -> dict[str, Any] | None:
         """The source of *decision* as the reader may see it, or None (none, gone, or hidden)."""
-        if decision.source_meeting_id is not None:
-            return self._meeting_source(decision.source_meeting_id, decision.source_excerpt_id)
-        if decision.source_issue_id is not None:
-            return self._item_source(SOURCE_ISSUE, (ISSUE, decision.source_issue_id))
-        if decision.source_wiki_page_id is not None:
-            return self._item_source(SOURCE_WIKI_PAGE, (WIKI_PAGE, decision.source_wiki_page_id))
-        if decision.source_journal_id is not None and decision.source_journal_id in self.comments:
-            parent, sequence = self.comments[decision.source_journal_id]
+        return self.shown(stored_source(decision))
+
+    def shown(self, source: Source) -> dict[str, Any] | None:
+        """*source* (stored or about to be) as the reader may see it, or None (none, gone, or hidden)."""
+        if source.meeting_id is not None:
+            return self._meeting_source(source.meeting_id, source.excerpt_id)
+        if source.issue_id is not None:
+            return self._item_source(SOURCE_ISSUE, (ISSUE, source.issue_id))
+        if source.wiki_page_id is not None:
+            return self._item_source(SOURCE_WIKI_PAGE, (WIKI_PAGE, source.wiki_page_id))
+        if source.journal_id is not None and source.journal_id in self.comments:
+            parent, sequence = self.comments[source.journal_id]
             node = self.nodes.get(parent)
             if node is None:
                 return None
-            url = f"{node.url}#journal-{decision.source_journal_id}" if parent[0] == ISSUE else node.url
+            url = f"{node.url}#journal-{source.journal_id}" if parent[0] == ISSUE else node.url
             return {"type": SOURCE_COMMENT, "ref": f"{node.ref}#{sequence}", "title": node.title, "url": url}
         return None
 
@@ -373,11 +377,22 @@ def target_of(link: DecisionLink) -> NodeKey:
     return (WIKI_PAGE, link.target_wiki_page_id)
 
 
-def _direct_nodes(decisions: list[Decision], links: Iterable[DecisionLink]) -> set[NodeKey]:
+def stored_source(decision: Decision) -> Source:
+    """The source columns of *decision* as a :class:`Source` (the guard's ``item`` left out)."""
+    return Source(
+        issue_id=decision.source_issue_id,
+        journal_id=decision.source_journal_id,
+        wiki_page_id=decision.source_wiki_page_id,
+        meeting_id=decision.source_meeting_id,
+        excerpt_id=decision.source_excerpt_id,
+    )
+
+
+def _direct_nodes(sources: list[Source], links: Iterable[DecisionLink]) -> set[NodeKey]:
     """The issues and pages named directly: link targets and issue or page sources."""
     nodes: set[NodeKey] = {target_of(link) for link in links}
-    nodes |= {(ISSUE, d.source_issue_id) for d in decisions if d.source_issue_id is not None}
-    nodes |= {(WIKI_PAGE, d.source_wiki_page_id) for d in decisions if d.source_wiki_page_id is not None}
+    nodes |= {(ISSUE, s.issue_id) for s in sources if s.issue_id is not None}
+    nodes |= {(WIKI_PAGE, s.wiki_page_id) for s in sources if s.wiki_page_id is not None}
     return nodes
 
 
@@ -385,11 +400,10 @@ async def _readable_comments(
     session: AsyncSession, reader: User, journals: list[Journal], visible: set[NodeKey]
 ) -> dict[int, tuple[NodeKey, int]]:
     """The comments among *journals* *reader* may read, on an issue or page they see."""
-    allowed = await _private_note_projects(session, reader, journals)
+    readable = await readable_notes(session, reader, journals)
     out: dict[int, tuple[NodeKey, int]] = {}
     for journal in journals:
-        readable = not journal.is_private or journal.user_id == reader.id or journal.project_id in allowed
-        if readable and _journal_parent(journal) in visible:
+        if journal.id in readable and _journal_parent(journal) in visible:
             out[journal.id] = (_journal_parent(journal), journal.sequence)
     return out
 
@@ -398,14 +412,25 @@ async def load_view(
     session: AsyncSession, reader: User, decisions: Iterable[Decision], links: Iterable[DecisionLink] = ()
 ) -> ItemsView:
     """What *reader* may be shown of the sources of *decisions* and the targets of *links*, in a few queries."""
+    return await load_sources_view(session, reader, [stored_source(d) for d in decisions], links)
+
+
+async def describe(session: AsyncSession, reader: User, source: Source) -> dict[str, Any] | None:
+    """*source* (a resolved one, not stored yet) as *reader* may see it, or None: what ``ItemsView.shown`` says."""
+    return (await load_sources_view(session, reader, [source])).shown(source)
+
+
+async def load_sources_view(
+    session: AsyncSession, reader: User, sources: list[Source], links: Iterable[DecisionLink] = ()
+) -> ItemsView:
+    """What *reader* may be shown of *sources* and the targets of *links* (see :func:`load_view`)."""
     from specivo.services.entity_link_reader import GraphReader
 
-    decisions = list(decisions)
-    journal_ids = {d.source_journal_id for d in decisions if d.source_journal_id is not None}
+    journal_ids = {s.journal_id for s in sources if s.journal_id is not None}
     journals = list((await session.execute(select(Journal).where(Journal.id.in_(journal_ids)))).scalars())
-    nodes = _direct_nodes(decisions, links) | {_journal_parent(j) for j in journals}
+    nodes = _direct_nodes(sources, links) | {_journal_parent(j) for j in journals}
     view = ItemsView()
-    await _load_meetings(session, reader, decisions, view)
+    await _load_meetings(session, reader, sources, view)
     if not nodes:
         return view
     visibility = GraphReader(session, reader)
@@ -416,12 +441,12 @@ async def load_view(
     return view
 
 
-async def _load_meetings(session: AsyncSession, reader: User, decisions: list[Decision], view: ItemsView) -> None:
+async def _load_meetings(session: AsyncSession, reader: User, sources: list[Source], view: ItemsView) -> None:
     """The source meetings *reader* may open (``meeting_visibility``), and their excerpts still there."""
     from specivo.services.meeting_passages import excerpts_in_meetings
     from specivo.services.meeting_visibility import visible_ids
 
-    wanted = {d.source_meeting_id for d in decisions if d.source_meeting_id is not None}
+    wanted = {s.meeting_id for s in sources if s.meeting_id is not None}
     if not wanted:
         return
     opened = await visible_ids(session, reader, wanted)
@@ -430,7 +455,7 @@ async def _load_meetings(session: AsyncSession, reader: User, decisions: list[De
     described = await item_type(MEETING).describe(session, opened)
     view.meetings = {key[1]: node for key, node in described.items()}
     view.excerpts = await excerpts_in_meetings(
-        session, ((d.source_meeting_id, d.source_excerpt_id) for d in decisions if d.source_meeting_id in opened)
+        session, ((s.meeting_id, s.excerpt_id) for s in sources if s.meeting_id in opened)
     )
     view.passages = await conversations.passages_by_ids(
         session, {e.parts[0].passage_id for e in view.excerpts.values() if e.parts}
@@ -456,6 +481,12 @@ async def _described(session: AsyncSession, visible: set[NodeKey]) -> dict[NodeK
 
 def _journal_parent(journal: Journal) -> NodeKey:
     return (ISSUE, journal.issue_id) if journal.issue_id is not None else (WIKI_PAGE, journal.wiki_page_id)
+
+
+async def readable_notes(session: AsyncSession, reader: User, journals: list[Journal]) -> set[int]:
+    """The ids of the comments among *journals* *reader* may read (see :func:`note_readable`), in one query at most."""
+    allowed = await _private_note_projects(session, reader, journals)
+    return {j.id for j in journals if not j.is_private or j.user_id == reader.id or j.project_id in allowed}
 
 
 async def _private_note_projects(session: AsyncSession, reader: User, journals: list[Journal]) -> set[int]:

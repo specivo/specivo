@@ -122,7 +122,7 @@ async def knowledge_navigation(
     project: ProjectForReader,
     db: AsyncSession = DB_SESSION,
 ) -> Response:
-    """Show Glossary and Graph links only to readers who may open those pages."""
+    """Show the Glossary, Graph and Decisions links only to readers who may open those pages (the same read rule)."""
     if not await decision_access.can_read(db, user, project.id):
         return HTMLResponse("", headers=HEADERS)
     return render(request, "components/sidebar_knowledge.html", {"active_project": project, "active_page": ""})

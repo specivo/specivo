@@ -82,7 +82,7 @@
           {% for link in rows %}
           <li class="sp-decision-link" data-testid="decision-link" data-link-type="{{ link_type }}" data-ref="{{ link.ref }}">
             <div class="sp-decision-link-main">
-              <a href="{{ base }}{{ link.url }}" class="sp-decision-link-ref">{{ link.ref }}</a>
+              {% if link.url %}<a href="{{ base }}{{ link.url }}" class="sp-decision-link-ref">{{ link.ref }}</a>{% else %}<span class="sp-decision-link-ref">{{ link.ref }}</span>{% endif %}
               <span class="sp-decision-link-title">{{ link.title }}</span>
               {% if link.status %}<span class="sp-decision-link-status" data-testid="decision-link-status">{{ link.status }}</span>{% endif %}
               <span class="sp-decision-link-added">{{ recorded_line(link.added, testid="decision-link-added") }}</span>
@@ -109,7 +109,7 @@
           </div>
           <div class="sp-form-field sp-decision-link-target">
             <label class="filter-label" for="sp-decision-link-target">{% trans %}Issue or page{% endtrans %}</label>
-            {{ issue_combobox("target", "sp-decision-link-target", _("Issues"), _("ACME-12 or wiki:ACME/page-name"), base ~ "/api/v1/issues/autocomplete/", testid="decision-link-target", maxlength=300, value=form.get('target', ''), described_by="sp-decision-target-error" if errors.get('target') else "") }}
+            {{ issue_combobox("target", "sp-decision-link-target", _("Issues and pages"), _("ACME-12 or wiki:ACME/page-name"), base ~ "/api/v1/projects/" ~ project.key ~ "/decisions/link-targets/", testid="decision-link-target", maxlength=300, value=form.get('target', ''), described_by="sp-decision-target-error" if errors.get('target') else "") }}
           </div>
           <button type="submit" class="sp-btn sp-btn-ghost" data-testid="decision-link-add">{% trans %}Add link{% endtrans %}</button>
         </form>
@@ -127,7 +127,7 @@
             <input type="hidden" name="lock_version" value="{{ d.lock_version }}">
             <div class="sp-form-field sp-decision-link-target">
               <label class="filter-label" for="sp-decision-by">{% trans %}Superseded by{% endtrans %}</label>
-              {{ issue_combobox("by", "sp-decision-by", _("Decisions"), _("A decision's number or title"), base ~ "/api/v1/projects/" ~ project.key ~ "/decisions/", testid="decision-supersede-by", maxlength=200, value=form.get('by', ''), kind="decision", described_by="sp-decision-by-error" if errors.get('by') else "") }}
+              {{ issue_combobox("by", "sp-decision-by", _("Decisions"), _("A decision's number or title"), base ~ "/api/v1/projects/" ~ project.key ~ "/decisions/?exclude=" ~ d.number, testid="decision-supersede-by", maxlength=200, value=form.get('by', ''), kind="decision", described_by="sp-decision-by-error" if errors.get('by') else "") }}
             </div>
             <button type="submit" class="sp-btn sp-btn-primary" data-testid="decision-supersede-submit">{% trans %}Supersede{% endtrans %}</button>
           </form>
@@ -145,7 +145,7 @@
         <div data-testid="decision-source">
           <dt>{% trans %}Decided in{% endtrans %}</dt>
           <dd>
-            <a href="{{ base }}{{ d.source.url }}">{{ d.source.ref }}</a>
+            {% if d.source.url %}<a href="{{ base }}{{ d.source.url }}">{{ d.source.ref }}</a>{% else %}{{ d.source.ref }}{% endif %}
             <span class="sp-decision-fact-detail">{% if d.source.type == "comment" %}{% trans title=d.source.title %}a comment on %(title)s{% endtrans %}{% elif d.source.type == "passage" and d.source.at %}{% trans title=d.source.title, at=d.source.at %}meeting “%(title)s” at %(at)s{% endtrans %}{% else %}{{ d.source.title }}{% endif %}</span>
           </dd>
         </div>

@@ -118,12 +118,22 @@ async def project_for_reader(session: AsyncSession, reader: User, key: str) -> P
         project = await ProjectService().get_readable_by_key(session, wanted, reader)
     except NotFoundError:
         raise project_not_found(wanted) from None
-    if not await can_read(session, reader, project.id):
-        if reader.is_anonymous:
-            # The anonymous visitor's answer for a project it cannot reach (``get_readable_by_key``).
-            raise AnonymousAccessDeniedError()
-        raise project_not_found(wanted)
+    await require_read(session, reader, project, wanted)
     return project
+
+
+async def require_read(session: AsyncSession, reader: User, project: Project, key: str | None = None) -> None:
+    """The 404 of the module docstring unless *reader* may read the decisions of *project*, already found.
+
+    For a caller that has the project (a web page's ``ProjectForReader``): no
+    second lookup by key. *key* is the key the 404 names (the project's own by
+    default). An anonymous visitor gets the uniform 401 of ``get_readable_by_key``.
+    """
+    if await can_read(session, reader, project.id):
+        return
+    if reader.is_anonymous:
+        raise AnonymousAccessDeniedError()
+    raise project_not_found(key or project.key)
 
 
 async def can_manage(session: AsyncSession, actor: User, project_id: int) -> bool:
