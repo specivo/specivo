@@ -128,9 +128,8 @@ async def _trail(db: AsyncSession, world: World, who: str, ref: str = "EVTR-1#3"
 async def test_an_agent_comment_over_rest_records_its_agent_session(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    resp = await call(
-        client, world, "agent_for_recorder", "POST", "/api/v1/issues/EVTR-1/journals/", json={"notes": "Done"}
-    )
+    # A person's own key: the call opens an agent session window like an agent's key.
+    resp = await call(client, world, "manager", "POST", "/api/v1/issues/EVTR-1/journals/", json={"notes": "Done"})
     assert resp.status_code == 201, resp.text
     journal = await db_session.scalar(
         select(Journal)
@@ -139,7 +138,7 @@ async def test_an_agent_comment_over_rest_records_its_agent_session(
     )
     assert journal is not None and journal.agent_session_id is not None
     window = await db_session.get(AgentSession, journal.agent_session_id)
-    assert window is not None and window.user_id == world.user("agent_for_recorder").id
+    assert window is not None and window.user_id == world.user("manager").id
 
 
 async def test_a_signed_in_comment_records_no_session(db_session: AsyncSession, world: World) -> None:
@@ -388,6 +387,14 @@ async def test_entries_older_than_retention_are_left_out(db_session: AsyncSessio
 
 
 async def test_wiki_version_and_decision_refs_resolve(db_session: AsyncSession, world: World) -> None:
+    from specivo.services.api_key_service import ApiKeyService
+
+    agent = world.user("agent_for_recorder")
+    key = (await ApiKeyService().list_keys(db_session, agent.id))[0]
+    # Decisions keep a foreign key to the session row (``ProvenanceMixin``).
+    window = AgentSession(api_key_id=key.id, user_id=agent.id, client_type="mcp")
+    db_session.add(window)
+    await db_session.flush()
     content = WikiContent(
         page_id=world.page.id, author_id=world.user("manager").id, text="v2", version=2, agent_session_id=SESSION
     )
@@ -397,8 +404,8 @@ async def test_wiki_version_and_decision_refs_resolve(db_session: AsyncSession, 
         title="Use PostgreSQL",
         statement="One shared server.",
         status="accepted",
-        author_id=world.user("agent_for_recorder").id,
-        created_agent_session_id=SESSION,
+        author_id=agent.id,
+        created_agent_session_id=window.id,
         created_by_id=world.user("agent_for_recorder").id,
         created_on_behalf_of_id=world.user("recorder").id,
     )
@@ -410,7 +417,7 @@ async def test_wiki_version_and_decision_refs_resolve(db_session: AsyncSession, 
     first = await resolve(db_session, admin, "wiki:EVTR/design-notes", 1)
     assert first.agent_session_id is None
     recorded = await resolve(db_session, world.user("recorder"), "decision:EVTR/1")
-    assert recorded.agent_session_id == SESSION
+    assert recorded.agent_session_id == window.id
     assert await evidence_trail.decision_has_trail(db_session, world.user("recorder"), decision)
     assert not await evidence_trail.decision_has_trail(db_session, world.user("reader"), decision)
     with pytest.raises(NotFoundError):

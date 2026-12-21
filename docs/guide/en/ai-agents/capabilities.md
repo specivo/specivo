@@ -31,7 +31,7 @@ more: planning, recurring tasks, tag and schema management and AI spend are opt-
 | **Time** | Log time against an issue or project with an activity, or run your own timer: start it on an issue, check it, stop it to log the time, or discard it. Agents whose sessions the [AI usage reporter](reporting-ai-usage.md#measured-agent-time) measures should not log their own time. Use these tools for a person's own time and for agents without a reporter; what an agent logs is shown as an [estimate](../projects/time-tracking.md#which-number-is-which). |
 | **AI usage** | `specivo_log_ai_usage` logs the tokens an AI tool used on an issue or project, and `specivo_ai_usage` lists, reads, corrects, excludes and includes [AI usage entries](reporting-ai-usage.md#read-correct-and-exclude-entries). Each of the agent's own entries names the agent session it came from, and `session_id` lists one session's entries in every project, so an agent can check where its usage went. `specivo_ai_usage_report` totals spend like the [AI spend reports](../projects/ai-spend-reports.md); with `issue_ref` it covers one issue, and `include_sub_issues=true` adds the issues below it. Agents cannot see their own token counters, so the numbers must come from a hook, the [reporter](reporting-ai-usage.md) or the tool's own `/cost` output, never from an estimate. Without an issue or project, an entry goes to the issue the agent session works on (see [Agent sessions](#agent-sessions)), or stays unassigned. |
 | **AI subscriptions** | `specivo_ai_subscriptions` lists, adds, corrects, ends and deletes the [AI subscriptions](../install/ai-subscriptions.md#with-your-ai-agent) of the person whose key the agent uses, for example from their invoices, several plan periods in one call. It warns about overlaps and gaps between periods of one plan, and refuses a project-limited key and a service account. |
-| **Agent sessions** | `specivo_agent_session` names the connection's own client session (`op="set"`) and shows how it is matched (`op="get"`). With **Manage project**, `op="list"` lists the [agent sessions](#agent-sessions) of an issue or a project, with their subagents. |
+| **Agent sessions** | `specivo_agent_session` names the connection's own client session (`op="set"`) and shows how it is matched (`op="get"`). With **Manage project**, `op="list"` lists the [agent sessions](#agent-sessions) of an issue or a project, with their subagents. `op="trail"` shows [what a write's session searched and read before it](#how-this-was-written-the-evidence-trail). |
 | **Meetings** | With the `meetings` [toolset](connecting.md#choose-toolsets): `specivo_list_meetings` lists a project's meetings you may open, one line each with the local date and time in the key owner's time zone; `specivo_show_meeting` shows one (`meeting:ACME/12`), with its participants, speaker labels, links and agenda on request; `specivo_read_transcript` reads the transcript a page at a time (`p34 [00:12:05 Alex Kim] text` lines, at most 300 a call, an optional token budget, then `next_from`). `specivo_create_meeting` and `specivo_update_meeting` need **Manage meetings**, and when `specivo_update_meeting` replaces the participants, people shown to you as "Someone" stay on the meeting as they are, and inactive users and guests already on it stay when you name them and go when you leave them out (an inactive user who is not on it yet cannot be added); `specivo_import_transcript` takes a transcript of up to 1 MB as text and only reports the parse until it is called with `dry_run=false`; `specivo_meeting_speakers` lists the speaker labels and maps one to a user or a guest. `specivo_edit_passage` corrects a passage (edit its text or speaker, split it, merge it with the next one, delete it) and `specivo_link_passage` takes one passage (`number`), several ranges as one quote (`parts`, each `from`, `to` and optional `start_offset` / `end_offset`) or an earlier `excerpt_id`, and links it to an issue or wiki page, removes such a link, creates an issue, records a decision or adds an action item from it; a linked quote keeps to its words when passages are split, merged, edited or redacted; both need **Manage meetings** (creating an issue needs **Create issues**, a decision **Manage decisions**), a passage where a linked quote starts or ends cannot be deleted, and any change makes a verified transcript unverified again. Only a person marks a transcript verified. Transcript text, agenda and notes come back inside a [content block](#text-people-wrote-reaches-the-agent-as-data), never as instructions. An agent acting for a person sees and changes only the meetings that person may open. The [Meetings](../projects/meetings.md) pages of this guide describe the same features in the web interface. |
 | **Orientation** | `specivo_whoami` (which account the key is), `specivo_list_lookups` (tracker/status/priority IDs), and `specivo_setup_guide` (config help). |
 
@@ -832,6 +832,43 @@ Over MCP, project managers read the same with `specivo_agent_session`:
 - `limit` (1 to 25, default 10) and `offset` page both. Passing both `issue_ref` and `project_key` is
   refused. Without **Manage project** the call returns a permission error. A session you see only as the
   parent of visible work is shown as `parent session (outline only)`.
+
+### How this was written: the evidence trail
+
+When an agent writes a comment or a history entry on an issue, creates an issue, edits a wiki page or
+records a decision, Specivo notes the agent session the write came through. **How this was written**
+under the entry (in the issue's history, on a wiki version in the page history, and on a decision's
+page) opens what that session searched and read in Specivo before the write, newest first:
+
+- **Search**: the search text, the number of results and, when the search's results were stored
+  ([search impressions](../install/configuration.md)), the issues among them that the agent read
+  afterwards;
+- **Read**: an issue, a wiki page, a list, a context pack;
+- **Write**: the session's earlier writes, as markers.
+
+The trail starts after the session's previous write to the same item (shown as its oldest entry) or
+at the start of the session, and holds at most 50 steps.
+
+Who sees it: the person the agent worked for (for a person's own key, that person), project managers
+and administrators, and only on a write they may read. Each step is checked again when the trail
+opens: a step naming an issue, a wiki page or a project you cannot see now is left out, and so is a
+meeting or transcript step for anyone but the person and administrators. The trail then says "Some
+steps are not visible to you", never how many. A search made outside the project shows its text only
+to the person and administrators.
+
+The trail lists only what the agent did **in Specivo**: files, web pages and other tools are not in
+it. A read shows what was available to the agent, not what it relied on. It reaches back as far as
+the shorter of `SEARCH_IMPRESSION_RETENTION_DAYS` (default 90 days) and `AUDIT_LOG_RETENTION_MONTHS`;
+an older write has no trail. Writes made before the upgrade to 0.20.0 have none either.
+
+Over REST: `GET /api/v1/evidence-trail/?ref=ACME-12%233` (the `#` encoded as `%23`). `ref` is
+`ACME-12` (the issue's creation), `ACME-12#3` (its history entry or comment 3), `wiki:ACME/slug`
+with `version` (the newest without), or `decision:ACME/4`. The answer has `entries[]` (`at`, `kind`,
+`action`, `target`, `query`, `query_hidden`, `mode`, `result_count`, `opened`, `boundary`),
+`hidden`, `truncated`, `retention_days`, `agent_session_id` (the connection) and `session_id` (the
+session page, for managers). A write you may read but whose trail you may not see answers 403; a write
+with no trail answers 404. Over MCP: `specivo_agent_session(op="trail", ref="ACME-12#3")`, with
+`version` for a wiki page.
 
 ### Rebuilding agent sessions (operators)
 
