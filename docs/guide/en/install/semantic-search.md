@@ -638,6 +638,10 @@ using the project's full-text search language. You can also select **Similar wor
 The **Keyword similarity threshold** defaults to 0.25. Raising it gives fewer suggestions. The nightly sweep refreshes
 the project’s suggestions, and indexing updates suggestions for changed issues and pages.
 
+Over the REST API (`PATCH /api/v1/projects/<KEY>/`) the same settings are `similar_links_method`
+(`auto`, `keyword`, `embedding` or `off`), `similar_links_keyword_threshold` (0.05 to 0.9) and, for
+**Suggest links to other projects**, `similar_links_cross_project` (`true` or `false`).
+
 Cross-project semantic suggestions compare each item's vector after subtracting the mean vector
 of its own project. A match must reach the higher of the two projects’ thresholds. See
 [Suggestions across projects](../wiki/history-linking.md#suggestions-across-projects) for the opt-in settings.

@@ -174,11 +174,16 @@ path uses only the links in the window. The REST API takes the same three parame
 and `GET /api/v1/projects/{key}/links/`.
 
 **Suggested links.** `specivo_show_issue` and `specivo_read_wiki` end with a line `Possibly related
-(suggested, not linked):` listing up to three issues or pages of the same project whose content is
-close and that nothing links yet (the line is left out with `metadata_only=true`; the scores, from 0
-to 1, come from `specivo_get_links`). `specivo_get_links` returns them only
-when asked: `include_suggestions=true` or `types=["similar"]` adds edges of kind `similar`, with
-`suggested: true` and the score in `label`. They are hints from the embeddings, not links.
+(suggested, not linked):` listing up to three issues or pages whose content is close and that nothing
+links yet (the line is left out with `metadata_only=true`). Each item names how it was matched:
+`(keyword)` for similar wording, `(semantic)` for similar meaning (embeddings). The line has no
+scores. Which method a project uses is its **Link suggestion method** (see
+[Link suggestions without an embedding model](../install/semantic-search.md#link-suggestions-without-an-embedding-model)).
+Suggestions come from the same project, and from other projects too when both projects have opted
+in (see [Suggestions across projects](../wiki/history-linking.md#suggestions-across-projects)).
+`specivo_get_links` returns them only when asked: `include_suggestions=true` or `types=["similar"]`
+adds edges of kind `similar`, with `suggested: true`, the score from 0 to 1 in `label` and the method
+in `method` (`keyword` or `embedding`). They are hints, not links.
 `specivo_link_suggestion(op="accept", ref, other_ref, link_type)` makes one a real link: a relation
 between two issues (`link_type` is the relation type, `relates` by default), or a typed link from
 `ref` to `other_ref` for an issue and a page or two pages (`documents`, `implements`, `decided_in`,
