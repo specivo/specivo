@@ -40,7 +40,8 @@ description: "介绍 Specivo 维基的工作方式：每个项目各有一个 Ma
 
 ## 嵌套页面 {#nested-pages}
 
-页面可以有 **父页面**，因此你可以构建层级结构，而不只是一个平铺的列表。例如顶层页面 `Onboarding`，下面放 `Onboarding / Dev Setup` 和 `Onboarding / Accounts`。嵌套只是用于组织：让相关页面归在一起，更容易浏览。
+页面可以设置 **父级**，这样就能搭出层级结构，而不是把所有页面平铺在一个列表里。例如，顶层页面 `Onboarding` 下面挂着 `Onboarding / Dev Setup` 和 `Onboarding / Accounts`。
+嵌套能把相关页面归在一起。在维基页面上打开 **页面**，可以看到顶层页面以及当前页面所在的路径。点击某个页面的展开按钮，即可加载它的子页面。
 
 ## 受保护页面 {#protected-pages}
 
