@@ -152,7 +152,9 @@ it but says that there is one, and that you cannot change or clear it. Leave **W
 empty to keep it; you can still change the other fields. If you enter a source there, saving is
 refused with a note under the field, and what you typed stays in the form. Someone who can open the
 source can replace or clear it. The same rule applies to the API and to agents; an agent acting for
-you can change the source only if you can open it.
+you can change the source only if you can open it. A source that nobody can open any more, such as
+a wiki page in the trash, does not block the field: anyone who may edit the decision can replace or
+clear it.
 
 If someone else saved the decision after you opened the form, your changes are not saved yet: the
 form says so, keeps what you typed and links to the saved version (it opens in a new tab). Check your

@@ -8,6 +8,8 @@ source, and an edit that leaves the source alone still saves.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy import select
@@ -185,3 +187,29 @@ async def test_the_form_saves_other_fields_and_keeps_the_hidden_source(
     await db_session.refresh(made)
     assert made.title == "Vendor choice, revised"
     assert made.source_issue_id == world.issues["secret"].id
+
+
+# ---------------------------------------------------------------------------
+# A source gone for everyone does not lock
+# ---------------------------------------------------------------------------
+
+
+async def test_a_source_page_in_the_trash_can_be_replaced_and_the_form_does_not_lock_it(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    assert world.page is not None
+    made = await add_decision(
+        db_session,
+        project=world.project,
+        author=world.user("manager"),
+        origin=ORIGIN_PERSON,
+        created_by_id=world.user("manager").id,
+        source_wiki_page_id=world.page.id,
+    )
+    world.page.deleted_at = datetime.now(UTC)
+    await db_session.commit()
+    form = (await get(client, world, "recorder", page_url(world, made.number, "edit/"))).text
+    assert 'data-testid="decision-source-hidden"' not in form
+    resp = await patch(client, world, "recorder", made, source=world.ref("open"))
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["source"]["ref"] == world.ref("open")

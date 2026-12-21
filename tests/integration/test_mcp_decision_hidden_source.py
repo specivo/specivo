@@ -118,3 +118,26 @@ async def test_a_caller_who_may_open_the_source_replaces_it(world: World, db_ses
         source=world.ref("open"),
     )
     assert f"Source: issue {world.ref('open')}" in out
+
+
+async def test_an_agent_whose_person_may_open_the_source_replaces_it(world: World, db_session: AsyncSession) -> None:
+    made = await add_decision(
+        db_session,
+        project=world.project,
+        author=world.user("recorder"),
+        origin=ORIGIN_PERSON,
+        created_by_id=world.user("recorder").id,
+        source_issue_id=world.issues["open"].id,
+    )
+    await db_session.commit()
+    out = await call(
+        world,
+        "agent_for_recorder",
+        specivo_decisions,
+        project_key=PREFIX,
+        op="update",
+        number=made.number,
+        lock_version=1,
+        source=world.page_ref,
+    )
+    assert "Source: " in out and world.page_ref in out
