@@ -38,6 +38,8 @@ The hint is only a reminder: the status is saved either way. Over the REST API, 
 `PATCH /api/v1/issues/<KEY>/` carries it in `hints` (code `no_docs_link`), and `specivo_update_issue`
 ends with a `Hint:` line that shows how to link a page with `specivo_link`.
 
+![The documentation hint under Status after an issue is resolved](../../assets/img/issue-docs-hint.webp)
+
 ## Reassign
 
 Change the **Assignee** to hand the issue to someone else. The new assignee is responsible for it from
