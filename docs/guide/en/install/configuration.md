@@ -54,6 +54,7 @@ docker compose up -d
 | `SPECIVO_DATA_DIR` | Persistent data directory: database files, logs, attachments, themes. Default `./specivo-data`. |
 | `SPECIVO_VERSION` | Image tag — `latest`, or a pinned release like `0.12.0`. |
 | `SPECIVO_IMAGE` | Where the image is pulled from. Default `specivo/specivo` (Docker Hub). Set `ghcr.io/specivo/specivo` to pull the same image from the GitHub Container Registry, for example where Docker Hub is blocked. |
+| `SPECIVO_MEDIA_IMAGE` | Full image reference for `celery-media`. Defaults to the application repository and version with `-media` appended to the tag. |
 | `POSTGRES_PASSWORD` | **Required** while the bundled `db` service is in use. The password of the bundled PostgreSQL, random, with letters, digits and `-._~` only. Compose builds `DATABASE_URL` from it and stops with a message when it is missing. See [Secrets](#secrets-secret_key). |
 | `POSTGRES_DB` / `POSTGRES_USER` | Database name and user of the bundled Postgres. Default `specivo`. |
 | `SPECIVO_PG_IMAGE` | Image of the bundled PostgreSQL, which sets its major version. Default `pgvector/pgvector:pg19`; `pgvector/pgvector:pg18` is also supported. Choose it before the first start, see [PostgreSQL version](#postgresql-version). |
@@ -71,11 +72,11 @@ docker compose up -d
 | `CORS_ORIGINS` | Other browser origins allowed to call the API with a signed-in user's cookies, e.g. `["https://tools.example.com"]`. Empty by default: Specivo's own pages need no entry. List only origins you trust. |
 | `AUDIT_LOG_RETENTION_MONTHS` | Whole months of the [security audit log](audit-log.md) kept before the current month; older months are dropped daily. Default `12`. `0` keeps everything. |
 | `MEETING_MEDIA_MAX_SIZE_MB` | Largest audio or video recording one meeting holds, in MB. Default `500`, at most `2000`. A larger upload is refused with `413` and leaves nothing on disk. Other attachments keep their own 50 MB limit. A proxy of your own in front of Specivo needs a body limit at least this large for the media route, see [Meeting recordings](#meeting-recordings). How long recordings are kept is a project setting, `meeting_media_retention_days`. |
-| `FFPROBE_PATH` | The ffprobe binary that reads [recording metadata](#recording-metadata). Default: `ffprobe` on `PATH` (the image bundles it). A path that does not exist turns the metadata off. |
+| `FFPROBE_PATH` | The ffprobe binary that reads [recording metadata](#recording-metadata). Default: `ffprobe` on `PATH` (bundled in the media image). A path that does not exist turns the metadata off. |
 | `FFPROBE_TIMEOUT_SECONDS` | Seconds one probe may run before it is killed. Default `30`. |
 | `MEDIA_TOOL_MEMORY_MB` | Address space one ffprobe run may use, in MiB. Default `1024`. |
 | `MEDIA_VALKEY_PASSWORD` | Password of `specivo-media`, the Valkey user of the isolated media worker. Required; `make configure` generates it. See [Recording metadata](#recording-metadata). |
-| `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. `celery` runs them in `celery-worker` instead, only together with `MEDIA_ALLOW_UNISOLATED=true` (then scale `celery-media` to 0). |
+| `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. For a self-managed worker with ffprobe installed, `celery` routes probes to `celery-worker` when `MEDIA_ALLOW_UNISOLATED=true`. |
 | `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe. Default `false`. |
 | `ATTACHMENT_FILE_SWEEP` | What the nightly attachment sweep (02:40 UTC) does with files in the attachments directory that no attachment row points at and that are over a day old: `delete` moves them to `.sweep-trash/<YYYY-MM-DD>/` inside the attachments directory, `dry_run` only logs each one (path, size, modification time) and touches nothing, `off` leaves them. Default `delete`. Rows whose issue, page, comment or meeting is gone are removed in every mode; their files are then left without a row and go through this sweep like any other. The attachments directory must belong to one Specivo instance: never let two instances share it. See [Attachment sweep trash](#attachment-sweep-trash). |
 | `ATTACHMENT_SWEEP_TRASH_DAYS` | Days a day folder of the sweep trash is kept before the sweep deletes it for good. Default `14`. `0` deletes the files in the same run, with no way back. Old folders are purged only in `delete` mode and only on a night the brake did not stop the sweep. |
@@ -1306,8 +1307,8 @@ After each upload, Specivo reads the recording's real duration, container and co
 whether current browsers can play it, and whether the transcript runs past its end. Until the probe
 has run, the metadata is **pending**.
 
-- **Bundled:** the image installs Debian's `ffmpeg` package, which provides `ffprobe`; `apt-get
-  upgrade` in the image build keeps it patched. It adds about 585 MB to the image (on disk).
+- **Bundled:** `celery-media` uses the image whose tag ends in `-media`. It includes
+  Debian's `ffmpeg` package for `ffprobe`.
 - **Isolated:** ffprobe parses files people uploaded, so it runs only in the `celery-media`
   container:
     - no `.env`, no database URL and no `SECRET_KEY`;
@@ -1360,7 +1361,8 @@ has run, the metadata is **pending**.
   (`MEDIA_INPUT_DIR`, default `data/attachments/meeting-media`), and
   `celery -A specivo.tasks worker --queues=media --pool=solo --without-gossip --without-mingle --without-heartbeat`.
   For a small install you may instead run probes in your main worker: set `MEDIA_QUEUE=celery`
-  and `MEDIA_ALLOW_UNISOLATED=true`. No ACL user is needed then, but ffprobe runs next to your
+  and `MEDIA_ALLOW_UNISOLATED=true`, and run `celery-worker` from the `-media` image (with Docker,
+  only that image contains ffprobe). No ACL user is needed then, but ffprobe runs next to your
   database credentials and secret key; without `MEDIA_ALLOW_UNISOLATED` that worker refuses and
   the metadata shows as **unavailable**.
 - **Without ffprobe** (not installed, or `FFPROBE_PATH` pointing nowhere): recordings still upload

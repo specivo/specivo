@@ -13,7 +13,7 @@
 #   5. after the rollback, neither a hand change nor the script brings back the
 #      now out-of-date new cluster.
 #
-#   SPECIVO_VERSION=<tag of a built specivo/specivo image> tests/compose/pg_upgrade_smoke.sh
+#   SPECIVO_VERSION=<tag of the built specivo/specivo images (with a matching -media tag)> tests/compose/pg_upgrade_smoke.sh
 #
 # Optional: SPECIVO_IMAGE, OLD_PG_IMAGE (pgvector/pgvector:pg18),
 # NEW_PG_IMAGE (pgvector/pgvector:pg19), SMOKE_PROJECT, SMOKE_PORT (9947),
@@ -99,7 +99,7 @@ sql() { docker compose exec -T -u postgres db psql -X -q -v ON_ERROR_STOP=1 -tA 
 major() { sql "SELECT current_setting('server_version_num')::int / 10000"; }
 # The issue's stored search vector: 18 stems "organization" to 'organ', 19 to 'organiz'.
 vector() { sql "SELECT search_vector::text FROM issues WHERE subject LIKE 'Organization chart%'"; }
-APP="api celery-worker celery-embeddings celery-beat nginx"
+APP="api celery-worker celery-embeddings celery-media celery-beat nginx"
 
 say "Starting the stack on $OLD_PG"
 docker compose up -d --wait --wait-timeout 300

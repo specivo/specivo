@@ -74,7 +74,9 @@ def test_run_scripts_take_no_expression_from_the_workflow(job: dict) -> None:
 
 def test_cleanup_runs_the_script_and_checkout_does_not_keep_credentials(job: dict) -> None:
     runs = _run_scripts(job)
-    assert runs == ["bash scripts/delete-untagged-digest.sh"]
+    assert len(runs) == 1
+    assert 'for DIGEST in "$IMAGE_DIGEST" "$MEDIA_DIGEST"; do' in runs[0]
+    assert 'IMAGE_DIGEST="$DIGEST" bash scripts/delete-untagged-digest.sh' in runs[0]
     checkout = next(step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/checkout@"))
     assert checkout["with"]["persist-credentials"] is False
 
@@ -91,7 +93,8 @@ def test_script_runs_under_bash_with_pipefail_so_failed_reads_stop_it():
 
 
 def test_script_run_is_bash_so_pipefail_applies():
-    assert _run_scripts(_job_of_workflow()) == ["bash scripts/delete-untagged-digest.sh"]
+    [script] = _run_scripts(_job_of_workflow())
+    assert 'IMAGE_DIGEST="$DIGEST" bash scripts/delete-untagged-digest.sh' in script
 
 
 def _job_of_workflow() -> dict:

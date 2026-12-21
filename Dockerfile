@@ -17,47 +17,38 @@ RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
-# -----------------------------------------------------------------------------
-# Stage 2: runtime image. No Node; only the built bundles are copied in.
-# -----------------------------------------------------------------------------
-FROM python:3.14-slim
+# Use the same Python and OS in the dependency builder and both runtimes.
+FROM python:3.14-slim AS python-base
+RUN apt-get update -qq && apt-get upgrade -y -qq && rm -rf /var/lib/apt/lists/*
 
-# The app runs as this unprivileged user. Fixed IDs, so a host directory can be
-# given to it with `chown 10001:10001`; override with --build-arg if needed.
-ARG SPECIVO_UID=10001
-ARG SPECIVO_GID=10001
-
-# Patch base image packages, and install ffmpeg: its ffprobe reads the technical
-# metadata of meeting recordings (in the isolated celery-media worker). In this
-# layer, so the upgrade keeps it patched with the rest of the system.
-RUN apt-get update -qq && apt-get upgrade -y -qq \
-    && apt-get install -y -qq --no-install-recommends ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN groupadd --system --gid "$SPECIVO_GID" specivo \
-    && useradd --system --uid "$SPECIVO_UID" --gid specivo \
-       --home-dir /home/specivo --create-home --shell /usr/sbin/nologin specivo
-
+FROM ghcr.io/astral-sh/uv:0.11.7@sha256:240fb85ab0f263ef12f492d8476aa3a2e4e1e333f7d67fbdd923d00a506a516a AS uv
+FROM python-base AS python-build
 WORKDIR /app
 
-# Install uv for fast, reproducible dependency resolution.
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=uv /uv /usr/local/bin/uv
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 
-# Copy dependency files first (layer caching for deps).
+# Cache the dependency download independently of the application source.
 COPY pyproject.toml uv.lock ./
-
-# Copy application code before install so the package resolves correctly.
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-project
 COPY . .
-
-# Install dependencies + the specivo package itself (no dev deps), compiled to
-# bytecode at build time: the app user cannot write __pycache__ under /app.
-# Remove pip from base image (CVE-2025-8869, CVE-2026-1703) — we use uv.
-RUN UV_COMPILE_BYTECODE=1 uv sync --frozen --no-dev \
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev \
     && python -m compileall -q /app/specivo /app/alembic \
-    && pip3 uninstall -y pip 2>/dev/null; \
-    rm -rf /usr/lib/python3.14/ensurepip \
-           /usr/local/lib/python3.14/site-packages/pip* \
-           /root/.cache
+    && chmod -R u+rwX,go+rX,go-w /app
+
+FROM python-base AS runtime
+
+# Fixed IDs for files on host mounts. Override with a build argument if needed.
+ARG SPECIVO_UID=10001
+ARG SPECIVO_GID=10001
+RUN groupadd --system --gid "$SPECIVO_GID" specivo \
+    && useradd --system --uid "$SPECIVO_UID" --gid specivo \
+       --home-dir /home/specivo --create-home --shell /usr/sbin/nologin specivo \
+    && pip3 uninstall -y pip \
+    && rm -rf /usr/local/lib/python3.14/ensurepip
+
+WORKDIR /app
+COPY --from=python-build /app /app
 ENV PATH="/app/.venv/bin:$PATH"
 
 # Frontend bundles from stage 1. Copied after the source, so a local
@@ -75,7 +66,6 @@ COPY scripts/healthcheck.py /usr/local/bin/specivo-healthcheck
 # and what Docker copies into a new named volume). The app's private state
 # (celery beat's schedule) is in its home. See scripts/entrypoint.sh.
 RUN chmod 0755 /entrypoint.sh /usr/local/bin/specivo-healthcheck \
-    && chmod -R u+rwX,go+rX,go-w /app \
     && mkdir -p /app/data/attachments /app/data/avatars /app/data/models \
                 /app/data/state /app/data/logs/app \
                 /home/specivo/.local/state/specivo \
@@ -102,3 +92,15 @@ ENTRYPOINT ["/entrypoint.sh"]
 # On SIGTERM, requests still running after 5 s (open WebSockets and MCP streams among them) are
 # cancelled, so the shutdown runs (their audit rows get a 3 s grace) before Docker's stop timeout.
 CMD ["uvicorn", "specivo.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "65536", "--timeout-graceful-shutdown", "5"]
+
+
+# Only celery-media needs the distro's ffprobe, which Debian ships in ffmpeg.
+FROM runtime AS media
+USER root
+RUN apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+USER $SPECIVO_UID:$SPECIVO_GID
+
+# An untargeted build produces the API and general worker image.
+FROM runtime AS app
