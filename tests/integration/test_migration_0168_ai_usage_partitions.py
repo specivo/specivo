@@ -29,15 +29,20 @@ _DAYS = ("2024-01-03", "2024-03-08", "2024-04-04", "9999-12-05")
 _EVENTS = ("insert", "update", "delete", "truncate")
 
 
-def _alembic(command: str, revision: str) -> None:
+def _alembic(command: str, revision: str, *, error: str | None = None) -> None:
     result = subprocess.run(
         [sys.executable, "-m", "alembic", command, revision],
         cwd=_REPO_ROOT,
         capture_output=True,
+        timeout=60 if error is not None else None,
         text=True,
         check=False,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    if error is None:
+        assert result.returncode == 0, result.stdout + result.stderr
+    else:
+        assert result.returncode != 0, result.stdout + result.stderr
+        assert error in result.stderr
 
 
 async def _rows(sql: str, **params: object) -> list[Any]:
@@ -196,4 +201,22 @@ async def test_populated_usage_tables_round_trip() -> None:
             await _rows("DELETE FROM ai_usage_daily WHERE user_id = :u", u=user)
             await _rows("DELETE FROM ai_usage_daily_delta WHERE user_id = :u", u=user)
             await _rows("DELETE FROM users WHERE id = :u", u=user)
+        _alembic("upgrade", "head")
+
+
+async def test_partition_swap_names_the_locked_dependent_table() -> None:
+    _alembic("downgrade", "0167")
+    engine = create_async_engine(os.environ["DATABASE_URL"])
+    try:
+        async with engine.begin() as blocker:
+            await blocker.execute(text("LOCK TABLE agent_work_activities IN ACCESS SHARE MODE"))
+            _alembic(
+                "upgrade",
+                "0168",
+                error="another session holds a lock on public.agent_work_activities; retry when idle",
+            )
+        assert await _rows("SELECT version_num FROM alembic_version") == [("0167",)]
+        assert await _rows("SELECT relkind FROM pg_class WHERE oid = 'ai_usage_entries'::regclass") == [("r",)]
+    finally:
+        await engine.dispose()
         _alembic("upgrade", "head")
