@@ -1,0 +1,38 @@
+/* Knowledge health: the project page (/projects/KEY/knowledge-health/), its settings form, the review
+   banner on a stale wiki page and the documentation hint in the issue sidebar. */
+
+.sp-kh-section-title {
+  margin: 0 0 var(--sp-space-sm);
+  font-family: var(--sp-font-display); font-size: var(--sp-font-size-lg); font-weight: 600;
+}
+
+/* ---- The page ---- */
+.sp-kh-tabs { flex-wrap: wrap; width: auto; margin-bottom: var(--sp-space-lg); }
+.sp-kh-dismissed-toggle { margin-bottom: var(--sp-space-md); }
+.sp-kh-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-space-sm); }
+.sp-kh-finding { overflow-wrap: anywhere; }
+.sp-kh-finding-title { margin: 0 0 var(--sp-space-xs); font-size: var(--sp-font-size-base); font-weight: 600; }
+.sp-kh-reason { margin: 0 0 var(--sp-space-sm); }
+.sp-kh-dismissed { margin: 0; }
+.sp-kh-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-space-sm); }
+/* An opened action takes its own line, so its form does not squeeze the buttons beside it. */
+.sp-kh-actions > details[open] { flex-basis: 100%; }
+
+/* A form opened from an action button stands clear of the button. */
+.sp-kh-actions details > form,
+.sp-docs-hint details > form { margin-top: var(--sp-space-sm); }
+
+/* ---- Settings (Project settings → Knowledge health) ---- */
+.sp-kh-settings { margin-top: var(--sp-space-md); }
+
+/* ---- Review banner on a stale wiki page ---- */
+.sp-kh-banner { margin-bottom: var(--sp-space-md); }
+.sp-kh-banner p { margin: 0 0 var(--sp-space-sm); }
+
+/* ---- Documentation hint in the issue sidebar ---- */
+.sp-docs-hint {
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-space-sm);
+  margin-top: var(--sp-space-sm);
+}
+.sp-docs-hint p { margin: 0; }
+.sp-docs-hint details { align-self: stretch; }

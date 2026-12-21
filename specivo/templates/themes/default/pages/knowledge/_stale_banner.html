@@ -1,6 +1,6 @@
 {% if stale_page_reason %}
-<aside class="card sp-card-pad mb-3" aria-label="{{ _('Stale wiki page') }}" data-testid="wiki-stale-banner">
-  <p class="mb-2">{{ stale_page_reason }}</p>
+<aside class="card sp-card-pad sp-kh-banner" aria-label="{{ _('Stale wiki page') }}" data-testid="wiki-stale-banner">
+  <p>{{ stale_page_reason }}</p>
   <form hx-post="{{ base }}/projects/{{ project.key }}/knowledge-health/review-page/"
         hx-target="closest [data-testid='wiki-stale-banner']" hx-swap="outerHTML">
     <input type="hidden" name="slug" value="{{ wiki_page.slug }}">
