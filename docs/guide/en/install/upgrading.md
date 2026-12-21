@@ -298,6 +298,21 @@ the active model when it starts. The unused `project_embedding_configs` table is
 - **What to do:** nothing for the upgrade itself. Scripts that call `retire/status/` or pass
   `reembed` need the new names.
 
+### Search impressions (migration `0171`)
+
+Searches by signed-in people and agents now keep the ids, ranks and scores of the results they
+returned, for the offline comparison of embedding models (`make eval-search`); see
+[Search impressions](../projects/index.md#search-impressions). The migration adds the empty
+`search_impressions` table.
+
+- **New settings:** `SEARCH_IMPRESSIONS_ENABLED` (default `true`) and
+  `SEARCH_IMPRESSION_RETENTION_DAYS` (default `90`).
+- **New project setting:** `search_impressions`. Public projects store impressions unless set to
+  `false`; private projects store none until set to `true`.
+- **What to do:** to collect impressions in a private project, a project manager sets
+  `PATCH /api/v1/projects/{key}/ {"search_impressions": true}` while signed in. To store none at
+  all, set `SEARCH_IMPRESSIONS_ENABLED=false`.
+
 ## Upgrading to 0.19.0
 
 Specivo 0.19.0 is built for large instances. It runs 23 migrations (`0138` to `0160`), puts time

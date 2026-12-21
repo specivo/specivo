@@ -615,9 +615,19 @@ The rows name the model (`embedding_model` and its id). See
 | Event | Account | Details |
 |---|---|---|
 | `credential_audit_purged` | none (the daily credential audit clean-up, see `CREDENTIAL_AUDIT_RETENTION_MONTHS` in [Configuration](configuration.md)) | `cutoff` (the first day kept), `retention_months`, `deleted`, `stopped_early` (the next run deletes the rest) |
-| `search_impressions_purged` | none (the daily search impression clean-up, see `SEARCH_IMPRESSION_RETENTION_DAYS` in [Configuration](configuration.md)) | `cutoff` (the oldest instant kept), `retention_days`, `deleted`, `stopped_early` (the next run deletes the rest) |
 
 The row names the trail (`credential_audit_log`, no id) and is in the **Administration** category.
+
+### Search impressions
+
+| Event | Account | Details |
+|---|---|---|
+| `project_search_impressions_changed` | the person who changed the project's `search_impressions` setting | `project_key`, `old` and `new` (`true`, `false`, or `null`: follow the project's visibility), `effective` (whether the project's results are now stored) |
+| `search_impressions_purged` | none (the daily search impression clean-up, see `SEARCH_IMPRESSION_RETENTION_DAYS` in [Configuration](configuration.md)) | `cutoff` (the oldest instant kept), `retention_days`, `deleted`, `stopped_early` (the next run deletes the rest) |
+
+A project setting change is in the **Access** category, the purge in **Administration**. Only a
+person signed in may make a project start storing impressions: through an API key that is 403
+`api_key_not_allowed`.
 
 ## Personal data
 
