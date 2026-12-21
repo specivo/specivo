@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from fastapi import Request
-from sqlalchemy import CursorResult, and_, delete, exists, func, or_, select, text, union
+from sqlalchemy import and_, delete, exists, func, or_, select, text, union
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
@@ -23,11 +23,10 @@ from specivo.core.exceptions import (
     ValidationError,
 )
 from specivo.core.sql_ids import id_in
-from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
 from specivo.models.member import Member, MemberRole
-from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
+from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role, RoleBuiltin
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
@@ -40,6 +39,7 @@ from specivo.services.anonymous_user_service import real_users_clause, refuse_an
 from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
 from specivo.services.branch_name import BRANCH_NAME_SETTINGS_KEY
 from specivo.services.computed_metadata_service import COMPUTED_METADATA_SETTINGS_KEY
+from specivo.services.entity_link_key_refresh import request_key_refresh
 from specivo.services.entity_link_nodes import GRAPH_METADATA_KEYS_SETTING
 from specivo.services.entity_link_people import PEOPLE_EDGES_SETTING
 from specivo.services.permission_service import (
@@ -48,6 +48,7 @@ from specivo.services.permission_service import (
     clear_role_cache,
     projects_granting,
 )
+from specivo.services.project_keys import rename_project_key
 from specivo.services.project_privacy_settings import apply_audited_settings, refuse_key_privilege_settings
 from specivo.services.search_impressions import PROJECT_SETTING_KEY as SEARCH_IMPRESSIONS_SETTING
 from specivo.services.similar_issues import SIMILAR_ISSUES_PROJECT_KEY
@@ -339,6 +340,7 @@ class ProjectService:
                 session.add(EnabledModule(project_id=project.id, name=module_name))
 
         await session.flush()
+        await request_key_refresh(session, project.key)
         return project
 
     async def get_by_key(self, session: AsyncSession, key: str) -> Project:
@@ -696,42 +698,9 @@ class ProjectService:
         Admin-only. Re-keys all issues atomically. Stores old key as alias
         for redirect lookups.
         """
-        from sqlalchemy import update
-
         issues_rekeyed = 0
-
         if new_key and new_key != project.key:
-            # Check conflict with live projects
-            conflict = await session.execute(select(Project.id).where(Project.key == new_key, Project.id != project.id))
-            if conflict.scalar_one_or_none() is not None:
-                raise ConflictError(message=f"Project key '{new_key}' is already in use")
-
-            # Check conflict with aliases
-            alias_conflict = await session.execute(select(ProjectKeyAlias).where(ProjectKeyAlias.old_key == new_key))
-            existing_alias = alias_conflict.scalar_one_or_none()
-            if existing_alias is not None:
-                if existing_alias.project_id == project.id:
-                    # Reverting to a previous key — delete the alias
-                    await session.delete(existing_alias)
-                else:
-                    raise ConflictError(message=f"Key '{new_key}' is a retired key of another project")
-
-            # Store old key as alias
-            session.add(
-                ProjectKeyAlias(
-                    old_key=project.key,
-                    project_id=project.id,
-                    renamed_at=utcnow(),
-                    renamed_by_id=admin_user.id,
-                )
-            )
-
-            # Bulk re-key all issues
-            rekey_stmt = update(Issue).where(Issue.project_id == project.id).values(project_key=new_key)
-            result = await session.execute(rekey_stmt)
-            issues_rekeyed = int(cast(CursorResult, result).rowcount or 0)
-
-            project.key = new_key
+            issues_rekeyed = await rename_project_key(session, project, new_key, admin_user.id)
 
         if new_identifier and new_identifier != project.identifier:
             # Check conflict
@@ -787,6 +756,7 @@ class ProjectService:
         from specivo.services.meeting_conversation import delete_project_transcripts
 
         await delete_project_transcripts(session, project.id)
+        await request_key_refresh(session, project.key, deleted_project_id=project.id)
         await session.delete(project)
         await session.flush()
         # A concurrent issue move can take an attachment out of the cascade.

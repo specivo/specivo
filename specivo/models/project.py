@@ -150,6 +150,9 @@ class Project(Base, TimestampMixin):
     # existing rows NULL.
     links_rebuilt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=utcnow)
 
+    # Pending text-link refresh after a key change. Internal to the backfill worker.
+    links_key_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     def __repr__(self) -> str:
         return f"<Project id={self.id} key={self.key!r} identifier={self.identifier!r}>"
 

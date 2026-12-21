@@ -41,6 +41,7 @@ import time
 import uuid
 from bisect import bisect_right
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Select, and_, exists, false, func, or_, select, true, update
@@ -183,11 +184,15 @@ async def run_full_rebuild(
 
     started = time.monotonic()
     async with factory() as session:
+        key_refresh = await _pending_key_refresh(session, project_id)
+        params: dict[str, Any] = {"force": force}
+        if key_refresh is not None:
+            params["key_refresh"] = key_refresh.isoformat()
         run = await jobs.start(
             session,
             jobs.JOB_LINK_REBUILD,
             jobs.project_scope(project_id),
-            params={"force": force},
+            params=params,
             restart=restart,
             task_id=task_id,
             total=lambda: _expected_sources(session, project_id),
@@ -199,7 +204,7 @@ async def run_full_rebuild(
     # autonomous: a rule it runs acts for nobody (text links name their author).
     try:
         with acting_principal.autonomous():
-            await _rebuild_in_batches(factory, run, project_id, progress, force=force)
+            await _rebuild_in_batches(factory, run, project_id, progress, force=force or key_refresh is not None)
     except jobs.STOPPED as exc:
         await jobs.record_failure(factory, run, exc)
         raise
@@ -228,7 +233,8 @@ async def run_full_rebuild(
         await store_last_result(session, project_id, summary)
         # Every source was read (failures are in the summary), so the project
         # counts as indexed and the backfill task leaves it alone.
-        await mark_rebuilt(session, project_id)
+        if key_refresh is None or not run.stats.get("failed"):
+            await mark_rebuilt(session, project_id, key_refresh)
         await jobs.finish(session, run)
         await session.commit()
     return summary
@@ -352,24 +358,36 @@ def _add_counts(stats: dict[str, Any], **counts: int) -> dict[str, Any]:
     return merged
 
 
-async def mark_rebuilt(session: AsyncSession, project_id: int | None) -> None:
-    """Stamp ``links_rebuilt_at`` on the project, or on every project for an instance-wide run."""
-    stmt = update(Project).values(links_rebuilt_at=func.now())
+async def _pending_key_refresh(session: AsyncSession, project_id: int | None) -> datetime | None:
+    if project_id is None:
+        return None
+    return await session.scalar(select(Project.links_key_refresh_at).where(Project.id == project_id))
+
+
+async def mark_rebuilt(session: AsyncSession, project_id: int | None, key_refresh: datetime | None = None) -> None:
+    """Stamp the scope, leaving any refresh this run did not process pending."""
+    stmt = (
+        update(Project)
+        .where(Project.links_key_refresh_at.is_not_distinct_from(key_refresh))
+        .values(links_rebuilt_at=func.now(), links_key_refresh_at=None)
+    )
     if project_id is not None:
         stmt = stmt.where(Project.id == project_id)
     await session.execute(stmt.execution_options(synchronize_session=False))
 
 
+_UNINDEXED = or_(Project.links_rebuilt_at.is_(None), Project.links_key_refresh_at.is_not(None))
+
+
 async def is_rebuilt(session: AsyncSession, project_id: int) -> bool:
-    """Whether the project's link graph was fully rebuilt (or the project was created indexed)."""
-    stamp = await session.scalar(select(Project.links_rebuilt_at).where(Project.id == project_id))
-    return stamp is not None
+    """Whether there is no full rebuild waiting for the project."""
+    return bool(await session.scalar(select(~_UNINDEXED).where(Project.id == project_id)))
 
 
 async def unindexed_project_ids(session: AsyncSession, limit: int = LINK_BACKFILL_BATCH) -> list[int]:
-    """Projects never fully indexed (``links_rebuilt_at IS NULL``), oldest first."""
-    stmt = select(Project.id).where(Project.links_rebuilt_at.is_(None)).order_by(Project.id).limit(limit)
-    return list((await session.execute(stmt)).scalars())
+    """Projects waiting for a full rebuild, oldest first."""
+    stmt = select(Project.id).where(_UNINDEXED).order_by(Project.id).limit(limit)
+    return list(await session.scalars(stmt))
 
 
 def _task_state(task_id: str) -> str:
@@ -382,7 +400,7 @@ def _task_state(task_id: str) -> str:
 
 
 async def queue_backfill_rebuilds(session: AsyncSession) -> list[int]:
-    """Queue a full rebuild of every project never fully indexed; return the ids queued.
+    """Queue a full rebuild of every project waiting for one; return the ids queued.
 
     A project is skipped while its backfill marker (``backfill_marker_key``,
     ``SET NX`` with ``LINK_BACKFILL_MARKER_TTL``) is set, i.e. a backfill

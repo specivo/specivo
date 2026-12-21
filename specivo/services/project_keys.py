@@ -17,11 +17,15 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import cast
 
-from sqlalchemy import literal, select, union_all
+from sqlalchemy import CursorResult, literal, select, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Subquery
 
+from specivo.core.exceptions import ConflictError
+from specivo.core.utils import utcnow
+from specivo.models.issue import Issue
 from specivo.models.project import Project, ProjectKeyAlias
 
 #: The rank of a match: a current key before a retired one.
@@ -73,3 +77,41 @@ async def resolve_project_keys(session: AsyncSession, keys: Iterable[str]) -> di
     )
     # Ordered retired first, so a current key overwrites an alias of the same text.
     return {asked: KeyedProject(project_id, key) for asked, project_id, key in rows}
+
+
+async def rename_project_key(session: AsyncSession, project: Project, new_key: str, admin_id: int) -> int:
+    """Set the current key, retain the previous key as an alias, and rekey the issues."""
+    from specivo.services.entity_link_key_refresh import request_key_refresh
+
+    # Check conflict with live projects
+    conflict = await session.execute(select(Project.id).where(Project.key == new_key, Project.id != project.id))
+    if conflict.scalar_one_or_none() is not None:
+        raise ConflictError(message=f"Project key '{new_key}' is already in use")
+
+    # Check conflict with aliases
+    alias_conflict = await session.execute(select(ProjectKeyAlias).where(ProjectKeyAlias.old_key == new_key))
+    existing_alias = alias_conflict.scalar_one_or_none()
+    if existing_alias is not None:
+        if existing_alias.project_id == project.id:
+            # Reverting to a previous key — delete the alias
+            await session.delete(existing_alias)
+        else:
+            raise ConflictError(message=f"Key '{new_key}' is a retired key of another project")
+
+    # Store old key as alias
+    session.add(
+        ProjectKeyAlias(
+            old_key=project.key,
+            project_id=project.id,
+            renamed_at=utcnow(),
+            renamed_by_id=admin_id,
+        )
+    )
+
+    # Bulk re-key all issues
+    rekey_stmt = update(Issue).where(Issue.project_id == project.id).values(project_key=new_key)
+    result = await session.execute(rekey_stmt)
+
+    project.key = new_key
+    await request_key_refresh(session, new_key)
+    return int(cast(CursorResult, result).rowcount or 0)
