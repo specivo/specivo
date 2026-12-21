@@ -39,16 +39,6 @@ docker compose logs -f api
 
 `api` 服务报告健康后，升级即告完成。
 
-### 0.20.0 中的 AI 使用数据存储 {#ai-usage-storage-in-0200}
-
-迁移 `0168` 会把现有的 AI 使用数据复制到按月划分的数据库分区中。如果实例积累了大量使用历史，请为数据复制和索引构建留出时间。迁移期间，使用数据表以及引用它的表都会被加上排他锁。如果 30 秒内拿不到某个锁，迁移会指出是哪张表，你可以在业务空闲的维护窗口重试。磁盘空间要能同时容纳两份数据和数据库的预写日志。降级时会把这些行复制回单张表，并加同样的锁。
-
-### 0.20.0 中的链接图日期 {#link-graph-dates-in-0200}
-
-启动时会按议题创建日期、评论日期或 Wiki 页面最早记录的日期，为已有的文本链接补上日期。这样，按日期窗口读取时可以包含来自较早导入或恢复的文本中的链接。当前文本中的链接使用来源日期；历史上已删除的链接仍然不会出现。
-
-链接图较大的实例请预留维护窗口：迁移 `0174` 会在链接表的排他锁下改写所有已存储的文本链接，期间链接的读写都要等待它结束（停机）。耗时和预写日志空间取决于这些链接的数量。如果 30 秒内拿不到锁，它会给出提示，你可以在空闲的维护窗口重试。降级会恢复它们原来的写入日期，并加同样的锁。
-
 ## 回滚 {#rolling-back}
 
 如果新版本运行异常，把版本固定回上一个标签并重启即可回滚：
@@ -157,7 +147,7 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 迁移后，每晚的链接建议任务会为使用关键词建议的项目中的现有内容建立关键词档案。
 
-### 跨项目链接建议 {#cross-project-link-suggestions}
+### 跨项目链接建议 {#link-suggestions-across-projects}
 
 升级后，跨项目链接建议仍处于关闭状态。如需使用，请在升级后开启实例设置，并让两个项目各自启用。
 参阅[跨项目链接建议](../wiki/history-linking.md#suggestions-across-projects)。
@@ -169,6 +159,12 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 如果你维护自己的 Compose 文件，请更新 `celery-media` 的镜像，并保留它的媒体网络、只读挂载和 Valkey ACL 设置。如果你使用镜像仓库同步镜像，请把两个标签都复制到你的仓库。如果媒体镜像的名称不同，或者你想固定它的 digest，请设置 `SPECIVO_MEDIA_IMAGE`。
 
 回滚到 0.20.0 之前的版本时，使用那个版本的 Compose 文件。如果保留新的 Compose 文件，请把 `SPECIVO_MEDIA_IMAGE` 指向旧的共用镜像，例如 `specivo/specivo:0.19.0`。
+
+### 每个客户端地址的 MCP 连接数 {#mcp-connections-per-client-address}
+
+请随新版本一起换用新的 `nginx/default.conf`。它在 `/mcp/` 上加入了 `limit_conn_zone specivo_mcp` 和 `limit_conn specivo_mcp 64`：同一个客户端地址最多可以保持 64 个打开的 MCP 连接，超过后 nginx 返回 HTTP 429。一个智能体只占用一条事件流，再加上每个正在运行的工具调用各一个连接，所以正常使用的智能体不会碰到这个上限。如果你把这个文件换成了自己的版本，或者 Specivo 前面还有别的代理，请参阅 [Specivo 前面的代理](configuration.md#proxies-in-front-of-specivo)：如果前面的代理不把客户端地址传下来，所有客户端会共用同一个地址，也就共用这一个上限。
+
+- **需要做什么**：换用新的 `nginx/default.conf`（或者把这两行加到你自己的文件里），然后执行 `docker compose restart nginx`，让 nginx 读取新配置。
 
 ### `KILL_TOKEN` 已移除（迁移 `0161`） {#kill_token-is-gone-migration-0161}
 
@@ -223,6 +219,10 @@ docker compose exec db psql -U specivo -d specivo -c \
 
 搜索索引重建、链接图重建和向量嵌入回填现在会记录当前这次运行是谁发起的（[任务记录](configuration.md#maintenance-jobs)中的 `requested_by_id`、`run_options`），请求重建索引或重建链接图时还会在审计日志中写入 `maintenance_run_requested`。审计日志自身的保留清理每删除一个月份会写一行记录，反复失败时也会写（见[保留期](audit-log.md#retention)）。升级前的运行记录没有发起人。无需手动操作。
 
+### AI 使用数据存储（迁移 `0168`） {#ai-usage-storage-migration-0168}
+
+迁移 `0168` 会把现有的 AI 使用数据复制到按月划分的数据库分区中。如果实例积累了大量使用历史，请为数据复制和索引构建留出时间。迁移期间，使用数据表以及引用它的表都会被加上排他锁。如果 30 秒内拿不到某个锁，迁移会指出是哪张表，你可以在业务空闲的维护窗口重试。磁盘空间要能同时容纳两份数据和数据库的预写日志。降级时会把这些行复制回单张表，并加同样的锁。
+
 ### 替换嵌入模型（迁移 `0169`） {#replacing-the-embedding-model-migration-0169}
 
 嵌入模型现在有状态（`building`、`active`、`retired`）和模型文件的指纹；新模型可以在当前模型旁边构建，然后一步切换过去（见[更换模型](semantic-search.md#changing-the-model)）。迁移会把默认模型设为 `active`，把其他已注册的模型设为 `retired`（不带停用日期，所以自动删除不会动它；如果不再需要，请自己删除）。worker 启动时会填入当前活动模型的指纹。未使用的 `project_embedding_configs` 表会被删除。
@@ -245,6 +245,18 @@ docker compose exec db psql -U specivo -d specivo -c \
 历史记录条目、维基版本和工作项现在会记录写入它们的智能体会话，读者可以打开查看[智能体在写入前搜索和阅读过的内容](../ai-agents/capabilities.md#how-this-was-written-the-evidence-trail)。迁移会给 `journals`、`wiki_contents` 和 `issues` 增加可为空的 `agent_session_id` 列，并给 `wiki_contents` 增加 `on_behalf_of_id`（智能体是为谁写下这个版本的）；它不重写任何行，很快就能完成。
 
 - **需要做什么**：无需操作。升级前的写入没有证据轨迹。证据轨迹最远可以追溯到 `SEARCH_IMPRESSION_RETENTION_DAYS` 和 `AUDIT_LOG_RETENTION_MONTHS` 中较短的那个期限。
+
+### 链接图日期（迁移 `0174`） {#link-graph-dates-migration-0174}
+
+启动时会按议题创建日期、评论日期或 Wiki 页面最早记录的日期，为已有的文本链接补上日期。这样，按日期窗口读取时可以包含来自较早导入或恢复的文本中的链接。当前文本中的链接使用来源日期；历史上已删除的链接仍然不会出现。
+
+链接图较大的实例请预留维护窗口：迁移 `0174` 会在链接表的排他锁下改写所有已存储的文本链接，期间链接的读写都要等待它结束（停机）。耗时和预写日志空间取决于这些链接的数量。如果 30 秒内拿不到锁，它会给出提示，你可以在空闲的维护窗口重试。降级会恢复它们原来的写入日期，并加同样的锁。
+
+### 链接建议记录两端的项目（迁移 `0176`） {#link-suggestions-record-both-projects-migration-0176}
+
+为了支持[跨项目链接建议](#link-suggestions-across-projects)，每条已存储的建议现在都会记录两端各自所属的项目。迁移 `0176` 会新增这一列，用一条 `UPDATE` 填充 `entity_suggestions` 的每一行，把这一列改为 `NOT NULL`，加上外键，并且不使用 `CONCURRENTLY` 构建索引。迁移运行期间这张表会被锁定，所以建议很多的实例请预留几分钟时间和预写日志空间；小实例很快就能完成。降级会删除跨项目建议以及允许跨项目建议的实例设置。
+
+- **需要做什么**：除了预留时间，无需操作。每晚的计算会像以前一样补充建议。
 
 ## 升级到 0.19.0 {#upgrading-to-0190}
 
