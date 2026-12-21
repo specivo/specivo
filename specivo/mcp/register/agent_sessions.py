@@ -17,18 +17,17 @@ from specivo.mcp.untrusted import UserText
     user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_agent_session"],
     summary=(
-        "This connection's agent session: op get, or set (external_session_id = your client's session id, "
-        "parent_session_id, issue_ref you work on; '' clears it); op list (manage_project): the sessions and "
-        "subagents of issue_ref or project_key; op trail: what the session that wrote ref searched and read before "
-        "the write."
+        "This connection's agent session. op get; set: external_session_id, parent_session_id, issue_ref "
+        "('' clears); list (manage_project): sessions of issue_ref or project_key; trail: what the writer of ref "
+        "read first."
     ),
     params={
         "op": "",
-        "external_session_id": "Your client's session id (1-200 chars of letters, digits, . _ : -).",
-        "parent_session_id": "set: the parent session's id.",
-        "issue_ref": "set: the issue you work on ('' clears it); list: its sessions.",
-        "ref": "trail: the write (ACME-12, ACME-12#3, wiki:ACME/slug, decision:ACME/4).",
-        "version": "trail: a wiki page's version (default: the newest).",
+        "external_session_id": "Your client's session id.",
+        "parent_session_id": "set: parent session id.",
+        "issue_ref": "set: your issue ('' clears); list: its sessions.",
+        "ref": "trail: ACME-12, ACME-12#3, wiki:ACME/slug or decision:ACME/4.",
+        "version": "trail: wiki version (default newest).",
     },
 )
 async def specivo_agent_session(

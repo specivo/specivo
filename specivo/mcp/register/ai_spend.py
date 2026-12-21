@@ -98,9 +98,7 @@ async def specivo_ai_subscriptions(  # noqa: PLR0913
     subscription_id: Annotated[
         int | None, Field(description="update, end, delete and the member ops: the subscription or company plan ID.")
     ] = None,
-    company: Annotated[
-        bool, Field(description="list, add: company seat plans instead of personal ones (administrators).")
-    ] = False,
+    company: Annotated[bool, Field(description="list, add: company seat plans (administrators).")] = False,
     seat_count: Annotated[int | None, Field(description="update: a company plan's number of seats.", ge=1)] = None,
     member_id: Annotated[int | None, Field(description="end_member, remove_member: the member ID.")] = None,
     plan_key: Annotated[str | None, Field(description="update: a preset key or 'custom'.")] = None,
@@ -350,9 +348,7 @@ async def specivo_ai_spend_budgets(
     billing_account: Annotated[
         str | int | None, Field(description="create: the billing account, an id or slug (yours first).")
     ] = None,
-    payer: Annotated[
-        str | None, Field(description="create: employer or employee, for a budget on that payer's whole spend.")
-    ] = None,
+    payer: Annotated[str | None, Field(description="create: employer or employee (that payer's whole spend).")] = None,
     amount: Annotated[
         str | int | None, Field(description="create, update: the monthly budget as a string, e.g. '500'.")
     ] = None,

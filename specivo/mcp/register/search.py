@@ -20,9 +20,9 @@ _ProjectKey = Annotated[str, Field(max_length=MAX_SEARCH_PROJECT_KEY_LENGTH)]
     annotations=TOOL_ANNOTATIONS["specivo_search"],
     summary="Search issues, comments, wiki, attachments and decisions. ACME-42 finds that issue first.",
     params={
-        "project_key": "Limit to this project, e.g. ACME.",
+        "project_key": "",
         "project_keys": "",
-        "mode": "'hybrid' (default), 'keyword' (exact), 'semantic' (conceptual).",
+        "mode": "hybrid (default), keyword (exact) or semantic.",
         "expand": "1 adds links to the top 5 hits.",
         "scope": "",
     },
