@@ -171,7 +171,7 @@ async def test_search_refuses_every_unreachable_project_like_a_missing_one(
 ) -> None:
     """Missing, private-without-membership, outside-the-limit and forbidden all give one tool error."""
     from specivo.core.exceptions import PermissionDeniedError
-    from specivo.mcp import tools
+    from specivo.services import search_projects
     from specivo.services.api_key_service import ApiKeyService
 
     w = await _world(db_session, client, "KMU")
@@ -193,7 +193,7 @@ async def test_search_refuses_every_unreachable_project_like_a_missing_one(
     async def forbid(_session, _project, _user):
         raise PermissionDeniedError("You may not search this project")
 
-    monkeypatch.setattr(tools._project_svc, "require_project_access", forbid)
+    monkeypatch.setattr(search_projects._projects, "require_project_access", forbid)
     assert await refusal(w.limited_raw, a_key) == missing
 
 
