@@ -299,6 +299,9 @@ If you may link the two items, each suggestion has a **Link as** choice and two 
   text is edited, because it is not written in the text.
 - **Dismiss** hides the suggestion for good; it is not suggested again. It needs the same permission.
 
+After you accept or dismiss a suggestion, any open **Context** and **Possibly related**
+sections refresh to show the result.
+
 Suggestions are recomputed when an issue or page is saved (once its text has been embedded) and for
 every project each night. Pairs that are already linked (a written link, a typed link, a relation,
 parent and child) are never suggested.
