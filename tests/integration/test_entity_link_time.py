@@ -25,7 +25,7 @@ from specivo.models.wiki import WikiPage
 from specivo.services.entity_link_compact import compact_graph, compact_path
 from specivo.services.entity_link_model import LinkGraph
 from specivo.services.entity_link_query import NO_PATH, find_path
-from specivo.services.entity_link_time import statuses_at
+from specivo.services.entity_link_time import EdgeClock, statuses_at
 from specivo.services.journal_service import JournalService
 from specivo.testing.factories.issue import IssueFactory
 from specivo.testing.sql_recorder import recorded_statements
@@ -391,6 +391,36 @@ async def test_the_project_graph_ranks_and_shows_only_the_window(db_session, wor
     assert {n.ref for n in then.nodes} == {old_a.display_key, old_b.display_key}
 
 
+async def test_project_graph_ranks_hierarchy_by_the_visible_parent_change(db_session, world):
+    old_parent = await _item(db_session, world, "Older parent")
+    old_children = [await _item(db_session, world, f"Older child {n}") for n in range(3)]
+    for child in old_children:
+        child.parent_id = old_parent.id
+    new_parent = await _item(db_session, world, "Current parent")
+    new_child = await _item(db_session, world, "Moved child")
+    new_child.parent_id = new_parent.id
+    journal = Journal(
+        issue_id=new_child.id, project_id=world.home.id, user_id=world.admin.id, sequence=1, created_at=nov(20)
+    )
+    db_session.add(journal)
+    await db_session.flush()
+    db_session.add(
+        JournalDetail(journal_id=journal.id, property="attr", prop_key="parent_id", new_value=str(new_parent.id))
+    )
+    await db_session.commit()
+
+    graph = await links.get_project_graph(
+        db_session,
+        world.reader,
+        world.home.id,
+        kinds={"parent", "child"},
+        limit=2,
+        window=parse_window(since="2026-11-15"),
+    )
+    assert {node.ref for node in graph.nodes} == {new_parent.display_key, new_child.display_key}
+    assert [edge.at for edge in graph.edges] == [nov(20)]
+
+
 async def test_compact_text_carries_the_times_and_the_window(db_session, world):
     db = db_session
     other = await _item(db, world, "Other")
@@ -521,7 +551,7 @@ async def test_a_hub_read_as_of_reaches_past_its_newer_members(db_session, world
             # The two oldest ids existed early; the newer ones came after the 15th.
             created_at=EARLY if i < 2 else nov(20),
         )
-        for i in range(8)
+        for i in range(300)
     ]
     db.add_all(members)
     await db.commit()
@@ -531,11 +561,33 @@ async def test_a_hub_read_as_of_reaches_past_its_newer_members(db_session, world
     assert {n.title for n in then.nodes} == {"Hub member 0", "Hub member 1"}
     assert not then.truncated
 
-    # since/until filter the newest members read: a capped read says it may have missed some.
+    for member in members[2:]:
+        member.created_at = EARLY
+    await db.flush()
+    newer_assignments = [
+        Journal(issue_id=member.id, project_id=world.home.id, user_id=world.admin.id, sequence=1, created_at=nov(20))
+        for member in members[2:]
+    ]
+    db.add_all(newer_assignments)
+    await db.flush()
+    db.add_all(
+        JournalDetail(journal_id=j.id, property="attr", prop_key="fixed_version_id", new_value=str(version.id))
+        for j in newer_assignments
+    )
+    await db.commit()
     window = await links.get_links(db, world.reader, root, limit=3, window=parse_window(until="2026-11-15"))
-    assert window.truncated
+    assert {node.title for node in window.nodes} == {"Hub member 0", "Hub member 1"}
+    assert not window.truncated
     plain = await links.get_links(db, world.reader, root, limit=20, window=TimeWindow())
-    assert len(plain.nodes) == 8 and not plain.truncated
+    assert len(plain.nodes) == 20 and plain.truncated
+
+
+async def test_field_history_accepts_ten_thousand_edge_keys(db_session, world):
+    wanted = {(issue_id, "fixed_version_id", "1") for issue_id in range(1, 10_001)}
+    clock = EdgeClock(db_session, TimeWindow(), world.reader)
+    with recorded_statements(db_session) as queries:
+        assert await clock._field_history(wanted) == {}
+    assert len(queries) == 10
 
 
 async def test_a_root_younger_than_as_of_keeps_its_status(db_session, world):

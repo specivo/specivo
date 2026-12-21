@@ -205,7 +205,7 @@ async def _edges(reader: Any, items: Sequence[NodeKey], kinds: frozenset[str]) -
     issues, pages, meetings = ids_of(items, ISSUE), ids_of(items, WIKI_PAGE), ids_of(items, MEETING)
     edges: list[_RawEdge] = []
     if KIND_ASSIGNED_TO in kinds and issues:
-        edges.extend((await hub_edges_of(reader.session, issues, set(), frozenset({KIND_ASSIGNED_TO}), _ROW_CAP))[0])
+        edges.extend((await hub_edges_of(reader.hubs, issues, set(), frozenset({KIND_ASSIGNED_TO}), _ROW_CAP))[0])
     edges.extend((await reader.hubs.people.item_edges(issues, pages, kinds, _ROW_CAP, meetings=meetings))[0])
     return [edge for edge in edges if edge.target is not None and edge.target[0] == NODE_USER]
 

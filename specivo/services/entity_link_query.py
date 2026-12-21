@@ -114,7 +114,6 @@ from specivo.services.entity_link_service import (
     AGENT_DEFAULT_KINDS,
     ALL_KINDS,
     EntityLinkService,
-    _clock,
     _finish,
     _in_window,
     _Reader,
@@ -222,7 +221,7 @@ class _PathSearch:
         self.kinds = kinds
         self.hub_kinds = hub_kinds
         self.window = window or TimeWindow()
-        self.clock = _clock(session, window, reader)
+        self.clock = reader.hubs.set_window(window)
         self.forward = _Side(start)
         self.backward = _Side(goal)
         # Edges to hubs are read for the hubs it steps through, and for a hub at either end, so the
@@ -331,7 +330,7 @@ class _PathSearch:
             return []
         tag_projects = await self._visible_tag_projects(issues, pages)
         edges, hit = await hub_edges_of(
-            self.session, issues, pages, self.read_hub_kinds, cap.limit, tag_projects=tag_projects
+            self.reader.hubs, issues, pages, self.read_hub_kinds, cap.limit, tag_projects=tag_projects
         )
         if self.read_hub_kinds & PEOPLE_KINDS:
             people, people_hit = await self.reader.hubs.people.item_edges(

@@ -645,7 +645,7 @@ class EntityLinkService:
         limit = max(1, min(limit, ENTITY_LINKS_MAX_LIMIT))
 
         reader = reader or _Reader(session, user)
-        clock = _clock(session, window, reader)
+        clock = reader.hubs.set_window(window)
         wanted = _kinds_in(wanted, window)
         reader.hubs.kinds = wanted
         model_id = await _similar_model(session, wanted)
@@ -702,7 +702,7 @@ class EntityLinkService:
         wanted, _explicit = _check_read("out", 1, kinds, default_kinds)
         limit = max(1, min(limit, ENTITY_LINKS_MAX_LIMIT))
         reader = _Reader(session, user)
-        clock = _clock(session, window, reader)
+        clock = reader.hubs.set_window(window)
         wanted = _kinds_in(wanted, window)
         reader.hubs.kinds = wanted
         seeds = await project_seeds(
@@ -918,19 +918,6 @@ async def _similar_model(session: AsyncSession, wanted: frozenset[str]) -> int |
     from specivo.services.link_suggestion_service import default_model_id
 
     return await default_model_id(session)
-
-
-def _clock(session: AsyncSession, window: TimeWindow | None, reader: _Reader) -> EdgeClock | None:
-    """The edge clock of a read with a *window* (``entity_link_time``); None for a read without times.
-
-    Also hands the window to the reader's hub members, so that ``as_of`` reads no member created later.
-    """
-    if window is None:
-        return None
-    from specivo.services.entity_link_time import EdgeClock
-
-    reader.hubs.window = window
-    return EdgeClock(session, window, reader.user)
 
 
 def _kinds_in(wanted: frozenset[str], window: TimeWindow | None) -> frozenset[str]:

@@ -59,7 +59,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.sql_ids import id_in
@@ -97,6 +97,7 @@ if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
 
     from specivo.services.entity_link_model import LinkNode, NodeKey, _RawEdge
+    from specivo.services.entity_link_time import EdgeClock
 
 KIND_TAGGED = "tagged"
 KIND_IN_COMPONENT = "in_component"
@@ -226,15 +227,17 @@ def field_edges(row: Any, kinds: frozenset[str]) -> list[_RawEdge]:
 
 
 async def _tag_edges(
-    session: AsyncSession, issues: set[int], pages: set[int], limit: int, tag_projects: set[int] | None
+    hubs: HubReader, issues: set[int], pages: set[int], limit: int, tag_projects: set[int] | None
 ) -> tuple[list[_RawEdge], bool]:
     """The ``tagged`` edges of many issues and pages, at most *limit* rows, only of *tag_projects* when given."""
     conditions: list[ColumnElement[bool]] = [id_in(TagLink.issue_id, issues)] if issues else []
     conditions += [id_in(TagLink.wiki_page_id, pages)] if pages else []
-    stmt = select(TagLink.tag_id, TagLink.issue_id, TagLink.wiki_page_id).where(or_(*conditions))
+    stmt = select(TagLink.tag_id, TagLink.issue_id, TagLink.wiki_page_id).where(
+        or_(*conditions), hubs.window.clause(TagLink.created_at)
+    )
     if tag_projects is not None:
         stmt = stmt.join(Tag, Tag.id == TagLink.tag_id).where(id_in(Tag.project_id, tag_projects))
-    rows = (await session.execute(stmt.order_by(TagLink.tag_id, TagLink.id).limit(limit))).all()
+    rows = (await hubs.session.execute(stmt.order_by(TagLink.tag_id, TagLink.id).limit(limit))).all()
     edges: list[_RawEdge] = []
     for tag_id, issue_id, page_id in rows:
         item: NodeKey = ("issue", issue_id) if issue_id is not None else ("wiki_page", page_id)
@@ -243,7 +246,7 @@ async def _tag_edges(
 
 
 async def hub_edges_of(
-    session: AsyncSession,
+    hubs: HubReader,
     issues: set[int],
     pages: set[int],
     kinds: frozenset[str],
@@ -260,10 +263,10 @@ async def hub_edges_of(
     edges: list[_RawEdge] = []
     hit = False
     if KIND_TAGGED in kinds and (issues or pages):
-        edges, hit = await _tag_edges(session, issues, pages, limit, tag_projects)
+        edges, hit = await _tag_edges(hubs, issues, pages, limit, tag_projects)
     if issues and kinds & FIELD_KINDS:
         rows = (
-            await session.execute(
+            await hubs.session.execute(
                 select(*FIELD_COLUMNS)
                 .join(Project, Project.id == Issue.project_id)
                 .where(id_in(Issue.id, issues))
@@ -275,7 +278,7 @@ async def hub_edges_of(
         for row in rows:
             edges.extend(field_edges(row, kinds))
     if KIND_MENTIONS in kinds and (issues or pages):
-        concept_edges, concept_hit = await concept_edges_of(session, issues, pages, limit)
+        concept_edges, concept_hit = await concept_edges_of(hubs.session, issues, pages, limit, window=hubs.window)
         edges.extend(concept_edges)
         hit = hit or concept_hit
     return edges, hit
@@ -334,12 +337,20 @@ class HubReader:
         self._clause: ColumnElement[bool] | None = None
         # The read's time window: with ``as_of``, members created later are not read at all.
         self.window = TimeWindow()
-        # Whether a member read stopped at its cap while a window was set: the window then
-        # applies to the newest members only, so the read is marked truncated.
+        self.clock: EdgeClock | None = None
+        # Whether a windowed member read found enough matching members to reach its cap.
         self.capped = False
         # The kinds of the read: a person's degree counts the items that point at them through these.
         self.kinds: frozenset[str] = frozenset({KIND_ASSIGNED_TO})
         self.people = PeopleReader(self)
+
+    def set_window(self, window: TimeWindow | None) -> EdgeClock | None:
+        from specivo.services.entity_link_time import EdgeClock
+
+        self.window = window or TimeWindow()
+        self.capped = False
+        self.clock = EdgeClock(self.session, window, self.user) if window is not None else None
+        return self.clock
 
     # -- project permissions -------------------------------------------------
 
@@ -451,23 +462,62 @@ class HubReader:
         return await self._field_members(hub, cap) + people
 
     async def _field_members(self, hub: NodeKey, cap: int) -> list[_RawEdge]:
-        """The issues (and, for a tag, pages) whose own row or tag links point at *hub*."""
+        """Visible fields are read in id pages until the window has enough members."""
+        if hub[0] == NODE_TAG:
+            return await self._tag_members(hub, cap)
+
         kind = HUB_KIND_OF[hub[0]]
         stmt = select(Issue.id).where(self._member_condition(hub), self.window.created_clause(Issue.created_at))
-        stmt = stmt.order_by(Issue.id.desc()).limit(cap)
         clause = await self.issue_clause()
         if clause is not None:
             stmt = stmt.where(clause)
-        members: list[NodeKey] = [("issue", issue_id) for issue_id in (await self.session.execute(stmt)).scalars()]
-        self.count_cap(members, cap)
-        if hub[0] == NODE_TAG and await self.wiki_readable(self._hub_project[hub]):
-            pages = select(WikiPage.id).join(TagLink, TagLink.wiki_page_id == WikiPage.id)
-            pages = pages.where(
-                TagLink.tag_id == hub[1], WikiPage.deleted_at.is_(None), self.window.created_clause(WikiPage.created_at)
+        if self.window.until is not None:
+            stmt = stmt.where(Issue.created_at < self.window.until)
+        if self.clock is None or not self.window.active:
+            ids = await self.session.scalars(stmt.order_by(Issue.id.desc()).limit(cap))
+            return [hub_edge(("issue", issue_id), hub, kind) for issue_id in ids]
+        return await self._dated_field_members(stmt, hub, cap, self.clock)
+
+    async def _dated_field_members(self, stmt: Select[int], hub: NodeKey, cap: int, clock: EdgeClock) -> list[_RawEdge]:
+        page_size = max(128, min(cap, 512))
+        query = stmt.order_by(Issue.id.desc()).limit(page_size)
+        edges: list[_RawEdge] = []
+        while len(edges) < cap:
+            members = (await self.session.scalars(query)).all()
+            batch = [hub_edge(("issue", item), hub, HUB_KIND_OF[hub[0]]) for item in members]
+            edges.extend(await clock.keep(batch))
+            if len(members) < page_size:
+                break
+            query = stmt.where(Issue.id < members[-1]).order_by(Issue.id.desc()).limit(page_size)
+        return list(self.count_cap(edges[:cap], cap))
+
+    async def _tag_members(self, hub: NodeKey, cap: int) -> list[_RawEdge]:
+        window = self.window
+        tag_date = window.clause(TagLink.created_at)
+        issues = (
+            select(Issue.id)
+            .join(TagLink, TagLink.issue_id == Issue.id)
+            .where(TagLink.tag_id == hub[1], tag_date, window.created_clause(Issue.created_at))
+        )
+        clause = await self.issue_clause()
+        if clause is not None:
+            issues = issues.where(clause)
+        ids = (await self.session.scalars(issues.order_by(Issue.id.desc()).limit(cap))).all()
+        members: list[NodeKey] = [("issue", item) for item in self.count_cap(ids, cap)]
+        if await self.wiki_readable(self._hub_project[hub]):
+            pages = (
+                select(WikiPage.id)
+                .join(TagLink, TagLink.wiki_page_id == WikiPage.id)
+                .where(
+                    TagLink.tag_id == hub[1],
+                    tag_date,
+                    WikiPage.deleted_at.is_(None),
+                    window.created_clause(WikiPage.created_at),
+                )
             )
-            tagged = (await self.session.execute(pages.order_by(WikiPage.id.desc()).limit(cap))).scalars().all()
-            members += [("wiki_page", page_id) for page_id in self.count_cap(tagged, cap)]
-        return [hub_edge(member, hub, kind) for member in members]
+            ids = (await self.session.scalars(pages.order_by(WikiPage.id.desc()).limit(cap))).all()
+            members.extend(("wiki_page", item) for item in self.count_cap(ids, cap))
+        return [hub_edge(member, hub, KIND_TAGGED) for member in members]
 
     def count_cap[T](self, rows: Sequence[T], cap: int) -> Sequence[T]:
         """Note when a member read with a window stopped at *cap* (see ``capped``); returns *rows*."""
@@ -478,8 +528,6 @@ class HubReader:
     @staticmethod
     def _member_condition(hub: NodeKey) -> ColumnElement[bool]:
         node_type, node_id = hub
-        if node_type == NODE_TAG:
-            return Issue.id.in_(select(TagLink.issue_id).where(TagLink.tag_id == int(node_id)))
         if node_type == NODE_VERSION:
             return Issue.fixed_version_id == int(node_id)
         if node_type == NODE_SPRINT:
