@@ -27,6 +27,7 @@
     <a class="filter-tab" :class="{ active: tab === 'metadata' }" @click.prevent="tab = 'metadata'" href="#">{% trans %}Metadata{% endtrans %}</a>
     <a class="filter-tab" :class="{ active: tab === 'tags' }" @click.prevent="tab = 'tags'" href="#">{% trans %}Tags{% endtrans %}</a>
     <a class="filter-tab" :class="{ active: tab === 'search' }" @click.prevent="tab = 'search'" href="#">{% trans %}Search{% endtrans %}</a>
+    <a class="filter-tab" :class="{ active: tab === 'knowledge_health' }" @click.prevent="tab = 'knowledge_health'" href="#">{% trans %}Knowledge health{% endtrans %}</a>
     <a class="filter-tab" :class="{ active: tab === 'webhooks' }" @click.prevent="tab = 'webhooks'" href="#">{% trans %}Webhooks{% endtrans %}</a>
     <a class="filter-tab" :class="{ active: tab === 'repositories' }" @click.prevent="tab = 'repositories'" href="#">{% trans %}Repositories{% endtrans %}</a>
   </div>
@@ -159,6 +160,10 @@
       <button class="sp-btn sp-btn-primary sp-btn-auto sp-mt-md" @click="save()" :disabled="saving">{% trans %}Save{% endtrans %}</button>
     </div>
     {% endif %}
+  </div>
+
+  <div x-show="tab === 'knowledge_health'" x-cloak>
+    {% include "pages/knowledge/_health_settings.html" %}
   </div>
 
   <!-- Members tab -->

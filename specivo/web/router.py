@@ -32,6 +32,7 @@ from specivo.web.pages.hermes_receivers import router as hermes_receiver_pages
 from specivo.web.pages.issue_agents import router as issue_agent_pages
 from specivo.web.pages.issues import router as issue_pages
 from specivo.web.pages.issues import short_router as issue_short_pages
+from specivo.web.pages.knowledge_health import router as knowledge_health_pages
 from specivo.web.pages.meeting_series import router as meeting_series_pages
 from specivo.web.pages.meeting_transcript import router as meeting_transcript_pages
 from specivo.web.pages.meetings import router as meeting_pages
@@ -82,6 +83,7 @@ web_router.include_router(issue_agent_pages)
 web_router.include_router(agent_session_pages)
 web_router.include_router(project_pages)
 web_router.include_router(wiki_pages)
+web_router.include_router(knowledge_health_pages)
 web_router.include_router(glossary_pages)
 web_router.include_router(glossary_action_pages)
 web_router.include_router(decision_pages)

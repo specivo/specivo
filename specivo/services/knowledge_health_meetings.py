@@ -33,7 +33,7 @@ from sqlalchemy import select
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import Meeting
 from specivo.models.meeting_action_item import STATUS_OPEN, MeetingActionItem
-from specivo.services.entity_link_types import meeting_ref
+from specivo.services.entity_link_types import meeting_ref, meeting_url
 from specivo.services.knowledge_health import (
     Finding,
     Rule,
@@ -124,6 +124,7 @@ async def action_item_without_issue(ctx: RuleContext) -> list[Finding]:
             reason=_("Open since %(day)s in %(meeting)s and no issue tracks it")
             % {"day": day(row.created_at), "meeting": meeting_ref(ctx.project.key, row.number)},
             facts={"created_at": iso(row.created_at)},
+            subject_url=meeting_url(ctx.project.key, row.number) + "#sp-outcomes-items",
             detected_at=row.created_at,
         )
         for row in await ctx.fetch(stmt)

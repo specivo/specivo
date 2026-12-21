@@ -68,8 +68,8 @@
     </a>
     {% endif %}
     {% if not anonymous %}
-    {# Glossary, Graph and Decisions: only for a reader who may open them (the partial checks). #}
-    {% if active_page in ('glossary', 'graph', 'decisions') %}
+    {# Glossary, Graph, Decisions and Knowledge health: only for a reader who may open them (the partial checks). #}
+    {% if active_page in ('glossary', 'graph', 'decisions', 'knowledge_health') %}
     {% include "components/sidebar_knowledge.html" %}
     {% else %}
     <div hx-get="{{ base }}/partials/projects/{{ active_project.key }}/knowledge-navigation/"
