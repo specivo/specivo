@@ -5,7 +5,8 @@
   caller cannot reach, one where they may do neither, and a key that names
   no project answer the same 404, built from the key as the caller wrote it
   (:func:`project_for_reader`), so neither the project nor its decision
-  numbers can be probed. An agent reads with its own roles, as everywhere.
+  numbers can be probed. An agent working for a person needs the same read
+  permission for both accounts, as with other project reads.
 - **Write** (record, edit, supersede, delete, link): ``manage_decisions``
   (issue tracking on), 403 without it once the project is readable
   (:func:`require_manage`). An agent acting for a person also passes
@@ -117,12 +118,22 @@ async def project_for_reader(session: AsyncSession, reader: User, key: str) -> P
         project = await ProjectService().get_readable_by_key(session, wanted, reader)
     except NotFoundError:
         raise project_not_found(wanted) from None
-    if not await can_read(session, reader, project.id):
-        if reader.is_anonymous:
-            # The anonymous visitor's answer for a project it cannot reach (``get_readable_by_key``).
-            raise AnonymousAccessDeniedError()
-        raise project_not_found(wanted)
+    await require_read(session, reader, project, wanted)
     return project
+
+
+async def require_read(session: AsyncSession, reader: User, project: Project, key: str | None = None) -> None:
+    """The 404 of the module docstring unless *reader* may read the decisions of *project*, already found.
+
+    For a caller that has the project (a web page's ``ProjectForReader``): no
+    second lookup by key. *key* is the key the 404 names (the project's own by
+    default). An anonymous visitor gets the uniform 401 of ``get_readable_by_key``.
+    """
+    if await can_read(session, reader, project.id):
+        return
+    if reader.is_anonymous:
+        raise AnonymousAccessDeniedError()
+    raise project_not_found(key or project.key)
 
 
 async def can_manage(session: AsyncSession, actor: User, project_id: int) -> bool:

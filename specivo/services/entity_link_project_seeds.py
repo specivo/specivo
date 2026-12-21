@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
     from specivo.core.time_window import TimeWindow
     from specivo.services.entity_link_model import NodeKey
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
 
 #: The kinds the ranking counts; any other kind asked for fills free seed places with recent items.
 _RANKED_KINDS = STORED_LINK_KINDS | {KIND_RELATION, KIND_PARENT, KIND_CHILD, KIND_SIMILAR}
@@ -46,7 +46,7 @@ _RANKED_KINDS = STORED_LINK_KINDS | {KIND_RELATION, KIND_PARENT, KIND_CHILD, KIN
 
 async def project_seeds(
     session: AsyncSession,
-    reader: _Reader,
+    reader: GraphReader,
     project_id: int,
     wanted: frozenset[str],
     count: int,
@@ -83,7 +83,7 @@ async def project_seeds(
 
 
 async def _visible_items(
-    session: AsyncSession, reader: _Reader, project_id: int, window: TimeWindow
+    session: AsyncSession, reader: GraphReader, project_id: int, window: TimeWindow
 ) -> tuple[Any, Any]:
     """The project's issues and live pages the reader may see (as of the window), as two id subqueries."""
     from specivo.services.issue_module_clause import module_visible_issues_clause

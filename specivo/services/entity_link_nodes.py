@@ -320,7 +320,7 @@ def metadata_commit_edges(
 
 
 class HubReader:
-    """What one reader may see of the hub nodes, and their visible members; the hub half of ``_Reader``."""
+    """What one reader may see of the hub nodes, and their visible members; the hub half of ``GraphReader``."""
 
     def __init__(self, session: AsyncSession, user: User) -> None:
         self.session = session

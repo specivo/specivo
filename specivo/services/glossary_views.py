@@ -69,7 +69,8 @@ def concept_ref(project_key: str, normalized: str) -> str:
     return f"concept:{project_key}/{normalized}"
 
 
-async def _terms_by_concept(session: AsyncSession, ids: list[int]) -> dict[int, list[TermOut]]:
+async def terms_by_concept(session: AsyncSession, ids: list[int]) -> dict[int, list[TermOut]]:
+    """Read primary names and aliases together for a batch of concepts."""
     out: dict[int, list[TermOut]] = {concept_id: [] for concept_id in ids}
     rows = await session.execute(
         select(ConceptTerm)
@@ -115,7 +116,7 @@ async def concepts_out(
     if not concepts:
         return []
     ids = [c.id for c in concepts]
-    terms = await _terms_by_concept(session, ids)
+    terms = await terms_by_concept(session, ids)
     counts = await _counts(session, reader, project, ids)
     curations = await _curations(session, reader, concepts)
     return [

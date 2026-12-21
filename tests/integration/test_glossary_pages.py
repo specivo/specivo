@@ -168,6 +168,32 @@ async def test_a_viewer_reads_both_pages_without_any_edit_control(client: AsyncC
     assert (await get(client, world, who, f"{list_url(world)}match-count/?term=database")).status_code == 403
 
 
+async def test_knowledge_navigation_is_hidden_when_the_reader_cannot_open_it(client, db_session, world):
+    from specivo.models.role import Role
+    from specivo.services.permission_service import clear_role_cache
+
+    nav_path = f"/partials/projects/{world.project.key}/knowledge-navigation/"
+    allowed = await get(client, world, "reader", nav_path)
+    assert 'data-testid="sidebar-glossary"' in allowed.text
+    assert 'data-testid="sidebar-graph"' in allowed.text
+    assert 'data-testid="sidebar-decisions"' in allowed.text
+
+    role = await db_session.scalar(select(Role).where(Role.name == f"{world.prefix} Reader"))
+    assert role is not None
+    role.permissions = []
+    await db_session.commit()
+    clear_role_cache(db_session)
+
+    overview = await get(client, world, "reader", f"/projects/{world.project.key}/")
+    assert overview.status_code == 200 and 'data-testid="sidebar-glossary"' not in overview.text
+    assert 'data-testid="sidebar-decisions"' not in overview.text
+    hidden = await get(client, world, "reader", nav_path)
+    assert hidden.status_code == 200
+    assert 'data-testid="sidebar-glossary"' not in hidden.text
+    assert 'data-testid="sidebar-graph"' not in hidden.text
+    assert 'data-testid="sidebar-decisions"' not in hidden.text
+
+
 async def test_a_non_member_gets_the_project_404_and_a_visitor_the_login(client: AsyncClient, world: World):
     sso = await create(client, world)
     for url in (list_url(world), concept_url(world, sso["id"])):
@@ -337,9 +363,14 @@ async def test_the_dry_run_counts_what_the_term_would_match(client: AsyncClient,
 
 
 async def test_adding_and_removing_aliases_swaps_the_editor(
-    client: AsyncClient, world: World, db_session: AsyncSession
+    client: AsyncClient, world: World, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ):
     sso = await create(client, world, aliases=[])
+
+    async def mentions_must_not_reload(*_args, **_kwargs):
+        raise AssertionError("an alias write must not reload the mentions")
+
+    monkeypatch.setattr("specivo.services.glossary_pages.mention_groups", mentions_must_not_reload)
     added = await post_form(
         client, world, "recorder", concept_url(world, sso["id"], "aliases/add/"), {"term": "CI", "match_case": "1"}
     )

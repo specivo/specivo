@@ -37,7 +37,7 @@ issues or read the wiki there), meetings the reader may open
 read, and, for anyone but an administrator, no private comment. A hidden
 decision, source or target therefore takes no place under the cap, exactly
 like one that does not exist; the reader's own filter
-(``entity_link_service._Reader``) then checks every end again. Every edge
+(``entity_link_reader.GraphReader``) then checks every end again. Every edge
 carries its time (``at``), read with it, and a read's time window bounds the
 rows in SQL too (``entity_link_time``): a link's ``created_at``, for a
 ``decided_in`` edge the decision's, for a ``supersedes`` edge the newer
@@ -117,7 +117,7 @@ class _Frontier:
 
 
 class DecisionEdges:
-    """The decision edges one reader may see, read in batches; the decision half of ``_Reader``.
+    """The decision edges one reader may see, read in batches; the decision half of ``GraphReader``.
 
     Holds the reader's project answers once per read (which projects'
     decisions and wikis they may read); the issue visibility predicate and the

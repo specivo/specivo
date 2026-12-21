@@ -104,3 +104,22 @@ def test_wiki_delete_and_restore_from_trash(admin_page: Page, api_client: httpx.
     expect(admin_page.get_by_test_id("wiki-trash-notice")).to_be_visible()
     admin_page.goto(f"/projects/{project['key']}/wiki/{page_data['slug']}/")
     expect(admin_page.locator("h1", has_text=title)).to_be_visible()
+
+
+@pytest.mark.parametrize("cross_project", [False, True])
+def test_wiki_editor_suggests_links(admin_page: Page, api_client: httpx.Client, cross_project: bool) -> None:
+    source = _create_project(api_client)
+    target = _create_project(api_client) if cross_project else source
+    _create_wiki_page(api_client, target["key"], "Run Book")
+    prefix = f"{target['key']}:" if cross_project else ""
+    admin_page.goto(f"/projects/{source['key']}/wiki/new/")
+
+    editor = admin_page.locator(".CodeMirror")
+    editor.click()
+    admin_page.keyboard.type(f"See [[{prefix}Run")
+    suggestions = admin_page.get_by_role("listbox", name="Wiki link suggestions")
+    expect(suggestions.get_by_role("option", name=f"{prefix}Run Book")).to_be_visible()
+    admin_page.keyboard.press("Enter")
+
+    expect(suggestions).to_be_hidden()
+    assert editor.evaluate("(element) => element.CodeMirror.getValue()") == f"See [[{prefix}Run Book]]"

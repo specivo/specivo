@@ -64,7 +64,7 @@ docker compose up -d
 | `FFPROBE_TIMEOUT_SECONDS` | 一次探测最多可运行的秒数，超时即被终止。默认 `30`。 |
 | `MEDIA_TOOL_MEMORY_MB` | 一次 ffprobe 运行可使用的地址空间，单位 MiB。默认 `1024`。 |
 | `MEDIA_VALKEY_PASSWORD` | `specivo-media` 的密码，它是隔离的媒体 worker 使用的 Valkey 用户。必填；`make configure` 会生成它。见[录制文件元数据](#recording-metadata)。 |
-| `MEDIA_QUEUE` | 媒体工具任务的 Celery 队列。默认 `media`，由 `celery-media` 读取。设为 `celery` 则改在 `celery-worker` 中运行，且必须同时设置 `MEDIA_ALLOW_UNISOLATED=true`（此时把 `celery-media` 缩容到 0）。 |
+| `MEDIA_QUEUE` | 媒体工具任务的 Celery 队列。默认 `media`，由 `celery-media` 读取。设为 `celery` 则改在 `celery-worker` 中运行，且必须同时设置 `MEDIA_ALLOW_UNISOLATED=true`（此时把 `celery-media` 缩容到 0，并让 `celery-worker` 使用 `-media` 镜像：只有该镜像包含 ffprobe）。 |
 | `MEDIA_ALLOW_UNISOLATED` | 允许隔离的媒体 worker 之外的 worker 运行 ffprobe。默认 `false`。 |
 | `ATTACHMENT_FILE_SWEEP` | 每晚的附件清理（UTC 02:40）如何处理附件目录中没有任何附件记录指向、且超过一天的文件：`delete` 将它们移到附件目录内的 `.sweep-trash/<YYYY-MM-DD>/`，`dry_run` 只在日志中逐个列出（路径、大小、修改时间），不动任何文件，`off` 保留它们。默认 `delete`。所属问题、页面、评论或会议已不存在的附件记录在任何模式下都会被删除；它们的文件随后就没有记录指向，和其他文件一样经过这项清理。附件目录只能属于一个 Specivo 实例：不要让两个实例共用它。见[附件清理回收站](#attachment-sweep-trash)。 |
 | `ATTACHMENT_SWEEP_TRASH_DAYS` | 清理回收站中每个日期文件夹保留的天数，到期后被永久删除。默认 `14`。`0` 表示在同一次运行中直接删除，无法恢复。只有在 `delete` 模式下、且当晚制动没有停止清理时，才会清除旧文件夹。 |

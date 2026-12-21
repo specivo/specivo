@@ -5,6 +5,7 @@
   <form class="header-search" action="{{ base }}/search/" method="get">
     <input type="hidden" name="mode" value="hybrid">
     <input type="hidden" name="scope" value="all">
+    {% if project and project.key %}<input type="hidden" name="project_key" value="{{ project.key }}">{% endif %}
     <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
     <input type="text" name="q" placeholder="{{ _('Search issues, wiki, projects...') }}" id="global-search">
     <button type="submit" class="header-search-btn" aria-label="{{ _('Search') }}">

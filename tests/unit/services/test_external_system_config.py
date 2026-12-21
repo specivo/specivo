@@ -269,3 +269,8 @@ def test_update_secrets_keeps_masked_removes_absent_and_replaces_the_rest() -> N
     assert update_secrets(stored, {}) == SealedSecrets()
     with pytest.raises(KeyError):
         update_secrets(stored, {"unknown": SECRET_MASK})
+
+
+def test_long_public_scalar_requires_review_before_it_can_be_stored():
+    assert not is_secret_value("a" * 2048)
+    assert is_secret_value("a" * 2049)

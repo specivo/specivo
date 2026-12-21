@@ -5,7 +5,7 @@ description: Install Specivo with Docker — clone the repo, run docker compose 
 # Quick start with Docker
 
 This is the recommended way to run Specivo. You clone the repo (for the compose file and nginx
-config), bring the stack up, and create your first admin user. The application image is pulled from
+config), bring the stack up, and create your first admin user. The application and media images are pulled from
 Docker Hub (or from the GitHub Container Registry, see below), so there is nothing to build.
 
 ## 1. Clone and start
@@ -13,20 +13,21 @@ Docker Hub (or from the GitHub Container Registry, see below), so there is nothi
 ```bash
 git clone https://github.com/specivo/specivo.git
 cd specivo
-[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\nPOSTGRES_PASSWORD=%s\nVALKEY_PASSWORD=%s\n' "$(openssl rand -hex 64)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)
+[ -e .env ] || (umask 077; printf 'SECRET_KEY=%s\nPOSTGRES_PASSWORD=%s\nVALKEY_PASSWORD=%s\nMEDIA_VALKEY_PASSWORD=%s\n' "$(openssl rand -hex 64)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > .env)
 docker compose up -d
 ```
 
-The second line writes three new, random secrets into `.env`: `SECRET_KEY`, the password of the
-bundled PostgreSQL (`POSTGRES_PASSWORD`) and the password of the bundled Valkey (`VALKEY_PASSWORD`).
+The command creates `.env` with a random signing key, passwords for PostgreSQL and
+Valkey, and a separate Valkey password for the isolated media worker.
 Compose refuses to start without them: there are no built-in defaults. The key signs sign-in tokens
 and encrypts the secrets Specivo stores; the database and cache server accept only their password.
 Keep the file; see [Configuration](configuration.md#secrets-secret_key). Prefer questions
 to commands? `make configure` asks for the port, the data directory and the first admin, and writes
 the whole `.env` for you.
 
-`docker compose up -d` pulls `specivo/specivo:latest` (and the Postgres, Valkey, and nginx images),
-then starts every service in the background. The first run takes a moment while images download.
+`docker compose up -d` pulls `specivo/specivo:latest` and `specivo/specivo:latest-media`, along with the
+Postgres, Valkey and nginx images. Only `celery-media` uses the image that includes `ffprobe`. It starts the
+services in the background. The first run takes a moment while images download.
 
 !!! tip "Docker Hub blocked or slow?"
     Every release is also published to the GitHub Container Registry as

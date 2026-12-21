@@ -166,8 +166,8 @@ async def logout(
     # the redirect, so the revoked session is gone whatever happens next.
     await db.commit()
 
-    target = (await end_session_url(sso_session) if sso_session is not None else None) or logged_out_path()
-    response = redirect_to(target, status_code=302)
+    provider_url = await end_session_url(sso_session) if sso_session is not None else None
+    response = RedirectResponse(provider_url, status_code=302) if provider_url else redirect_to(logged_out_path(), 302)
     response.delete_cookie("access_token", path="/")
     response.delete_cookie("refresh_token", path="/")
     return response

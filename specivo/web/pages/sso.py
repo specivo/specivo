@@ -216,7 +216,7 @@ async def sso_login_start(
         logger.warning("sso.login.start_failed provider=%s code=%s reason=%s", provider.slug, exc.code, exc.reason)
         return _refuse(exc.code, settings)
 
-    response = redirect_to(authorization.url, status_code=302)
+    response = RedirectResponse(authorization.url, status_code=302)
     _set_tx_cookie(response, authorization.binding_token, settings)
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -254,7 +254,7 @@ async def sso_link_start(
         )
         return _refuse(exc.code, settings, intent="link", status_code=303)
 
-    response = redirect_to(authorization.url, status_code=303)
+    response = RedirectResponse(authorization.url, status_code=303)
     _set_tx_cookie(response, authorization.binding_token, settings)
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -292,7 +292,7 @@ async def sso_reauth_start(
         )
         return _refuse(exc.code, settings, intent="reauth", status_code=303)
 
-    response = redirect_to(authorization.url, status_code=303)
+    response = RedirectResponse(authorization.url, status_code=303)
     _set_tx_cookie(response, authorization.binding_token, settings)
     response.headers["Cache-Control"] = "no-store"
     return response

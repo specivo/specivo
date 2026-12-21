@@ -128,6 +128,23 @@ async def test_empty_workflow_allows_tracker_change_with_the_same_status(
     assert response.json()["status"]["id"] == world.open.id
 
 
+async def test_empty_transition_table_allows_tracker_change_for_actor_without_roles(
+    db_session: AsyncSession, world: WorkflowWorld
+) -> None:
+    await db_session.execute(delete(WorkflowTransition))
+    await db_session.execute(delete(WorkflowFieldRule))
+    outsider = UserFactory.build(login="wew_no_project_role", status="active")
+    destination = TrackerFactory.build(name="Unconfigured tracker", default_status_id=world.open.id)
+    db_session.add_all([outsider, destination])
+    await db_session.flush()
+    seed = await stored_seed(db_session, world)
+    workflow = WorkflowService()
+    assert await workflow.role_ids(db_session, outsider, seed.project_id) == []
+    data = IssueUpdate(tracker_id=destination.id, lock_version=seed.lock_version)
+
+    await workflow.check_write(db_session, WorkflowWrite(seed, data, seed.status_id), outsider)
+
+
 async def test_empty_workflow_allows_explicit_start_for_tracker_without_default(
     client: AsyncClient, db_session: AsyncSession, world: WorkflowWorld
 ) -> None:

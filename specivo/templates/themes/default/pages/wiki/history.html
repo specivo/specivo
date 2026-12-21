@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "components/macros.html" import breadcrumbs, avatar %}
+{% from "pages/_evidence_trail_link.html" import evidence_trail_link %}
 
 {% block title %}{% trans name=wiki_page.title %}History: %(name)s{% endtrans %} - Wiki - {{ project.name }} - {{ brand_name }}{% endblock %}
 
@@ -53,7 +54,12 @@
         </div>
       </td>
       <td><span class="version-date">{{ v.created_at | localtime(user.timezone) if v.created_at else '' }}</span></td>
-      <td><span class="version-comment">{{ v.comments or '' }}</span></td>
+      <td>
+        <span class="version-comment">{{ v.comments or '' }}</span>
+        {% if trail_version_ids is defined and v.id in trail_version_ids %}
+        {{ evidence_trail_link('wiki:' ~ project.key ~ '/' ~ wiki_page.slug, v.version) }}
+        {% endif %}
+      </td>
       <td>
         <div class="version-actions">
           <a href="{{ base }}/projects/{{ project.key }}/wiki/{{ wiki_page.slug }}/?version={{ v.version }}">{% trans %}View{% endtrans %}</a>

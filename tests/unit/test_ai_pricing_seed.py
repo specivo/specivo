@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -202,12 +203,13 @@ def test_refresh_script_downloads_through_the_given_fetch(tmp_path: Path) -> Non
 
     def fake_fetch(url: str) -> bytes:
         calls.append(url)
-        if "api.github.com" in url:
+        if urlsplit(url).hostname == "api.github.com":
             return json.dumps([{"sha": "f00d", "commit": {"committer": {"date": "2026-11-06T06:29:17Z"}}}]).encode()
         return SAMPLE.read_bytes()
 
     assert script.main(["--output", str(out)], fetch=fake_fetch) == 0
-    assert "api.github.com" in calls[0] and calls[1].endswith("/f00d/model_prices_and_context_window.json")
+    assert urlsplit(calls[0]).hostname == "api.github.com"
+    assert urlsplit(calls[1]).path.endswith("/f00d/model_prices_and_context_window.json")
     assert load_snapshot(out).as_of == AS_OF
 
 

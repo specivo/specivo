@@ -184,6 +184,10 @@ class Issue(Base, TimestampMixin, LockVersionMixin):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # The agent session (connection window, ``agent_sessions.id``) the row was written in, stamped on
+    # insert from the acting principal (``acted_for_stamps``); the evidence trail starts here. A plain
+    # integer like ``security_audit_logs.agent_session_id``: the audit rows outlive the session row.
+    agent_session_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # ------------------------------------------------------------------
     # Content

@@ -100,8 +100,10 @@ services:
 
   # Isolated like in production: only Valkey, no database URL or secret key.
   celery-media:
-    build: .
-    image: specivo/specivo:dev
+    build:
+      context: .
+      target: media
+    image: specivo/specivo:dev-media
     volumes:
       - ./specivo:/app/specivo:ro
     environment:
