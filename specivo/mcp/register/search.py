@@ -10,17 +10,20 @@ from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.search import _search
 from specivo.mcp.untrusted import UserText
+from specivo.services.search_projects import MAX_SEARCH_PROJECT_KEY_LENGTH, MAX_SEARCH_PROJECTS
+
+_ProjectKey = Annotated[str, Field(max_length=MAX_SEARCH_PROJECT_KEY_LENGTH)]
 
 
 @mcp.tool(
     user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_search"],
-    summary="Search issues, comments, wiki, attachments and decisions. expand=1 adds links to top hits.",
+    summary="Search issues, comments, wiki, attachments and decisions. ACME-42 finds that issue first.",
     params={
         "project_key": "Limit to this project, e.g. ACME.",
-        "project_keys": "Limit to these project keys.",
+        "project_keys": "",
         "mode": "'hybrid' (default), 'keyword' (exact), 'semantic' (conceptual).",
-        "expand": "1 adds the link-graph neighbours of the top 5 hits.",
+        "expand": "1 adds links to the top 5 hits.",
         "scope": "",
     },
 )
@@ -56,7 +59,11 @@ async def specivo_search(
         ),
     ] = 0,
     project_keys: Annotated[
-        list[str] | None, Field(description="Project keys to search, e.g. ['ACME', 'OPS']. Overrides project_key.")
+        list[_ProjectKey] | None,
+        Field(
+            description="Project keys to search, e.g. ['ACME', 'OPS']. Overrides project_key.",
+            max_length=MAX_SEARCH_PROJECTS,
+        ),
     ] = None,
 ) -> str:
     """Search across issues, comments, wiki pages, attachments and decisions.

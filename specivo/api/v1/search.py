@@ -99,7 +99,11 @@ async def _resolve_project_filter(
             raise ValidationError(message=f"Project with key '{project_key}' not found", field="project_key")
         return projects[0].id, None
 
-    keys = search_projects.split_keys(project_keys)
+    keys = search_projects.split_keys(project_keys, limit=search_projects.MAX_SEARCH_PROJECTS + 1)
+    if len(keys) > search_projects.MAX_SEARCH_PROJECTS:
+        raise ValidationError(
+            message=f"Use at most {search_projects.MAX_SEARCH_PROJECTS} project keys", field="project_keys"
+        )
     if not keys:
         return None, None
     projects = await search_projects.resolve(db, user, keys, skip_missing=True)
@@ -244,7 +248,11 @@ async def search(  # noqa: PLR0913
     q: str = Query("", description="Search query (optional when a metadata filter is given)"),
     project_key: str | None = Query(None, description="Scope to a specific project"),
     project_keys: list[str] | None = Query(
-        None, description="Project keys (repeat the parameter or send comma-separated keys). Overrides project_key."
+        None,
+        description=(
+            f"Up to {search_projects.MAX_SEARCH_PROJECTS} project keys (repeated or comma-separated). "
+            "Overrides project_key."
+        ),
     ),
     scope: str = Query("all", pattern="^(all|issues|wiki|comments|attachments|decisions)$", description="Search scope"),
     mode: str = Query("keyword", pattern="^(keyword|semantic|hybrid)$", description="Search mode"),

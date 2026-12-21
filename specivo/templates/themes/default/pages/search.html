@@ -95,7 +95,7 @@
         {% if paging.per_page != 25 %}{% set chip_params.items = chip_params.items + [("per_page", paging.per_page)] %}{% endif %}
         {% set chip = {"value": project.key, "label": project.name ~ " (" ~ project.key ~ ")",
                        "clear_url": base ~ "/search/?" ~ (chip_params.items | urlencode)} %}
-        {{ filter_combobox("project_keys", project.name, "", "", "project", chip=chip) }}
+        {{ filter_combobox("project_keys", _("Project"), "", "", "project", chip=chip) }}
         {% endfor %}
       </div>
       {% endif %}

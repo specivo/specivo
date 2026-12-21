@@ -78,6 +78,15 @@ async def test_rest_selected_project_still_needs_its_module(client, db_session, 
     assert {hit["title"] for hit in response.json()["items"]} == {"SPF-10", "SPF-11"}
 
 
+@pytest.mark.parametrize("comma_separated", [False, True])
+async def test_rest_rejects_more_than_50_project_keys(client, search_world, comma_separated):
+    keys = ["SPF"] * 50 + ["SPFB"]
+    project_keys = ",".join(keys) if comma_separated else keys
+    response = await call(client, search_world, "admin", "GET", _URL, params={**_PARAMS, "project_keys": project_keys})
+
+    assert response.status_code == 422, response.text
+
+
 @asynccontextmanager
 async def _mcp_as(raw_key):
     token = mcp_raw_key_var.set(raw_key)
@@ -110,3 +119,14 @@ async def test_mcp_project_list_and_strict_arguments(search_world):
         for key in ("SPF", "UNKNOWN"):
             refused = await client.call_tool("specivo_search", {**args, "project_keys": ["SPFB", key]})
             assert refused.is_error and f"Project '{key}' not found" in refused.content[0].text
+
+
+@pytest.mark.serial
+@pytest.mark.usefixtures("use_test_session")
+@pytest.mark.parametrize("keys", [["SPF"] * 51, ["X" * 129]])
+async def test_mcp_rejects_oversized_project_filters(search_world, keys):
+    async with _mcp_as(search_world.keys["admin"]) as client:
+        result = await client.call_tool("specivo_search", {"query": "capybara", "project_keys": keys})
+
+    assert result.is_error
+    assert "validation error" in result.content[0].text.lower()

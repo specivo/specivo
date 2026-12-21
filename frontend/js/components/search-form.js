@@ -26,6 +26,8 @@ export function searchForm() {
         },
 
         setTags(event) {
+            const scope = this.$refs.scopeInput;
+            if (event.detail.length && !['issues', 'wiki'].includes(scope.value)) scope.value = 'all';
             this.$refs.tagInputs.replaceChildren(...event.detail.map(tag => hiddenInput('tag', tag)));
             this.$el.requestSubmit();
         },

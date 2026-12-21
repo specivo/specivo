@@ -118,12 +118,15 @@ Use **Filter by projects** beside **Filter by tags**. Type a project name or key
 Pick more than one project to see results from any of them. Search opened from a project starts
 with that project selected. Remove a project's chip to drop it from the selection, or remove all
 project chips to search across everything you can read. The page address keeps the selection so
-you can bookmark or share it.
+you can bookmark or share it. Search uses the first 50 project keys in the page address.
+Tags apply to issues and wiki pages. Adding a tag from **Comments**, **Attachments**, or
+**Decisions** switches the search to **All**.
 
 For REST, use `project_key=ACME` for one project, or repeat the list parameter as
 `project_keys=ACME&project_keys=OPS`. A comma-separated value also works. In MCP, call
 `specivo_search(query="login", project_keys=["ACME", "OPS"])`. The project filter applies in each
-search mode and follows the same visibility rules as an unfiltered search.
+search mode and follows the same visibility rules as an unfiltered search. REST and MCP accept
+up to 50 project keys per search and return a validation error for longer lists.
 
 !!! tip "Search by issue key"
     Type an issue key such as `ACME-42` (in any case) to put that issue at the top of the results, in

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from itertools import islice
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,12 +12,16 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services.project_service import ProjectService
 
+MAX_SEARCH_PROJECTS = 50
+MAX_SEARCH_PROJECT_KEY_LENGTH = 128
+
 _projects = ProjectService()
 
 
-def split_keys(values: Iterable[str]) -> list[str]:
-    """Accept both repeated query parameters and the original comma-separated form."""
-    return [key for value in values for part in value.split(",") if (key := part.strip())]
+def split_keys(values: Iterable[str], *, limit: int = MAX_SEARCH_PROJECTS) -> list[str]:
+    """Read up to *limit* keys from repeated or comma-separated query parameters."""
+    keys = (key for value in values for part in value.split(",") if (key := part.strip()))
+    return list(islice(keys, limit))
 
 
 async def resolve(

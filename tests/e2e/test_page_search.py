@@ -89,11 +89,19 @@ def test_project_filters_use_htmx_and_keep_the_search_in_the_url(admin_page, api
     expect(results).not_to_contain_text(issues[2]["key"])
     assert parse_qs(urlsplit(admin_page.url).query)["project_keys"] == [first, second]
 
+    current = urlsplit(admin_page.url)
+    params = parse_qs(current.query)
+    params["scope"] = ["comments"]
+    admin_page.goto(current._replace(query=urlencode(params, doseq=True)).geturl())
+    expect(admin_page.locator('.scope-tab[data-value="comments"]')).to_have_attribute("aria-pressed", "true")
     admin_page.get_by_label("Filter by tags").fill("tourmaline")
     admin_page.locator(".sp-tag-field .sp-ac-row").get_by_text("tourmaline", exact=True).click()
     expect(chips).to_have_count(2)
     expect(results).not_to_contain_text(issues[1]["key"])
-    assert parse_qs(urlsplit(admin_page.url).query)["tag"] == ["tourmaline"]
+    params = parse_qs(urlsplit(admin_page.url).query)
+    assert params["tag"] == ["tourmaline"]
+    assert params["scope"] == ["all"]
+    expect(results).to_contain_text(issues[0]["key"])
 
     admin_page.reload()
     expect(chips).to_have_count(2)
@@ -124,4 +132,8 @@ def test_project_filters_fit_at_phone_width(admin_page, search_projects):
     assert picker_bounds["x"] + picker_bounds["width"] <= 390
     assert tag_bounds["x"] + tag_bounds["width"] <= 390
     assert tag_bounds["y"] > picker_bounds["y"]
-    expect(admin_page.locator('[data-filter-chip="project_keys"]')).to_have_count(3)
+    chips = admin_page.locator('[data-filter-chip="project_keys"]')
+    expect(chips).to_have_count(3)
+    expect(chips.first.locator(".sp-filter-chip-label")).to_have_text(
+        f"Project: {projects[0]['name']} ({projects[0]['key']})"
+    )
