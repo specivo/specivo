@@ -169,6 +169,13 @@ own database or cache server see [External database and Redis](#external-databas
     Also review `REGISTRATION_MODE`. With `open`, anyone who can reach the URL can create an
     account. For a private deployment, switch to a closed mode and invite people instead.
 
+### External system credentials
+
+When registering a system with the credential broker, keep each public text
+value in `config` at 2,048 characters or fewer. Use structured data for larger
+public settings. Send credentials in the write-only `secrets` field, which
+accepts up to 8 KiB per value.
+
 ## External database and Redis
 
 The bundled `db` and `valkey` services are convenient but optional. To use your own servers or
