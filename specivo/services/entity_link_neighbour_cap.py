@@ -34,6 +34,7 @@ from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services.api_key_scope import acts_as_admin, is_global_admin, scope_clause
+from specivo.services.entity_link_source import wiki_created_at
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
@@ -199,7 +200,7 @@ class NeighbourCap:
 
     def child_page_window(self) -> ColumnElement[bool]:
         """A child page's edge is dated by its creation (``entity_link_time``): the whole window applies."""
-        return self.window.clause(WikiPage.created_at)
+        return self.window.clause(wiki_created_at())
 
     def child_issue_window(self, parent_id: Any) -> ColumnElement[bool]:
         """A child issue's edge is dated by its newest change of parent, else its creation; never before creation.

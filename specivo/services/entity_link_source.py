@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,17 +29,17 @@ class TextLinkSource:
     file_scope: str  # "issue" (the issue and its comments) or "project" (wiki pages)
 
 
-def wiki_created_at() -> ColumnElement[datetime]:
+def wiki_created_at(page: Any = WikiPage) -> ColumnElement[datetime]:
     """The first recorded date of a page, including the first revision of an imported wiki."""
     first_version = (
         select(WikiContent.created_at)
-        .where(WikiContent.page_id == WikiPage.id)
+        .where(WikiContent.page_id == page.id)
         .order_by(WikiContent.version)
         .limit(1)
-        .correlate(WikiPage)
+        .correlate(page)
         .scalar_subquery()
     )
-    return func.least(WikiPage.created_at, first_version)
+    return func.least(page.created_at, first_version)
 
 
 async def load_source(session: AsyncSession, source_type: str, source_id: int) -> TextLinkSource | None:

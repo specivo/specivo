@@ -56,3 +56,8 @@ async def test_restored_wiki_links_keep_the_first_version_date(db_session):
         db_session, world.reader, ("wiki_page", source.id), window=parse_window(as_of="2025-06-02")
     )
     assert {edge.at for edge in graph.edges} == {_EARLY}
+
+    project_graph = await links.get_project_graph(
+        db_session, world.reader, world.home.id, kinds={"wiki_link"}, window=parse_window(as_of="2025-06-02")
+    )
+    assert {edge.at for edge in project_graph.edges} == {_EARLY}

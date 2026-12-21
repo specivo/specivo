@@ -31,6 +31,7 @@ from specivo.models.issue import Issue
 from specivo.models.relation import IssueRelation
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services.entity_link_kinds import KIND_CHILD, KIND_PARENT, KIND_RELATION, KIND_SIMILAR, STORED_LINK_KINDS
+from specivo.services.entity_link_source import wiki_created_at
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 
 if TYPE_CHECKING:
@@ -98,7 +99,7 @@ async def _visible_items(
         .where(
             Wiki.project_id == project_id,
             WikiPage.deleted_at.is_(None),
-            window.created_clause(WikiPage.created_at),
+            window.created_clause(wiki_created_at()),
         )
     )
     if not await reader.hubs.wiki_readable(project_id):
