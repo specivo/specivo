@@ -614,6 +614,8 @@ async def project_settings(
     if not user.is_admin and not await check_permission(user, project.id, "manage_project", db):
         raise HTTPException(status_code=403, detail="Permission denied")
 
+    from specivo.services.knowledge_health import settings_of
+
     # Each section reads in the order the page has always read them.
     members = await _settings_members(db, project)
     general = await _settings_general(db, project)
@@ -632,6 +634,7 @@ async def project_settings(
         context={
             "user": user,
             "active_page": "settings",
+            "knowledge_health": settings_of(project),
             "active_project": project,
             "project": project,
             **search,

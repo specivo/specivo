@@ -134,6 +134,8 @@
       {% endif %}
     </div>
 
+    {% include "pages/knowledge/_stale_banner.html" %}
+
     {# Rendered content #}
     <div class="wiki-content">
       {{ content.text | wiki_markdown(project.key, attachment_map) }}

@@ -68,7 +68,7 @@
     </a>
     {% endif %}
     {% if not anonymous %}
-    {% if active_page in ('glossary', 'graph') %}
+    {% if active_page in ('glossary', 'graph', 'knowledge_health') %}
     {% include "components/sidebar_knowledge.html" %}
     {% else %}
     <div hx-get="{{ base }}/partials/projects/{{ active_project.key }}/knowledge-navigation/"

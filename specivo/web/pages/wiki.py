@@ -394,6 +394,9 @@ async def wiki_show(
     known_issue_refs = await _issue_svc.resolve_known_issue_refs(db, user, content.text)
     # And [[KEY:Page]] links to a wiki the reader may not read look like links to a missing page.
     wiki_link_keys = await resolve_wiki_link_keys(db, user, content.text)
+    from specivo.web.pages.knowledge_health import stale_banner
+
+    stale_page_reason = await stale_banner(db, project, user, page.id, can_manage=can_manage)
     decisions = await decision_detail.item_context(db, user, project, (WIKI_PAGE, page.id))
 
     templates = get_templates()
@@ -426,6 +429,7 @@ async def wiki_show(
             "wiki_tags": wiki_tags,
             "known_issue_refs": known_issue_refs,
             "wiki_link_keys": wiki_link_keys,
+            "stale_page_reason": stale_page_reason,
             **decisions,
         },
     )

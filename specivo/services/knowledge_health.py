@@ -111,6 +111,10 @@ class Finding:
     basis: dict[str, Any] | None = None
     #: The newest evidence the reader sees, when it depends on the reader: newer than a dismissal, it undoes it.
     evidence_at: datetime | None = None
+    #: Optional route for subjects whose report ref is not their page URL.
+    subject_url: str | None = None
+    #: A decision's recorded calendar day should not shift when viewed in another timezone.
+    date_is_calendar_day: bool = False
 
 
 def fingerprint(finding: Finding) -> str:

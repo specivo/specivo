@@ -1,3 +1,9 @@
+    <a class="sidebar-item{% if active_page == 'knowledge_health' %} active{% endif %}"
+       {% if active_page == 'knowledge_health' %}aria-current="page"{% endif %}
+       href="{{ base }}/projects/{{ active_project.key }}/knowledge-health/" data-testid="sidebar-knowledge-health">
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h4l3-7 4 14 2-7h3"/></svg>
+      {% trans %}Knowledge health{% endtrans %}
+    </a>
     <a class="sidebar-item{% if active_page == 'glossary' %} active{% endif %}"{% if active_page == 'glossary' %} aria-current="page"{% endif %} href="{{ base }}/projects/{{ active_project.key }}/glossary/" data-testid="sidebar-glossary">
       <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h11a3 3 0 013 3v13H7a3 3 0 01-3-3z"/><path d="M4 17a3 3 0 013-3h11"/><path d="M9 7.5h5M9 10.5h3"/></svg>
       {% trans %}Glossary{% endtrans %}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}{% trans %}Knowledge health{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+{% block content %}
+<div class="breadcrumbs">
+  <a href="{{ base }}/projects/">{% trans %}Projects{% endtrans %}</a>
+  <span class="sep">/</span>
+  <a href="{{ base }}/projects/{{ project.key }}/">{{ project.name }}</a>
+  <span class="sep">/</span>
+  <span class="current">{% trans %}Knowledge health{% endtrans %}</span>
+</div>
+<h1 class="sp-page-h1">{% trans %}Knowledge health{% endtrans %}</h1>
+{% include "pages/knowledge/_health_results.html" %}
+{% endblock %}

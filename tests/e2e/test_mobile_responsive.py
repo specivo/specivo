@@ -1196,3 +1196,9 @@ class TestResponsiveDecisions:
         _buttons_within_viewport(
             responsive_page, ".sp-decision-form .form-input, .sp-decision-form .sp-btn", viewport_size["width"]
         )
+
+
+def test_knowledge_health_fits_viewport(responsive_page: Page, responsive_project: str, viewport_size: dict) -> None:
+    responsive_page.goto(f"/projects/{responsive_project}/knowledge-health/")
+    assert _no_horizontal_overflow(responsive_page)
+    _buttons_within_viewport(responsive_page, "#sp-knowledge-health-results .sp-btn", viewport_size["width"])

@@ -1,0 +1,35 @@
+<section id="sp-knowledge-health-settings" class="card sp-card-pad mt-3">
+  <h2 class="sp-section-heading">{% trans %}Knowledge health{% endtrans %}</h2>
+  {% if knowledge_settings_saved %}<p role="status">{% trans %}Saved successfully.{% endtrans %}</p>{% endif %}
+  {% if knowledge_settings_error %}<p role="alert">{% trans %}Check the day ranges and tracker names.{% endtrans %}</p>{% endif %}
+  <form class="sp-form-row" hx-post="{{ base }}/projects/{{ project.key }}/settings/knowledge-health/"
+        hx-target="#sp-knowledge-health-settings" hx-swap="outerHTML">
+    <div class="sp-form-field">
+      <label class="filter-label" for="sp-stale-grace">{% trans %}Days before a page can become stale{% endtrans %}</label>
+      <input id="sp-stale-grace" class="form-input" type="number" name="stale_grace_days" min="0" max="365" required
+             value="{{ knowledge_health.stale_page.grace_days }}">
+    </div>
+    <div class="sp-form-field">
+      <label class="filter-label" for="sp-docs-trackers">{% trans %}Trackers that need documentation{% endtrans %}</label>
+      <input id="sp-docs-trackers" class="form-input" name="docs_trackers" aria-describedby="sp-docs-trackers-help"
+             value="{{ knowledge_health.resolved_without_docs.trackers | join(', ') }}">
+      <div id="sp-docs-trackers-help" class="form-hint">{% trans %}Separate tracker names with commas. Leave empty to turn off the check.{% endtrans %}</div>
+    </div>
+    <div class="sp-form-field">
+      <label class="filter-label" for="sp-docs-closed">{% trans %}Days to look back for resolved issues{% endtrans %}</label>
+      <input id="sp-docs-closed" class="form-input" type="number" name="docs_closed_days" min="1" max="3650" required
+             value="{{ knowledge_health.resolved_without_docs.closed_within_days }}">
+    </div>
+    <div class="sp-form-field">
+      <label class="filter-label" for="sp-decision-days">{% trans %}Days before a decision needs an issue{% endtrans %}</label>
+      <input id="sp-decision-days" class="form-input" type="number" name="decision_days" min="0" max="3650" required
+             value="{{ knowledge_health.decision_without_issue.older_than_days }}">
+    </div>
+    <div class="sp-form-field">
+      <label class="filter-label" for="sp-action-item-days">{% trans %}Days before a meeting action item needs an issue{% endtrans %}</label>
+      <input id="sp-action-item-days" class="form-input" type="number" name="action_item_days" min="0" max="3650" required
+             value="{{ knowledge_health.action_item_without_issue.older_than_days }}">
+    </div>
+    <button class="sp-btn sp-btn-primary" type="submit">{% trans %}Save{% endtrans %}</button>
+  </form>
+</section>

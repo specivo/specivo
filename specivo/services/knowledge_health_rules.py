@@ -30,6 +30,7 @@ private note) counts for nobody, so it shows no reader a hidden change.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -217,29 +218,36 @@ _CHANGE_WORDS = {
 }
 
 
-def _stale_finding(ctx: RuleContext, row: Any) -> Finding:
-    issues = [
-        {"issue_id": i["issue_id"], "ref": i["ref"], "change": i["change"], "changed_at": _from_json(i["changed_at"])}
-        for i in row.issues
-    ]
+def stale_reason(
+    issues: list[dict[str, Any]], edited_at: str, format_day: Callable[[str], str] = lambda value: value[:10]
+) -> str:
+    """Summarize the newest visible issue change, with dates formatted for the caller."""
     first = issues[0]
     reason = _(_CHANGE_WORDS[first["change"]]) % {
         "ref": first["ref"],
-        "changed": first["changed_at"][:10],
-        "edited": day(row.edited_at),
+        "changed": format_day(first["changed_at"]),
+        "edited": format_day(edited_at),
     }
     if len(issues) > 1:
         more = len(issues) - 1
         reason += " " + ngettext("(%(count)d more issue changed)", "(%(count)d more issues changed)", more) % {
             "count": more
         }
+    return reason
+
+
+def _stale_finding(ctx: RuleContext, row: Any) -> Finding:
+    issues = [
+        {"issue_id": i["issue_id"], "ref": i["ref"], "change": i["change"], "changed_at": _from_json(i["changed_at"])}
+        for i in row.issues
+    ]
     return Finding(
         rule=STALE_PAGE,
         subject_type=WIKI_PAGE,
         subject_id=row.page_id,
         subject_ref=wiki_ref(ctx.project.key, row.slug),
         title=row.title,
-        reason=reason,
+        reason=stale_reason(issues, row.edited_at.astimezone(UTC).isoformat()),
         facts={"page_version_id": row.version_id, "edited_at": iso(row.edited_at), "issues": issues},
         detected_at=row.last_change,
         # The issues are the ones the reader sees: a dismissal holds for the page version until a newer change.
@@ -372,6 +380,7 @@ async def decision_without_issue(ctx: RuleContext) -> list[Finding]:
             reason=_("Accepted on %(day)s and still needs implementation, but no issue implements it")
             % {"day": day(row.taken_at)},
             facts={"taken_at": iso(row.taken_at)},
+            date_is_calendar_day=row.decided_on is not None,
             detected_at=row.taken_at,
         )
         for row in await ctx.fetch(stmt)
