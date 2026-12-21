@@ -32,6 +32,7 @@ If you already have Docker Compose configured:
 
 ```bash
 docker pull specivo/specivo:latest
+docker pull specivo/specivo:latest-media
 make configure
 make up
 ```
@@ -43,7 +44,7 @@ Pin to a specific version:
 SPECIVO_VERSION=0.8.0
 ```
 
-The same image is published to the GitHub Container Registry. To pull from there (for example where
+Both images are published to the GitHub Container Registry. To pull from there (for example where
 Docker Hub is blocked), set this in `.env`:
 
 ```bash
@@ -65,18 +66,18 @@ For networks without internet access:
 tar xzf specivo-X.Y.Z-bundle.tar.gz
 cd specivo-*
 
-# Load the Docker image (no internet needed)
+# Load the application and media images
 docker load < specivo-image.tar
 
 # Run the setup wizard
 python3 scripts/configure.py
 
-# Start
-docker compose up -d
+# Start with the version in the bundle
+SPECIVO_VERSION="$(cat VERSION)" docker compose up -d
 ```
 
 The bundle includes:
-- Pre-built Docker image (`specivo-image.tar`)
+- Pre-built application and media images in `specivo-image.tar`
 - Docker Compose configuration
 - Nginx reverse proxy config
 - Setup wizard (`scripts/configure.py`)
@@ -89,8 +90,9 @@ The bundle includes:
 
 ## Software bill of materials and signatures
 
-Each release publishes a software bill of materials (SBOM) for the image, and
-signs the image, the SBOM and the offline bundle with Sigstore (keyless: the
+Each release publishes a CycloneDX software bill of materials (SBOM) for the application image.
+Both images carry BuildKit SBOM attestations. The release signs both images, the CycloneDX SBOM and
+the offline bundle with Sigstore (keyless: the
 signing identity is the release workflow of this repository, on a `vX.Y.Z`
 tag). Use it to know what is inside the image, to check new advisories against
 it yourself, and to confirm that a file or image really comes from the release
@@ -123,7 +125,8 @@ Upgrading to 0.18.0 or later is the way to get signed images and SBOMs.
 | Docker Hub and GHCR, attached to the image index | Provenance attestation (SLSA) | Build provenance of the image, at maximum detail (source, build inputs, builder). |
 | Docker Hub and GHCR, in the registry | Image signature | Keyless signature on the image digest. |
 
-Tags: `X.Y.Z` is the exact version on both registries. `X.Y` and `latest` move
+Tags: `X.Y.Z` and `X.Y.Z-media` are the exact versions on both registries. The tags `X.Y-media` and
+`latest-media` follow the same policy as the application tags. `X.Y` and `latest` move
 only for final releases: a pre-release such as `0.19.0-rc1` gets its own tag and
 leaves `latest` on the last final release.
 
@@ -294,7 +297,7 @@ All configuration is via environment variables. Set them in `.env` (gitignored; 
 | `VALKEY_MEMORY_WARN_MB` | No | `512` | Valkey memory (MiB) past which `/health/` reports `redis_memory: high` and the worker logs a warning every 5 minutes; see [Valkey memory](#valkey-memory). `0`: only a server `maxmemory` warns |
 | `SPECIVO_PORT` | No | `9933` | External port (nginx) |
 | `MEETING_MEDIA_MAX_SIZE_MB` | No | `500` | Largest meeting recording in MB (413 above it; at most `2000`). The bundled nginx lets this route through up to 2 GB and leaves the limit to the app; a proxy of your own needs a body limit at least this large for `.../meetings/<n>/media/` |
-| `FFPROBE_PATH` | No | empty (`ffprobe` on `PATH`) | ffprobe binary for recording metadata; the image bundles Debian's `ffmpeg`. Missing: metadata is `unavailable`, everything else works |
+| `FFPROBE_PATH` | No | empty (`ffprobe` on `PATH`) | ffprobe binary for recording metadata; the `-media` image bundles Debian's `ffmpeg`. Missing: metadata is `unavailable`, everything else works |
 | `FFPROBE_TIMEOUT_SECONDS` | No | `30` | Seconds one probe may run before its process group is killed |
 | `MEDIA_TOOL_MEMORY_MB` | No | `1024` | Address space one ffprobe run may use |
 | `MEDIA_VALKEY_PASSWORD` | Yes | — | Password of `specivo-media`, the Valkey ACL user of `celery-media` (its queue and `media:*` keys only); the bundled Valkey creates it at every start |

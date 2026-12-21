@@ -28,7 +28,7 @@ for a deployment you rely on, pin an explicit tag so you know exactly what is ru
 
 ```bash
 docker compose pull
-docker compose stop api celery-worker celery-embeddings celery-beat
+docker compose stop api celery-worker celery-embeddings celery-media celery-beat
 docker compose up -d
 ```
 
@@ -43,6 +43,23 @@ docker compose logs -f api
 ```
 
 When the `api` service reports healthy, the upgrade is done.
+
+## Upgrading to 0.20.0
+
+Refresh `docker-compose.yml` from the 0.20.0 release before you pull and
+restart. The API and general workers still use the image selected by
+`SPECIVO_VERSION`. The `celery-media` service pulls the matching tag with
+`-media` appended, for example `specivo/specivo:0.20.0-media`. Both tags are
+published to Docker Hub and GHCR. The media image contains `ffprobe`.
+
+If you maintain a custom Compose file, update the image for `celery-media`
+and keep its media network, read-only mount and Valkey ACL settings. If you
+mirror images, copy both tags to your registry. Set `SPECIVO_MEDIA_IMAGE` if
+the media image has a different name or you want to pin its digest.
+
+Rollback to a pre-0.20.0 version uses that version's Compose file. If you keep
+the new Compose file, point `SPECIVO_MEDIA_IMAGE` to the old shared image,
+for example `specivo/specivo:0.19.0`.
 
 ### AI usage storage in 0.20.0
 

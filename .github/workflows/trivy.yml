@@ -60,34 +60,64 @@ jobs:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
 
-  # The image users actually pull, rescanned weekly for new advisories in its
-  # Debian and Python packages.
+  # Both published images are rescanned for new advisories. The two SARIF
+  # reports in each run cover the same complete set of findings.
   published-image:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: latest
+            category: trivy-image-latest
+          - tag: latest-media
+            category: trivy-image-media-latest
     permissions:
       contents: read
       security-events: write
     steps:
-      # Only for trivy.yaml; the scan target is the pulled image.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Scan specivo/specivo:latest
+      - name: Scan the published image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: ${{ env.TRIVY_VERSION }}
           scan-type: image
-          image-ref: docker.io/specivo/specivo:latest
+          image-ref: docker.io/specivo/specivo:${{ matrix.tag }}
           trivy-config: trivy.yaml
           scanners: vuln,secret
-          format: sarif
-          output: trivy-image.sarif
+          format: json
+          output: trivy-image.json
           exit-code: '0'
 
-      - name: Upload to code scanning
+      - name: Split unfixed OS vulnerabilities into their own report
+        shell: bash
+        run: |
+          for CATEGORY in primary unfixed-os; do
+            jq --arg category "$CATEGORY" '
+              .Results |= ((. // []) | map(
+                if $category == "unfixed-os" then del(.Secrets, .Misconfigurations, .Licenses)
+                else . end
+                | .Class as $class
+                | .Vulnerabilities |= ((. // []) | map(select(
+                    ($class == "os-pkgs" and ((.FixedVersion // "") == "")) == ($category == "unfixed-os")
+                  )))
+              ))
+            ' trivy-image.json > "$CATEGORY.json"
+            trivy convert --format sarif --output "$CATEGORY.sarif" "$CATEGORY.json"
+          done
+
+      - name: Upload fixable OS vulnerabilities, libraries and secrets
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: trivy-image.sarif
-          category: trivy-image-latest
+          sarif_file: primary.sarif
+          category: ${{ matrix.category }}
+
+      - name: Upload unfixed OS vulnerabilities
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: unfixed-os.sarif
+          category: ${{ matrix.category }}-unfixed-os

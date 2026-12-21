@@ -316,6 +316,7 @@ test-db-reset:
 # about 2 GB of memory; publishes SMOKE_PORT (9947).
 smoke-pg-upgrade:
 	docker build -t specivo/specivo:pg-upgrade-smoke .
+	docker build --target media -t specivo/specivo:pg-upgrade-smoke-media .
 	SPECIVO_VERSION=pg-upgrade-smoke tests/compose/pg_upgrade_smoke.sh
 
 # Compose smoke test of an external database: a PostgreSQL in its own compose project, TLS
@@ -323,6 +324,7 @@ smoke-pg-upgrade:
 # major (default pgvector/pgvector:pg18). Publishes SMOKE_PORT (9948).
 smoke-external-db:
 	docker build -t specivo/specivo:extdb-smoke .
+	docker build --target media -t specivo/specivo:extdb-smoke-media .
 	SPECIVO_VERSION=extdb-smoke tests/compose/external_db_smoke.sh
 
 # CI: start test DB, run tests, stop DB
@@ -352,14 +354,16 @@ messages-compile:
 
 build:
 	docker build -t specivo/specivo:dev .
+	docker build --target media -t specivo/specivo:dev-media .
 
 bundle:
 	@set -e; \
 	VERSION=$$(cat VERSION 2>/dev/null || echo "dev"); \
-	echo "Building image..."; \
+	echo "Building images..."; \
 	docker build -t specivo/specivo:$$VERSION .; \
+	docker build --target media -t specivo/specivo:$$VERSION-media .; \
 	echo "Saving image to tar..."; \
-	docker save specivo/specivo:$$VERSION -o specivo-image.tar; \
+	docker save specivo/specivo:$$VERSION specivo/specivo:$$VERSION-media -o specivo-image.tar; \
 	echo "Generating SBOM..."; \
 	$(MAKE) --no-print-directory sbom; \
 	echo "Creating bundle..."; \
