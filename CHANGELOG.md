@@ -3,6 +3,65 @@
 All notable changes to Specivo are documented here, one line per change.
 Each release also has a blog post with the details.
 
+## [0.20.0] - 2026-12-22
+
+### Added
+- Added keyword link suggestions, so projects without an embedding model get related-item suggestions too
+- Added opt-in link suggestions across projects, behind an instance setting and a setting in each project
+- Added readable cross-project link suggestions in the wiki editor
+- Added a knowledge health page per project and a review banner on stale wiki pages
+- Added a documentation suggestion when an issue is resolved without a page that documents it
+- Added follow-ups on the decision page
+- Added a search filter for several selected projects, in the web search and in MCP
+- Added replacing the embedding model without downtime: a new model builds next to the active one, and search switches to it in one step (`EMBEDDING_RETIRED_DROP_AFTER_DAYS`)
+- Added search impressions (`SEARCH_IMPRESSIONS_ENABLED`, `SEARCH_IMPRESSION_RETENTION_DAYS`, a `search_impressions` project setting) and an offline replay of logged queries (`make eval-search`)
+- Added the evidence trail of an agent's write: what it searched and read before it changed an issue or a wiki page, in REST, MCP and the issue and wiki panels
+- Added who really acted, quick filters, stable event ids and an export feed to the audit log
+- Added audit rows for who starts a maintenance run and for each month the audit retention drops
+- Added issue parent changes to the issue history
+- Added deducting recoverable tax (VAT) from AI subscription spend
+- Added translations of the 0.20.0 strings in Spanish, French, Russian, Thai and Simplified Chinese, and the Simplified Chinese guide for 0.20.0
+
+### Changed
+- Changed `celery-media` to its own image, `specivo/specivo:<version>-media`, the only one with `ffprobe`; refresh `docker-compose.yml` before upgrading (`SPECIVO_MEDIA_IMAGE` to override)
+- Changed MCP parameters that name an item to one scheme (`ref`, `issue_ref`, `other_ref`), with no aliases for the old names
+- Changed `specivo_show_issue` and `specivo_read_wiki` to print shorter answers: no lock version, times to the minute in the key owner's time zone, link lists capped at 8, and suggestions without scores
+- Changed MCP suggestion lines to name the method (keyword or semantic) instead of a score
+- Changed `specivo_setup_guide()` to cover concepts and workflows only (about 15 KB), and `tools/list` to drop the per-tool help pointer
+- Changed MCP to refuse unknown tool arguments and to read times without a zone as UTC
+- Changed nginx to allow at most 64 open `/mcp/` connections per client address (`429` past it)
+- Changed deleting an embedding model to be called a drop: new status route `.../{id}/drop/status/`, job and audit event names; removed `--reembed` and `?reembed=true`
+- Changed external PostgreSQL support to start at version 15 again
+- Changed transcript redaction, purging and reading what a redaction hid to need a browser session; login tokens and API keys are refused
+- Changed link graph date windows to date existing text links by their source (issue creation, comment or first wiki version)
+- Changed AI usage storage to monthly partitions
+
+### Fixed
+- Fixed status and tracker edits in a workflow with no transitions, and checked tracker changes against the destination tracker's transitions
+- Fixed recurring generation to recheck the template workflow and to skip occurrences while the project's issue tracking is off
+- Fixed issue tracking switched off to hide a project's issues from administrators in history, time and AI usage
+- Fixed moving or renaming a project to match its subtree exactly, and moving it under another root to narrow its tree-shared versions
+- Fixed a shared version that other projects' issues use from being deleted
+- Fixed refused project keys to be named as the caller wrote them, also in a hidden project's `404`
+- Fixed unique commit prefixes and compatible abbreviations to resolve as commit refs
+- Fixed a decision source that the editor cannot open from being replaced or cleared; a source that is gone for everyone can still be replaced
+- Fixed large reads in the link graph, the timeline, the wiki sidebar and candidate searches to stay bounded
+- Fixed an MCP event stream to close once its key is no longer usable
+
+### Security
+- Stopped an API key from widening the workflow of a role its account or its person's agents hold, writing field rules on such a role, or removing the last workflow transition
+- Bound the similar issues lookup to the agent's person's right to add issues
+- Bounded secret checks and constrained redirect destinations
+- Refused a held-back administrator agent's schema discovery with an audit row, and wrote one audit row per project-reach refusal
+
+### Removed
+- Removed the unmounted kill switch and the `KILL_TOKEN` setting; delete the line from `.env` (a value left there is ignored)
+
+### Internal
+- 16 migrations (`0161` to `0176`); `0166` rewrites the audit log once and needs free disk about its size, `0168` copies AI usage into partitions, and `0174` rewrites stored text links under an exclusive lock, so plan downtime
+- Reported cognitive complexity with complexipy and ran serial tests in their own pass
+- Refreshed the bundled AI model prices
+
 ## [0.19.0] - 2026-12-18
 
 ### Added
