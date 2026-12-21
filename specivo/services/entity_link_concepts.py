@@ -46,6 +46,7 @@ from specivo.core.constants import (
     CONCEPT_MIN_CONFIDENCE_THRESHOLD,
 )
 from specivo.core.sql_ids import id_in
+from specivo.core.time_window import TimeWindow
 from specivo.models.concept import ConceptMention, EntityConcept
 from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting
@@ -201,7 +202,7 @@ async def items_concept_edges(
 
 
 async def concept_edges_of(
-    session: AsyncSession, issues: set[int], pages: set[int], limit: int
+    session: AsyncSession, issues: set[int], pages: set[int], limit: int, *, window: TimeWindow
 ) -> tuple[list[_RawEdge], bool]:
     """Confident ``mentions`` edges of many issues and pages (for path finding); and whether *limit* was hit."""
     edges: list[_RawEdge] = []
@@ -213,7 +214,10 @@ async def concept_edges_of(
         column = ConceptMention.source_wiki_page_id if pages_side else ConceptMention.source_issue_id
         rows = (
             await session.execute(
-                _mentions(columns, pages=pages_side).where(id_in(column, ids)).order_by(ConceptMention.id).limit(limit)
+                _mentions(columns, pages=pages_side)
+                .where(id_in(column, ids), window.clause(ConceptMention.created_at))
+                .order_by(ConceptMention.id)
+                .limit(limit)
             )
         ).all()
         hit = hit or len(rows) >= limit
@@ -283,6 +287,7 @@ async def concept_member_edges(hubs: HubReader, concept: NodeKey, cap: int, *, w
         statements.append(_mentions(columns, pages=True).where(ConceptMention.concept_id == concept[1]))
     edges: list[_RawEdge] = []
     for stmt in statements:
+        stmt = stmt.where(hubs.window.clause(ConceptMention.created_at))
         rows = await hubs.session.execute(stmt.order_by(ConceptMention.confidence.desc(), ConceptMention.id).limit(cap))
         for mention_id, concept_id, confidence, passage, settings, issue_id, page_id in rows:
             item: NodeKey = ("issue", issue_id) if issue_id is not None else ("wiki_page", page_id)

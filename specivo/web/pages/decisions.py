@@ -16,7 +16,8 @@
   history.
 - ``/projects/{key}/decisions/{number}/edit/``: the edit form.
 
-The writes are :mod:`specivo.web.pages.decision_actions`. Access is the REST
+The writes are :mod:`specivo.web.pages.decision_actions`; what both share is
+:mod:`specivo.web.pages.decision_page_parts`. Access is the REST
 API's (``decision_access``): reading needs ``view_issues`` or ``view_wiki``,
 else the project's 404; writing needs ``manage_decisions``, and without it no
 write control is shown. Signed-out visitors go to the login page. Every
@@ -25,110 +26,33 @@ answer is ``private, no-store``.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
 from specivo.core.database import DB_SESSION
-from specivo.services import (
-    decision_access,
-    decision_candidates,
-    decision_detail,
-    decision_forms,
-    decision_pages,
-    search_impressions,
-)
-from specivo.services.decision_service import DecisionService
+from specivo.services import decision_access, decision_candidates, decision_forms, decision_pages, search_impressions
 from specivo.services.decision_views import decisions_out
-from specivo.web.deps import ProjectForReader, WebUser, get_templates
+from specivo.web.deps import ProjectForReader, WebUser
+from specivo.web.pages.decision_page_parts import (
+    Number,
+    decision_for,
+    editing,
+    form_context,
+    list_path,
+    nav,
+    page_context,
+    readable,
+    render,
+)
 from specivo.web.pagination import LIST_PAGING, Paging
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from specivo.models.decision import Decision
-    from specivo.models.project import Project
-    from specivo.models.user import User
-
 router = APIRouter(tags=["web-decisions"], include_in_schema=False)
-_decisions = DecisionService()
-
-HEADERS = {"Cache-Control": "private, no-store"}
-#: A decision number fits int4; a larger number is a 422, not a database error.
-Number = Annotated[int, Path(ge=1, le=2_147_483_647)]
-
-
-def list_path(key: str) -> str:
-    return f"/projects/{key}/decisions/"
-
-
-def decision_path(key: str, number: int) -> str:
-    return f"/projects/{key}/decisions/{number}/"
-
-
-def render(request: Request, template: str, context: dict[str, Any], status_code: int = 200) -> Response:
-    response = get_templates().TemplateResponse(request, template, context=context, status_code=status_code)
-    response.headers.update(HEADERS)
-    return response
-
-
-def nav(user: User, project: Project) -> dict[str, Any]:
-    return {
-        "user": user,
-        "project": project,
-        "active_project": project,
-        "active_page": "decisions",
-        "decisions_path": list_path(project.key),
-        "status_labels": decision_pages.status_labels(),
-        "link_type_labels": decision_pages.link_type_labels(),
-        "form_statuses": decision_forms.FORM_STATUSES,
-    }
-
-
-async def readable(db: AsyncSession, user: User, project: Project) -> Project:
-    """*project* if *user* may read its decisions; else the project's 404."""
-    return await decision_access.project_for_reader(db, user, project.key)
-
-
-async def decision_for(db: AsyncSession, user: User, project: Project, number: int) -> Decision:
-    await readable(db, user, project)
-    return await _decisions.get(db, project, number)
-
-
-async def page_context(db: AsyncSession, user: User, project: Project, decision: Decision, **extra: Any) -> dict:
-    """The decision page's context; *extra* carries a notice or the errors of a refused write."""
-    view = await decision_detail.decision_page(db, user, project, decision)
-    return {
-        **nav(user, project),
-        "view": view,
-        "decision": view.row,
-        "known_issue_refs": view.known_issue_refs,
-        "wiki_link_keys": view.wiki_link_keys,
-        "can_manage": await decision_access.can_manage(db, user, project.id),
-        "errors": {},
-        "form": {},
-        "notice": "",
-        **extra,
-    }
-
-
-async def form_context(
-    db: AsyncSession, user: User, project: Project, form: dict[str, str], errors: dict[str, str], **extra: Any
-) -> dict:
-    """The new or edit form's context: the values, the errors, and what the source names."""
-    supersedes = decision_forms.number_of(form.get("supersedes", ""))
-    named = await decision_detail.neighbours(db, project, [supersedes] if supersedes else [])
-    return {
-        **nav(user, project),
-        "form": form,
-        "errors": errors,
-        "source_info": await decision_forms.describe_source(db, user, form.get("source", "")),
-        "relates_info": await decision_forms.describe_source(db, user, form.get("relates", "")),
-        "supersedes_info": named.get(supersedes) if supersedes else None,
-        **extra,
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -223,5 +147,5 @@ async def decision_edit_form(
     decision = await decision_for(db, user, project, number)
     await decision_access.require_manage(db, user, project)
     out = (await decisions_out(db, user, [decision]))[0]
-    context = await form_context(db, user, project, decision_forms.form_of(out), {}, editing=decision_pages.row_of(out))
+    context = await form_context(db, user, project, decision_forms.form_of(out), {}, **editing(decision, out))
     return render(request, "pages/decisions/form.html", context)

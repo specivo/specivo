@@ -110,14 +110,13 @@ from specivo.services.entity_link_nodes import (
 )
 from specivo.services.entity_link_path_edges import RowCap, item_edges
 from specivo.services.entity_link_people import PEOPLE_KINDS
+from specivo.services.entity_link_reader import GraphReader
 from specivo.services.entity_link_service import (
     AGENT_DEFAULT_KINDS,
     ALL_KINDS,
     EntityLinkService,
-    _clock,
     _finish,
     _in_window,
-    _Reader,
 )
 from specivo.services.entity_link_types import EXPANDING_TYPES, ISSUE, MEETING, WIKI_PAGE, item_type_of_search_hit
 from specivo.services.link_provenance import check_origins, confirmed_filter_value, filter_edges
@@ -210,7 +209,7 @@ class _PathSearch:
     def __init__(
         self,
         session: AsyncSession,
-        reader: _Reader,
+        reader: GraphReader,
         start: NodeKey,
         goal: NodeKey,
         kinds: frozenset[str],
@@ -222,7 +221,7 @@ class _PathSearch:
         self.kinds = kinds
         self.hub_kinds = hub_kinds
         self.window = window or TimeWindow()
-        self.clock = _clock(session, window, reader)
+        self.clock = reader.hubs.set_window(window)
         self.forward = _Side(start)
         self.backward = _Side(goal)
         # Edges to hubs are read for the hubs it steps through, and for a hub at either end, so the
@@ -331,7 +330,7 @@ class _PathSearch:
             return []
         tag_projects = await self._visible_tag_projects(issues, pages)
         edges, hit = await hub_edges_of(
-            self.session, issues, pages, self.read_hub_kinds, cap.limit, tag_projects=tag_projects
+            self.reader.hubs, issues, pages, self.read_hub_kinds, cap.limit, tag_projects=tag_projects
         )
         if self.read_hub_kinds & PEOPLE_KINDS:
             people, people_hit = await self.reader.hubs.people.item_edges(
@@ -405,7 +404,7 @@ async def find_path(
     With a *window*, only over edges inside it (see "Time window" above).
     """
     kinds, hub_kinds = path_kinds(types)
-    reader = _Reader(session, user)
+    reader = GraphReader(session, user)
     await reader.hubs.load([start, goal])
     search = _PathSearch(session, reader, start, goal, kinds, hub_kinds, window)
     meet, reason = await search.run()
@@ -644,7 +643,7 @@ async def expand_hits(session: AsyncSession, user: User, hits: Sequence[Any]) ->
     reader shared by all of them so visibility is decided in batches.
     """
     service = EntityLinkService()
-    reader = _Reader(session, user)
+    reader = GraphReader(session, user)
     out: dict[int, LinkGraph] = {}
     seen: set[NodeKey] = set()
     for index, hit in enumerate(hits):

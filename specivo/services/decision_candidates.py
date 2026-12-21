@@ -7,7 +7,7 @@ to record a decision for each one that has none.
 
 - **Typed links**: ``A decided_in B`` (the decision about A was made in B).
   It counts as recorded when a decision of the project was decided in B (B
-  itself or one of its comments) and is linked to A. Its row opens the form
+  itself or one of its comments the reader may read) and is linked to A. Its row opens the form
   with B as the source, A to link as ``relates`` and A's title as the title.
   Only links whose two ends the reader may see are offered.
 - **Extracted concepts** (only while the project extracts concepts, which
@@ -24,13 +24,15 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from specivo.core.sql_ids import id_in
 from specivo.models.decision import Decision, DecisionLink
 from specivo.models.entity_link import KIND_TYPED_LINK, EntityLink
 from specivo.models.journal import Journal
 from specivo.services.concept_extraction import extraction_enabled
+from specivo.services.decision_items import readable_notes
+from specivo.services.entity_link_reader import GraphReader
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, item_type
 
 if TYPE_CHECKING:
@@ -71,45 +73,68 @@ def _node(issue_id: int | None, page_id: int | None) -> NodeKey | None:
     return None
 
 
-async def _recorded_pairs(session: AsyncSession, project: Project) -> set[tuple[NodeKey, NodeKey]]:
-    """``(decided in, linked to)`` for every decision of *project* with a source and links."""
+def _ids_of(nodes: set[NodeKey], node_type: str) -> set[int]:
+    return {int(node_id) for kind, node_id in nodes if kind == node_type}
+
+
+async def _recorded_pairs(
+    session: AsyncSession, reader: User, project: Project, pairs: list[tuple[NodeKey, NodeKey]]
+) -> set[tuple[NodeKey, NodeKey]]:
+    """``(decided in, linked to)`` among *pairs* (``(about, decided in)``) that a decision of *project* records.
+
+    Only the decisions whose source is one of the "decided in" items (or one
+    of their comments) are read, and only their links to the "about" items,
+    so the cost follows the pairs, not the project. A comment source counts
+    only when *reader* may read the comment: a decision decided in a private
+    comment they cannot read does not hide a pair from them.
+    """
+    places = {where for _about, where in pairs}
+    abouts = {about for about, _where in pairs}
+    issue_ids, page_ids = _ids_of(places, ISSUE), _ids_of(places, WIKI_PAGE)
+    comments = select(Journal.id).where(or_(id_in(Journal.issue_id, issue_ids), id_in(Journal.wiki_page_id, page_ids)))
     rows = list(
         await session.execute(
-            select(
-                Decision.id,
-                Decision.source_issue_id,
-                Decision.source_wiki_page_id,
-                Journal.issue_id,
-                Journal.wiki_page_id,
-            )
+            select(Decision.id, Decision.source_issue_id, Decision.source_wiki_page_id, Journal)
             .outerjoin(Journal, Journal.id == Decision.source_journal_id)
-            .where(Decision.project_id == project.id)
+            .where(
+                Decision.project_id == project.id,
+                or_(
+                    id_in(Decision.source_issue_id, issue_ids),
+                    id_in(Decision.source_wiki_page_id, page_ids),
+                    Decision.source_journal_id.in_(comments.scalar_subquery()),
+                ),
+            )
         )
     )
+    readable = await readable_notes(session, reader, [row[3] for row in rows if row[3] is not None])
     sources: dict[int, NodeKey] = {}
-    for decision_id, issue_id, page_id, journal_issue, journal_page in rows:
-        node = _node(issue_id, page_id) or _node(journal_issue, journal_page)
+    for decision_id, issue_id, page_id, journal in rows:
+        if journal is not None and journal.id not in readable:
+            continue
+        node = _node(issue_id, page_id) or (_node(journal.issue_id, journal.wiki_page_id) if journal else None)
         if node is not None:
             sources[decision_id] = node
     if not sources:
         return set()
-    pairs: set[tuple[NodeKey, NodeKey]] = set()
+    recorded: set[tuple[NodeKey, NodeKey]] = set()
     for decision_id, issue_id, page_id in await session.execute(
         select(DecisionLink.decision_id, DecisionLink.target_issue_id, DecisionLink.target_wiki_page_id).where(
-            id_in(DecisionLink.decision_id, sources)
+            id_in(DecisionLink.decision_id, sources),
+            or_(
+                id_in(DecisionLink.target_issue_id, _ids_of(abouts, ISSUE)),
+                id_in(DecisionLink.target_wiki_page_id, _ids_of(abouts, WIKI_PAGE)),
+            ),
         )
     ):
         target = _node(issue_id, page_id)
         if target is not None:
-            pairs.add((sources[decision_id], target))
-    return pairs
+            recorded.add((sources[decision_id], target))
+    return recorded
 
 
 async def _described(session: AsyncSession, reader: User, nodes: set[NodeKey]) -> dict[NodeKey, LinkNode]:
     """The nodes among *nodes* the reader may see, described."""
-    from specivo.services.entity_link_service import _Reader
-
-    visibility = _Reader(session, reader)
+    visibility = GraphReader(session, reader)
     await visibility.load(nodes)
     out: dict[NodeKey, LinkNode] = {}
     for node_type in (ISSUE, WIKI_PAGE):
@@ -149,7 +174,7 @@ async def typed_link_candidates(session: AsyncSession, reader: User, project: Pr
     pairs = await _decided_in_pairs(session, project)
     if not pairs:
         return []
-    recorded = await _recorded_pairs(session, project)
+    recorded = await _recorded_pairs(session, reader, project, pairs)
     open_pairs = [pair for pair in pairs if (pair[1], pair[0]) not in recorded]
     nodes = await _described(session, reader, {node for pair in open_pairs for node in pair})
     shown = [(nodes[a], nodes[w]) for a, w in open_pairs if a in nodes and w in nodes][:CANDIDATES_MAX]

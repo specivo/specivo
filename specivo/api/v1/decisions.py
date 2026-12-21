@@ -12,8 +12,12 @@ the same as a missing one. See ``specivo.services.decision_service``.
 ``GET /`` filters: ``status`` (repeatable; ``current`` is proposed and
 accepted), ``since`` / ``until`` (the day decided, or the day recorded when
 none was given), ``decider`` (a login or a name), ``q`` (title, statement,
-rationale) and ``item`` (an issue or page: the decisions taken there or
-linked to it).
+rationale; a number also finds that decision), ``item`` (an issue or page:
+the decisions taken there or linked to it) and ``exclude`` (a number to
+leave out).
+
+``GET /link-targets/``: issues and wiki pages a link can take, for the link
+picker of the decision page (``decision_link_targets``).
 """
 
 from __future__ import annotations
@@ -35,12 +39,13 @@ from specivo.schemas.decision import (
     DecisionCreate,
     DecisionLinkCreate,
     DecisionLinkOut,
+    DecisionLinkTargetOut,
     DecisionOut,
     DecisionSupersede,
     DecisionUpdate,
     StatusFilter,
 )
-from specivo.services import decision_access, decision_relations
+from specivo.services import decision_access, decision_link_targets, decision_relations
 from specivo.services.decision_service import DecisionFilters, DecisionService, statuses_of
 from specivo.services.decision_views import decisions_out
 
@@ -63,16 +68,30 @@ async def _one(db: AsyncSession, decision: Decision, user: User) -> DecisionOut:
     return (await decisions_out(db, user, [decision]))[0]
 
 
-@router.get(f"{_BASE}/", response_model=PaginatedResponse[DecisionOut])
-async def list_decisions(
-    project_key: str,
+def _list_filters(
     status_filter: list[StatusFilter] | None = Query(None, alias="status"),
     window: TimeWindow = TIME_RANGE,
     decider: str | None = Query(None, max_length=255, description="A decider's login or name"),
-    q: str | None = Query(None, max_length=500, description="Text in the title, statement or rationale"),
+    q: str | None = Query(
+        None,
+        max_length=500,
+        description="Text in the title, statement or rationale; a number (12 or #12) also finds that decision, first",
+    ),
     item: str | None = Query(
         None, max_length=512, description="An issue (ACME-12) or page (wiki:ACME/slug): decisions tied to it"
     ),
+    exclude: int | None = Query(None, ge=1, le=2_147_483_647, description="Leave out the decision with this number"),
+) -> DecisionFilters:
+    """The list's filters from the query string (see the module docstring)."""
+    return DecisionFilters(
+        statuses=statuses_of(status_filter), window=window, decider=decider, q=q, item=item, exclude_number=exclude
+    )
+
+
+@router.get(f"{_BASE}/", response_model=PaginatedResponse[DecisionOut])
+async def list_decisions(
+    project_key: str,
+    filters: DecisionFilters = Depends(_list_filters),
     offset: int = Query(0, ge=0),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     current_user: User = Depends(get_current_user),
@@ -80,10 +99,26 @@ async def list_decisions(
 ) -> PaginatedResponse[DecisionOut]:
     """The project's decisions you may read, newest number first; see the module docstring for the filters."""
     project = await _project(db, project_key, current_user)
-    filters = DecisionFilters(statuses=statuses_of(status_filter), window=window, decider=decider, q=q, item=item)
     rows, total = await _decisions.page(db, current_user, project, filters, offset=offset, limit=limit)
     items = await decisions_out(db, current_user, rows)
     return PaginatedResponse(total_count=total, offset=offset, limit=limit, items=items)
+
+
+@router.get(f"{_BASE}/link-targets/", response_model=list[DecisionLinkTargetOut])
+async def decision_link_targets_list(
+    project_key: str,
+    q: str = Query("", max_length=300, description="An issue key or text, or wiki:KEY/text for pages only"),
+    limit: int = Query(10, ge=1, le=25),
+    offset: int = Query(0, ge=0, description="One page only: any offset past 0 answers an empty list"),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> list[DecisionLinkTargetOut]:
+    """Issues and wiki pages you may open that a link of this project's decisions can take."""
+    project = await _project(db, project_key, current_user)
+    if offset:
+        return []
+    found = await decision_link_targets.suggest(db, current_user, project, q, limit)
+    return [DecisionLinkTargetOut(key=t.key, subject=t.subject, type=t.type) for t in found]
 
 
 @router.post(f"{_BASE}/", response_model=DecisionOut, status_code=status.HTTP_201_CREATED)

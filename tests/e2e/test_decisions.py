@@ -7,6 +7,7 @@
 - Supersede a decision by a newer one: both pages say so, and the list's default
   "Current" filter hides the old one; the status filter brings it back.
 - No extracted-concept rows appear: the project has no extraction and no model.
+- Link a wiki page with the link picker, and supersede by typing the newer number.
 """
 
 from __future__ import annotations
@@ -133,4 +134,35 @@ def test_supersede_and_filter_the_list(admin_page: Page, api_client: httpx.Clien
     listing.filter.click()
     expect(listing.rows).to_have_count(1)
     expect(listing.row(old["number"])).to_be_visible()
+    tracker.assert_no_errors()
+
+
+def test_link_a_wiki_page_and_supersede_by_number(admin_page: Page, api_client: httpx.Client, project: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    key = project["key"]
+    resp = api_client.post(f"/api/v1/projects/{key}/wiki/", json={"title": "Reporting runbook", "text": "Steps."})
+    assert resp.status_code == 201, resp.text
+    old = _decision(api_client, key, "Keep reports for a year")
+    new = _decision(api_client, key, "Keep reports for two years")
+
+    decision = DecisionPage(admin_page)
+    decision.open(key, old["number"])
+    decision.wait_ready()
+    decision.link_type.select_option("documented_in")
+    decision.pick_suggestion(decision.link_target, "runbook", "Reporting runbook")
+    expect(decision.link_target).to_have_value(f"wiki:{key}/reporting-runbook")
+    decision.link_add.click()
+    expect(decision.links).to_have_count(1)
+    expect(decision.links.first).to_contain_text(f"wiki:{key}/reporting-runbook")
+
+    decision.supersede_toggle.click()
+    decision.supersede_by.click()
+    admin_page.keyboard.type(str(new["number"]), delay=30)
+    options = admin_page.locator("#sp-issue-sp-decision-by-list").get_by_role("option")
+    expect(options.first).to_contain_text(f"#{new['number']} Keep reports for two years")
+    # The decision itself is not offered: it cannot supersede itself.
+    expect(options.filter(has_text="Keep reports for a year")).to_have_count(0)
+    options.first.click()
+    decision.supersede_submit.click()
+    expect(decision.superseded_by).to_contain_text("Keep reports for two years")
     tracker.assert_no_errors()

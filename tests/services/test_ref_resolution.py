@@ -568,6 +568,31 @@ async def test_commit_prefix_folds_abbreviations(
     assert result.visible and result.url == path
 
 
+async def test_commit_prefix_does_not_follow_a_private_forge_link(
+    db_session: AsyncSession, cast: Cast, leaves: Leaves
+) -> None:
+    cast.open_issue.issue_metadata = {"commits": [SHA_PRIVATE[:8]]}
+    await db_session.commit()
+
+    result = await _one(db_session, cast.world.user("member"), f"commit:{SHA_PRIVATE[:7]}")
+
+    assert result.visible and result.url == f"/issue/{P}-1/"
+    assert result.updated_at is None
+
+
+async def test_commit_prefix_rejects_a_distinct_match_alongside_abbreviations(
+    db_session: AsyncSession, cast: Cast, leaves: Leaves
+) -> None:
+    prefix = SHA_OPEN[:7]
+    second_sha = prefix + "f" * (len(SHA_OPEN) - len(prefix))
+    cast.open_issue.issue_metadata = {"commits": [SHA_OPEN[:8], SHA_OPEN, second_sha]}
+    await db_session.commit()
+
+    result = await _one(db_session, cast.world.user("member"), f"commit:{prefix}")
+
+    assert _shape(result) == NOTHING
+
+
 async def test_commit_prefix_needs_one_distinct_visible_sha(db_session: AsyncSession, cast: Cast, leaves: Leaves):
     second_sha = "a1b2000000000000000000000000000000000000"
     cast.open_issue.issue_metadata = {"commits": [SHA_OPEN.upper(), SHA_TYPED_OPEN]}
@@ -586,12 +611,12 @@ async def test_commit_prefix_needs_one_distinct_visible_sha(db_session: AsyncSes
 
 async def test_comment_files_skip_unneeded_wiki_queries(db_session: AsyncSession, cast: Cast, leaves: Leaves):
     from specivo.services.attachment_service import AttachmentService
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
 
     admin = cast.world.user("admin")
     author = cast.world.user("author")
     attachment = ("attachment", leaves.on_comment.id)
-    reader = _Reader(db_session, admin)
+    reader = GraphReader(db_session, admin)
 
     with recorded_statements(db_session) as graph_sql:
         await reader.load([attachment])

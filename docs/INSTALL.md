@@ -16,6 +16,8 @@ make up            # docker compose up -d
 
 Open http://localhost:9933
 
+Compose pulls an application image and a matching `-media` tag for the isolated media worker.
+
 ## Offline installation
 
 If you received this as a bundle (specivo-X.Y.Z-bundle.tar.gz):
@@ -24,14 +26,14 @@ If you received this as a bundle (specivo-X.Y.Z-bundle.tar.gz):
 # 1. Extract
 tar xzf specivo-*-bundle.tar.gz
 
-# 2. Load the Docker image
+# 2. Load the application and media images
 docker load < specivo-image.tar
 
 # 3. Configure
 python3 scripts/configure.py
 
-# 4. Start
-docker compose up -d
+# 4. Start with the loaded tags
+SPECIVO_VERSION="$(cat VERSION)" docker compose up -d
 ```
 
 Open http://localhost:9933
@@ -41,8 +43,8 @@ because it holds the database and cache passwords and `SECRET_KEY`. Docker Compo
 it, so run `configure.py` and `docker compose` / `make up` as the same user, or both with `sudo`.
 
 `.env` is the only settings file. `docker compose` will not start without a `SECRET_KEY`, a
-`POSTGRES_PASSWORD` and a `VALKEY_PASSWORD` in it, and the application refuses placeholder keys and
-weak passwords for the bundled services. `configure.py` generates all three. Keep the key and never
+`POSTGRES_PASSWORD`, a `VALKEY_PASSWORD` and a `MEDIA_VALKEY_PASSWORD` in it, and the application refuses placeholder keys and
+weak passwords for the bundled services. `configure.py` generates these values. Keep the key and never
 change it on a running install: a new key signs everyone out and makes the secrets Specivo stores
 (single sign-on client secrets) unreadable. Re-running `configure.py` keeps the key already in `.env`.
 PostgreSQL applies `POSTGRES_PASSWORD` only when it first creates the data directory

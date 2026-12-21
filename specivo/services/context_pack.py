@@ -183,6 +183,7 @@ async def build(
     packed = [PackSection(a.name, a.kept, a.omitted, a.tokens) for a in allotments]
     _rank(item for section in packed for item in section.items)
     return ContextPack(
+        root=root,
         subject=ctx.root_node,
         reader="anonymous" if user.is_anonymous else user.login,
         generated_at=datetime.now(UTC),

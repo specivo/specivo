@@ -115,7 +115,7 @@ async def render_links_block(
     from specivo.models.provenance import ORIGIN_RULE
     from specivo.services.entity_link_concepts import KIND_MENTIONS
     from specivo.services.entity_link_kinds import TEXT_LINK_KINDS
-    from specivo.services.entity_link_service import _Reader  # the reader the three reads share
+    from specivo.services.entity_link_reader import GraphReader  # the reader the three reads share
     from specivo.services.link_review import mention_review_rights
     from specivo.services.typed_link_service import ItemProjects
     from specivo.web.partials.typed_links import typed_rows
@@ -126,7 +126,7 @@ async def render_links_block(
 
     # One reader and one project cache for the whole block, so the root is described, and its
     # project read, once (the block's cost must not grow with its sections or its rows).
-    reader = _Reader(db, user)
+    reader = GraphReader(db, user)
     projects = ItemProjects(db)
     # Typed links have a section of their own (both ways, with Remove), so only text links are grouped here.
     graph = await _service.get_links(
@@ -376,11 +376,17 @@ async def _shown_after(
     from specivo.web.partials.context import VIEW_CONTEXT, clamped_budget, render_panel
 
     ref = str(form.get("ref") or "")[:300]
-    if str(form.get("view") or "") != VIEW_CONTEXT:
-        return await _render_suggestions(request, db, user, ref, error=error, done=done)
-    # The decision is already saved: a hand-edited budget must not turn the answer into an error.
-    budget = clamped_budget(str(form.get("budget") or "")[:20])
-    return await render_panel(request, db, user, ref, budget=budget, focus="suggested", error=error, done=done)
+    if str(form.get("view") or "") == VIEW_CONTEXT:
+        # The decision is saved: a hand-edited budget must not turn the answer into an error.
+        budget = clamped_budget(str(form.get("budget") or "")[:20])
+        response = await render_panel(request, db, user, ref, budget=budget, focus="suggested", error=error, done=done)
+        refresh = "sp-refresh-suggestions"
+    else:
+        response = await _render_suggestions(request, db, user, ref, error=error, done=done)
+        refresh = "sp-refresh-context"
+    if done:
+        response.headers["HX-Trigger-After-Swap"] = refresh
+    return response
 
 
 def _refusal(exc: Exception) -> str:

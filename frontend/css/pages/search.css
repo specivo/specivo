@@ -8,7 +8,15 @@
 .search-box input:focus { border-color: var(--sp-border-focus); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
 .search-box .search-icon-lg { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; color: var(--sp-text-muted); }
 .search-controls { display: flex; align-items: center; gap: var(--sp-space-xl); margin-bottom: var(--sp-space-xl); }
-.search-project-label { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
+.search-controls, .scope-tabs { flex-wrap: wrap; }
+.sp-search-filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    align-items: start;
+    gap: var(--sp-space-md);
+    margin-bottom: var(--sp-space-xl);
+}
+.sp-search-project-chips { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); margin-bottom: var(--sp-space-xs); }
 .search-applied-filters { margin-bottom: var(--sp-space-lg); }
 .search-applied-toggle { display: inline-flex; align-items: center; gap: 6px; background: none; border: none; padding: 0; cursor: pointer; font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
 .search-applied-toggle:hover { color: var(--sp-text-secondary); }

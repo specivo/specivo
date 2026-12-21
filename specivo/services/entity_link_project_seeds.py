@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import false, func, or_, select, union_all
+from sqlalchemy import false, func, or_, select, true, union_all
 
 from specivo.models.entity_link import EntityLink
 from specivo.models.issue import Issue
@@ -36,10 +36,11 @@ from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.sql.elements import ColumnElement
 
     from specivo.core.time_window import TimeWindow
     from specivo.services.entity_link_model import NodeKey
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
 
 #: The kinds the ranking counts; any other kind asked for fills free seed places with recent items.
 _RANKED_KINDS = STORED_LINK_KINDS | {KIND_RELATION, KIND_PARENT, KIND_CHILD, KIND_SIMILAR}
@@ -47,7 +48,7 @@ _RANKED_KINDS = STORED_LINK_KINDS | {KIND_RELATION, KIND_PARENT, KIND_CHILD, KIN
 
 async def project_seeds(
     session: AsyncSession,
-    reader: _Reader,
+    reader: GraphReader,
     project_id: int,
     wanted: frozenset[str],
     count: int,
@@ -57,11 +58,14 @@ async def project_seeds(
 
     Only links between two items of the project that the reader may see
     are counted. The seeds come back sorted by type and id, not by their
-    score. With a *window*, only text links and relations made inside it
+    score. With a *window*, only edges dated inside it
     count, and only items that existed at its ``as_of``.
     """
     issue_ids, page_ids = await _visible_items(session, reader, project_id, window)
     issue_parts, page_parts = _scored_ends(issue_ids, page_ids, wanted, window)
+    if wanted & {KIND_PARENT, KIND_CHILD}:
+        issue_parts.extend(await _hierarchy_scores(session, reader, Issue, issue_ids, window))
+        page_parts.extend(await _hierarchy_scores(session, reader, WikiPage, page_ids, window))
     ranked: list[tuple[int, NodeKey]] = []
     for node_type, parts in ((ISSUE, issue_parts), (WIKI_PAGE, page_parts)):
         if not parts:
@@ -84,7 +88,7 @@ async def project_seeds(
 
 
 async def _visible_items(
-    session: AsyncSession, reader: _Reader, project_id: int, window: TimeWindow
+    session: AsyncSession, reader: GraphReader, project_id: int, window: TimeWindow
 ) -> tuple[Any, Any]:
     """The project's issues and live pages the reader may see (as of the window), as two id subqueries."""
     from specivo.services.issue_module_clause import module_visible_issues_clause
@@ -131,11 +135,20 @@ def _scored_ends(
         )
         for column in (IssueRelation.issue_from_id, IssueRelation.issue_to_id):
             issue_parts.append(select(column.label("id")).where(*both_issues))  # noqa: PERF401
-    if wanted & {KIND_PARENT, KIND_CHILD}:
-        for model, ids, parts in ((Issue, issue_ids, issue_parts), (WikiPage, page_ids, page_parts)):
-            parts.append(select(model.parent_id.label("id")).where(model.id.in_(ids), model.parent_id.in_(ids)))
-            parts.append(select(model.id.label("id")).where(model.id.in_(ids), model.parent_id.in_(ids)))
     return issue_parts, page_parts
+
+
+async def _hierarchy_scores(
+    session: AsyncSession, reader: GraphReader, model: Any, ids: Any, window: TimeWindow
+) -> list[Any]:
+    from specivo.services.entity_link_time import issue_parent_date
+
+    in_window: ColumnElement[bool] = true()
+    if window.active:
+        date = await issue_parent_date(session, reader.user) if model is Issue else wiki_created_at()
+        in_window = window.clause(date)
+    conditions = (model.id.in_(ids), model.parent_id.in_(ids), in_window)
+    return [select(column.label("id")).where(*conditions) for column in (model.parent_id, model.id)]
 
 
 def _text_links(issue_ids: Any, page_ids: Any, kinds: frozenset[str], window: TimeWindow) -> Any:

@@ -10,7 +10,8 @@ own words and its own screen-reader sentence, so a reader can tell them apart
 without seeing the colour or the icon:
 
 - ``person``: "Recorded by alex";
-- ``on_behalf``: "Recorded by claude-code on behalf of alex";
+- ``on_behalf``: "Recorded by claude-code on behalf of alex" (read out as
+  done for "a person you cannot see" when the directory hides the person);
 - ``autonomous``: "Recorded by build-bot (autonomous)";
 - ``unknown``: an agent whose person was not recorded, or a record with no
   known author ("Recorded by build-bot, on behalf of: unknown").
@@ -174,7 +175,10 @@ def _state(shape: dict[str, Any]) -> str:
     return STATE_UNKNOWN
 
 
-def _explain(state: str) -> str:
+def _explain(state: str, person: str | None = None) -> str:
+    """The sentence read out for *state*; *person*: whom an agent acted for, as the shape names them."""
+    if state == STATE_ON_BEHALF and person == link_provenance.HIDDEN_PERSON:
+        return _("An agent did this for a person you cannot see.")
     return {
         STATE_PERSON: _("A person did this themselves."),
         STATE_ON_BEHALF: _("An agent did this for a person."),
@@ -198,7 +202,7 @@ def recorded(shape: dict[str, Any] | None, verb: str = "recorded") -> Recorded |
         text = _("Recorded by %(who)s") % {"who": who}
     else:
         text = _("Added by %(who)s") % {"who": who}
-    return Recorded(state, text, _explain(state))
+    return Recorded(state, text, _explain(state, shape.get("on_behalf_of")))
 
 
 def accepted(shape: dict[str, Any] | None) -> Recorded | None:
@@ -215,7 +219,7 @@ def accepted(shape: dict[str, Any] | None) -> Recorded | None:
         return Recorded(
             STATE_ON_BEHALF,
             _("Accepted by %(who)s on behalf of %(name)s") % {"who": agent, "name": person},
-            _explain(STATE_ON_BEHALF),
+            _explain(STATE_ON_BEHALF, raw_person),
         )
     who = link_provenance.person_name(raw_who)
     return Recorded(STATE_PERSON, _("Accepted by %(who)s") % {"who": who}, _explain(STATE_PERSON))
@@ -235,19 +239,6 @@ def decider_names(deciders: list[DeciderOut]) -> list[str]:
         else:
             out.append(decider.display_name or decider.login or decider.name or _("someone"))
     return out
-
-
-def deciders_text(deciders: list[DeciderOut]) -> str:
-    """The deciders as the form edits them: logins and names, comma-separated (hidden users left out)."""
-    return ", ".join(_decider_token(d) for d in deciders if not d.hidden and (d.login or d.name))
-
-
-def _decider_token(d: DeciderOut) -> str:
-    """A login as is; a name in double quotes when it holds a separator, so it reads back as one name."""
-    if d.login:
-        return d.login
-    name = (d.name or "").replace('"', "'")
-    return f'"{name}"' if any(sep in name for sep in ",;") else name
 
 
 @dataclass(slots=True)

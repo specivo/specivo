@@ -4,10 +4,13 @@
    with manage_glossary (can.manage). #}
 {% from "components/macros.html" import breadcrumbs %}
 {% from "components/filter_combobox.html" import filter_combobox %}
-{% from "pages/glossary/_macros.html" import concept_fields %}
+{% from "pages/glossary/_macros.html" import concept_fields, concept_title %}
 {% set list_url = glossary_path %}
 {% set page_url = list_url ~ concept.id ~ "/" %}
 {% set editable = can.manage and concept.curated and not concept.archived %}
+{% if update_title is defined and update_title %}
+<title>{{ concept_title(concept.name, project.name, brand_name) }}</title>
+{% endif %}
 <div class="sp-glossary-concept" id="sp-glossary-concept" data-testid="glossary-concept" data-concept="{{ concept.id }}">
 {{ breadcrumbs([
   {"label": _("Home"), "url": base ~ "/"},

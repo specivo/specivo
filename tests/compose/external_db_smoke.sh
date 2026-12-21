@@ -19,7 +19,7 @@
 #   6. a URL with a libpq TLS file option is refused with the variable to set;
 #   7. scripts/pg-upgrade.sh refuses, since there is no bundled db.
 #
-#   SPECIVO_VERSION=<tag of a built specivo/specivo image> tests/compose/external_db_smoke.sh
+#   SPECIVO_VERSION=<tag of the built specivo/specivo images (with a matching -media tag)> tests/compose/external_db_smoke.sh
 #
 # Optional: SPECIVO_IMAGE, EXT_PG_IMAGE (pgvector/pgvector:pg18), SMOKE_PROJECT,
 # SMOKE_PORT (9948), SMOKE_SUBNET_PREFIX (10.213.50), KEEP=1 to leave it up.

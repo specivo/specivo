@@ -47,6 +47,7 @@ from specivo.web.pages.wiki import router as wiki_pages
 from specivo.web.partials.boards import router as board_partials
 from specivo.web.partials.context import router as context_partials
 from specivo.web.partials.dashboard import router as dashboard_partials
+from specivo.web.partials.evidence_trail import router as evidence_trail_partials
 from specivo.web.partials.issues import router as issue_partials
 from specivo.web.partials.links import router as link_partials
 from specivo.web.partials.meeting_quotes import router as meeting_quote_partials
@@ -91,6 +92,7 @@ web_router.include_router(issue_partials)
 web_router.include_router(link_partials)
 web_router.include_router(typed_link_partials)
 web_router.include_router(context_partials)
+web_router.include_router(evidence_trail_partials)
 web_router.include_router(dashboard_partials)
 web_router.include_router(notification_partials)
 web_router.include_router(board_partials)

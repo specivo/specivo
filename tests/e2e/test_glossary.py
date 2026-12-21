@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import asyncpg
@@ -110,6 +111,8 @@ def test_create_a_concept_add_aliases_with_their_counts_and_open_a_mention(admin
 
     form = NewConceptForm(admin_page)
     expect(form.form).to_be_visible()
+    form.name.fill("SSO")
+    expect(form.form.get_by_test_id("glossary-name-count")).to_contain_text("would match 2 issues and 0 wiki pages")
     form.name.fill("Single sign-on")
     form.kind.select_option("feature")
     form.create.click()
@@ -196,6 +199,7 @@ def test_merge_an_extracted_concept_without_a_reload(admin_page: Page, api_clien
     expect(concept.term("Sign-on portal")).to_be_visible()
     admin_page.wait_for_url(f"**/projects/{key}/glossary/{target['id']}/")
     assert not concept.reloaded()
+    expect(admin_page).to_have_title(re.compile(r"^Single sign-on - Glossary"))
 
     glossary = GlossaryList(admin_page)
     glossary.open(key, "extracted=1")

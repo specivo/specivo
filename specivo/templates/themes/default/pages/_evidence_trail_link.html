@@ -1,0 +1,13 @@
+{# "How this was written": a disclosure that loads the evidence trail of an agent's write when first opened.
+   evidence_trail_link(ref, version=none): ref is the write (ACME-12#3, wiki:ACME/slug with a version). #}
+{% macro evidence_trail_link(ref, version=none) %}
+<details class="sp-evidence-trail" data-testid="evidence-trail-link">
+  <summary class="sp-evidence-trail-summary">{% trans %}How this was written{% endtrans %}</summary>
+  <div class="sp-evidence-trail-body"
+       hx-get="{{ base }}/partials/evidence-trail/?ref={{ ref | urlencode }}{% if version %}&amp;version={{ version }}{% endif %}"
+       hx-trigger="toggle from:closest details once"
+       hx-swap="innerHTML">
+    <p class="sp-evidence-trail-note">{% trans %}Loading the agent's steps…{% endtrans %}</p>
+  </div>
+</details>
+{% endmacro %}

@@ -22,7 +22,7 @@
   {% if errors %}
   <div class="flash flash-error" role="alert">{% trans %}The concept was not created. Correct the fields marked below.{% endtrans %}</div>
   {% endif %}
-  {{ concept_fields("sp-gn", form, errors, kinds, kind_labels, with_match_case=true) }}
+  {{ concept_fields("sp-gn", form, errors, kinds, kind_labels, preview_url=list_url ~ "match-count/") }}
   <p class="form-hint sp-glossary-next">{% trans %}You add its other names (aliases) on the next page, with a count of what each one would match.{% endtrans %}</p>
   <div class="sp-glossary-form-actions">
     <button type="submit" class="sp-btn sp-btn-primary" data-testid="glossary-create">{% trans %}Create concept{% endtrans %}</button>

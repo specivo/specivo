@@ -14,7 +14,8 @@ WORK_WORKFLOWS = """### Start work on an issue
 
 ### Find context
 - `specivo_search(query, project_key)` -- issues, comments and pages (hybrid by default; an issue key
-  finds the issue and what mentions it; `expand=1` adds each top hit's links).
+  finds the issue and what mentions it; `expand=1` adds each top hit's links). Use
+  `project_keys=["ACME", "OPS"]` to search several projects.
 - `specivo_show_issue(issue_ref)` and `specivo_read_wiki(project_key, slug)` -- with `metadata_only=true`
   for the fields and links without the body, `search=` for one section; then
   `specivo_list_comments(issue_ref)` when `Comments: N` > 0.

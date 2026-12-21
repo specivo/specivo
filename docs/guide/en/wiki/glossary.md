@@ -54,7 +54,9 @@ Click **New concept** and fill in:
 - **Description** (optional): a sentence or two on what it means in this project. It is shown as
   plain text, with its line breaks.
 
-**Create concept** opens the new concept, where you add its aliases.
+While you type the name, the form counts the issues and wiki pages you can see that would
+match it. The preview updates when you change **Match case**. **Create concept** opens the
+new concept, where you add its aliases.
 
 ## Aliases
 

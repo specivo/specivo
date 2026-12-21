@@ -15,11 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import MAX_SEARCH_OFFSET
 from specivo.core.database import DB_SESSION
+from specivo.core.exceptions import AnonymousAccessDeniedError
 from specivo.core.search_limits import enforce_search_rate_limit
 from specivo.core.security import ANONYMOUS_SEARCH_MAX_LIMIT, ANONYMOUS_SEARCH_MAX_OFFSET
+from specivo.core.sql_ids import id_in
+from specivo.models.project import Project
 from specivo.models.search_impression import CHANNEL_WEB
 from specivo.schemas.search import SearchFilters, count_label
-from specivo.services import search_impressions, search_trace
+from specivo.services import search_impressions, search_projects, search_trace
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.project_service import ProjectService
 from specivo.services.search_keyword import SearchTimeoutError
@@ -57,6 +60,7 @@ async def search_page(  # noqa: PLR0913
     mode: str = Query("hybrid"),
     scope: str = Query("all"),
     project_key: str = Query(""),
+    project_keys: list[str] = Query(default=[]),
     mf: str = Query("", description="Metadata field slug to filter by"),
     mv: str = Query("", description="Metadata value to filter by"),
     ma: int = Query(0, description="1 if the metadata field is array-typed"),
@@ -84,22 +88,22 @@ async def search_page(  # noqa: PLR0913
         # request instead of refusing it: a browser arrives with whatever the
         # form put in the URL. The mode is left as asked, hybrid by default.
         paging = paging.bounded(max_offset=ANONYMOUS_SEARCH_MAX_OFFSET, max_per_page=ANONYMOUS_SEARCH_MAX_LIMIT)
-    offset, limit = paging.offset, paging.limit
-
-    # Resolve project_key to project_id if provided
-    project_id = None
-    if project_key:
-        try:
-            project_id = await _project_id_for(db, user, project_key)
-        except _AnonymousRefusedError:
-            return refuse_anonymous_web(request)
+    keys = search_projects.split_keys(project_keys)
+    try:
+        projects = await search_projects.resolve(
+            db, user, keys or ([project_key] if project_key else []), skip_missing=True
+        )
+    except AnonymousAccessDeniedError:
+        return refuse_anonymous_web(request)
+    # A legacy single-key link to a deleted project has always searched globally.
+    project_ids = [project.id for project in projects] if keys or projects else None
 
     # An optional metadata containment filter from mf/mv/ma; invalid or
     # incomplete pairs are ignored (treated as "no filter").
     active_filters, mf_clean, mv_clean = _metadata_filter(mf, mv, ma)
 
     # The filter reads by the field's name, and a person or version it holds by theirs.
-    mf_label, mv_label = await _metadata_filter_labels(db, user, project_id, mf_clean, mv_clean)
+    mf_label, mv_label = await _metadata_filter_labels(db, user, project_ids, mf_clean, mv_clean)
 
     tag_clean = _clean_tag_names(tag)
     if tag_clean:
@@ -112,33 +116,10 @@ async def search_page(  # noqa: PLR0913
         else:
             active_filters = active_filters.model_copy(update={"tag_names": tag_clean})
 
-    lower_bound = False
-    trace = search_trace.SearchTrace()
-    if q.strip():
-        results, total, type_counts, lower_bound, trace = await _keyword_or_hybrid(
-            db, user, q, mode, scope, project_id, offset, limit, active_filters
-        )
-    elif active_filters is not None and tag_clean:
-        results, total, type_counts = await _guarded(
-            _search_svc.filter_tagged(
-                db, user=user, project_id=project_id, scope=scope, offset=offset, limit=limit, filters=active_filters
-            ),
-            "Tag filter failed for tags=%r",
-            tag_clean,
-        )
-    elif active_filters is not None:
-        # Metadata-only listing: force the issues scope (only issues carry metadata).
-        scope = "issues"
-        results, total, type_counts = await _guarded(
-            _search_svc.filter_issues(
-                db, user=user, project_id=project_id, offset=offset, limit=limit, filters=active_filters
-            ),
-            "Metadata filter failed for mf=%r mv=%r",
-            mf_clean,
-            mv_clean,
-        )
-    else:
-        results, total, type_counts = [], 0, {}
+    if not q.strip() and active_filters is not None and not tag_clean:
+        scope = "issues"  # only issues carry metadata
+    criteria = _SearchPageQuery(q, mode, scope, project_ids, paging, active_filters)
+    results, total, type_counts, lower_bound, trace = await _results(db, user, criteria)
 
     # Audit log the search/filter query. Never for an anonymous visitor: the
     # log exists to attribute a search to somebody, a crawler would add a row
@@ -151,7 +132,7 @@ async def search_page(  # noqa: PLR0913
             db,
             request,
             user,
-            _WebSearch(q, mode, scope, project_id, offset, active_filters, results, total, type_counts, trace),
+            _WebSearch(q, mode, scope, project_ids, paging.offset, active_filters, results, total, type_counts, trace),
         )
 
     templates = get_templates()
@@ -165,7 +146,7 @@ async def search_page(  # noqa: PLR0913
             "query": q,
             "mode": mode,
             "scope": scope,
-            "project_key": project_key,
+            "projects": projects,
             "mf": mf_clean,
             "mv": mv_clean,
             "mf_label": mf_label,
@@ -190,7 +171,7 @@ class _WebSearch:
     q: str
     mode: str
     scope: str
-    project_id: int | None
+    project_ids: list[int] | None
     offset: int
     filters: SearchFilters | None
     results: list
@@ -217,8 +198,9 @@ async def _log_search(db: AsyncSession, request: Request, user: User, search: _W
             results=search.results,
             total=search.total,
             offset=search.offset,
-            project_id=search.project_id,
-            filters=search_impressions.filter_names(search.filters),
+            project_id=search.project_ids[0] if search.project_ids and len(search.project_ids) == 1 else None,
+            filters=search_impressions.filter_names(search.filters)
+            + (["projects"] if search.project_ids and len(search.project_ids) > 1 else []),
             trace=search.trace,
         )
 
@@ -246,11 +228,11 @@ def _count_labels(
 
 
 async def _metadata_filter_labels(
-    db: AsyncSession, user: User, project_id: int | None, key: str, value: str
+    db: AsyncSession, user: User, project_ids: list[int] | None, key: str, value: str
 ) -> tuple[str, str]:
     """The name of the metadata field *key* filters by, and of the person or version *value* names.
 
-    From the issue metadata schemas of the projects searched (*project_id*, or
+    From the issue metadata schemas of the projects searched (*project_ids*, or
     every project *user* may open). A value of a user or version field is
     named when *user* may see what it names; anything else reads as given.
     """
@@ -259,7 +241,6 @@ async def _metadata_filter_labels(
     from sqlalchemy import select
 
     from specivo.models.metadata_schema import MetadataSchema
-    from specivo.models.project import Project
     from specivo.services.activity_lookups import metadata_value_names
     from specivo.services.metadata_fields import field_labels, humanise
 
@@ -268,8 +249,8 @@ async def _metadata_filter_labels(
         .join(Project, Project.id == MetadataSchema.project_id)
         .where(MetadataSchema.content_type == "issue")
     )
-    if project_id is not None:
-        stmt = stmt.where(MetadataSchema.project_id == project_id)
+    if project_ids is not None:
+        stmt = stmt.where(id_in(MetadataSchema.project_id, project_ids))
     readable = await _project_svc.accessible_projects_clause(db, user)
     if readable is not None:
         stmt = stmt.where(readable)
@@ -277,37 +258,6 @@ async def _metadata_filter_labels(
     label = field_labels(schemas).get(key) or humanise(key)
     named = await metadata_value_names(db, user, schemas, {key: int(value) if value.isdigit() else value})
     return label, named.get(key, {}).get(value, value)
-
-
-class _AnonymousRefusedError(Exception):
-    """The anonymous visitor may not read the project the search is scoped to."""
-
-
-async def _project_id_for(db: AsyncSession, user: User, project_key: str) -> int | None:
-    """The id of the project *project_key* scopes the search to; ``None`` searches globally.
-
-    A visitor without an account is refused (:class:`_AnonymousRefusedError`)
-    for a key naming no project and one naming a project they may not read
-    alike. A signed-in user's unknown key falls back to a global search.
-    """
-    from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError
-
-    if user.is_anonymous:
-        # Resolved through the reader's own project lookup, so a key naming
-        # no project and one naming a project this visitor may not read are
-        # refused identically. Falling back to a global search — what the
-        # signed-in path does — would answer the two differently, and the
-        # difference is the disclosure.
-        try:
-            return (await _project_svc.get_readable_by_key(db, project_key, user)).id
-        except AnonymousAccessDeniedError:
-            raise _AnonymousRefusedError from None
-    try:
-        project = await _project_svc.get_by_key(db, project_key)
-        await _project_svc.require_project_access(db, project, user)
-    except NotFoundError:
-        return None  # Ignore invalid project key, search globally
-    return project.id
 
 
 def _metadata_filter(mf: str, mv: str, ma: int) -> tuple[SearchFilters | None, str, str]:
@@ -360,40 +310,61 @@ async def _guarded(run: Awaitable[_SearchOutcome], message: str, *args: object) 
     return [], 0, {}
 
 
-async def _keyword_or_hybrid(
-    db: AsyncSession,
-    user: User,
-    q: str,
-    mode: str,
-    scope: str,
-    project_id: int | None,
-    offset: int,
-    limit: int,
-    filters: SearchFilters | None,
-) -> tuple[list, int, dict[str, int], bool, search_trace.SearchTrace]:
-    """A full-text search: hybrid when *mode* asks for it, else keyword.
+@dataclass(frozen=True, slots=True)
+class _SearchPageQuery:
+    query: str
+    mode: str
+    scope: str
+    project_ids: list[int] | None
+    paging: Paging
+    filters: SearchFilters | None
 
-    Then whether the total is a lower bound, and the model the search ranked with.
-    """
+
+async def _results(
+    db: AsyncSession, user: User, criteria: _SearchPageQuery
+) -> tuple[list, int, dict[str, int], bool, search_trace.SearchTrace]:
     kwargs: dict[str, Any] = {
         "user": user,
-        "project_id": project_id,
-        "scope": scope,
-        "offset": offset,
-        "limit": limit,
-        "filters": filters,
+        "project_ids": criteria.project_ids,
+        "offset": criteria.paging.offset,
+        "limit": criteria.paging.limit,
+        "filters": criteria.filters,
     }
+    if criteria.query.strip():
+        return await _keyword_or_hybrid(db, criteria, kwargs)
+    if criteria.filters is None:
+        return [], 0, {}, False, search_trace.SearchTrace()
+    if criteria.filters.tag_names:
+        result = await _guarded(
+            _search_svc.filter_tagged(db, scope=criteria.scope, **kwargs),
+            "Tag filter search failed",
+        )
+    else:
+        result = await _guarded(_search_svc.filter_issues(db, **kwargs), "Metadata filter search failed")
+    return *result, False, search_trace.SearchTrace()
+
+
+async def _keyword_or_hybrid(
+    db: AsyncSession, criteria: _SearchPageQuery, kwargs: dict[str, Any]
+) -> tuple[list, int, dict[str, int], bool, search_trace.SearchTrace]:
+    """Then whether hybrid search has only a lower bound for the total, and the model it ranked with."""
     lower_bound = False
 
     async def hybrid() -> _SearchOutcome:
         nonlocal lower_bound
-        page = await _search_svc.hybrid_page(db, q, **kwargs)
+        page = await _search_svc.hybrid_page(db, criteria.query, scope=criteria.scope, **kwargs)
         lower_bound = page.total_is_lower_bound
         return page.results, page.total, page.type_counts
 
-    run = hybrid() if mode == "hybrid" else _search_svc.search(db, q, **kwargs)
+    run = (
+        hybrid()
+        if criteria.mode == "hybrid"
+        else _search_svc.search(db, criteria.query, scope=criteria.scope, **kwargs)
+    )
     with search_trace.tracing() as trace:
-        outcome = await _guarded(run, "Search failed for q=%r scope=%s mode=%s", q, scope, mode)
+        outcome = await _guarded(
+            run, "Search failed for q=%r scope=%s mode=%s", criteria.query, criteria.scope, criteria.mode
+        )
     return *outcome, lower_bound, trace
 
 

@@ -18,6 +18,8 @@ permission bound in ``check_permission``, and their router is not served.)
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -115,7 +117,9 @@ async def test_a_manage_project_read_works_for_an_agent_of_a_manager_and_an_auto
 async def test_the_webhook_list_shows_the_hook_to_an_allowed_agent_only(client: AsyncClient, setup: Setup) -> None:
     s = setup
     resp = await send(client, s.w, "for_alex", "GET", _url(s, "/webhooks/"))
-    assert resp.status_code == 200 and "hooks.example.com" in resp.text, resp.text
+    assert resp.status_code == 200, resp.text
+    [hook] = resp.json()
+    assert urlsplit(hook["url"]).hostname == "hooks.example.com"
     hidden(await send(client, s.w, "for_priya", "GET", _url(s, "/webhooks/")), "hooks.example.com")
 
 

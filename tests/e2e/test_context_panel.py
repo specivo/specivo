@@ -220,6 +220,18 @@ def test_the_wiki_page_block_loads_when_opened(admin_page: Page, api_client: htt
     tracker.assert_no_errors()
 
 
+def test_kind_icons_stay_visible_in_the_wiki_sidebar_and_on_a_phone(admin_page: Page, documented: dict):
+    admin_page.set_viewport_size({"width": 1440, "height": 900})
+    admin_page.goto(f"/projects/{documented['key']}/wiki/key-rotation-runbook/")
+    block = admin_page.get_by_test_id("wiki-context-block")
+    block.locator("summary").click()
+    expect(block.locator(".sp-context-icon").first).to_be_visible()
+
+    admin_page.set_viewport_size({"width": 390, "height": 844})
+    panel = _open_tab(admin_page, documented["root"]["key"])
+    expect(panel.locator(".sp-context-icon").first).to_be_visible()
+
+
 def test_an_issue_with_no_links_shows_the_empty_state(admin_page: Page, api_client: httpx.Client):
     project = create_project(api_client, prefix="CTE")
     lonely = create_issue(api_client, project["key"], "Nothing points here")
