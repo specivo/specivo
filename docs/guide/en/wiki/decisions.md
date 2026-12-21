@@ -93,7 +93,8 @@ The form opens with the issue, comment or page filled in as the source. Fill in:
   replaces. Once it is recorded, that decision becomes **Superseded**. The field shows which
   decision the number names.
 - **Needs an implementing issue**: untick it for a decision nothing has to be built for, such as a
-  naming rule.
+  naming rule. An accepted decision that needs one and has none is listed on the project's
+  [Knowledge health](history-linking.md#knowledge-health) page after 14 days.
 
 !!! warning "A private source"
     When the source is a private issue or a private comment, the form says so. The source stays
