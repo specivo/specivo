@@ -115,7 +115,7 @@ async def render_links_block(
     from specivo.models.provenance import ORIGIN_RULE
     from specivo.services.entity_link_concepts import KIND_MENTIONS
     from specivo.services.entity_link_kinds import TEXT_LINK_KINDS
-    from specivo.services.entity_link_service import _Reader  # the reader the three reads share
+    from specivo.services.entity_link_reader import GraphReader  # the reader the three reads share
     from specivo.services.link_review import mention_review_rights
     from specivo.services.typed_link_service import ItemProjects
     from specivo.web.partials.typed_links import typed_rows
@@ -126,7 +126,7 @@ async def render_links_block(
 
     # One reader and one project cache for the whole block, so the root is described, and its
     # project read, once (the block's cost must not grow with its sections or its rows).
-    reader = _Reader(db, user)
+    reader = GraphReader(db, user)
     projects = ItemProjects(db)
     # Typed links have a section of their own (both ways, with Remove), so only text links are grouped here.
     graph = await _service.get_links(

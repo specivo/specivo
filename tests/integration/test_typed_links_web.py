@@ -18,6 +18,8 @@ from specivo.models.entity_link import KIND_TYPED_LINK, EntityLink
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.typed_link_service import add_typed_link
 from specivo.testing.conftest_base import only_own_audit_rows
+from specivo.testing.sql_recorder import recorded_statements
+from specivo.web.partials.typed_links import typed_rows
 from tests.integration.link_graph_helpers import grant, issue, page
 from tests.integration.link_review_helpers import READING, Cast, build_cast, use_browser
 
@@ -163,3 +165,24 @@ async def test_remove_follows_each_source_project(client, db_session, cast):
     assert 'data-testid="typed-link-remove"' in row(rows[own.id])
     assert 'data-testid="typed-link-remove"' not in row(rows[foreign.id])
     assert 'data-testid="typed-link-form"' in html
+
+
+async def test_typed_link_reads_batch_project_lookups_for_incoming_links(db_session, cast):
+    db, world = db_session, cast.world
+    root = await issue(db, world, world.home, "Release checklist")
+    root_key = ("issue", root.id)
+    query_counts = []
+    for count in (1, 6):
+        sources = [await page(db, world, world.home, f"Checklist {count}-{n}") for n in range(count)]
+        for source in sources:
+            await add_typed_link(db, cast.alex, ("wiki_page", source.id), root_key, "documents")
+        await db.commit()
+
+        with recorded_statements(db) as statements:
+            block = await typed_rows(db, cast.alex, root_key)
+
+        assert len(block["typed"]) == (1 if count == 1 else 7)
+        assert all(row["can_remove"] for row in block["typed"])
+        project_queries = [sql for sql in statements if "JOIN projects ON projects.id = wikis.project_id" in sql]
+        query_counts.append(len(project_queries))
+    assert query_counts == [3, 3]

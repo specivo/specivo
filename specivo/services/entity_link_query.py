@@ -110,6 +110,7 @@ from specivo.services.entity_link_nodes import (
 )
 from specivo.services.entity_link_path_edges import RowCap, item_edges
 from specivo.services.entity_link_people import PEOPLE_KINDS
+from specivo.services.entity_link_reader import GraphReader
 from specivo.services.entity_link_service import (
     AGENT_DEFAULT_KINDS,
     ALL_KINDS,
@@ -117,7 +118,6 @@ from specivo.services.entity_link_service import (
     _clock,
     _finish,
     _in_window,
-    _Reader,
 )
 from specivo.services.entity_link_types import EXPANDING_TYPES, ISSUE, MEETING, WIKI_PAGE, item_type_of_search_hit
 from specivo.services.link_provenance import check_origins, confirmed_filter_value, filter_edges
@@ -210,7 +210,7 @@ class _PathSearch:
     def __init__(
         self,
         session: AsyncSession,
-        reader: _Reader,
+        reader: GraphReader,
         start: NodeKey,
         goal: NodeKey,
         kinds: frozenset[str],
@@ -405,7 +405,7 @@ async def find_path(
     With a *window*, only over edges inside it (see "Time window" above).
     """
     kinds, hub_kinds = path_kinds(types)
-    reader = _Reader(session, user)
+    reader = GraphReader(session, user)
     await reader.hubs.load([start, goal])
     search = _PathSearch(session, reader, start, goal, kinds, hub_kinds, window)
     meet, reason = await search.run()
@@ -644,7 +644,7 @@ async def expand_hits(session: AsyncSession, user: User, hits: Sequence[Any]) ->
     reader shared by all of them so visibility is decided in batches.
     """
     service = EntityLinkService()
-    reader = _Reader(session, user)
+    reader = GraphReader(session, user)
     out: dict[int, LinkGraph] = {}
     seen: set[NodeKey] = set()
     for index, hit in enumerate(hits):

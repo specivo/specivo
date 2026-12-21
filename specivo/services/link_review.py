@@ -171,12 +171,12 @@ def _state(row: Any) -> str:
 
 async def _find_visible(session: AsyncSession, actor: User, prefix: str, row_id: int) -> _Found:
     """The row of the edge and its raw edge, when *actor* may see the edge; else the same 404 either way."""
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
 
     model = MODEL_OF_PREFIX[prefix]
     row = (await session.execute(select(model).where(model.id == row_id))).scalar_one_or_none()
     found = None if row is None else await _FINDERS[prefix](session, row)
-    if found is None or not await _sees(_Reader(session, actor), prefix, found):
+    if found is None or not await _sees(GraphReader(session, actor), prefix, found):
         raise _not_found()
     # Locked only once the caller may see it; read again under the lock.
     stmt = select(model).where(model.id == row_id).with_for_update().execution_options(populate_existing=True)
@@ -335,13 +335,13 @@ async def _require_person_sees(session: AsyncSession, actor: User, prefix: str, 
     403 ``on_behalf_of_not_permitted``, audited without naming an item.
     """
     from specivo.models.user import User as UserModel
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
 
     principal = acting_principal.principal_for(actor.id)
     if principal is None or not principal.acts_for_someone_else:
         return
     person = await session.get(UserModel, principal.on_behalf_of_id)
-    if person is None or not await _sees(_Reader(session, person), prefix, found):
+    if person is None or not await _sees(GraphReader(session, person), prefix, found):
         permission, project_id = found.grants[0]
         await acting_principal.refuse(
             session, actor, principal, permission, project_id, acting_principal.CODE_NOT_PERMITTED

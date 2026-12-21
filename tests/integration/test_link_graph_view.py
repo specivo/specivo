@@ -337,7 +337,7 @@ async def test_graph_labels_are_escaped_in_the_page(client, db_session, world):
 
 async def test_a_graph_read_returns_at_most_the_edge_cap(client, db_session, world, monkeypatch):
     """A densely linked project cannot send thousands of edges: the read is cut and says so."""
-    from specivo.services import entity_link_service
+    from specivo.services import entity_link_reader
 
     a = await issue(db_session, world, world.home, "Hub issue")
     others = [await issue(db_session, world, world.home, f"Leaf {n}") for n in range(5)]
@@ -349,7 +349,7 @@ async def test_a_graph_read_returns_at_most_the_edge_cap(client, db_session, wor
     whole = (await client.get(f"/api/v1/projects/{world.home.key}/links/?kinds=relation", headers=headers)).json()
     assert len(whole["edges"]) == 5 and whole["truncated"] is False
 
-    monkeypatch.setattr(entity_link_service, "ENTITY_LINKS_MAX_EDGES", 3)
+    monkeypatch.setattr(entity_link_reader, "ENTITY_LINKS_MAX_EDGES", 3)
     cut = (await client.get(f"/api/v1/projects/{world.home.key}/links/?kinds=relation", headers=headers)).json()
     assert len(cut["edges"]) == 3 and cut["truncated"] is True
 

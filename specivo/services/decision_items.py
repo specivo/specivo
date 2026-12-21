@@ -20,7 +20,7 @@ readable by the person too.
 reader may be shown: a source or a target the reader may not open is left
 out entirely (no key, no title, no hint that there was one), exactly as when
 there is none. Visibility goes through the link graph's reader
-(``entity_link_service._Reader``), the same rules as every other read.
+(``entity_link_reader.GraphReader``), the same rules as every other read.
 """
 
 from __future__ import annotations
@@ -398,7 +398,7 @@ async def load_view(
     session: AsyncSession, reader: User, decisions: Iterable[Decision], links: Iterable[DecisionLink] = ()
 ) -> ItemsView:
     """What *reader* may be shown of the sources of *decisions* and the targets of *links*, in a few queries."""
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
 
     decisions = list(decisions)
     journal_ids = {d.source_journal_id for d in decisions if d.source_journal_id is not None}
@@ -408,7 +408,7 @@ async def load_view(
     await _load_meetings(session, reader, decisions, view)
     if not nodes:
         return view
-    visibility = _Reader(session, reader)
+    visibility = GraphReader(session, reader)
     await visibility.load(nodes)
     visible = {node for node in nodes if visibility.visible(node)}
     view.comments = await _readable_comments(session, reader, journals, visible)

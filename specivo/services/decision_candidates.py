@@ -107,9 +107,9 @@ async def _recorded_pairs(session: AsyncSession, project: Project) -> set[tuple[
 
 async def _described(session: AsyncSession, reader: User, nodes: set[NodeKey]) -> dict[NodeKey, LinkNode]:
     """The nodes among *nodes* the reader may see, described."""
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
 
-    visibility = _Reader(session, reader)
+    visibility = GraphReader(session, reader)
     await visibility.load(nodes)
     out: dict[NodeKey, LinkNode] = {}
     for node_type in (ISSUE, WIKI_PAGE):
