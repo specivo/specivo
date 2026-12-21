@@ -11,6 +11,11 @@ which every path that sets a principal imports.
   person's own only, never as the own file of whoever the agent works for
   after an administrator moves it (``agent_write_guard``).
 - A time entry (``time_entries``) records the person the agent logged it for.
+- A history entry, a wiki version (``wiki_contents``) and an issue record the
+  agent session (connection window) they were written in, the start of their
+  evidence trail (``evidence_trail``). Any API key call records it, a person's
+  own key included; a signed-in session has none. It is a value copied from the
+  context, so the write runs no extra statement.
 
 Only a service account working for a person records one; a person's own
 key, an autonomous agent and a signed-in session record nothing.
@@ -23,8 +28,10 @@ from typing import Any
 from sqlalchemy import event
 
 from specivo.models.attachment import Attachment
+from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.time_entry import TimeEntry
+from specivo.models.wiki import WikiContent
 from specivo.services import acting_principal
 
 
@@ -38,6 +45,28 @@ def _attribute_journal(_mapper: Any, _connection: Any, journal: Journal) -> None
         journal.api_key_id = principal.api_key_id
     if journal.on_behalf_of_id is None:
         journal.on_behalf_of_id = principal.on_behalf_of_id
+    if journal.agent_session_id is None:
+        journal.agent_session_id = principal.agent_session_id
+
+
+def _session_of(author_id: int | None) -> int | None:
+    """The agent session of the current principal when *author_id* is its actor, else None."""
+    principal = acting_principal.principal_for(author_id) if author_id is not None else None
+    return principal.agent_session_id if principal is not None else None
+
+
+@event.listens_for(WikiContent, "before_insert")
+def _attribute_wiki_version(_mapper: Any, _connection: Any, content: WikiContent) -> None:
+    """Record the agent session a wiki version was written in."""
+    if content.agent_session_id is None:
+        content.agent_session_id = _session_of(content.author_id)
+
+
+@event.listens_for(Issue, "before_insert")
+def _attribute_issue(_mapper: Any, _connection: Any, issue: Issue) -> None:
+    """Record the agent session an issue was created in."""
+    if issue.agent_session_id is None:
+        issue.agent_session_id = _session_of(issue.author_id)
 
 
 @event.listens_for(Attachment, "before_insert")

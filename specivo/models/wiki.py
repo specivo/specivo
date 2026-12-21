@@ -98,6 +98,10 @@ class WikiContent(Base, TimestampMixin):
     text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     comments: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    # The agent session (connection window, ``agent_sessions.id``) the row was written in, stamped on
+    # insert from the acting principal (``acted_for_stamps``); the evidence trail starts here. A plain
+    # integer like ``security_audit_logs.agent_session_id``: the audit rows outlive the session row.
+    agent_session_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # True on the page's highest version only. Kept by the database (trg_wiki_contents_current
     # and trg_wiki_contents_current_moved, migration 0142) for every path that writes a
     # version; keyword search reads only current versions. Never set it from Python. A new

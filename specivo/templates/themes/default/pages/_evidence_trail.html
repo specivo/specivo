@@ -1,0 +1,48 @@
+{# The evidence trail of an agent's write (specivo.services.evidence_trail.read), newest step first.
+   Expects: trail, user. Loaded into a "How this was written" disclosure (pages/_evidence_trail_link.html). #}
+{% set kind_labels = {'search': _('Search'), 'read': _('Read'), 'write': _('Write')} %}
+<div class="sp-evidence-trail-content" data-testid="evidence-trail">
+  {% if trail.entries %}
+  <ol class="sp-evidence-trail-list">
+    {% for entry in trail.entries %}
+    <li class="sp-evidence-trail-step" data-kind="{{ entry.kind }}">
+      <span class="sp-evidence-trail-kind">{{ kind_labels[entry.kind] }}</span>
+      {% if entry.kind == 'search' %}
+        {% if entry.query %}
+        <span class="sp-evidence-trail-query">“{{ entry.query }}”</span>
+        {% else %}
+        <span class="sp-evidence-trail-query">{% trans %}a search{% endtrans %}</span>
+        {% endif %}
+        {% if entry.result_count is not none %}
+        <span class="sp-evidence-trail-action">{% trans count=entry.result_count %}{{ count }} result{% pluralize %}{{ count }} results{% endtrans %}</span>
+        {% endif %}
+      {% else %}
+        <span class="sp-evidence-trail-action">{{ entry.action }}</span>
+        {% if entry.target %}<span class="sp-evidence-trail-target">{{ entry.target }}</span>{% endif %}
+      {% endif %}
+      <time class="sp-evidence-trail-time" datetime="{{ entry.at.isoformat() }}">{{ entry.at | localdt(user.timezone) }}</time>
+      {% if entry.opened %}
+      <span class="sp-evidence-trail-opened">{% trans %}Read after this search:{% endtrans %} {{ entry.opened | join(', ') }}</span>
+      {% endif %}
+      {% if entry.boundary %}
+      <span class="sp-evidence-trail-boundary">{% trans %}The session's previous write to this item: the trail starts here.{% endtrans %}</span>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p class="sp-evidence-trail-note">{% trans %}No earlier steps of this agent session are recorded.{% endtrans %}</p>
+  {% endif %}
+  {% if trail.hidden %}
+  <p class="sp-evidence-trail-note">{% trans %}Some steps are not visible to you.{% endtrans %}</p>
+  {% endif %}
+  {% if trail.truncated %}
+  <p class="sp-evidence-trail-note">{% trans %}Older steps are not shown.{% endtrans %}</p>
+  {% endif %}
+  <p class="sp-evidence-trail-note">
+    {% trans days=trail.retention_days %}Only what the agent searched and read in Specivo, up to {{ days }} days back. A read shows what was available to the agent, not what it relied on.{% endtrans %}
+    {% if trail.session_row_id %}
+    <a href="{{ base }}/projects/{{ trail.write.project_key }}/agent-sessions/{{ trail.session_row_id }}/">{% trans %}Open the agent session{% endtrans %}</a>
+    {% endif %}
+  </p>
+</div>
