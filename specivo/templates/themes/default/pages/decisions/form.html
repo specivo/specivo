@@ -106,7 +106,7 @@
     <p class="form-hint" id="{{ p }}-source-hint">
       {% if source_info %}<span data-testid="decision-form-source">{% if source_info.type == "comment" %}{% trans title=source_info.title %}A comment on %(title)s.{% endtrans %}{% else %}{{ source_info.title }}.{% endif %}</span>
       {% else %}{% trans %}An issue (ACME-12), one of its comments (ACME-12#3) or a wiki page (wiki:ACME/page-name).{% endtrans %}{% endif %}
-      {% if hidden_source is defined and hidden_source and not source_info %} <span data-testid="decision-source-hidden">{% trans %}This decision has a source you cannot open; entering one here replaces it.{% endtrans %}</span>{% endif %}
+      {% if hidden_source is defined and hidden_source %} <span data-testid="decision-source-hidden">{% trans %}This decision has a source you cannot open, so you cannot change or clear it. Leave this field empty to keep it.{% endtrans %}</span>{% endif %}
     </p>
     {% if source_info and source_info.private %}
     <p class="sp-decision-warning" role="note" data-testid="decision-private-warning">{% trans %}This source is private. The source stays hidden from people who cannot open it, but the title and the statement you write here are visible to everyone who reads the project's decisions.{% endtrans %}</p>
