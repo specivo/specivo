@@ -199,7 +199,7 @@ def test_login_url_without_a_prefix(no_prefix: None) -> None:
     [
         ("/my/profile/", f"{PREFIX}/my/profile/"),
         (f"{PREFIX}/projects/?x=1", f"{PREFIX}/projects/?x=1"),
-        ("https://idp.example/authorize?x=1", "https://idp.example/authorize?x=1"),
+        ("https://example.test/guide/", f"{PREFIX}/"),
         ("?local=1", "?local=1"),
     ],
 )
