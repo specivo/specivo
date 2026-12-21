@@ -39,7 +39,7 @@ which also binds an agent by the person it acts for) and issues and live
 pages the reader may see (``DecisionEdges.item_clause``). A meeting the
 reader may not open therefore gives no node, no edge, no quote and takes no
 place under the cap, exactly like one that does not exist; the reader's own
-filter (``entity_link_service._Reader``) checks every end again. Every edge
+filter (``entity_link_reader.GraphReader``) checks every end again. Every edge
 carries the meeting's start as its time (``at``), and a read's window bounds
 it in SQL (``since``, ``until``, ``as_of``): a meeting that had not started
 at ``as_of`` gives no edge.
@@ -114,7 +114,7 @@ _Read = Callable[["_Frontier", "TimeWindow", int], Awaitable[tuple[list[_RawEdge
 
 
 class MeetingEdges:
-    """The meeting edges one reader may see, read in batches; the meeting half of ``_Reader``.
+    """The meeting edges one reader may see, read in batches; the meeting half of ``GraphReader``.
 
     The item checks (issues, live pages) and the window come from the
     reader's ``DecisionEdges`` and ``HubReader``; the meetings' read rule is

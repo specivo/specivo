@@ -586,12 +586,12 @@ async def test_commit_prefix_needs_one_distinct_visible_sha(db_session: AsyncSes
 
 async def test_comment_files_skip_unneeded_wiki_queries(db_session: AsyncSession, cast: Cast, leaves: Leaves):
     from specivo.services.attachment_service import AttachmentService
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
 
     admin = cast.world.user("admin")
     author = cast.world.user("author")
     attachment = ("attachment", leaves.on_comment.id)
-    reader = _Reader(db_session, admin)
+    reader = GraphReader(db_session, admin)
 
     with recorded_statements(db_session) as graph_sql:
         await reader.load([attachment])

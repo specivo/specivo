@@ -1,7 +1,7 @@
 """The neighbourhood a context pack ranks: two link graph reads for the reader, and the way to each item.
 
 Both reads go through :meth:`EntityLinkService.get_links` with the caller as
-the reader (one ``_Reader`` shared by both), so every item, edge and count
+the reader (one ``GraphReader`` shared by both), so every item, edge and count
 here is one the reader may see, and the reads filter before they cap:
 
 1. **First hop**, every kind the pack uses: text links, typed links,
@@ -150,10 +150,11 @@ async def gather(
     suggestions: bool,
 ) -> Neighbourhood:
     """The items around *root* that *user* may see, each with its best way; see the module docstring."""
-    from specivo.services.entity_link_service import EntityLinkService, _Reader  # the reader both reads share
+    from specivo.services.entity_link_reader import GraphReader
+    from specivo.services.entity_link_service import EntityLinkService  # the reader both reads share
 
     service = EntityLinkService()
-    reader = _Reader(session, user)
+    reader = GraphReader(session, user)
     kinds = FIRST_HOP_KINDS | ({KIND_SIMILAR} if suggestions else frozenset())
     first = await service.get_links(
         session, user, root, kinds=kinds, limit=CONTEXT_PACK_HOP1_LIMIT, reader=reader, window=window

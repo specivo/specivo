@@ -45,7 +45,7 @@ in batches:
   their refs so an issue key never claims them.
 - :meth:`ItemType.load_visible`: the subset of some ids the reader may see,
   with the same permission checks as the rest of the product. The reader
-  (``entity_link_service._Reader``) caches the answers per type.
+  (``entity_link_reader.GraphReader``) caches the answers per type.
 - :meth:`ItemType.describe`: the display data (``LinkNode``) of some ids.
 
 ``entity_link_service`` (the reader's ``load`` / ``visible``, the node
@@ -122,7 +122,7 @@ class UnknownItemTypeError(NotFoundError):
 
 
 class VisibilityReader(Protocol):
-    """What a handler needs of ``entity_link_service._Reader``: the reader, and its cached answers."""
+    """What a handler needs of ``entity_link_reader.GraphReader``: the reader, and its cached answers."""
 
     session: AsyncSession
     user: User

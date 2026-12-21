@@ -46,6 +46,7 @@ from sqlalchemy import and_, or_, select
 
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in
 from specivo.models.entity_link import KIND_TYPED_LINK, TYPED_LINK_TYPES, EntityLink
 from specivo.models.link_suggestion import (
     ITEM_ISSUE,
@@ -187,9 +188,9 @@ def not_found() -> NotFoundError:
 
 async def require_visible(session: AsyncSession, user: User, items: Iterable[Item]) -> None:
     """Refuse (not found) an item *user* may not see, or that does not exist (or is in the trash), alike."""
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
 
-    reader = _Reader(session, user)
+    reader = GraphReader(session, user)
     wanted = list(items)
     await reader.load(wanted)
     if not all(reader.visible(item) for item in wanted):
@@ -198,11 +199,11 @@ async def require_visible(session: AsyncSession, user: User, items: Iterable[Ite
 
 async def _ends(session: AsyncSession, source: Item, target: Item) -> tuple[int, str, int, str]:
     """``(source project, source ref, target project, target ref)``; checks no visibility."""
-    from specivo.services.link_suggestion_service import _item_info
+    from specivo.services.link_suggestion_service import item_info
 
     try:
-        source_project_id, source_ref = await _item_info(session, source)
-        target_project_id, target_ref = await _item_info(session, target)
+        source_project_id, source_ref = await item_info(session, source)
+        target_project_id, target_ref = await item_info(session, target)
     except NotFoundError:
         raise not_found() from None
     return source_project_id, source_ref, target_project_id, target_ref
@@ -226,15 +227,6 @@ async def require_permission(session: AsyncSession, actor: User, source: Item, t
     await acting_principal.require(session, actor, permission, project_id, [source, target])
 
 
-async def may_link_from(session: AsyncSession, user: User, item: Item, project_id: int) -> bool:
-    """Whether *user* holds the permission adding or removing a typed link from *item* needs (for the buttons)."""
-    from specivo.services.permission_service import check_permission
-
-    if user.is_anonymous:
-        return False
-    return await check_permission(user, project_id, edit_permission(item), session)
-
-
 def _project_query(kind: str, ids: set[int]) -> Select[int, Project]:
     """``(item id, Project)`` of the issues or wiki pages *ids*."""
     from specivo.models.issue import Issue
@@ -242,28 +234,25 @@ def _project_query(kind: str, ids: set[int]) -> Select[int, Project]:
     from specivo.models.wiki import Wiki, WikiPage
 
     if kind == ITEM_ISSUE:
-        return select(Issue.id, Project).join(Project, Project.id == Issue.project_id).where(Issue.id.in_(ids))
+        return select(Issue.id, Project).join(Project, Project.id == Issue.project_id).where(id_in(Issue.id, ids))
     return (
         select(WikiPage.id, Project)
         .join(Wiki, Wiki.id == WikiPage.wiki_id)
         .join(Project, Project.id == Wiki.project_id)
-        .where(WikiPage.id.in_(ids))
+        .where(id_in(WikiPage.id, ids))
     )
 
 
 class ItemProjects:
     """The projects of issues and wiki pages, read in one query per item type and held for one request.
 
-    Holding the ``Project`` rows keeps them in the session's identity map
-    (which holds its objects weakly), so the permission checks that follow
-    (``check_permission`` gets the project by id) run no query of their own.
+    Permissions for the Links block are checked in batches across these projects.
     A missing item has no project.
     """
 
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
         self._projects: dict[Item, Project | None] = {}
-        self._may_link: dict[Item, bool] = {}
 
     async def load(self, items: Iterable[Item]) -> None:
         """Read the projects of those *items* not read yet."""
@@ -273,7 +262,7 @@ class ItemProjects:
             ids = {item_id for item_kind, item_id in wanted if item_kind == kind}
             if ids:
                 rows = await self.session.execute(_project_query(kind, ids))
-                found.update({(kind, item_id): project for item_id, project in rows.tuples()})
+                found.update({(kind, item_id): project for item_id, project in rows})
         for item in wanted:
             self._projects[item] = found.get(item)
 
@@ -283,13 +272,23 @@ class ItemProjects:
         project = self._projects[(str(item[0]), int(item[1]))]
         return None if project is None else project.id
 
-    async def may_link_from(self, user: User, item: Item) -> bool:
-        """:func:`may_link_from` for *item*, answered once per item."""
-        key = (str(item[0]), int(item[1]))
-        if key not in self._may_link:
-            project_id = await self.project_id(key)
-            self._may_link[key] = project_id is not None and await may_link_from(self.session, user, key, project_id)
-        return self._may_link[key]
+    async def linkable_sources(self, user: User, items: Iterable[Item]) -> set[Item]:
+        """Items whose source project grants the link edit permission to *user*."""
+        from specivo.services.permission_service import projects_granting
+
+        if user.is_anonymous:
+            return set()
+        keys = {(str(kind), int(item_id)) for kind, item_id in items}
+        await self.load(keys)
+        by_permission: dict[Permission, dict[Item, Project]] = {}
+        for item in keys:
+            if (project := self._projects[item]) is not None:
+                by_permission.setdefault(edit_permission(item), {})[item] = project
+        editable: set[Item] = set()
+        for permission, candidates in by_permission.items():
+            granted = await projects_granting(self.session, user, set(candidates.values()), permission)
+            editable.update(item for item, project in candidates.items() if project.id in granted)
+        return editable
 
 
 # -- 4. the row ---------------------------------------------------------------------
@@ -316,12 +315,12 @@ async def find_between(session: AsyncSession, a: Item, b: Item) -> EntityLink | 
 async def _insert(
     session: AsyncSession, ends: tuple[Item, Item], projects: tuple[int, int], target_ref: str, link_type: str
 ) -> EntityLink:
-    from specivo.services.entity_link_service import _lock_projects
+    from specivo.services.entity_link_service import lock_link_projects
 
     source, target = ends
     source_project_id, target_project_id = projects
     # Both projects' link locks: a concurrent add of the same pair waits here and then sees this row.
-    await _lock_projects(session, [source_project_id, target_project_id])
+    await lock_link_projects(session, [source_project_id, target_project_id])
     existing = await find_between(session, source, target)
     if existing is not None:
         raise LinkExistsError(existing.id, existing.link_type)

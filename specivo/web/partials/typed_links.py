@@ -26,7 +26,7 @@ from specivo.web.deps import get_current_user_optional, login_redirect
 
 if TYPE_CHECKING:
     from specivo.models.user import User
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
     from specivo.services.typed_link_service import ItemProjects
 
 router = APIRouter(prefix="/partials", tags=["web-partials"], include_in_schema=False)
@@ -54,7 +54,7 @@ async def typed_rows(
     user: User,
     root: NodeKey,
     *,
-    reader: _Reader | None = None,
+    reader: GraphReader | None = None,
     projects: ItemProjects | None = None,
 ) -> dict[str, Any]:
     """The typed links of *root* both ways, each with whether *user* may remove it, and whether they may add one.
@@ -73,7 +73,7 @@ async def typed_rows(
     )
     nodes = {n.ref: n for n in graph.nodes}
     may = projects if projects is not None else ItemProjects(db)
-    await may.load(_sources(graph, root))
+    editable = await may.linkable_sources(user, _sources(graph, root))
     rows = []
     for edge in graph.edges:
         outgoing = edge.direction == "out"
@@ -91,13 +91,13 @@ async def typed_rows(
                 "url": node.url,
                 "status": node.status,
                 "origin": describe_label(edge.provenance),
-                "can_remove": source_key is not None and await may.may_link_from(user, source_key),
+                "can_remove": source_key in editable,
             }
         )
     return {
         "typed": rows,
         "typed_truncated": graph.truncated,
-        "can_add_link": await may.may_link_from(user, root),
+        "can_add_link": root in editable,
         "link_types": type_choices(),
         "targets_url": f"/partials/links/targets/?ref={_root_ref(graph, root)}",
     }
@@ -155,11 +155,11 @@ async def _matching_pages(db: AsyncSession, user: User, root: NodeKey, q: str) -
     """Up to ``_PAGE_SUGGESTIONS`` pages of *root*'s project matching *q* that *user* may see, *root* excluded."""
     from specivo.models.project import Project
     from specivo.models.wiki import Wiki, WikiPage
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
     from specivo.services.entity_link_types import wiki_ref
-    from specivo.services.link_suggestion_service import _item_info
+    from specivo.services.link_suggestion_service import item_info
 
-    project_id, _ref = await _item_info(db, (str(root[0]), int(root[1])))
+    project_id, _ref = await item_info(db, (str(root[0]), int(root[1])))
     stmt = (
         select(WikiPage.id, WikiPage.title, WikiPage.slug, Project.key)
         .join(Wiki, Wiki.id == WikiPage.wiki_id)
@@ -174,7 +174,7 @@ async def _matching_pages(db: AsyncSession, user: User, root: NodeKey, q: str) -
             or_(WikiPage.title.ilike(f"%{escaped}%", escape="\\"), WikiPage.slug.ilike(f"%{escaped}%", escape="\\"))
         )
     found = [row for row in (await db.execute(stmt)).all() if ("wiki_page", row.id) != tuple(root)]
-    reader = _Reader(db, user)
+    reader = GraphReader(db, user)
     await reader.load([("wiki_page", row.id) for row in found])
     return [
         {"key": wiki_ref(row.key, row.slug), "subject": row.title}

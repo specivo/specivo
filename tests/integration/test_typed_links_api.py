@@ -199,3 +199,24 @@ async def test_an_agent_add_and_remove_are_audited_with_the_key(client, db_sessi
         assert row.details["edge"] == link_id
         assert row.details["api_key_id"] == key_id
         assert (row.details["ref"], row.details["other_ref"]) == (_wiki(world, spec.slug), target.display_key)
+
+
+async def test_a_project_limited_key_cannot_remove_a_link_from_another_project(client, db_session, cast):
+    db, world = db_session, cast.world
+    await grant(db, cast.alex, world.hidden, _EDITING)
+    source = await page(db, world, world.hidden, "Operations playbook")
+    target = await issue(db, world, world.home, "Rotate credentials")
+    source_ref = f"wiki:{world.hidden.key}/{source.slug}"
+    await use_browser(client, cast.alex)
+    added = await _post(client, source_ref, target.display_key)
+
+    assert added.status_code == 201, added.text
+    link_id = added.json()["id"]
+    await use_key(client, db, cast.alex, scopes={"projects": [world.home.id]})
+    refused = await client.delete(f"/api/v1/links/{link_id}/")
+
+    assert refused.status_code == 404, refused.text
+    assert source_ref not in refused.text and source.title not in refused.text
+    await use_browser(client, cast.alex)
+    (edge,) = await _typed(client, f"/api/v1/issues/{target.display_key}/links/")
+    assert edge["id"] == link_id

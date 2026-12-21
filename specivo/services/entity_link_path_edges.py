@@ -66,7 +66,7 @@ async def item_edges(
 
     One query per edge family, each with at most ``cap.limit`` rows, and each
     keeping in SQL, before the limit, only rows the reader's own filter would
-    keep (``_Reader.filter`` checks them again): both ends issues or live
+    keep (``GraphReader.filter`` checks them again): both ends issues or live
     pages the reader may see (``cap.items``), a text link's comment one they
     may read, and not the own-wiki reading of a ``[[KEY:Page]]`` link they see
     as a link into KEY (``cap.own_reading``). A target is judged where it is

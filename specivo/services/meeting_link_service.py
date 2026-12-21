@@ -174,9 +174,9 @@ def target_of(link: _Targeted) -> tuple[str, int]:
 
 async def visible_items(session: AsyncSession, user: User, items: list[tuple[str, int]]) -> set[tuple[str, int]]:
     """The items among *items* that *user* may see."""
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
 
-    reader = _Reader(session, user)
+    reader = GraphReader(session, user)
     await reader.load(items)
     return {item for item in items if reader.visible(item)}
 
