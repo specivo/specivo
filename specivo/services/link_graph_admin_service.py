@@ -317,7 +317,7 @@ async def _rebuild_page(
         upto = bisect_right(ids, last_id)
         async with factory() as session:
             defer_entity_links(session)
-            failed = await service.rebuild_sources(session, [(source_type, i) for i in batch])
+            failed = await service.rebuild_sources(session, [(source_type, i) for i in batch], source_dated=True)
             stats = _add_counts(run.stats, rebuilt=len(batch) - len(failed), skipped=upto - counted - len(batch))
             cursor: dict[str, Any] = {"phase": source_type, "last_id": last_id}
             if failed:
@@ -342,7 +342,7 @@ async def _retry_alone(factory: async_sessionmaker[AsyncSession], service: Any, 
         raise_if_soft_limit_reached()
         async with factory() as session:
             defer_entity_links(session)
-            failures = await service.rebuild_sources(session, [(source_type, source_id)])
+            failures = await service.rebuild_sources(session, [(source_type, source_id)], source_dated=True)
             stats = _retry_stats(run.stats, failures)
             pending = retry_ids[number:]
             checkpoint = {**cursor, "retry_ids": pending} if pending else cursor

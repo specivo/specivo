@@ -33,6 +33,7 @@ from specivo.services.entity_link_neighbours import (
     links_touching,
     target_node,
 )
+from specivo.services.entity_link_source import wiki_created_at
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 
 
@@ -128,7 +129,7 @@ async def _hierarchy_of(
             or_(id_in(child.id, ids) & child.parent_id.is_not(None), id_in(child.parent_id, ids)),
             await visible(child.id),
             await visible(child.parent_id),
-            cap.window.created_clause(child.created_at),
+            cap.window.created_clause(child.created_at if node_type == ISSUE else wiki_created_at(child)),
         )
         .order_by(child.id)
         .limit(cap.limit)

@@ -29,7 +29,6 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, func, or_, select, update
@@ -61,7 +60,7 @@ from specivo.models.entity_link import (
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.user import User
-from specivo.models.wiki import Wiki, WikiContent, WikiPage, WikiRedirect
+from specivo.models.wiki import Wiki, WikiPage, WikiRedirect
 from specivo.services import entity_link_digest as link_digest
 from specivo.services.entity_link_decisions import DECISION_KINDS
 from specivo.services.entity_link_frontier import frontier_edges
@@ -90,6 +89,7 @@ from specivo.services.entity_link_nodes import (
 )
 from specivo.services.entity_link_project_seeds import project_seeds
 from specivo.services.entity_link_reader import GraphReader
+from specivo.services.entity_link_source import TextLinkSource, load_source
 from specivo.services.entity_link_store import TextLinkRow as _Row
 from specivo.services.entity_link_store import delete_text_links, link_rows, resolve_issue_keys, store_text_links
 from specivo.services.entity_link_types import (
@@ -132,18 +132,6 @@ DIRECTIONS = ("in", "out", "both")
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------
-
-
-@dataclass(slots=True)
-class _Source:
-    source_type: str
-    source_id: int
-    project_id: int
-    text: str
-    # The entity whose text this is: an issue or a wiki page (a comment's parent).
-    owner: NodeKey
-    # Files a bare filename may name, as the renderer resolves them for this text.
-    file_scope: str  # "issue" (the issue and its comments) or "project" (wiki pages)
 
 
 def _clip(text: str | None, size: int = 255) -> str | None:
@@ -193,11 +181,15 @@ class EntityLinkService:
 
         return await remove_typed_link(session, actor, link_id)
 
-    async def rebuild_source(self, session: AsyncSession, source_type: str, source_id: int) -> int:
+    async def rebuild_source(
+        self, session: AsyncSession, source_type: str, source_id: int, *, source_dated: bool = False
+    ) -> int:
         """Make the stored links of one source the links its text holds now.
 
-        A diff, not a replace: a link still in the text keeps its row, so its
-        ``created_at`` is when it first appeared in the source.
+        A diff, not a replace: a link still in the text keeps its row and its
+        ``created_at``. A new link is dated now (a live edit added it), or
+        with *source_dated* by its source (a full rebuild, also after a restored
+        database dump, or an import, where it may have been in the text for years).
 
         A source that no longer exists, or a wiki page in the trash, keeps no
         links. When the source is an issue or a wiki page, links that other
@@ -212,7 +204,7 @@ class EntityLinkService:
         writers may run, so the locks are held only for one source.
         """
         await _lock_source(session, source_type, source_id)
-        source = await self._load_source(session, source_type, source_id)
+        source = await load_source(session, source_type, source_id)
         if source is None:
             await delete_text_links(session, source_type, source_id)
             await link_digest.forget(session, source_type, source_id)
@@ -221,7 +213,7 @@ class EntityLinkService:
 
         rows, dropped = await self._resolve(session, source, extract_links(source.text, _instance_origin()))
         await lock_link_projects(session, [source.project_id, *(r.target_project_id for r in rows)])
-        await store_text_links(session, source.source_type, source.source_id, source.project_id, rows)
+        await store_text_links(session, source, rows, source_dated=source_dated)
         digest = link_digest.text_digest(source.project_id, source.owner, source.text)
         await link_digest.record(session, source.source_type, source.source_id, digest, dropped=dropped)
         await session.flush()
@@ -299,7 +291,12 @@ class EntityLinkService:
         return found
 
     async def rebuild_sources(
-        self, session: AsyncSession, keys: Iterable[SourceKey], *, commit_each: bool = False
+        self,
+        session: AsyncSession,
+        keys: Iterable[SourceKey],
+        *,
+        commit_each: bool = False,
+        source_dated: bool = False,
     ) -> list[tuple[SourceKey, str]]:
         """Rebuild several sources; return the ones that failed with the reason (``describe_error``).
 
@@ -310,7 +307,7 @@ class EntityLinkService:
         full rebuild commits a small batch at a time and retries the sources
         that failed in it one by one (``link_graph_admin_service``). The
         import pipeline cannot (its phase is one transaction) and runs while
-        no queued rebuild touches its rows.
+        no queued rebuild touches its rows. *source_dated* as in ``rebuild_source``.
         """
         failures: list[tuple[SourceKey, str]] = []
         for source_type, source_id in keys:
@@ -318,7 +315,7 @@ class EntityLinkService:
             # leave the session free to begin another one straight away.
             savepoint = await session.begin_nested()
             try:
-                await self.rebuild_source(session, source_type, source_id)
+                await self.rebuild_source(session, source_type, source_id, source_dated=source_dated)
             except Exception as exc:  # one bad text must not stop the others
                 if savepoint.is_active:
                     await savepoint.rollback()
@@ -388,60 +385,8 @@ class EntityLinkService:
         elif source_type == SOURCE_WIKI_PAGE:
             await self.resolve_incoming(session, TARGET_WIKI_PAGE, source_id)
 
-    async def _load_source(self, session: AsyncSession, source_type: str, source_id: int) -> _Source | None:
-        if source_type == SOURCE_ISSUE:
-            row = (
-                await session.execute(select(Issue.project_id, Issue.description).where(Issue.id == source_id))
-            ).one_or_none()
-            if row is None:
-                return None
-            return _Source(source_type, source_id, row.project_id, row.description or "", (ISSUE, source_id), "issue")
-        if source_type == SOURCE_JOURNAL:
-            journal = (
-                await session.execute(
-                    select(Journal.project_id, Journal.notes, Journal.issue_id, Journal.wiki_page_id).where(
-                        Journal.id == source_id
-                    )
-                )
-            ).one_or_none()
-            if journal is None:
-                return None
-            if journal.issue_id is not None:
-                owner: NodeKey = (ISSUE, journal.issue_id)
-                scope = "issue"
-                project_id = await session.scalar(select(Issue.project_id).where(Issue.id == journal.issue_id))
-            else:
-                owner = (WIKI_PAGE, journal.wiki_page_id)
-                scope = "project"
-                project_id = await session.scalar(
-                    select(Wiki.project_id)
-                    .join(WikiPage, WikiPage.wiki_id == Wiki.id)
-                    .where(WikiPage.id == journal.wiki_page_id)
-                )
-            if project_id is None:
-                return None
-            return _Source(source_type, source_id, project_id, journal.notes or "", owner, scope)
-        if source_type == SOURCE_WIKI_PAGE:
-            page = (
-                await session.execute(
-                    select(WikiPage.deleted_at, Wiki.project_id)
-                    .join(Wiki, Wiki.id == WikiPage.wiki_id)
-                    .where(WikiPage.id == source_id)
-                )
-            ).one_or_none()
-            if page is None or page.deleted_at is not None:
-                return None
-            text = await session.scalar(
-                select(WikiContent.text)
-                .where(WikiContent.page_id == source_id)
-                .order_by(WikiContent.version.desc())
-                .limit(1)
-            )
-            return _Source(source_type, source_id, page.project_id, text or "", (WIKI_PAGE, source_id), "project")
-        raise ValueError(f"Unknown link source type: {source_type!r}")
-
     async def _resolve(
-        self, session: AsyncSession, source: _Source, found: Sequence[FoundLink]
+        self, session: AsyncSession, source: TextLinkSource, found: Sequence[FoundLink]
     ) -> tuple[list[_Row], bool]:
         """Turn what the parse found into rows, resolving each target that exists now.
 
@@ -525,7 +470,9 @@ class EntityLinkService:
         for row in rows:
             row.target_issue_id = ids.get(row.target_ref)
 
-    async def _resolve_attachment_targets(self, session: AsyncSession, source: _Source, rows: list[_Row]) -> None:
+    async def _resolve_attachment_targets(
+        self, session: AsyncSession, source: TextLinkSource, rows: list[_Row]
+    ) -> None:
         by_id = [r for r in rows if r.kind == KIND_MENTION]
         if by_id:
             wanted = {int(r.target_ref) for r in by_id}

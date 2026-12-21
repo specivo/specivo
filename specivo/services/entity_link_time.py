@@ -8,9 +8,9 @@ has one:
 - stored links (``entity_links``), relations, concept mentions, tags,
   attachments, commits and pull requests linked by a repository, suggested
   links: their ``created_at``. A stored link keeps its row while the text
-  still holds it, so editing a description elsewhere does not move it. The
-  rows are rewritten when an item is trashed and restored, or when links are
-  rebuilt or imported, which moves their time to then;
+  still holds it, so editing a description elsewhere does not move it. A
+  link added by a live edit is dated by that edit; the text rows a full
+  rebuild (after a restored dump too) or an import creates take the source's date;
 - the version, sprint and assignee of an issue, and an issue's parent: the
   newest field change in the issue's history that set the current value
   (``journal_details``), else the issue's ``created_at``. Parent changes are
@@ -95,6 +95,7 @@ from specivo.services.entity_link_nodes import (
     KIND_TAGGED,
     KIND_TARGETS_VERSION,
 )
+from specivo.services.entity_link_source import wiki_created_at
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 
 if TYPE_CHECKING:
@@ -435,11 +436,12 @@ class EdgeClock:
         for node in nodes:
             if node[0] in (ISSUE, WIKI_PAGE) and node not in self._created:
                 by_type[node[0]].add(node[1])
-        for node_type, model in ((ISSUE, Issue), (WIKI_PAGE, WikiPage)):
+        dates = ((ISSUE, Issue.id, Issue.created_at), (WIKI_PAGE, WikiPage.id, wiki_created_at()))
+        for node_type, id_column, created_at in dates:
             ids = by_type.get(node_type)
             if not ids:
                 continue
-            rows = await self.session.execute(select(model.id, model.created_at).where(id_in(model.id, ids)))
+            rows = await self.session.execute(select(id_column, created_at).where(id_in(id_column, ids)))
             found: dict[int, datetime] = {row_id: at for row_id, at in rows}
             for item_id in ids:
                 self._created[(node_type, item_id)] = found.get(item_id)

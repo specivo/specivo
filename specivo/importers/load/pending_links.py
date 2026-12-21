@@ -350,7 +350,7 @@ async def _refresh_derived(session: AsyncSession, linked: list[tuple[str, int]])
                 ("wiki_page", [page_id for page_id, _ in pages]),
             ):
                 for entity_id in ids:
-                    await link_service.rebuild_source(session, source_type, entity_id)
+                    await link_service.rebuild_source(session, source_type, entity_id, source_dated=True)
             embedder = EmbeddingService()
             for source_type, ids in (
                 (SearchSourceType.ISSUE, issues),

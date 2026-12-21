@@ -88,6 +88,7 @@ from specivo.services.entity_link_people import (
     decide_people,
     describe_people,
 )
+from specivo.services.entity_link_source import wiki_created_at
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
@@ -525,7 +526,7 @@ class HubReader:
                     TagLink.tag_id == hub[1],
                     tag_date,
                     WikiPage.deleted_at.is_(None),
-                    window.created_clause(WikiPage.created_at),
+                    window.created_clause(wiki_created_at()),
                 )
             )
             ids = (await self.session.scalars(pages.order_by(WikiPage.id.desc()).limit(cap))).all()

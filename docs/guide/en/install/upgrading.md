@@ -54,6 +54,20 @@ names the table and you can retry in a quiet maintenance window. Allow disk
 space for both copies and the database write-ahead log. A downgrade copies the
 rows back into one table and takes the same locks.
 
+### Link graph dates in 0.20.0
+
+Startup dates existing text links using the issue creation date, comment date,
+or first recorded wiki page date. Date-window reads can then include links from
+older imported or restored text. The source date is used for links in the
+current text, and historical links which were removed remain absent.
+
+Allow a maintenance window on instances with large link graphs: migration
+`0174` rewrites every stored text link under an exclusive lock on the link
+table, so link reads and writes wait until it ends (downtime). The duration and
+write-ahead log space depend on the number of those links. If it cannot acquire
+the lock within 30 seconds, it says so and you can retry in a quiet maintenance
+window. A downgrade restores their original write dates and takes the same lock.
+
 ## Rolling back
 
 If the new version misbehaves, roll back by pinning the previous tag and restarting:
