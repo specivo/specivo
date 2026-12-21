@@ -23,9 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations import api as conversations
 from specivo.conversations.ids import month_of
 from specivo.conversations.models.passage import Passage, PassageRedaction, PassageRevision, PassageRevisionOriginal
-from specivo.testing.factories.user import TEST_PASSWORD
 from tests.integration.conversation_helpers import import_transcript, meeting_row
 from tests.integration.meeting_world import World, build_world, call, create_meeting
+from tests.integration.passage_link_helpers import session_headers
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -152,10 +152,7 @@ async def test_a_redaction_across_the_end_of_a_month_keeps_every_row_in_one_mont
     assert edit_row is not None and month_of(edit_row.id).month == 6
     edit_seq = edit_row.seq
 
-    login = await client.post(
-        "/api/v1/auth/login/", json={"login": world.user("author").login, "password": TEST_PASSWORD}
-    )
-    signed_in = {"Authorization": f"Bearer {login.json()['access_token']}"}  # only a person redacts
+    signed_in = await session_headers(client, world, "author")  # only a person at a browser redacts
     resp = await client.post(f"{world.base}{number}/passages/1/redact/", json={}, headers=signed_in)
     assert resp.status_code == 200, resp.text
 
@@ -198,10 +195,7 @@ async def test_a_redaction_of_a_split_passage_survives_the_drop_of_the_older_mon
     assert (month_of(passages[0][0]).month, month_of(second_id).month) == (5, 6)
     second = await db_session.scalar(select(Passage.number).where(Passage.id == second_id))
 
-    login = await client.post(
-        "/api/v1/auth/login/", json={"login": world.user("author").login, "password": TEST_PASSWORD}
-    )
-    signed_in = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    signed_in = await session_headers(client, world, "author")
     resp = await client.post(f"{base}/{second}/redact/", json={}, headers=signed_in)
     assert resp.status_code == 200, resp.text
     june = month_of(second_id)
