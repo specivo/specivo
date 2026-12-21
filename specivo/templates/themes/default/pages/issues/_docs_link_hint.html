@@ -11,6 +11,6 @@
   </details>
   <form hx-post="{{ base }}/partials/issues/{{ issue.display_key }}/docs-hint/" hx-target="closest [data-testid='issue-docs-hint']" hx-swap="outerHTML">
     <input type="hidden" name="op" value="dismiss">
-    <button class="sp-btn sp-btn-sm sp-btn-ghost" type="submit">{% trans %}Not needed{% endtrans %}</button>
+    <button class="sp-btn sp-btn-sm sp-btn-ghost" type="submit">{% trans %}Documentation not needed{% endtrans %}</button>
   </form>
 </div>

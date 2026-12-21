@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-21 04:30+0100\n"
+"POT-Creation-Date: 2026-12-21 04:48+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5204,7 +5204,6 @@ msgstr ""
 #: specivo/templates/themes/default/pages/calendar/_item.html:75
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:39
 #: specivo/templates/themes/default/pages/issues/list.html:41
-#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:7
 #: specivo/templates/themes/default/pages/meetings/_citations.html:9
 #: specivo/templates/themes/default/pages/meetings/_outcomes.html:5
 #: specivo/templates/themes/default/pages/meetings/series_detail.html:68
@@ -5942,7 +5941,6 @@ msgstr ""
 #: specivo/templates/themes/default/pages/_suggestion_actions.html:39
 #: specivo/templates/themes/default/pages/auth/api_keys.html:64
 #: specivo/templates/themes/default/pages/issues/_timer_start.html:39
-#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
 #: specivo/templates/themes/default/pages/my/_hermes_receivers_panel.html:60
 #: specivo/templates/themes/default/pages/projects/settings.html:1152
 #: specivo/templates/themes/default/pages/projects/settings.html:1445
@@ -10227,8 +10225,6 @@ msgid "Linked users"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/admin/sso_providers.html:49
-#: specivo/templates/themes/default/pages/issues/_docs_link_hint.html:14
-#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
 msgid "Not needed"
 msgstr ""
 
@@ -16674,7 +16670,6 @@ msgid "Commented"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:46
-#: specivo/templates/themes/default/pages/knowledge/_health_results.html:38
 msgid "Dismissed"
 msgstr ""
 
@@ -16736,6 +16731,11 @@ msgstr ""
 #: specivo/templates/themes/default/pages/issues/_docs_link_hint.html:6
 #: specivo/templates/themes/default/pages/knowledge/_health_actions.html:13
 msgid "Link a page"
+msgstr ""
+
+#: specivo/templates/themes/default/pages/issues/_docs_link_hint.html:14
+#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
+msgid "Documentation not needed"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:48
@@ -17605,12 +17605,20 @@ msgstr ""
 msgid "Open source"
 msgstr ""
 
+#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:7
+msgid "Open meeting"
+msgstr ""
+
 #: specivo/templates/themes/default/pages/knowledge/_health_actions.html:22
 msgid "Link an issue"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/knowledge/_health_actions.html:26
-msgid "No action needed"
+msgid "No implementation needed"
+msgstr ""
+
+#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
+msgid "Dismiss finding"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
@@ -17623,11 +17631,11 @@ msgid "Knowledge health rules"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/knowledge/_health_results.html:18
-msgid "Hide dismissed"
+msgid "Hide dismissed findings"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/knowledge/_health_results.html:18
-msgid "Show dismissed"
+msgid "Show dismissed findings"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/knowledge/_health_results.html:24
@@ -17636,6 +17644,10 @@ msgstr ""
 
 #: specivo/templates/themes/default/pages/knowledge/_health_results.html:26
 msgid "Nothing to fix"
+msgstr ""
+
+#: specivo/templates/themes/default/pages/knowledge/_health_results.html:38
+msgid "Dismissed finding"
 msgstr ""
 
 #: specivo/templates/themes/default/pages/knowledge/_health_settings.html:3

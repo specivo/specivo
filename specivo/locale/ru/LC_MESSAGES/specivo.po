@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-21 04:30+0100\n"
+"POT-Creation-Date: 2026-12-21 04:48+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization Team <l10n@specivo.local>\n"
 "Language: ru\n"
@@ -5509,7 +5509,6 @@ msgstr "Элементы показаны"
 #: specivo/templates/themes/default/pages/calendar/_item.html:75
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:39
 #: specivo/templates/themes/default/pages/issues/list.html:41
-#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:7
 #: specivo/templates/themes/default/pages/meetings/_citations.html:9
 #: specivo/templates/themes/default/pages/meetings/_outcomes.html:5
 #: specivo/templates/themes/default/pages/meetings/series_detail.html:68
@@ -6275,7 +6274,6 @@ msgstr "Принять"
 #: specivo/templates/themes/default/pages/_suggestion_actions.html:39
 #: specivo/templates/themes/default/pages/auth/api_keys.html:64
 #: specivo/templates/themes/default/pages/issues/_timer_start.html:39
-#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
 #: specivo/templates/themes/default/pages/my/_hermes_receivers_panel.html:60
 #: specivo/templates/themes/default/pages/projects/settings.html:1152
 #: specivo/templates/themes/default/pages/projects/settings.html:1445
@@ -11000,8 +10998,6 @@ msgid "Linked users"
 msgstr "Привязанные пользователи"
 
 #: specivo/templates/themes/default/pages/admin/sso_providers.html:49
-#: specivo/templates/themes/default/pages/issues/_docs_link_hint.html:14
-#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
 msgid "Not needed"
 msgstr "Не нужен"
 
@@ -17991,7 +17987,6 @@ msgid "Commented"
 msgstr "Прокомментировано"
 
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:46
-#: specivo/templates/themes/default/pages/knowledge/_health_results.html:38
 msgid "Dismissed"
 msgstr "Отклонено"
 
@@ -18054,6 +18049,11 @@ msgstr "Показывать только"
 #: specivo/templates/themes/default/pages/knowledge/_health_actions.html:13
 msgid "Link a page"
 msgstr "Связать страницу"
+
+#: specivo/templates/themes/default/pages/issues/_docs_link_hint.html:14
+#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
+msgid "Documentation not needed"
+msgstr "Документация не требуется"
 
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:48
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:292
@@ -18957,13 +18957,21 @@ msgstr "Открыть страницу"
 msgid "Open source"
 msgstr "Открыть источник"
 
+#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:7
+msgid "Open meeting"
+msgstr "Открыть встречу"
+
 #: specivo/templates/themes/default/pages/knowledge/_health_actions.html:22
 msgid "Link an issue"
 msgstr "Связать задачу"
 
 #: specivo/templates/themes/default/pages/knowledge/_health_actions.html:26
-msgid "No action needed"
-msgstr "Действий не требуется"
+msgid "No implementation needed"
+msgstr "Реализация не требуется"
+
+#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
+msgid "Dismiss finding"
+msgstr "Исключить находку"
 
 #: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
 #: specivo/templates/themes/default/pages/knowledge/_stale_banner.html:7
@@ -18975,12 +18983,12 @@ msgid "Knowledge health rules"
 msgstr "Правила состояния знаний"
 
 #: specivo/templates/themes/default/pages/knowledge/_health_results.html:18
-msgid "Hide dismissed"
-msgstr "Скрыть отклонённые"
+msgid "Hide dismissed findings"
+msgstr "Скрыть исключённые находки"
 
 #: specivo/templates/themes/default/pages/knowledge/_health_results.html:18
-msgid "Show dismissed"
-msgstr "Показать отклонённые"
+msgid "Show dismissed findings"
+msgstr "Показать исключённые находки"
 
 #: specivo/templates/themes/default/pages/knowledge/_health_results.html:24
 msgid "This check took too long. Reload to try again."
@@ -18991,6 +18999,10 @@ msgstr ""
 #: specivo/templates/themes/default/pages/knowledge/_health_results.html:26
 msgid "Nothing to fix"
 msgstr "Исправлять нечего"
+
+#: specivo/templates/themes/default/pages/knowledge/_health_results.html:38
+msgid "Dismissed finding"
+msgstr "Находка исключена"
 
 #: specivo/templates/themes/default/pages/knowledge/_health_settings.html:3
 #: specivo/templates/themes/default/pages/projects/settings.html:37
