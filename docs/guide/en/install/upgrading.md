@@ -44,30 +44,6 @@ docker compose logs -f api
 
 When the `api` service reports healthy, the upgrade is done.
 
-### AI usage storage in 0.20.0
-
-Migration `0168` copies existing AI usage into monthly database partitions.
-On installations with substantial usage history, allow time for the copy and
-index builds. The migration holds exclusive locks on the usage table and the
-tables that reference it. If it cannot acquire a lock within 30 seconds, it
-names the table and you can retry in a quiet maintenance window. Allow disk
-space for both copies and the database write-ahead log. A downgrade copies the
-rows back into one table and takes the same locks.
-
-### Link graph dates in 0.20.0
-
-Startup dates existing text links using the issue creation date, comment date,
-or first recorded wiki page date. Date-window reads can then include links from
-older imported or restored text. The source date is used for links in the
-current text, and historical links which were removed remain absent.
-
-Allow a maintenance window on instances with large link graphs: migration
-`0174` rewrites every stored text link under an exclusive lock on the link
-table, so link reads and writes wait until it ends (downtime). The duration and
-write-ahead log space depend on the number of those links. If it cannot acquire
-the lock within 30 seconds, it says so and you can retry in a quiet maintenance
-window. A downgrade restores their original write dates and takes the same lock.
-
 ## Rolling back
 
 If the new version misbehaves, roll back by pinning the previous tag and restarting:
@@ -230,6 +206,19 @@ Rollback to a pre-0.20.0 version uses that version's Compose file. If you keep
 the new Compose file, point `SPECIVO_MEDIA_IMAGE` to the old shared image,
 for example `specivo/specivo:0.19.0`.
 
+### MCP connections per client address
+
+Take the new `nginx/default.conf` with the release. It adds `limit_conn_zone specivo_mcp` and
+`limit_conn specivo_mcp 64` on `/mcp/`: one client address may hold at most 64 open MCP connections,
+and nginx answers HTTP 429 past that. An agent holds one event stream plus one connection per tool
+call running, so ordinary agents never reach it. If you replaced the file with your own, or another
+proxy stands in front of Specivo, see
+[Proxies in front of Specivo](configuration.md#proxies-in-front-of-specivo): behind a proxy that does
+not pass the client's address on, every client shares one address and this one limit.
+
+- **What to do:** take the new `nginx/default.conf` (or add the two lines to your own copy), then
+  `docker compose restart nginx` so nginx reads it.
+
 ### `KILL_TOKEN` is gone (migration `0161`)
 
 The emergency kill switch was never switched on: its API was not mounted, so `KILL_TOKEN` did
@@ -315,6 +304,16 @@ for the current run (`requested_by_id`, `run_options` in the
 month it drops and for repeated failures (see [Retention](audit-log.md#retention)). Runs from
 before the upgrade name nobody. Nothing to do by hand.
 
+### AI usage storage (migration `0168`)
+
+Migration `0168` copies existing AI usage into monthly database partitions.
+On installations with substantial usage history, allow time for the copy and
+index builds. The migration holds exclusive locks on the usage table and the
+tables that reference it. If it cannot acquire a lock within 30 seconds, it
+names the table and you can retry in a quiet maintenance window. Allow disk
+space for both copies and the database write-ahead log. A downgrade copies the
+rows back into one table and takes the same locks.
+
 ### Replacing the embedding model (migration `0169`)
 
 Embedding models now have a state (`building`, `active`, `retired`) and a fingerprint of their
@@ -361,6 +360,31 @@ rewrites no rows and takes a moment.
 
 - **What to do:** nothing. Writes made before the upgrade have no trail. A trail reaches back as far
   as the shorter of `SEARCH_IMPRESSION_RETENTION_DAYS` and `AUDIT_LOG_RETENTION_MONTHS`.
+
+### Link graph dates (migration `0174`)
+
+Startup dates existing text links using the issue creation date, comment date,
+or first recorded wiki page date. Date-window reads can then include links from
+older imported or restored text. The source date is used for links in the
+current text, and historical links which were removed remain absent.
+
+Allow a maintenance window on instances with large link graphs: migration
+`0174` rewrites every stored text link under an exclusive lock on the link
+table, so link reads and writes wait until it ends (downtime). The duration and
+write-ahead log space depend on the number of those links. If it cannot acquire
+the lock within 30 seconds, it says so and you can retry in a quiet maintenance
+window. A downgrade restores their original write dates and takes the same lock.
+
+### Link suggestions record both projects (migration `0176`)
+
+For [link suggestions across projects](#link-suggestions-across-projects), every stored suggestion
+now records the project of each end. Migration `0176` adds the column, fills it with one `UPDATE` of
+every row of `entity_suggestions`, makes it `NOT NULL`, adds its foreign key and builds its index
+without `CONCURRENTLY`. The table is locked while it runs, so on an instance with many suggestions
+allow some minutes and write-ahead log space; on a small one it takes a moment. A downgrade deletes
+the cross-project suggestions and the instance setting that allows them.
+
+- **What to do:** nothing besides the time. The nightly computation fills in suggestions as before.
 
 ## Upgrading to 0.19.0
 
